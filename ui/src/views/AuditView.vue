@@ -185,6 +185,8 @@ const entries = ref<AuditEntry[]>([]);
 const retentionDays = ref(0);
 const loading = ref(true);
 const error = ref('');
+const loadFailed = ref(false);
+let requestId = 0;
 
 // Pagination
 const page = ref(parsePageQuery(route.query.page));
@@ -409,6 +411,8 @@ async function exportEntries(format: 'csv' | 'json') {
 }
 
 async function fetchAudit() {
+  const current = ++requestId;
+  loadFailed.value = false;
   if (dateRangeInvalid.value) {
     entries.value = [];
     total.value = 0;
@@ -425,13 +429,17 @@ async function fetchAudit() {
       ...buildServerFilters(),
     };
     const data = await getAuditLog(params);
+    if (current !== requestId) return;
     entries.value = data.entries ?? [];
     total.value = data.total ?? 0;
     retentionDays.value = typeof data.retentionDays === 'number' ? data.retentionDays : 0;
   } catch {
-    error.value = t('auditView.loadError');
+    if (current !== requestId) return;
+    entries.value = [];
+    total.value = 0;
+    loadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (current === requestId) loading.value = false;
   }
 }
 
@@ -484,7 +492,12 @@ onUnmounted(() => {
 
 <template>
   <DataViewLayout @content-width="contentWidth = $event">
-    <div v-if="error"
+    <div v-if="loadFailed" role="alert" class="mb-3 px-3 py-2 text-2xs-plus dd-rounded flex items-center justify-between gap-2"
+         :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
+      <span>{{ t('auditView.loadError') }}</span>
+      <AppButton size="xs" variant="outlined" data-test="audit-retry" @click="fetchAudit">{{ t('common.retry') }}</AppButton>
+    </div>
+    <div v-if="error" role="alert"
          class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
       {{ error }}
@@ -726,6 +739,15 @@ onUnmounted(() => {
       </template>
     </DataTable>
 
+    <!-- Empty state -->
+    <EmptyState
+      v-if="filteredEntries.length === 0 && !loading && !loadFailed && !dateRangeInvalid"
+      icon="audit"
+      :message="t('auditView.emptyFiltered')"
+      :show-clear="activeFilterCount > 0"
+      @clear="clearFilters"
+    />
+
     <!-- Pagination -->
     <div v-if="total > limit" class="flex items-center justify-between px-4 py-2.5"
          :style="{ borderTop: '1px solid var(--dd-border)' }">
@@ -749,15 +771,6 @@ onUnmounted(() => {
     <p v-if="retentionDays > 0" data-test="audit-retention" class="px-4 py-2 text-2xs-plus dd-text-muted">
       {{ t('auditView.retention', { days: retentionDays }) }}
     </p>
-
-    <!-- Empty state -->
-    <EmptyState
-      v-if="filteredEntries.length === 0 && !loading"
-      icon="audit"
-      :message="t('auditView.emptyFiltered')"
-      :show-clear="activeFilterCount > 0"
-      @clear="clearFilters"
-    />
 
     <template #panel>
       <DetailPanel

@@ -343,7 +343,8 @@ describe('AuditView', () => {
           expect(wrapper.find('[data-test="audit-loading"]').exists()).toBe(false);
           expect(wrapper.find('[aria-busy="true"]').exists()).toBe(false);
           expect(wrapper.find('[role="status"]').exists()).toBe(false);
-          expect(wrapper.find('.empty-state').exists()).toBe(true);
+          expect(wrapper.find('.empty-state').exists()).toBe(outcome === 'empty');
+          expect(wrapper.find('[data-test="audit-retry"]').exists()).toBe(outcome === 'error');
           expect(wrapper.text().includes(i18n.global.t('auditView.loadError'))).toBe(
             outcome === 'error',
           );
@@ -354,6 +355,59 @@ describe('AuditView', () => {
         }
       },
     );
+
+    it.each(['success', 'failure'])(
+      'ignores an earlier %s once the filter changes',
+      async (outcome) => {
+        const stale = Promise.withResolvers<Awaited<ReturnType<typeof getAuditLog>>>();
+        vi.mocked(getAuditLog).mockReturnValueOnce(stale.promise);
+        mockGetAuditLog.mockResolvedValue({
+          entries: [makeEntry({ containerName: 'redis' })],
+          total: 1,
+        });
+        const wrapper = await mountAuditView();
+        try {
+          await wrapper.get('input[name="container-name"]').setValue('redis');
+          await flushPromises();
+          expect(wrapper.get('.data-table').text()).toContain('redis');
+          if (outcome === 'failure') stale.reject(new Error('old filter'));
+          else stale.resolve({ entries: [], total: 0, page: 1, limit: 50 });
+          await flushPromises();
+          expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+          expect(wrapper.get('.data-table').text()).toContain('redis');
+        } finally {
+          wrapper.unmount();
+        }
+      },
+    );
+
+    it('retries a failed page with its filters and clears a local miss beside the filter bar', async () => {
+      mockRoute.query = { q: 'missing', action: 'update-failed' };
+      mockGetAuditLog.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue({
+        entries: [makeEntry({ action: 'update-failed' })],
+        total: 1,
+        retentionDays: 14,
+      });
+      const wrapper = await mountAuditView();
+      try {
+        await wrapper.get('[data-test="audit-retry"]').trigger('click');
+        await flushPromises();
+        expect(mockGetAuditLog).toHaveBeenLastCalledWith({
+          page: 1,
+          limit: 50,
+          action: 'update-failed',
+        });
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+        expect(wrapper.html().indexOf('empty-state')).toBeLessThan(
+          wrapper.html().indexOf('audit-retention'),
+        );
+        await wrapper.get('.clear-empty').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('.data-table').text()).toContain('nginx');
+      } finally {
+        wrapper.unmount();
+      }
+    });
 
     it('follows the saved mode and available content width without fetching again', async () => {
       const pending = Promise.withResolvers<Awaited<ReturnType<typeof getAuditLog>>>();
