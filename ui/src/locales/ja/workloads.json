@@ -38,6 +38,7 @@
     "downloadFailed": "ファイルをダウンロードできませんでした。もう一度お試しください。"
   },
   "networkTopology": {
+    "list": "一覧",
     "title": "ネットワークトポロジー",
     "scope": "{agent} / {watcher}",
     "localAgent": "ローカル",

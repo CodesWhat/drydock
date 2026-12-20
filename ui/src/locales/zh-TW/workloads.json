@@ -38,6 +38,7 @@
     "downloadFailed": "無法下載檔案。請再試一次。"
   },
   "networkTopology": {
+    "list": "清單",
     "title": "網路拓撲",
     "scope": "{agent} / {watcher}",
     "localAgent": "本機",

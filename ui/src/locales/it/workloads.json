@@ -38,6 +38,7 @@
     "downloadFailed": "Impossibile scaricare il file. Riprova."
   },
   "networkTopology": {
+    "list": "Elenco",
     "title": "Topologia di rete",
     "scope": "{agent} / {watcher}",
     "localAgent": "Locale",

@@ -522,6 +522,8 @@ describe('ContainersView', () => {
     mockFilteredContainers.value = [];
     await flushPromises();
     expect(wrapper.find('[data-test="edge"]').exists()).toBe(false);
+    await wrapper.get('[data-test="show-list"]').trigger('click');
+    expect(wrapper.find('[data-test="label-filter"]').exists()).toBe(false);
   });
 
   describe('registry display localization', () => {

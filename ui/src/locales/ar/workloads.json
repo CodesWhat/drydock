@@ -38,6 +38,7 @@
     "downloadFailed": "تعذّر تنزيل الملف. حاول مجددًا."
   },
   "networkTopology": {
+    "list": "قائمة",
     "title": "طوبولوجيا الشبكة",
     "scope": "{agent} / {watcher}",
     "localAgent": "محلي",

@@ -38,6 +38,7 @@
     "downloadFailed": "파일을 다운로드하지 못했습니다. 다시 시도하세요."
   },
   "networkTopology": {
+    "list": "목록",
     "title": "네트워크 토폴로지",
     "scope": "{agent} / {watcher}",
     "localAgent": "로컬",

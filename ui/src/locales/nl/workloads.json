@@ -38,6 +38,7 @@
     "downloadFailed": "Het bestand kon niet worden gedownload. Probeer het opnieuw."
   },
   "networkTopology": {
+    "list": "Lijst",
     "title": "Netwerktopologie",
     "scope": "{agent} / {watcher}",
     "localAgent": "Lokaal",

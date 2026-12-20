@@ -38,6 +38,7 @@
     "downloadFailed": "Dosya indirilemedi. Tekrar deneyin."
   },
   "networkTopology": {
+    "list": "Liste",
     "title": "Ağ topolojisi",
     "scope": "{agent} / {watcher}",
     "localAgent": "Yerel",

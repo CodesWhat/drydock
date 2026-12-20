@@ -38,6 +38,7 @@
     "downloadFailed": "Не удалось скачать файл. Попробуйте ещё раз."
   },
   "networkTopology": {
+    "list": "Список",
     "title": "Топология сети",
     "scope": "{agent} / {watcher}",
     "localAgent": "Локальный",

@@ -65,7 +65,7 @@ const error = ref<string | null>(null);
 const containers = ref<Container[]>([]);
 const showTopology = ref(false);
 const topologyContainers = computed(() =>
-  filteredContainers.value.map(({ id, name, agent, watcher, labels, details }) => ({
+  liveActionContainers.value.map(({ id, name, agent, watcher, labels, details }) => ({
     id,
     name,
     agent,
@@ -1858,11 +1858,17 @@ provide(containersViewTemplateContextKey, {
 
 <template>
   <DataViewLayout v-if="!containerFullPage" @content-width="handleContentWidth">
-    <div class="mb-2">
-      <AppButton size="xs" variant="outlined" :aria-expanded="showTopology" data-test="toggle-topology" @click="showTopology = !showTopology">{{ t('networkTopology.title') }}</AppButton>
-      <NetworkTopology v-if="showTopology" :containers="topologyContainers" />
-    </div>
-    <ContainersListContent />
+    <ContainersListContent>
+      <template #view-switch>
+        <div class="inline-flex shrink-0 dd-rounded dd-bg-elevated p-0.5">
+          <AppButton size="xs" :variant="showTopology?'plain':'outlined'" :aria-pressed="!showTopology" data-test="show-list" @click="showTopology=false">{{ t('networkTopology.list') }}</AppButton>
+          <AppButton size="xs" :variant="showTopology?'outlined':'plain'" :aria-pressed="showTopology" data-test="toggle-topology" @click="showTopology=true">{{ t('networkTopology.networkFilter') }}</AppButton>
+        </div>
+      </template>
+      <template v-if="showTopology" #alternate>
+        <NetworkTopology :containers="topologyContainers" />
+      </template>
+    </ContainersListContent>
     <template #panel>
       <ContainerSideDetail />
     </template>

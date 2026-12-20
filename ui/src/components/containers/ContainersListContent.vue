@@ -275,7 +275,7 @@ const activeFilterChips = computed(() => {
       </template>
       <template #extra-buttons>
         <DataTableColumnPicker
-          v-if="containerViewMode === 'table'"
+          v-if="!$slots.alternate && containerViewMode === 'table'"
           :columns="pickerColumns"
           :hidden-keys="pickerHiddenColumnKeys"
           :auto-hidden-keys="pickerAutoHiddenColumnKeys"
@@ -283,6 +283,7 @@ const activeFilterChips = computed(() => {
           @reset="resetColumns" />
       </template>
       <template #left>
+        <slot name="view-switch" />
         <FleetDimensionsControls v-if="fleet" :fleet="fleet" mode="grouping" />
         <AppIconButton icon="stack" size="sm" variant="secondary" class="shrink-0"
           :class="groupByStack ? 'dd-text dd-bg-elevated' : ''"
@@ -358,8 +359,11 @@ const activeFilterChips = computed(() => {
       </template>
     </DataFilterBar>
 
-    <FleetBulkActionsToolbar v-if="fleetBulk" :actions="fleetBulk" />
-    <ContainersGroupedViews />
-    <ContainerSelectionBar />
+    <slot v-if="$slots.alternate" name="alternate" />
+    <template v-else>
+      <FleetBulkActionsToolbar v-if="fleetBulk" :actions="fleetBulk" />
+      <ContainersGroupedViews />
+      <ContainerSelectionBar />
+    </template>
   </div>
 </template>

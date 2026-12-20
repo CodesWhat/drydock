@@ -38,6 +38,7 @@
     "downloadFailed": "Не вдалося завантажити файл. Спробуйте ще раз."
   },
   "networkTopology": {
+    "list": "Список",
     "title": "Топологія мережі",
     "scope": "{agent} / {watcher}",
     "localAgent": "Локальний",

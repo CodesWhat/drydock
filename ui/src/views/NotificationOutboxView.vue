@@ -215,6 +215,7 @@ onMounted(() => {
 
     <div class="mb-3 flex flex-wrap items-center gap-2">
       <AppButton v-for="tab in STATUS_TABS" :key="tab.key" type="button" size="md" weight="medium"
+                 :aria-pressed="status === tab.key"
                  :variant="status === tab.key ? 'elevated' : 'text-muted'"
                  @click="selectStatus(tab.key)">
         {{ t(`notificationOutboxView.tabs.${tab.key}`) }}
@@ -224,16 +225,17 @@ onMounted(() => {
       </AppButton>
     </div>
 
-    <div v-if="error"
-         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
+    <div v-if="error" role="alert"
+         class="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-2xs-plus dd-rounded"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-      {{ error }}
+      <span>{{ error }}</span>
+      <AppButton size="xs" variant="outlined" data-test="queue-retry" @click="loadEntries">{{ t('common.retry') }}</AppButton>
     </div>
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('notificationOutboxView.loading') }}</div>
 
     <DataTable
-      v-if="!loading"
+      v-if="!loading && !error"
       :columns="tableColumns"
       storage-key="notification-outbox"
       :rows="entries"

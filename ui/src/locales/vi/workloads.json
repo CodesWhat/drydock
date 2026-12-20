@@ -38,6 +38,7 @@
     "downloadFailed": "Không thể tải tệp xuống. Hãy thử lại."
   },
   "networkTopology": {
+    "list": "Danh sách",
     "title": "Sơ đồ mạng",
     "scope": "{agent} / {watcher}",
     "localAgent": "Cục bộ",
