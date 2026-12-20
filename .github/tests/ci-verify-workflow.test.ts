@@ -294,6 +294,9 @@ test('secret scanning gates full history and the tracked working tree', () => {
   // historical baseline shrank from 446 to 399; the floor here just guards
   // against the file being emptied by accident.
   expect(baselineEntries.length).toBeGreaterThan(350);
+  expect(baselineEntries.filter((entry) => entry.includes('Hub.mirrors.test.ts'))).toEqual([
+    '93aad303a26cef7498a6fa38802f9e367e27df86:app/registries/providers/hub/Hub.mirrors.test.ts:generic-api-key:19',
+  ]);
   expect(
     baselineEntries.every((entry) =>
       /^(?:[0-9a-f]{40}:)?[^:]+:(?:generic-api-key|private-key|curl-auth-header|telegram-bot-api-token):\d+$/u.test(
