@@ -11,6 +11,8 @@
       "customize": "Customize dashboard"
     },
     "widgetPanel": {
+      "reorder": "Reorder",
+      "compact": "Close empty rows",
       "title": "Widgets",
       "closePanel": "Close panel",
       "resetToDefault": "Reset to Default"

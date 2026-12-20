@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "清单",
+        "fleet": "集群",
+        "automation": "自动化",
+        "activity": "活动",
+        "shortcuts": "页面快捷方式",
+        "failedDeliveries": "投递失败",
         "apiExplorer": "API 浏览器",
         "dashboard": "仪表盘",
         "dashboardFallback": "仪表盘",

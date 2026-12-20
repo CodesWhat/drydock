@@ -11,6 +11,8 @@
       "customize": "Kontrol panelini özelleştirin"
     },
     "widgetPanel": {
+      "reorder": "Yeniden sırala",
+      "compact": "Boş satırları kaldır",
       "title": "Widget'lar",
       "closePanel": "Paneli kapat",
       "resetToDefault": "Varsayılana Sıfırla"

@@ -750,11 +750,6 @@ body.dd-col-resizing {
   animation: spin var(--dd-duration-spinner-fast) linear infinite;
 }
 
-/* Donut chart */
-.donut-ring {
-  transition: stroke-dasharray var(--dd-duration-slow) ease;
-}
-
 /* Badge pulse */
 @keyframes pulse-badge {
   0%,

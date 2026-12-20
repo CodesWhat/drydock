@@ -26,11 +26,9 @@ export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
  * so users with a saved layout see no change until they tick them.
  */
 export const DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS = [
-  'stat-images',
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
-  'operations-history',
 ] as const satisfies readonly DashboardWidgetId[];
 
 interface DashboardWidgetMeta {

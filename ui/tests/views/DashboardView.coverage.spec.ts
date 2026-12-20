@@ -230,9 +230,9 @@ describe('DashboardView coverage', () => {
 
   describe('responsive grid and customize panel', () => {
     it.each([
-      { mobile: true, narrow: true, margin: [10, 20] },
-      { mobile: false, narrow: true, margin: [14, 18] },
-      { mobile: false, narrow: false, margin: [16, 16] },
+      { mobile: true, narrow: true, margin: [8, 8] },
+      { mobile: false, narrow: true, margin: [8, 8] },
+      { mobile: false, narrow: false, margin: [8, 8] },
     ])('passes the $margin grid margin at mobile=$mobile narrow=$narrow', async (c) => {
       ui.isMobile.value = c.mobile;
       ui.windowNarrow.value = c.narrow;
@@ -267,12 +267,12 @@ describe('DashboardView coverage', () => {
       expect(wrapper.find('aside').exists()).toBe(false);
     });
 
-    it('renders the sticky desktop panel without a backdrop', async () => {
+    it('renders the fixed desktop panel without a backdrop', async () => {
       const wrapper = await mountDashboard();
       editToggle().click();
       await flushPromises();
       const aside = wrapper.get('aside');
-      expect(aside.classes()).toContain('sticky');
+      expect(aside.classes()).toContain('fixed');
       expect(aside.attributes('style')).not.toContain('max-width');
       expect(wrapper.find('div.fixed.inset-0').exists()).toBe(false);
     });

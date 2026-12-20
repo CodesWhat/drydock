@@ -11,6 +11,8 @@
       "customize": "Tùy chỉnh bảng điều khiển"
     },
     "widgetPanel": {
+      "reorder": "Sắp xếp lại",
+      "compact": "Xóa hàng trống",
       "title": "Widget",
       "closePanel": "Đóng bảng",
       "resetToDefault": "Đặt về mặc định"

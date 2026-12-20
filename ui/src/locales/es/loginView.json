@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "Después de iniciar sesión",
     "heading": "Iniciar sesión en Drydock",
     "username": {
       "label": "Usuario",

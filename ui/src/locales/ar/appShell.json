@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "المخزون",
+        "fleet": "الأسطول",
+        "automation": "الأتمتة",
+        "activity": "النشاط",
+        "shortcuts": "اختصارات الصفحة",
+        "failedDeliveries": "عمليات التسليم الفاشلة",
         "apiExplorer": "مستكشف API",
         "dashboard": "لوحة التحكم",
         "dashboardFallback": "لوحة التحكم",

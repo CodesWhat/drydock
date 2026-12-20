@@ -220,31 +220,132 @@ const baseNavGroups = computed<NavGroup[]>(() => [
   },
 ]);
 
-const hiddenPages: Record<string, { label: string; icon: string }> = {};
-
-const currentPageLabel = computed(() => {
-  for (const group of navGroups.value) {
-    for (const item of group.items) {
-      if (item.route === route.path) return item.label;
-    }
-  }
-  return hiddenPages[route.path]?.label ?? t('appShell.layout.nav.dashboardFallback');
-});
-
-const currentPageIcon = computed(() => {
-  for (const group of navGroups.value) {
-    for (const item of group.items) {
-      if (item.route === route.path) return item.icon;
-    }
-  }
-  return hiddenPages[route.path]?.icon ?? 'dashboard';
-});
-
-// The top-bar title is the page's h1. The container logs page renders its own h1 (the
-// container name) and its route has no nav entry, so the bar falls back to a plain span there.
-const topBarTitleTag = computed(() =>
-  /^\/containers\/[^/]+\/logs\/?$/.test(route.path) ? 'span' : 'h1',
+const workspaces = computed(() => [
+  {
+    label: t('appShell.layout.nav.inventory'),
+    routes: [ROUTES.CONTAINERS, ROUTES.IMAGES, ROUTES.REGISTRIES],
+  },
+  { label: t('appShell.layout.nav.fleet'), routes: [ROUTES.FLEET, ROUTES.SERVERS, ROUTES.AGENTS] },
+  {
+    label: t('appShell.layout.nav.automation'),
+    routes: [ROUTES.WATCHERS, ROUTES.TRIGGERS, ROUTES.NOTIFICATIONS],
+  },
+  {
+    label: t('appShell.layout.nav.activity'),
+    routes: [ROUTES.AUDIT, ROUTES.NOTIFICATION_OUTBOX, ROUTES.LOGS],
+  },
+]);
+const pages = computed(
+  () => new Map(navGroups.value.flatMap((group) => group.items).map((item) => [item.route, item])),
 );
+const logId = computed(() => route.path.match(/^\/containers\/([^/]+)\/logs\/?$/)?.[1]);
+const activePath = computed(() => (logId.value ? ROUTES.LOGS : route.path));
+const workspace = computed(() =>
+  workspaces.value.find((group) => group.routes.some((path) => path === activePath.value)),
+);
+const tabs = computed(() => workspace.value?.routes.map((path) => pages.value.get(path)!) ?? []);
+const sidebarPath = computed(() => tabs.value[0]?.route ?? activePath.value);
+const sidebarGroups = computed(() => [
+  {
+    label: '',
+    items: [ROUTES.DASHBOARD, ROUTES.APPROVALS, ROUTES.SECURITY].map(
+      (path) => pages.value.get(path)!,
+    ),
+  },
+  {
+    label: t('appShell.layout.nav.manageGroup'),
+    items: workspaces.value.map((group) => ({
+      ...pages.value.get(group.routes[0]!)!,
+      label: group.label,
+    })),
+  },
+  {
+    label: t('appShell.layout.nav.settingsGroup'),
+    items: [ROUTES.CONFIG, ROUTES.AUTH, ROUTES.API_EXPLORER].flatMap(
+      (path) => pages.value.get(path) ?? [],
+    ),
+  },
+]);
+const currentPageLabel = computed(() =>
+  route.path === ROUTES.CONFIG && route.query?.tab === 'apiKeys'
+    ? t('configView.tabs.apiKeys')
+    : route.path === ROUTES.CONFIG && route.query?.tab === 'appearance'
+      ? t('configView.tabs.appearance')
+      : (workspace.value?.label ??
+        pages.value.get(route.path)?.label ??
+        (route.path === ROUTES.CONFIG
+          ? t('appShell.layout.topbar.profile')
+          : t('appShell.layout.nav.dashboardFallback'))),
+);
+const currentPageIcon = computed(
+  () =>
+    pages.value.get(sidebarPath.value)?.icon ??
+    (route.path === ROUTES.CONFIG ? 'user' : 'dashboard'),
+);
+const topBarTitleTag = computed(() => (logId.value ? 'span' : 'h1'));
+const shortcutMenu = ref<HTMLDetailsElement>();
+function closeShortcuts(restore = false) {
+  if (!shortcutMenu.value?.open) return;
+  shortcutMenu.value.open = false;
+  if (restore) shortcutMenu.value.querySelector('summary')?.focus();
+}
+watch(
+  () => route.fullPath,
+  () => closeShortcuts(),
+);
+const shortcuts = computed(() => {
+  const links: { route: string; label: string }[] = [];
+  function add(path: string, suffix = '', label = pages.value.get(path)?.label) {
+    if (label && (route.path !== path || suffix)) links.push({ route: path + suffix, label });
+  }
+  for (const tab of tabs.value) add(tab.route);
+  switch (route.path) {
+    case ROUTES.APPROVALS:
+      if (currentIsAdmin.value)
+        add(ROUTES.CONFIG, '?tab=groupPolicies', t('groupPolicyEditor.tab'));
+      add(ROUTES.AUDIT);
+      add(ROUTES.CONTAINERS, '?filterKind=any');
+      break;
+    case ROUTES.NOTIFICATIONS:
+    case ROUTES.TRIGGERS:
+      add(
+        ROUTES.NOTIFICATION_OUTBOX,
+        '?status=dead-letter',
+        t('appShell.layout.nav.failedDeliveries'),
+      );
+      break;
+    case ROUTES.WATCHERS:
+      add(ROUTES.REGISTRIES);
+      break;
+    case ROUTES.REGISTRIES:
+      add(ROUTES.WATCHERS);
+      break;
+    case ROUTES.SECURITY:
+      add(ROUTES.IMAGES);
+      add(ROUTES.CONTAINERS, '?filterKind=any');
+      break;
+    case ROUTES.IMAGES:
+      add(ROUTES.SECURITY);
+      break;
+    case ROUTES.CONFIG:
+      add(ROUTES.AUTH);
+      add(ROUTES.API_EXPLORER);
+      break;
+    case ROUTES.AUTH:
+      add(ROUTES.CONFIG, '?tab=profile', t('appShell.layout.topbar.profile'));
+      break;
+    case ROUTES.API_EXPLORER:
+      if (currentCanManageApiKeys.value)
+        add(ROUTES.CONFIG, '?tab=apiKeys', t('configView.tabs.apiKeys'));
+      break;
+  }
+  if (logId.value)
+    add(
+      ROUTES.CONTAINERS,
+      '?containerIds=' + encodeURIComponent(String(route.params?.id ?? logId.value)),
+    );
+  return links;
+});
 
 function navigateTo(navRoute: string) {
   router.push(navRoute);
@@ -317,6 +418,7 @@ function toggleUserMenu(event: MouseEvent) {
 }
 function handleUserMenuClickOutside(e: PointerEvent) {
   const target = e.target as HTMLElement;
+  if (!shortcutMenu.value?.contains(target)) closeShortcuts();
   if (!target.closest('.user-menu-wrapper')) showUserMenu.value = false;
 }
 onMounted(() => document.addEventListener('pointerdown', handleUserMenuClickOutside));
@@ -1571,7 +1673,7 @@ onUnmounted(() => {
 
       <!-- Nav groups -->
       <nav class="flex-1 overflow-y-auto overflow-x-hidden pt-1 pb-3 px-2 space-y-4">
-        <div v-for="group in navGroups" :key="group.label">
+        <div v-for="group in sidebarGroups" :key="group.label">
           <div v-if="group.label && !isCollapsed"
                class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider dd-text-muted">
             {{ group.label }}
@@ -1580,13 +1682,13 @@ onUnmounted(() => {
             <div class="w-1 h-1 rounded-full dd-bg-elevated" />
           </div>
 
-          <div v-for="item in group.items" :key="item.route"
-               class="nav-item-wrapper relative mt-0.5"
+          <button type="button" :aria-label="item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
+               class="nav-item-wrapper block w-full text-start relative mt-0.5"
                @click="navigateTo(item.route)">
             <div
               class="nav-item flex items-center gap-3 dd-rounded cursor-pointer relative py-[var(--dd-space-6)] px-[var(--dd-space-12)]"
               :class="[
-                route.path === item.route
+                sidebarPath === item.route
                   ? 'bg-drydock-secondary/10 dark:bg-drydock-secondary/15 text-drydock-secondary'
                   : 'dd-text-secondary hover:dd-bg-elevated hover:dd-text',
               ]">
@@ -1611,7 +1713,7 @@ onUnmounted(() => {
                  }">
               {{ item.label }}
             </div>
-          </div>
+          </button>
         </div>
       </nav>
 
@@ -1663,13 +1765,12 @@ onUnmounted(() => {
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden" :style="{ backgroundColor: 'var(--dd-bg-sidebar)' }">
 
       <!-- TOP BAR -->
-      <header class="h-12 grid items-center px-4 shrink-0"
-              style="grid-template-columns: 1fr auto 1fr;"
+      <header class="workspace-header min-h-12 grid items-center px-4 py-1 shrink-0 gap-2"
               :style="{
                 backgroundColor: 'var(--dd-bg-sidebar)',
               }">
         <!-- Left: hamburger + breadcrumb -->
-        <div class="flex items-center gap-3">
+        <div class="flex min-w-0 items-center gap-2">
           <AppButton size="none" variant="plain" weight="none" v-if="isMobile"
                   :tooltip="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
                   :aria-label="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
@@ -1681,16 +1782,32 @@ onUnmounted(() => {
             <span class="hamburger-line block w-4 h-[2px] rounded-full" style="background: var(--dd-text-muted)" />
           </AppButton>
 
-          <nav class="flex items-center gap-1.5 text-xs-plus">
-            <AppIcon :name="currentPageIcon" :size="16" class="leading-none dd-text-muted" />
-            <component :is="topBarTitleTag" class="font-medium leading-none dd-text" data-test="topbar-title">
+          <nav class="flex min-w-0 items-center gap-2.5 text-xs-plus">
+            <AppIcon :name="currentPageIcon" :size="20" class="shrink-0 leading-none dd-text-muted" />
+            <component :is="topBarTitleTag" class="font-semibold text-[0.875rem] truncate dd-text" data-test="topbar-title">
               {{ currentPageLabel }}
             </component>
-            <div id="breadcrumb-actions" class="flex items-center" />
+            <details v-if="shortcuts.length" ref="shortcutMenu" class="relative shrink-0" @keydown.esc.stop.prevent="closeShortcuts(true)">
+              <summary class="flex items-center justify-center w-7 h-[30px] cursor-pointer dd-rounded hover:dd-bg-elevated" :aria-label="t('appShell.layout.nav.shortcuts')">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <circle v-for="x in [3,8,13]" :key="x" :cx="x" cy="8" r="1.5" />
+                </svg>
+              </summary>
+              <div class="fixed start-3 lg:absolute lg:start-0 min-w-40 w-max max-w-[90vw] p-1 dd-rounded-lg shadow-lg dd-text" style="background:var(--dd-bg-card);z-index:var(--z-popover);border:1px solid var(--dd-border)">
+                <button v-for="link in shortcuts" :key="link.route" type="button" class="block w-full text-start px-3 py-2 hover:dd-bg-elevated dd-rounded" @click="closeShortcuts(true); navigateTo(link.route)">{{ link.label }}</button>
+              </div>
+            </details>
+            <div id="breadcrumb-actions"  class="flex items-center" />
           </nav>
         </div>
 
-        <div /><!-- empty center grid cell -->
+        <nav v-if="tabs.length" :aria-label="currentPageLabel" class="workspace-tabs flex flex-wrap gap-1 col-span-2 row-start-2">
+          <button v-for="tab in tabs" :key="tab.route" type="button"
+            :aria-current="activePath === tab.route ? 'page' : undefined"
+            class="px-2 py-1 dd-rounded text-[0.8125rem] font-medium hover:dd-bg-elevated"
+            :class="activePath === tab.route ? 'bg-drydock-secondary/10 text-drydock-secondary' : 'dd-text-secondary'"
+            @click="navigateTo(tab.route)">{{ tab.label }}</button>
+        </nav>
 
         <!-- Right: theme, notifications, avatar -->
         <div class="flex items-center gap-2 justify-end">
@@ -1896,12 +2013,12 @@ onUnmounted(() => {
       <div v-if="showSearch"
            class="fixed inset-0 z-overlay bg-black/50 backdrop-blur-sm"
            @pointerdown.self="showSearch = false">
-        <div class="flex items-start justify-center pt-[15vh] min-h-full px-4"
+        <div class="flex items-start justify-center pt-2 sm:pt-[12dvh] h-dvh px-2 sm:px-4"
              @pointerdown.self="showSearch = false">
           <div role="dialog"
                aria-modal="true"
                :aria-label="t('appShell.layout.search.ariaLabel')"
-               class="relative w-full max-w-[var(--dd-layout-search-max-width)] dd-rounded-lg overflow-hidden shadow-2xl"
+               class="relative flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[85dvh] w-full max-w-[var(--dd-layout-search-max-width)] dd-rounded-lg overflow-hidden shadow-2xl"
                :style="{ backgroundColor: 'var(--dd-bg-card)', border: '1px solid var(--dd-border-strong)' }">
             <div class="flex items-center gap-3 px-4 py-3"
                  :style="{ borderBottom: '1px solid var(--dd-border)' }">
@@ -1910,7 +2027,7 @@ onUnmounted(() => {
                      type="text"
                      :aria-label="t('appShell.layout.search.ariaLabel')"
                      :placeholder="t('appShell.layout.search.placeholder')"
-                     class="flex-1 bg-transparent text-sm dd-text font-mono outline-none placeholder:dd-text-muted"
+                     class="min-w-0 flex-1 bg-transparent text-sm dd-text font-mono outline-none placeholder:dd-text-muted"
                      @keydown.escape="showSearch = false"
                      @keydown="handleSearchInputKeydown" />
               <span v-if="scopePrefixLabel"
@@ -1919,7 +2036,7 @@ onUnmounted(() => {
               </span>
               <kbd class="px-1.5 py-0.5 dd-rounded-sm text-2xs font-medium dd-bg-elevated dd-text-muted">ESC</kbd>
             </div>
-            <div class="px-3 py-2 flex items-center gap-1.5"
+            <div class="px-3 py-2 flex flex-wrap items-center gap-1.5"
                  :style="{ borderBottom: '1px solid var(--dd-border)' }">
               <AppButton size="none" variant="plain" weight="none"
                 v-for="scopeOption in SEARCH_SCOPE_OPTIONS"
@@ -1935,7 +2052,7 @@ onUnmounted(() => {
                 {{ t('appShell.layout.search.shown', { count: searchResults.length }) }}
               </span>
             </div>
-            <div class="max-h-[360px] overflow-y-auto py-1">
+            <div class="min-h-0 max-h-[360px] overflow-y-auto py-1">
               <template v-for="(group, groupIndex) in groupedSearchResults" :key="group.id">
                 <div class="px-4 py-1.5 text-2xs font-bold uppercase tracking-[var(--dd-letter-spacing-section)] dd-text-muted"
                      :style="groupIndex > 0 ? { borderTop: '1px solid var(--dd-border)' } : {}">
@@ -2040,5 +2157,13 @@ onUnmounted(() => {
 @keyframes disconnect-bounce {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(var(--dd-motion-bounce-y)); }
+}
+</style>
+
+<style scoped>
+.workspace-header {grid-template-columns: minmax(0,1fr) auto;}
+@media (min-width: 72rem) {
+  .workspace-header:has(.workspace-tabs) {grid-template-columns:auto minmax(0,1fr) auto;}
+  .workspace-tabs {grid-column:2;grid-row:1;border-inline-start:1px solid var(--dd-border);padding-inline-start:0.5rem;}
 }
 </style>

@@ -343,7 +343,9 @@ describe('AppLayout branch coverage', () => {
     it('shows the label of the current nav route', async () => {
       ui.route.path = '/audit';
       const wrapper = await mountReady();
-      expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(t('appShell.layout.nav.audit'));
+      expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(
+        t('appShell.layout.nav.activity'),
+      );
     });
 
     it.each([
@@ -551,7 +553,7 @@ describe('AppLayout branch coverage', () => {
       expect(stateOf(wrapper).showSearch).toBe(false);
 
       await openSearch(wrapper);
-      await wrapper.get('.pt-\\[15vh\\]').trigger('pointerdown');
+      await wrapper.get('.fixed.inset-0.z-overlay > div').trigger('pointerdown');
       expect(stateOf(wrapper).showSearch).toBe(false);
 
       await openSearch(wrapper);
@@ -975,7 +977,7 @@ describe('AppLayout branch coverage', () => {
       ui.route.path = '/config';
       const wrapper = await mountReady();
       expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(
-        t('appShell.layout.nav.dashboardFallback'),
+        t('appShell.layout.topbar.profile'),
       );
     });
   });

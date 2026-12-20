@@ -173,13 +173,19 @@ onMounted(async () => {
   }
 });
 
-function navigateAfterLogin() {
+const destination = computed(() => {
   const next = route.query.next;
-  if (next && typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')) {
-    router.push(next);
-  } else {
-    router.push(ROUTES.DASHBOARD);
-  }
+  return typeof next === 'string' &&
+    next.startsWith('/') &&
+    !next.startsWith('//') &&
+    !next.includes('\\')
+    ? next
+    : ROUTES.DASHBOARD;
+});
+const destinationPath = computed(() => destination.value.split(/[?#]/, 1)[0]);
+
+function navigateAfterLogin() {
+  router.push(destination.value);
 }
 
 function clearChallengeExpiryTimer() {
@@ -619,6 +625,9 @@ onUnmounted(() => {
           </div>
           <p v-else class="dd-text-muted">{{ t('loginView.noMethods') }}</p>
         </div>
+      </div>
+      <div v-if="destinationPath && destinationPath !== ROUTES.DASHBOARD" data-test="login-destination" class="dd-bg-elevated px-6 py-3 text-xs dd-text-secondary text-center">
+        {{ t('loginView.destination') }} <bdi class="break-all font-semibold">{{ destinationPath }}</bdi>
       </div>
       </div>
     </Transition>

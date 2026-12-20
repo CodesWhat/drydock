@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppStatusIndicator from '@/components/AppStatusIndicator.vue';
-import StatusDot from '@/components/StatusDot.vue';
 import type { DashboardVulnerabilityRow } from '../dashboardTypes';
 
 interface SecuritySeverityTotals {
@@ -13,13 +12,12 @@ interface SecuritySeverityTotals {
 }
 
 interface Props {
-  donutCircumference: number;
   editMode: boolean;
-  securityCleanArcLength: number;
+  securityCleanPercent: number;
   securityCleanCount: number;
-  securityIssueArcLength: number;
+  securityIssuePercent: number;
   securityIssueCount: number;
-  securityNotScannedArcLength: number;
+  securityNotScannedPercent: number;
   securityNotScannedCount: number;
   securitySeverityTotals: SecuritySeverityTotals;
   securityTotalCount: number;
@@ -27,9 +25,29 @@ interface Props {
   vulnerabilities: DashboardVulnerabilityRow[];
 }
 
-defineProps<Props>();
+const props = defineProps<Props>();
 
 const { t } = useI18n();
+const coverageRows = computed(() => [
+  {
+    label: t('dashboardView.securityOverview.issues'),
+    count: props.securityIssueCount,
+    percent: props.securityIssuePercent,
+    color: 'var(--dd-danger)',
+  },
+  {
+    label: t('dashboardView.securityOverview.notScanned'),
+    count: props.securityNotScannedCount,
+    percent: props.securityNotScannedPercent,
+    color: 'var(--dd-neutral)',
+  },
+  {
+    label: t('dashboardView.securityOverview.clean'),
+    count: props.securityCleanCount,
+    percent: props.securityCleanPercent,
+    color: 'var(--dd-success)',
+  },
+]);
 
 const emit = defineEmits<{
   viewAll: [];
@@ -104,47 +122,18 @@ watchEffect(() => {
       <AppButton size="compact" variant="link-secondary" weight="medium" class="text-2xs-plus" @click="handleViewAll">{{ t('dashboardView.viewAll') }}</AppButton>
     </div>
 
-    <div class="flex-1 min-h-0 overflow-hidden p-5 flex flex-col items-center justify-center relative">
+    <div class="flex-1 min-h-0 overflow-auto px-3 py-2 flex flex-col items-center relative">
       <!-- Drag handle when header is hidden — pinned top-left -->
       <div v-if="!showHeader && editMode" class="drag-handle dd-drag-handle absolute top-2 left-2 z-10" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six" :size="14" /></div>
 
-      <!-- Donut chart — always visible -->
-      <div class="flex items-center justify-center" :class="showLegend ? 'mb-5' : ''">
-        <div class="relative" :style="{ width: showLegend ? '140px' : '100px', height: showLegend ? '140px' : '100px' }">
-          <svg viewBox="0 0 120 120" class="w-full h-full" style="transform: rotate(-90deg);">
-            <circle cx="60" cy="60" r="48" fill="none" stroke="var(--dd-border-strong)" stroke-width="14" />
-            <circle cx="60" cy="60" r="48" fill="none" stroke="var(--dd-success)" stroke-width="14"
-              stroke-linecap="round" class="donut-ring"
-              :stroke-dasharray="securityCleanArcLength + ' ' + donutCircumference" />
-            <circle v-if="securityIssueCount > 0" cx="60" cy="60" r="48" fill="none" stroke="var(--dd-danger)" stroke-width="14"
-              stroke-linecap="round" class="donut-ring"
-              :stroke-dasharray="securityIssueArcLength + ' ' + donutCircumference"
-              :stroke-dashoffset="-securityCleanArcLength" />
-            <circle v-if="securityNotScannedCount > 0" cx="60" cy="60" r="48" fill="none" stroke="var(--dd-neutral)" stroke-width="14"
-              stroke-linecap="round" class="donut-ring"
-              :stroke-dasharray="securityNotScannedArcLength + ' ' + donutCircumference"
-              :stroke-dashoffset="-(securityCleanArcLength + securityIssueArcLength)" />
-          </svg>
-          <div class="absolute inset-0 flex flex-col items-center justify-center">
-            <span class="text-xl font-bold dd-text">{{ securityTotalCount }}</span>
-            <span class="text-2xs dd-text-muted">{{ t('dashboardView.securityOverview.images') }}</span>
+      <div class="w-full text-xs dd-text tabular-nums" :class="showBreakdown?'mb-3':''">
+        <div v-if="showLegend" class="font-semibold mb-1">{{ securityTotalCount }} {{ t('dashboardView.securityOverview.images') }}</div>
+        <div v-for="row in coverageRows" :key="row.label" data-test="coverage-row" class="grid grid-cols-[minmax(0,1fr)_1fr_auto] items-center gap-2 py-0.5">
+          <span class="truncate" :title="row.label">{{ row.label }}</span>
+          <div aria-hidden="true" class="h-1.5 dd-bg-elevated rounded-full overflow-hidden">
+            <div class="h-full rounded-full" :style="{width:row.percent+'%',backgroundColor:row.color}" />
           </div>
-        </div>
-      </div>
-
-      <!-- Legend -->
-      <div v-if="showLegend" class="flex justify-center gap-5" :class="showBreakdown ? 'mb-5' : ''">
-        <div class="flex items-center gap-1.5">
-          <StatusDot color="var(--dd-success)" size="lg" />
-          <span class="text-2xs-plus dd-text-secondary">{{ securityCleanCount }} {{ t('dashboardView.securityOverview.clean') }}</span>
-        </div>
-        <div v-if="securityIssueCount > 0" class="flex items-center gap-1.5">
-          <StatusDot color="var(--dd-danger)" size="lg" />
-          <span class="text-2xs-plus dd-text-secondary">{{ securityIssueCount }} {{ t('dashboardView.securityOverview.issues') }}</span>
-        </div>
-        <div v-if="securityNotScannedCount > 0" class="flex items-center gap-1.5">
-          <StatusDot color="var(--dd-neutral)" size="lg" />
-          <span class="text-2xs-plus dd-text-secondary">{{ securityNotScannedCount }} {{ t('dashboardView.securityOverview.notScanned') }}</span>
+          <span class="min-w-6 text-end">{{ row.count }}</span>
         </div>
       </div>
 

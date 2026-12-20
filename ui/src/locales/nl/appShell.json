@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Inventaris",
+        "fleet": "Vloot",
+        "automation": "Automatisering",
+        "activity": "Activiteit",
+        "shortcuts": "Paginasnelkoppelingen",
+        "failedDeliveries": "Mislukte leveringen",
         "apiExplorer": "API-verkenner",
         "dashboard": "Dashboard",
         "dashboardFallback": "Dashboard",

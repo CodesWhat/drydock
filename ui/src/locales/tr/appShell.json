@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Envanter",
+        "fleet": "Filo",
+        "automation": "Otomasyon",
+        "activity": "Etkinlik",
+        "shortcuts": "Sayfa kısayolları",
+        "failedDeliveries": "Başarısız teslimatlar",
         "apiExplorer": "API Gezgini",
         "dashboard": "Pano",
         "dashboardFallback": "Pano",

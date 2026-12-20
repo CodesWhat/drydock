@@ -40,6 +40,7 @@ import DashboardRecentUpdatesWidget from './dashboard/components/DashboardRecent
 import DashboardResourceUsageWidget from './dashboard/components/DashboardResourceUsageWidget.vue';
 import DashboardSecurityOverviewWidget from './dashboard/components/DashboardSecurityOverviewWidget.vue';
 import DashboardUpdateBreakdownWidget from './dashboard/components/DashboardUpdateBreakdownWidget.vue';
+import { reorderDashboardLayout } from './dashboard/dashboardGridLayout';
 import DashboardGrid from './dashboard/components/DashboardGrid.vue';
 import {
   DASHBOARD_WIDGET_META,
@@ -70,14 +71,9 @@ const { updateMode } = useUpdateMode();
 const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
 const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
   useOperationDisplayHold();
-const { isMobile, windowNarrow } = useBreakpoints();
+const { isMobile } = useBreakpoints();
 const dashboardScrollEl = ref<HTMLElement | null>(null);
-// Responsive grid margins: slightly wider vertical gaps on touch screens for scroll room
-const gridMargin = computed<[number, number]>(() => {
-  if (isMobile.value) return [10, 20]; // < 768px: tighter horizontal, taller vertical for touch
-  if (windowNarrow.value) return [14, 18]; // < 1024px: tablet
-  return [16, 16]; // desktop
-});
+const gridMargin: [number, number] = [8, 8];
 const dashboardUpdateInProgress = ref<string | null>(null);
 const dashboardUpdatingById = ref<Map<string, true>>(new Map());
 const dashboardUpdateAllInProgress = ref(false);
@@ -118,7 +114,9 @@ const {
   isWidgetVisible,
   layout,
   responsiveLayouts,
-  resetAll,
+  choosePreset,
+  compactLayout,
+  cancelEdit,
   toggleEditMode,
   toggleWidgetVisibility,
 } = useDashboardWidgetOrder();
@@ -162,7 +160,7 @@ function closeWidgetPanel() {
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && editMode.value) {
     stopDashboardDragAutoScroll();
-    editMode.value = false;
+    cancelEdit();
     showWidgetPanel.value = false;
   }
 }
@@ -218,16 +216,15 @@ const {
 });
 
 const {
-  DONUT_CIRCUMFERENCE,
   getUpdateKindColor,
   getUpdateKindIcon,
   getUpdateKindMutedColor,
   recentUpdates,
-  securityCleanArcLength,
+  securityCleanPercent,
   securityCleanCount,
-  securityIssueArcLength,
+  securityIssuePercent,
   securityIssueCount,
-  securityNotScannedArcLength,
+  securityNotScannedPercent,
   securityNotScannedCount,
   securitySeverityTotals,
   securityTotalCount,
@@ -600,6 +597,25 @@ onUnmounted(() => {
 
 // Widget metadata for customize panel
 const allWidgetMeta = DASHBOARD_WIDGET_META;
+const visibleWidgets = computed(() =>
+  layout.value.filter((item) => isWidgetVisible(item.i)).sort((a, b) => a.y - b.y || a.x - b.x),
+);
+function moveTo(id: DashboardWidgetId, event: Event) {
+  const target = visibleWidgets.value[Number((event.target as HTMLSelectElement).value)];
+  if (target)
+    layout.value = reorderDashboardLayout(
+      layout.value,
+      id,
+      target.i,
+      GRID_COLS[currentBreakpoint.value]!,
+      { hiddenIds: hiddenWidgets.value },
+    );
+}
+function discardLayout() {
+  stopDashboardDragAutoScroll();
+  cancelEdit();
+  closeWidgetPanel();
+}
 
 function widgetSizes(id: DashboardWidgetId): string[] {
   const meta = DASHBOARD_WIDGET_META.find((w) => w.id === id);
@@ -870,7 +886,7 @@ function confirmDashboardUpdateAll() {
               v-if="isStatWidget(item.i)"
               :type="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : undefined"
               :aria-label="(statById.get(item.i as DashboardWidgetId)?.label ?? '') + ': ' + (statById.get(item.i as DashboardWidgetId)?.value ?? '')"
-              class="stat-card dd-rounded px-4 py-2.5 text-left cursor-default relative w-full"
+              class="stat-card dd-rounded px-3 py-1.5 text-start cursor-default relative w-full"
               :class="[
                 editMode ? 'm-[3px] h-[calc(100%-6px)]' : 'h-full',
                 !editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'cursor-pointer hover:dd-bg-elevated' : '',
@@ -880,11 +896,11 @@ function confirmDashboardUpdateAll() {
               <div v-if="editMode" class="drag-handle dd-drag-handle absolute top-1.5 left-1/2 -translate-x-1/2 z-10" v-tooltip.top="t('dashboardView.dragToReorder')">
                 <AppIcon name="ph:dots-six" :size="14" />
               </div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-2xs-plus font-medium uppercase tracking-wider dd-text-muted">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-2xs-plus font-medium dd-text-muted">
                   {{ statById.get(item.i as DashboardWidgetId)?.label }}
                 </span>
-                <div class="w-9 h-9 dd-rounded flex items-center justify-center"
+                <div class="w-7 h-7 shrink-0 dd-rounded flex items-center justify-center"
                      :style="{ backgroundColor: statById.get(item.i as DashboardWidgetId)?.colorMuted, color: statById.get(item.i as DashboardWidgetId)?.color }">
                   <AppIcon :name="statById.get(item.i as DashboardWidgetId)?.icon ?? 'dashboard'" :size="20" />
                 </div>
@@ -921,12 +937,11 @@ function confirmDashboardUpdateAll() {
             <DashboardSecurityOverviewWidget
               v-else-if="item.i === 'security-overview'"
               class="h-full"
-              :donut-circumference="DONUT_CIRCUMFERENCE"
-              :security-clean-arc-length="securityCleanArcLength"
+              :security-clean-percent="securityCleanPercent"
               :security-clean-count="securityCleanCount"
-              :security-issue-arc-length="securityIssueArcLength"
+              :security-issue-percent="securityIssuePercent"
               :security-issue-count="securityIssueCount"
-              :security-not-scanned-arc-length="securityNotScannedArcLength"
+              :security-not-scanned-percent="securityNotScannedPercent"
               :security-not-scanned-count="securityNotScannedCount"
               :security-severity-totals="securitySeverityTotals"
               :security-total-count="securityTotalCount"
@@ -988,14 +1003,14 @@ function confirmDashboardUpdateAll() {
     <!-- Customize panel -->
     <aside
       v-if="showWidgetPanel"
-      class="shrink-0 flex flex-col dd-rounded overflow-hidden"
-      :class="isMobile ? 'fixed top-0 right-0 z-50' : 'sticky top-0 mr-2'"
+      class="fixed z-50 shrink-0 flex flex-col dd-rounded overflow-hidden shadow-xl"
+      :class="isMobile ? 'bottom-0 inset-x-0' : 'top-16 end-3'"
       :style="{
-        width: isMobile ? '100%' : 'var(--dd-layout-sidebar-expanded-width)',
-        minWidth: isMobile ? undefined : 'var(--dd-layout-sidebar-expanded-width)',
+        width: isMobile ? '100%' : '20rem',
+        minWidth: isMobile ? undefined : '20rem',
         maxWidth: isMobile ? '100%' : undefined,
         backgroundColor: 'var(--dd-bg-card)',
-        height: isMobile ? '100vh' : 'calc(100vh - var(--dd-layout-main-viewport-offset))',
+        height: isMobile ? '85dvh' : 'min(44rem, calc(100dvh - 5rem))',
       }">
       <div class="shrink-0 px-4 py-3 flex items-center justify-between"
            :style="{ borderBottom: '1px solid var(--dd-border)' }">
@@ -1013,6 +1028,11 @@ function confirmDashboardUpdateAll() {
       </div>
 
       <div class="flex-1 overflow-y-auto overscroll-contain dd-scroll-stable dd-touch-scroll p-3 space-y-1">
+        <div class="flex flex-wrap gap-1 pb-2">
+          <button v-for="preset in (['default','updates','security'] as const)" :key="preset" type="button" class="text-xs px-2 py-1 dd-bg-elevated dd-rounded" :data-preset="preset" @click="choosePreset(preset)">
+            {{ preset === 'default' ? t('dashboardView.widgetPanel.resetToDefault') : preset === 'updates' ? t('dashboardView.widgets.statUpdates') : t('appShell.layout.nav.security') }}
+          </button>
+        </div>
         <label
           v-for="widget in allWidgetMeta"
           :key="widget.id"
@@ -1034,14 +1054,20 @@ function confirmDashboardUpdateAll() {
           </span>
         </label>
 
-        <div class="pt-3 mt-2" :style="{ borderTop: '1px solid var(--dd-border)' }">
-          <AppButton
-            size="none" variant="plain" weight="none"
-            class="w-full px-2.5 py-1.5 dd-rounded text-2xs font-semibold transition-colors dd-text-muted hover:dd-text hover:dd-bg-elevated text-center"
-            @click="resetAll">
-            {{ t('dashboardView.widgetPanel.resetToDefault') }}
-          </AppButton>
-        </div>
+        <details class="px-2 py-1 text-xs">
+          <summary class="cursor-pointer">{{ t('dashboardView.widgetPanel.reorder') }}</summary>
+          <label v-for="(item,index) in visibleWidgets" :key="item.i" class="flex items-center justify-between py-1">
+            {{ t(allWidgetMeta.find(widget=>widget.id===item.i)!.labelKey) }}
+            <select class="dd-bg-elevated px-2 py-1 dd-rounded" :value="index" @change="moveTo(item.i,$event)">
+              <option v-for="n in visibleWidgets.length" :key="n" :value="n-1">{{ n }}</option>
+            </select>
+          </label>
+        </details>
+        <button type="button" class="w-full py-2 text-xs hover:dd-bg-elevated" @click="compactLayout">{{ t('dashboardView.widgetPanel.compact') }}</button>
+      </div>
+      <div class="flex shrink-0 gap-2 p-3">
+        <button type="button" class="flex-1 py-2 text-xs dd-rounded dd-bg-elevated" @click="discardLayout">{{ t('common.cancel') }}</button>
+        <button type="button" class="flex-1 py-2 text-xs dd-rounded" style="background:var(--dd-primary);color:var(--dd-primary-fg)" @click="handleToggleEditMode">{{ t('common.save') }}</button>
       </div>
     </aside>
     </div>

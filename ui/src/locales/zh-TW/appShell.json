@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "清單",
+        "fleet": "叢集",
+        "automation": "自動化",
+        "activity": "活動",
+        "shortcuts": "頁面捷徑",
+        "failedDeliveries": "傳送失敗",
         "apiExplorer": "API 瀏覽器",
         "dashboard": "儀表板",
         "dashboardFallback": "儀表板",

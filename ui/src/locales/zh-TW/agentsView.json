@@ -66,7 +66,6 @@
         "emptyMessage": "當前篩選條件下沒有日誌條目。",
         "lastFetched": "最後取得時間：{time}",
         "entries": "{count} 條記錄",
-        "statusLive": "線上",
         "statusOffline": "離線",
         "loadError": "無法載入代理日誌"
       },

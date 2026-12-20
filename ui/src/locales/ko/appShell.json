@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "인벤토리",
+        "fleet": "플릿",
+        "automation": "자동화",
+        "activity": "활동",
+        "shortcuts": "페이지 바로가기",
+        "failedDeliveries": "전송 실패",
         "apiExplorer": "API 탐색기",
         "dashboard": "대시보드",
         "dashboardFallback": "대시보드",

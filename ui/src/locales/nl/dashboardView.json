@@ -11,6 +11,8 @@
       "customize": "Dashboard aanpassen"
     },
     "widgetPanel": {
+      "reorder": "Herschikken",
+      "compact": "Lege rijen verwijderen",
       "title": "Widgets",
       "closePanel": "Sluit paneel",
       "resetToDefault": "Terugzetten naar standaard"

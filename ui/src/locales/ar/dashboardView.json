@@ -11,6 +11,8 @@
       "customize": "تخصيص لوحة التحكم"
     },
     "widgetPanel": {
+      "reorder": "إعادة الترتيب",
+      "compact": "إزالة الصفوف الفارغة",
       "title": "الأدوات",
       "closePanel": "إغلاق اللوحة",
       "resetToDefault": "إعادة الضبط الافتراضي"

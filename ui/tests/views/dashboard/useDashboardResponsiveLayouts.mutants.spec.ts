@@ -23,7 +23,7 @@ function findItem(
 }
 
 // The canonical lg position of host-status in the default layout.
-const HOST_STATUS_LG_DEFAULT = { x: 8, y: 6, w: 4, h: 6 };
+const HOST_STATUS_LG_DEFAULT = { x: 8, y: 13, w: 4, h: 9 };
 
 beforeEach(() => {
   preferences.dashboard.widgetOrder = [...DASHBOARD_WIDGET_IDS];

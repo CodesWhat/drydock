@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "After sign-in",
     "heading": "Sign in to Drydock",
     "username": {
       "label": "Username",

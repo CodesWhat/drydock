@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Inventário",
+        "fleet": "Frota",
+        "automation": "Automação",
+        "activity": "Atividade",
+        "shortcuts": "Atalhos da página",
+        "failedDeliveries": "Falhas de entrega",
         "apiExplorer": "Explorador de API",
         "dashboard": "Dashboard",
         "dashboardFallback": "Dashboard",

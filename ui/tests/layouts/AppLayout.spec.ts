@@ -451,8 +451,8 @@ describe('AppLayout', () => {
         setI18nLocale(locale);
         await flushPromises();
 
-        expect(wrapper.get('header nav > span.font-medium').text()).toBe(
-          i18n.global.t('appShell.layout.nav.dashboard'),
+        expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(
+          i18n.global.t('appShell.layout.nav.activity'),
         );
         expect(wrapper.get('.user-menu-wrapper .truncate').text()).toBe(user);
         expect(mockGetUser).toHaveBeenCalledTimes(1);
@@ -482,32 +482,43 @@ describe('AppLayout', () => {
   });
 
   describe('layout spacing', () => {
-    it('lists Fleet Health as its own top-level nav item (#1686)', async () => {
+    it('opens fleet health from the grouped Fleet entry', async () => {
       const wrapper = mountLayout();
       mountedWrappers.push(wrapper);
       await flushPromises();
 
       const navItem = wrapper
         .findAll('.nav-item-wrapper')
-        .find((candidate) => candidate.text().includes('Fleet Health'));
+        .find((candidate) => candidate.text().includes('Fleet'));
 
       expect(navItem).toBeDefined();
       await navItem?.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith('/fleet');
     });
 
-    it('labels the notification delivery queue as Outbox with an outbox icon', async () => {
-      const wrapper = mountLayout();
-      mountedWrappers.push(wrapper);
-      await flushPromises();
-
-      const navItem = wrapper
-        .findAll('.nav-item-wrapper')
-        .find((candidate) => candidate.text().includes('Outbox'));
-
-      expect(navItem).toBeDefined();
-      expect(navItem?.text()).not.toContain('Notification outbox');
-      expect(navItem?.find('.app-icon-stub').attributes('data-icon')).toBe('outbox');
+    it.each([
+      ['/notifications/outbox', 'Activity', 'Outbox'],
+      ['/agents', 'Fleet', 'Agents'],
+      ['/images', 'Inventory', 'Images'],
+      ['/triggers', 'Automation', 'Triggers'],
+      ['/containers/abc123/logs', 'Activity', 'System Logs'],
+    ])('groups %s and marks the active tab', async (path, group, tab) => {
+      const previous = mockRoute.path;
+      mockRoute.path = path;
+      try {
+        const wrapper = mountLayout();
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+        expect(wrapper.get('aside nav [aria-current]').text()).toContain(group);
+        expect(wrapper.get('.workspace-tabs [aria-current]').text()).toBe(tab);
+        expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(group);
+        const menu = wrapper.get('details');
+        menu.element.setAttribute('open', '');
+        await menu.trigger('keydown', { key: 'Escape' });
+        expect(menu.element.hasAttribute('open')).toBe(false);
+      } finally {
+        mockRoute.path = previous;
+      }
     });
 
     it('applies asymmetric horizontal padding on main: ps-6 start, pe-[9px] end', async () => {

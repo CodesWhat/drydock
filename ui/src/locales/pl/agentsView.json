@@ -66,7 +66,6 @@
         "emptyMessage": "Nie znaleziono wpisów dziennika dla bieżących filtrów.",
         "lastFetched": "Ostatnio pobrane: {time}",
         "entries": "{count} wpisy",
-        "statusLive": "Na żywo",
         "statusOffline": "Nieaktywny",
         "loadError": "Nie udało się załadować dzienników agentów"
       },

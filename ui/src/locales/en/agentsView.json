@@ -65,8 +65,7 @@
         "refresh": "Refresh",
         "emptyMessage": "No log entries found for current filters.",
         "lastFetched": "Last fetched: {time}",
-        "entries": "{count} entries",
-        "statusLive": "Live",
+        "entries": "{count} entries | {count} entry | {count} entries",
         "statusOffline": "Offline",
         "loadError": "Failed to load agent logs"
       },

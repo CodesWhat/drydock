@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Kho",
+        "fleet": "Đội máy",
+        "automation": "Tự động hóa",
+        "activity": "Hoạt động",
+        "shortcuts": "Lối tắt trang",
+        "failedDeliveries": "Gửi thất bại",
         "apiExplorer": "Trình khám phá API",
         "dashboard": "Bảng điều khiển",
         "dashboardFallback": "Bảng điều khiển",

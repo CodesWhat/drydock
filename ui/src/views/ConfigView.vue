@@ -101,26 +101,31 @@ function tabFromQuery(): SettingsTab {
     : 'general';
 }
 
-const activeSettingsTab = ref<SettingsTab>(tabFromQuery());
-
-watch(
-  () => route.query.tab,
-  () => {
-    activeSettingsTab.value = tabFromQuery();
-  },
-);
-
-const { isAdmin } = useCan();
+const { isAdmin, canManageApiKeys } = useCan();
 
 const settingsTabs = computed(() => [
-  { id: 'general' as const, label: t('configView.tabs.general'), icon: 'settings' },
+  ...(isAdmin.value
+    ? [{ id: 'general' as const, label: t('configView.tabs.general'), icon: 'settings' }]
+    : []),
   { id: 'appearance' as const, label: t('configView.tabs.appearance'), icon: 'config' },
   { id: 'profile' as const, label: t('configView.tabs.profile'), icon: 'user' },
-  { id: 'apiKeys' as const, label: t('configView.tabs.apiKeys'), icon: 'key' },
-  { id: 'groupPolicies' as const, label: t('groupPolicyEditor.tab'), icon: 'containers' },
+  ...(canManageApiKeys.value
+    ? [{ id: 'apiKeys' as const, label: t('configView.tabs.apiKeys'), icon: 'key' }]
+    : []),
+  ...(isAdmin.value
+    ? [{ id: 'groupPolicies' as const, label: t('groupPolicyEditor.tab'), icon: 'containers' }]
+    : []),
   // Hidden for a known non-admin; unknown authority shows it, the API still enforces the role.
   ...(isAdmin.value ? [{ id: 'users' as const, label: t('usersTab.tab'), icon: 'user' }] : []),
 ]);
+
+const activeSettingsTab = computed(() => {
+  const tab = tabFromQuery();
+  return settingsTabs.value.some((item) => item.id === tab) ? tab : 'profile';
+});
+watch(activeSettingsTab, (tab) => {
+  if (tab !== tabFromQuery()) void router.replace({ query: { tab } });
+});
 
 const radiusPresets = computed(() =>
   RADIUS_PRESET_VALUES.map((preset) => ({
@@ -449,7 +454,7 @@ function handleSelectIconLibrary(library: string) {
     <AppTabBar
       :tabs="settingsTabs"
       :model-value="activeSettingsTab"
-      class="mb-6"
+      class="mb-6 flex-wrap"
       @update:model-value="router.replace({ query: { tab: $event } })"
     />
 

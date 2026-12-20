@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "Sau khi đăng nhập",
     "heading": "Đăng nhập vào Drydock",
     "username": {
       "label": "Tên đăng nhập",

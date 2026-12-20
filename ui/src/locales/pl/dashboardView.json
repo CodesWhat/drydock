@@ -11,6 +11,8 @@
       "customize": "Dostosuj pulpit nawigacyjny"
     },
     "widgetPanel": {
+      "reorder": "Zmień kolejność",
+      "compact": "Usuń puste wiersze",
       "title": "Widżety",
       "closePanel": "Zamknij panel",
       "resetToDefault": "Przywróć ustawienia domyślne"

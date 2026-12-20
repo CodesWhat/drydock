@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Inventar",
+        "fleet": "Flotte",
+        "automation": "Automatisierung",
+        "activity": "Aktivität",
+        "shortcuts": "Seitenverknüpfungen",
+        "failedDeliveries": "Fehlgeschlagene Zustellungen",
         "apiExplorer": "API-Explorer",
         "dashboard": "Dashboard",
         "dashboardFallback": "Dashboard",

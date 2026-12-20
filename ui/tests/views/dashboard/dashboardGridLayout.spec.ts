@@ -85,16 +85,16 @@ describe('dashboardGridLayout', () => {
       expect(packDashboardLayout(packed, 12, { hiddenIds })).toEqual(packed);
     });
 
-    it('drops Security on Registries into an exact swap of the row', () => {
-      const result = reorderDashboardLayout(defaults(), 'stat-security', 'stat-registries', 12, {
+    it('drops Security on Containers into an exact swap of the row', () => {
+      const result = reorderDashboardLayout(defaults(), 'stat-security', 'stat-containers', 12, {
         hiddenIds,
       });
       const after = byId(result);
       const before = byId(defaults());
-      expect(pos(after.get('stat-containers'))).toEqual({ x: 0, y: 0 });
-      expect(pos(after.get('stat-registries'))).toEqual({ x: 3, y: 0 });
+      expect(pos(after.get('stat-approvals'))).toEqual({ x: 0, y: 0 });
+      expect(pos(after.get('stat-containers'))).toEqual({ x: 9, y: 0 });
       expect(pos(after.get('stat-security'))).toEqual({ x: 6, y: 0 });
-      expect(pos(after.get('stat-updates'))).toEqual({ x: 9, y: 0 });
+      expect(pos(after.get('stat-updates'))).toEqual({ x: 3, y: 0 });
       for (const [id, item] of before) {
         if (!id.startsWith('stat-')) expect(after.get(id)).toEqual(item);
       }

@@ -25,13 +25,25 @@ const agentLogDetailSpecs: AgentLogEntrySpec[] = [
   { offsetMs: 60000, level: 'info', message: 'Watch cycle completed' },
 ];
 
-function buildAgentLogEntries(specs: AgentLogEntrySpec[]) {
+function buildAgentLogEntries(specs: AgentLogEntrySpec[], request: Request) {
+  const query = new URL(request.url).searchParams;
+  const level = query.get('level');
+  const component = query.get('component');
+  const tail = Number(query.get('tail')) || specs.length;
   const now = Date.now();
-  return specs.map((spec) => ({
-    timestamp: new Date(now - spec.offsetMs).toISOString(),
-    level: spec.level,
-    message: spec.message,
-  }));
+  return specs
+    .map((spec) => ({
+      timestamp: new Date(now - spec.offsetMs).toISOString(),
+      displayTimestamp: new Date(now - spec.offsetMs).toISOString().slice(11, 19),
+      component: spec.message.startsWith('Registry') ? 'registry' : 'watcher',
+      level: spec.level,
+      message: spec.message,
+    }))
+    .filter(
+      (entry) =>
+        (!level || entry.level === level) && (!component || entry.component.includes(component)),
+    )
+    .slice(-tail);
 }
 
 export const agentHandlers = [
@@ -40,10 +52,10 @@ export const agentHandlers = [
     const data = agents.map((agent) => ({ name: agent.name }));
     return HttpResponse.json({ data, total: data.length });
   }),
-  http.get('/api/v1/agents/:name/log', () =>
-    HttpResponse.json({ entries: buildAgentLogEntries(agentLogSummarySpecs) }),
+  http.get('/api/v1/agents/:name/log', ({ request }) =>
+    HttpResponse.json(buildAgentLogEntries(agentLogSummarySpecs, request)),
   ),
-  http.get('/api/v1/agents/:name/log/entries', () =>
-    HttpResponse.json({ entries: buildAgentLogEntries(agentLogDetailSpecs) }),
+  http.get('/api/v1/agents/:name/log/entries', ({ request }) =>
+    HttpResponse.json(buildAgentLogEntries(agentLogDetailSpecs, request)),
   ),
 ];

@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "Na het aanmelden",
     "heading": "Aanmelden bij Drydock",
     "username": {
       "label": "Gebruikersnaam",

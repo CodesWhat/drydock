@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "Girişten sonra",
     "heading": "Drydock'ta oturum açın",
     "username": {
       "label": "Kullanıcı adı",

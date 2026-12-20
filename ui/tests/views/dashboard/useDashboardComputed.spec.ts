@@ -1845,11 +1845,11 @@ describe('useDashboardComputed recent updates', () => {
     expect(secondRows.every((r) => r.name === 'api')).toBe(true);
   });
 
-  it('returns zero arc lengths when there are no security entries', () => {
+  it('returns zero percentages when there are no security entries', () => {
     const state = createState({ containers: [] });
 
-    expect(state.securityIssueArcLength.value).toBe(0);
-    expect(state.securityNotScannedArcLength.value).toBe(0);
+    expect(state.securityIssuePercent.value).toBe(0);
+    expect(state.securityNotScannedPercent.value).toBe(0);
   });
 });
 

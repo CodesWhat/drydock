@@ -26,6 +26,15 @@ function factory(props: Record<string, unknown> = {}) {
 }
 
 describe('AgentDetailLogsTab coverage', () => {
+  it('keeps connection state separate from snapshot refresh errors', async () => {
+    const wrapper = factory({ error: 'Failed to load agent logs' });
+    expect(wrapper.text()).toContain('Connected');
+    expect(wrapper.text()).not.toContain('Live');
+    expect(wrapper.text()).toContain('Failed to load agent logs');
+    await wrapper.setProps({ error: '' });
+    expect(wrapper.text()).toContain('1 entry');
+  });
+
   it('shows the offline state in the footer when the agent is disconnected', () => {
     const wrapper = factory({ status: 'disconnected' });
 

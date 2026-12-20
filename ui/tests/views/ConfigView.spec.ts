@@ -1280,6 +1280,18 @@ describe('ConfigView', () => {
       expect(w.findAll('button').some((b) => b.text() === 'Users')).toBe(false);
     });
 
+    it('removes admin forms when authority changes while viewing Users', async () => {
+      setCurrentAuthority({ role: 'admin', scopes: ['read', 'admin'] });
+      mockRouteQuery.value = { tab: 'users' };
+      const w = factory();
+      await vi.waitFor(() => expect(w.text()).toContain('No users yet'));
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      await nextTick();
+      expect(w.text()).not.toContain('No users yet');
+      expect(w.findAll('button').map((b) => b.text())).not.toContain('Group policies');
+      expect(w.findAll('button').map((b) => b.text())).not.toContain('API Keys');
+    });
+
     it('renders the users tab from the query param and loads the users', async () => {
       setCurrentAuthority({ role: 'admin', scopes: ['read', 'admin'] });
       mockRouteQuery.value = { tab: 'users' };

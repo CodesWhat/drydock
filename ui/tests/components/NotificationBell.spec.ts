@@ -382,6 +382,18 @@ describe('NotificationBell', () => {
     expect(findDropdown(wrapper).exists()).toBe(false);
   });
 
+  it('opens failed deliveries and closes the bell', async () => {
+    const wrapper = factory();
+    await flushPromises();
+    await openBell(wrapper);
+    await wrapper.get('[data-test="failed-deliveries"]').trigger('click');
+    expect(mockPush).toHaveBeenCalledWith({
+      path: '/notifications/outbox',
+      query: { status: 'dead-letter' },
+    });
+    expect(findDropdown(wrapper).exists()).toBe(false);
+  });
+
   it('navigates to /audit on "Open audit log" footer click', async () => {
     const wrapper = factory();
     await flushPromises();

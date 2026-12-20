@@ -11,6 +11,8 @@
       "customize": "Personalizar dashboard"
     },
     "widgetPanel": {
+      "reorder": "Reordenar",
+      "compact": "Remover linhas vazias",
       "title": "Widgets",
       "closePanel": "Fechar painel",
       "resetToDefault": "Redefinir para padrão"

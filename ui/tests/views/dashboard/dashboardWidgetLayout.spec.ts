@@ -29,8 +29,8 @@ describe('dashboardWidgetLayout', () => {
           item.i.startsWith('stat-') &&
           !DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS.includes(item.i as never),
       );
-      expect(statCards).toHaveLength(5);
-      for (const card of statCards) {
+      expect(statCards).toHaveLength(6);
+      for (const card of statCards.filter((card) => card.y === 0)) {
         expect(card.w).toBe(3);
         expect(card.h).toBe(3);
       }
@@ -39,50 +39,49 @@ describe('dashboardWidgetLayout', () => {
       expect(xPositions).toEqual([0, 3, 6, 9]);
     });
 
-    test('stat-approvals wraps to its own row below the first 4 stats', () => {
+    test('stat-approvals leads the first row', () => {
       const approvals = layout.find((item) => item.i === 'stat-approvals');
       expect(approvals?.x).toBe(0);
-      expect(approvals?.y).toBeGreaterThan(0);
+      expect(approvals?.y).toBe(0);
       expect(approvals?.w).toBe(3);
       expect(approvals?.h).toBe(3);
     });
 
-    test('resource-usage and security-overview have equal height', () => {
-      const resource = layout.find((item) => item.i === 'resource-usage');
+    test('recent-updates and security-overview have equal height', () => {
+      const resource = layout.find((item) => item.i === 'recent-updates');
       const security = layout.find((item) => item.i === 'security-overview');
       expect(resource?.h).toBe(security?.h);
     });
 
-    test('host-status and update-breakdown stack in the right column', () => {
+    test('host-status and images stack in the right column', () => {
       const host = layout.find((item) => item.i === 'host-status');
-      const breakdown = layout.find((item) => item.i === 'update-breakdown');
+      const breakdown = layout.find((item) => item.i === 'stat-images');
+      expect(breakdown?.y).toBe(host!.y + host!.h);
       expect(host?.x).toBe(8);
       expect(breakdown?.x).toBe(8);
       expect(host?.w).toBe(4);
       expect(breakdown?.w).toBe(4);
     });
 
-    test('recent-updates spans full width at the bottom', () => {
-      const updates = layout.find((item) => item.i === 'recent-updates');
+    test('operations-history spans full width at the bottom', () => {
+      const updates = layout.find((item) => item.i === 'operations-history');
       expect(updates?.x).toBe(0);
       expect(updates?.w).toBe(12);
       const maxY = Math.max(
         ...layout
           .filter(
             (i) =>
-              i.i !== 'recent-updates' &&
+              i.i !== 'operations-history' &&
               !DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS.includes(i.i as never),
           )
           .map((i) => i.y + i.h),
       );
-      expect(updates?.y).toBeGreaterThanOrEqual(maxY);
+      expect(updates?.y).toBe(maxY);
     });
 
     test('opt-in widgets ship hidden and sit below the established layout', () => {
       expect([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS].sort()).toEqual([
-        'operations-history',
         'recent-activity',
-        'stat-images',
         'stat-triggers',
         'stat-watchers',
       ]);

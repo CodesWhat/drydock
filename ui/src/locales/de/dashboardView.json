@@ -11,6 +11,8 @@
       "customize": "Dashboard anpassen"
     },
     "widgetPanel": {
+      "reorder": "Neu anordnen",
+      "compact": "Leere Zeilen entfernen",
       "title": "Widgets",
       "closePanel": "Panel schließen",
       "resetToDefault": "Auf Standard zurücksetzen"

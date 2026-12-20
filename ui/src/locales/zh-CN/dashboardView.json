@@ -11,6 +11,8 @@
       "customize": "自定义仪表盘"
     },
     "widgetPanel": {
+      "reorder": "重新排序",
+      "compact": "移除空行",
       "title": "小部件",
       "closePanel": "关闭面板",
       "resetToDefault": "重置为默认"

@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "ログイン後の移動先",
     "heading": "Drydock にサインイン",
     "username": {
       "label": "ユーザー名",

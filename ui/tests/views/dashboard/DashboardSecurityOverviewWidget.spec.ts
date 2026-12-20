@@ -22,13 +22,12 @@ function makeVulnerability(overrides: VulnerabilityRowOverrides = {}) {
 function mountWidget(overrides: Record<string, unknown> = {}) {
   return mountWithPlugins(DashboardSecurityOverviewWidget, {
     props: {
-      donutCircumference: 301.6,
       editMode: false,
-      securityCleanArcLength: 200,
+      securityCleanPercent: 67,
       securityCleanCount: 4,
-      securityIssueArcLength: 60,
+      securityIssuePercent: 20,
       securityIssueCount: 2,
-      securityNotScannedArcLength: 0,
+      securityNotScannedPercent: 0,
       securityNotScannedCount: 0,
       securitySeverityTotals: { critical: 1, high: 1, medium: 0, low: 0 },
       securityTotalCount: 6,

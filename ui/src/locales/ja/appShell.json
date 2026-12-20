@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "インベントリ",
+        "fleet": "フリート",
+        "automation": "自動化",
+        "activity": "アクティビティ",
+        "shortcuts": "ページのショートカット",
+        "failedDeliveries": "配信失敗",
         "apiExplorer": "APIエクスプローラー",
         "dashboard": "ダッシュボード",
         "dashboardFallback": "ダッシュボード",

@@ -11,6 +11,8 @@
       "customize": "自訂儀表板"
     },
     "widgetPanel": {
+      "reorder": "重新排序",
+      "compact": "移除空白列",
       "title": "小工具",
       "closePanel": "關閉面板",
       "resetToDefault": "重設為預設"

@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Інвентар",
+        "fleet": "Парк",
+        "automation": "Автоматизація",
+        "activity": "Активність",
+        "shortcuts": "Посилання сторінки",
+        "failedDeliveries": "Невдалі доставки",
         "apiExplorer": "Оглядач API",
         "dashboard": "Панель керування",
         "dashboardFallback": "Панель керування",

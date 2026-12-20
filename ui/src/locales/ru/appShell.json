@@ -70,6 +70,12 @@
     },
     "layout": {
       "nav": {
+        "inventory": "Инвентарь",
+        "fleet": "Парк",
+        "automation": "Автоматизация",
+        "activity": "Активность",
+        "shortcuts": "Ссылки страницы",
+        "failedDeliveries": "Ошибки доставки",
         "apiExplorer": "Обозреватель API",
         "dashboard": "Панель управления",
         "dashboardFallback": "Панель управления",

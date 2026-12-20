@@ -11,6 +11,8 @@
       "customize": "Personnaliser le tableau de bord"
     },
     "widgetPanel": {
+      "reorder": "Réorganiser",
+      "compact": "Supprimer les lignes vides",
       "title": "Widgets",
       "closePanel": "Fermer le panneau",
       "resetToDefault": "Réinitialiser par défaut"

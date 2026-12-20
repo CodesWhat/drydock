@@ -24,8 +24,6 @@ import type {
 } from './dashboardTypes';
 import { getWatcherConfiguration } from './watcherConfiguration';
 
-const DONUT_CIRCUMFERENCE = 301.6;
-
 const FILTER_KIND_ANY = 'ANY'.toLowerCase();
 
 function getUpdateBreakdownBucketDefs(): ReadonlyArray<Omit<UpdateBreakdownBucket, 'count'>> {
@@ -463,8 +461,8 @@ function sumSecuritySeverityTotals(aggregates: ImageSecurityAggregate[]): Securi
   );
 }
 
-function computeSecurityArcLength(partialCount: number, totalCount: number): number {
-  return totalCount > 0 ? (partialCount / totalCount) * DONUT_CIRCUMFERENCE : 0;
+function computeSecurityPercent(partialCount: number, totalCount: number): number {
+  return totalCount > 0 ? (partialCount / totalCount) * 100 : 0;
 }
 
 function useSecurityComputed(input: UseDashboardComputedInput) {
@@ -495,26 +493,26 @@ function useSecurityComputed(input: UseDashboardComputedInput) {
 
   const securityTotalCount = computed(() => securityByImage.value.length);
 
-  const securityCleanArcLength = computed(() =>
-    computeSecurityArcLength(securityCleanCount.value, securityTotalCount.value),
+  const securityCleanPercent = computed(() =>
+    computeSecurityPercent(securityCleanCount.value, securityTotalCount.value),
   );
 
-  const securityIssueArcLength = computed(() =>
-    computeSecurityArcLength(securityIssueCount.value, securityTotalCount.value),
+  const securityIssuePercent = computed(() =>
+    computeSecurityPercent(securityIssueCount.value, securityTotalCount.value),
   );
 
-  const securityNotScannedArcLength = computed(() =>
-    computeSecurityArcLength(securityNotScannedCount.value, securityTotalCount.value),
+  const securityNotScannedPercent = computed(() =>
+    computeSecurityPercent(securityNotScannedCount.value, securityTotalCount.value),
   );
 
   return {
     containerMetrics,
     updateContainers,
-    securityCleanArcLength,
+    securityCleanPercent,
     securityCleanCount,
-    securityIssueArcLength,
+    securityIssuePercent,
     securityIssueCount,
-    securityNotScannedArcLength,
+    securityNotScannedPercent,
     securityNotScannedCount,
     securitySeverityTotals,
     securityTotalCount,
@@ -1085,11 +1083,11 @@ export function useDashboardComputed(input: UseDashboardComputedInput) {
   const {
     containerMetrics,
     updateContainers,
-    securityCleanArcLength,
+    securityCleanPercent,
     securityCleanCount,
-    securityIssueArcLength,
+    securityIssuePercent,
     securityIssueCount,
-    securityNotScannedArcLength,
+    securityNotScannedPercent,
     securityNotScannedCount,
     securitySeverityTotals,
     securityTotalCount,
@@ -1102,7 +1100,6 @@ export function useDashboardComputed(input: UseDashboardComputedInput) {
   const { totalUpdates, updateBreakdownBuckets } = useUpdateBreakdownComputed(updateContainers);
 
   return {
-    DONUT_CIRCUMFERENCE,
     getRecentUpdateStatusColor,
     getRecentUpdateStatusIcon,
     getRecentUpdateStatusMutedColor,
@@ -1113,11 +1110,11 @@ export function useDashboardComputed(input: UseDashboardComputedInput) {
     maintenanceWindowWatchers,
     nextMaintenanceWindowByWatcher,
     recentUpdates,
-    securityCleanArcLength,
+    securityCleanPercent,
     securityCleanCount,
-    securityIssueArcLength,
+    securityIssuePercent,
     securityIssueCount,
-    securityNotScannedArcLength,
+    securityNotScannedPercent,
     securityNotScannedCount,
     securitySeverityTotals,
     securityTotalCount,

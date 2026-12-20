@@ -11,6 +11,8 @@
       "customize": "대시보드 사용자 지정"
     },
     "widgetPanel": {
+      "reorder": "순서 변경",
+      "compact": "빈 행 제거",
       "title": "위젯",
       "closePanel": "패널 닫기",
       "resetToDefault": "기본값으로 초기화"

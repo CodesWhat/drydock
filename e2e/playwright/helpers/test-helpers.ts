@@ -142,9 +142,18 @@ async function dismissAnnouncementBanners(page: Page): Promise<void> {
 
 async function clickSidebarNavItem(page: Page, label: string): Promise<void> {
   await dismissAnnouncementBanners(page);
-  const item = page.locator('aside .nav-item').filter({ hasText: label }).first();
+  const groups: Record<string, string[]> = {
+    Inventory: ['Containers', 'Images', 'Registries'],
+    Fleet: ['Fleet Health', 'Hosts', 'Agents'],
+    Automation: ['Watchers', 'Triggers', 'Notifications'],
+    Activity: ['Audit', 'Outbox', 'System Logs'],
+  };
+  const group = Object.keys(groups).find((name) => groups[name].includes(label));
+  const item = page.locator('aside nav').getByRole('button', { name: group ?? label, exact: true });
   await expect(item).toBeVisible();
   await item.click();
+  if (group)
+    await page.locator('.workspace-tabs').getByRole('button', { name: label, exact: true }).click();
 }
 
 function escapeRegExp(value: string): string {

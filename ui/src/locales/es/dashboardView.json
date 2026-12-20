@@ -11,6 +11,8 @@
       "customize": "Personalizar panel"
     },
     "widgetPanel": {
+      "reorder": "Reordenar",
+      "compact": "Eliminar filas vacías",
       "title": "Widgets",
       "closePanel": "Cerrar panel",
       "resetToDefault": "Restablecer predeterminado"

@@ -11,6 +11,8 @@
       "customize": "ダッシュボードをカスタマイズ"
     },
     "widgetPanel": {
+      "reorder": "並べ替え",
+      "compact": "空の行を削除",
       "title": "ウィジェット",
       "closePanel": "パネルを閉じる",
       "resetToDefault": "デフォルトに戻す"

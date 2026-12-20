@@ -6,10 +6,11 @@ import { setI18nLocale } from '@/boot/i18n';
 import LoginView from '@/views/LoginView.vue';
 import { mountWithPlugins } from '../helpers/mount';
 
+const mockQuery: { next?: string } = {};
 const mockPush = vi.fn();
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mockPush }),
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query: mockQuery }),
 }));
 
 vi.mock('@/services/auth', () => ({
@@ -67,6 +68,7 @@ describe('LoginView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPush.mockClear();
+    delete mockQuery.next;
   });
 
   afterEach(() => {
@@ -76,6 +78,12 @@ describe('LoginView', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('shows the destination below the form without its query or fragment', async () => {
+    mockQuery.next = '/approvals?status=pending#details';
+    const wrapper = await mountLogin([{ type: 'basic', name: 'basic' }]);
+    expect(wrapper.get('[data-test="login-destination"]').text()).toBe('After sign-in /approvals');
   });
 
   describe('loading state', () => {

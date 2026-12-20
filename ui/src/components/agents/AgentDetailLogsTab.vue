@@ -68,7 +68,7 @@ const { t } = useI18n();
       empty-class="px-3 py-4 text-2xs-plus dd-text-muted text-center"
     >
       <template #controls>
-        <div class="px-3 py-2 flex flex-wrap items-center gap-2">
+        <div class="px-3 py-2 flex flex-wrap items-center gap-2" style="background:var(--dd-bg-card)">
           <select
             v-model="logLevelFilterModel"
             data-testid="agent-log-level-filter"
@@ -162,11 +162,11 @@ const { t } = useI18n();
 
       <template #footer>
         <div
-          class="shrink-0 px-4 py-2 flex items-center justify-between"
+          class="shrink-0 px-4 py-2 flex flex-wrap items-center gap-2 justify-between"
           :style="{ borderTop: '1px solid var(--dd-log-divider)', backgroundColor: 'var(--dd-log-footer-bg)' }"
         >
           <span class="text-2xs font-medium" style="color: var(--dd-log-text-muted);">
-            {{ t('agentsView.detail.logs.entries', { count: props.logs.length }) }}
+            {{ t('agentsView.detail.logs.entries', props.logs.length) }}
           </span>
           <div class="flex items-center gap-1.5">
             <div
@@ -177,7 +177,7 @@ const { t } = useI18n();
               class="text-2xs font-semibold"
               :style="{ color: props.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }"
             >
-              {{ props.status === 'connected' ? t('agentsView.detail.logs.statusLive') : t('agentsView.detail.logs.statusOffline') }}
+              {{ props.status === 'connected' ? t('agentsView.list.status.connected') : t('agentsView.detail.logs.statusOffline') }}
             </span>
           </div>
         </div>

@@ -45,6 +45,11 @@ function navigateToEntry(entry: AuditEntry) {
   router.push({ path: ROUTES.AUDIT, query: { container: entry.containerName } });
 }
 
+function openFailedDeliveries() {
+  closePanel();
+  router.push({ path: ROUTES.NOTIFICATION_OUTBOX, query: { status: 'dead-letter' } });
+}
+
 function openAuditLog() {
   closePanel();
   router.push(ROUTES.AUDIT);
@@ -179,6 +184,11 @@ function isUnread(entry: AuditEntry): boolean {
           </div>
         </div>
 
+        <AppButton size="none" variant="plain" weight="medium"
+                   class="w-full px-3 py-2 text-xs dd-text hover:dd-bg-elevated"
+                   data-test="failed-deliveries" @click="openFailedDeliveries">
+          {{ t('appShell.layout.nav.failedDeliveries') }}
+        </AppButton>
         <!-- Footer: split actions -->
         <div class="flex items-stretch"
              :style="{ backgroundColor: 'var(--dd-bg-sidebar)' }">

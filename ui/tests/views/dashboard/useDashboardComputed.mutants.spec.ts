@@ -258,7 +258,7 @@ describe('useDashboardComputed container and update cards', () => {
   });
 });
 
-describe('useDashboardComputed security cards and arcs', () => {
+describe('useDashboardComputed security cards and percentages', () => {
   it.each([
     {
       name: 'issues present',
@@ -300,7 +300,7 @@ describe('useDashboardComputed security cards and arcs', () => {
     });
   });
 
-  it('counts clean, issue and not-scanned images and turns them into arc lengths', () => {
+  it('counts clean, issue and not-scanned images and turns them into percentages', () => {
     const state = createState({
       containers: [
         makeContainer({
@@ -333,10 +333,9 @@ describe('useDashboardComputed security cards and arcs', () => {
     expect(state.securityIssueCount.value).toBe(2);
     expect(state.securityNotScannedCount.value).toBe(1);
     expect(state.securityTotalCount.value).toBe(4);
-    expect(state.securityCleanArcLength.value).toBeCloseTo(75.4, 6);
-    expect(state.securityIssueArcLength.value).toBeCloseTo(150.8, 6);
-    expect(state.securityNotScannedArcLength.value).toBeCloseTo(75.4, 6);
-    expect(state.DONUT_CIRCUMFERENCE).toBe(301.6);
+    expect(state.securityCleanPercent.value).toBeCloseTo(25, 6);
+    expect(state.securityIssuePercent.value).toBeCloseTo(50, 6);
+    expect(state.securityNotScannedPercent.value).toBeCloseTo(25, 6);
   });
 
   it('adds up each severity across images', () => {
