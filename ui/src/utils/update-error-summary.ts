@@ -47,27 +47,27 @@ export function resolveUpdateFailureReason(
 
 const registryErrors = [
   {
-    matches: ['rate limit', 'toomanyrequests'],
+    matches: /rate limit|toomanyrequests/,
     key: 'common.errorSummary.rateLimitHit',
     fallback: 'Registry rate limit hit',
   },
   {
-    matches: ['http code 403', 'denied', 'forbidden'],
+    matches: /http code 403|denied|forbidden/,
     key: 'common.errorSummary.accessDenied',
     fallback: 'Registry access denied',
   },
   {
-    matches: ['manifest unknown', 'no such image', 'http code 404'],
+    matches: /manifest unknown|no such image|http code 404/,
     key: 'common.errorSummary.imageNotFound',
     fallback: 'Image not found',
   },
   {
-    matches: ['http code 401', 'unauthorized', 'invalid_token', 'authentication required'],
+    matches: /http code 401|unauthorized|invalid_token|authentication required/,
     key: 'common.errorSummary.authFailed',
     fallback: 'Registry authentication failed',
   },
   {
-    matches: ['econnrefused', 'econnreset', 'etimedout', 'enotfound', 'socket hang up'],
+    matches: /econnrefused|econnreset|etimedout|enotfound|socket hang up/,
     key: 'common.errorSummary.unreachable',
     fallback: 'Registry unreachable',
   },
@@ -95,7 +95,7 @@ export function summariseUpdateError(
   const lower = error.toLowerCase();
 
   for (const { matches, key, fallback } of registryErrors) {
-    if (matches.some((part) => lower.includes(part))) return t ? t(key) : fallback;
+    if (matches.test(lower)) return t ? t(key) : fallback;
   }
   if (error === 'Cancelled by operator') {
     return t ? t('common.errorSummary.cancelled') : 'Cancelled';
