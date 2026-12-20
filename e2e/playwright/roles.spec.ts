@@ -51,9 +51,26 @@ async function callApi(
   );
 }
 
+async function checkPersonalSettings(page: Page, canManageKeys: boolean) {
+  await page.goto('/config?tab=profile');
+  const main = page.locator('main');
+  await expect(main.getByRole('button', { name: 'Profile', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(main.getByRole('button', { name: 'Appearance', exact: true })).toBeVisible();
+  for (const name of ['Users', 'Group policies', 'General']) {
+    await expect(main.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
+  await expect(main.getByRole('button', { name: 'API Keys', exact: true })).toHaveCount(
+    canManageKeys ? 1 : 0,
+  );
+}
+
 test.describe('viewer', () => {
   test('can read containers and is refused a watch run', async ({ page }) => {
     await signIn(page, 'viewer', requireEnv('DD_QA_VIEWER_PASSWORD'));
+    await checkPersonalSettings(page, false);
 
     const list = await callApi(page, 'GET', '/api/v1/containers?limit=5');
     expect(list.status).toBe(200);
@@ -71,6 +88,7 @@ test.describe('viewer', () => {
 test.describe('operator', () => {
   test('can run a targeted watch and is refused the users API', async ({ page }) => {
     await signIn(page, 'operator', requireEnv('DD_QA_OPERATOR_PASSWORD'));
+    await checkPersonalSettings(page, true);
 
     // A targeted watch (one registry lookup) keeps the test well inside the
     // default timeout; the body-less POST /containers/watch scans the whole

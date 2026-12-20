@@ -52,6 +52,7 @@ const countStyle = {
       :key="tab.id"
       type="button"
       :disabled="tab.disabled"
+      :aria-pressed="tab.id === modelValue"
       :aria-label="iconOnly ? tab.label : undefined"
       v-tooltip="iconOnly ? tab.label : undefined"
       class="relative transition-colors"

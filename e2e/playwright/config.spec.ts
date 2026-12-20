@@ -46,6 +46,49 @@ test.describe('Config and management views', () => {
     await expect(page).toHaveURL(/\/config\?tab=general/);
   });
 
+  test('settings tabs wrap on phones and cancelling editors discards the draft', async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/config?tab=general');
+    await dismissAnnouncementBanners(page);
+    const main = page.locator('main');
+    const button = (name: string) => main.getByRole('button', { name, exact: true });
+    await expect(button('General')).toHaveAttribute('aria-pressed', 'true');
+    const bar = button('General').locator('..');
+    await expect(bar.getByRole('button')).toHaveCount(6);
+    await expect
+      .poll(() => bar.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
+    await info.attach('settings-tabs-375', {
+      body: await bar.screenshot({ animations: 'disabled' }),
+      contentType: 'image/png',
+    });
+
+    for (const [name, tab, open, field] of [
+      ['API Keys', 'apiKeys', button('Create Key'), main.getByPlaceholder('CI pipeline')],
+      [
+        'Group policies',
+        'groupPolicies',
+        main.getByTestId('group-policies-new'),
+        main.getByTestId('group-policy-name'),
+      ],
+      ['Users', 'users', button('Create User'), main.getByTestId('user-form-username')],
+    ] as const) {
+      await button(name).click();
+      await expect(page).toHaveURL(`/config?tab=${tab}`);
+      await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+      await expect(button('General')).toHaveAttribute('aria-pressed', 'false');
+      await open.click();
+      await field.fill('discarded-draft');
+      await button('Cancel').click();
+      await expect(field).toBeHidden();
+      await open.click();
+      await expect(field).toHaveValue('');
+      await button('Cancel').click();
+    }
+  });
+
   test('switches between registries/triggers/watchers and preserves URL deep-link queries', async ({
     page,
   }) => {
