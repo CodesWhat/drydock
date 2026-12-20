@@ -10,6 +10,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
+- Inventory, Fleet, Automation and Activity now group related pages in the sidebar. The header keeps page tabs and shortcuts together. Settings tabs follow your role.
+- New dashboards put approvals first and show images and update history. Saved boards keep their positions. Preview a preset or close empty rows, then save or cancel.
+- Agent log snapshots show the connection state separately from refresh errors.
+
 - The image healthcheck runs without a shell. `HEALTHCHECK` is now exec form (`["/bin/healthcheck"]`), and `/bin/healthcheck` reads `DD_SERVER_ENABLED`, `DD_SERVER_PORT` and `DD_SERVER_TLS_ENABLED` itself instead of leaving that to a `sh -c` wrapper. An HTTPS server is probed by `node dist/healthcheck.js` instead of the openssl CLI. A port argument still wins, so existing overrides such as `/bin/healthcheck 3000` keep working.
 - The UI text scale now has a 12px minimum for readability. Body text, captions, labels and badges that were 7 to 11px now render at 12px at the default font size, the larger steps move up 1px to stay above them, and the container detail header wraps its actions instead of overflowing. The font picker and the 80 to 130% size setting work as before.
 
@@ -46,7 +50,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 - A new [Homepage Dashboard](https://getdrydock.com/docs/guides/homepage) guide shows how to put container, update and security counts on a Homepage dashboard with its `customapi` widget, `GET /api/v1/containers/summary` and a read-only API key. The API keys page's Homepage example now maps `containers.updatesAvailable`, the field the summary returns. Docs only, nothing in the shipped image changes.
 - Nightly deep fuzz run for the webhook and Compose parsers, plus a fuzz target for .env tag rewriting. The new `Fuzz (Nightly Deep)` workflow runs those fuzz files at 100,000 runs per property every night, and the new `ComposeEnvTag.fuzz.test.ts` target checks that a `.env` tag rewrite changes only the target line. CI only, nothing in the shipped image changes.
 - The `Podman: API smoke` CI workflow now runs against Podman 6.2 as well as the runner's Podman 4.9. The second leg installs a pinned, sha256-checked [podman-static](https://github.com/mgoltzsche/podman-static) release, and each leg writes its Podman client and server version to the run summary. CI only, nothing in the shipped image changes.
-- A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
 - Operators can now create, list and revoke API keys from Settings or the API, limited to the scopes the operator role holds and to the keys they minted. Lowering a user's role in Settings > Users revokes the keys they minted that the new role no longer covers.
 - API keys can be restricted to some agents, watchers or groups with `restrictions` when you create them. A restricted key only sees and acts on matching containers (the controller's own are the reserved agent name `@controller`, which no agent can take, so an agent named `local` stays separate from them), and every route it can't scope answers 403. An out-of-scope container is a 404, the same as one that doesn't exist, so a key can't probe for it. A restricted key can only create keys at least as restricted as itself.
 - Drydock logs a startup warning for each watcher that connects straight to a local Docker socket instead of a socket proxy. Watchers that use `DD_WATCHER_{name}_HOST` never warn. Set `DD_WATCHER_{name}_PROXYWARNING=false` to silence it. The new [Running Behind a Socket Proxy](https://getdrydock.com/docs/guides/socket-proxy) guide has a sockguard config for Drydock, the calls each feature needs, and a Tecnativa migration. A test now fails when Drydock makes a Docker API call that the guide doesn't list.
@@ -64,8 +67,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Digest-only image updates now read as updates in the container list. The update badge is caution-colored instead of grey, and the short digest change (`1111111 → 2222222`) shows inline in the table and card views. The full digests stay in the tooltip ([#1811](https://github.com/CodesWhat/drydock/issues/1811)).
 - Every vulnerability scan now records the scanner version and vulnerability DB build that produced it, and the security fast lane only reuses a scan whose scanner, version and DB build match the current ones. Scans stored before this carry no record, so they don't qualify until they're rescanned. Grype reports it in its own output, and Trivy's is read once and refreshed when its database updates, so scans don't spawn an extra process.
 - The security fast lane now covers a newer tag, like 1.2.3 to 1.2.4, and not only a newer digest of the running tag. Before, a tag update only qualified when digest watching was on, because that was the only thing that looked up the candidate's digest. For an opted-in container without digest watch, Drydock now looks up the new tag's platform digest and manifest list digest once per watch (none of this happens for containers that haven't opted in), keeps them on the candidate, and runs it through the same checks as a digest update. If the lookup fails, the registry doesn't return a real digest, or a multi-arch image's manifest list can't be verified against the platform digest, the update just isn't fast-laned and goes through the normal holds. Those digests don't switch on the release-count maturity lookups. Stored candidates from before this keep loading and aren't fast-laned until the next watch records their digests. With `separateupdatetypes`, a candidate that isn't the primary no longer inherits the primary's fast lane, or a snooze or maturity hold it lifted. The candidate is checked on its own digests and scan, and its holds are decided for it. When a policy counts releases, each candidate now records its own earlier-release count from the tag list the watch already has, so a secondary candidate isn't held by the primary's count or blocked for lack of one.
-
-- OIDC has a `DD_AUTH_OIDC_{name}_SCOPE` option, so providers like Authelia and Dex can send `groups` for role mapping. It defaults to `openid email profile`, and Drydock logs a warning when a group option is set and the first login has no groups claim.
 
 ### Fixed
 
@@ -108,7 +109,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 - An OIDC session now ends when the IdP says the person signed out or was disabled, through back-channel logout, instead of lasting until its cookie expires. The endpoint takes no session or CSRF token because the IdP calls it, so it relies on the logout token alone: signature, issuer, audience, `exp`, age, `events` and a one-time `jti` are all checked before anything is revoked, and the response never says which check failed. A `jti` is remembered until its token could no longer be accepted, and a full table answers `503` with `Retry-After` instead of forgetting a live one. The endpoint has its own rate limit (300 per 15 minutes) that browser sign-ins can't use up, and it applies to the provider name the route resolved, so a percent-encoded name doesn't skip it. The limiters sit on the routes themselves, so a mixed-case or encoded path can't spend another bucket. A logout ends only sessions that match the issuer and client too (stored as SHA-256 digests, so any length works) and signed in at or before the token's `iat` (30 seconds of skew allowed) and before it first arrived. That cutoff is kept for retries, so a retry can't take a newer sign-in. A logout also refuses a sign-in that was still under way: by `sid`, or for a `sub`-only logout by issuer, client and subject when the ID token was issued no later than the logout. The IdP's `sid` and `sub` are stored as digests too, so ids of any length can be matched, and the cutoff is taken when the request arrives, before the IdP's keys are fetched.
 - ACR and ECR webhooks can be scoped to one registry instance. Set `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` or `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID`. Without one, webhooks keep covering every host of the provider and a warning names the option, with the exact ECR account once the component has authorized.
 - The image list behind a `file` watcher can be read and edited through `GET` and `PATCH /api/v1/config/editor/watchers/:name/images`. Edits add, change and remove entries with the watcher's own validation, keep the comments and untouched entries in the file, and are refused with a 409 when the revision is stale or the file is read-only, and with a 400, writing nothing, when an entry is invalid. The watcher re-reads the list as soon as it is saved. Admins can do the same from a `file` watcher's detail panel in the UI: an Images section lists the entries and adds, edits and removes them, shows the server's per-entry errors inline, offers a reload when the list changed underneath, explains why a list is read-only, and warns when the watcher did not reload cleanly.
-- `semver` is bumped to 7.8.6, and 6.3.2 for build tooling, for GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Drydock doesn't parse version ranges at runtime, so this only clears the advisory.
 
 ### Fixed
 
@@ -139,6 +139,20 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The containers view no longer copies its container lookup maps on every live container event. A burst of 1,000 events against 1,000 containers dropped from about 1.8 s to a few milliseconds in the UI.
 - A typed client can be generated from the OpenAPI document: `npx openapi-typescript https://<host>/api/v1/openapi.json -o drydock.d.ts`. CI now does this on every API change and type-checks a small sample against the result, which also checks that every `$ref` in the document resolves. `GET /api/v1/containers` and `POST /api/v1/containers/watch` now describe their `data` items as containers, so the generated types need no cast. Run it locally with `npm run api:client:check`.
+
+## [1.9.0-rc.14] - 2026-12-16
+
+### Security
+
+- `semver` is bumped to 7.8.6, and 6.3.2 for build tooling, for GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Drydock doesn't parse version ranges at runtime, so this only clears the advisory.
+
+### Added
+
+- A `Load Test (Dev Line)` CI workflow runs the CI and behavior load tests every Wednesday against the newest `dev/vX.Y` branch (or one you pick when dispatching it), so a load regression shows up before the sync to main instead of after. The load-test steps now live in `load-test.yml`, which CI Verify calls with the same triggers as before and which the weekly workflow dispatches on the dev branch, so the dev code runs in its own branch context instead of being checked out from main. CI only, nothing in the shipped image changes.
+
+### Fixed
+
+- OIDC role mapping now works with IdPs that only send the `groups` claim when the `groups` scope is requested, such as Synology SSO. The new `DD_AUTH_OIDC_{name}_SCOPE` option sets the scopes drydock requests (default `openid email profile`), for example `openid email profile groups`. Drydock doesn't add `groups` on its own, since some IdPs reject unknown scopes. When a group role option is set and a login arrives without the group claim, drydock logs a warning once per provider that suggests adding the group scope. ([#1971](https://github.com/CodesWhat/drydock/issues/1971))
 
 ## [1.9.0-rc.13] - 2026-12-14
 
@@ -4614,7 +4628,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.14...HEAD
+[1.9.0-rc.14]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.13...v1.9.0-rc.14
 [1.9.0-rc.13]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.12...v1.9.0-rc.13
 [1.9.0-rc.12]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.11...v1.9.0-rc.12
 [1.9.0-rc.11]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.10...v1.9.0-rc.11

@@ -68,7 +68,7 @@ Authelia releases the `groups` claim under the `groups` scope. Since v1.10, set 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_PUBLIC_URL=https://<your_drydock_public_domain>
       - DD_AUTH_OIDC_AUTHELIA_DISCOVERY=https://<your_authelia_public_domain>/.well-known/openid-configuration
@@ -131,7 +131,7 @@ To bring directory groups across, add a mapper of type `group-ldap-mapper` under
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_PUBLIC_URL=https://<your_drydock_public_domain>
       - DD_AUTH_OIDC_KEYCLOAK_DISCOVERY=https://keycloak.example.com/realms/<realm>/.well-known/openid-configuration

@@ -25,7 +25,7 @@ Grype is the recommended scanner. The image ships no scanner binaries, so with t
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -93,7 +93,7 @@ Each worker runs with a read-only root filesystem, all Linux capabilities droppe
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_AVAILABILITY_POLICY=block
@@ -136,7 +136,7 @@ Use this when you supply a `trivy` binary inside the Drydock container.
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=trivy
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -161,7 +161,7 @@ services:
     command: server --listen 0.0.0.0:4954
 
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     depends_on:
       - trivy
     environment:
@@ -187,7 +187,7 @@ Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blockin
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=NONE
@@ -312,7 +312,7 @@ Docker copies an image's `LABEL` instructions into every container created from 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -346,7 +346,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -361,7 +361,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -388,7 +388,7 @@ When enabled, Trivy or Syft generates Software Bill of Materials (SBOM) document
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SBOM_ENABLED=true
@@ -420,7 +420,7 @@ Transient scanner failures (daemon timeout, registry outage) no longer overwrite
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SCAN_CRON=0 3 * * *   # every day at 3 AM
@@ -559,7 +559,7 @@ Digest templates use the same safe `${…}` interpolation as every other trigger
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH

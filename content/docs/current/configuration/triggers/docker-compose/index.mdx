@@ -192,7 +192,9 @@ Before lifecycle execution, Drydock checks the running container image against t
 
 ## Compose inline configs
 
-<Callout type="warn">A Compose `configs:` entry defined with inline `content:` (or `environment:`) isn't kept when Drydock recreates the container. Compose copies that file into the container's writable layer after creating it, and Drydock rebuilds the container from its inspected settings, so the updated container loses that file. If the image ships its own file at the same path, the container sees the image's version instead, so the service can start on default settings. To restore it, make sure the service's `image:` names the updated image, then run `docker compose up -d --force-recreate <service>`; a plain `docker compose up` can skip the container because the replacement keeps Compose's labels. Configs that use `file:` are bind mounts and are kept. Until this is fixed in 1.10, use a `file:` config or a bind mount for anything the service needs at startup.</Callout>
+Starting with v1.9.0-rc.12, Drydock tries to preserve inline Compose configs when it recreates a container. It reads the Compose files to identify each target, copies the existing file from the old container and restores it before the replacement starts. For `environment:` configs, this preserves the previous file. It does not read a new value from your shell. Use Compose to apply a changed value.
+
+<Callout type="warn">The copy is best effort. Older releases, inaccessible Compose files, missing targets or a failed restore can leave the replacement running with the image defaults. Use a `file:` config or bind mount for required startup files. To recover, check the service's image and run `docker compose up -d --force-recreate <service>` with the intended environment.</Callout>
 
 ## Failure safety
 
@@ -281,7 +283,7 @@ Example using `group_add`:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     group_add:
       - "${COMPOSE_FILES_GID}"
     volumes:
@@ -302,7 +304,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0-rc.13
+    image: codeswhat/drydock:1.9.0-rc.14
     ...
     volumes:
     - /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
@@ -317,7 +319,7 @@ docker run \
   -v /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
   -e "DD_ACTION_DOCKERCOMPOSE_EXAMPLE_FILE=/drydock/docker-compose.yml" \
   ...
-  codeswhat/drydock:1.9.0-rc.13
+  codeswhat/drydock:1.9.0-rc.14
 ```
 </Tab>
 <Tab value="Label">
