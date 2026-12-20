@@ -56,8 +56,8 @@ test('every linked changelog heading has exactly one link definition', () => {
 test('v1.7 RC and prior releases have a complete chronological comparison-link chain', () => {
   const definitions = new Map(getLinkDefinitions(changelog).map(({ label, url }) => [label, url]));
   const expected = new Map([
-    ['Unreleased', `${repositoryUrl}/compare/v1.8.2...HEAD`],
-    ['1.8.2', `${repositoryUrl}/compare/v1.8.1...v1.8.2`],
+    ['Unreleased', `${repositoryUrl}/compare/v1.8.2-rc.2...HEAD`],
+    ['1.8.2-rc.2', `${repositoryUrl}/compare/v1.8.2-rc.1...v1.8.2-rc.2`],
     ['1.8.2-rc.1', `${repositoryUrl}/compare/v1.8.1...v1.8.2-rc.1`],
     ['1.8.1', `${repositoryUrl}/compare/v1.8.0...v1.8.1`],
     ['1.8.1-rc.1', `${repositoryUrl}/compare/v1.8.0-rc.18...v1.8.1-rc.1`],
@@ -138,12 +138,13 @@ test('v1.7 RC and prior releases have a complete chronological comparison-link c
   }
 });
 
-test('v1.8.2 GA release notes describe the promoted candidate', () => {
-  const entry = extractChangelogEntry(changelog, 'v1.8.2');
+test('v1.8.2 RC2 describes the rebuilt runtime and retains the registry fix', () => {
+  const entry = extractChangelogEntry(changelog, 'v1.8.2-rc.2');
 
-  assert.ok(entry.includes('Promotes `1.8.2-rc.1` to GA unchanged.'));
+  assert.ok(entry.includes('Node.js 24.24.0'));
+  assert.ok(entry.includes('BusyBox 1.37.0-r35'));
   assert.ok(entry.includes('dd.registry.lookup.image'));
-  assert.ok(!entry.includes('GHSA-rfgr-cjwv-66j6'));
+  assert.ok(!entry.includes('to GA unchanged'));
 });
 
 test('real changelog exposes nonempty v1.8.1 GA release notes', () => {

@@ -20,6 +20,16 @@ describe('Dockerfile release defaults', () => {
     );
   });
 
+  test('requires patched BusyBox packages in the runtime base', () => {
+    const dockerfile = fs.readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+    const line = dockerfile
+      .split('\n')
+      .find((entry) => entry.includes('&& apk add --no-cache --upgrade'));
+    for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
+      expect(line).toContain(`'${name}>=1.37.0-r35'`);
+    }
+  });
+
   test('base image pins are image index digests, not per-platform manifests', () => {
     // #1021: rc.4 through rc.10 pinned amd64-only manifest digests, so the
     // arm64 stage built on an amd64 rootfs and shipped x86-64 binaries under
