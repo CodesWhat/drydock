@@ -9,19 +9,20 @@ The dashboard is the landing page after login. It provides a real-time overview 
 
 ## Widgets
 
-The dashboard contains **14 widgets** in two categories. Ten are shown by default and four are optional, hidden until you enable them in the Customize panel.
+A new dashboard shows 12 of the **15 widgets**. You can turn on Triggers, Watchers and Recent Activity in the Widgets panel. Upgrading keeps your saved layout.
 
 ### Stat cards
 
-Compact single-metric tiles displayed across the top row.
+Select a card to open the corresponding page. Larger cards can show more detail.
 
 | Widget | Shows | Click navigates to |
 | --- | --- | --- |
 | **Containers** | Total count with running / stopped breakdown | `/containers` |
 | **Updates Available** | Pending updates with new / mature split | `/containers?filterKind=any` |
-| **Security Issues** | Vulnerability count across scanned images | `/security` |
-| **Registries** | Number of configured registries | `/registries` |
-| **Approvals** | Updates waiting for an approval decision | `/approvals` |
+| **Security Issues** | Distinct images with security issues, plus critical and high finding counts | `/security` |
+| **Registries** | Registry count and provider names | `/registries` |
+| **Images** | Distinct images in use and how many have an update | `/images` |
+| **Approvals** | Pending requests and the oldest wait. Taller cards list up to three requests. | `/approvals` |
 
 Stat cards are color-coded — green when healthy, amber or red as the severity ratio increases.
 
@@ -31,7 +32,6 @@ These cards are hidden by default. Open the Customize panel (pencil icon, then t
 
 | Widget | Shows | Click navigates to |
 | --- | --- | --- |
-| **Images** | Number of distinct images in use, with how many have an update available | `/containers` |
 | **Triggers** | Total configured triggers, split into actions (Docker, Docker Compose, Portainer, Command) and notifications | `/triggers` |
 | **Watchers** | Number of watchers. The card turns red and shows how many are disconnected when an agent-backed watcher loses its agent | `/watchers` |
 
@@ -41,48 +41,41 @@ Larger panels that visualize trends and breakdowns.
 
 | Widget | Shows |
 | --- | --- |
-| **Recent Updates** | Pending container updates with update/skip action buttons in a scrollable list. Includes shared release-notes and **View project** links, plus an "Update All" batch button when pending updates exist. Registry failures are excluded. |
-| **Security Overview** | Donut chart of clean / issues / not-scanned images, a 2×2 severity grid (critical / high / medium / low), and a list of the top 5 vulnerabilities. |
+| **Updates Available** | Review pending updates, compare versions and open a container. Use **Update all** to review a batch. |
+| **Security Overview** | Bars for images with issues, unscanned images and clean images. The severity counts start with critical findings. |
 | **Resource Usage** | Live CPU and memory utilization. Aggregate progress bars (green < 60%, amber 60–85%, red > 85%) plus ranked lists of the top 5 consumers by CPU and memory. |
 | **Host Status** | Agent and watcher connectivity. Shows each host's connection status (green = connected, red = disconnected), address, and running / total container count. |
-| **Update Breakdown** | Four-column grid showing major, minor, patch, and same-tag **image update** counts with color-coded pills and proportional progress bars. |
-| **Recent Activity** | Optional, hidden by default. The latest 10 audit log entries with time, actor (the trigger that acted, or System), action and target. Click a row to open the Audit view filtered to that container, or use **View audit log** for the full list. It reads the same audit API as the Audit view, so it needs the same access, and it only fetches while the widget is shown. Minimum size 4 columns by 4 rows. |
-| **Update History** | Optional, hidden by default. A stacked bar per day of updates that were applied, failed or rolled back, with a 7, 30 or 90 day toggle (30 by default). Days are UTC dates, and updates run by agents are counted. Screen readers get a text summary and a table of the same numbers. It only fetches while the widget is shown. Minimum size 4 columns by 4 rows. |
+| **Update Breakdown** | Counts by update type (major, minor, patch and same-tag image changes). Wide widgets add comparison bars. Taller ones list the apps in each group. |
+| **Recent Activity** | Optional, hidden by default. The latest 10 audit log entries with time, actor (the trigger that acted, or System), action, target and outcome. Click a row to open the Audit view filtered to that container, or use **View audit log** for the full list. It reads the same audit API as the Audit view, so it needs the same access, and it only fetches while the widget is shown. Minimum size 4 columns by 4 rows. |
+| **Update History** | The operation count and date range above a daily chart of updates that were applied, failed or rolled back, with a 7, 30 or 90 day toggle (30 by default). Days are UTC dates, and updates run by agents are counted. Screen readers get a text summary and a table of the same numbers. It only fetches while the widget is shown. Minimum size 4 columns by 4 rows. |
 
-All detail widgets use a `ResizeObserver` to detect their rendered height and progressively collapse content as the widget shrinks — headers hide below ~200 px, list items reduce from 5 to 3 to 1, and charts switch between full and compact layouts. This means a widget resized to a compact size still displays meaningful data instead of overflowing.
+The available space inside each widget determines how much detail it shows. In a narrow Updates Available widget, the version change appears below the app name.
 
 ## Customizing the layout
 
-### Edit mode
+Select the pencil in the dashboard header. The Widgets panel floats over the dashboard. On a phone, tap **Show widget panel** to open it.
 
-Click the **pencil icon** in the breadcrumb header to enter edit mode. Press **Escape** or click the **check icon** to exit.
+- Check or uncheck widgets to show or hide them.
+- Drag a widget by its handle, or choose its position under **Reorder**.
+- Drag the bottom-right corner to resize a widget. Each widget has a minimum and maximum size.
+- Select **Close empty rows** to pack the layout after moving or hiding widgets.
+- Preview **Updates Available**, **Security** or **Reset to Default** to replace the layout.
 
-While in edit mode, interactive widget content is disabled and three controls become available:
-
-- **Drag to reorder** — grab the 6-dot drag handle on any widget and move it to a new position.
-- **Resize** — drag the handle at the bottom-right corner of a widget. Each widget enforces minimum and maximum size constraints.
-- **Widget visibility** — a sidebar panel slides in from the right listing every widget with a checkbox. Toggle any widget on or off. Size capability badges (S / M / L) indicate how each widget can be resized. On mobile, the panel is opt-in — tap the **sliders icon** to open it.
-- **Reset to Default** — a button at the bottom of the sidebar restores the original layout, order, and visibility.
-
-The v1.6 grid is implemented directly with CSS Grid rather than `grid-layout-plus`. Dropping a widget on another of the same size swaps the two. Dropping it on a different size puts it there and pushes down only what it lands on. Resizing keeps the widget where it is, and hidden widgets take no space on any screen size, so hiding one closes the gap it left and showing one puts it in the first free spot. Mouse and touch drag gestures show the active drop target, and resize handles clamp every widget to its documented minimum and maximum size.
-
-All changes are saved automatically to `localStorage` and persist across page reloads. Signed-in users who enable **Sync across devices** in **Config > Appearance** also store dashboard layouts server-side with the rest of their UI preferences.
+Choose **Save** to keep your changes. **Cancel** or **Escape** restores the saved board, including any gaps you left between widgets.
 
 ### Default layout
 
-Out of the box the dashboard arranges the ten default widgets in this order. The optional widgets are hidden and sit below them.
-
-| Row | Widgets |
+| Position on a wide dashboard | Widgets |
 | --- | --- |
-| Top | Containers, Updates Available, Security Issues, Registries (stat cards, 3 columns each) |
-| Second | Approvals (stat card, 3 columns) |
-| Middle | Resource Usage (4 col), Security Overview (4 col), Host Status (4 col) |
-| Middle–lower | Update Breakdown (below Host Status) |
-| Bottom | Recent Updates (full 12-column width) |
+| Top | Approvals, Updates Available, Containers and Security Issues |
+| Second row | Updates Available list and Security Overview |
+| Below | Resource Usage, Update Breakdown and Host Status |
+| Under the breakdown and host panels | Registries and Images |
+| Bottom | Update History |
 
 ### Responsive breakpoints
 
-The grid adapts to the viewport width:
+The grid adapts to the space available for the dashboard.
 
 | Breakpoint | Min width | Columns |
 | --- | --- | --- |
@@ -104,7 +97,7 @@ Container-change events patch the affected dashboard data and refresh the summar
 
 The **Resource Usage** widget has a dedicated stats SSE stream (`GET /api/v1/stats/summary/stream`) that pushes `dd:stats-summary` events on every aggregator tick (default 10 s). The widget connects to this stream independently of the main UI event channel, so resource stats update even when no container state changes occur.
 
-No polling is required. When the browser tab is hidden, refresh events are deferred until the tab becomes visible again.
+The Approvals card refreshes its oldest requests when the queue changes or the event stream reconnects.
 
 ## Persistence
 
@@ -114,4 +107,4 @@ Dashboard preferences are stored under the `dd-preferences` key in the browser's
 - **Hidden widgets** — which widgets are toggled off. The optional widgets above start in this list, and upgrading from a version without them adds them once, so your existing layout is unchanged. Unhiding one is remembered.
 - **Grid layout** — each widget's position (x, y) and size (width, height).
 
-<Callout type="info">Dashboard preferences are per-browser by default. Signed-in users can opt into per-account cross-device synchronization in **Config > Appearance**; anonymous sessions remain local-only.</Callout>
+<Callout type="info">Dashboard preferences are per-browser by default. Signed-in users can opt into per-account cross-device synchronization in **Settings > General > Appearance**; anonymous sessions remain local-only.</Callout>

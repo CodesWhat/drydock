@@ -597,7 +597,7 @@ Returns 200 with the updated settings, or 400 if the body is invalid. `PUT /api/
 
 ## Preferences
 
-Cross-device sync of UI preferences (theme, layout, dashboard, language, and more) for signed-in users. Opt-in via the **Sync across devices** toggle in **Config > Appearance** — see [UI Customization](/docs/configuration/ui#sync-across-devices) for the feature overview. Requires a real, non-anonymous user identity, so an API key never qualifies, whatever its name or scope; there is no `PUT` alias for this endpoint. The examples below assume an authenticated, non-anonymous session (see [Authentication](#authentication)); anonymous sessions and API keys receive `403`.
+Cross-device sync of UI preferences (theme, layout, dashboard, language, and more) for signed-in users. Opt-in via the **Sync across devices** toggle in **Settings > General > Appearance** — see [UI Customization](/docs/configuration/ui#sync-across-devices) for the feature overview. Requires a real, non-anonymous user identity, so an API key never qualifies, whatever its name or scope; there is no `PUT` alias for this endpoint. The examples below assume an authenticated, non-anonymous session (see [Authentication](#authentication)); anonymous sessions and API keys receive `403`.
 
 ### Get preferences
 
