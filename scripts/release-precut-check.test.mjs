@@ -160,8 +160,8 @@ test('release metadata validation accepts an exact RC identity', () => {
   );
 });
 
-test('release metadata validation accepts the GA quickstart label for a stable tag', () => {
-  const root = makeReleaseFixture({
+function makeGaFixture() {
+  return makeReleaseFixture({
     'CHANGELOG.md':
       '# Changelog\n\n## [Unreleased]\n\n## [1.7.0] — 2026-08-13\n\n### Added\n\n- release work\n',
     'apps/web/src/lib/site-config.ts': 'version: "1.7.0"',
@@ -170,7 +170,10 @@ test('release metadata validation accepts the GA quickstart label for a stable t
     'content/docs/current/quickstart/index.mdx':
       '| `1.7.0` | Immutable exact GA release; best for reproducible deployments |\n',
   });
+}
 
+test('release metadata validation accepts the GA quickstart label for a stable tag', () => {
+  const root = makeGaFixture();
   assert.doesNotThrow(() => releasePrecheck.validateReleaseMetadata(root, 'v1.7.0'));
 });
 
@@ -338,8 +341,7 @@ const TRACKER_ALL_CLEAR = `
 | #242 | Mobile-friendly views | ☑ shipped in v1.8 |
 `.trim();
 
-function createRcCliFixture() {
-  const root = makeReleaseFixture();
+function createCliFixture(root = makeReleaseFixture()) {
   const scripts = join(root, 'scripts');
   mkdirSync(scripts);
   for (const file of ['release-precut-check.mjs', 'release-tag.mjs']) {
@@ -354,7 +356,7 @@ test('cli exits 1 and reports pending discussion when strict RC check has an unc
 
   const result = spawnSync(
     process.execPath,
-    [createRcCliFixture(), '--tracker', trackerPath, '--strict', 'v1.7.0-rc.1'],
+    [createCliFixture(), '--tracker', trackerPath, '--strict', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -371,7 +373,7 @@ test('cli exits 0 when --force is set even with pending replies', () => {
 
   const result = spawnSync(
     process.execPath,
-    [createRcCliFixture(), '--tracker', trackerPath, '--strict', '--force', 'v1.7.0-rc.1'],
+    [createCliFixture(), '--tracker', trackerPath, '--strict', '--force', 'v1.7.0-rc.1'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -384,10 +386,14 @@ test('cli exits 0 when --force is set even with pending replies', () => {
 test('cli exits 0 with warning when tracker file does not exist', () => {
   const trackerPath = join(tmpDir, 'missing.md');
 
-  const result = spawnSync(process.execPath, [scriptPath, '--tracker', trackerPath, 'v1.8.2'], {
-    cwd: process.cwd(),
-    encoding: 'utf8',
-  });
+  const result = spawnSync(
+    process.execPath,
+    [createCliFixture(makeGaFixture()), '--tracker', trackerPath, 'v1.7.0'],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    },
+  );
 
   assert.equal(result.status, 0);
   assert.match(result.stderr, /Tracker not found at/u);
@@ -395,23 +401,27 @@ test('cli exits 0 with warning when tracker file does not exist', () => {
 
 test('cli exits 1 for GA tags with pending replies even without --strict', () => {
   const trackerPath = join(tmpDir, 'pending-rc.md');
-  writeFileSync(trackerPath, TRACKER_WITH_PENDING, 'utf8');
+  writeFileSync(trackerPath, TRACKER_WITH_PENDING.replaceAll('v1.8', 'v1.7'), 'utf8');
 
-  const result = spawnSync(process.execPath, [scriptPath, '--tracker', trackerPath, 'v1.8.2'], {
-    cwd: process.cwd(),
-    encoding: 'utf8',
-  });
+  const result = spawnSync(
+    process.execPath,
+    [createCliFixture(makeGaFixture()), '--tracker', trackerPath, 'v1.7.0'],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    },
+  );
 
   assert.equal(result.status, 1);
 });
 
 test('cli exits 1 for GA tags with --strict and pending replies', () => {
   const trackerPath = join(tmpDir, 'pending-rc-strict.md');
-  writeFileSync(trackerPath, TRACKER_WITH_PENDING, 'utf8');
+  writeFileSync(trackerPath, TRACKER_WITH_PENDING.replaceAll('v1.8', 'v1.7'), 'utf8');
 
   const result = spawnSync(
     process.execPath,
-    [scriptPath, '--tracker', trackerPath, '--strict', 'v1.8.2'],
+    [createCliFixture(makeGaFixture()), '--tracker', trackerPath, '--strict', 'v1.7.0'],
     {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -423,12 +433,16 @@ test('cli exits 1 for GA tags with --strict and pending replies', () => {
 
 test('cli exits 0 and prints success when tracker has no pending replies', () => {
   const trackerPath = join(tmpDir, 'clear.md');
-  writeFileSync(trackerPath, TRACKER_ALL_CLEAR, 'utf8');
+  writeFileSync(trackerPath, TRACKER_ALL_CLEAR.replaceAll('v1.8', 'v1.7'), 'utf8');
 
-  const result = spawnSync(process.execPath, [scriptPath, '--tracker', trackerPath, 'v1.8.2'], {
-    cwd: process.cwd(),
-    encoding: 'utf8',
-  });
+  const result = spawnSync(
+    process.execPath,
+    [createCliFixture(makeGaFixture()), '--tracker', trackerPath, 'v1.7.0'],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    },
+  );
 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /No pending discussion replies/u);
