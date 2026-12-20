@@ -3,6 +3,29 @@
 import Image from "next/image";
 import { useEffect, useRef } from "react";
 
+function positionMascot(
+  slot: HTMLDivElement,
+  whale: HTMLImageElement,
+  logo: HTMLImageElement,
+  reduce: boolean,
+) {
+  const from = slot.getBoundingClientRect();
+  const to = logo.getBoundingClientRect();
+  const distance = Math.max(1, from.top + window.scrollY - to.top);
+  const progress = Math.min(1, Math.max(0, window.scrollY / distance));
+  const docked = progress === 1 || reduce;
+  logo.style.opacity = docked ? "" : "0";
+  whale.style.visibility = docked && !reduce ? "hidden" : "";
+  if (docked || progress === 0) {
+    whale.style.transform = "";
+    return;
+  }
+  const x = to.left + to.width / 2 - from.left - from.width / 2;
+  const y = to.top + to.height / 2 - from.top - from.height / 2;
+  const scale = 1 - progress * (1 - to.width / whale.offsetWidth);
+  whale.style.transform = `translate(${x * progress}px, ${y * progress}px) scale(${scale})`;
+}
+
 export function HeroMascot() {
   const host = useRef<HTMLDivElement>(null);
 
@@ -14,25 +37,10 @@ export function HeroMascot() {
 
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
-    function paint() {
+    const paint = () => {
       frame = 0;
-      if (!slot || !whale || !logo) return;
-      const from = slot.getBoundingClientRect();
-      const to = logo.getBoundingClientRect();
-      const distance = Math.max(1, from.top + window.scrollY - to.top);
-      const progress = Math.min(1, Math.max(0, window.scrollY / distance));
-      const docked = progress === 1 || motion.matches;
-      logo.style.opacity = docked ? "" : "0";
-      whale.style.visibility = docked && !motion.matches ? "hidden" : "";
-      if (docked || progress === 0) {
-        whale.style.transform = "";
-        return;
-      }
-      const x = to.left + to.width / 2 - from.left - from.width / 2;
-      const y = to.top + to.height / 2 - from.top - from.height / 2;
-      const scale = 1 - progress * (1 - to.width / whale.offsetWidth);
-      whale.style.transform = `translate(${x * progress}px, ${y * progress}px) scale(${scale})`;
-    }
+      positionMascot(slot, whale, logo, motion.matches);
+    };
     function schedule() {
       if (!frame) frame = requestAnimationFrame(paint);
     }
