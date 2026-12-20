@@ -271,6 +271,8 @@ export interface ContainerRuntimeDetails {
   ports: string[];
   volumes: string[];
   env: ContainerRuntimeEnv[];
+  networks?: string[];
+  gpuVendors?: string[];
   startedAt?: string;
 }
 
@@ -862,6 +864,8 @@ const schema = joi.object({
         }),
       )
       .required(),
+    networks: joi.array().items(joi.string()).optional(),
+    gpuVendors: joi.array().items(joi.string()).optional(),
     startedAt: joi.string().isoDate().optional(),
   }),
 });

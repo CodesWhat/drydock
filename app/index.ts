@@ -96,7 +96,23 @@ async function runScanFromBootstrap(args: string[]): Promise<void> {
  * existing dispatch site in `main.js`, after the load below, unchanged.
  */
 async function bootstrap(): Promise<void> {
+  if (process.argv.includes('--require-fips', 2)) {
+    const { checkFipsRuntime } = await import('./runtime/fips.js');
+    if (!checkFipsRuntime()) {
+      process.stderr.write(
+        'Drydock requires Node FIPS mode and working SHA-256 and TLS providers.\n',
+      );
+      process.exitCode = 1;
+      return;
+    }
+    process.argv = process.argv.filter((arg, index) => index < 2 || arg !== '--require-fips');
+  }
   const argv = process.argv.slice(2);
+  if (argv[0] === 'kubernetes-images') {
+    const { runKubernetesImages } = await import('./cli/kubernetes-images.js');
+    process.exitCode = await runKubernetesImages(process.stdin, argv.slice(1));
+    return;
+  }
   // `config-cli.ts` reaches `configuration/index.ts` through
   // `file/validate.ts`, and that module merges the file layer the moment it
   // evaluates. A static import of the CLI here evaluated that chain before

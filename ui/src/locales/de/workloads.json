@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile-Editor",
+    "close": "Editor schließen",
+    "title": "Dockerfile-Entwurf",
+    "description": "Einen Entwurf lokal bearbeiten und herunterladen. Es wird kein Build ausgeführt.",
+    "dockerfile": "Dockerfile",
+    "download": "Dockerfile herunterladen",
+    "preview": "{lines} Zeilen · {bytes} Bytes",
+    "gpuRequests": "GPU-Anforderungen"
+  },
+  "composeTemplates": {
+    "title": "Compose-Vorlagen",
+    "notice": "Lokal zusammengestellte Beispiele zum Prüfen und Herunterladen. Es wird nichts ausgeführt oder bereitgestellt. Die Auswahl einer Vorlage ersetzt deine Änderungen. Prüfe Image-Versionen und Einstellungen vor der Verwendung.",
+    "catalog": "Beispielvorlage",
+    "descriptions": {
+      "nginx": "Statischer Webserver. Erstelle vor dem Start das Hostverzeichnis und füge deine Website-Dateien hinzu.",
+      "redis": "Lokales Redis-Beispiel ohne Authentifizierung. Verwende es auf einem vertrauenswürdigen Rechner. Erstelle vor der Verwendung das Datenverzeichnis.",
+      "postgres": "PostgreSQL-Datenbank. Lege vor der Verwendung ein starkes Passwort fest und erstelle das Datenverzeichnis mit geeigneten Berechtigungen."
+    },
+    "environment": "Umgebungsvariablen",
+    "ports": "Portzuordnung",
+    "loopback": "Veröffentlichte Ports werden auf dem Docker-Host an 127.0.0.1 gebunden.",
+    "hostPort": "Host-Port",
+    "containerPort": "Container-Port",
+    "volume": "Bind-Mount",
+    "source": "Hostverzeichnis (absoluter oder relativer Pfad)",
+    "destination": "Containerverzeichnis (absoluter Pfad)",
+    "readOnly": "Schreibgeschützt",
+    "reset": "Vorlage zurücksetzen",
+    "preview": "YAML-Vorschau",
+    "secretsNotice": "Die Vorschau und die heruntergeladene Datei enthalten Umgebungswerte einschließlich Passwörtern. Werte werden wörtlich exportiert; die Variableninterpolation von Compose wird maskiert. Änderungen bleiben bis zum Schließen in dieser Komponente.",
+    "download": "Compose-YAML herunterladen",
+    "invalidPort": "Ports müssen ganze Zahlen von 1 bis 65535 sein.",
+    "invalidVolume": "Verwende einen Hostpfad, der mit /, ./ oder ../ beginnt, und ein absolutes Containerverzeichnis außer /. Pfade dürfen keine Steuerzeichen oder führenden bzw. abschließenden Leerzeichen enthalten.",
+    "requiredEnvironment": "Fülle alle erforderlichen Umgebungswerte aus, einschließlich des Datenbankpassworts.",
+    "invalidEnvironment": "Umgebungswerte dürfen kein Nullzeichen enthalten.",
+    "downloadFailed": "Die Datei konnte nicht heruntergeladen werden. Versuche es erneut."
+  },
+  "networkTopology": {
+    "title": "Netzwerktopologie",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Lokal",
+    "defaultWatcher": "Standard-Watcher",
+    "networkFilter": "Netzwerk",
+    "stackFilter": "Stack",
+    "labelFilter": "Label",
+    "allNetworks": "Alle Netzwerke",
+    "allStacks": "Alle Stacks",
+    "allLabels": "Alle Labels",
+    "clearFilters": "Filter zurücksetzen",
+    "count": "Angezeigte Container: {count}",
+    "empty": "Keine Container verfügbar.",
+    "noMatches": "Keine Container entsprechen diesen Filtern.",
+    "containers": "Container",
+    "networks": "Netzwerke",
+    "connectionList": "Verbindungsliste",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Keine Netzwerke"
+  }
+}

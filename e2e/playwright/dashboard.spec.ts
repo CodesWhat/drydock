@@ -37,14 +37,15 @@ test.describe('Dashboard', () => {
 
   test('critical dashboard widgets are present', async ({ page }) => {
     const requiredSections = [
-      'Updates Available',
+      'Updates Available widget',
       'Update Breakdown',
       'Host Status',
       'Security Overview',
     ];
 
     for (const section of requiredSections) {
-      await expect(page.locator('main')).toContainText(section);
+      // Compact widgets hide the heading but keep the accessible label.
+      await expect(page.locator(`main [aria-label="${section}"]`)).toBeVisible();
     }
   });
 

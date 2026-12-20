@@ -511,6 +511,19 @@ async function mountContainersView(
 }
 
 describe('ContainersView', () => {
+  it('scopes the topology to the live filtered rows', async () => {
+    const row = makeContainer();
+    row.details.networks = ['frontend'];
+    row.labels = { role: 'web', ignored: false };
+    const wrapper = await mountContainersView([row]);
+    await wrapper.get('[data-test="toggle-topology"]').trigger('click');
+    expect(wrapper.get('[data-test="edge"]').attributes('data-network')).toBe('frontend');
+    expect(wrapper.get('[data-test="label-filter"]').text()).toContain('role=web');
+    mockFilteredContainers.value = [];
+    await flushPromises();
+    expect(wrapper.find('[data-test="edge"]').exists()).toBe(false);
+  });
+
   describe('registry display localization', () => {
     beforeEach(() => {
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1440);

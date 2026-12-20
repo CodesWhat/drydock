@@ -348,9 +348,13 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const row = page.getByRole('row', { name: /OwnTone \(Rebuilt\)/i });
     await expect(row).toBeVisible({ timeout: 30_000 });
     const tableState = row.locator('[data-test="container-update-state"]');
-    await expect(tableState).toHaveText('Image update');
+    const stateLabel = tableState.locator(':scope > span').first();
+    await expect(stateLabel).toHaveText('Image update');
+    await expect(
+      tableState.locator('[data-test="container-update-digest-delta"] > span.truncate'),
+    ).toHaveText(['aaaaaaa', 'bbbbbbb']);
     await expect(tableState).not.toContainText('Digest update');
-    await showTooltipFor(tableState.locator(':scope > span').first());
+    await showTooltipFor(stateLabel);
     await expect(page.getByRole('tooltip')).toHaveText(
       'The tag 28.5.1 now points to a different image build. Redeploy to pull the new image; the version tag itself has not changed.',
     );

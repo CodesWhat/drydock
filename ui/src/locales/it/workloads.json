@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Editor Dockerfile",
+    "close": "Chiudi editor",
+    "title": "Bozza Dockerfile",
+    "description": "Modifica e scarica una bozza in locale. Non viene eseguita alcuna build.",
+    "dockerfile": "Dockerfile",
+    "download": "Scarica Dockerfile",
+    "preview": "{lines} righe · {bytes} byte",
+    "gpuRequests": "Richieste GPU"
+  },
+  "composeTemplates": {
+    "title": "Modelli Compose",
+    "notice": "Esempi selezionati localmente da esaminare e scaricare. Non viene eseguito né distribuito nulla. La selezione di un modello sostituisce le modifiche. Controlla le versioni delle immagini e le impostazioni prima dell’uso.",
+    "catalog": "Modello di esempio",
+    "descriptions": {
+      "nginx": "Server web statico. Crea la directory sull’host e aggiungi i file del sito prima di avviarlo.",
+      "redis": "Esempio Redis locale senza autenticazione. Usalo su una macchina attendibile. Crea la directory dei dati prima dell’uso.",
+      "postgres": "Database PostgreSQL. Imposta una password robusta e crea la directory dei dati con le autorizzazioni appropriate prima dell’uso."
+    },
+    "environment": "Variabili d’ambiente",
+    "ports": "Mappatura delle porte",
+    "loopback": "Le porte pubblicate sono associate a 127.0.0.1 sull’host Docker.",
+    "hostPort": "Porta host",
+    "containerPort": "Porta del container",
+    "volume": "Montaggio bind",
+    "source": "Directory host (percorso assoluto o relativo)",
+    "destination": "Directory del container (percorso assoluto)",
+    "readOnly": "Sola lettura",
+    "reset": "Reimposta modello",
+    "preview": "Anteprima YAML",
+    "secretsNotice": "L’anteprima e il file scaricato includono i valori d’ambiente, comprese le password. I valori vengono esportati letteralmente; l’interpolazione delle variabili Compose viene neutralizzata tramite escape. Le modifiche rimangono in questo componente fino alla sua chiusura.",
+    "download": "Scarica YAML Compose",
+    "invalidPort": "Le porte devono essere numeri interi da 1 a 65535.",
+    "invalidVolume": "Usa un percorso host che inizi con /, ./ o ../ e una directory assoluta del container diversa da /. I percorsi non possono contenere caratteri di controllo o spazi all’inizio o alla fine.",
+    "requiredEnvironment": "Compila tutti i valori d’ambiente obbligatori, inclusa la password del database.",
+    "invalidEnvironment": "I valori d’ambiente non possono contenere un carattere nullo.",
+    "downloadFailed": "Impossibile scaricare il file. Riprova."
+  },
+  "networkTopology": {
+    "title": "Topologia di rete",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Locale",
+    "defaultWatcher": "Watcher predefinito",
+    "networkFilter": "Rete",
+    "stackFilter": "Stack",
+    "labelFilter": "Etichetta",
+    "allNetworks": "Tutte le reti",
+    "allStacks": "Tutti gli stack",
+    "allLabels": "Tutte le etichette",
+    "clearFilters": "Cancella filtri",
+    "count": "Container visualizzati: {count}",
+    "empty": "Nessun container disponibile.",
+    "noMatches": "Nessun container corrisponde a questi filtri.",
+    "containers": "Container",
+    "networks": "Reti",
+    "connectionList": "Elenco connessioni",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Nessuna rete"
+  }
+}

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { redactRuntimeDetailsForStorage } from '../../../api/container/shared.js';
 import type { ContainerRuntimeDetails } from '../../../model/container.js';
 
@@ -64,7 +65,12 @@ export function normalizeRuntimeDetails(details: unknown): ContainerRuntimeDetai
   const startedAt = isNonEmptyString(runtimeDetails.startedAt)
     ? runtimeDetails.startedAt
     : undefined;
+  const gpuVendors = normalizeRuntimeStringList(runtimeDetails.gpuVendors).sort();
   return {
+    ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
+    ...(Array.isArray(runtimeDetails.networks)
+      ? { networks: normalizeRuntimeStringList(runtimeDetails.networks).sort() }
+      : {}),
     ports: normalizeRuntimeStringList(runtimeDetails.ports),
     volumes: normalizeRuntimeStringList(runtimeDetails.volumes),
     env: normalizeRuntimeEnvList(runtimeDetails.env),
@@ -83,41 +89,7 @@ export function areRuntimeDetailsEqual(
   const normalizedDetailsA = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsA));
   const normalizedDetailsB = normalizeRuntimeDetails(redactRuntimeDetailsForStorage(detailsB));
 
-  if (normalizedDetailsA.startedAt !== normalizedDetailsB.startedAt) {
-    return false;
-  }
-  if (normalizedDetailsA.ports.length !== normalizedDetailsB.ports.length) {
-    return false;
-  }
-  if (normalizedDetailsA.volumes.length !== normalizedDetailsB.volumes.length) {
-    return false;
-  }
-  if (normalizedDetailsA.env.length !== normalizedDetailsB.env.length) {
-    return false;
-  }
-
-  for (let index = 0; index < normalizedDetailsA.ports.length; index += 1) {
-    if (normalizedDetailsA.ports[index] !== normalizedDetailsB.ports[index]) {
-      return false;
-    }
-  }
-
-  for (let index = 0; index < normalizedDetailsA.volumes.length; index += 1) {
-    if (normalizedDetailsA.volumes[index] !== normalizedDetailsB.volumes[index]) {
-      return false;
-    }
-  }
-
-  for (let index = 0; index < normalizedDetailsA.env.length; index += 1) {
-    if (
-      normalizedDetailsA.env[index].key !== normalizedDetailsB.env[index].key ||
-      normalizedDetailsA.env[index].value !== normalizedDetailsB.env[index].value
-    ) {
-      return false;
-    }
-  }
-
-  return true;
+  return isDeepStrictEqual(normalizedDetailsA, normalizedDetailsB);
 }
 
 function formatContainerPortsFromInspect(networkPorts: unknown): string[] {
@@ -251,19 +223,58 @@ export function formatContainerEnv(envVars: unknown): ContainerRuntimeDetails['e
   return normalizeRuntimeEnvList(parsedEnv);
 }
 
+function networkMembership(settings: unknown) {
+  const networks = asUnknownRecord(settings)?.Networks;
+  if (!asUnknownRecord(networks) || Array.isArray(networks)) return {};
+  return { networks: normalizeRuntimeStringList(Object.keys(networks as UnknownRecord)).sort() };
+}
+
+const gpuDrivers = new Map([
+  ['nvidia', 'NVIDIA'],
+  ['amd', 'AMD'],
+  ['rocm', 'AMD'],
+  ['intel', 'Intel'],
+]);
+
+function requestedGpuVendor(request: unknown) {
+  const record = asUnknownRecord(request);
+  const capabilities = Array.isArray(record?.Capabilities) ? record.Capabilities.flat() : [];
+  if (!capabilities.includes('gpu') && !capabilities.includes('compute')) return undefined;
+  const driver = typeof record?.Driver === 'string' ? record.Driver.trim().toLowerCase() : '';
+  return gpuDrivers.get(driver);
+}
+
+function getGpuVendors(hostConfigValue: unknown): string[] {
+  const hostConfig = asUnknownRecord(hostConfigValue);
+  const vendors = new Set<string>();
+  const requests = Array.isArray(hostConfig?.DeviceRequests) ? hostConfig.DeviceRequests : [];
+  for (const request of requests) {
+    const vendor = requestedGpuVendor(request);
+    if (vendor) vendors.add(vendor);
+  }
+  const devices = Array.isArray(hostConfig?.Devices) ? hostConfig.Devices : [];
+  if (devices.some((device) => asUnknownRecord(device)?.PathOnHost === '/dev/kfd')) {
+    vendors.add('AMD');
+  }
+  return [...vendors].sort();
+}
+
 export function getRuntimeDetailsFromInspect(containerInspect: unknown): ContainerRuntimeDetails {
   const inspect = asUnknownRecord(containerInspect);
   const networkSettings = asUnknownRecord(inspect?.NetworkSettings);
   const config = asUnknownRecord(inspect?.Config);
   const state = asUnknownRecord(inspect?.State);
+  const gpuVendors = getGpuVendors(inspect?.HostConfig);
   const rawStartedAt = state?.StartedAt;
   const startedAt =
     isNonEmptyString(rawStartedAt) && !rawStartedAt.startsWith('0001-') ? rawStartedAt : undefined;
 
   return {
+    ...networkMembership(networkSettings),
     ports: formatContainerPortsFromInspect(networkSettings?.Ports),
     volumes: formatContainerVolumes(inspect?.Mounts),
     env: formatContainerEnv(config?.Env),
+    ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }
@@ -271,6 +282,7 @@ export function getRuntimeDetailsFromInspect(containerInspect: unknown): Contain
 export function getRuntimeDetailsFromContainerSummary(container: unknown): ContainerRuntimeDetails {
   const containerSummary = asUnknownRecord(container);
   return {
+    ...networkMembership(containerSummary?.NetworkSettings),
     ports: formatContainerPortsFromSummary(containerSummary?.Ports),
     volumes: formatContainerVolumes(containerSummary?.Mounts),
     env: [],
@@ -282,11 +294,15 @@ export function mergeRuntimeDetails(
   fallbackDetails: ContainerRuntimeDetails,
 ): ContainerRuntimeDetails {
   const startedAt = preferredDetails.startedAt ?? fallbackDetails.startedAt;
+  const networks = preferredDetails.networks ?? fallbackDetails.networks;
+  const gpuVendors = preferredDetails.gpuVendors ?? fallbackDetails.gpuVendors;
   return {
+    ...(networks !== undefined ? { networks } : {}),
     ports: preferredDetails.ports.length > 0 ? preferredDetails.ports : fallbackDetails.ports,
     volumes:
       preferredDetails.volumes.length > 0 ? preferredDetails.volumes : fallbackDetails.volumes,
     env: preferredDetails.env.length > 0 ? preferredDetails.env : fallbackDetails.env,
+    ...(gpuVendors !== undefined ? { gpuVendors } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }

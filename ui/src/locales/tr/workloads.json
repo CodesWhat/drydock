@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile düzenleyicisi",
+    "close": "Düzenleyiciyi kapat",
+    "title": "Dockerfile taslağı",
+    "description": "Taslağı yerel olarak düzenleyin ve indirin. Derleme çalıştırılmaz.",
+    "dockerfile": "Dockerfile",
+    "download": "Dockerfile indir",
+    "preview": "{lines} satır · {bytes} bayt",
+    "gpuRequests": "GPU istekleri"
+  },
+  "composeTemplates": {
+    "title": "Compose şablonları",
+    "notice": "İnceleme ve indirme için yerel olarak seçilmiş örnekler. Hiçbir şey çalıştırılmaz veya dağıtılmaz. Bir şablon seçmek düzenlemelerinizin yerini alır. Kullanmadan önce imaj sürümlerini ve ayarları gözden geçirin.",
+    "catalog": "Örnek şablon",
+    "descriptions": {
+      "nginx": "Statik web sunucusu. Başlatmadan önce ana makine dizinini oluşturun ve sitenizin dosyalarını ekleyin.",
+      "redis": "Kimlik doğrulaması olmayan yerel Redis örneği. Güvenilir bir makinede tutun. Kullanmadan önce veri dizinini oluşturun.",
+      "postgres": "PostgreSQL veritabanı. Kullanmadan önce güçlü bir parola belirleyin ve uygun izinlerle veri dizinini oluşturun."
+    },
+    "environment": "Ortam değişkenleri",
+    "ports": "Port eşleme",
+    "loopback": "Yayımlanan portlar Docker ana makinesinde 127.0.0.1 adresine bağlanır.",
+    "hostPort": "Ana makine portu",
+    "containerPort": "Konteyner portu",
+    "volume": "Ana makine dizini bağlama",
+    "source": "Ana makine dizini (mutlak veya göreli yol)",
+    "destination": "Konteyner dizini (mutlak yol)",
+    "readOnly": "Salt okunur",
+    "reset": "Şablonu sıfırla",
+    "preview": "YAML önizlemesi",
+    "secretsNotice": "Önizleme ve indirilen dosya, parolalar dahil ortam değerlerini içerir. Değerler olduğu gibi dışa aktarılır; Compose değişken yerleştirmesi kaçış karakterleriyle engellenir. Düzenlemeler, bu bileşen kapatılana kadar bileşende kalır.",
+    "download": "Compose YAML indir",
+    "invalidPort": "Portlar 1 ile 65535 arasında tam sayı olmalıdır.",
+    "invalidVolume": "/, ./ veya ../ ile başlayan bir ana makine yolu ve / dışında mutlak bir konteyner dizini kullanın. Yollar kontrol karakterleri veya başında ya da sonunda boşluk içeremez.",
+    "requiredEnvironment": "Veritabanı parolası dahil tüm gerekli ortam değerlerini doldurun.",
+    "invalidEnvironment": "Ortam değerleri null karakteri içeremez.",
+    "downloadFailed": "Dosya indirilemedi. Tekrar deneyin."
+  },
+  "networkTopology": {
+    "title": "Ağ topolojisi",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Yerel",
+    "defaultWatcher": "Varsayılan izleyici",
+    "networkFilter": "Ağ",
+    "stackFilter": "Yığın",
+    "labelFilter": "Etiket",
+    "allNetworks": "Tüm ağlar",
+    "allStacks": "Tüm yığınlar",
+    "allLabels": "Tüm etiketler",
+    "clearFilters": "Filtreleri temizle",
+    "count": "Gösterilen konteynerler: {count}",
+    "empty": "Kullanılabilir konteyner yok.",
+    "noMatches": "Bu filtrelerle eşleşen konteyner yok.",
+    "containers": "Konteynerler",
+    "networks": "Ağlar",
+    "connectionList": "Bağlantı listesi",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Ağ yok"
+  }
+}

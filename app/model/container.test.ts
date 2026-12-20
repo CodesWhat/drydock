@@ -4102,3 +4102,27 @@ describe('file-sourced containers', () => {
     expect(container.isFileSourcedContainer({ id: 42 })).toBe(false);
   });
 });
+
+test('model should accept details with GPU vendors', async () => {
+  const containerValidated = container.validate({
+    id: 'container-startedat-test',
+    name: 'startedat-test',
+    watcher: 'test',
+    image: {
+      id: 'image-startedat-test',
+      registry: { name: 'hub', url: 'https://hub' },
+      name: 'organization/image',
+      tag: { value: '1.0.0', semver: true },
+      digest: { watch: false },
+      architecture: 'arch',
+      os: 'os',
+    },
+    details: {
+      ports: [],
+      volumes: [],
+      env: [],
+      gpuVendors: ['NVIDIA', 'AMD'],
+    },
+  });
+  expect(containerValidated.details.gpuVendors).toEqual(['NVIDIA', 'AMD']);
+});

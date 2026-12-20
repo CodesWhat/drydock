@@ -139,6 +139,21 @@ The panel uses two routes, both under `/api/v1/config`. The full list of config 
 
 A stale revision returns `409`, a request that fails validation returns `400`, and an unknown watcher name returns `404`. A successful save reports `saved` and `applied`, and lists the images that were added, changed and removed.
 
+## Import a Kubernetes snapshot
+
+In a build with the `kubernetes-images` command, run this from the app directory with Bash and a configured kubectl. Replace `images.yml` with the path your file watcher reads. Stage the output in the same directory so a failed conversion leaves the previous list intact.
+
+```bash
+set -euo pipefail
+tmp=$(mktemp ./images.yml.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+kubectl get deployments,statefulsets,daemonsets,cronjobs -A -o json |
+  node dist/index.js kubernetes-images > "$tmp"
+mv "$tmp" images.yml
+```
+
+The converter accepts a complete JSON List of at most 16 MiB. It includes init containers and names each entry by namespace, kind, workload and container. Digest pins and invalid references fail the entire conversion. Only names and image references go into the YAML. Repeat the export to refresh the list. Drydock does not connect to the cluster or change workloads.
+
 ## What is not covered
 
 A locally built image that was never pushed has no registry to ask, so there is nothing to compare. Watching other local tags of the same image name is not part of this provider.

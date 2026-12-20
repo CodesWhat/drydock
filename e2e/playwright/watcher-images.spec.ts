@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import {
   dismissAnnouncementBanners,
@@ -24,8 +25,24 @@ interface ImagesSnapshot {
   entries: Array<{ name: string }>;
 }
 
-async function readSnapshot(page: Page): Promise<ImagesSnapshot> {
-  const response = await page.request.get(IMAGES_URL);
+async function readSnapshot(page: Page, setup = false): Promise<ImagesSnapshot> {
+  let response = await page.request.get(IMAGES_URL);
+  // The shared config limiter permits five reads per minute. Reserve the
+  // remaining four for the editor, reloads, verification and cleanup.
+  if (
+    setup &&
+    (response.status() === 429 ||
+      (response.ok() && Number(response.headers()['ratelimit-remaining']) < 4))
+  ) {
+    const headers = response.headers();
+    const seconds = Number(headers['retry-after'] ?? headers['ratelimit-reset']);
+    expect(seconds).toBeGreaterThanOrEqual(0);
+    expect(seconds).toBeLessThanOrEqual(60);
+    const wait = (seconds + 1) * 1000;
+    test.setTimeout(test.info().timeout + wait);
+    await delay(wait);
+    response = await page.request.get(IMAGES_URL);
+  }
   expect(
     response.ok(),
     `GET ${IMAGES_URL} answered ${response.status()}. The "${WATCHER_NAME}" file watcher comes from test/qa-compose.file-watcher.yml; start the stack with that override.`,
@@ -42,8 +59,8 @@ async function patchImages(page: Page, revision: string, changes: unknown[]): Pr
 }
 
 /** Empty the list over the API so a failed test cannot leave entries for the next one. */
-async function emptyList(page: Page): Promise<void> {
-  const { revision, entries } = await readSnapshot(page);
+async function emptyList(page: Page, setup = false): Promise<void> {
+  const { revision, entries } = await readSnapshot(page, setup);
   if (entries.length === 0 || !revision) return;
   await patchImages(
     page,
@@ -77,7 +94,7 @@ async function addEntry(editor: Locator, image: string, name: string): Promise<v
 
 test.describe('File watcher image list editor', () => {
   test.beforeEach(async ({ page }) => {
-    await emptyList(page);
+    await emptyList(page, true);
   });
 
   test.afterEach(async ({ page }) => {

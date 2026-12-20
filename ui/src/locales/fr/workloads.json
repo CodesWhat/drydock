@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Éditeur Dockerfile",
+    "close": "Fermer l’éditeur",
+    "title": "Brouillon Dockerfile",
+    "description": "Modifiez et téléchargez un brouillon localement. Aucune compilation n’est exécutée.",
+    "dockerfile": "Dockerfile",
+    "download": "Télécharger le Dockerfile",
+    "preview": "{lines} lignes · {bytes} octets",
+    "gpuRequests": "Demandes de GPU"
+  },
+  "composeTemplates": {
+    "title": "Modèles Compose",
+    "notice": "Exemples sélectionnés localement pour consultation et téléchargement. Rien n’est exécuté ni déployé. La sélection d’un modèle remplace vos modifications. Vérifiez les versions des images et les paramètres avant utilisation.",
+    "catalog": "Exemple de modèle",
+    "descriptions": {
+      "nginx": "Serveur web statique. Créez le répertoire de l’hôte et ajoutez les fichiers de votre site avant de le démarrer.",
+      "redis": "Exemple Redis local sans authentification. Conservez-le sur une machine de confiance. Créez le répertoire de données avant utilisation.",
+      "postgres": "Base de données PostgreSQL. Définissez un mot de passe robuste et créez le répertoire de données avec les autorisations appropriées avant utilisation."
+    },
+    "environment": "Variables d’environnement",
+    "ports": "Mappage des ports",
+    "loopback": "Les ports publiés sont liés à 127.0.0.1 sur l’hôte Docker.",
+    "hostPort": "Port de l’hôte",
+    "containerPort": "Port du conteneur",
+    "volume": "Montage lié",
+    "source": "Répertoire de l’hôte (chemin absolu ou relatif)",
+    "destination": "Répertoire du conteneur (chemin absolu)",
+    "readOnly": "Lecture seule",
+    "reset": "Réinitialiser le modèle",
+    "preview": "Aperçu YAML",
+    "secretsNotice": "L’aperçu et le fichier téléchargé contiennent les valeurs d’environnement, y compris les mots de passe. Les valeurs sont exportées littéralement ; l’interpolation des variables Compose est échappée. Les modifications restent dans ce composant jusqu’à sa fermeture.",
+    "download": "Télécharger le YAML Compose",
+    "invalidPort": "Les ports doivent être des nombres entiers compris entre 1 et 65535.",
+    "invalidVolume": "Utilisez un chemin d’hôte commençant par /, ./ ou ../ et un répertoire de conteneur absolu autre que /. Les chemins ne peuvent pas contenir de caractères de contrôle ni d’espaces en début ou en fin.",
+    "requiredEnvironment": "Renseignez toutes les valeurs d’environnement requises, y compris le mot de passe de la base de données.",
+    "invalidEnvironment": "Les valeurs d’environnement ne peuvent pas contenir de caractère nul.",
+    "downloadFailed": "Impossible de télécharger le fichier. Réessayez."
+  },
+  "networkTopology": {
+    "title": "Topologie réseau",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "Local",
+    "defaultWatcher": "Observateur par défaut",
+    "networkFilter": "Réseau",
+    "stackFilter": "Stack",
+    "labelFilter": "Étiquette",
+    "allNetworks": "Tous les réseaux",
+    "allStacks": "Tous les stacks",
+    "allLabels": "Toutes les étiquettes",
+    "clearFilters": "Effacer les filtres",
+    "count": "Conteneurs affichés : {count}",
+    "empty": "Aucun conteneur disponible.",
+    "noMatches": "Aucun conteneur ne correspond à ces filtres.",
+    "containers": "Conteneurs",
+    "networks": "Réseaux",
+    "connectionList": "Liste des connexions",
+    "connection": "{name}: {networks}",
+    "noNetworks": "Aucun réseau"
+  }
+}

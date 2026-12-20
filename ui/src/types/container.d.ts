@@ -141,6 +141,8 @@ export interface ContainerDetails {
   env: { key: string; value: string; sensitive?: boolean }[];
   labels: string[];
   startedAt?: string;
+  networks?: string[];
+  gpuVendors?: string[];
 }
 
 export interface ContainerSecuritySummary {

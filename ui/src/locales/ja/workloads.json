@@ -1,0 +1,61 @@
+{
+  "dockerTools": {
+    "open": "Dockerfile エディター",
+    "close": "エディターを閉じる",
+    "title": "Dockerfile の下書き",
+    "description": "下書きをローカルで編集してダウンロードします。ビルドは実行されません。",
+    "dockerfile": "Dockerfile",
+    "download": "Dockerfile をダウンロード",
+    "preview": "{lines} 行 · {bytes} バイト",
+    "gpuRequests": "GPU リクエスト"
+  },
+  "composeTemplates": {
+    "title": "Compose テンプレート",
+    "notice": "確認とダウンロード用にローカルで厳選されたサンプルです。実行やデプロイは行われません。テンプレートを選択すると編集内容が置き換えられます。使用前にイメージのバージョンと設定を確認してください。",
+    "catalog": "サンプルテンプレート",
+    "descriptions": {
+      "nginx": "静的 Web サーバー。起動前にホストのディレクトリを作成し、サイトのファイルを追加してください。",
+      "redis": "認証なしのローカル Redis サンプルです。信頼できるマシンで使用してください。使用前にデータディレクトリを作成してください。",
+      "postgres": "PostgreSQL データベース。使用前に強力なパスワードを設定し、適切な権限でデータディレクトリを作成してください。"
+    },
+    "environment": "環境変数",
+    "ports": "ポートマッピング",
+    "loopback": "公開ポートは Docker ホストの 127.0.0.1 にバインドされます。",
+    "hostPort": "ホストポート",
+    "containerPort": "コンテナポート",
+    "volume": "バインドマウント",
+    "source": "ホストディレクトリ（絶対パスまたは相対パス）",
+    "destination": "コンテナディレクトリ（絶対パス）",
+    "readOnly": "読み取り専用",
+    "reset": "テンプレートをリセット",
+    "preview": "YAML プレビュー",
+    "secretsNotice": "プレビューとダウンロードしたファイルには、パスワードを含む環境変数の値が含まれます。値はそのままエクスポートされ、Compose の変数展開はエスケープされます。編集内容は、このコンポーネントを閉じるまで保持されます。",
+    "download": "Compose YAML をダウンロード",
+    "invalidPort": "ポートは 1 から 65535 までの整数である必要があります。",
+    "invalidVolume": "/、./ または ../ で始まるホストパスと、/ 以外の絶対パスのコンテナディレクトリを使用してください。パスに制御文字や前後の空白を含めることはできません。",
+    "requiredEnvironment": "データベースのパスワードを含む、必須の環境変数の値をすべて入力してください。",
+    "invalidEnvironment": "環境変数の値にヌル文字を含めることはできません。",
+    "downloadFailed": "ファイルをダウンロードできませんでした。もう一度お試しください。"
+  },
+  "networkTopology": {
+    "title": "ネットワークトポロジー",
+    "scope": "{agent} / {watcher}",
+    "localAgent": "ローカル",
+    "defaultWatcher": "デフォルトのウォッチャー",
+    "networkFilter": "ネットワーク",
+    "stackFilter": "スタック",
+    "labelFilter": "ラベル",
+    "allNetworks": "すべてのネットワーク",
+    "allStacks": "すべてのスタック",
+    "allLabels": "すべてのラベル",
+    "clearFilters": "フィルターをクリア",
+    "count": "表示中のコンテナ数: {count}",
+    "empty": "利用可能なコンテナはありません。",
+    "noMatches": "これらのフィルターに一致するコンテナはありません。",
+    "containers": "コンテナ",
+    "networks": "ネットワーク",
+    "connectionList": "接続一覧",
+    "connection": "{name}: {networks}",
+    "noNetworks": "ネットワークなし"
+  }
+}
