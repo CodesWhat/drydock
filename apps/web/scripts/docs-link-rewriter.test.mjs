@@ -100,3 +100,38 @@ test("rewriteDocsFileForVersion still rewrites absolute /docs links in a changel
     "[Quick Start](/docs/v1.5/quickstart)",
   );
 });
+
+test("v1.8 install examples point to a GA image without changing release history", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const path of [
+    "index.mdx",
+    "quickstart/index.mdx",
+    "configuration/index.mdx",
+    "updates/index.mdx",
+  ]) {
+    const source = readFileSync(
+      new URL(`../../../content/docs/v1.8/${path}`, import.meta.url),
+      "utf8",
+    );
+    const page = rewriteDocsFileForVersion(path, source, "v1.8");
+    assert.equal(rewriteDocsFileForVersion(path, page, "v1.8"), page);
+    if (path === "updates/index.mdx") {
+      assert.match(page, /releases\/tag\/v1\.8\.1/);
+      assert.match(page, /## v1\.8\.0-rc\.18 Highlights/);
+      continue;
+    }
+    assert.match(page, /codeswhat\/drydock:1\.8\.1/);
+    assert.doesNotMatch(page, /codeswhat\/drydock:1\.8\.0-rc\.18/);
+    if (path === "configuration/index.mdx") continue;
+    assert.match(page, /Stop Drydock and back up/);
+    assert.doesNotMatch(page, /v1\.8\.0-rc\.18 is an opt-in/);
+    if (path === "quickstart/index.mdx") {
+      assert.match(page, /Exact release used in these examples/);
+      assert.doesNotMatch(page, /resolves to `1\.7\.1`/);
+      assert.match(page, /Authentication is/);
+    }
+  }
+  const image = "codeswhat/drydock:1.8.0-rc.18";
+  assert.equal(rewriteDocsFileForVersion("changelog/index.mdx", image, "v1.8"), image);
+  assert.equal(rewriteDocsFileForVersion("index.mdx", image, "v1.9"), image);
+});
