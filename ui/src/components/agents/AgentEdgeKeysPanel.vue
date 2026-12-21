@@ -191,16 +191,16 @@ void load();
 
 <template>
   <div class="dd-rounded overflow-hidden mt-4" :style="{ backgroundColor: 'var(--dd-bg-card)' }" data-testid="edge-keys-panel">
-    <div class="px-5 py-4 flex items-start justify-between gap-4">
-      <div class="min-w-0">
-        <div class="dd-text-heading-section dd-text">{{ t('agentsView.edgeKeys.title') }}</div>
+    <div class="px-5 py-4 flex flex-wrap items-start justify-between gap-4">
+      <div class="min-w-0 grow basis-52 [overflow-wrap:anywhere]">
+        <h2 class="dd-text-heading-section dd-text">{{ t('agentsView.edgeKeys.title') }}</h2>
         <div class="dd-text-card-description">{{ t('agentsView.edgeKeys.description') }}</div>
       </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <AppButton variant="outlined" size="sm" @click="showSnippet = !showSnippet">
+      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        <AppButton variant="outlined" size="sm" class="max-w-full whitespace-normal [overflow-wrap:anywhere]" @click="showSnippet = !showSnippet">
           {{ showSnippet ? t('agentsView.edgeKeys.snippet.hide') : t('agentsView.edgeKeys.snippet.show') }}
         </AppButton>
-        <AppButton v-if="!forbidden" variant="secondary" size="sm" @click="openForm">
+        <AppButton v-if="!forbidden" variant="secondary" size="sm" class="max-w-full whitespace-normal [overflow-wrap:anywhere]" @click="openForm">
           {{ t('agentsView.edgeKeys.registerButton') }}
         </AppButton>
       </div>

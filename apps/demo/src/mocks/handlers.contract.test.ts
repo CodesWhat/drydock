@@ -27,6 +27,13 @@ async function readJson(response: Response) {
 }
 
 describe('demo mock contracts', () => {
+  test.each(['keys', 'enrollment-codes'])('marks Edge %s unavailable in the demo', async (path) => {
+    const response = await fetch(`http://localhost/api/v1/portwing/${path}`);
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: expect.stringContaining('in the demo') });
+  });
+
   test('rejects malformed and non-object JSON request bodies', async () => {
     const requests = [
       ['PATCH', 'http://localhost/api/v1/settings'],

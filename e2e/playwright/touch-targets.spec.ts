@@ -203,6 +203,60 @@ test.describe('Phone-width touch targets', () => {
     }
   });
 
+  test('edge agent key panel keeps the heading clear of its actions on phones', async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/portwing/keys', (route) => route.fulfill({ json: [] }));
+    await page.goto('/agents');
+    await dismissAnnouncementBanners(page);
+    await page.getByTestId('edge-keys-toggle').click();
+    const panel = page.getByTestId('edge-keys-panel');
+    await expect(panel.getByText('No edge agent keys registered')).toBeVisible();
+    const heading = panel.getByRole('heading', { name: 'Edge agent keys' });
+    await expect(heading).toBeVisible();
+    const buttons = [
+      panel.getByRole('button', { name: 'Show agent snippet' }),
+      panel.getByRole('button', { name: 'Register key' }),
+    ];
+    await page.evaluate(() => document.fonts.ready);
+
+    for (const [width, height] of [
+      [320, 568],
+      [375, 812],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expectNoHorizontalOverflow(page);
+      const titleLines = await heading.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return [...range.getClientRects()].map(({ left, right, top, bottom }) => ({
+          left,
+          right,
+          top,
+          bottom,
+        }));
+      });
+      expect(titleLines.length).toBeGreaterThan(0);
+      const bounds = await panel.boundingBox();
+      expect(bounds).not.toBeNull();
+      for (const button of buttons) {
+        const box = await button.boundingBox();
+        expect(box).not.toBeNull();
+        if (!box || !bounds) throw new Error('Key panel or action has no bounds');
+        expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+        for (const line of titleLines) {
+          expect(
+            box.x >= line.right ||
+              box.x + box.width <= line.left ||
+              box.y >= line.bottom ||
+              box.y + box.height <= line.top,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
   test('dashboard has no horizontal overflow and small buttons are 44 px', async ({ page }) => {
     await page.goto('/');
     await dismissAnnouncementBanners(page);

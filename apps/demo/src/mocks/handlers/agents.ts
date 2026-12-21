@@ -1,5 +1,6 @@
 import { HttpResponse, http } from 'msw';
 import { agents } from '../data/agents';
+import { errorResponse } from './errors';
 
 type AgentLogEntryLevel = 'debug' | 'info';
 
@@ -47,6 +48,12 @@ function buildAgentLogEntries(specs: AgentLogEntrySpec[], request: Request) {
 }
 
 export const agentHandlers = [
+  http.get('/api/v1/portwing/keys', () =>
+    errorResponse(403, 'Edge agent keys are unavailable in the demo'),
+  ),
+  http.get('/api/v1/portwing/enrollment-codes', () =>
+    errorResponse(403, 'Edge enrollment codes are unavailable in the demo'),
+  ),
   http.get('/api/v1/agents', () => HttpResponse.json({ data: agents })),
   http.get('/api/v1/agents/roster', () => {
     const data = agents.map((agent) => ({ name: agent.name }));
