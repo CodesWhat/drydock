@@ -10,7 +10,6 @@ import { JsonLd } from "@/components/json-ld";
 import {
   BASE_URL,
   DOCS_ROOT,
-  DOCS_VERSION,
   isPreReleaseDocsLine,
   SITE_CONFIG,
   STABLE_DOCS_ROOT,
@@ -62,7 +61,6 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
     title: data.title,
     description: data.description,
     version: versionSlug,
-    archived: versionSlug !== DOCS_VERSION,
     crumbs,
   });
 

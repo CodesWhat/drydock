@@ -83,13 +83,41 @@ test("every internal link on / and the docs landing resolves", opts, () => {
   assert.deepEqual(unresolved, []);
 });
 
-test("archived docs pages canonicalise to themselves, not the current docs", opts, () => {
-  for (const path of ["/docs/v1.7", "/docs/v1.8"]) {
-    const html = read(`server/app${path}.html`);
-    const canonical = html.match(/<link rel="canonical" href="([^"]+)"/u)?.[1];
-    assert.equal(canonical, `https://getdrydock.com${path}`);
-  }
-});
+test(
+  "docs roots and quickstarts keep their own canonical URLs and archive only historical lines",
+  opts,
+  async () => {
+    const { BASE_URL, DOCS_VERSION, STABLE_DOCS_VERSION } = await import(
+      "../src/lib/site-config.ts"
+    );
+    for (const [version, historical] of [
+      [DOCS_VERSION, false],
+      [STABLE_DOCS_VERSION, false],
+      ["v1.7", true],
+    ]) {
+      for (const path of [`/docs/${version}`, `/docs/${version}/quickstart`]) {
+        const url = `${BASE_URL}${path}`;
+        const html = read(`server/app${path}.html`);
+        const canonical = html.match(/<link rel="canonical" href="([^"]+)"/u)?.[1];
+        assert.equal(canonical, url, path);
+
+        const graph = html.match(
+          /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/u,
+        )?.[1];
+        assert.ok(graph, `${path} is missing JSON-LD`);
+        const article = JSON.parse(graph)["@graph"].find((node) => node["@type"] === "TechArticle");
+        assert.ok(article, `${path} is missing a TechArticle`);
+        assert.equal(article.url, url, path);
+        assert.equal(article.creativeWorkStatus, historical ? "Archived" : undefined, path);
+        assert.equal(
+          article.isPartOf?.name,
+          historical ? `Drydock ${version} documentation (archived)` : undefined,
+          path,
+        );
+      }
+    }
+  },
+);
 
 test("pre-release docs lines show a notice linking to the stable line", opts, () => {
   const notice = /Pre-release docs/u;
