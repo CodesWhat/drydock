@@ -192,6 +192,28 @@ test("FAQPage text equals the visible FAQ", () => {
   assert.match(component, /\{item\.answer\}/);
 });
 
+test("the FAQ explains that raw tags are filtered before transformation", () => {
+  const faq = nodesOf(pages.home).find((n) => n["@type"] === "FAQPage");
+  const answer = faq.mainEntity.find((entry) => entry.name.includes("tags it considers"))
+    ?.acceptedAnswer.text;
+  assert.ok(answer, "tag filtering answer must be present");
+  assert.match(answer, /dd\.tag\.include/);
+  assert.match(answer, /dd\.tag\.exclude/);
+  assert.match(answer, /raw (?:registry )?tags[^.]*\bbefore\b[^.]*dd\.tag\.transform/i);
+});
+
+test("the FAQ distinguishes CVE and SBOM tools and versions the signature policy", () => {
+  const faq = nodesOf(pages.home).find((n) => n["@type"] === "FAQPage");
+  const answer = faq.mainEntity.find((entry) => entry.name.includes("signature verification"))
+    ?.acceptedAnswer.text;
+  assert.ok(answer, "scanner and signature answer must be present");
+  assert.match(answer, /Trivy (?:or|and) Grype[^.]*\b(?:CVEs?|vulnerabilit\w*)\b/i);
+  assert.match(answer, /Trivy or Syft[^.]*\bSBOMs?\b/i);
+  assert.match(answer, /\bon-demand\b[^.]*\bscans?\b|\bscans?\b[^.]*\bon demand\b/i);
+  assert.match(answer, /v1\.8[^.!?]*\bCosign signature policy\b[^.!?]*\bglobal(?:ly)?\b/i);
+  assert.match(answer, /v1\.9[^.!?]*per-container[^.!?]*identity[^.!?]*issuer[^.!?]*key/i);
+});
+
 test("comparison pages describe the competitor and reuse the meta description", () => {
   const nodes = nodesOf(pages["compare/watchtower"] ?? Object.values(pages)[2]);
   const page = nodes.find((n) => n["@type"] === "WebPage");

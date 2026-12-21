@@ -1,4 +1,4 @@
-import { STABLE_CAPABILITIES } from "../../lib/site-config.ts";
+import { isPreReleaseDocsLine, STABLE_CAPABILITIES } from "../../lib/site-config.ts";
 
 export const faqItems: Array<{ question: string; answer: string }> = [
   {
@@ -23,7 +23,7 @@ export const faqItems: Array<{ question: string; answer: string }> = [
   {
     question: "How do I control which containers Drydock watches and which tags it considers?",
     answer:
-      "Drydock watches every container by default. Add dd.watch=false to opt a container out, or set DD_WATCHER_{name}_WATCHBYDEFAULT=false to flip that watcher to opt-in mode, where only containers labeled dd.watch=true are watched. Use dd.tag.include with a regex to restrict which tags are eligible — for example dd.tag.include=^\\d+\\.\\d+\\.\\d+$ to match only semver tags. dd.tag.exclude filters out tags that match. dd.tag.transform applies a rewrite to the tag string before matching. dd.display.name overrides the container name shown in the dashboard, and dd.group groups containers into collapsible stacks.",
+      "Drydock watches every container by default. Add dd.watch=false to opt a container out, or set DD_WATCHER_{name}_WATCHBYDEFAULT=false to flip that watcher to opt-in mode, where only containers labeled dd.watch=true are watched. Drydock checks dd.tag.include and dd.tag.exclude against raw registry tags before applying dd.tag.transform. For example, dd.tag.include=^\\d+\\.\\d+\\.\\d+$ keeps tags like 1.2.3 and skips v1.2.3 even if your transform would remove the v. Drydock transforms the current tag and each remaining candidate for comparison. dd.display.name overrides the container name shown in the dashboard, and dd.group groups containers into collapsible stacks.",
   },
   {
     question: "What is the controller-agent architecture and when do I need it?",
@@ -37,8 +37,7 @@ export const faqItems: Array<{ question: string; answer: string }> = [
   },
   {
     question: "Does Drydock support vulnerability scanning and image signature verification?",
-    answer:
-      "Yes. Drydock integrates Trivy and Grype (DD_SECURITY_SCANNER=grype|trivy|both, with Grype recommended) for CVE scanning and SBOM generation for any image in your update queue. The Update Bouncer deployment gate supports Cosign signature verification — you can block an update from being applied if the new image is unsigned or signed by an unexpected identity. Scanning and verification are opt-in per container or globally, and results surface in the dashboard alongside the available-update list so you can make an informed decision before pulling.",
+    answer: `Yes. Trivy or Grype scans images for vulnerabilities. Set DD_SECURITY_SCANNER to grype, trivy or both. When enabled, Trivy or Syft generates a software bill of materials (SBOM). You can scan a single container on demand from the dashboard. In v1.8, the Cosign signature policy is global. Set DD_SECURITY_VERIFY_SIGNATURES=true to block updates if signature verification fails. ${isPreReleaseDocsLine("v1.9") ? "The v1.9 release candidate adds" : "Starting with v1.9, you can use"} per-container settings to verify a signing identity and OIDC issuer or a public key.`,
   },
   {
     question: "Does Drydock need full access to my Docker socket?",
