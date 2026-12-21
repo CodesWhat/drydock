@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { ComparisonCellChip, ComparisonCellIcon } from "@/components/comparison-cell-icon";
 import { SectionHeading } from "@/components/section-heading";
-import { SITE_CONFIG } from "@/lib/site-config";
+import { SITE_CONFIG, STABLE_CAPABILITIES } from "@/lib/site-config";
 
 // Locked: Compare = the mini comparison table teaser.
 
@@ -62,10 +62,9 @@ const featureRows: FeatureRow[] = [
     portainer: "no",
   },
   { label: "Audit log", drydock: "yes", wud: "no", arcane: "yes", portainer: "partial" },
-  // Drydock has three fixed roles since v1.9 (README matrix).
   {
     label: "RBAC / multi-user roles",
-    drydock: "yes",
+    drydock: STABLE_CAPABILITIES.roles ? "yes" : "no",
     wud: "yes",
     arcane: "yes",
     portainer: "partial",
@@ -112,7 +111,7 @@ export function CompareSection() {
       <div className="website-wrap">
         <SectionHeading
           title="How we compare"
-          subtitle="How Drydock stacks up against WUD, Arcane and Portainer. Every cell is sourced from each project's docs or code, and the rows where others win stay in."
+          subtitle={`How Drydock ${STABLE_CAPABILITIES.line} compares with WUD, Arcane and Portainer. ${STABLE_CAPABILITIES.roleNote}`.trim()}
           align="right"
         />
 

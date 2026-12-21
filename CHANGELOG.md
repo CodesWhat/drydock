@@ -21,6 +21,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- The website now uses stable registry and trigger counts in comparisons and search metadata. It labels multi-user roles as a release candidate feature while v1.8 is stable.
 - Inventory cards fit 320 px screens and zoomed windows without horizontal scrolling. Tap anywhere in the larger checkbox target to select a container.
 
 - Large inventories no longer rebuild every container's display state for each row. Live update bursts check countdowns once per render.

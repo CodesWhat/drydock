@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { STABLE_CAPABILITIES } from "../src/lib/site-config.ts";
 import * as marketing from "../src/lib/site-content.ts";
 
 const proofSource = readFileSync(
@@ -22,11 +23,11 @@ test("the coverage claim stays scoped and the long scope note is not on the home
 });
 
 test("hero proof counts match the feature card counts", () => {
-  const registries = siteContent.match(/title: "(\d+) Registries"/)?.[1];
-  const triggers = siteContent.match(/title: "(\d+) Triggers"/)?.[1];
-  assert.ok(registries && triggers);
-  assert.match(proofSource, new RegExp(`<b>${registries}</b> registries`));
-  assert.match(proofSource, new RegExp(`<b>${triggers}</b> triggers`));
+  const titles = marketing.features.map((feature) => feature.title);
+  assert.ok(titles.includes(`${STABLE_CAPABILITIES.registries} Registries`));
+  assert.ok(titles.includes(`${STABLE_CAPABILITIES.triggers} Triggers`));
+  assert.ok(proofSource.includes("<b>{STABLE_CAPABILITIES.registries}</b> registries"));
+  assert.ok(proofSource.includes("<b>{STABLE_CAPABILITIES.triggers}</b> triggers"));
 });
 
 test("hero H1 states the monitor-first stance and keeps a space between its lines", () => {

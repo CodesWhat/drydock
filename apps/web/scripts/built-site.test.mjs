@@ -105,3 +105,35 @@ test("robots.txt does not disallow archived docs versions", opts, () => {
   const body = read("server/app/robots.txt.body");
   assert.doesNotMatch(body, /Disallow: \/docs\//u);
 });
+
+test(
+  "homepage and comparisons show stable provider counts and role availability",
+  opts,
+  async () => {
+    const { STABLE_CAPABILITIES: stable } = await import("../src/lib/site-config.ts");
+    const text = (file) =>
+      read(`server/app/${file}.html`)
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, " ")
+        .replace(/<[^>]+>/gu, " ")
+        .replace(/\s+/gu, " ");
+    const home = text("index");
+    assert.ok(home.includes(`RBAC / multi-user roles ${stable.roles ? "Yes" : "No"} `));
+    if (stable.roleNote) assert.ok(home.includes(stable.roleNote));
+    const comparisons = [...prerendered].filter((path) => path.startsWith("/compare/"));
+    assert.ok(comparisons.includes("/compare/wud"));
+    for (const path of comparisons) {
+      const copy = text(path.slice(1));
+      assert.match(
+        copy,
+        new RegExp(`\\b${stable.registries} (?:registr|dedicated|named)`, "i"),
+        path,
+      );
+      assert.match(copy, new RegExp(`\\b${stable.triggers} (?:native )?trigger`, "i"), path);
+      if (
+        ["/compare/wud", "/compare/arcane", "/compare/dozzle", "/compare/portainer"].includes(path)
+      ) {
+        assert.ok(copy.includes(stable.roleDescription), path);
+      }
+    }
+  },
+);

@@ -93,12 +93,20 @@ test("the 404 page leaves robots to Next so only one tag renders", () => {
   assert.doesNotMatch(read("../src/app/not-found.tsx"), /^\s*robots:/m);
 });
 
-test("site title and description carry the search phrase and the README counts", () => {
+test("site title and description carry the search phrase and the stable counts", () => {
   assert.match(siteConfig.SITE_CONFIG.title, /Docker/);
   assert.match(siteConfig.SITE_CONFIG.title, /Self-Hosted/);
   assert.match(siteConfig.SITE_CONFIG.description, /Docker/);
-  assert.match(siteConfig.SITE_CONFIG.description, /27 registries/);
-  assert.match(siteConfig.SITE_CONFIG.description, /34 triggers/);
+  assert.ok(
+    siteConfig.SITE_CONFIG.description.includes(
+      `${siteConfig.STABLE_CAPABILITIES.registries} registries`,
+    ),
+  );
+  assert.ok(
+    siteConfig.SITE_CONFIG.description.includes(
+      `${siteConfig.STABLE_CAPABILITIES.triggers} triggers`,
+    ),
+  );
   assert.ok(siteConfig.SITE_CONFIG.description.length <= 160);
   const structured = read("../src/lib/structured-data.ts");
   assert.match(structured, /description: SITE_CONFIG\.description/);
@@ -165,7 +173,7 @@ test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cel
   );
   assert.match(
     source,
-    /label: "RBAC \/ multi-user roles",\s*drydock: "yes",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
+    /label: "RBAC \/ multi-user roles",\s*drydock: STABLE_CAPABILITIES\.roles \? "yes" : "no",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
   );
   for (const label of [
     "Pending-approval queue",
@@ -198,7 +206,12 @@ test("comparison page metadata stays inside SERP length and uses the alternative
   ]) {
     const source = read(`${dir}${slug}.tsx`);
     const title = source.match(/metadataTitle:\s*"([^"]+)"/)?.[1];
-    const description = source.match(/metadataDescription:\s*"([^"]+)"/)?.[1];
+    const description = source
+      .match(/metadataDescription:\s*["`]([^"`]+)["`]/)?.[1]
+      ?.replace(
+        "${STABLE_CAPABILITIES.registries}",
+        String(siteConfig.STABLE_CAPABILITIES.registries),
+      );
     assert.ok(title && title.length <= 60, `${slug} title is ${title?.length} chars`);
     assert.ok(
       description && description.length <= 155,
@@ -261,10 +274,19 @@ test("WUD appears only as a competitor: no fork or derived-from wording in the s
 
 test("competitor pages don't contradict the README matrix", () => {
   const wud = read("../src/lib/comparison-route-data/wud.tsx");
-  assert.match(wud, /Registry providers\|25\|27\|self/);
-  assert.match(wud, /Trigger integrations\|33 triggers\|[^|]*\|self/);
+  assert.match(wud, /const wudRegistryCount = 25;/);
+  assert.match(wud, /const wudTriggerCount = 33;/);
+  for (const [key, competitor] of [
+    ["registries", "wudRegistryCount"],
+    ["triggers", "wudTriggerCount"],
+  ]) {
+    assert.ok(wud.includes(`countWinner(STABLE_CAPABILITIES.${key}, ${competitor})`));
+  }
   assert.match(wud, /Lifecycle hooks\|Yes[^|]*\|[^|]*\|tie/);
-  assert.match(wud, /RBAC \/ multi-user roles\|Yes[^|]*\|Yes[^|]*\|tie/);
+  assert.match(
+    wud,
+    /RBAC \/ multi-user roles\|Yes[^|]*\|\$\{ROLE_DESCRIPTION\}\|\$\{STABLE_CAPABILITIES.roles \? "tie" : "competitor"\}/,
+  );
   for (const page of ["wud", "arcane", "portainer", "dozzle"]) {
     assert.doesNotMatch(
       read(`../src/lib/comparison-route-data/${page}.tsx`),

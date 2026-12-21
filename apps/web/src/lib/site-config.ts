@@ -13,20 +13,60 @@ const githubRepo = "drydock";
 
 export type AuroraPalette = "ember" | "ocean" | "violet" | "forest" | "mono";
 
-export const SITE_CONFIG = {
-  /** Brand name shown in the header, footer, and metadata. */
-  name: "Drydock",
+const releases = {
   /** Current release version shown in the hero badge. */
   version: "1.9.0-rc.14",
   /** Latest stable release, shown next to the RC in the hero. */
   stableVersion: "1.8.1",
+} as const;
+
+const providers: Record<
+  string,
+  { registries: number; notifications: number; actions: number; roles: boolean }
+> = {
+  "v1.8": { registries: 23, notifications: 17, actions: 4, roles: false },
+  "v1.9": { registries: 27, notifications: 28, actions: 6, roles: true },
+} as const;
+
+export function stableCapabilities({
+  stableVersion,
+  version,
+}: {
+  stableVersion: string;
+  version: string;
+}) {
+  const line = `v${stableVersion.split(".").slice(0, 2).join(".")}`;
+  const counts = providers[line];
+  if (!counts) throw new Error(`Missing stable provider counts for ${line}`);
+  const candidateLine = `v${version.split(".").slice(0, 2).join(".")}`;
+  const roleNote =
+    !counts.roles && providers[candidateLine]?.roles && version.includes("-rc.")
+      ? `Multi-user roles are in the ${candidateLine} release candidate.`
+      : "";
+  const roleDescription = counts.roles
+    ? "Yes (viewer, operator and admin)"
+    : `No (single operator on ${line})${roleNote ? `. ${roleNote}` : ""}`;
+  return {
+    ...counts,
+    line,
+    triggers: counts.notifications + counts.actions,
+    roleDescription,
+    roleNote,
+  };
+}
+
+export const STABLE_CAPABILITIES = stableCapabilities(releases);
+export const ROLE_DESCRIPTION = STABLE_CAPABILITIES.roleDescription;
+
+export const SITE_CONFIG = {
+  /** Brand name shown in the header, footer, and metadata. */
+  name: "Drydock",
+  ...releases,
   /** Short product tagline used in page titles and OG metadata. */
   tagline: "Container Update Monitoring",
   /** Default page title: carries the search-intent phrase ("Docker", "self-hosted"). */
   title: "Drydock: Self-Hosted Docker Container Update Monitor",
-  /** Default meta / OpenGraph / Twitter / JSON-LD description. Counts match the README (27 registries, 34 triggers). */
-  description:
-    "Open source Docker container update manager. Checks 27 registries for newer image versions, then notifies you or applies updates through 34 triggers.",
+  description: `Open source Docker container update manager. Checks ${STABLE_CAPABILITIES.registries} registries for newer image versions, then notifies you or applies updates through ${STABLE_CAPABILITIES.triggers} triggers.`,
   /** Production domain (no protocol, no trailing slash). */
   domain: "getdrydock.com",
   /** GitHub owner/org. */
@@ -75,10 +115,7 @@ export const DOCS_ROOT = `/docs/${DOCS_VERSION}`;
  * ("1.7.1" -> "v1.7"). Lines listed before it in the versions config have no GA
  * release yet, so their pages carry a pre-release notice pointing back here.
  */
-export const STABLE_DOCS_VERSION: string = (() => {
-  const [major, minor] = SITE_CONFIG.stableVersion.split(".");
-  return `v${major}.${minor}`;
-})();
+export const STABLE_DOCS_VERSION: string = STABLE_CAPABILITIES.line;
 export const STABLE_DOCS_ROOT = `/docs/${STABLE_DOCS_VERSION}`;
 
 /** True when the docs line is newer than the latest stable line. */
