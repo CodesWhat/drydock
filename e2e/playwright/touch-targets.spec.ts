@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import type { ApprovalRecord } from '../../ui/src/services/approval';
 import {
   dismissAnnouncementBanners,
   registerServerAvailabilityCheck,
@@ -133,6 +134,73 @@ test.describe('Phone-width touch targets', () => {
     await label.click({ position: { x: 5, y: 5 } });
     await expect(selection).toBeChecked();
     await selection.uncheck();
+  });
+
+  test('approval actions fit phone cards and release notes can be opened', async ({ page }) => {
+    const createdAt = new Date();
+    const approval: ApprovalRecord = {
+      schemaVersion: 1,
+      id: 'apr-redis',
+      containerId: 'redis',
+      containerIdentityKey: 'local.redis',
+      containerName: 'Redis',
+      watcher: 'local',
+      image: 'redis',
+      fromRef: 'redis:7.4.0',
+      toRef: 'redis:7.4.1',
+      candidateRef: 'redis:7.4.1',
+      updateKind: 'tag',
+      semverDiff: 'patch',
+      createdAt: createdAt.toISOString(),
+      createdAtMs: createdAt.getTime(),
+      decision: 'pending',
+    };
+    await page.route(/\/api\/v1\/approvals(?:\?.*)?$/, (route) =>
+      route.fulfill({
+        json: { data: [approval], total: 1, limit: 50, offset: 0, hasMore: false },
+      }),
+    );
+    await page.route('**/api/v1/approvals/summary', (route) =>
+      route.fulfill({ json: { pending: 1, deferred: 0, decidedToday: 0 } }),
+    );
+    await page.route('**/api/v1/approvals/apr-redis', (route) =>
+      route.fulfill({ json: { approval, holdReasons: [] } }),
+    );
+    await page.route('**/api/v1/containers/redis/release-notes', (route) =>
+      route.fulfill({ json: { title: 'Redis 7.4.1', body: 'Patch release.' } }),
+    );
+
+    await page.goto('/approvals');
+    await dismissAnnouncementBanners(page);
+    await page.evaluate(() => document.fonts.ready);
+    const actions = page.locator('[data-test="dd-card-actions"]');
+    const controls = actions.locator('button, select');
+    const notes = actions.getByTestId('approval-expand-toggle');
+
+    for (const [width, height] of [
+      [320, 568],
+      [375, 812],
+      [430, 932],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(controls).toHaveCount(5);
+      await expect
+        .poll(() =>
+          actions.evaluate((footer) => {
+            const { left, right } = footer.getBoundingClientRect();
+            return [...footer.querySelectorAll('button, select')].every((control) => {
+              const box = control.getBoundingClientRect();
+              return box.left >= left && box.right <= right && box.height >= 44;
+            });
+          }),
+        )
+        .toBe(true);
+      await expectNoHorizontalOverflow(page);
+      await notes.click();
+      await expect(page.getByTestId('approval-release-notes')).toContainText('Redis 7.4.1');
+      await notes.click();
+      await expect(page.getByTestId('approval-release-notes')).toBeHidden();
+    }
   });
 
   test('dashboard has no horizontal overflow and small buttons are 44 px', async ({ page }) => {

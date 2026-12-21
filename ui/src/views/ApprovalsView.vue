@@ -808,8 +808,9 @@ onUnmounted(() => {
           {{ formatAge(row) }}
         </span>
       </template>
-      <template #actions="{ row }">
-        <div v-if="!isDetailRow(row)" class="flex items-center justify-end gap-1 whitespace-nowrap">
+      <template #actions="{ row, cardMode }">
+        <div v-if="!isDetailRow(row)" class="flex items-center justify-end gap-1 whitespace-nowrap"
+             :class="cardMode ? 'w-full min-w-0 flex-wrap' : undefined">
           <AppIconButton
             icon="file-text"
             size="sm"
@@ -837,6 +838,7 @@ onUnmounted(() => {
             v-if="row.updateKind === 'tag'"
             v-can="'containers:update'"
             class="px-1 py-0.5 dd-rounded text-2xs-plus dd-text"
+            :class="cardMode ? 'min-h-11 max-w-full' : undefined"
             :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
             :value="rejectScopeFor(row)"
             :disabled="actingId === row.id || bulkActing"
