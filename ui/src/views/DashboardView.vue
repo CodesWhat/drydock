@@ -854,14 +854,13 @@ function confirmDashboardUpdateAll() {
       <template v-else>
         <!-- Pencil icon teleported to breadcrumb header -->
         <Teleport to="#breadcrumb-actions">
-          <div class="flex items-center">
+          <div class="flex items-center gap-1 min-[360px]:gap-2 min-[360px]:ps-2">
             <AppIconButton
               v-if="editMode && !showWidgetPanel"
               data-test="dashboard-widget-panel-toggle"
               icon="ph:sliders-horizontal"
               size="xs"
               variant="muted"
-              class="ml-2"
               :tooltip="t('dashboardView.editToggle.showWidgetPanel')"
               @click="toggleWidgetPanel" />
             <AppIconButton
@@ -869,7 +868,7 @@ function confirmDashboardUpdateAll() {
               :icon="editMode ? 'check' : 'ph:pencil-simple'"
               size="xs"
               :variant="editMode ? 'plain' : 'muted'"
-              :class="editMode ? 'dd-bg-elevated dd-text ml-2' : 'ml-2'"
+              :class="{ 'dd-bg-elevated dd-text': editMode }"
               :tooltip="editMode ? t('dashboardView.editToggle.doneCustomizing') : t('dashboardView.editToggle.customize')"
               @click="handleToggleEditMode" />
           </div>

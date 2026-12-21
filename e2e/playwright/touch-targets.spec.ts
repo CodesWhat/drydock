@@ -49,8 +49,14 @@ test.describe('Phone-width touch targets', () => {
     await expect(page.locator('main')).toContainText('Updates Available', { timeout: 30_000 });
     const title = page.locator('[data-test="topbar-title"]');
     await expect(title).toHaveText('Dashboard');
-    for (const width of [1280, 768, 375]) {
-      await page.setViewportSize({ width, height: width === 375 ? 812 : 960 });
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, height] of [
+      [1280, 960],
+      [768, 960],
+      [375, 812],
+      [320, 568],
+    ]) {
+      await page.setViewportSize({ width, height });
       await expectNoHorizontalOverflow(page);
       await expectSingleLineTitle(page);
       await info.attach(`dashboard-${width}`, {
