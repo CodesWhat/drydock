@@ -52,7 +52,7 @@ export function FAQ() {
                   <p
                     id={answerId}
                     hidden={!isOpen}
-                    className="px-6 pb-5 pt-1 text-sm leading-relaxed text-[var(--tx-sec)] dark:text-[var(--tx-sec)]"
+                    className="wrap-anywhere px-6 pb-5 pt-1 text-sm leading-relaxed text-[var(--tx-sec)] dark:text-[var(--tx-sec)]"
                   >
                     {item.answer}
                   </p>

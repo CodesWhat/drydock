@@ -137,3 +137,11 @@ test(
     }
   },
 );
+
+test("FAQ answers wrap long configuration names on narrow screens", opts, () => {
+  const answers = [
+    ...read("server/app/index.html").matchAll(/<p\b[^>]*id="faq-answer-\d+"[^>]*>/gu),
+  ];
+  assert.ok(answers.length > 0);
+  for (const [answer] of answers) assert.match(answer, /\bwrap-anywhere\b/u);
+});
