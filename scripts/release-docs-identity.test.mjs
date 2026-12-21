@@ -731,6 +731,46 @@ test('security policy distinguishes stable and prerelease support', () => {
   assert.doesNotMatch(security, /\|\s*latest\s*\|/iu);
 });
 
+test('translated upgrade notices explain when to remove the v1.8.0 workaround', () => {
+  for (const [locale, recreateController] of [
+    ['es', /vuelve a crear el controlador/iu],
+    ['pl', /utwórz kontener kontrolera ponownie/iu],
+    ['pt-BR', /recrie o contêiner do controlador/iu],
+  ]) {
+    const readme = read(`README.${locale}.md`);
+    const notice =
+      readme
+        .split('\n\n')
+        .find((paragraph) => paragraph.includes('DD_EXPERIMENTAL_PORTWING=false')) ?? '';
+    assert.match(notice, /v1\.8\.0/u, locale);
+    assert.match(notice, /v1\.8\.1/u, locale);
+    if (locale === 'es') assert.match(notice, /última versión estable.*GitHub.*registro/u);
+    if (locale === 'pl') assert.match(notice, /bez uwierzytelnienia.*awarię Drydock/u);
+    assert.match(notice, recreateController, locale);
+  }
+});
+
+test('security policy covers interim v1.8.2 support before v1.9.0 GA', () => {
+  const security = read('SECURITY.md');
+  assert.match(security, /v1\.8\.2[^\n]*replaces v1\.8\.1[^\n]*v1\.9\.0/iu);
+});
+
+test('Quickstart gives a registry-aware stable tag fallback for Compose and Docker CLI', () => {
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const fallback =
+    quickstart
+      .split('\n\n')
+      .find((paragraph) => paragraph.includes('(https://github.com/CodesWhat/drydock/releases)')) ??
+    '';
+  assert.match(fallback, /supported stable release available in both places/u);
+  assert.match(fallback, /\b(?:replace|substitute)\b/iu);
+  assert.match(fallback, /\bCompose\b/u);
+  assert.match(fallback, /\bDocker CLI\b/u);
+  assert.match(fallback, /`codeswhat\/drydock:1\.8\.1`/u);
+  assert.match(fallback, /`ghcr\.io\/codeswhat\/drydock:1\.8\.1`/u);
+  assert.match(fallback, /`quay\.io\/codeswhat\/drydock:1\.8\.1`/u);
+});
+
 test('current and archived release examples use consistent tags, filenames, dates, and anchors', () => {
   for (const root of DOC_ROOTS) {
     const verification = read(`${root}/guides/verifying-releases/index.mdx`);
