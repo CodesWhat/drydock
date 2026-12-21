@@ -8,8 +8,15 @@ import { mountWithPlugins } from '../helpers/mount';
 const ui = await vi.hoisted(async () => {
   const { reactive, ref } = await import('vue');
   return {
-    route: reactive<{ path: string; name: string | undefined; query: object; params: object }>({
+    route: reactive<{
+      path: string;
+      fullPath: string;
+      name: string | undefined;
+      query: object;
+      params: object;
+    }>({
       path: '/',
+      fullPath: '/',
       name: 'dashboard',
       query: {},
       params: {},
@@ -154,6 +161,7 @@ describe('AppLayout branch coverage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ui.route.path = '/';
+    ui.route.fullPath = '/';
     ui.route.name = 'dashboard';
     ui.isMobile.value = false;
     ui.isDark.value = false;
@@ -328,6 +336,21 @@ describe('AppLayout branch coverage', () => {
       const wrapper = await mountReady();
       expect(wrapper.get('aside img').attributes('style')).toContain('scaleX(-1)');
     });
+  });
+
+  it('closes the shortcuts menu when a workspace tab changes the route', async () => {
+    ui.route.path = ui.route.fullPath = '/containers';
+    const wrapper = await mountReady();
+    const menu = wrapper.get('details:has(summary[aria-label="Page shortcuts"])');
+    menu.element.setAttribute('open', '');
+    const images = wrapper.findAll('.workspace-tabs button').find((tab) => tab.text() === 'Images');
+    await images!.trigger('click');
+    expect(ui.routerPush).toHaveBeenCalledWith('/images');
+
+    ui.route.path = ui.route.fullPath = '/images';
+    await flushPromises();
+    expect(menu.element.hasAttribute('open')).toBe(false);
+    expect(wrapper.get('.workspace-tabs [aria-current]').text()).toBe('Images');
   });
 
   describe('top bar and user menu', () => {

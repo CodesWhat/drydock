@@ -255,6 +255,25 @@ describe('useFleetHealth', () => {
     vi.unstubAllGlobals();
   });
 
+  it('distinguishes an empty agent from missing inventory when expanded', async () => {
+    vi.mocked(getAgents).mockResolvedValue([
+      { ...agent('empty'), lastSeen: 'unknown' },
+      agent('edge', false, 4),
+    ]);
+    const { wrapper } = harness();
+    await flushPromises();
+
+    const empty = wrapper.get(`[data-source='${key('empty')}']`);
+    const offline = wrapper.get(`[data-source='${key('edge')}']`);
+    expect(empty.get('time').text()).toBe('unknown');
+    await empty.get('[data-test="fleet-source"]').trigger('click');
+    await offline.get('[data-test="fleet-source"]').trigger('click');
+
+    expect(empty.get('[data-test="fleet-members"]').text()).toBe('0 containers');
+    expect(offline.get('[data-test="fleet-members"]').text()).toBe('Unavailable');
+    expect(offline.text()).toContain('4 containers');
+  });
+
   it('keeps missing HTTP container statistics unavailable until a complete response arrives', async () => {
     const { health, wrapper } = harness();
     await flushPromises();

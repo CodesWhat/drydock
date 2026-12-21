@@ -485,6 +485,107 @@ describe('AppLayout', () => {
     });
   });
 
+  describe('page shortcuts', () => {
+    afterEach(() => {
+      setCurrentAuthority(undefined);
+      Object.assign(mockRoute, { query: {} });
+    });
+
+    async function mountPage(path: string) {
+      mockRoute.path = path;
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      return wrapper;
+    }
+
+    const menuFor = (wrapper: VueWrapper) =>
+      wrapper.get('details:has(summary[aria-label="Page shortcuts"])');
+
+    it.each([
+      ['/notifications', 'Failed deliveries', '/notifications/outbox?status=dead-letter'],
+      ['/triggers', 'Failed deliveries', '/notifications/outbox?status=dead-letter'],
+      ['/watchers', 'Registries', '/registries'],
+      ['/registries', 'Watchers', '/watchers'],
+      ['/security', 'Images', '/images'],
+      ['/images', 'Security', '/security'],
+      ['/config', 'Auth', '/auth'],
+      ['/config', 'API Explorer', '/api-explorer'],
+      ['/auth', 'Profile', '/config?tab=profile'],
+    ])('offers %s a %s shortcut', async (path, label, destination) => {
+      const wrapper = await mountPage(path);
+      const menu = menuFor(wrapper);
+      menu.element.setAttribute('open', '');
+      const button = menu.findAll('button').find((option) => option.text() === label);
+      expect(button).toBeDefined();
+      await button!.trigger('click');
+      expect(mockRouterPush).toHaveBeenCalledWith(destination);
+      expect(menu.element.hasAttribute('open')).toBe(false);
+    });
+
+    it.each([
+      { role: 'admin', scopes: ['read', 'admin'], seesPolicies: true },
+      { role: 'viewer', scopes: ['read'], seesPolicies: false },
+    ])('offers approval shortcuts for a $role', async ({ role, scopes, seesPolicies }) => {
+      setCurrentAuthority({ role, scopes });
+      const wrapper = await mountPage('/approvals');
+      const menu = menuFor(wrapper);
+      const labels = menu.findAll('button').map((button) => button.text());
+      expect(labels).toEqual(
+        seesPolicies ? ['Group policies', 'Audit', 'Containers'] : ['Audit', 'Containers'],
+      );
+      if (seesPolicies) {
+        await menu.get('button').trigger('click');
+        expect(mockRouterPush).toHaveBeenCalledWith('/config?tab=groupPolicies');
+      }
+    });
+
+    it('offers an operator their keys from API Explorer', async () => {
+      setCurrentAuthority({ role: 'operator', scopes: ['read'] });
+      const wrapper = await mountPage('/api-explorer');
+      const button = menuFor(wrapper).get('button');
+      expect(button.text()).toBe('API Keys');
+      await button.trigger('click');
+      expect(mockRouterPush).toHaveBeenCalledWith('/config?tab=apiKeys');
+    });
+
+    it('has no key shortcut for a viewer in API Explorer', async () => {
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      const wrapper = await mountPage('/api-explorer');
+      expect(wrapper.find('summary[aria-label="Page shortcuts"]').exists()).toBe(false);
+    });
+
+    it.each([
+      ['apiKeys', 'API Keys'],
+      ['appearance', 'Appearance'],
+    ])('titles the %s settings tab', async (tab, title) => {
+      Object.assign(mockRoute, { query: { tab } });
+      const wrapper = await mountPage('/config');
+      expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(title);
+    });
+
+    it('dismisses an open menu outside and returns focus to its summary on Escape', async () => {
+      const wrapper = await mountPage('/watchers');
+      document.body.appendChild(wrapper.element);
+      const menu = menuFor(wrapper);
+      const summary = menu.get('summary');
+      try {
+        menu.element.setAttribute('open', '');
+        await menu.get('button').trigger('pointerdown');
+        expect(menu.element.hasAttribute('open')).toBe(true);
+        await wrapper.get('main').trigger('pointerdown');
+        expect(menu.element.hasAttribute('open')).toBe(false);
+
+        menu.element.setAttribute('open', '');
+        await menu.get('button').trigger('keydown', { key: 'Escape' });
+        expect(menu.element.hasAttribute('open')).toBe(false);
+        expect(document.activeElement).toBe(summary.element);
+      } finally {
+        wrapper.element.remove();
+      }
+    });
+  });
+
   describe('layout spacing', () => {
     it('opens fleet health from the grouped Fleet entry', async () => {
       const wrapper = mountLayout();

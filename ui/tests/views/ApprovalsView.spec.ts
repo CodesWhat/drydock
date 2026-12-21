@@ -786,6 +786,29 @@ describe('ApprovalsView', () => {
       expect(mockToast.success).toHaveBeenCalledWith('Rejected update for app');
     });
 
+    it('keeps the reject scope usable in a narrow approval card', async () => {
+      const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
+      try {
+        const wrapper = mountWithPlugins(ApprovalsView, {
+          global: { stubs: { ...stubs, DataTable: false } },
+        });
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+
+        const scope = wrapper.get('[data-testid="approval-reject-scope"]');
+        expect(scope.classes()).toContain('min-h-11');
+        expect(scope.element.parentElement?.classList.contains('flex-wrap')).toBe(true);
+        await scope.setValue('minor');
+        await findButtonByText(wrapper, 'Reject')!.trigger('click');
+        await flushPromises();
+
+        expect(mockConfirmRequire.mock.calls[0][0].message).toContain('1.1.x');
+        expect(mockRejectApproval).not.toHaveBeenCalled();
+      } finally {
+        width.mockRestore();
+      }
+    });
+
     it('offers tag, minor and major scopes on a tag update, defaulting to tag', async () => {
       const wrapper = await mountView();
       const select = wrapper.find('[data-testid="approval-reject-scope"]');

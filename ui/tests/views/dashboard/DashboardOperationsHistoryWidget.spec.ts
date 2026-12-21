@@ -124,6 +124,19 @@ describe('DashboardOperationsHistoryWidget', () => {
     expect(wrapper.findAll('[data-range]')).toHaveLength(3);
   });
 
+  it('only offers a drag handle in edit mode, even before history arrives', async () => {
+    const wrapper = mountWidget({ summary: undefined });
+    expect(wrapper.find('.drag-handle').exists()).toBe(false);
+    expect(wrapper.find('[data-history-empty]').exists()).toBe(true);
+
+    await wrapper.setProps({ editMode: true });
+    expect(wrapper.findAll('.drag-handle')).toHaveLength(1);
+    await wrapper.setProps({ summary: makeSummary(), editMode: false });
+    expect(wrapper.find('.drag-handle').exists()).toBe(false);
+    expect(wrapper.find('[data-history-chart]').exists()).toBe(true);
+    expect(wrapper.find('[data-history-empty]').exists()).toBe(false);
+  });
+
   it('shows loading and error states', async () => {
     const wrapper = mountWidget({ summary: undefined, loading: true });
     expect(wrapper.text()).toContain('Loading update history');

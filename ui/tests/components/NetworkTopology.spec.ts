@@ -120,6 +120,21 @@ describe('NetworkTopology', () => {
     expect(connections(wrapper)).toEqual(['Database: back', 'Web: back, front']);
     wrapper.unmount();
   });
+  test('hides containers without labels until the label filter is cleared', async () => {
+    const wrapper = render([
+      { id: 'web', name: 'Web', networks: ['front'], labels: { role: 'web' } },
+      { id: 'db', name: 'Database', networks: ['back'] },
+    ]);
+    const selector = '[data-test="label-filter"]';
+    await wrapper.get(selector).setValue(optionValue(wrapper, selector, 'role=web'));
+    expect(connections(wrapper)).toEqual(['Web: front']);
+    expect(wrapper.findAll('[data-test="edge"]')).toHaveLength(1);
+
+    await wrapper.get(selector).setValue('');
+    expect(connections(wrapper)).toEqual(['Database: back', 'Web: front']);
+    expect(wrapper.findAll('[data-test="edge"]')).toHaveLength(2);
+    wrapper.unmount();
+  });
   test('combines filters and clears all selections', async () => {
     const wrapper = render(fixtures);
     await wrapper

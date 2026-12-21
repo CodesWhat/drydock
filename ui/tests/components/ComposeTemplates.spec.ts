@@ -80,6 +80,25 @@ describe('ComposeTemplates', () => {
     },
   );
 
+  it('blocks a null character in an environment value and recovers after correction', async () => {
+    const wrapper = mount(ComposeTemplates);
+    const field = wrapper.get('[data-test="env-TZ"]');
+    const download = wrapper.get<HTMLButtonElement>('[data-test="download"]');
+    expect(preview(wrapper).services.nginx.environment.TZ).toBe('UTC');
+
+    await field.setValue('Europe\0/Paris');
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      'Environment values cannot contain a null character.',
+    );
+    expect(wrapper.find('[data-test="preview"]').exists()).toBe(false);
+    expect(download.element.disabled).toBe(true);
+
+    await field.setValue('Europe/Paris');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(preview(wrapper).services.nginx.environment.TZ).toBe('Europe/Paris');
+    expect(download.element.disabled).toBe(false);
+  });
+
   it.each(['0', '65536', '-1', '1.5', '80:90', '', ' 80', '1e3'])(
     'blocks invalid host port %j and removes stale output',
     async (value) => {
@@ -168,6 +187,32 @@ describe('ComposeTemplates', () => {
     expect(blob.type).toBe('application/yaml;charset=utf-8');
     expect(click).toHaveBeenCalledOnce();
     expect(revoke).toHaveBeenCalledWith('blob:compose-example');
+    expect(document.querySelector('a[download]')).toBeNull();
+  });
+
+  it('reports URL creation failure and allows a successful download retry', async () => {
+    const wrapper = mount(ComposeTemplates);
+    const create = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error('unavailable');
+      })
+      .mockReturnValueOnce('blob:compose-retry');
+    const revoke = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke });
+    const download = wrapper.get('[data-test="download"]');
+
+    await download.trigger('click');
+    expect(wrapper.get('[role="alert"]').text()).toContain('could not be downloaded');
+    expect(click).not.toHaveBeenCalled();
+    expect(revoke).not.toHaveBeenCalled();
+    expect(document.querySelector('a[download]')).toBeNull();
+
+    await download.trigger('click');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(click).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:compose-retry');
     expect(document.querySelector('a[download]')).toBeNull();
   });
 
