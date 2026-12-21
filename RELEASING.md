@@ -13,6 +13,18 @@ Two shapes of release come out of the same workflow:
 - **RC (prerelease)** — builds fresh, multi-arch, from `main` HEAD.
 - **GA** — never rebuilds. It promotes an exact, already-soaked RC digest and tags the exact RC source commit.
 
+## Check a release PR
+
+Run `node scripts/release-pr-gates.mjs PR_NUMBER FULL_HEAD_SHA` with an authenticated GitHub CLI.
+The read-only check requires a clean merge state, a non-author approval on that commit,
+the branch ruleset checks and the configured code scanning tools. If a required context
+is intentionally skipped by the workflow, append its exact name as a quoted argument.
+This exception never applies to scanners. GitHub still enforces the branch rules.
+
+The output reports CodeRabbit quota messages and completed review summaries separately.
+A summary only counts for the exact commit with no excluded files. Neither signal replaces
+approval. Check the review threads and resolve findings before merging.
+
 ## Before dispatching
 
 1. **Sync `main` with the active dev branch first if it's drifted.** `main` is never an independent commit target — it only advances by merging from `dev/vX.Y` immediately before a cut, for every RC, not just GA. A retained-line GA promotion is the narrow exception described below; it reuses an RC already built from `main`. The workflow itself asserts the normal-cut invariant (see [Branch flow](#branch-flow-and-drift-check) below) and fails the whole run if it's out of sync, so do the merge before dispatching, not after.
