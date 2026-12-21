@@ -33,6 +33,32 @@ async function postJson(path: string, body: unknown, headers: Record<string, str
   });
 }
 
+describe('API Explorer contract', () => {
+  test('publishes working read-only demo operations', async () => {
+    const api = await getJson('/api/v1/openapi.json');
+    expect(api.openapi).toBe('3.1.0');
+    expect(Object.keys(api.paths)).toEqual([
+      '/api/v1/containers',
+      '/api/v1/containers/{id}',
+      '/api/v1/app',
+    ]);
+
+    for (const entry of Object.values(api.paths)) {
+      expect(Object.keys(entry as object)).toEqual(['get']);
+    }
+
+    const list = await getJson('/api/v1/containers?limit=1');
+    expect(list.data).toHaveLength(1);
+    const [parameter] = api.paths['/api/v1/containers/{id}'].get.parameters;
+    expect(parameter.schema.example).toBe(list.data[0].id);
+    const detail = await getJson(
+      `/api/v1/containers/${encodeURIComponent(parameter.schema.example)}`,
+    );
+    expect(detail.id).toBe(list.data[0].id);
+    expect(await getJson('/api/v1/app')).toMatchObject({ name: 'Drydock' });
+  });
+});
+
 describe('approvals contract', () => {
   test('summary counts match the pending list', async () => {
     const summary = await getJson('/api/v1/approvals/summary');
@@ -624,10 +650,34 @@ describe('api keys contract', () => {
   });
 });
 
+describe('Users tab contract', () => {
+  test('lists the signed-in demo user as an environment-managed account', async () => {
+    const user = await getJson('/auth/user');
+    expect(await getJson('/api/v1/users')).toEqual({
+      data: [
+        {
+          id: 'basic',
+          username: user.username,
+          role: 'admin',
+          disabled: false,
+          source: 'environment',
+          createdAt: null,
+          updatedAt: null,
+          twoFactor: false,
+        },
+      ],
+    });
+  });
+});
+
 describe('totp and login challenge contract', () => {
   test('enrol, confirm, regenerate codes and remove the factor', async () => {
     const start = await getJson('/api/v1/auth/totp-factor');
-    expect(start).toEqual({ status: 'unenrolled', recoveryCodesRemaining: 0 });
+    expect(start).toEqual({
+      status: 'unenrolled',
+      recoveryCodesRemaining: 0,
+      managementAllowed: true,
+    });
 
     expect((await send('POST', '/api/v1/auth/totp-enrollments', {})).status).toBe(400);
     const enrollment = await (
@@ -651,8 +701,10 @@ describe('totp and login challenge contract', () => {
     ).json();
     expect(confirmed.recoveryCodes.length).toBeGreaterThan(0);
     const active = await getJson('/api/v1/auth/totp-factor');
+    expect((await getJson('/api/v1/users')).data[0].twoFactor).toBe(true);
     expect(active).toMatchObject({
       status: 'active',
+      managementAllowed: true,
       activatedAt: expect.any(String),
       recoveryCodesRemaining: confirmed.recoveryCodes.length,
     });
