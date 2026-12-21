@@ -8,6 +8,18 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-27
+
+> [!WARNING]
+> **SQLite changes the on-disk store.** Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup imports existing JSON data into SQLite. Downgrading requires restoring the intended pre-upgrade JSON snapshot and any separate session file; changes made only in SQLite are not carried back. A fresh v1.8 installation has no pre-upgrade JSON snapshot.
+
+Promotes `1.8.2-rc.2` to GA unchanged. Drydock ignores a `dd.registry.lookup.image` or `dd.registry.lookup.url` label baked into the image. To redirect lookups, set a different value on the container or configure a matching imgset.
+
+### Security
+
+- The runtime image now uses Node.js 24.24.0 and requires BusyBox 1.37.0-r35 or later on Alpine 3.24.
+- `semver` is bumped to 7.8.6, and 6.3.2 for build tooling, for GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Drydock doesn't parse version ranges at runtime, so this only clears the advisory.
+
 ## [1.8.2-rc.2] - 2026-12-20
 
 > [!WARNING]
@@ -3974,7 +3986,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2-rc.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2...HEAD
+[1.8.2]: https://github.com/CodesWhat/drydock/compare/v1.8.1...v1.8.2
 [1.8.2-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.8.2-rc.1...v1.8.2-rc.2
 [1.8.2-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.8.1...v1.8.2-rc.1
 [1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1

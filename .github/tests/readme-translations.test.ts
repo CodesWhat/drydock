@@ -92,6 +92,15 @@ const requiredFragments = [
   'https://api.star-history.com/svg?repos=CodesWhat/drydock&type=timeline&legend=top-left',
 ];
 
+const removalInstructions: Record<string, string> = {
+  'README.de.md': 'Entferne nach dem Upgrade die Einstellung',
+  'README.es.md': 'elimina ese ajuste después de actualizar',
+  'README.fr.md': 'supprimez ce réglage après la mise à niveau',
+  'README.pl.md': 'Po aktualizacji usuń ustawienie',
+  'README.pt-BR.md': 'remova essa configuração após a atualização',
+  'README.zh-CN.md': '请在升级后移除此设置',
+};
+
 describe.each(translatedReadmes)('%s', (readme) => {
   const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
 
@@ -101,9 +110,17 @@ describe.each(translatedReadmes)('%s', (readme) => {
     }
   });
 
-  test('carries the security warning and the 1.8.1 SQLite upgrade note', () => {
+  test('carries the security warning and the 1.8.2 release and SQLite upgrade note', () => {
     expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(1);
-    expect(content).toContain('1.8.1-rc.1');
+    expect(content).toContain('1.8.2-rc.2');
+    const release = content.indexOf('releases/tag/v1.8.2');
+    expect(release).toBeGreaterThan(0);
+    expect(release).toBeLessThan(
+      content.indexOf(localizedSurfaceFragments[readme].featureTableHeader),
+    );
+    const notice = content.slice(0, release).split('\n\n').at(-2);
+    expect(notice).toContain('DD_EXPERIMENTAL_PORTWING=false');
+    expect(notice).toContain(removalInstructions[readme]);
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
     expect(content).toContain('`503`');

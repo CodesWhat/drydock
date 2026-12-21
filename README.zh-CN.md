@@ -39,9 +39,11 @@
 > [!WARNING]
 > **正在从 1.5.x 或更早版本升级？** 更多安全强化措施会立即生效，没有宽限期。未配置身份验证，或已启用但尚未确认匿名身份验证的实例，在升级后会像新安装一样以故障关闭方式运行：容器保持运行，受保护的 API 请求返回 `401`，公共身份验证发现和状态路由仍可访问，`/health` 返回 `503`。SPA 外壳仍可能加载，但无法读取受保护的数据。升级前请设置 `DD_ANONYMOUS_AUTH_CONFIRM=true`，或配置 `DD_AUTH_BASIC_*`/OIDC。会话 cookie 从 `connect.sid` 更名为 `drydock.sid`，因此所有现有用户会被注销一次。HTTP 通知触发器、Hass webhook 和注册表图标获取现在通过受保护的 DNS 查询解析主机名，阻止云元数据和 link-local 目标，并且绝不跟随重定向。仅在确实需要时为特定 `DD_NOTIFICATION_HTTP_*` 触发器设置 `allowmetadata=true`。完整迁移说明请参阅 **[DEPRECATIONS.md](DEPRECATIONS.md#enforced-security-changes-no-deprecation-window)**。
 
-**稳定版本：[v1.8.1](https://github.com/CodesWhat/drydock/releases/tag/v1.8.1)。** 1.8 系列的维护版本：v1.8.0 加上依赖安全更新，包括修复可通过 `/api/portwing/ws` 在未认证时使进程崩溃的 `ws` 问题（GHSA-37g9-w4hg-h9qr），没有代码改动。带来 SQLite 存储、`drydock.yml` 配置、审批队列、分组策略、限定范围的 API 密钥和 TOTP 双因素登录。使用 `codeswhat/drydock:1.8.1` 固定版本。从 v1.7 升级前，请停止 Drydock、备份整个存储目录，并将传统代理与控制器一同升级。正式版直接采用候选版镜像，因此构建标识仍为 `1.8.1-rc.1`。如果在 1.8.0 上设置了 `DD_EXPERIMENTAL_PORTWING=false` 作为临时规避，升级后可以移除。请参阅[更新日志](CHANGELOG.md#181---2026-12-14)。
+请在 GitHub 和镜像仓库均发布 v1.8.2 后再按照以下说明操作。在此之前，请使用已发布的最新稳定版。如果在 v1.8.0 中设置了 `DD_EXPERIMENTAL_PORTWING=false`，请在升级后移除此设置以重新连接边缘代理。
 
-**上一个稳定维护版本：[v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1)。** 包含容器重建修复、环境变量敏感值脱敏和安全更新。使用 `codeswhat/drydock:1.7.1` 固定版本。正式版直接采用候选版镜像，因此构建标识仍为 `1.7.1-rc.7`。升级前请备份存储目录，并将传统代理与控制器一同升级。 请参阅[稳定版升级说明](https://getdrydock.com/docs/v1.7/updates)。
+**稳定版本：[v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2)。** 查询镜像仓库时会忽略写在镜像里的标签。请在匹配的 imgset 中设置 `registry.lookup.image` 或 `registry.lookup.url`，或在容器上设置与镜像内标签值不同的标签。正式版镜像保留 `1.8.2-rc.2` 构建标识。请固定使用 `codeswhat/drydock:1.8.2`。从 v1.7 升级前，请停止 Drydock，备份整个存储目录，并随控制器一同升级传统代理。参见[变更日志](CHANGELOG.md#182---2026-12-27)。
+
+**v1.7 系列最后一个维护版本：[v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1)。** v1.7 系列已停止支持。请升级至 v1.8.2。 [稳定版升级说明](https://getdrydock.com/docs/configuration/storage#upgrade-from-json)。 v1.7.1 镜像仍使用 `1.7.1-rc.7` 构建标识。
 
 <h2 align="center">内容</h2>
 
@@ -435,7 +437,7 @@ Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。�
 | **v1.9.0** | 策略深度与生态 | **计划中：** 按更新类型选择候选版本并设置运行版本上限、按版本的成熟度及回退、监视器包含/排除过滤器、审计操作者与导出、OIDC 登录允许列表、容器状态告警、无需 healthcheck 的回滚、定时清理策略、Home Assistant 和 Homepage 集成、生命周期钩子 v2、分阶段多主机发布。 |
 | **v2.0+** | 平台扩展及其他 | Swarm/Kubernetes 观察者、GitOps 同步、卷浏览器、根据声明的上游基础监控本地构建的镜像（[#897](https://github.com/CodesWhat/drydock/discussions/897)）、健康门、金丝雀部署、Web 终端、RBAC、LDAP/AD、通过其 Docker 兼容 API 提供的基础 Podman 支持、CLI、Wolfi 强化映像、套接字代理 |
 
-**发布与升级状态：** v1.8.1 是最新稳定版（2026-12-14 GA，由 v1.8.1-rc.1 晋升），即 v1.8.0 加上依赖安全更新；v1.8.0 于 2026-12-07 GA（由 v1.8.0-rc.18 晋升）。v1.7.1 是上一个稳定维护版本（2026-11-11 GA，由 v1.7.1-rc.7 晋升）。已发布的 1.7 文档与当前的 1.8 文档分开保存。
+**发布与升级状态：** v1.8.2 是最新稳定版，沿用 v1.8.2-rc.2 的镜像。v1.7 文档仍单独提供。
 
 **兼容性：** v1.7 移除了旧版触发器输入、curl 和 `/api/auth/methods`。v1.8 更改了 MQTT 实体标识和旧的 `/auth/strategies` 响应。`PUT /api/v1/settings` 在 API v2 之前保持可用；其 `Sunset` 日期不允许从冻结的 v1 API 中移除方法。`/api/auth/status` 仍受支持。
 

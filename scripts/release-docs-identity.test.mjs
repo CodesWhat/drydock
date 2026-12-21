@@ -3,11 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.8.2-rc.2';
-const GA_VERSION = '1.8.1';
-const PREV_RC_VERSION = '1.8.2-rc.1';
-const RC_DATE = '2026-12-20';
-const RC_DISPLAY_DATE = 'December 20, 2026';
+const RC_VERSION = '1.8.2';
+const BUILD_CANDIDATE = '1.8.2-rc.2';
+const GA_VERSION = '1.8.2';
+const PREV_RC_VERSION = '1.8.1';
+const RC_DATE = '2026-12-27';
+const RC_DISPLAY_DATE = 'December 27, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -24,7 +25,7 @@ test('the current self-tracking example stays on the v1.8 release-candidate trai
   const includePattern = selfTracking.match(/dd\.tag\.include=([^'\n]+)/u)?.[1];
   assert.ok(includePattern, 'self-tracking must declare its candidate filter');
   const filter = new RegExp(includePattern.replaceAll('$$', '$'), 'u');
-  for (const candidate of [RC_VERSION, '1.8.0-rc.2', '1.8.0-rc.10']) {
+  for (const candidate of [BUILD_CANDIDATE, '1.8.0-rc.2', '1.8.0-rc.10']) {
     assert.ok(filter.test(candidate), `self-tracking must accept ${candidate}`);
   }
   for (const candidate of ['latest', '1.6.1', '1.7.0-rc.24', '1.8.0', '1.9.0-rc.1']) {
@@ -39,7 +40,7 @@ test('self-update examples allow manual updates within the candidate train', () 
     .filter(Boolean);
   assert.equal(examples.length, 3);
   for (const example of examples) {
-    assert.equal(example.image, `codeswhat/drydock:${RC_VERSION}`);
+    assert.equal(example.image, `codeswhat/drydock:${BUILD_CANDIDATE}`);
     assert.ok((example.labels ?? []).includes('dd.action.include=local'));
     assert.ok(example.environment.includes('DD_ACTION_DOCKER_LOCAL_PRUNE=true'));
     assert.ok(example.environment.includes('DD_ACTION_DOCKER_LOCAL_AUTO=onauto'));
@@ -79,7 +80,7 @@ function assertReleaseRedirectAllowlist(name, section) {
   }
 }
 
-test('public release surfaces identify the v1.8 release candidate', () => {
+test('public release surfaces identify the active v1.8 release', () => {
   const readme = read('README.md');
   const siteConfig = read('apps/web/src/lib/site-config.ts');
   const updates = read('content/docs/current/updates/index.mdx');
@@ -117,7 +118,6 @@ test('public release surfaces identify the v1.8 release candidate', () => {
   // version (e.g. 1.6.0). Both shapes drive every assertion below directly from the
   // constant — no shape-specific literal is hand-maintained, and no shape throws.
   const rcSuffixMatch = /^(.*-rc\.)(\d+)$/u.exec(RC_VERSION);
-  // 1.8.1 stays the latest stable release while RC_VERSION is the active candidate.
   const escapedGaVersion = escapeRegExp(GA_VERSION);
 
   // The README version badge reads live from shields' github/v/release endpoint,
@@ -171,7 +171,10 @@ test('public release surfaces identify the v1.8 release candidate', () => {
     );
   }
   assert.match(portwingApi, /"version": "1\.0\.0-rc\.1"/u);
-  assert.match(portwingApi, new RegExp(`"drydockVersion": "${escapedRcVersion}"`, 'u'));
+  assert.match(
+    portwingApi,
+    new RegExp(`"drydockVersion": "${escapeRegExp(BUILD_CANDIDATE)}"`, 'u'),
+  );
   assert.match(
     quickstart,
     new RegExp(`Use \`${escapeRegExp(RC_VERSION.split('.').slice(0, 2).join('.'))}-rc\` only`, 'u'),
@@ -210,9 +213,7 @@ test('public release surfaces identify the v1.8 release candidate', () => {
 
   assert.ok(changelog.includes(`## [${RC_VERSION}] - ${RC_DATE}`));
   assert.ok(
-    changelog.includes(
-      `[Unreleased]: https://github.com/CodesWhat/drydock/compare/v${RC_VERSION}...HEAD`,
-    ),
+    changelog.includes(`[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.8.2...HEAD`),
   );
   assert.ok(
     changelog.includes(
@@ -270,7 +271,7 @@ test('historical rc.10 notes preserve its post-promotion fixes', () => {
   }
 });
 
-test('v1.8.1 GA is the stable identity and v1.8.0 stays in the release history', () => {
+test('v1.8.2 is stable and v1.8.1 stays in the release history', () => {
   const siteConfig = read('apps/web/src/lib/site-config.ts');
   const siteContent = read('apps/web/src/lib/site-content.ts');
   const updates = read('content/docs/current/updates/index.mdx');
@@ -278,8 +279,8 @@ test('v1.8.1 GA is the stable identity and v1.8.0 stays in the release history',
   const readme = read('README.md');
   const changelog = read('CHANGELOG.md');
 
-  assert.match(siteConfig, /stableVersion: "1\.8\.1"/u);
-  assert.match(siteConfig, /\bversion: "1\.8\.2-rc\.2"/u);
+  assert.match(siteConfig, /stableVersion: "1\.8\.2"/u);
+  assert.match(siteConfig, /\bversion: "1\.8\.2"/u);
   assert.match(
     siteContent,
     /version: "v1\.8\.1",[\s\S]{0,500}?status: "released",[\s\S]{0,100}?border-emerald-500/u,
@@ -287,7 +288,9 @@ test('v1.8.1 GA is the stable identity and v1.8.0 stays in the release history',
   assert.ok(updates.includes('## v1.8.1 Highlights - December 14, 2026'));
   assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
   assert.ok(quickstart.includes('| `1.8.1` | Immutable exact GA release'));
-  assert.ok(readme.includes('**Stable release: [v1.8.1]'));
+  assert.ok(readme.includes('**Stable once published: [v1.8.2]'));
+  assert.ok(readme.includes('Until then, v1.8.1 remains stable and v1.7.1 remains supported.'));
+  assert.ok(!readme.includes('The v1.7 line is out of support.'));
   assert.ok(changelog.includes('## [1.8.1] - 2026-12-14'));
   assert.ok(
     changelog.includes('[1.8.1]: https://github.com/CodesWhat/drydock/compare/v1.8.0...v1.8.1'),
@@ -725,14 +728,27 @@ test('security policy distinguishes stable and prerelease support', () => {
   const security = read('SECURITY.md');
 
   assert.ok(
-    security.includes('| Latest stable release (v1.8.1, GA 2026-12-14) | :white_check_mark: |'),
+    security.includes('| Latest stable release (v1.8.2, GA 2026-12-27) | :white_check_mark: |'),
   );
+  assert.ok(security.includes('| Previous stable line (v1.7.x) | :x: |'));
+  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
   assert.ok(
-    security.includes(
-      '| Previous stable release (v1.7.1, GA 2026-11-11, supported until v1.8.2 GA) | :white_check_mark: |',
+    security.includes('Until v1.8.2 ships, v1.8.1 remains stable and v1.7.1 remains supported.'),
+  );
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const example = quickstart.indexOf('codeswhat/drydock:1.8.2');
+  assert.ok(example > 0);
+  const notice = quickstart.slice(0, example);
+  assert.ok(
+    notice.includes(
+      '**Before using these tags**, verify that [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2) has been published and that your registry serves the matching image.',
     ),
   );
-  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
+  assert.ok(
+    notice.includes(
+      'Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).',
+    ),
+  );
   assert.match(security, /Latest stable release/u);
   assert.doesNotMatch(security, /release candidate \(v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
