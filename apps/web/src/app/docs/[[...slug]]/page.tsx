@@ -5,6 +5,7 @@ import type { StaticImageData } from "next/image";
 import NextImage from "next/image";
 import { notFound } from "next/navigation";
 import type React from "react";
+import { docsMdxHeadings, tocLabel } from "@/components/docs-mdx-headings";
 import { JsonLd } from "@/components/json-ld";
 import {
   BASE_URL,
@@ -71,7 +72,10 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
   const stableHref = stableCounterpart?.url ?? STABLE_DOCS_ROOT;
 
   return (
-    <DocsPage toc={data.toc} full={data.full}>
+    <DocsPage
+      toc={data.toc.map((item) => ({ ...item, title: tocLabel(item.title) }))}
+      full={data.full}
+    >
       <JsonLd data={docsJsonLd} />
       {rest.length === 0 && (
         <p className="text-sm font-medium">Drydock {versionSlug} documentation</p>
@@ -89,7 +93,7 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
         </Callout>
       )}
       <DocsBody>
-        <MDX components={{ ...defaultMdxComponents, img: MdxImage }} />
+        <MDX components={{ ...defaultMdxComponents, ...docsMdxHeadings, img: MdxImage }} />
       </DocsBody>
     </DocsPage>
   );

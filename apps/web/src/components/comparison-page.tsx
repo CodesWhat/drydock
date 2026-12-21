@@ -177,7 +177,7 @@ export function ComparisonPage({
                     <h2 className="mb-2 text-lg font-semibold text-[var(--dd-text)] dark:text-[var(--dd-text)]">
                       {migrationTitle}
                     </h2>
-                    <p className="mb-4 text-sm text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
+                    <p className="mb-4 wrap-anywhere text-sm text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
                       {migrationDescription}
                     </p>
                     <DockerRunSnippet

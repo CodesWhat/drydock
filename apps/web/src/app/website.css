@@ -487,6 +487,10 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
 .website-docs .prose {
   font-size: 15px;
   line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.website-docs .prose :where(table, pre) {
+  overflow-wrap: normal;
 }
 .website-docs :where(.prose) a {
   color: var(--tx-primary);
