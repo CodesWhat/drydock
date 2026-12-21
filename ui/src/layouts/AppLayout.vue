@@ -1769,12 +1769,12 @@ onUnmounted(() => {
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden" :style="{ backgroundColor: 'var(--dd-bg-sidebar)' }">
 
       <!-- TOP BAR -->
-      <header class="workspace-header min-h-12 grid items-center px-2 sm:px-4 py-1 shrink-0 gap-1 sm:gap-2"
+      <header class="workspace-header min-h-12 grid items-center px-1 min-[360px]:px-2 sm:px-4 py-1 shrink-0 gap-1 sm:gap-2"
               :style="{
                 backgroundColor: 'var(--dd-bg-sidebar)',
               }">
         <!-- Left: hamburger + breadcrumb -->
-        <div class="flex min-w-0 items-center gap-2">
+        <div class="flex min-w-0 items-center gap-1 min-[360px]:gap-2">
           <AppButton size="none" variant="plain" weight="none" v-if="isMobile" ref="mobileMenuButton"
                   :tooltip="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
                   :aria-label="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
@@ -1786,7 +1786,7 @@ onUnmounted(() => {
             <span class="hamburger-line block w-4 h-[2px] rounded-full" style="background: var(--dd-text-muted)" />
           </AppButton>
 
-          <nav class="flex min-w-0 items-center gap-2.5 text-xs-plus">
+          <nav class="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 text-xs-plus">
             <AppIcon :name="currentPageIcon" :size="20" class="shrink-0 leading-none dd-text-muted" />
             <component :is="topBarTitleTag" class="font-semibold text-[0.875rem] [overflow-wrap:anywhere] sm:truncate dd-text" data-test="topbar-title">
               {{ currentPageLabel }}
@@ -1801,7 +1801,7 @@ onUnmounted(() => {
                 <AppButton size="none" variant="plain" weight="none" v-for="link in shortcuts" :key="link.route" type="button" class="block w-full text-start px-3 py-2 hover:dd-bg-elevated dd-rounded" @click="closeShortcuts(true); navigateTo(link.route)">{{ link.label }}</AppButton>
               </div>
             </details>
-            <div id="breadcrumb-actions"  class="flex items-center" />
+            <div id="breadcrumb-actions" class="flex items-center empty:hidden" />
           </nav>
         </div>
 
@@ -1814,7 +1814,7 @@ onUnmounted(() => {
         </nav>
 
         <!-- Right: theme, notifications, avatar -->
-        <div class="flex items-center gap-1 sm:gap-2 justify-end">
+        <div class="flex items-center min-[360px]:gap-1 sm:gap-2 justify-end">
           <ThemeToggle />
 
           <NotificationBell />

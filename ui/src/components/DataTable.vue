@@ -1111,7 +1111,7 @@ function handleCardSortChange(event: Event): void {
         <ul role="list"
             class="gap-3 pb-3"
             :class="virtualScroll ? 'flex flex-col' : 'grid'"
-            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(${cardMinWidth}, 1fr))`, gridAutoRows: cardGridAutoRows }">
+            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}), 1fr))`, gridAutoRows: cardGridAutoRows }">
           <li
             v-if="topSpacerHeight > 0"
             aria-hidden="true"

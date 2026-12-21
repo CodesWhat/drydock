@@ -2026,7 +2026,7 @@ describe('DataTable', () => {
         expect(list.classes()).toContain('grid');
         expect(list.classes()).not.toContain('flex');
         expect(list.attributes('style')).toContain('grid-template-columns');
-        expect(list.attributes('style')).toContain('minmax(18rem, 1fr)');
+        expect(list.attributes('style')).toContain('minmax(min(100%, 18rem), 1fr)');
         expect(list.attributes('style')).toContain('grid-auto-rows: 1fr');
         expect(w.findAll('[data-test="dd-card"]')[0].classes()).toContain('h-full');
       });

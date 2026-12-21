@@ -17,6 +17,18 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
 }
 
+async function expectSingleLineTitle(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.locator('[data-test="topbar-title"]').evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      }),
+    )
+    .toBe(1);
+}
+
 // Buttons that carry the small AppButton text-size classes (min-h-11 below md).
 async function expectSmallButtonsReachTouchHeight(page: Page): Promise<void> {
   const heights = await page
@@ -40,15 +52,7 @@ test.describe('Phone-width touch targets', () => {
     for (const width of [1280, 768, 375]) {
       await page.setViewportSize({ width, height: width === 375 ? 812 : 960 });
       await expectNoHorizontalOverflow(page);
-      await expect
-        .poll(() =>
-          title.evaluate((el) => {
-            const range = document.createRange();
-            range.selectNodeContents(el);
-            return range.getClientRects().length;
-          }),
-        )
-        .toBe(1);
+      await expectSingleLineTitle(page);
       await info.attach(`dashboard-${width}`, {
         body: await page.screenshot({ animations: 'disabled' }),
         contentType: 'image/png',
@@ -67,18 +71,62 @@ test.describe('Phone-width touch targets', () => {
     await expect(menu).toBeFocused();
   });
 
-  test('containers list has no horizontal overflow and small buttons are 44 px', async ({
-    page,
-  }) => {
+  test('inventory fits narrow and zoomed layouts with 44 px targets', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 960 });
     await page.goto('/containers');
     await dismissAnnouncementBanners(page);
-    await expect(page.locator('main')).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('button.min-h-11:visible').first()).toBeVisible({
-      timeout: 30_000,
-    });
 
-    await expectNoHorizontalOverflow(page);
-    await expectSmallButtonsReachTouchHeight(page);
+    const inventory = page.locator('[data-test="containers-grouped-views"]');
+    const cards = inventory.locator('[data-test="dd-card"]:visible');
+    const rows = inventory.locator('tr:has([data-test="container-name-cell"]):visible');
+    await expect(cards.or(rows).first()).toBeVisible({ timeout: 30_000 });
+
+    for (const [label, width, height] of [
+      ['1280 × 960 at 200% zoom, equivalent CSS viewport', 640, 480],
+      ['1280 × 960 at 400% zoom, equivalent CSS viewport', 320, 240],
+      ['320 px phone', 320, 812],
+      ['375 px phone', 375, 812],
+      ['430 px phone', 430, 812],
+    ] as const) {
+      await test.step(label, async () => {
+        await page.setViewportSize({ width, height });
+        await expect(cards.first()).toBeVisible();
+        await expect(rows).toHaveCount(0);
+        await expectNoHorizontalOverflow(page);
+        await expectSmallButtonsReachTouchHeight(page);
+
+        await expectSingleLineTitle(page);
+        const scroll = inventory.locator('.dd-data-table-scroll');
+        expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+        const overflow = await cards.evaluateAll((elements) =>
+          elements.flatMap((card, index) => {
+            const { left, right } = card.getBoundingClientRect();
+            return left < 0 || right > window.innerWidth || card.scrollWidth > card.clientWidth
+              ? [
+                  {
+                    index,
+                    left,
+                    right,
+                    contentWidth: card.scrollWidth,
+                    innerWidth: card.clientWidth,
+                  },
+                ]
+              : [];
+          }),
+        );
+        expect(overflow, 'Inventory cards and their contents fit horizontally').toEqual([]);
+      });
+    }
+    if (await cards.first().getByText('Actions disabled', { exact: true }).isVisible()) return;
+    const selection = cards.first().locator('[data-test="container-select"]');
+    const label = cards.first().locator('label:has([data-test="container-select"])');
+    await expect(label).toBeVisible();
+    const box = await label.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    await label.click({ position: { x: 5, y: 5 } });
+    await expect(selection).toBeChecked();
+    await selection.uncheck();
   });
 
   test('dashboard has no horizontal overflow and small buttons are 44 px', async ({ page }) => {

@@ -21,6 +21,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Inventory cards fit 320 px screens and zoomed windows without horizontal scrolling. Tap anywhere in the larger checkbox target to select a container.
+
 - Large inventories no longer rebuild every container's display state for each row. Live update bursts check countdowns once per render.
 - Docker, Docker Compose and Portainer can apply updates that were pending at startup, even if an earlier version marked them as notified ([#1987](https://github.com/CodesWhat/drydock/issues/1987)).
 
