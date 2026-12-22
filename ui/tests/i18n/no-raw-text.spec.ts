@@ -266,11 +266,6 @@ const ALLOWED_IN_FILE = new Map<string, string>([
     'server identity key used for filtering and grouping (persisted filterServer), not a label',
   ),
   ...inFile(
-    'views/WatchersView.vue',
-    ['Local'],
-    'server identity key passed as filterServer; must equal container.server',
-  ),
-  ...inFile(
     'views/dashboard/useDashboardComputed.ts',
     ['Local'],
     'server identity key joined against container.server, not a label',

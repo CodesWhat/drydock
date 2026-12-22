@@ -17,12 +17,7 @@ import type { WatcherIdentity } from '../services/config-editor';
 import type { ApiComponentResponse } from '../types/api';
 import { ROUTES } from '../router/routes';
 import { formatAbsoluteTime, timeAgo } from '../utils/audit-helpers';
-
-function watcherServerName(name: unknown): string {
-  const s = String(name || '');
-  if (s === 'local') return 'Local';
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
+import { deriveServer } from '../utils/container-mapper';
 
 const { t, locale } = useI18n();
 const { isMobile } = useBreakpoints();
@@ -168,6 +163,10 @@ function mapWatcher(watcher: ApiComponentResponse, status = 'watching') {
   return {
     id: watcher.id,
     name: watcher.name,
+    server:
+      watcher.name || watcher.agent
+        ? deriveServer({ watcher: watcher.name, agent: watcher.agent })
+        : '',
     type: watcher.type,
     status,
     containers: readWatcherContainerTotal(watcher.metadata),
@@ -439,7 +438,7 @@ onMounted(async () => {
                 variant="plain"
                 weight="none"
                 class="mt-1 inline-flex items-center gap-1 text-2xs-plus font-medium transition-colors text-drydock-secondary hover:text-drydock-secondary-hover"
-                @click="router.push({ path: ROUTES.CONTAINERS, query: { filterServer: watcherServerName(selectedWatcher.name) } })">
+                @click="router.push({ path: ROUTES.CONTAINERS, query: { filterServer: selectedWatcher.server } })">
                 <AppIcon name="arrow-right" :size="10" />
                 {{ t('watchersView.detail.viewContainers') }}
               </AppButton>

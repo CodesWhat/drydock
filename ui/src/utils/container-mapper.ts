@@ -279,7 +279,7 @@ function deriveLabelOwnedSources(
 }
 
 /** Derive a human-readable server/host name from watcher + agent fields. */
-function deriveServer(apiContainer: ApiContainerInput): string {
+export function deriveServer(apiContainer: ApiContainerInput): string {
   const agent = asNonEmptyString(apiContainer.agent);
   if (agent) {
     return agent;
