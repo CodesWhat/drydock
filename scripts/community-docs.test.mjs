@@ -56,7 +56,7 @@ test('the roadmap preserves unfinished community requests', () => {
   const document = readFileSync('README.md', 'utf8');
   const section = document.split('Open community requirements')[1]?.split('</details>')[0];
   assert.ok(section, 'unfinished requests must not be described as shipped');
-  for (const number of [219, 558, 897]) {
+  for (const number of [219, 558, 897, 1502, 1831]) {
     assert.ok(section.includes(`/discussions/${number}`), `missing discussion ${number}`);
   }
   assert.match(
@@ -64,6 +64,8 @@ test('the roadmap preserves unfinished community requests', () => {
     /discussions\/219.*experimental in v1\.10.*DD_UPDATE_CROSS_HOST_ORDERING=true/u,
   );
   assert.doesNotMatch(section, /discussions\/219\)\) are not implemented/u);
+  assert.match(section, /discussions\/1502.*Planned for v1\.10.*issues\/1999/u);
+  assert.match(section, /discussions\/1831.*development branch.*Stage the change/u);
   assert.match(section, /DD_DEFAULTS_WATCH_DIGEST/u);
   const candidate = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
     /^\s*version: "([^"]+)"/mu,

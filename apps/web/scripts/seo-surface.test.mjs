@@ -238,6 +238,17 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   }
 });
 
+test("v1.10 community work stays separate from the active candidate", async () => {
+  const { getRoadmapHead, roadmap } = await import("../src/lib/site-content.ts");
+  const development = roadmap.find((row) => row.version === "v1.10");
+  assert.equal(development.status, "planned");
+  assert.notEqual(getRoadmapHead(), development);
+  const items = development.items.join(" ");
+  assert.match(items, /cross-host dependency/i);
+  assert.match(items, /stage shared Compose image tags/i);
+  assert.match(items, /planned for Containers: .*filter chips/i);
+});
+
 test("get-started says what the quick start turns off", () => {
   const source = read("../src/components/get-started.tsx");
   assert.match(source, /DD_ANONYMOUS_AUTH_CONFIRM=true/);

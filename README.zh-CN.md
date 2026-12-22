@@ -454,6 +454,8 @@ Drydock 可以转换在 Drydock 中有对应项的 Watchtower 标签。[指南�
 
 **尚未完成的社区需求：** 跨主机依赖更新和重启（[#219](https://github.com/CodesWhat/drydock/discussions/219)）在 v1.10 中为实验性功能（`DD_UPDATE_CROSS_HOST_ORDERING=true`）。基于发布数量的成熟度判断（[#558](https://github.com/CodesWhat/drydock/discussions/558)）的版本家族核心逻辑已在 v1.9.0-rc.14 中提供测试，包括可选的按时间回退以及对带版本别名的有限摘要验证；无版本通道的历史摘要计数（`dd.channel.lag`）已在 v1.9.0-rc.4 中发布。同一主机上的依赖排序不满足远程主机需求。根据上游基础监控本地构建的镜像（含重建触发器）已在 v1.9.0-rc.14 中提供测试（[#897](https://github.com/CodesWhat/drydock/discussions/897)）。进程级摘要检查默认设置（[#657](https://github.com/CodesWhat/drydock/discussions/657)）已在 v1.9.0-rc.14 中提供测试，通过 `DD_DEFAULTS_WATCH_DIGEST` 使用，每个代理需单独配置。这些条目均不承诺具体发布日期。
 
+在 v1.10 开发分支中，预览会列出共用同一镜像标签的所有服务，包括已停止的服务。Drydock 只在环境文件中修改一次标签，之后由你运行 Compose 部署（[#1831](https://github.com/CodesWhat/drydock/discussions/1831)）。容器列表计划支持自动补全和可单独移除的筛选标签，各条件按“与”组合。现有筛选链接将继续有效（[#1502](https://github.com/CodesWhat/drydock/discussions/1502)、[#1999](https://github.com/CodesWhat/drydock/issues/1999)）。
+
 </details>
 
 <hr>

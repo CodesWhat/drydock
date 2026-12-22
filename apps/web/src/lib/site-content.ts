@@ -406,6 +406,19 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
+    version: "v1.10",
+    title: "Workload tools (in development)",
+    emoji: "\u{1F9F0}",
+    status: "planned",
+    dotColor:
+      "border-rose-400 bg-rose-50 text-rose-500 dark:border-rose-500 dark:bg-rose-950 dark:text-rose-400",
+    items: [
+      "Experimental cross-host dependency updates and restarts (opt-in)",
+      "Preview and stage shared Compose image tags in an env file without redeploying",
+      "Planned for Containers: autocomplete and removable filter chips combined with AND",
+    ],
+  },
+  {
     version: "v2.0+",
     title: "Platform Expansion & Beyond",
     emoji: "\u{1F30D}",
