@@ -71,7 +71,7 @@ const showUpdateGroupButton = computed(() => props.containerActionsEnabled && pr
       <AppIcon name="warning" :size="10" class="mr-1" />
       {{ t('containerComponents.dependencyGraph.ambiguous', { targets: ambiguousTargets.join(', ') }) }}
     </AppBadge>
-    <AppBadge v-if="cycle"tone="warning" size="xs" class="shrink-0" data-test="container-dependency-cycle">
+    <AppBadge v-if="cycle" tone="warning" size="xs" class="shrink-0" data-test="container-dependency-cycle">
       <AppIcon name="warning" :size="10" class="mr-1" />
       {{ t('containerComponents.dependencyGraph.cycle') }}
     </AppBadge>

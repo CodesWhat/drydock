@@ -4460,7 +4460,9 @@ describe('ContainersGroupedViews', () => {
     });
   });
   describe('dependency view (#219)', () => {
-    function setupDependencyView(options: { rootInList?: boolean } = {}) {
+    function setupDependencyView(
+      options: { rootInList?: boolean; graph?: Partial<DependencyGraph> } = {},
+    ) {
       useDependencyGraph().graph.value = {
         nodes: [
           { id: 'c-db', name: 'db', displayName: 'db' },
@@ -4471,6 +4473,7 @@ describe('ContainersGroupedViews', () => {
         cycles: [['c-job', 'c-job']],
         unresolved: [{ nodeId: 'c-job', missingTarget: 'queue' }],
         crossHostIgnored: [],
+        ...options.graph,
       };
       const db = makeContainer({
         id: 'c-db',
@@ -4552,11 +4555,11 @@ describe('ContainersGroupedViews', () => {
     });
 
     it('shows an ambiguous-reference badge only on the container that declares it', async () => {
-      setupDependencyView();
-      const graph = useDependencyGraph().graph.value;
-      if (graph) {
-        graph.ambiguous = [{ nodeId: 'c-web', target: 'edge-1:db', candidateIds: ['x', 'y'] }];
-      }
+      setupDependencyView({
+        graph: {
+          ambiguous: [{ nodeId: 'c-web', target: 'edge-1:db', candidateIds: ['x', 'y'] }],
+        },
+      });
 
       const wrapper = mountSubject();
       await nextTick();
@@ -4567,6 +4570,60 @@ describe('ContainersGroupedViews', () => {
       expect(
         rowByName(wrapper, 'db').find('[data-test="container-ambiguous-badge"]').exists(),
       ).toBe(false);
+    });
+
+    it('refreshes cross-host labels and warnings in the expanded dependency row', async () => {
+      const { graph } = useDependencyGraph();
+      const nodes = [
+        { id: 'c-db', name: 'db', displayName: 'database', agent: 'edge-2' },
+        { id: 'c-web', name: 'web', displayName: 'web', agent: 'edge-1' },
+      ];
+      const dependency: DependencyGraph['edges'][number] = {
+        from: 'c-web',
+        to: 'c-db',
+        action: 'update',
+        source: 'label',
+        crossHost: true,
+      };
+      setupDependencyView({
+        graph: {
+          nodes,
+          edges: [dependency, { ...dependency, from: 'c-db', to: 'c-web' }],
+          cycles: [['c-web', 'c-db', 'c-web']],
+          ambiguous: [{ nodeId: 'c-web', target: 'edge-2:cache', candidateIds: ['x', 'y'] }],
+        },
+      });
+
+      const wrapper = mountSubject();
+      await rowByName(wrapper, 'web')
+        .get('[data-test="container-dependency-toggle"]')
+        .trigger('click');
+
+      const row = () => wrapper.get('[data-test="container-dependency-row"]');
+      expect(row().get('[data-test="container-dependency-parents"]').text()).toContain(
+        'database @ edge-2',
+      );
+      expect(row().get('[data-test="container-dependency-ambiguous"]').text()).toContain(
+        'edge-2:cache',
+      );
+      expect(row().get('[data-test="container-dependency-cycle"]').text()).toContain(
+        'Part of a dependency cycle',
+      );
+
+      graph.value = {
+        nodes: nodes.map((node) => ({ ...node, agent: 'edge-1' })),
+        edges: [{ ...dependency, crossHost: false }],
+        cycles: [],
+        unresolved: [],
+        crossHostIgnored: [],
+      };
+      await nextTick();
+
+      const parents = row().get('[data-test="container-dependency-parents"]').text();
+      expect(parents).toContain('database');
+      expect(parents).not.toContain('@');
+      expect(row().find('[data-test="container-dependency-ambiguous"]').exists()).toBe(false);
+      expect(row().find('[data-test="container-dependency-cycle"]').exists()).toBe(false);
     });
 
     it('routes the group Update All through the dependency chain confirmation', async () => {

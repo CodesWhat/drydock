@@ -170,6 +170,7 @@ describe('ContainerDependencyRow', () => {
     const chip = wrapper.find('[data-test="container-dependency-cycle"]');
     expect(chip.exists()).toBe(true);
     expect(chip.text()).toContain('Part of a dependency cycle');
+    expect(chip.attributes('style')).toContain('var(--dd-warning-muted)');
   });
 
   it('hides the cycle chip when the cycle prop is false', () => {
