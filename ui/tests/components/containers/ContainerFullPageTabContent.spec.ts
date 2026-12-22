@@ -463,6 +463,21 @@ function findButtonByText(wrapper: ReturnType<typeof mountComponent>, text: stri
 let pinia: ReturnType<typeof createPinia>;
 
 describe('ContainerFullPageTabContent', () => {
+  it('shows only the selected container’s documentation link in overview', async () => {
+    activeDetailTab.value = 'overview';
+    const documentationUrl = 'https://docs.example.com/nginx';
+    selectedContainer.value = makeContainer({ links: { doc: documentationUrl } });
+    const wrapper = mountComponent();
+
+    expect(wrapper.get('a[data-test="doc-link"]').attributes('href')).toBe(documentationUrl);
+
+    selectedContainer.value = makeContainer({ id: 'container-2' });
+    await nextTick();
+
+    expect(wrapper.find('[data-test="doc-link"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('shows assigned GPU vendors without counts in overview', () => {
     activeDetailTab.value = 'overview';
     const container = makeContainer();
