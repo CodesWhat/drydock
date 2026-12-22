@@ -98,20 +98,20 @@ const { t } = useI18n();
             type="text"
             :placeholder="t('agentsView.detail.logs.componentPlaceholder')"
             class="flex-1 min-w-[160px] px-2.5 py-1.5 dd-rounded text-2xs-plus font-medium outline-none dd-bg dd-text dd-placeholder"
-            @keyup.enter="emit('refresh')"
+            @keyup.enter="!props.loading && emit('refresh')"
           />
 
           <AppButton size="none" variant="plain" weight="none"
             data-testid="agent-log-apply"
             class="px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text hover:opacity-90"
-            :class="props.loading ? 'opacity-50 pointer-events-none' : ''"
+            :disabled="props.loading"
             @click="emit('refresh')"
           >
             {{ t('agentsView.detail.logs.apply') }}
           </AppButton>
           <AppButton size="none" variant="plain" weight="none"
             class="px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-text-muted hover:dd-text"
-            :class="props.loading ? 'opacity-50 pointer-events-none' : ''"
+            :disabled="props.loading"
             @click="emit('reset')"
           >
             {{ t('agentsView.detail.logs.reset') }}

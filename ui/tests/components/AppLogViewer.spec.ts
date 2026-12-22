@@ -624,7 +624,18 @@ describe('AppLogViewer', () => {
       await wrapper.get('[data-test="container-log-filter-toggle"]').trigger('click');
       await nextTick();
 
-      expect(wrapper.get('[data-test="container-log-line-count"]').text()).toBe('2 / 3 lines');
+      const count = wrapper.get('[data-test="container-log-line-count"]');
+      expect(count.text()).toBe('2 / 3 lines');
+
+      await wrapper.setProps({
+        entries: [makeEntry(2), makeEntry(3, { plainLine: 'alpha finished' }), makeEntry(4)],
+        statusLabel: 'Offline',
+      });
+      expect(count.text()).toBe('1 / 3 lines');
+      expect(wrapper.text()).toContain('Offline');
+
+      await wrapper.get('[data-test="container-log-filter-toggle"]').trigger('click');
+      expect(count.text()).toBe('3 lines');
     });
 
     it('restores all entries when filter mode is toggled off', async () => {
