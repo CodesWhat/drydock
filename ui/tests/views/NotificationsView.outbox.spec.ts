@@ -7,7 +7,7 @@ import NotificationOutboxView from '@/views/NotificationOutboxView.vue';
 import NotificationsView from '@/views/NotificationsView.vue';
 import { dataViewStubs } from '../helpers/data-view-stubs';
 
-it('opens failed deliveries in the dead-letter outbox without carrying over the rule search', async () => {
+it('opens failed deliveries and retries a failed load with the selected outbox status', async () => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -16,14 +16,19 @@ it('opens failed deliveries in the dead-letter outbox without carrying over the 
     ],
   });
   await router.push({ path: ROUTES.NOTIFICATIONS, query: { q: 'security' } });
-  const outboxUrl = '/api/v1/notifications/outbox?status=dead-letter';
-  const fetchMock = vi.fn(async (url: string) =>
-    Response.json(
-      url === outboxUrl
-        ? { data: [], counts: { pending: 2, delivered: 1, deadLetter: 0 } }
-        : { data: [] },
-    ),
-  );
+  const outboxUrl = '/api/v1/notifications/outbox';
+  const outboxRequest = (status: string) => `${outboxUrl}?status=${status}`;
+  let failPendingLoad = true;
+  const fetchMock = vi.fn(async (url: string, _options?: RequestInit) => {
+    if (url === outboxRequest('pending') && failPendingLoad) {
+      failPendingLoad = false;
+      return Response.json({ error: 'Outbox unavailable' }, { status: 503 });
+    }
+    if (url.startsWith(`${outboxUrl}?`)) {
+      return Response.json({ data: [], counts: { pending: 2, delivered: 1, deadLetter: 0 } });
+    }
+    return Response.json({ data: [] });
+  });
   vi.stubGlobal('fetch', fetchMock);
   const wrapper = mount(RouterView, {
     global: {
@@ -32,6 +37,23 @@ it('opens failed deliveries in the dead-letter outbox without carrying over the 
     },
   });
 
+  const statusLabel = (status: string) => i18n.global.t(`notificationOutboxView.tabs.${status}`);
+  const expectSelectedStatus = (status: string) => {
+    expect(router.currentRoute.value.query).toEqual({ status });
+    const selectedTabs = wrapper.findAll('button[aria-pressed="true"]');
+    expect(selectedTabs).toHaveLength(1);
+    expect(selectedTabs[0].text()).toContain(statusLabel(status));
+  };
+  const selectStatus = async (status: string) => {
+    const tab = wrapper
+      .findAll('button[aria-pressed]')
+      .find((button) => button.text().startsWith(statusLabel(status)));
+    expect(tab).toBeDefined();
+    await tab!.trigger('click');
+    await flushPromises();
+  };
+  const outboxCalls = () => fetchMock.mock.calls.filter(([url]) => url.startsWith(outboxUrl));
+
   try {
     await flushPromises();
     const link = wrapper.get(`a[href="${ROUTES.NOTIFICATION_OUTBOX}?status=dead-letter"]`);
@@ -39,11 +61,34 @@ it('opens failed deliveries in the dead-letter outbox without carrying over the 
     await link.trigger('click');
     await flushPromises();
 
-    expect(router.currentRoute.value.query).toEqual({ status: 'dead-letter' });
-    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain(
-      i18n.global.t('notificationOutboxView.tabs.dead-letter'),
+    expectSelectedStatus('dead-letter');
+    const deadLetterCall = [outboxRequest('dead-letter'), { credentials: 'include' }];
+    const pendingCall = [outboxRequest('pending'), { credentials: 'include' }];
+    expect(outboxCalls()).toEqual([deadLetterCall]);
+
+    await selectStatus('pending');
+    expectSelectedStatus('pending');
+    expect(outboxCalls()).toEqual([deadLetterCall, pendingCall]);
+    const alert = wrapper.get('[role="alert"]');
+    expect(alert.text()).toContain('Outbox unavailable');
+
+    await alert.get('[data-test="queue-retry"]').trigger('click');
+    await flushPromises();
+    expectSelectedStatus('pending');
+    expect(outboxCalls()).toEqual([deadLetterCall, pendingCall, pendingCall]);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.get('.empty-state').text()).toBe(
+      i18n.global.t('notificationOutboxView.empty.pending'),
     );
-    expect(fetchMock).toHaveBeenCalledWith(outboxUrl, { credentials: 'include' });
+
+    await selectStatus('delivered');
+    expectSelectedStatus('delivered');
+    expect(outboxCalls()).toEqual([
+      deadLetterCall,
+      pendingCall,
+      pendingCall,
+      [outboxRequest('delivered'), { credentials: 'include' }],
+    ]);
   } finally {
     wrapper.unmount();
     vi.unstubAllGlobals();
