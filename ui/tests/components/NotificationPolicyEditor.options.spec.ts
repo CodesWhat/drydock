@@ -48,6 +48,10 @@ describe('NotificationPolicyEditor option labels', () => {
     expect(rows[4].text()).toBe('Major only');
     expect(rows[11].text()).toBe('Minor only, no digest');
     for (const option of rows) expect(option.text()).not.toBe(option.element.value);
+
+    setI18nLocale('de');
+    await flushPromises();
+    expect(options(wrapper, 'threshold')[0].text()).toBe('Alle Updates');
   });
 
   it.each(['mode', 'securitymode'])(
@@ -66,31 +70,72 @@ describe('NotificationPolicyEditor option labels', () => {
     },
   );
 
-  it('uses the threshold label for "digest" on the threshold field and the mode label on mode', async () => {
-    const { wrapper } = await setup();
+  it.each([
+    {
+      submitLocale: 'de',
+      selections: {
+        threshold: { de: 'Nur Digest-Änderungen', en: 'Digest changes only', value: 'digest' },
+        mode: { de: 'Zusammenfassung (nach Zeitplan)', en: 'Digest (scheduled)', value: 'digest' },
+        securitymode: {
+          de: 'Sammelversand und Zusammenfassung',
+          en: 'Batch and digest',
+          value: 'batch+digest',
+        },
+      },
+    },
+    {
+      submitLocale: 'en',
+      selections: {
+        threshold: {
+          de: 'Nur Minor, ohne Digest',
+          en: 'Minor only, no digest',
+          value: 'minor-only-no-digest',
+        },
+        mode: {
+          de: 'Sammelversand und Zusammenfassung',
+          en: 'Batch and digest',
+          value: 'batch+digest',
+        },
+        securitymode: { de: 'Sammelversand (eine Liste)', en: 'Batch (one list)', value: 'batch' },
+      },
+    },
+  ] as const)(
+    'preserves pending values when switching to $submitLocale before saving',
+    async ({ submitLocale, selections }) => {
+      const { wrapper, requests } = await setup();
+      const editLocale = submitLocale === 'de' ? 'en' : 'de';
+      setI18nLocale(editLocale);
+      await flushPromises();
 
-    expect(options(wrapper, 'threshold')[6].element.value).toBe('digest');
-    expect(options(wrapper, 'threshold')[6].text()).toBe('Digest changes only');
-    expect(options(wrapper, 'mode')[2].element.value).toBe('digest');
-    expect(options(wrapper, 'mode')[2].text()).toBe('Digest (scheduled)');
-  });
+      for (const [field, choice] of Object.entries(selections)) {
+        const option = options(wrapper, field).find(
+          (candidate) => candidate.text() === choice[editLocale],
+        );
+        expect(option?.element.value).toBe(choice.value);
+        await wrapper.get(`select[data-field="${field}"]`).setValue(choice.value);
+      }
 
-  it('retranslates labels on a locale change and still submits the enum value', async () => {
-    const { wrapper, requests } = await setup();
-    setI18nLocale('de');
-    await flushPromises();
+      setI18nLocale(submitLocale);
+      await flushPromises();
+      for (const [field, choice] of Object.entries(selections)) {
+        const select = wrapper.get<HTMLSelectElement>(`select[data-field="${field}"]`);
+        expect(select.element.value).toBe(choice.value);
+        expect(select.element.selectedOptions[0]?.textContent).toBe(choice[submitLocale]);
+      }
 
-    expect(options(wrapper, 'threshold')[0].text()).toBe('Alle Updates');
-    expect(options(wrapper, 'mode')[3].text()).toBe('Sammelversand und Zusammenfassung');
+      await wrapper.get('form').trigger('submit');
+      await flushPromises();
 
-    const mode = wrapper.get<HTMLSelectElement>('select[data-field="mode"]');
-    await mode.setValue('batch+digest');
-    await wrapper.get('form').trigger('submit');
-    await flushPromises();
-
-    const patch = requests.find((request) => request.options?.method === 'PATCH');
-    expect(JSON.parse(String(patch?.options?.body)).changes).toContainEqual(
-      expect.objectContaining({ value: 'batch+digest' }),
-    );
-  });
+      const patches = requests.filter((request) => request.options?.method === 'PATCH');
+      expect(patches).toHaveLength(1);
+      expect(JSON.parse(String(patches[0].options?.body))).toEqual({
+        revision: 'initial',
+        changes: Object.entries(selections).map(([field, { value }]) => ({
+          path: ['Notification', 'Discord', 'Policy', field],
+          operation: 'set',
+          value,
+        })),
+      });
+    },
+  );
 });
