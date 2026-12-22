@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils';
 import { type DefineComponent, defineComponent, nextTick } from 'vue';
 import { i18n } from '@/boot/i18n';
+import EmptyState from '@/components/EmptyState.vue';
 import { resetPreferences } from '@/preferences/store';
 import { getAllTriggers, getTrigger, runTrigger } from '@/services/trigger';
 import TriggersView from '@/views/TriggersView.vue';
@@ -80,15 +81,9 @@ const actionEditorStub = defineComponent({
   template: `<div class="action-editor-stub"><button class="save-action" @click="$emit('saved', action)">s</button></div>`,
 });
 
-const emptyStateStub = defineComponent({
-  props: { message: String, showClear: Boolean },
-  emits: ['clear'],
-  template: `<div class="empty-state"><button v-if="showClear" class="clear-empty" @click="$emit('clear')">x</button></div>`,
-});
-
 const stubs = {
   ...dataViewStubs,
-  EmptyState: emptyStateStub,
+  EmptyState: false,
   DataFilterBar: filterBarStub,
   DataTable: fullTableStub,
   NotificationPolicyEditor: notificationEditorStub,
@@ -96,7 +91,7 @@ const stubs = {
 };
 
 async function mountView() {
-  const wrapper = mountWithPlugins(TriggersView, { global: { stubs } });
+  const wrapper = mountWithPlugins(TriggersView, { global: { components: { EmptyState }, stubs } });
   await flushPromises();
   return wrapper;
 }
@@ -146,16 +141,43 @@ describe('TriggersView coverage', () => {
       await wrapper.get('.to-cards').trigger('click');
       await wrapper.get('.show-filters').trigger('click');
       await wrapper.get('.reflow').trigger('click');
-      await wrapper.get('input[type="text"]').setValue('upd');
+      const search = wrapper.get<HTMLInputElement>('input[type="text"]');
+      await search.setValue('upd');
       expect(wrapper.findAll('.row').length).toBe(1);
 
-      await wrapper.get('input[type="text"]').setValue('zzz');
-      expect(wrapper.find('.clear-empty').exists()).toBe(true);
-      await wrapper.get('.clear-empty').trigger('click');
-      expect(wrapper.findAll('.row').length).toBe(3);
+      const filterBar = wrapper.getComponent(filterBarStub);
+      await search.setValue('zzz');
+      expect(wrapper.findAll('.row')).toHaveLength(0);
+      expect(filterBar.props()).toMatchObject({
+        filteredCount: 0,
+        totalCount: 3,
+        activeFilterCount: 1,
+      });
 
-      await wrapper.get('input[type="text"]').setValue('upd');
-      const clear = wrapper.findAll('button').find((b) => b.text() === 'Clear');
+      const emptyState = wrapper.getComponent(EmptyState);
+      expect(emptyState.text()).toContain(i18n.global.t('triggersView.emptyFiltered'));
+      const clearEmpty = emptyState.get('button');
+      expect(clearEmpty.text()).toBe(i18n.global.t('sharedComponents.emptyState.clearFilters'));
+      await clearEmpty.trigger('click');
+
+      expect(search.element.value).toBe('');
+      expect(wrapper.findComponent(EmptyState).exists()).toBe(false);
+      expect(wrapper.findAll('.row').map((row) => row.attributes('data-row'))).toEqual([
+        'slack.alerts',
+        'docker.update',
+        'smtp.bare',
+      ]);
+      expect(filterBar.props()).toMatchObject({
+        filteredCount: 3,
+        totalCount: 3,
+        activeFilterCount: 0,
+      });
+      expect(mockGetAllTriggers).toHaveBeenCalledTimes(1);
+
+      await search.setValue('upd');
+      const clear = wrapper
+        .findAll('button')
+        .find((b) => b.text() === i18n.global.t('triggersView.clear'));
       await clear!.trigger('click');
       expect(wrapper.findAll('.row').length).toBe(3);
     } finally {
@@ -264,11 +286,29 @@ describe('TriggersView coverage', () => {
     }
   });
 
-  it('reports a load error when the list request fails', async () => {
-    mockGetAllTriggers.mockRejectedValueOnce(new Error('down'));
+  it('retries a failed list request through the inline alert', async () => {
+    const retry = deferred<ReturnType<typeof makeTrigger>[]>();
+    mockGetAllTriggers.mockRejectedValueOnce(new Error('down')).mockReturnValueOnce(retry.promise);
     const wrapper = await mountView();
     try {
-      expect(wrapper.text()).toContain('Failed');
+      const alert = wrapper.get('[role="alert"]');
+      expect(alert.text()).toContain(i18n.global.t('triggersView.loadError'));
+      expect(wrapper.find('.full-table').exists()).toBe(false);
+      expect(mockGetAllTriggers).toHaveBeenCalledTimes(1);
+
+      const retryButton = alert.get('button');
+      expect(retryButton.text()).toBe(i18n.global.t('common.retry'));
+      await retryButton.trigger('click');
+      expect(mockGetAllTriggers).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      expect(wrapper.text()).toContain(i18n.global.t('triggersView.loadingTriggers'));
+
+      retry.resolve([makeTrigger()]);
+      await flushPromises();
+      expect(wrapper.get('.row').attributes('data-row')).toBe('slack.alerts');
+      expect(wrapper.text()).not.toContain(i18n.global.t('triggersView.loadingTriggers'));
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      expect(mockGetAllTriggers).toHaveBeenCalledTimes(2);
     } finally {
       wrapper.unmount();
     }
