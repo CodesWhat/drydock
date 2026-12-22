@@ -7,7 +7,7 @@
   },
   "main": "index.js",
   "scripts": {
-    "postinstall": "node ../scripts/patch-artillery-csv.mjs",
+    "postinstall": "node ../scripts/patch-artillery-csv.mjs && node ../scripts/patch-artillery-dom.mjs",
     "format": "biome format --write .",
     "lint:fix": "biome check --fix .",
     "lint": "biome check .",
@@ -64,6 +64,7 @@
     "@azure/msal-node": "7.2.3",
     "semver@^6": "6.3.2",
     "semver@^7": "7.8.6",
-    "parse5": "8.1.1"
+    "parse5": "8.1.1",
+    "domutils": "4.1.2"
   }
 }
