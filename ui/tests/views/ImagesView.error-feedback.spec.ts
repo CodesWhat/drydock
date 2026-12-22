@@ -89,22 +89,36 @@ describe('Images error feedback through real HTTP services', () => {
       },
     );
 
-    it('renders localized list failure and clears it on explicit same-mount refresh', async () => {
+    it('updates the localized error after a failed retry and clears it on refresh', async () => {
       fetchMock
         .mockResolvedValueOnce(failure('null'))
+        .mockResolvedValueOnce(failure('null', 502))
         .mockResolvedValueOnce(Response.json({ data: [], hosts: [] }));
       wrapper = mount(ImagesView, { global: { stubs: { ...dataViewStubs, AppIcon: true } } });
       await flushPromises();
       expect(wrapper.text()).toContain(`${i18n.global.t('imagesView.loadFailed')} (HTTP 503)`);
+      const retry = wrapper.get('[role="alert"] button');
+      expect(retry.text()).toBe(i18n.global.t('common.retry'));
+      await retry.trigger('click');
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(wrapper.get('[role="alert"]').text()).toContain(
+        `${i18n.global.t('imagesView.loadFailed')} (HTTP 502)`,
+      );
+      expect(wrapper.text()).not.toContain('HTTP 503');
+
       const refresh = wrapper
         .findAll('button')
         .find((button) => button.text() === i18n.global.t('imagesView.refresh'));
       expect(refresh).toBeDefined();
       await refresh?.trigger('click');
       await flushPromises();
-      expect(wrapper.text()).not.toContain('HTTP 503');
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(fetchMock.mock.calls.every(([, options]) => !options.method)).toBe(true);
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      for (const [path, options] of fetchMock.mock.calls) {
+        expect(path).toBe('/api/v1/images');
+        expect(options.method ?? 'GET').toBe('GET');
+      }
     });
 
     async function selectHost() {
