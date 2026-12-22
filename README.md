@@ -455,13 +455,13 @@ High-level themes only; see [CHANGELOG.md](CHANGELOG.md) for per-release detail.
 
 **Portwing rotation:** the Drydock controller first supports staged rotation in v1.8.0-rc.1. [Portwing's published v1.2.0 compatibility guide](https://github.com/CodesWhat/portwing/blob/v1.2.0/COMPATIBILITY.md#controller-assisted-rotation) lists stable Portwing v1.x, from v1.0, paired with Drydock v1.8.0-rc.1+ on the v1.8 line. Managed key storage and the mode-specific configuration/capabilities are required. Edge `202` means awaiting reconnect, not completed rotation. For new Standard enrollments, use the latest supported Portwing v1.x release listed in its [security policy](https://github.com/CodesWhat/portwing/security/policy). The enrollment fix first shipped in v1.0.1.
 
-**Open community requirements for v1.10:** Two features are on the development branch. Container search chips are still planned.
+**Open community requirements for v1.10:** These features are on the development branch.
 
 | Request | Status | What to expect |
 | --- | --- | --- |
 | [Cross-host dependencies](https://github.com/CodesWhat/drydock/discussions/219) | Opt-in, experimental in v1.10 | Enable `DD_UPDATE_CROSS_HOST_ORDERING=true` to order updates across agents or restart a dependent after its parent succeeds. |
 | [Compose image tags in an env file](https://github.com/CodesWhat/drydock/discussions/1831) | Implemented on the development branch | Preview the shared tag and affected services, including stopped ones. Stage the change in one env file and run Compose yourself to deploy. |
-| [Inline container filters](https://github.com/CodesWhat/drydock/discussions/1502) | [Planned for v1.10](https://github.com/CodesWhat/drydock/issues/1999) | Start with field autocomplete and removable chips combined with AND in Containers. Keep existing filter links working. |
+| [Inline container filters](https://github.com/CodesWhat/drydock/discussions/1502) | [Implemented on the development branch](https://github.com/CodesWhat/drydock/issues/1999) | Type `status:running` in Containers and press Enter. Add more fields to narrow the results or remove a chip to clear just that filter. |
 
 **v1.9 candidate features:** The version-family core of release-count maturity ([#558](https://github.com/CodesWhat/drydock/discussions/558)) is available for testing in v1.9.0-rc.14, including an optional age fallback and bounded digest proof for versioned aliases. Historical digest counting for unversioned channels (`dd.channel.lag`) shipped in v1.9.0-rc.4. Watching a locally built image against its upstream base, with rebuild triggers, is available for testing in v1.9.0-rc.14 ([#897](https://github.com/CodesWhat/drydock/discussions/897)); none of these entries is a release-date commitment. A process-wide digest default ([#657](https://github.com/CodesWhat/drydock/discussions/657)) is available for testing in v1.9.0-rc.14 through `DD_DEFAULTS_WATCH_DIGEST`; configure each agent separately.
 

@@ -1876,7 +1876,7 @@ describe('ContainersView', () => {
     });
   });
 
-  describe('collapsed filter summary', () => {
+  describe('inline container filters', () => {
     it('shows active filter chips when filters are collapsed', async () => {
       const wrapper = await mountContainersView([
         makeContainer({ newTag: '2.0.0', updateKind: 'major' }),
@@ -1889,7 +1889,7 @@ describe('ContainersView', () => {
       mockActiveFilterCount.value = 3;
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Search: grafana');
+      expect(wrapper.get<HTMLInputElement>('input[role="combobox"]').element.value).toBe('grafana');
       expect(wrapper.text()).toContain('Status: Running');
       expect(wrapper.text()).toContain('Kind: Has Update');
       expect(wrapper.text()).toContain('Hidden: Pinned');
@@ -1900,23 +1900,18 @@ describe('ContainersView', () => {
         makeContainer({ newTag: '2.0.0', updateKind: 'major' }),
       ]);
 
-      const longSearch = 'search-value-that-should-not-expand-the-filter-bar';
-      mockFilterSearch.value = longSearch;
+      const host = 'host-name-that-should-not-expand-the-filter-bar';
+      mockFilterServer.value = host;
       mockActiveFilterCount.value = 1;
       await flushPromises();
 
-      const chip = wrapper
-        .findAll('span')
-        .find(
-          (candidate) =>
-            candidate.text().includes(longSearch) && candidate.classes().includes('max-w-[240px]'),
-        );
-
-      expect(chip).toBeDefined();
-      expect(chip?.find('span.truncate').exists()).toBe(true);
+      const chip = wrapper.get('[data-test="active-filter-chip"]');
+      expect(chip.classes()).toContain('max-w-full');
+      expect(chip.get('span.truncate').text()).toContain(host);
+      expect(chip.find('[data-test="active-filter-chip-remove"]').exists()).toBe(true);
     });
 
-    it('hides active filter chips while the filter panel is open', async () => {
+    it('keeps active filter chips available while the advanced panel is open', async () => {
       const wrapper = await mountContainersView([
         makeContainer({ newTag: '2.0.0', updateKind: 'major' }),
       ]);
@@ -1932,8 +1927,8 @@ describe('ContainersView', () => {
       mockShowFilters.value = true;
       await flushPromises();
 
-      expect(wrapper.text()).not.toContain('Status: Running');
-      expect(wrapper.text()).not.toContain('Kind: Has Update');
+      expect(wrapper.text()).toContain('Status: Running');
+      expect(wrapper.text()).toContain('Kind: Has Update');
     });
   });
 

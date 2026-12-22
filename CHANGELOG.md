@@ -10,6 +10,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
+- Containers now suggests fields and values as you type. Combine filters with free text and remove individual chips without clearing the rest ([#1999](https://github.com/CodesWhat/drydock/issues/1999)).
+
 - Inventory, Fleet, Automation and Activity now group related pages in the sidebar. The header keeps page tabs and shortcuts together. Settings tabs follow your role.
 - New dashboards put approvals first and show images and update history. Saved boards keep their positions. Preview a preset or close empty rows, then save or cancel.
 - Expand a migration notice for affected keys and next steps. Trivy worker notices now appear separately from trigger warnings. Dismiss hides a notice until you close the tab.

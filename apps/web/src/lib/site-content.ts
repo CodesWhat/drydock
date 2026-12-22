@@ -415,7 +415,7 @@ export const roadmap: Milestone[] = [
     items: [
       "Experimental cross-host dependency updates and restarts (opt-in)",
       "Preview and stage shared Compose image tags in an env file without redeploying",
-      "Planned for Containers: autocomplete and removable filter chips combined with AND",
+      "Containers search with autocomplete and removable filter chips",
     ],
   },
   {

@@ -17,6 +17,7 @@ import {
   containersViewTemplateContextKey,
 } from '@/components/containers/containersViewTemplateContext';
 import DataTableColumnPicker from '@/components/DataTableColumnPicker.vue';
+import { useFleetDimensions } from '@/composables/useFleetDimensions';
 import type { ViewMode } from '@/preferences/schema';
 import { resetPreferences } from '@/preferences/store';
 import { mountWithPlugins } from '../../helpers/mount';
@@ -226,7 +227,9 @@ describe('ContainersListContent coverage', () => {
         }),
       );
       const text = wrapper.text();
-      expect(text).toContain('nginx');
+      expect(wrapper.get<HTMLInputElement>('input[role="combobox"]').element.value).toBe(
+        '  nginx  ',
+      );
       expect(text).toContain('host-a');
       expect(text.toLowerCase()).toContain('running');
       expect(text.toLowerCase()).toContain('major');
@@ -303,8 +306,10 @@ describe('ContainersListContent coverage', () => {
   });
 
   it('shows the group toggle for fleet label grouping but not for fleet grouping none', async () => {
-    const groupBy = ref('label');
-    wrapper = mountWithContext(makeContext({ fleet: { groupBy } as any }));
+    const fleet = useFleetDimensions(ref([]));
+    const { groupBy } = fleet;
+    groupBy.value = 'label';
+    wrapper = mountWithContext(makeContext({ fleet }));
     expect(wrapper.find('[data-test="collapse-all-groups"]').exists()).toBe(true);
     expect(wrapper.findAll('[data-test="fleet-controls-stub"]')).toHaveLength(2);
 

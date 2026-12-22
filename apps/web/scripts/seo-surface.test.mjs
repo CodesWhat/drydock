@@ -246,7 +246,7 @@ test("v1.10 community work stays separate from the active candidate", async () =
   const items = development.items.join(" ");
   assert.match(items, /cross-host dependency/i);
   assert.match(items, /stage shared Compose image tags/i);
-  assert.match(items, /planned for Containers: .*filter chips/i);
+  assert.match(items, /Containers search with autocomplete and removable filter chips/i);
 });
 
 test("get-started says what the quick start turns off", () => {

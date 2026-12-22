@@ -672,7 +672,7 @@ type ContainerSortKey = (typeof VALID_CONTAINER_SORT_KEYS)[number];
 const DEFAULT_CONTAINER_SORT_KEY: ContainerSortKey = 'name';
 const DEFAULT_CONTAINER_SORT_ASC = true;
 const VALID_CONTAINER_SORT_KEYS_SET = new Set<string>(VALID_CONTAINER_SORT_KEYS);
-const isSyncingRouteFromState = ref(false);
+let pendingFilterQuery: Record<string, string> | undefined;
 
 function isFilterKindQueryValue(value: string): value is FilterKindQueryValue {
   return VALID_FILTER_KINDS.has(value as FilterKindQueryValue);
@@ -858,7 +858,7 @@ let hadGroupLabelQuery = false;
 function applyGroupLabelFromQuery(queryValue: unknown, stackQueryValue: unknown) {
   const previouslyPresent = hadGroupLabelQuery;
   hadGroupLabelQuery = Object.hasOwn(route.query, 'group-by-label');
-  if (isSyncingRouteFromState.value || (!hadGroupLabelQuery && !previouslyPresent)) return;
+  if (pendingFilterQuery || (!hadGroupLabelQuery && !previouslyPresent)) return;
   const stack = firstQueryValue(stackQueryValue);
   if (stack === 'true' || stack === '1') return;
   const label = firstQueryValue(queryValue) ?? '';
@@ -895,7 +895,7 @@ watch(
     querySort,
   ]) => {
     applyFilterSearchFromQuery(querySearch, {
-      clearDropdownFilters: !isSyncingRouteFromState.value,
+      clearDropdownFilters: !pendingFilterQuery,
     });
     applyFilterKindFromQuery(queryFilterKind);
     applyOptionalFilterValueFromQuery(
@@ -999,14 +999,16 @@ function areQueriesEqual(left: Record<string, string>, right: Record<string, str
 async function syncRouteQueryFromState() {
   const currentQuery = normalizeQueryRecord(route.query as Record<string, unknown>);
   const nextQuery = buildSyncedRouteQuery();
-  if (areQueriesEqual(currentQuery, nextQuery)) {
+  // A quick edit can return to the current URL while the previous replacement
+  // is still in a navigation guard. Supersede that pending filter too.
+  if (areQueriesEqual(pendingFilterQuery ?? currentQuery, nextQuery)) {
     return;
   }
-  isSyncingRouteFromState.value = true;
+  pendingFilterQuery = nextQuery;
   try {
     await router.replace({ query: nextQuery });
   } finally {
-    isSyncingRouteFromState.value = false;
+    if (pendingFilterQuery === nextQuery) pendingFilterQuery = undefined;
   }
 }
 

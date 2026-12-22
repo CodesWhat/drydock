@@ -9,6 +9,7 @@ import {
   ref,
   type WritableComputedRef,
 } from 'vue';
+import ContainerFilterSearch from '@/components/containers/ContainerFilterSearch.vue';
 import ContainerSelectionBar from '@/components/containers/ContainerSelectionBar.vue';
 import ContainersListContent from '@/components/containers/ContainersListContent.vue';
 import {
@@ -19,7 +20,7 @@ import {
 import FleetDimensionsControls from '@/components/containers/FleetDimensionsControls.vue';
 import { useContainerFilters } from '@/composables/useContainerFilters';
 import type { ViewMode } from '@/preferences/schema';
-import { resetPreferences } from '@/preferences/store';
+import { preferences, resetPreferences } from '@/preferences/store';
 import { mapApiContainer } from '@/utils/container-mapper';
 import { mountWithPlugins } from '../../helpers/mount';
 
@@ -346,6 +347,147 @@ describe('ContainersListContent', () => {
     const bar = wrapper.findComponent(DataFilterBarStub);
     expect(bar.props('hideViewToggle')).toBe(false);
     expect(wrapper.find('[data-test="dd-toolbar-sort-select"]').exists()).toBe(false);
+  });
+
+  it('combines inline fields with free text and restores saved filters as chips', async () => {
+    const rows = ref(
+      [
+        { id: 'match', name: 'nginx prod', status: 'running', agent: 'edge' },
+        { id: 'stopped', name: 'nginx test', status: 'stopped', agent: 'edge' },
+        { id: 'other-host', name: 'nginx dev', status: 'running' },
+        { id: 'other-image', name: 'redis', status: 'running', agent: 'edge' },
+      ].map((row) => mapApiContainer(row)),
+    );
+    const filters = useContainerFilters(rows);
+    filters.filterSearch.value = 'nginx';
+    wrapper = mountWithContext(
+      makeTemplateContext({ ...filters, serverNames: computed(() => ['Local', 'edge']) }),
+    );
+    const search = wrapper.getComponent(ContainerFilterSearch);
+    search.vm.$emit('select', 'status', 'running');
+    search.vm.$emit('select', 'server', 'edge');
+    await nextTick();
+
+    expect(filters.filteredContainers.value.map((row) => row.id)).toEqual(['match']);
+    expect(search.props('modelValue')).toBe('nginx');
+    expect(preferences.containers.filters).toMatchObject({ status: 'running', server: 'edge' });
+
+    wrapper.unmount();
+    const restored = useContainerFilters(rows);
+    restored.filterSearch.value = 'nginx';
+    wrapper = mountWithContext(
+      makeTemplateContext({ ...restored, serverNames: computed(() => ['Local', 'edge']) }),
+    );
+    const remove = wrapper.get('[aria-label="Remove filter: Status: Running"]');
+    await remove.trigger('click');
+
+    expect(restored.filteredContainers.value.map((row) => row.id)).toEqual(['match', 'stopped']);
+    expect(preferences.containers.filters).toMatchObject({ status: 'all', server: 'edge' });
+    expect(restored.filterSearch.value).toBe('nginx');
+    expect(wrapper.text()).toContain('Host: edge');
+  });
+
+  it('sets fleet fields through the composer and removes each fleet chip independently', async () => {
+    const containers = ref([
+      mapApiContainer({
+        id: 'edge',
+        name: 'nginx',
+        agent: 'edge',
+        image: { name: 'nginx', registry: { name: 'quay', url: 'https://quay.io' } },
+      }),
+    ]);
+    const filters = useContainerFilters(containers);
+    const fleet = filters.fleet;
+    const view = mountWithContext(makeTemplateContext(filters));
+    wrapper = view;
+
+    const search = view.getComponent(ContainerFilterSearch);
+    const agent = JSON.stringify(['agent', 'edge']);
+    const endpoint = JSON.stringify(['quay', 'https://quay.io']);
+    search.vm.$emit('select', 'agent', agent);
+    search.vm.$emit('select', 'endpoint', endpoint);
+    search.vm.$emit('select', 'tag', 'digest');
+    search.vm.$emit('select', 'pinned', 'hide');
+    search.vm.$emit('select', 'label', 'stack');
+    await nextTick();
+    expect(wrapper.text()).toContain('Has label: stack');
+    fleet.labelValue.value = 'test';
+    fleet.labelMatch.value = 'equals';
+    await nextTick();
+
+    expect(preferences.containers.fleet).toMatchObject({
+      agent,
+      registry: endpoint,
+      tagType: 'digest',
+    });
+    expect(filters.filterHidePinned.value).toBe(true);
+    expect(wrapper.findAll('[data-test="active-filter-chip"]')).toHaveLength(5);
+
+    async function removeChip(label: string) {
+      await view.get(`[aria-label="Remove filter: ${label}"]`).trigger('click');
+    }
+    await removeChip('Agent: edge');
+    expect(preferences.containers.fleet).toMatchObject({
+      agent: 'all',
+      registry: endpoint,
+      tagType: 'digest',
+      labelKey: 'stack',
+    });
+    await removeChip('Registry endpoint: quay · https://quay.io');
+    expect(fleet.registry.value).toBe('all');
+    expect(fleet.tagType.value).toBe('digest');
+    await removeChip('Tag type: Digest pinned');
+    expect(fleet.tagType.value).toBe('all');
+    await removeChip('Equals: stack=test');
+    expect(fleet.labelKey.value).toBe('');
+    await removeChip('Hidden: Pinned');
+    expect(filters.filterHidePinned.value).toBe(false);
+    expect(wrapper.findAll('[data-test="active-filter-chip"]')).toHaveLength(0);
+  });
+
+  it('clears a partial field and returns focus to the empty search', async () => {
+    const filters = useContainerFilters(ref([]));
+    filters.filterStatus.value = 'running';
+    wrapper = mountWithContext(makeTemplateContext(filters), { attachTo: document.body });
+    const input = wrapper.get<HTMLInputElement>('input[role="combobox"]');
+    input.element.focus();
+    await input.setValue('status:st');
+    const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear all')!;
+    clear.element.focus();
+    await nextTick();
+    await clear.trigger('click');
+    expect(document.activeElement).toBe(input.element);
+    expect(input.element.value).toBe('');
+    expect(input.attributes('aria-expanded')).toBe('false');
+    expect(filters.filterSearch.value).toBe('');
+    expect(filters.filterStatus.value).toBe('all');
+  });
+
+  it('keeps an offline server removable when it drops out of the suggestions', async () => {
+    const context = makeTemplateContext();
+    context.filterServer.value = 'offline';
+    wrapper = mountWithContext(context);
+    const search = wrapper.getComponent(ContainerFilterSearch);
+    expect(search.props('fields').some((field) => field.key === 'server')).toBe(false);
+    search.vm.$emit('select', 'server', 'online');
+    await nextTick();
+    await wrapper.get('[aria-label="Remove filter: Host: offline"]').trigger('click');
+    expect(context.filterServer.value).toBe('all');
+  });
+
+  it('adds each selected update kind once and removes just that kind', async () => {
+    const context = makeTemplateContext();
+    wrapper = mountWithContext(context);
+    const search = wrapper.getComponent(ContainerFilterSearch);
+    search.vm.$emit('select', 'kind', 'major');
+    search.vm.$emit('select', 'kind', 'minor');
+    search.vm.$emit('select', 'kind', 'major');
+    await nextTick();
+
+    expect(context.filterKinds.value).toEqual(['major', 'minor']);
+    await wrapper.get('[aria-label="Remove filter: Kind: Major"]').trigger('click');
+    expect(context.filterKinds.value).toEqual(['minor']);
+    expect(wrapper.text()).toContain('Kind: Minor');
   });
 
   it('renders the version update kind option with its translated label', async () => {

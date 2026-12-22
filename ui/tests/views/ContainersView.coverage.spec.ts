@@ -532,6 +532,50 @@ describe('ContainersView coverage', () => {
       expect(mockFilterServer.value).toBe('Local');
     });
 
+    it('supersedes an in-flight search when typing returns to the original URL', async () => {
+      mockRoute.query = { q: 'nginx' };
+      await mountView([makeContainer()]);
+      const pending = Promise.withResolvers<void>();
+      mockRouterReplace.mockReturnValueOnce(pending.promise);
+      mockFilterSearch.value = 'nginx s';
+      await flushPromises();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith({ query: { q: 'nginx s' } });
+      mockFilterSearch.value = 'nginx';
+      await flushPromises();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith({ query: { q: 'nginx' } });
+      pending.resolve();
+      await flushPromises();
+    });
+
+    it('preserves free text and the other filters in a shared URL after removing one filter', async () => {
+      mockRoute.query = {
+        q: 'nginx:alpine',
+        filterStatus: 'running',
+        filterServer: 'edge 1',
+        filterRegistry: 'ghcr',
+        filterKind: 'minor,patch',
+      };
+      await mountView([makeContainer()]);
+
+      expect(mockFilterSearch.value).toBe('nginx:alpine');
+      expect(mockFilterStatus.value).toBe('running');
+      expect(mockFilterServer.value).toBe('edge 1');
+      expect(mockFilterRegistry.value).toBe('ghcr');
+      expect(mockFilterKinds.value).toEqual(['minor', 'patch']);
+
+      mockFilterStatus.value = 'all';
+      await flushPromises();
+
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0]).toEqual({
+        query: {
+          q: 'nginx:alpine',
+          filterServer: 'edge 1',
+          filterRegistry: 'ghcr',
+          filterKind: 'minor,patch',
+        },
+      });
+    });
+
     it('falls back to all for empty status, registry, bouncer and host query values', async () => {
       mockRoute.query = {
         filterStatus: '',
