@@ -9,6 +9,7 @@ import {
   ref,
   type WritableComputedRef,
 } from 'vue';
+import ContainerSelectionBar from '@/components/containers/ContainerSelectionBar.vue';
 import ContainersListContent from '@/components/containers/ContainersListContent.vue';
 import {
   type ContainersViewTableColumn,
@@ -133,11 +134,16 @@ describe('ContainersListContent coverage', () => {
     wrapper = null;
   });
 
-  function mountWithContext(context: ContainersViewTemplateContext) {
+  function mountWithContext(context: ContainersViewTemplateContext, showTopology = ref(false)) {
     const Parent = defineComponent({
       setup() {
         provide(containersViewTemplateContextKey, context);
-        return () => h(ContainersListContent);
+        return () =>
+          h(
+            ContainersListContent,
+            null,
+            showTopology.value ? { alternate: () => h('section', 'Network topology') } : {},
+          );
       },
     });
     return mountWithPlugins(Parent, {
@@ -316,6 +322,26 @@ describe('ContainersListContent coverage', () => {
 
   it('renders the fleet bulk toolbar when bulk actions are provided', () => {
     wrapper = mountWithContext(makeContext({ fleetBulk: {} as any }));
+    expect(wrapper.find('[data-test="fleet-bulk-stub"]').exists()).toBe(true);
+  });
+
+  it('hides list actions in topology and restores them on return', async () => {
+    const showTopology = ref(false);
+    wrapper = mountWithContext(makeContext({ fleetBulk: {} as any }), showTopology);
+
+    showTopology.value = true;
+    await nextTick();
+    expect(wrapper.text()).toContain('Network topology');
+    expect(wrapper.find('[data-test="data-filter-bar"]').exists()).toBe(true);
+    expect(wrapper.findComponent(DataTableColumnPicker).exists()).toBe(false);
+    expect(wrapper.findComponent(ContainerSelectionBar).exists()).toBe(false);
+    expect(wrapper.find('[data-test="fleet-bulk-stub"]').exists()).toBe(false);
+
+    showTopology.value = false;
+    await nextTick();
+    expect(wrapper.text()).not.toContain('Network topology');
+    expect(wrapper.findComponent(DataTableColumnPicker).exists()).toBe(true);
+    expect(wrapper.findComponent(ContainerSelectionBar).exists()).toBe(true);
     expect(wrapper.find('[data-test="fleet-bulk-stub"]').exists()).toBe(true);
   });
 

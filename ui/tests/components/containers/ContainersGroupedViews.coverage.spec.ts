@@ -4,7 +4,10 @@ import { i18n } from '@/boot/i18n';
 import CopyableTag from '@/components/CopyableTag.vue';
 import ContainersGroupedViews from '@/components/containers/ContainersGroupedViews.vue';
 import DataTable from '@/components/DataTable.vue';
-import { resetContainerSelectionState } from '@/composables/useContainerSelection';
+import {
+  resetContainerSelectionState,
+  useContainerSelection,
+} from '@/composables/useContainerSelection';
 import { resetDependencyGraphState } from '@/composables/useDependencyGraph';
 import { useUpdateBatches } from '@/composables/useUpdateBatches';
 import { useEventStreamStore } from '@/stores/eventStream';
@@ -935,6 +938,37 @@ describe('ContainersGroupedViews coverage', () => {
         }
       }
       expect(spies.selectContainer).not.toHaveBeenCalled();
+    });
+
+    it('toggles selection once per card label click without opening the card', async () => {
+      const id = 'c-card-label';
+      const { wrapper, spies } = await mountCards([makeContainer({ id, name: 'cardlabel' })]);
+      const card = cardByName(wrapper, 'cardlabel');
+      const checkbox = card.get('[data-test="container-select"]').element as HTMLInputElement;
+      const label = checkbox.labels!.item(0)!;
+      const onCheckboxClick = vi.fn();
+      checkbox.addEventListener('click', onCheckboxClick);
+      const { selectedIds } = useContainerSelection();
+
+      expect(checkbox.checked).toBe(false);
+      label.click();
+      await nextTick();
+
+      expect(onCheckboxClick).toHaveBeenCalledTimes(1);
+      expect(selectedIds.value).toEqual(new Set([id]));
+      expect(checkbox.checked).toBe(true);
+      expect(spies.selectContainer).not.toHaveBeenCalled();
+
+      label.click();
+      await nextTick();
+
+      expect(onCheckboxClick).toHaveBeenCalledTimes(2);
+      expect(selectedIds.value.size).toBe(0);
+      expect(checkbox.checked).toBe(false);
+      expect(spies.selectContainer).not.toHaveBeenCalled();
+
+      await card.trigger('click');
+      expect(spies.selectContainer).toHaveBeenCalledTimes(1);
     });
 
     it('does not let a key press on the card checkbox activate the card', async () => {
