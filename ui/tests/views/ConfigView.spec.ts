@@ -1209,12 +1209,31 @@ describe('ConfigView', () => {
       mockGetServer.mockResolvedValue({ configuration: {} });
     });
 
+    afterEach(() => {
+      setCurrentAuthority(undefined);
+    });
+
     it('offers the tab alongside the others', async () => {
       const w = factory();
       await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
       await nextTick();
 
       expect(w.findAll('button').some((b) => b.text().includes('API Keys'))).toBe(true);
+    });
+
+    it.each([
+      { role: 'admin', scopes: ['read', 'admin', 'api-keys:manage'], visible: true },
+      { role: 'operator', scopes: ['read', 'containers:update'], visible: true },
+      { role: 'viewer', scopes: ['read'], visible: false },
+    ])('sets API Keys tab visibility for $role', async ({ role, scopes, visible }) => {
+      setCurrentAuthority({ role, scopes });
+      const w = factory();
+      await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
+      await nextTick();
+
+      const labels = w.findAll('button').map((button) => button.text());
+      expect(labels).toContain('Profile');
+      expect(labels.includes('API Keys')).toBe(visible);
     });
 
     it('selects the api keys tab from the query param and loads the keys', async () => {

@@ -182,67 +182,38 @@ describe('ConfigApiKeysTab creation', () => {
     return wrapper;
   }
 
-  it('offers every scope the API enforces', async () => {
-    const wrapper = await openForm();
+  describe('scope options', () => {
+    afterEach(() => setCurrentAuthority(undefined));
 
-    const values = wrapper
-      .findAll('input[type="checkbox"]')
-      .map((input) => input.attributes('value'));
-    expect(values).toStrictEqual([
+    const operatorScopes = [
       'read',
       'containers:watch',
       'containers:update',
       'containers:control',
       'triggers:test',
-      'admin',
-      'api-keys:manage',
-    ]);
-  });
-
-  describe('with a known role', () => {
-    afterEach(() => setCurrentAuthority(undefined));
-
+    ];
+    const adminScopes = [...operatorScopes, 'admin', 'api-keys:manage'];
     const scopeValues = (wrapper: Awaited<ReturnType<typeof mountTab>>) =>
       wrapper.findAll('input[type="checkbox"]').map((input) => input.attributes('value'));
 
-    it('offers an operator only the scopes the operator role holds', async () => {
-      setCurrentAuthority({
-        role: 'operator',
-        scopes: [
-          'read',
-          'containers:watch',
-          'containers:update',
-          'containers:control',
-          'triggers:test',
-        ],
-      });
+    it.each([
+      { role: 'operator', scopes: operatorScopes },
+      { role: 'admin', scopes: adminScopes },
+    ])('offers the exact scopes held by an $role', async ({ role, scopes }) => {
+      setCurrentAuthority({ role, scopes });
       const wrapper = await openForm();
 
-      expect(scopeValues(wrapper)).toStrictEqual([
-        'read',
-        'containers:watch',
-        'containers:update',
-        'containers:control',
-        'triggers:test',
-      ]);
+      expect(scopeValues(wrapper)).toStrictEqual(scopes);
     });
 
-    it('offers an admin every scope', async () => {
-      setCurrentAuthority({
-        role: 'admin',
-        scopes: [
-          'read',
-          'containers:watch',
-          'containers:update',
-          'containers:control',
-          'triggers:test',
-          'admin',
-          'api-keys:manage',
-        ],
-      });
+    it('updates the open picker when the signed-in scopes become available', async () => {
       const wrapper = await openForm();
+      expect(scopeValues(wrapper)).toStrictEqual(adminScopes);
 
-      expect(scopeValues(wrapper)).toHaveLength(7);
+      setCurrentAuthority({ role: 'operator', scopes: operatorScopes });
+      await flushPromises();
+
+      expect(scopeValues(wrapper)).toStrictEqual(operatorScopes);
     });
   });
 
