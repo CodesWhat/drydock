@@ -267,7 +267,7 @@ test('the rc.3 changelog records the security dependency refresh', () => {
 
 const septemberSecurityFloors = {
   dompurify: { 3: '3.4.16' },
-  axios: { 1: '1.21.0' },
+  axios: { 1: '1.22.0' },
   domutils: { 4: '4.1.0' },
   'brace-expansion': { 5: '5.0.12' },
   next: { 16: '16.3.8' },
