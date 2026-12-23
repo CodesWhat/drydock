@@ -1,11 +1,44 @@
 import fs from 'node:fs';
+import { open, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfigFile } from './loader.js';
 
-// Pins the full writable-file refusal text that Stryker flagged as unverified.
+vi.mock('node:fs/promises', async (original) => {
+  const actual = await original<typeof import('node:fs/promises')>();
+  return { ...actual, open: vi.fn(actual.open), stat: vi.fn(actual.stat) };
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+test('checks both default names under /config without an override', async () => {
+  const absent = Object.assign(new Error('absent'), { code: 'ENOENT' });
+  vi.mocked(stat).mockRejectedValueOnce(absent).mockRejectedValueOnce(absent);
+  await expect(loadConfigFile({})).resolves.toEqual({});
+  expect(vi.mocked(stat).mock.calls.map(([name]) => name)).toEqual([
+    '/config/drydock.yml',
+    '/config/drydock.yaml',
+  ]);
+});
 
 describe('loadConfigFile writable file refusal', () => {
+  test('reports the padded mode from the opened file and closes it on refusal', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drydock-mode-'));
+    const file = path.join(dir, 'drydock.yml');
+    const handle = await fs.promises.open(file, 'w+', 0o600);
+    try {
+      await handle.chmod(0o022);
+      vi.mocked(open).mockResolvedValueOnce(handle);
+      await expect(loadConfigFile({ DD_CONFIG_FILE: file })).rejects.toThrow('mode 0022');
+      expect(handle.fd).toBe(-1);
+    } finally {
+      await handle.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('explains the risk and the chmod fix in one message', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drydock-config-writable-msg-'));
     try {

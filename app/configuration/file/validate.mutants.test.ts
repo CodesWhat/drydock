@@ -21,6 +21,19 @@ describe('validateConfiguration survivors', () => {
     },
   );
 
+  test('validates an agent with its fixed provider and the configured instance name', async () => {
+    const validate = vi.spyOn(Component.prototype, 'validateConfiguration');
+    const result = await validateConfiguration({
+      DD_AGENT_NODE1_HOST: 'http://10.0.0.1:3000',
+      DD_AGENT_NODE1_SECRET: 'shared-secret',
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(validate.mock.contexts).toContainEqual(
+      expect.objectContaining({ kind: 'agent', type: 'dd', name: 'node1' }),
+    );
+  });
+
   test('live ddEnvVars entries never leak into the candidate being validated', async () => {
     const snapshot = { ...ddEnvVars };
     ddEnvVars.DD_SERVER_PORT = 'not-a-port';

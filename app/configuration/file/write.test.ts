@@ -550,6 +550,7 @@ describe('writeConfigurationSection', () => {
       ['__proto__'],
       ['a-b'],
       ['auth.basic'],
+      ['auth_basic.bad'],
       ['auth/basic'],
       ['auth basic'],
       ['Kafka'],

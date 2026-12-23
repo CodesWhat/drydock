@@ -171,9 +171,6 @@ export function migrateWatchtowerConfigContent(content: string): WatchtowerMigra
         output += `${separator}${quote}${normalizeDependsOnValue(quotedValue ?? bareValue)}`;
         cursor = end + whole.length;
       }
-      const { note } = labelNote(labelKey);
-      addNote(`label:${labelKey}`, note, false);
-      continue;
     }
 
     const { note, manual } = labelNote(labelKey);

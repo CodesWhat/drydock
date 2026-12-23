@@ -227,6 +227,22 @@ describe('watcher env alias normalization', () => {
     expect(entries.some((entry) => entry.maintenancewindowscope === 'scan')).toBe(false);
   });
 
+  test('an unset bare watcher does not interrupt alias parsing for another watcher', () => {
+    configuration.ddEnvVars.DD_WATCHER_ABSENT = undefined;
+    configuration.ddEnvVars.DD_WATCHER_SIDE_MAINTENANCE_WINDOW = '0 5 * * *';
+    configuration.ddEnvVars.DD_WATCHER_SIDE_MATURITY_MODE = 'all';
+    configuration.ddEnvVars.DD_WATCHER_SIDE_DISCOVERY_SETTLE_MS = '3000';
+
+    const watchers = configuration.getWatcherConfigurations();
+
+    expect(Object.hasOwn(watchers, 'absent')).toBe(false);
+    expect(watchers.side).toEqual({
+      maintenancewindow: '0 5 * * *',
+      maturitymode: 'all',
+      discoverysettlems: '3000',
+    });
+  });
+
   test('a watcher maintenance alias with an undefined value leaves no alias key behind', () => {
     configuration.ddEnvVars.DD_WATCHER_UNDEFMAINT_MAINTENANCE_WINDOW = undefined;
 

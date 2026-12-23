@@ -646,10 +646,7 @@ function normalizeWatcherMaintenanceEnvAliases(
   });
 
   Object.values(watcherConfigurations).forEach((watcherConfiguration) => {
-    // Stryker disable next-line ConditionalExpression, LogicalOperator: get() can leave an undefined or primitive value for a bare DD_WATCHER_<NAME> variable, and Object.hasOwn throws on undefined, but no test supplies one.
-    if (watcherConfiguration && Object.hasOwn(watcherConfiguration, 'maintenance')) {
-      delete watcherConfiguration.maintenance;
-    }
+    delete watcherConfiguration.maintenance;
   });
 }
 
