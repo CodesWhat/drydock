@@ -196,8 +196,11 @@ set.ignored = true
 # `adapter`, so axios on Node takes its http adapter, and the crash also needs a separate
 # prototype-pollution bug. The fix is already on the v1.10 line. A bump here would change
 # the soaking v1.9.0 candidate. Remove with the upgrade after v1.9.0 GA, recheck 2027-01-05.
+# Also CVE-2026-144616 / GHSA-26pv-57r2-4g6r (medium, allowAbsoluteUrls bypass in
+# combineURLs), fixed in 1.22.0. It needs a slash-only baseURL with an attacker-controlled
+# path start. Drydock sets no baseURL, and @slack/web-api uses https://slack.com/api/.
 [[triage]]
-match.rules = ["osv-scanner:CVE-2026-139876"]
+match.rules = ["osv-scanner:CVE-2026-139876", "osv-scanner:CVE-2026-144616"]
 match.file_patterns = ["app/package-lock.json"]
 set.ignored = true
 
