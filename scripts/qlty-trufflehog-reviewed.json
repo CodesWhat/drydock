@@ -1,0 +1,170 @@
+[
+  {
+    "detector": "Github",
+    "path": ".github/workflows/release-cut.yml",
+    "sha256": "53f0708681801b9c38710071ddf6be1608f332336f6afee56d40c305109d4fd6",
+    "reason": "Public commit SHA pinning a GitHub Action."
+  },
+  {
+    "detector": "Postgres",
+    "path": "CHANGELOG.md",
+    "sha256": "aa64b9c19e01b9192f73ca09c50e4d423d1e2d47373a9a807818805aa016990a",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "URI",
+    "path": "CHANGELOG.md",
+    "sha256": "2f02ef157c4b61cf0ebf96431569bbe93f118e353246952a5c2c10860a6b6242",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Gitlab",
+    "path": "README.de.md",
+    "sha256": "80c929346a345da5978dc31f8512beca49cfe0f1f5dbed6b819c46a4a3b49bf2",
+    "reason": "Ordinary code identifier or feature name next to the word GitLab."
+  },
+  {
+    "detector": "Postgres",
+    "path": "app/debug/redact.ts",
+    "sha256": "5be8288317e846c77184acef9c171bae0e61fed254dfc5dd6cd106e37543d013",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Gitlab",
+    "path": "app/registries/providers/gitlab/Gitlab.ts",
+    "sha256": "d49d37bb105c0e68bdc672f21ee158ddf229a232a3e5a9033f3ce3540e4ffb5f",
+    "reason": "Ordinary code identifier or feature name next to the word GitLab."
+  },
+  {
+    "detector": "Gitlab",
+    "path": "app/registries/providers/mau/Mau.ts",
+    "sha256": "d49d37bb105c0e68bdc672f21ee158ddf229a232a3e5a9033f3ce3540e4ffb5f",
+    "reason": "Ordinary code identifier or feature name next to the word GitLab."
+  },
+  {
+    "detector": "URI",
+    "path": "app/store/container.ts",
+    "sha256": "a63f441f014ec92d6ef10dbc9c94a3298d47bb26f7c96d6aab509aac6a3cd724",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Gitlab",
+    "path": "app/triggers/providers/gitlabpipeline/Gitlabpipeline.ts",
+    "sha256": "63653fcbc3d870f6c6401a3abfd961056f7fb062d2dafd0d3621f5903003802e",
+    "reason": "Ordinary code identifier or feature name next to the word GitLab."
+  },
+  {
+    "detector": "DiscordWebhook",
+    "path": "apps/demo/src/mocks/data/triggers.ts",
+    "sha256": "8d32e0ec536429c9e715d11059aa8c4e8e73c9350e46b2ca8f44ddf31de9a6dc",
+    "reason": "Demo mock webhook with an all-zero ID and an all-X secret."
+  },
+  {
+    "detector": "Postgres",
+    "path": "content/docs/current/api/app.mdx",
+    "sha256": "5be8288317e846c77184acef9c171bae0e61fed254dfc5dd6cd106e37543d013",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Dockerhub",
+    "path": "content/docs/current/api/container.mdx",
+    "sha256": "33b5a8a73d4bf6ca35186f2edd0cfc1b6d69197645c9bb81a278b960471c9007",
+    "reason": "Example update policy ID in the API docs."
+  },
+  {
+    "detector": "Dockerhub",
+    "path": "content/docs/current/api/container.mdx",
+    "sha256": "c5ba00566e084b01b5895c806b052f3dd4f3492aa7ee646c10d08246e6b4d8cb",
+    "reason": "Example update policy ID in the API docs."
+  },
+  {
+    "detector": "LDAP",
+    "path": "content/docs/current/configuration/authentications/ldap/index.mdx",
+    "sha256": "5e7ecd0733a642ea436d84e9dfbd777357004f6fd8a1b97e7037b314eb272a6e",
+    "reason": "Setup example on example.com with attribute names and no password."
+  },
+  {
+    "detector": "LDAP",
+    "path": "content/docs/current/configuration/authentications/ldap/index.mdx",
+    "sha256": "7df17be9bd5210ab22e22c51c3390cac6dbd84c7cf610553eee62b8ddc8d36f6",
+    "reason": "Setup example on example.com with attribute names and no password."
+  },
+  {
+    "detector": "LDAP",
+    "path": "content/docs/current/configuration/authentications/ldap/index.mdx",
+    "sha256": "8385b9e83885c36d439ac92c09d84aaf63de9218e639dbd87725c5976c87da9a",
+    "reason": "Setup example on example.com with attribute names and no password."
+  },
+  {
+    "detector": "LDAP",
+    "path": "content/docs/current/configuration/authentications/ldap/index.mdx",
+    "sha256": "dbcdaab7c7498d268e48364dfa6fd65e05c9f0b5706e72dcb5f578643c707011",
+    "reason": "Setup example on example.com with attribute names and no password."
+  },
+  {
+    "detector": "URI",
+    "path": "content/docs/current/configuration/registries/index.mdx",
+    "sha256": "045ff15b35da3eb4d2b1c28e952502c18ca5753263c578261a6fc77de9d2c9fb",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "RabbitMQ",
+    "path": "content/docs/current/configuration/triggers/amqp/index.mdx",
+    "sha256": "2c8d430f8b8433aba7b7f01790f0c0e3507259cc7abc86e5a2a7c1ca048774a0",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Docker",
+    "path": "content/docs/v1.3/configuration/registries/docr/index.mdx",
+    "sha256": "0937e0738d24c7a70a9fd3e83aeeb3a5527da9db94231c5b7b68987a42cb09c6",
+    "reason": "Example Docker config whose auth decodes to an x-filled placeholder."
+  },
+  {
+    "detector": "Docker",
+    "path": "content/docs/v1.4/configuration/registries/docr/index.mdx",
+    "sha256": "0937e0738d24c7a70a9fd3e83aeeb3a5527da9db94231c5b7b68987a42cb09c6",
+    "reason": "Example Docker config whose auth decodes to an x-filled placeholder."
+  },
+  {
+    "detector": "Docker",
+    "path": "content/docs/v1.5/configuration/registries/docr/index.mdx",
+    "sha256": "0937e0738d24c7a70a9fd3e83aeeb3a5527da9db94231c5b7b68987a42cb09c6",
+    "reason": "Example Docker config whose auth decodes to an x-filled placeholder."
+  },
+  {
+    "detector": "Docker",
+    "path": "content/docs/v1.6/configuration/registries/docr/index.mdx",
+    "sha256": "0937e0738d24c7a70a9fd3e83aeeb3a5527da9db94231c5b7b68987a42cb09c6",
+    "reason": "Example Docker config whose auth decodes to an x-filled placeholder."
+  },
+  {
+    "detector": "Postgres",
+    "path": "content/docs/v1.7/api/app.mdx",
+    "sha256": "5be8288317e846c77184acef9c171bae0e61fed254dfc5dd6cd106e37543d013",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Postgres",
+    "path": "content/docs/v1.8/api/app.mdx",
+    "sha256": "5be8288317e846c77184acef9c171bae0e61fed254dfc5dd6cd106e37543d013",
+    "reason": "Placeholder user and password in an example URL."
+  },
+  {
+    "detector": "Dockerhub",
+    "path": "content/docs/v1.8/api/container.mdx",
+    "sha256": "33b5a8a73d4bf6ca35186f2edd0cfc1b6d69197645c9bb81a278b960471c9007",
+    "reason": "Example update policy ID in the API docs."
+  },
+  {
+    "detector": "Dockerhub",
+    "path": "content/docs/v1.8/api/container.mdx",
+    "sha256": "c5ba00566e084b01b5895c806b052f3dd4f3492aa7ee646c10d08246e6b4d8cb",
+    "reason": "Example update policy ID in the API docs."
+  },
+  {
+    "detector": "Postgres",
+    "path": "content/docs/v1.8/changelog/index.mdx",
+    "sha256": "aa64b9c19e01b9192f73ca09c50e4d423d1e2d47373a9a807818805aa016990a",
+    "reason": "Placeholder user and password in an example URL."
+  }
+]

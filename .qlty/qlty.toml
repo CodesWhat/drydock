@@ -113,6 +113,27 @@ name = "trufflehog"
 [[plugin]]
 name = "yamllint"
 
+# The default driver runs `--only-verified`, which sends every candidate to the
+# service it looks like it belongs to. Test fixtures are full of made-up
+# credentials, so each lint run contacted strangers' hosts. Verification is off
+# and every match is reported, including wordlist hits TruffleHog drops by
+# default. The wrapper drops the hand-reviewed placeholders listed in
+# scripts/qlty-trufflehog-reviewed.json by exact value and path. Test fixtures
+# are ignored further down, never source. Not cached, so a list edit applies.
+[plugins.definitions.trufflehog]
+runtime = "node"
+
+[[plugins.definitions.trufflehog.drivers.lint.version]]
+version_matcher = ">=3.82.9"
+script = "node scripts/qlty-trufflehog.mjs filesystem --json --fail --fail-on-scan-errors --no-verification --results=verified,unknown,unverified,filtered_unverified --no-update --user-agent-suffix=qlty ${target}"
+success_codes = [0, 183]
+output = "stdout"
+output_format = "trufflehog"
+cache_results = false
+batch = true
+suggested = "targets"
+output_missing = "parse"
+
 # checkov CKV_SECRET_6 fires on any JSON key containing "apiKey" whose value has
 # base64-like entropy; the Dutch UI catalog's "API-sleutels" label trips it while
 # the other sixteen translations of the same key do not. These are translated UI
@@ -223,4 +244,17 @@ set.ignored = true
 # mostly match test fixtures and env names (NOTE=...), so keep them out of the gate.
 [[triage]]
 match.rules = ["ripgrep:TODO", "ripgrep:NOTE", "ripgrep:BUG", "ripgrep:FIXME", "ripgrep:HACK", "ripgrep:XXX"]
+set.ignored = true
+
+# Made-up credentials in unit test fixtures. TruffleHog reports them now that it
+# runs without verification. Only the detectors the fixtures trip, only in test
+# files.
+[[triage]]
+match.rules = ["trufflehog:Clientary", "trufflehog:FTP", "trufflehog:Gitlab", "trufflehog:Postgres", "trufflehog:RabbitMQ", "trufflehog:URI"]
+match.file_patterns = ["**/*.test.ts", "**/*.spec.ts", "test/qa-agent-test.yml"]
+set.ignored = true
+
+[[triage]]
+match.rules = ["trufflehog:AWS"]
+match.file_patterns = ["app/registry/index.test.ts", "app/watchers/providers/docker/image-comparison.test.ts"]
 set.ignored = true
