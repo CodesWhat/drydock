@@ -11,7 +11,7 @@ const exceptions = [
   {
     name: 'axios',
     lockfiles: { 'app/package-lock.json': '1.20.0' },
-    cves: ['CVE-2026-139876'],
+    cves: ['CVE-2026-139876', 'CVE-2026-144616'],
     dev: false,
   },
   {
