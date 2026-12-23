@@ -202,9 +202,11 @@ match.file_patterns = ["app/package-lock.json"]
 set.ignored = true
 
 # cron-parser@5.10.0 (CVE-2026-137058 / GHSA-r9w7-75q6-r884, heap exhaustion on a very long
-# cron expression), fixed in 5.10.1. No untrusted input reaches it: only
+# cron expression), fixed in 5.10.1. Reachable only with admin rights: only
 # app/security/scheduler.ts and app/util/joi-cron.ts call it, on schedules from env, the
-# config file or the admin-scoped config API. The fix is already on the v1.10 line. A bump
+# config file or the admin-scoped config API. Anonymous access that an operator has confirmed
+# gets the admin role by default, so there a caller needs no login, but that caller can already
+# control every watched container. The fix is already on the v1.10 line. A bump
 # here would change the soaking v1.9.0 candidate. Remove with the upgrade after v1.9.0 GA,
 # recheck 2027-01-05.
 [[triage]]
