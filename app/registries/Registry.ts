@@ -166,7 +166,9 @@ function inferManifestMediaType(
     return 'application/vnd.oci.image.index.v1+json';
   }
   if (body.config && Array.isArray((body as { layers?: unknown }).layers)) {
-    return body.config.mediaType?.startsWith('application/vnd.docker.')
+    const configMediaType: unknown = body.config.mediaType;
+    return typeof configMediaType === 'string' &&
+      configMediaType.startsWith('application/vnd.docker.')
       ? 'application/vnd.docker.distribution.manifest.v2+json'
       : 'application/vnd.oci.image.manifest.v1+json';
   }
@@ -1030,6 +1032,9 @@ class Registry<
             image,
             `${image.registry.url}/${image.name}/manifests/${matched.digest}`,
           );
+          if (!nested) {
+            throw new Error('Unexpected error; no manifest found');
+          }
           return this.handleSchemaV2(
             image,
             nested,

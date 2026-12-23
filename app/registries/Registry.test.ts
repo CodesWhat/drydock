@@ -2859,6 +2859,17 @@ describe('getImageManifestDigest', () => {
       expect(result).toStrictEqual({ version: 2, digest: 'head_digest' });
     });
 
+    test('treats a non-string config mediaType as OCI', async () => {
+      const { result, registryMocked } = await resolveWith(() => envelope(singleBody(1)));
+      expect(result).toStrictEqual({ version: 2, digest: 'head_digest' });
+      expect(registryMocked.callRegistry).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' },
+        }),
+      );
+    });
+
     test('ignores an unrelated Content-Type and falls back to the body shape', async () => {
       const { result } = await resolveWith(() =>
         envelope(singleBody('application/vnd.oci.image.config.v1+json'), 'application/json'),
@@ -4267,6 +4278,31 @@ describe('getImageManifestDigest', () => {
 
     await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
       'Unexpected error; manifest index nested past 3 levels',
+    );
+  });
+
+  test.each([
+    ['null', null],
+    ['an enveloped null', { status: 200, headers: {}, data: null }],
+    ['a string', 'not a manifest'],
+    ['an array', []],
+  ])('should report no manifest when a nested manifest index body is %s', async (_label, body) => {
+    const registryMocked = createMockedRegistry();
+    registryMocked.callRegistry = vi.fn((options) =>
+      options.url === 'url/image/manifests/tag'
+        ? manifestListResponse([
+            platformManifest(
+              'amd64',
+              'linux',
+              'sha256:nested-index',
+              'application/vnd.oci.image.index.v1+json',
+            ),
+          ])
+        : body,
+    );
+
+    await expect(registryMocked.getImageManifestDigest(imageInput())).rejects.toThrow(
+      'Unexpected error; no manifest found',
     );
   });
 
