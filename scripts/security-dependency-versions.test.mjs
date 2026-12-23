@@ -267,7 +267,7 @@ test('the rc.3 changelog records the security dependency refresh', () => {
 
 const septemberSecurityFloors = {
   dompurify: { 3: '3.4.16' },
-  axios: { 1: '1.21.0' },
+  axios: { 1: '1.22.0' },
   domutils: { 4: '4.1.0' },
   // 2.x is the root lockfile's openapi-typescript -> @redocly/openapi-core ->
   // minimatch 5.1.9 chain (dev tooling for api:client:check). minimatch 5
