@@ -93,6 +93,10 @@ describe('redactMirrorUrl', () => {
   test('does not echo an unparseable value', () => {
     expect(redactMirrorUrl('user:secret@@nope')).toBe('[invalid mirror url]');
   });
+
+  test('does not echo the credentials of a value that is not a URL at all', () => {
+    expect(redactMirrorUrl('https://user:hunter2@[not-a-host')).toBe('[invalid mirror url]');
+  });
 });
 
 describe('runWithRegistryMirrors', () => {
@@ -305,6 +309,51 @@ describe('fetchFromRegistryMirrors', () => {
 
       await expect(fetchFromRegistryMirrors(request())).resolves.toBeUndefined();
       expect(axiosMock).toHaveBeenCalledTimes(1);
+    });
+
+    test('falls back without a token exchange when the 401 sends no challenge', async () => {
+      axiosMock.mockRejectedValueOnce(httpError(401));
+
+      await expect(fetchFromRegistryMirrors(request())).resolves.toBeUndefined();
+      expect(axiosMock).toHaveBeenCalledTimes(1);
+    });
+
+    test('falls back when the challenge realm is not a URL', async () => {
+      axiosMock.mockRejectedValueOnce(
+        httpError(401, { 'www-authenticate': 'Bearer realm="not a url"' }),
+      );
+
+      await expect(fetchFromRegistryMirrors(request())).resolves.toBeUndefined();
+      expect(axiosMock).toHaveBeenCalledTimes(1);
+    });
+
+    test('asks a realm with no service or scope for a token with no query', async () => {
+      axiosMock
+        .mockRejectedValueOnce(
+          httpError(401, {
+            'www-authenticate': 'Bearer realm="https://auth.mirror.example.com/token"',
+          }),
+        )
+        .mockResolvedValueOnce({ status: 200, headers: {}, data: { token: 'anon-token' } })
+        .mockResolvedValueOnce({ status: 200, headers: {}, data: { tags: ['3'] } });
+
+      const response = await fetchFromRegistryMirrors(request());
+
+      expect(response?.data).toEqual({ tags: ['3'] });
+      expect(axiosMock.mock.calls[1][0].url).toBe('https://auth.mirror.example.com/token');
+    });
+
+    test.each([
+      ['no token field', {}],
+      ['an empty token', { token: '' }],
+      ['a token that is not a string', { token: 42 }],
+    ])('does not retry the mirror when the token answer has %s', async (_name, data) => {
+      axiosMock
+        .mockRejectedValueOnce(httpError(401, challenge))
+        .mockResolvedValueOnce({ status: 200, headers: {}, data });
+
+      await expect(fetchFromRegistryMirrors(request())).resolves.toBeUndefined();
+      expect(axiosMock).toHaveBeenCalledTimes(2);
     });
 
     test('falls back when the retry with the token is still refused', async () => {

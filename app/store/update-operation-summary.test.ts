@@ -166,6 +166,27 @@ describe('getOperationOutcomeSummary', () => {
     ]);
   });
 
+  test('ends the range at the current time when the caller names none', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(NOW_MS);
+      insertRow({ status: 'succeeded' });
+
+      const summary = updateOperation.getOperationOutcomeSummary('7d');
+
+      expect(summary.from).toBe('2026-12-09T00:00:00.000Z');
+      expect(summary.to).toBe('2026-12-15T10:00:00.000Z');
+      expect(summary.days.at(-1)).toStrictEqual({
+        date: '2026-12-15',
+        applied: 1,
+        failed: 0,
+        rolledBack: 0,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('skips a completion stamped after the range instead of counting it', () => {
     insertRow({ status: 'succeeded', completedAt: '2026-12-16T05:00:00.000Z' });
     insertRow({ status: 'failed', completedAt: '2026-12-15T08:00:00.000Z' });

@@ -101,4 +101,71 @@ describe('useDashboardOperationsHistory', () => {
     expect(mocks.getOperationsSummary).not.toHaveBeenCalled();
     scope.stop();
   });
+
+  it('ignores an earlier range response that arrives after a newer one', async () => {
+    let resolveOld!: (value: ReturnType<typeof summary>) => void;
+    mocks.getOperationsSummary.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        }),
+    );
+    const { scope, state } = setup();
+
+    state.range.value = '7d';
+    await flushPromises();
+    resolveOld(summary('30d'));
+    await flushPromises();
+
+    expect(state.summary.value?.range).toBe('7d');
+    expect(state.loading.value).toBe(false);
+    scope.stop();
+  });
+
+  it('ignores an earlier failure and stays loading while the newer range is pending', async () => {
+    let rejectOld!: (reason: Error) => void;
+    mocks.getOperationsSummary
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectOld = reject;
+          }),
+      )
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const { scope, state } = setup();
+
+    state.range.value = '7d';
+    await nextTick();
+    rejectOld(new Error('stale'));
+    await flushPromises();
+
+    expect(state.error.value).toBeNull();
+    expect(state.loading.value).toBe(true);
+    scope.stop();
+  });
+
+  it('does not refetch for an update while the page is hidden', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const { scope } = setup();
+    await flushPromises();
+    mocks.getOperationsSummary.mockClear();
+
+    useEventStreamStore().publish('update-applied');
+    await vi.advanceTimersByTimeAsync(1_100);
+
+    expect(mocks.getOperationsSummary).not.toHaveBeenCalled();
+    visibility.mockRestore();
+    scope.stop();
+  });
+
+  it('does not fetch when the range changes while the widget is hidden', async () => {
+    const { scope, state } = setup(false);
+
+    state.range.value = '7d';
+    await nextTick();
+    await flushPromises();
+
+    expect(mocks.getOperationsSummary).not.toHaveBeenCalled();
+    scope.stop();
+  });
 });

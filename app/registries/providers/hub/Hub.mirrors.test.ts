@@ -296,6 +296,23 @@ describe('Docker Hub registry mirrors', () => {
     });
   });
 
+  describe('a lookup that names no Accept type', () => {
+    test('asks the mirror for JSON', async () => {
+      routeAxios({ mirror: mirrorServesEverything });
+
+      await runWithRegistryMirrors([MIRROR], () =>
+        hub.callRegistry({
+          image,
+          url: 'https://registry-1.docker.io/v2/library/nginx/tags/list?n=1000',
+          headers: {},
+        }),
+      );
+
+      expect(callsTo('mirror.example.com')[0][0].headers.Accept).toBe('application/json');
+      expect(callsTo('registry-1.docker.io')).toHaveLength(0);
+    });
+  });
+
   describe('other registries', () => {
     test('Quay lookups never use a mirror', async () => {
       axiosMock.mockResolvedValue({ status: 200, headers: {}, data: { tags: ['q'] } });

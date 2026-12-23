@@ -194,11 +194,12 @@ function hasCompleteFindingList(scan: ContainerScan): boolean {
   return vulnerabilities.length >= total;
 }
 
+/** Takes only scans evaluateSecurityFastLane has already checked for both severity ID lists. */
 function collectFindingIds(scan: ContainerScan): Set<string> {
   return new Set([
     ...scan.vulnerabilities.map((vulnerability) => vulnerability.id),
-    ...(scan.severityIds?.critical ?? []),
-    ...(scan.severityIds?.high ?? []),
+    ...scan.severityIds.critical,
+    ...scan.severityIds.high,
   ]);
 }
 

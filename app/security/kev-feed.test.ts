@@ -297,6 +297,62 @@ describe('shutdown', () => {
     expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
+  test('a fetch that fails after shutdown is dropped without a warning', async () => {
+    let fail: (error: Error) => void = () => undefined;
+    mocks.get.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    const starting = initKevFeed();
+    await vi.waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+
+    shutdownKevFeed();
+    fail(new Error('socket hang up'));
+    await starting;
+
+    expect(mocks.logger.warn).not.toHaveBeenCalled();
+    expect(mocks.logger.debug).not.toHaveBeenCalled();
+  });
+
+  test('a shutdown while the cache is being read neither loads it nor fetches', async () => {
+    writeCacheFile({ url: URL_A, fetchedAt: 'x', ids: ['CVE-2021-44228'] });
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+
+    const starting = initKevFeed();
+    shutdownKevFeed();
+    await starting;
+
+    expect(isKevCatalogActive()).toBe(false);
+    expect(mocks.logger.info).not.toHaveBeenCalled();
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  test('a scheduled refresh that finishes after shutdown leaves no timer behind', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let finish: (value: { data: string }) => void = () => undefined;
+      mocks.get.mockResolvedValueOnce({ data: feed('CVE-2021-44228') });
+      mocks.get.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await initKevFeed();
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(mocks.get).toHaveBeenCalledTimes(2);
+
+      shutdownKevFeed();
+      finish({ data: feed('CVE-2022-0001') });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(isKevCatalogActive()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('a fetch that finishes after shutdown does not bring the catalog back', async () => {
     let finish: (value: { data: string }) => void = () => undefined;
     mocks.get.mockReturnValue(

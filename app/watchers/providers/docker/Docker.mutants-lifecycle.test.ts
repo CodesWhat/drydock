@@ -75,6 +75,27 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       });
     });
 
+    const MIRRORS_IN_USE =
+      "Using the daemon's registry mirrors for Docker Hub lookups (https://mirror.example.com)";
+
+    test.each([
+      ['reports the daemon registry mirrors it will use', {}, true],
+      [
+        'ignores the daemon mirrors when registrymirrors is false',
+        { registrymirrors: false },
+        false,
+      ],
+    ])('%s at startup', async (_name, configuration, used) => {
+      await prepareForInit(configuration);
+      mockDockerApi.info = vi
+        .fn()
+        .mockResolvedValue({ RegistryConfig: { Mirrors: ['https://mirror.example.com'] } });
+
+      await docker.init();
+
+      expect(vi.mocked(docker.log.info).mock.calls.some(([m]) => m === MIRRORS_IN_USE)).toBe(used);
+    });
+
     test('warns once that a direct socket watcher is not behind a proxy', async () => {
       await prepareForInit({ socket: '/var/run/docker.sock' });
 

@@ -358,8 +358,8 @@ function normalizePendingChecks(rawChecks: unknown): OidcPendingChecks {
 
 async function withOidcSessionLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
   const previousLock = oidcSessionLocks.get(sessionId) || Promise.resolve();
-  // The Promise executor runs synchronously, so this placeholder is replaced before any use.
-  let releaseLock: () => void = () => {};
+  // The Promise executor runs synchronously, so this is assigned before any use.
+  let releaseLock!: () => void;
   const currentLock = new Promise<void>((resolve) => {
     releaseLock = resolve;
   });

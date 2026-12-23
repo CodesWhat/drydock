@@ -297,6 +297,34 @@ describe('auth-lockout', () => {
     expect(mockAuthenticateRequest).toHaveBeenCalledTimes(2);
   });
 
+  test('a terminal rejection is a failed login and counts toward the lockout', async () => {
+    mockAuthenticateRequest.mockResolvedValue({ rejected: true, status: 403 });
+    const req = { body: { username: 'rejected-user' }, ip: '203.0.113.91' } as any;
+    const res = createResponse();
+    const next = vi.fn();
+
+    await authenticateLogin(req, res as any, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+    expect(mockGetFactorBySubject).not.toHaveBeenCalled();
+    expect(mockRecordLoginAuditEvent).toHaveBeenCalledWith(
+      req,
+      'error',
+      'Authentication failed (invalid credentials)',
+      'rejected-user',
+    );
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await authenticateLogin(req, createResponse() as any, next);
+    }
+    const lockedRes = createResponse();
+    await authenticateLogin(req, lockedRes as any, next);
+
+    expect(lockedRes.status).toHaveBeenCalledWith(423);
+    expect(next).not.toHaveBeenCalled();
+  });
+
   test('a store fault during login is never counted as a failed attempt', async () => {
     const storeError = new Error('totp collection not initialized');
     for (let attempt = 0; attempt < 25; attempt += 1) {

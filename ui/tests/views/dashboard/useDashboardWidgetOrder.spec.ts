@@ -490,6 +490,18 @@ describe('useDashboardWidgetOrder', () => {
     expect(again.state.isWidgetVisible('operations-history')).toBe(true);
   });
 
+  it('restores the default widgets and order when the default preset is chosen', async () => {
+    const { state } = await mountWidgetOrderComposable();
+    state.choosePreset('security');
+    await nextTick();
+
+    state.choosePreset('default');
+    await nextTick();
+
+    expect(state.widgetOrder.value).toEqual(DEFAULTS.dashboard.widgetOrder);
+    expect(state.hiddenWidgets.value).toEqual([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS]);
+  });
+
   it('resetAll rebuilds the current non-desktop breakpoint layout', async () => {
     const mobileLayout = DASHBOARD_WIDGET_IDS.map((id, index) => ({
       i: id,

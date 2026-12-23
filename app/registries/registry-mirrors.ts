@@ -281,8 +281,9 @@ export async function fetchFromRegistryMirrors(
         // Not counted either way.
       } else if (isMirrorHealthFailure(error)) {
         recordMirrorFailure(mirror, Date.now());
-      } else if (getStatus(error) !== undefined) {
-        // A 404 or similar answer still proves the mirror is up.
+      } else {
+        // Only an answered request gets here (no status is a health failure), and a 404 or
+        // similar answer still proves the mirror is up.
         recordMirrorSuccess(mirror);
       }
       request.log.debug(
