@@ -66,7 +66,6 @@ const { t } = useI18n();
 // card mode is a layout rewrite, not a touch-target fix, and is deferred.
 const { isMobile, windowNarrow: isCompact } = useBreakpoints();
 const router = useRouter();
-let activeAgentStatusListener: EventListener | null = null;
 
 const showEdgeKeys = ref(false);
 const loading = ref(true);
@@ -208,23 +207,16 @@ async function fetchAgents() {
   }
 }
 
-async function fetchAgentLogs(
-  agentName: string,
-  options: { level?: string; component?: string; tail?: number; silent?: boolean } = {},
-) {
-  if (!options.silent) {
-    agentLogsLoading.value = true;
-    agentLogsError.value = '';
-  }
+async function fetchAgentLogs(agentName: string) {
+  agentLogsLoading.value = true;
+  agentLogsError.value = '';
   try {
-    const level = options.level ?? agentLogLevelFilter.value;
-    const component = options.component ?? (agentLogComponent.value.trim() || undefined);
-    const tail = options.tail ?? agentLogTail.value;
+    const level = agentLogLevelFilter.value;
     const entries = await getLogEntries({
       agent: agentName,
       level: level && level !== 'all' ? level : undefined,
-      component,
-      tail,
+      component: agentLogComponent.value.trim() || undefined,
+      tail: agentLogTail.value,
     });
     agentLogsCache.value[agentName] = (entries ?? []).map((e: ApiAgentLogEntry) => ({
       displayTimestamp: e.displayTimestamp ?? '-',
@@ -232,18 +224,12 @@ async function fetchAgentLogs(
       component: e.component ?? '',
       message: e.msg ?? e.message ?? '',
     }));
-    if (!options.silent) {
-      agentLogsLastFetched.value = new Date().toISOString();
-    }
+    agentLogsLastFetched.value = new Date().toISOString();
   } catch (e: unknown) {
     void errorMessage(e, t('agentsView.detail.logs.loadError'));
-    if (!options.silent) {
-      agentLogsError.value = t('agentsView.detail.logs.loadError');
-    }
+    agentLogsError.value = t('agentsView.detail.logs.loadError');
   } finally {
-    if (!options.silent) {
-      agentLogsLoading.value = false;
-    }
+    agentLogsLoading.value = false;
   }
 }
 
@@ -254,12 +240,6 @@ function handleAgentStatusChanged() {
 const agentStatusChangedListener = handleAgentStatusChanged as EventListener;
 
 onMounted(() => {
-  if (activeAgentStatusListener) {
-    globalThis.removeEventListener('dd:sse-agent-status-changed', activeAgentStatusListener);
-    globalThis.removeEventListener('dd:sse-connected', activeAgentStatusListener);
-    globalThis.removeEventListener('dd:sse-resync-required', activeAgentStatusListener);
-  }
-  activeAgentStatusListener = agentStatusChangedListener;
   globalThis.addEventListener('dd:sse-agent-status-changed', agentStatusChangedListener);
   globalThis.addEventListener('dd:sse-connected', agentStatusChangedListener);
   globalThis.addEventListener('dd:sse-resync-required', agentStatusChangedListener);
@@ -270,9 +250,6 @@ onUnmounted(() => {
   globalThis.removeEventListener('dd:sse-agent-status-changed', agentStatusChangedListener);
   globalThis.removeEventListener('dd:sse-connected', agentStatusChangedListener);
   globalThis.removeEventListener('dd:sse-resync-required', agentStatusChangedListener);
-  if (activeAgentStatusListener === agentStatusChangedListener) {
-    activeAgentStatusListener = null;
-  }
 });
 
 // -- Search filter --
@@ -392,7 +369,7 @@ const pickerColumns = computed<PickerColumn[]>(() =>
   agentAllColumns.value.map((column) => ({
     key: column.key,
     label: column.label,
-    required: 'required' in column ? column.required : undefined,
+    required: column.required,
   })),
 );
 
