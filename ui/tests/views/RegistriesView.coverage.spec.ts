@@ -80,7 +80,7 @@ const slotTableStub = defineComponent({
 });
 
 const filterBarStub = defineComponent({
-  props: ['modelValue', 'showFilters'],
+  props: ['modelValue', 'showFilters', 'filteredCount', 'totalCount', 'activeFilterCount'],
   emits: ['update:modelValue', 'update:showFilters'],
   template: `
     <div class="filter-bar" :data-mode="modelValue" :data-show="String(showFilters)">
@@ -342,21 +342,42 @@ describe('RegistriesView coverage', () => {
     expect(wrapper.text()).not.toContain('late-ns');
   });
 
-  it('clears the search from the filter button and from the empty state', async () => {
-    mockRoute.query = { q: 'zzz-no-match' };
+  it('restores local counts and rows after clearing a dotted link or an empty search result', async () => {
+    mockRoute.query = { q: 'gcr.public' };
+    mockGetAllRegistries.mockResolvedValue([
+      makeRegistry({ id: 'a', type: 'hub', name: 'public' }),
+      makeRegistry({ id: 'b', type: 'gcr', name: 'public' }),
+      makeRegistry({ id: 'c', type: 'gcr', name: 'internal' }),
+    ]);
 
     const wrapper = await mountView();
-    expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('0');
+    const search = wrapper.get<HTMLInputElement>('input[type="text"]');
+    const filterBar = wrapper.getComponent(filterBarStub);
+    const expectResults = (query: string, ids: string[]) => {
+      expect(search.element.value).toBe(query);
+      expect(filterBar.props()).toMatchObject({
+        filteredCount: ids.length,
+        totalCount: 3,
+        activeFilterCount: query ? 1 : 0,
+      });
+      expect(wrapper.findAll('.row').map((row) => row.attributes('data-row-id'))).toEqual(ids);
+    };
 
-    await wrapper.find('.clear-empty').trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('1');
-
-    await wrapper.find('input[type="text"]').setValue('hub');
-    expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('1');
+    expectResults('gcr.public', ['b']);
     const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear');
     expect(clear).toBeDefined();
     await clear?.trigger('click');
-    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('');
+    expectResults('', ['a', 'b', 'c']);
+
+    await search.setValue('PUBLIC');
+    expectResults('PUBLIC', ['a', 'b']);
+    await search.setValue('hub');
+    expectResults('hub', ['a']);
+    await search.setValue('zzz-no-match');
+    expectResults('zzz-no-match', []);
+    await wrapper.get('.clear-empty').trigger('click');
+    await flushPromises();
+    expectResults('', ['a', 'b', 'c']);
+    expect(mockGetAllRegistries).toHaveBeenCalledTimes(1);
   });
 });
