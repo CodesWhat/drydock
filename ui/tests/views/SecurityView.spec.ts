@@ -1410,7 +1410,7 @@ describe('SecurityView', () => {
   });
 
   describe('scan coverage display', () => {
-    it('updates rendered scan and filtered-image counts when the locale changes', async () => {
+    it('restores the localized scanned count after clearing an image filter', async () => {
       const originalLocale = i18n.global.locale.value;
       i18n.global.locale.value = 'en';
       mockContainers([makeContainer(), makeContainer({ security: null })]);
@@ -1427,17 +1427,44 @@ describe('SecurityView', () => {
         await nextTick();
         expect(counter()).toBe('1/2تمفحصها');
 
-        (w.vm as any).secFilterSeverity = 'HIGH';
-        await nextTick();
+        await w.get('[data-test="data-filter-bar-controls"] [aria-controls]').trigger('click');
+        const severity = w.get<HTMLSelectElement>('select:has(option[value="HIGH"])');
+        await severity.setValue('HIGH');
         expect(counter()).toBe('1/1صور');
         i18n.global.locale.value = 'fr';
         await nextTick();
         expect(counter()).toBe('1/1images');
+        const clear = () =>
+          w
+            .findAll('button')
+            .find((button) => button.text() === i18n.global.t('securityView.filters.clearAll'));
+        const button = clear();
+        expect(button).toBeDefined();
+        await button?.trigger('click');
+        await flushPromises();
+        expect(counter()).toBe('1/2analysés');
+        expect(severity.element.value).toBe('all');
+        expect(clear()).toBeUndefined();
+        expect(mockGetAllContainers).toHaveBeenCalledTimes(1);
         expect(mockGetSecurityVulnerabilityOverview).toHaveBeenCalledTimes(1);
       } finally {
         w.unmount();
         i18n.global.locale.value = originalLocale;
       }
+    });
+
+    it('keeps the scanned count available if the container list fails', async () => {
+      mockContainers([makeContainer(), makeContainer({ security: null })]);
+      mockGetAllContainers.mockRejectedValueOnce(new Error('Inventory unavailable'));
+      const wrapper = factory({ DataFilterBar });
+      await flushPromises();
+
+      expect(mockGetAllContainers).toHaveBeenCalledOnce();
+      expect(wrapper.getComponent(DataFilterBar).props()).toMatchObject({
+        filteredCount: 1,
+        totalCount: 2,
+        countLabel: 'scanned',
+      });
     });
 
     it('shows 0/N scanned when no containers have been scanned', async () => {

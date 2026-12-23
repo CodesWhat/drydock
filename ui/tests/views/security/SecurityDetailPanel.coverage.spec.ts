@@ -91,6 +91,13 @@ describe('SecurityDetailPanel coverage', () => {
     expect(wrapper.emitted('navigateToContainerUpdate')).toHaveLength(1);
   });
 
+  it('keeps the containers link available when managed updates are disabled', async () => {
+    const wrapper = factory({ updatesAllowed: false });
+    expect(wrapper.find('[data-test="security-detail-update-btn"]').exists()).toBe(false);
+    await wrapper.get('[data-test="security-detail-containers-link"]').trigger('click');
+    expect(wrapper.emitted('navigateToContainerUpdate')).toHaveLength(1);
+  });
+
   it('shows the lock icon on a blocked update', () => {
     const wrapper = factory({ selectedImageUpdateBlocked: true });
 
@@ -121,6 +128,9 @@ describe('SecurityDetailPanel coverage', () => {
 
     expect(wrapper.emitted('loadDetailSbom')).toHaveLength(1);
     expect(wrapper.emitted('update:showSbomDocument')).toEqual([[false]]);
+    await wrapper.setProps({ sbomState: { ...sbomState, showDocument: false } });
+    await buttonByText(wrapper, 'View').trigger('click');
+    expect(wrapper.emitted('update:showSbomDocument')).toEqual([[false], [true]]);
   });
 
   it('shows the SBOM error message', () => {

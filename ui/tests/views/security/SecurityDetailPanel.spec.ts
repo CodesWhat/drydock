@@ -141,6 +141,15 @@ describe('SecurityDetailPanel', () => {
     expect(wrapper.find('pre').text()).toContain('"bomFormat": "CycloneDX"');
   });
 
+  it('renders the package and version without an empty details section for a sparse row', () => {
+    const row = { ...vulnerabilities[1], title: '', target: '', safePrimaryUrl: null };
+    const wrapper = factory({ selectedImageVulns: [row], selectedImageVulnsWithSafeUrl: [row] });
+    expect(wrapper.text()).toContain(row.package);
+    expect(wrapper.text()).toContain(row.version);
+    expect(wrapper.text()).not.toContain('zlib issue');
+    expect(wrapper.text()).not.toContain('usr/lib/libz.so');
+  });
+
   it('renders CVE rows with fix state, target, and only safe reference links', () => {
     const wrapper = factory();
 

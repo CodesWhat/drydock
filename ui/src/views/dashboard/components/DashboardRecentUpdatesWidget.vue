@@ -207,12 +207,7 @@ function isRowQueued(row: Record<string, unknown>): boolean {
 }
 
 function getRowUpdateLabel(row: Record<string, unknown>): string {
-  const updateState = getRowUpdateState(row);
-  if (!updateState) {
-    return '';
-  }
-
-  return updateState === 'queued'
+  return isRowQueued(row)
     ? t('dashboardView.recentUpdates.status.queued')
     : t('dashboardView.recentUpdates.status.updating');
 }
@@ -365,9 +360,9 @@ function updateKindInitial(kind?: string): string {
                   color: 'var(--dd-text)',
                 }">
                 <AppIcon
-                  :name="isRowQueued(row) && !isRowUpdating(row) ? 'clock' : 'spinner'"
+                  :name="isRowQueued(row) ? 'clock' : 'spinner'"
                   :size="14"
-                  :class="isRowQueued(row) && !isRowUpdating(row) ? '' : 'dd-spin'" />
+                  :class="isRowQueued(row) ? '' : 'dd-spin'" />
                 <span>{{ getRowUpdateLabel(row) }}</span>
               </div>
             </div>

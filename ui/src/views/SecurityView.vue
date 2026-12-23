@@ -403,9 +403,6 @@ function openUpdateAction(summary: ImageSummary) {
   }
   if (ids.length === 1) {
     const choice = choices[0];
-    if (choice.blocked) {
-      return;
-    }
     updateDialogContainerId.value = choice.id;
     updateDialogContainerName.value = choice.name;
     updateDialogCurrentTag.value = choice.currentTag;

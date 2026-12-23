@@ -519,6 +519,9 @@ describe('ContainersView', () => {
     await wrapper.get('[data-test="toggle-topology"]').trigger('click');
     expect(wrapper.get('[data-test="edge"]').attributes('data-network')).toBe('frontend');
     expect(wrapper.get('[data-test="label-filter"]').text()).toContain('role=web');
+    mockFilteredContainers.value = [makeContainer({ labels: undefined })];
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('role=web');
     mockFilteredContainers.value = [];
     await flushPromises();
     expect(wrapper.find('[data-test="edge"]').exists()).toBe(false);
@@ -1723,6 +1726,12 @@ describe('ContainersView', () => {
       mockRoute.query = { filterKind: '' };
       await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
       expect(mockFilterKinds.value).toEqual([]);
+    });
+
+    it('replaces a persisted kind with a different single kind from the route', async () => {
+      mockRoute.query = { filterKind: 'minor' };
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual(['minor']);
     });
 
     it('keeps persisted filterKinds when query omits filterKind', async () => {

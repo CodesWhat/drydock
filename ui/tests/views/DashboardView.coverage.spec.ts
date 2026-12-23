@@ -11,6 +11,7 @@ import type { Container } from '@/types/container';
 import DashboardView from '@/views/DashboardView.vue';
 import DashboardGrid from '@/views/dashboard/components/DashboardGrid.vue';
 import DashboardHostStatusWidget from '@/views/dashboard/components/DashboardHostStatusWidget.vue';
+import DashboardOperationsHistoryWidget from '@/views/dashboard/components/DashboardOperationsHistoryWidget.vue';
 import DashboardRecentActivityWidget from '@/views/dashboard/components/DashboardRecentActivityWidget.vue';
 import DashboardRecentUpdatesWidget from '@/views/dashboard/components/DashboardRecentUpdatesWidget.vue';
 import DashboardResourceUsageWidget from '@/views/dashboard/components/DashboardResourceUsageWidget.vue';
@@ -25,6 +26,9 @@ const ui = await vi.hoisted(async () => {
     windowNarrow: hoistedRef(false),
     dropStats: { value: false },
     routerPush: vi.fn(),
+    approvalSummary: vi.fn(),
+    approvalList: vi.fn(),
+    history: vi.fn(),
     updateContainer: vi.fn(),
     updateContainers: vi.fn(),
   };
@@ -65,6 +69,14 @@ vi.mock('@/services/server', () => ({ getServer: vi.fn() }));
 vi.mock('@/services/watcher', () => ({ getAllWatchers: vi.fn() }));
 vi.mock('@/services/registry', () => ({ getAllRegistries: vi.fn() }));
 vi.mock('@/services/trigger', () => ({ getAllTriggers: vi.fn() }));
+vi.mock('@/services/approval', () => ({
+  getApprovalSummary: ui.approvalSummary,
+  listApprovals: ui.approvalList,
+}));
+vi.mock('@/services/operations', async (original) => ({
+  ...(await original<typeof import('@/services/operations')>()),
+  getOperationsSummary: ui.history,
+}));
 vi.mock('@/services/audit', () => ({ getAuditLog: vi.fn() }));
 vi.mock('@/services/container-actions', () => ({
   updateContainer: (...args: unknown[]) => ui.updateContainer(...args),
@@ -176,6 +188,7 @@ describe('DashboardView coverage', () => {
     ui.isMobile.value = false;
     ui.windowNarrow.value = false;
     ui.dropStats.value = false;
+    ui.approvalSummary.mockResolvedValue({ pending: 0 });
     ui.updateContainer.mockResolvedValue({});
     ui.updateContainers.mockImplementation(async (ids: string[]) => ({
       message: 'ok',
@@ -301,6 +314,92 @@ describe('DashboardView coverage', () => {
   });
 
   describe('widget events and stat tiles', () => {
+    it('discards a reordered layout and a preset together', async () => {
+      const wrapper = await mountDashboard();
+      editToggle().click();
+      await flushPromises();
+      const order = () =>
+        wrapper
+          .findAll('aside details label')
+          .map((label) => label.element.firstChild?.textContent?.trim());
+      const original = order();
+      await wrapper.get('aside details select').setValue('1');
+      const reordered = order();
+      expect(reordered[1]).toBe(original[0]);
+      expect(reordered).not.toEqual(original);
+      await wrapper.get('[data-preset="security"]').trigger('click');
+      expect(order()).not.toEqual(reordered);
+      const cancel = wrapper.findAll('aside button').find((b) => b.text() === 'Cancel');
+      expect(cancel).toBeDefined();
+      await cancel?.trigger('click');
+      expect(wrapper.find('aside').exists()).toBe(false);
+      editToggle().click();
+      await flushPromises();
+      expect(order()).toEqual(original);
+    });
+
+    it('shows the oldest pending request and running percentage on expanded tiles', async () => {
+      const createdAt = '2026-04-01T12:00:00Z';
+      ui.approvalSummary.mockResolvedValueOnce({ pending: 2 });
+      ui.approvalList.mockResolvedValueOnce({
+        total: 2,
+        data: [
+          {
+            id: 'new',
+            containerId: 'removed',
+            containerName: 'newer',
+            image: 'redis',
+            createdAt: '2026-04-02T12:00:00Z',
+          },
+          { id: 'old', containerId: 'c1', containerName: 'oldest', image: 'nginx', createdAt },
+        ],
+      });
+      const wrapper = await mountDashboard([
+        makeContainer(),
+        makeContainer({ id: 'c2', name: 'redis', status: 'stopped' }),
+      ]);
+      const grid = wrapper.getComponent(DashboardGrid);
+      grid.vm.$emit(
+        'update:layout',
+        grid
+          .props('layout')
+          .map((item) =>
+            ['stat-approvals', 'stat-containers'].includes(item.i) ? { ...item, h: 4 } : item,
+          ),
+      );
+      await flushPromises();
+      const approvals = wrapper.get('[data-widget-id="stat-approvals"]');
+      expect(approvals.get('time').attributes('datetime')).toBe(createdAt);
+      expect(approvals.text()).toContain('oldest');
+      expect(approvals.text()).not.toContain('newer');
+      expect(approvals.get('.container-icon-stub').attributes('data-icon')).toBe('docker');
+      grid.vm.$emit(
+        'update:layout',
+        grid
+          .props('layout')
+          .map((item) => (item.i === 'stat-approvals' ? { ...item, h: 5 } : item)),
+      );
+      await flushPromises();
+      expect(
+        approvals.findAll('.container-icon-stub').map((icon) => icon.attributes('data-icon')),
+      ).toEqual(['docker', 'redis']);
+      expect(wrapper.get('[data-widget-id="stat-containers"]').text()).toContain('50%');
+    });
+
+    it('reloads update history for the selected range', async () => {
+      ui.history.mockRejectedValue(new Error('History unavailable'));
+      const wrapper = await mountDashboard();
+      editToggle().click();
+      await flushPromises();
+      const label = wrapper.findAll('aside label').find((l) => l.text().includes('Update History'));
+      await label?.get('input').setValue(true);
+      await flushPromises();
+      expect(ui.history).toHaveBeenCalledWith('30d');
+      wrapper.getComponent(DashboardOperationsHistoryWidget).vm.$emit('update:range', '7d');
+      await flushPromises();
+      expect(ui.history).toHaveBeenLastCalledWith('7d');
+    });
+
     it('routes the widget open and view-all events', async () => {
       const wrapper = await mountDashboard([makeContainer()]);
 
@@ -340,6 +439,10 @@ describe('DashboardView coverage', () => {
       await flushPromises();
 
       const activity = wrapper.findComponent(DashboardRecentActivityWidget);
+      vi.mocked(getAuditLog).mockClear();
+      activity.vm.$emit('retry');
+      await flushPromises();
+      expect(getAuditLog).toHaveBeenCalledOnce();
       activity.vm.$emit('open-entry', { containerName: 'nginx' });
       expect(ui.routerPush).toHaveBeenLastCalledWith({
         path: '/audit',
