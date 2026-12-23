@@ -18,6 +18,7 @@ type EgressPolicy = 'audit' | 'block';
 const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/changes': 'block',
   'ci-verify.yml/dependency-review': 'block',
+  'ci-verify.yml/codeql': 'block',
   'ci-verify.yml/secrets': 'block',
   'ci-verify.yml/fuzz': 'block',
   'ci-verify.yml/test': 'block',
@@ -186,23 +187,44 @@ test('Harden Runner comments match the pinned release version', () => {
   expect(stalePins).toStrictEqual([]);
 });
 
-// ci-timing is continue-on-error and scripts/ci-timing-summary.mjs catches its
-// own errors, so a missing or extra destination never turns CI red. Pin the list.
-test('CI timing allows only its observed destinations and keeps gh telemetry off', () => {
-  const ciVerify = loadWorkflowFiles().find(({ file }) => file === 'ci-verify.yml');
-  const steps = ciVerify?.workflow.jobs?.['ci-timing']?.steps ?? [];
-  const hardenRunner = steps.find((step) => step.name === 'Harden Runner');
-  const publish = steps.find((step) => step.name === 'Publish timing summary');
-
-  const allowedEndpoints = String(hardenRunner?.with?.['allowed-endpoints'] ?? '')
-    .split(/\s+/)
-    .filter((entry) => entry !== '')
-    .sort();
-
-  expect(allowedEndpoints).toStrictEqual([
+// Exact sorted allowlists for jobs where a green run doesn't prove the list.
+const pinnedEndpoints: Record<string, string[]> = {
+  // continue-on-error, and scripts/ci-timing-summary.mjs catches its own errors,
+  // so a missing or extra destination never turns CI red.
+  'ci-timing': ['*.actions.githubusercontent.com:443', 'api.github.com:443', 'github.com:443'],
+  // uploads.github.com is only reached on workflow_dispatch runs, and
+  // release-assets only on a CodeQL toolcache miss, so one green run can pass
+  // with either of them missing.
+  codeql: [
     '*.actions.githubusercontent.com:443',
     'api.github.com:443',
     'github.com:443',
-  ]);
+    'release-assets.githubusercontent.com:443',
+    'uploads.github.com:443',
+  ],
+};
+
+function ciVerifySteps(jobId: string) {
+  const ciVerify = loadWorkflowFiles().find(({ file }) => file === 'ci-verify.yml');
+  return ciVerify?.workflow.jobs?.[jobId]?.steps ?? [];
+}
+
+test.each(Object.entries(pinnedEndpoints))(
+  'ci-verify.yml/%s allows only its observed destinations',
+  (jobId, expected) => {
+    const hardenRunner = ciVerifySteps(jobId).find((step) => step.name === 'Harden Runner');
+
+    const allowedEndpoints = String(hardenRunner?.with?.['allowed-endpoints'] ?? '')
+      .split(/\s+/)
+      .filter((entry) => entry !== '')
+      .sort();
+
+    expect(allowedEndpoints).toStrictEqual(expected);
+  },
+);
+
+test('CI timing keeps gh telemetry off', () => {
+  const publish = ciVerifySteps('ci-timing').find((step) => step.name === 'Publish timing summary');
+
   expect(publish?.env?.GH_TELEMETRY).toBe('false');
 });
