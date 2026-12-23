@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fetchIntercepted } from './helpers/route-fetch.mjs';
 import {
   dismissAnnouncementBanners,
   registerServerAvailabilityCheck,
@@ -9,7 +10,7 @@ registerServerAvailabilityCheck(test);
 test('migration notices leave both header menus usable on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 850 });
   await page.route('**/api/v1/server', async (route) => {
-    const response = await route.fetch();
+    const response = await fetchIntercepted(route);
     const server = await response.json();
     await route.fulfill({
       response,
