@@ -156,32 +156,53 @@ describe('ServersView coverage', () => {
     expect(wrapper.find('.data-filter-bar').attributes('data-show-filters')).toBe('true');
   });
 
-  it('clears the search through the inline Clear button', async () => {
-    mockGetAgents.mockResolvedValue([
-      { name: 'edge-1', connected: true, host: '10.0.0.1', containers: {}, images: 1 },
-    ]);
-    const wrapper = await mountView();
+  it.each(['inline', 'empty state'])(
+    'restores local server counts after %s clear',
+    async (action) => {
+      mockGetAllWatchers.mockResolvedValue([
+        { id: 'local', name: 'docker', configuration: { host: 'Node-A.example', port: 2375 } },
+      ]);
+      mockGetAgents.mockResolvedValue([
+        { name: 'Edge-1', connected: true, host: 'Node-B.example', port: 2376 },
+        { name: 'Edge-2', connected: false, host: '10.0.0.2', port: 2376 },
+      ]);
+      const wrapper = await mountView();
+      const input = wrapper.get<HTMLInputElement>('input[type="text"]');
+      const bar = wrapper.getComponent(filterBarStub);
+      const expectResults = (ids: string[], active: number) => {
+        expect(bar.props()).toMatchObject({
+          filteredCount: ids.length,
+          totalCount: 3,
+          activeFilterCount: active,
+        });
+        expect(
+          wrapper.findAll('.data-table-row').map((row) => row.attributes('data-row-id')),
+        ).toEqual(ids);
+      };
 
-    const input = wrapper.find('input[type="text"]');
-    await input.setValue('edge');
-    const clear = wrapper.findAll('button').find((b) => b.text() === 'Clear');
-    expect(clear).toBeDefined();
-    await clear?.trigger('click');
+      expectResults(['local', 'Edge-1', 'Edge-2'], 0);
+      if (action === 'inline') {
+        await input.setValue('EDGE');
+        expectResults(['Edge-1', 'Edge-2'], 1);
+        await input.setValue('node-b.example:2376');
+        expectResults(['Edge-1'], 1);
+        const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear');
+        expect(clear).toBeDefined();
+        await clear?.trigger('click');
+      } else {
+        await input.setValue('NODE-A.EXAMPLE');
+        expectResults(['local'], 1);
+        await input.setValue('zzz-no-match');
+        expectResults([], 1);
+        await wrapper.get('.clear-empty').trigger('click');
+      }
 
-    expect((input.element as HTMLInputElement).value).toBe('');
-  });
-
-  it('clears the search through the empty state clear action', async () => {
-    mockGetAgents.mockResolvedValue([
-      { name: 'edge-1', connected: true, host: '10.0.0.1', containers: {}, images: 1 },
-    ]);
-    const wrapper = await mountView();
-
-    const input = wrapper.find('input[type="text"]');
-    await input.setValue('zzz-no-match');
-    await wrapper.find('.clear-empty').trigger('click');
-
-    expect((input.element as HTMLInputElement).value).toBe('');
-    expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('1');
-  });
+      await flushPromises();
+      expect(input.element.value).toBe('');
+      expectResults(['local', 'Edge-1', 'Edge-2'], 0);
+      expect(mockGetServer).toHaveBeenCalledTimes(1);
+      expect(mockGetAgents).toHaveBeenCalledTimes(1);
+      expect(mockGetAllWatchers).toHaveBeenCalledTimes(1);
+    },
+  );
 });
