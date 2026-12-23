@@ -291,6 +291,20 @@ describe('api/label-override/validation', () => {
     });
   });
 
+  test.each([
+    ['dependsOn', 'invalid-name'],
+    ['notificationTriggerExclude', 'invalid-reference'],
+  ])('%s describes entries that cannot convert to a primitive', (field, code) => {
+    expect(validateOverrideValue(field, JSON.parse('[{"toString":null}]'))).toEqual({
+      code,
+      entries: ['[object Object]'],
+    });
+    expect(validateOverrideValue(field, JSON.parse('[[{"toString":null}]]'))).toEqual({
+      code,
+      entries: ['[object Array]'],
+    });
+  });
+
   test('an unknown field is not a value problem', () => {
     expect(validateOverrideValue('nope', 'x')).toEqual({ code: 'unknown-field' });
   });

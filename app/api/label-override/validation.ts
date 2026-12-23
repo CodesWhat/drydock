@@ -75,8 +75,14 @@ function validateIcon(value: unknown): ValueResult {
   return { value: `${match[1].toLowerCase()}:${match[2]}` };
 }
 
+// String() throws on an object whose own `toString` is not callable, which a JSON body can
+// hold, so objects are described by their built-in tag.
 function describeEntries(entries: unknown[]): string[] {
-  return entries.map((entry) => String(entry));
+  return entries.map((entry) =>
+    entry !== null && typeof entry === 'object'
+      ? Object.prototype.toString.call(entry)
+      : String(entry),
+  );
 }
 
 function validateDependsOn(value: unknown): ValueResult {
