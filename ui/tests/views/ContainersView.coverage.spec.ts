@@ -97,11 +97,11 @@ vi.mock('@/utils/container-mapper', () => ({
 const mockStoreOperations = vi.hoisted(() => new Map<string, any>());
 
 vi.mock('@/stores/operations', async () => {
-  const hold = await import('@/composables/useOperationDisplayHold');
+  const hold = await import('@/stores/operationDisplayHold');
   const getOperationForContainer = (container: any, options: { ignoreHold?: boolean } = {}) =>
     (options.ignoreHold
       ? undefined
-      : hold.useOperationDisplayHold().getDisplayUpdateOperation(container)) ??
+      : hold.useOperationDisplayHoldStore().getHeldOperation(container)) ??
     mockStoreOperations.get(container.id);
   return {
     useOperationStore: () => ({
