@@ -2406,7 +2406,12 @@ jobs:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -2419,4 +2424,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           TIMING_BRANCH: ${{ github.head_ref || github.ref_name }}
+          # gh samples usage telemetry to cafe.github.com, which isn't allowed here.
+          GH_TELEMETRY: "false"
         run: node scripts/ci-timing-summary.mjs

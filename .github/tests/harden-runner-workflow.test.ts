@@ -27,6 +27,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/api-client': 'block',
   'ci-verify.yml/web': 'block',
   'ci-verify.yml/grype-image': 'block',
+  'ci-verify.yml/ci-timing': 'block',
   'fuzz-nightly.yml/fuzz': 'block',
   // Required-context rename mirrors. They run one `test` against a `needs`
   // result and touch no network at all, so they start at 'block' rather than
@@ -183,4 +184,25 @@ test('Harden Runner comments match the pinned release version', () => {
     .map(({ file, lineNumber }) => `${basename(file)}:${lineNumber}`);
 
   expect(stalePins).toStrictEqual([]);
+});
+
+// ci-timing is continue-on-error and scripts/ci-timing-summary.mjs catches its
+// own errors, so a missing or extra destination never turns CI red. Pin the list.
+test('CI timing allows only its observed destinations and keeps gh telemetry off', () => {
+  const ciVerify = loadWorkflowFiles().find(({ file }) => file === 'ci-verify.yml');
+  const steps = ciVerify?.workflow.jobs?.['ci-timing']?.steps ?? [];
+  const hardenRunner = steps.find((step) => step.name === 'Harden Runner');
+  const publish = steps.find((step) => step.name === 'Publish timing summary');
+
+  const allowedEndpoints = String(hardenRunner?.with?.['allowed-endpoints'] ?? '')
+    .split(/\s+/)
+    .filter((entry) => entry !== '')
+    .sort();
+
+  expect(allowedEndpoints).toStrictEqual([
+    '*.actions.githubusercontent.com:443',
+    'api.github.com:443',
+    'github.com:443',
+  ]);
+  expect(publish?.env?.GH_TELEMETRY).toBe('false');
 });
