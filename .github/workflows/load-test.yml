@@ -68,7 +68,19 @@ jobs:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            auth.docker.io:443
+            registry-1.docker.io:443
+            hub.docker.com:443
+            production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            dl-cdn.alpinelinux.org:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -97,6 +109,7 @@ jobs:
         id: run-load-test-ci
         env:
           ARTILLERY_ENV: ci
+          ARTILLERY_DISABLE_TELEMETRY: 'true'
           DD_LOAD_TEST_BUILD_CACHE: gha
           DD_LOAD_TEST_ARTIFACT_DIR: artifacts/load-test/ci
         run: ./scripts/run-load-test.sh
@@ -190,7 +203,19 @@ jobs:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            auth.docker.io:443
+            registry-1.docker.io:443
+            hub.docker.com:443
+            production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            dl-cdn.alpinelinux.org:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -220,6 +245,7 @@ jobs:
         env:
           ARTILLERY_FILE: ./test/test-behavior.yml
           ARTILLERY_ENV: behavior
+          ARTILLERY_DISABLE_TELEMETRY: 'true'
           DD_LOAD_TEST_BUILD_CACHE: gha
           DD_LOAD_TEST_ARTIFACT_DIR: artifacts/load-test/behavior
         run: ./scripts/run-load-test.sh
@@ -290,6 +316,7 @@ jobs:
         continue-on-error: true
         env:
           ARTILLERY_ENV: stress
+          ARTILLERY_DISABLE_TELEMETRY: 'true'
           DD_LOAD_TEST_BUILD_CACHE: gha
           DD_LOAD_TEST_ARTIFACT_DIR: artifacts/load-test/stress
         run: ./scripts/run-load-test.sh

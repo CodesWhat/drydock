@@ -31,6 +31,8 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/grype-image': 'block',
   'ci-verify.yml/ci-timing': 'block',
   'fuzz-nightly.yml/fuzz': 'block',
+  'load-test.yml/ci': 'block',
+  'load-test.yml/behavior': 'block',
   // Required-context rename mirrors. They run one `test` against a `needs`
   // result and touch no network at all, so they start at 'block' rather than
   // joining the audit->block migration. Deleted with the rest of that block
@@ -188,7 +190,28 @@ test('Harden Runner comments match the pinned release version', () => {
   expect(stalePins).toStrictEqual([]);
 });
 
+// Both load-test profiles build the same image and start the same compose stack.
+// dl-cdn.alpinelinux.org is only reached when an apk layer misses the cache, the
+// S3 host only when Docker Hub serves a blob from it instead of CloudFront, and
+// nodejs.org only for node-gyp headers or a toolcache miss. hub.docker.com and
+// registry-1 are also what the app under test queries for the watched nginx and
+// redis containers; those lookup errors are caught, so a run can stay green
+// without them.
+const loadTestEndpoints = [
+  '*.actions.githubusercontent.com:443',
+  'auth.docker.io:443',
+  'dl-cdn.alpinelinux.org:443',
+  'docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443',
+  'github.com:443',
+  'hub.docker.com:443',
+  'nodejs.org:443',
+  'production.cloudfront.docker.com:443',
+  'registry-1.docker.io:443',
+  'registry.npmjs.org:443',
+];
+
 // Exact sorted allowlists for jobs where a green run doesn't prove the list.
+// Keys without a workflow file are ci-verify.yml jobs.
 const pinnedEndpoints: Record<string, string[]> = {
   // continue-on-error, and scripts/ci-timing-summary.mjs catches its own errors,
   // so a missing or extra destination never turns CI red.
@@ -218,17 +241,20 @@ const pinnedEndpoints: Record<string, string[]> = {
     'registry-1.docker.io:443',
     'registry.npmjs.org:443',
   ],
+  'load-test.yml/ci': loadTestEndpoints,
+  'load-test.yml/behavior': loadTestEndpoints,
 };
 
-function ciVerifySteps(jobId: string) {
-  const ciVerify = loadWorkflowFiles().find(({ file }) => file === 'ci-verify.yml');
-  return ciVerify?.workflow.jobs?.[jobId]?.steps ?? [];
+function jobSteps(key: string) {
+  const [file, jobId] = key.includes('/') ? key.split('/') : ['ci-verify.yml', key];
+  const match = loadWorkflowFiles().find((entry) => entry.file === file);
+  return match?.workflow.jobs?.[jobId]?.steps ?? [];
 }
 
 test.each(Object.entries(pinnedEndpoints))(
-  'ci-verify.yml/%s allows only its observed destinations',
-  (jobId, expected) => {
-    const hardenRunner = ciVerifySteps(jobId).find((step) => step.name === 'Harden Runner');
+  '%s allows only its observed destinations',
+  (key, expected) => {
+    const hardenRunner = jobSteps(key).find((step) => step.name === 'Harden Runner');
 
     const allowedEndpoints = String(hardenRunner?.with?.['allowed-endpoints'] ?? '')
       .split(/\s+/)
@@ -240,7 +266,33 @@ test.each(Object.entries(pinnedEndpoints))(
 );
 
 test('CI timing keeps gh telemetry off', () => {
-  const publish = ciVerifySteps('ci-timing').find((step) => step.name === 'Publish timing summary');
+  const publish = jobSteps('ci-timing').find((step) => step.name === 'Publish timing summary');
 
   expect(publish?.env?.GH_TELEMETRY).toBe('false');
+});
+
+// Artillery posts usage events to us.i.posthog.com unless this variable is set.
+// The block-mode load-test jobs don't allow that host.
+test('every step that starts Artillery keeps its telemetry off', () => {
+  // test:support includes e2e/tests/artillery-startup.test.js.
+  const startsArtillery = /run-load-test\.sh|npm run (test:support|load:)|artillery run/;
+  const steps = loadWorkflowFiles().flatMap(({ file, workflow }) =>
+    Object.entries(workflow.jobs ?? {}).flatMap(([jobId, job]) =>
+      (job.steps ?? [])
+        .filter((step) => startsArtillery.test(String(step.run ?? '')))
+        .map((step) => ({
+          step: `${file}/${jobId}/${step.name}`,
+          disabled: step.env?.ARTILLERY_DISABLE_TELEMETRY,
+        })),
+    ),
+  );
+
+  expect(steps).toStrictEqual(
+    [
+      'ci-verify.yml/e2e/Run Cucumber support tests',
+      'load-test.yml/ci/Run Artillery load test',
+      'load-test.yml/behavior/Run Artillery behavior test',
+      'load-test.yml/behavior/Run Artillery stress test (advisory)',
+    ].map((step) => ({ step, disabled: 'true' })),
+  );
 });
