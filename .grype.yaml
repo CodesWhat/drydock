@@ -27,3 +27,6 @@
 # Reassess if the package revision or build recipe changes.
 vex-documents:
   - docker/zlib-infback9.vex.json
+  # axios 1.20.0: GHSA-6746-99mh-37fc needs the fetch adapter, and Node.js selects http.
+  # Delete with the axios upgrade after v1.9.0 GA.
+  - docker/axios-1.20.0.vex.json
