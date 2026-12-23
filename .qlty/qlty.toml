@@ -191,6 +191,56 @@ match.rules = ["osv-scanner:CVE-2026-144409"]
 match.file_patterns = ["ui/package-lock.json"]
 set.ignored = true
 
+# axios@1.20.0 (CVE-2026-139876 / GHSA-6746-99mh-37fc, uncaught exception in the fetch
+# adapter's AbortSignal cleanup), fixed in 1.21.0. Not reachable: Drydock never sets
+# `adapter`, so axios on Node takes its http adapter, and the crash also needs a separate
+# prototype-pollution bug. The fix is already on the v1.10 line. A bump here would change
+# the soaking v1.9.0 candidate. Remove with the upgrade after v1.9.0 GA, recheck 2027-01-05.
+[[triage]]
+match.rules = ["osv-scanner:CVE-2026-139876"]
+match.file_patterns = ["app/package-lock.json"]
+set.ignored = true
+
+# cron-parser@5.10.0 (CVE-2026-137058 / GHSA-r9w7-75q6-r884, heap exhaustion on a very long
+# cron expression), fixed in 5.10.1. Reachable only with admin rights: only
+# app/security/scheduler.ts and app/util/joi-cron.ts call it, on schedules from env, the
+# config file or the admin-scoped config API. Anonymous access that an operator has confirmed
+# gets the admin role by default, so there a caller needs no login, but that caller can already
+# control every watched container. The fix is already on the v1.10 line. A bump
+# here would change the soaking v1.9.0 candidate. Remove with the upgrade after v1.9.0 GA,
+# recheck 2027-01-05.
+[[triage]]
+match.rules = ["osv-scanner:CVE-2026-137058"]
+match.file_patterns = ["app/package-lock.json"]
+set.ignored = true
+
+# parse5@8.0.1 and parse5@7.3.0 (CVE-2026-133245 / GHSA-wp8c-jm64-5g84, denial of service
+# through low-surrogate pairing), fixed in 8.1.1. Not reachable: dev and test tooling only
+# (jsdom in ui/, artillery's cheerio in e2e/), never in the image, and it parses only our own
+# test content. The fix is already on the v1.10 line. A bump here would change the soaking
+# v1.9.0 candidate. Remove with the upgrade after v1.9.0 GA, recheck 2027-01-05.
+[[triage]]
+match.rules = ["osv-scanner:CVE-2026-133245"]
+match.file_patterns = ["ui/package-lock.json", "e2e/package-lock.json"]
+set.ignored = true
+
+# domutils@3.2.2 (CVE-2026-145158 and CVE-2026-145164 through -145168, CPU and stack
+# exhaustion on deeply nested or wide documents), fixed in 4.1.0. Not reachable: test tooling
+# only (artillery's cheerio in e2e/), never in the image, and no untrusted document reaches
+# it. The fix is already on the v1.10 line. A bump here would change the soaking v1.9.0
+# candidate. Remove with the upgrade after v1.9.0 GA, recheck 2027-01-05.
+[[triage]]
+match.rules = [
+  "osv-scanner:CVE-2026-145158",
+  "osv-scanner:CVE-2026-145164",
+  "osv-scanner:CVE-2026-145165",
+  "osv-scanner:CVE-2026-145166",
+  "osv-scanner:CVE-2026-145167",
+  "osv-scanner:CVE-2026-145168",
+]
+match.file_patterns = ["e2e/package-lock.json"]
+set.ignored = true
+
 # checkov CKV_GHA_7 asserts "workflow_dispatch inputs MUST be empty" and fires on
 # the mere presence of any input — confirmed against a controlled probe, where all
 # four of required/optional x with/without-default trip it identically. Its premise
