@@ -26,6 +26,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/test-app': 'block',
   'ci-verify.yml/test-ui': 'block',
   'ci-verify.yml/api-client': 'block',
+  'ci-verify.yml/build': 'block',
   'ci-verify.yml/web': 'block',
   'ci-verify.yml/grype-image': 'block',
   'ci-verify.yml/ci-timing': 'block',
@@ -201,6 +202,21 @@ const pinnedEndpoints: Record<string, string[]> = {
     'github.com:443',
     'release-assets.githubusercontent.com:443',
     'uploads.github.com:443',
+  ],
+  // dl-cdn.alpinelinux.org is only reached when an apk layer misses the cache,
+  // the S3 host only when Docker Hub serves a blob from it instead of CloudFront,
+  // and nodejs.org only when the runner toolcache has no Node 24, so one green
+  // run can pass with any of them missing.
+  build: [
+    '*.actions.githubusercontent.com:443',
+    'auth.docker.io:443',
+    'dl-cdn.alpinelinux.org:443',
+    'docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443',
+    'github.com:443',
+    'nodejs.org:443',
+    'production.cloudfront.docker.com:443',
+    'registry-1.docker.io:443',
+    'registry.npmjs.org:443',
   ],
 };
 
