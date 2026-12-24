@@ -158,51 +158,6 @@ plugins = ["checkov"]
 match.rules = ["markdownlint:MD060"]
 set.ignored = true
 
-# next@16.2.2 — no patch available as of 2026-04-02; latest stable is affected
-[[triage]]
-match.rules = ["osv-scanner:CVE-2025-59472"]
-set.ignored = true
-
-# js-yaml@3.14.2 via artillery (e2e load-testing only). The only fix is js-yaml 4.2.0,
-# which removes safeLoad() that artillery@2.0.32 calls (artillery/lib/util.js) — a
-# breaking change. The DoS (quadratic merge-key parsing) is unreachable: artillery
-# parses only trusted, in-repo load-test configs. Test-only dep; not shipped.
-[[triage]]
-match.rules = ["osv-scanner:CVE-2026-53550"]
-set.ignored = true
-
-# braces@3.0.3 (CVE-2026-93687, stack exhaustion on deeply nested brace patterns).
-# Rechecked 2026-12-02: 3.0.3 is still the latest published version (last modified
-# 2024-09-18) and the advisory still has no fixed version, so there is nothing to bump to. Dev-only and never ships
-# in the image: it arrives through nodemon's chokidar in app/ and through artillery's
-# chokidar in e2e/, and only ever expands globs from in-repo config. Recheck on
-# 2027-01-01 or as soon as it publishes a fix, and drop the entry then.
-[[triage]]
-match.rules = ["osv-scanner:CVE-2026-93687"]
-set.ignored = true
-
-# deepmerge@4.3.1 (CVE-2026-93753 / GHSA-gcqx-w48m-w2h4, prototype poisoning in
-# mergeObject). The advisory lists everything through 4.3.1, the latest release, and
-# no fixed version exists as of 2026-12-02 (advisory last modified 2026-11-25). It arrives in ui/ only through
-# vite-plugin-pwa > workbox-build > @rollup/plugin-node-resolve, which runs at build
-# time to merge the resolver's own options from in-repo config. Nothing from it is
-# bundled into the UI or the image, and no request data reaches it. Recheck on
-# 2027-01-01 or as soon as deepmerge publishes a fix, and drop this entry then.
-[[triage]]
-match.rules = ["osv-scanner:CVE-2026-93753"]
-set.ignored = true
-
-# picomatch@4.0.7 (CVE-2026-112366 / GHSA-fc5q-39xc-vjpf, ReDoS through
-# single-branch repeated extglobs). The advisory covers everything through 4.0.7,
-# the latest release, and no fixed version exists as of 2026-11-17. It arrives only
-# through build and test tooling (vite, vitest, knip, tinyglobby, workbox-build,
-# fumadocs) matching glob patterns from in-repo config. Nothing from it is bundled
-# into the UI, the website or the image, and no request data reaches it. Recheck
-# on 2026-12-17 or as soon as picomatch publishes a fix, and drop this entry then.
-[[triage]]
-match.rules = ["osv-scanner:CVE-2026-112366"]
-set.ignored = true
-
 # checkov CKV_GHA_7 asserts "workflow_dispatch inputs MUST be empty" and fires on
 # the mere presence of any input — confirmed against a controlled probe, where all
 # four of required/optional x with/without-default trip it identically. Its premise
