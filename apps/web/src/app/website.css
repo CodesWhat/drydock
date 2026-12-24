@@ -259,6 +259,10 @@ html[data-product="drydock"] body {
 .website-sidebar-theme .website-themes > summary {
   width: 100%;
 }
+/* The drawer button is full width, so keep the label the narrow header hides. */
+.website-sidebar-theme .website-themes > summary > span {
+  display: inline;
+}
 .website-sidebar-theme .website-theme-families {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -468,13 +472,43 @@ html[data-product="drydock"] body {
   padding-top: 20px;
   border-top: 1px solid var(--dd-border-strong);
 }
-.website-docs #nd-sidebar {
+.website-docs :is(#nd-sidebar, #nd-sidebar-mobile) {
   --color-fd-muted: var(--dd-bg-sidebar);
   --color-fd-secondary: var(--dd-bg-elevated);
   --color-fd-muted-foreground: var(--tx-sec);
 }
-html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active="true"] {
+html[data-product="drydock"]:not(.dark)
+  .website-docs
+  :is(#nd-sidebar, #nd-sidebar-mobile)
+  a[data-active="true"] {
   color: color-mix(in srgb, var(--dd-primary) 15%, var(--dd-text));
+}
+/* Phones: the docs bar and the "on this page" bar stack under the sticky site header.
+   fumadocs offsets both from --fd-banner-height. */
+@media (width < 768px) {
+  .website-docs {
+    --fd-banner-height: var(--fd-nav-height, 56px);
+  }
+  .website-docs .website-docs-bar {
+    border-bottom: 1px solid var(--dd-border-strong);
+    background: var(--dd-bg);
+  }
+  .website-docs-bar > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 7px 12px;
+    cursor: pointer;
+    border: 1px solid var(--dd-border-strong);
+    border-radius: 3px;
+    background: var(--dd-bg-card);
+    font-size: 12px;
+  }
+  /* The drawer and its overlay cover the sticky site header while they're showing. */
+  .website-docs:has(#nd-sidebar-mobile:not(.invisible)) .website-header {
+    z-index: 30;
+  }
 }
 .website-docs :where(#nd-page) h1 {
   font: 400 clamp(38px, 5.2vw, 58px) / 1 var(--serif);

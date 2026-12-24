@@ -24,6 +24,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Docs on phones have a Docs pages button again, which opens the page list and version picker.
 - The sockguard and Portwing Compose examples in the READMEs, docs and website now start and connect: correct policy path, TCP listener and socket group.
 - Corrected the v1.8 install pins, the WUD migration commands, the README integration counts and a stale release candidate label in the docs.
 - The website FAQ and search metadata now explain when tag filters run, which tools generate SBOMs and how signature settings differ between v1.8 and v1.9.

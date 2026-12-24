@@ -1,5 +1,6 @@
 import { DocsLayout } from "fumadocs-ui/layouts/docs";
 import type { ComponentProps, ReactNode } from "react";
+import { DocsMobileBar } from "@/components/docs-mobile-bar";
 import { Footer } from "@/components/footer";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -8,13 +9,15 @@ type PageTree = ComponentProps<typeof DocsLayout>["tree"];
 
 // Shared docs chrome — the docs counterpart to MarketingShell. Wraps the fumadocs
 // docs body in the Drydock SiteHeader + Footer (full-width, SWR-style) and
-// turns off fumadocs' own navbar and light/dark switch; our ThemeToggle sits in the sidebar footer.
+// swaps fumadocs' own navbar for our phone-only DocsMobileBar and turns off its light/dark
+// switch; our ThemeToggle sits in the sidebar footer.
 // Reusable across our docs sites: pass each site's own page tree.
 export function DocsShell({ tree, children }: { tree: PageTree; children: ReactNode }) {
   // Header + footer share the fumadocs --fd-layout-width so they line up with the docs
   // body and center as one bounded column (margins on a wide monitor, full-width on laptops).
-  // The header is bare in docs: search sits at the top of the fumadocs sidebar and the
-  // theme picker in its footer slot (both also appear in the mobile sidebar drawer).
+  // The header is bare in docs: on desktop, search sits at the top of the fumadocs sidebar
+  // and the theme picker in its footer slot. Below md the sidebar is a drawer (version
+  // picker, page tree, theme picker) opened from DocsMobileBar; search is in the site Menu.
   return (
     <div className="website-docs flex min-h-screen flex-col">
       <a
@@ -27,7 +30,7 @@ export function DocsShell({ tree, children }: { tree: PageTree; children: ReactN
       <main id="main-content">
         <DocsLayout
           tree={tree}
-          nav={{ enabled: false }}
+          nav={{ component: <DocsMobileBar /> }}
           themeSwitch={{ enabled: false }}
           sidebar={{
             footer: (
