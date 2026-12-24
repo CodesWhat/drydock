@@ -160,7 +160,7 @@ Use the default (non-hardened) Drydock image for hooks and the command action, o
 
 The message lists whichever of the two you've configured, and says "needs" when it's only one. If you rely on either, stay on the default image.
 
-There's also no shell for `docker exec`. `docker exec -it drydock sh` fails. The CLI that ships in the image still runs through Node, for example `docker exec -it drydock node dist/index.js config migrate --dry-run`, since that doesn't need a shell.
+There's also no shell for `docker exec`. `docker exec -it drydock sh` fails. The CLI that ships in the image still runs through Node, for example `docker exec -it drydock node dist/index.js config export`, since that doesn't need a shell.
 
 The container command is restricted too. The entrypoint only runs scripts under `dist/`, and refuses anything else with `the hardened image only runs scripts under ...`.
 

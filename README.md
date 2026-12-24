@@ -272,7 +272,7 @@ Most tools force a tradeoff. The auto-updaters (Ouroboros and similar) pull and 
 |---|---|---|
 | 🔭 | **Monitor-First Detection** | Watches every running container and classifies each available update as major, minor, patch, or digest before anything happens. Nothing changes until you say so. |
 | 📦 | **27 Registry Providers** | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and 16 more. Public and private, cloud and self-hosted, with per-registry TLS and auth. |
-| 🔔 | **34 Triggers** | 28 notification channels (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP, and more) plus Docker, Docker Compose, Portainer, Command, GitHub Dispatch, and GitLab Pipeline actions, with per-event/provider templates, live preview, threshold filtering, and batch mode. |
+| 🔔 | **34 Triggers** | 28 notification channels (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP, and more) plus Docker, Docker Compose, Portainer, and Command actions (plus GitHub Dispatch and GitLab Pipeline from v1.9), with per-event/provider templates, live preview, threshold filtering, and batch mode. |
 | 🥊 | **Update Bouncer** | Trivy/Grype vulnerability scanning blocks unsafe updates before they deploy, with cosign signature verification and SBOM generation (CycloneDX and SPDX). |
 | ↩️ | **Image Backup & Auto Rollback** | Pre-update image snapshots with configurable retention, automatic rollback on health-check failure, and one-click manual rollback from the UI. |
 | 🪝 | **Lifecycle Hooks** | Pre and post-update shell commands via container labels, with per-hook timeouts and abort-on-failure control. |
@@ -294,13 +294,17 @@ Most tools force a tradeoff. The auto-updaters (Ouroboros and similar) pull and 
 
 Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic · Linode · Scaleway · ProGet
 
-### Actions (4)
+### Actions (6)
 
 Docker · Docker Compose · Portainer · Command
 
+New in v1.9: GitHub Dispatch · GitLab Pipeline
+
 ### Notifications (28)
 
-AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
+Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram
+
+New in v1.9: AMQP · Bark · NATS · Opsgenie · PagerDuty · Prowl · Signal · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### Authentication
 
@@ -340,7 +344,7 @@ Trivy- or Grype-powered vulnerability scanning blocks unsafe updates before they
 <tr><td>Update threshold filtering (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Dependency-aware update ordering</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Swarm / Kubernetes / Nomad watchers</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
-<tr><td>Pending-approval queue (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Pending-approval queue (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Image backup & rollback</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
 <tr><td>Lifecycle hooks (pre/post)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Vulnerability scanning</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
@@ -385,7 +389,7 @@ Trivy- or Grype-powered vulnerability scanning blocks unsafe updates before they
 <tr><td>Digest watching</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Update threshold filtering (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>Dependency-aware update ordering</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
-<tr><td>Pending-approval queue (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Pending-approval queue (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Image backup & rollback</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Vulnerability scanning</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Audit log</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
@@ -414,7 +418,19 @@ Trivy- or Grype-powered vulnerability scanning blocks unsafe updates before they
 <details>
 <summary><strong>Migrating from WUD (What's Up Docker?)</strong></summary>
 
-Drydock v1.6 no longer loads `WUD_*` environment variables or `wud.*` labels at runtime. Rewrite them before starting the upgraded service; persisted state still migrates automatically. Use `docker exec -it drydock node dist/index.js config migrate --dry-run` to preview, then `docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml` to rewrite configuration to `DD_*` and `dd.*` naming.
+Drydock v1.6 no longer loads `WUD_*` environment variables or `wud.*` labels at runtime. Rewrite them before starting the upgraded service; persisted state still migrates automatically. Run this from the folder that holds your files to rewrite configuration to `DD_*` and `dd.*` naming. The first command previews, the second writes. Pass only the files you have, and use your Compose file's real name.
+
+```bash
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --dry-run --file .env --file compose.yaml
+
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --file .env --file compose.yaml
+```
 
 </details>
 

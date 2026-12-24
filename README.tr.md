@@ -272,7 +272,7 @@ Konteyner imajları sessizce güncelliğini yitirir. Bir temel imaj bir CVE'yi y
 |---|---|---|
 | 🔭 | **Önce İzleme Algılaması** | Çalışan her konteyneri izler ve mevcut her güncellemeyi herhangi bir şey olmadan önce major, minor, patch veya digest olarak sınıflandırır. Siz onaylayana kadar hiçbir şey değişmez. |
 | 📦 | **27 Kayıt Defteri Sağlayıcısı** | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus ve 16 tane daha. Kayıt defteri başına TLS ve kimlik doğrulama ile genel ve özel, bulut ve kendi barındırdığınız. |
-| 🔔 | **34 Tetikleyici** | Olay/sağlayıcı başına şablonlar, canlı önizleme, eşik filtreleme ve toplu mod ile 28 bildirim kanalı (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP ve daha fazlası) artı Docker, Docker Compose, Portainer ve Command eylemleri. |
+| 🔔 | **34 Tetikleyici** | Olay/sağlayıcı başına şablonlar, canlı önizleme, eşik filtreleme ve toplu mod ile 28 bildirim kanalı (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP ve daha fazlası) artı Docker, Docker Compose, Portainer ve Command eylemleri (ayrıca v1.9 ile birlikte GitHub Dispatch ve GitLab Pipeline). |
 | 🥊 | **Güncelleme Fedaisi (Update Bouncer)** | Trivy/Grype güvenlik açığı taraması, cosign imza doğrulama ve SBOM oluşturma (CycloneDX ve SPDX) ile güvenli olmayan güncellemeleri dağıtılmadan önce engeller. |
 | ↩️ | **İmaj Yedekleme ve Otomatik Geri Alma** | Yapılandırılabilir saklama süresiyle güncelleme öncesi imaj anlık görüntüleri, sağlık kontrolü başarısızlığında otomatik geri alma ve arayüzden tek tıkla manuel geri alma. |
 | 🪝 | **Yaşam Döngüsü Kancaları** | Kanca başına zaman aşımları ve hata durumunda iptal kontrolü ile konteyner etiketleri aracılığıyla güncelleme öncesi ve sonrası kabuk komutları. |
@@ -294,13 +294,17 @@ Konteyner imajları sessizce güncelliğini yitirir. Bir temel imaj bir CVE'yi y
 
 Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic · Linode · Scaleway · ProGet
 
-### Eylemler (4)
+### Eylemler (6)
 
 Docker · Docker Compose · Portainer · Command
 
+v1.9 ile gelenler: GitHub Dispatch · GitLab Pipeline
+
 ### Bildirimler (28)
 
-AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
+Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram
+
+v1.9 ile gelenler: AMQP · Bark · NATS · Opsgenie · PagerDuty · Prowl · Signal · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### Kimlik Doğrulama
 
@@ -340,7 +344,7 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <tr><td>Güncelleme eşiği filtreleme (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Swarm / Kubernetes / Nomad izleyicileri</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
-<tr><td>Onay bekleyen kuyruk (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Onay bekleyen kuyruk (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>İmaj yedekleme ve geri alma</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
 <tr><td>Yaşam döngüsü kancaları (önce/sonra)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Güvenlik açığı taraması</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
@@ -385,7 +389,7 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <tr><td>Digest izleme</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Güncelleme eşiği filtreleme (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>Bağımlılık duyarlı güncelleme sıralaması</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
-<tr><td>Onay bekleyen kuyruk (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Onay bekleyen kuyruk (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>İmaj yedekleme ve geri alma</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Güvenlik açığı taraması</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Denetim günlüğü</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
@@ -414,7 +418,19 @@ Trivy veya Grype destekli güvenlik açığı taraması, güvenli olmayan günce
 <details>
 <summary><strong>WUD (What's Up Docker?) üzerinden geçiş</strong></summary>
 
-Drydock v1.6 artık çalışma zamanında `WUD_*` ortam değişkenlerini veya `wud.*` etiketlerini yüklemez. Yükseltilmiş hizmeti başlatmadan önce bunları yeniden yazın; kalıcı durum hala otomatik olarak geçirilir. Önizleme için `docker exec -it drydock node dist/index.js config migrate --dry-run` komutunu, ardından yapılandırmayı `DD_*` ve `dd.*` adlandırmasına dönüştürmek için `docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml` komutunu kullanın.
+Drydock v1.6 artık çalışma zamanında `WUD_*` ortam değişkenlerini veya `wud.*` etiketlerini yüklemez. Yükseltilmiş hizmeti başlatmadan önce bunları yeniden yazın; kalıcı durum hala otomatik olarak geçirilir. Yapılandırmayı `DD_*` ve `dd.*` adlandırmasına dönüştürmek için bunu dosyalarınızın bulunduğu klasörde çalıştırın. İlk komut önizleme yapar, ikincisi yazar. Yalnızca sahip olduğunuz dosyaları verin ve Compose dosyanızın gerçek adını kullanın.
+
+```bash
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --dry-run --file .env --file compose.yaml
+
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --file .env --file compose.yaml
+```
 
 </details>
 

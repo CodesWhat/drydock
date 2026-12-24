@@ -269,7 +269,7 @@ docker run -d \
 | --- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 🔭  | **监控优先检测**             | 监视每个正在运行的容器，并在发生任何情况之前将每个可用更新分类为主要、次要、补丁或摘要。除非你这么说，否则一切都不会改变。                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 📦  | **27 家注册提供商**          | Docker Hub、GHCR、ECR、ACR、GCR、GAR、GitLab、Quay、Harbor、Artifactory、Nexus 等 16 个。公共和私有、云和自托管，具有每个注册表 TLS 和身份验证。                                                                                                                                                                                                                                                                                                                                                      |
-| 🔔  | **34 个触发器**            | 28 个通知通道（Slack、Discord、Telegram、Teams、SMTP、MQTT、ntfy 等）以及 Docker、Docker Compose、Portainer 和命令操作，具有每个事件/提供商模板、实时预览、阈值过滤和批处理模式。                                                                                                                                                                                                                                                                                                                                                                                                |
+| 🔔  | **34 个触发器**            | 28 个通知通道（Slack、Discord、Telegram、Teams、SMTP、MQTT、ntfy 等）以及 Docker、Docker Compose、Portainer 和命令操作（v1.9 新增 GitHub Dispatch 和 GitLab Pipeline），具有每个事件/提供商模板、实时预览、阈值过滤和批处理模式。                                                                                                                                                                                                                                                                                                                                                                                                |
 | 🥊  | **Update Bouncer**     | Trivy/Grype 漏洞扫描可在部署之前阻止不安全的更新，并具有 Cosign 签名验证和 SBOM 生成功能（CycloneDX 和 SPDX）。                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ↩️  | **镜像备份和自动回滚**          | 预更新映像快照，具有可配置的保留、运行状况检查失败时自动回滚以及从 UI 中一键手动回滚。                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 🪝  | **生命周期挂钩**             | 通过容器标签执行更新前和更新后的 shell 命令，并具有每个钩子超时和失败时中止控制。                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -291,13 +291,17 @@ docker run -d \
 
 Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · 阿里云 · Elastic · Linode · Scaleway · ProGet
 
-### 行动 (4)
+### 行动 (6)
 
 Docker·Docker Compose·Portainer·Command
 
+v1.9 新增：GitHub Dispatch · GitLab Pipeline
+
 ### 通知 (28)
 
-AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
+Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram
+
+v1.9 新增：AMQP · Bark · NATS · Opsgenie · PagerDuty · Prowl · Signal · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### 身份验证
 
@@ -337,7 +341,7 @@ Trivy 或 Grype 支持的漏洞扫描会在部署之前阻止不安全的更新�
 <tr><td>更新阈值过滤（major/minor/patch/digest）</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>依赖感知的更新排序</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Swarm / Kubernetes / Nomad 监视器</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
-<tr><td>待审批队列（v1.8 RC）</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>待审批队列（v1.8）</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>镜像备份与回滚</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
 <tr><td>生命周期钩子（更新前/后）</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>漏洞扫描</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
@@ -382,7 +386,7 @@ Trivy 或 Grype 支持的漏洞扫描会在部署之前阻止不安全的更新�
 <tr><td>镜像摘要监控</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>更新阈值过滤（major/minor/patch/digest）</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>依赖感知的更新排序</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
-<tr><td>待审批队列（v1.8 RC）</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>待审批队列（v1.8）</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>镜像备份与回滚</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>漏洞扫描</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>审计日志</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
@@ -411,7 +415,19 @@ Trivy 或 Grype 支持的漏洞扫描会在部署之前阻止不安全的更新�
 <details>
 <summary><strong>从 WUD 迁移（Docker 怎么样？）</strong></summary>
 
-Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。在启动升级服务之前重写它们；持久状态仍然会自动迁移。使用`docker exec -it drydock node dist/index.js config migrate --dry-run`进行预览，然后使用`docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml`将配置重写为`DD_*`和`dd.*`命名。
+Drydock v1.6 不再在运行时加载 `WUD_*` 环境变量或 `wud.*` 标签。在启动升级服务之前重写它们；持久状态仍然会自动迁移。要将配置重写为 `DD_*` 和 `dd.*` 命名，请在存放这些文件的文件夹中运行以下命令。第一条命令仅预览，第二条命令写入。只传入您实际拥有的文件，并使用您的 Compose 文件的真实文件名。
+
+```bash
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --dry-run --file .env --file compose.yaml
+
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --file .env --file compose.yaml
+```
 
 </details>
 

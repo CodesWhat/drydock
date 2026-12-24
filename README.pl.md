@@ -271,7 +271,7 @@ Większość narzędzi wymusza kompromis. Automatyczne aktualizacje (Ouroboros i
 | --- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 🔭  | **Wykrywanie najpierw na monitorze**                  | Obserwuje każdy działający kontener i zanim cokolwiek się wydarzy, klasyfikuje każdą dostępną aktualizację jako główną, pomocniczą, poprawkę lub podsumowanie. Nic się nie zmieni, dopóki tak nie powiesz.                                                                                                                                                                                                                                                                                                                                     |
 | 📦  | **27 Dostawcy rejestru**                              | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus i 16 innych. Publiczne i prywatne, w chmurze i na własnym serwerze, z TLS i uwierzytelnianiem dla poszczególnych rejestrów.                                                                                                                                                                                                                                                                                                                                     |
-| 🔔  | **34 wyzwalaczy**                                     | 28 kanałów powiadomień (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP i więcej) oraz Docker, Docker Compose, Portainer i akcje poleceń, z szablonami dla poszczególnych zdarzeń/dostawców, podglądem na żywo, filtrowaniem progów i trybem wsadowym.                                                                                                                                                                                                                                                                                               |
+| 🔔  | **34 wyzwalaczy**                                     | 28 kanałów powiadomień (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP i więcej) oraz Docker, Docker Compose, Portainer i akcje poleceń (oraz GitHub Dispatch i GitLab Pipeline od v1.9), z szablonami dla poszczególnych zdarzeń/dostawców, podglądem na żywo, filtrowaniem progów i trybem wsadowym.                                                                                                                                                                                                                                                                                               |
 | 🥊  | **Update Bouncer**                                    | Skanowanie pod kątem luk w zabezpieczeniach Trivy/Grype blokuje niebezpieczne aktualizacje przed ich wdrożeniem, z weryfikacją podpisu Cosign i generowaniem SBOM (CycloneDX i SPDX).                                                                                                                                                                                                                                                                                                                                                       |
 | ↩️  | **Kopia zapasowa obrazu i automatyczne przywracanie** | Wstępnie aktualizuj migawki obrazów z konfigurowalnym przechowywaniem, automatycznym przywracaniem w przypadku niepowodzenia kontroli stanu i ręcznym przywracaniem jednym kliknięciem z poziomu interfejsu użytkownika.                                                                                                                                                                                                                                                                                                                                       |
 | 🪝  | **Haki cyklu życia**                                  | Polecenia powłoki przed i po aktualizacji za pośrednictwem etykiet kontenerów, z limitami czasu dla poszczególnych haków i kontrolą przerwania w przypadku awarii.                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -293,13 +293,17 @@ Większość narzędzi wymusza kompromis. Automatyczne aktualizacje (Ouroboros i
 
 Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Niestandardowy · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic · Linode · Scaleway · ProGet
 
-### Akcje (4)
+### Akcje (6)
 
 Doker · Docker Compose · Portainer · Command
 
+Nowe w v1.9: GitHub Dispatch · GitLab Pipeline
+
 ### Powiadomienia (28)
 
-AMQP · Apprise · Bark · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NATS · NTFY · Opsgenie · PagerDuty · Prowl · Pushover · Rocket.Chat · Signal · Slack · SMTP · Telegram · Uptime Kuma · WhatsApp · XMPP · Zulip
+Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram
+
+Nowe w v1.9: AMQP · Bark · NATS · Opsgenie · PagerDuty · Prowl · Signal · Uptime Kuma · WhatsApp · XMPP · Zulip
 
 ### Uwierzytelnianie
 
@@ -339,7 +343,7 @@ Skanowanie pod kątem luk w zabezpieczeniach oparte na Trivy lub Grype blokuje n
 <tr><td>Filtrowanie progu aktualizacji (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Kolejność aktualizacji uwzględniająca zależności</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Watchery Swarm / Kubernetes / Nomad</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
-<tr><td>Kolejka oczekujących zatwierdzeń (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Kolejka oczekujących zatwierdzeń (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Kopia i przywracanie obrazów</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
 <tr><td>Hooki cyklu życia (przed/po)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
 <tr><td>Skanowanie podatności</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
@@ -384,7 +388,7 @@ Skanowanie pod kątem luk w zabezpieczeniach oparte na Trivy lub Grype blokuje n
 <tr><td>Monitorowanie digestów</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
 <tr><td>Filtrowanie progu aktualizacji (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
 <tr><td>Kolejność aktualizacji uwzględniająca zależności</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
-<tr><td>Kolejka oczekujących zatwierdzeń (v1.8 RC)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
+<tr><td>Kolejka oczekujących zatwierdzeń (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Kopia i przywracanie obrazów</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
 <tr><td>Skanowanie podatności</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
 <tr><td>Dziennik audytu</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
@@ -413,7 +417,19 @@ Skanowanie pod kątem luk w zabezpieczeniach oparte na Trivy lub Grype blokuje n
 <details>
 <summary><strong>Migracja z WUD (Co słychać w oknie dokowanym?)</strong></summary>
 
-Drydock v1.6 nie ładuje już zmiennych środowiskowych `WUD_*` ani etykiet `wud.*` w czasie wykonywania. Przepisz je przed uruchomieniem uaktualnionej usługi; stan utrwalony nadal migruje automatycznie. Użyj `docker exec -it drydock node dist/index.js config migrate --dry-run`, aby wyświetlić podgląd, a następnie `docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml`, aby przepisać konfigurację na nazewnictwo `DD_*` i `dd.*`.
+Drydock v1.6 nie ładuje już zmiennych środowiskowych `WUD_*` ani etykiet `wud.*` w czasie wykonywania. Przepisz je przed uruchomieniem uaktualnionej usługi; stan utrwalony nadal migruje automatycznie. Aby przepisać konfigurację na nazewnictwo `DD_*` i `dd.*`, uruchom to w folderze z Twoimi plikami. Pierwsze polecenie wyświetla podgląd, drugie zapisuje zmiany. Podaj tylko te pliki, które masz, i użyj prawdziwej nazwy swojego pliku Compose.
+
+```bash
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --dry-run --file .env --file compose.yaml
+
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
+  --file .env --file compose.yaml
+```
 
 </details>
 

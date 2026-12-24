@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
 
@@ -118,4 +118,67 @@ test('the translation guide explains maintainer keys and the post-merge sync', (
   assert.match(section, /upload_translations/u);
   assert.match(section, /after.*merge/iu);
   assert.match(section, /not generated Crowdin output/u);
+});
+
+const readmes = readdirSync('.').filter((name) => /^README(\.[\w-]+)?\.md$/u.test(name));
+
+function docsPages(root) {
+  return readdirSync(root, { recursive: true })
+    .filter((path) => path.endsWith('.mdx') && !path.startsWith('changelog'))
+    .map((path) => `${root}/${path}`);
+}
+
+test('config migrate is never run inside the running container', () => {
+  const pages = [
+    ...readmes,
+    ...docsPages('content/docs/current'),
+    ...docsPages('content/docs/v1.8'),
+  ];
+  const offenders = pages.filter((path) =>
+    /docker exec[^\n`]*config migrate/u.test(readFileSync(path, 'utf8').replaceAll('\\\n', ' ')),
+  );
+  assert.deepEqual(offenders, []);
+});
+
+test('the v1.8 archive does not install a release candidate', () => {
+  const pin = /codeswhat\/drydock:\d+\.\d+\.\d+-rc\./u;
+  assert.doesNotMatch(readFileSync('content/docs/v1.8/quickstart/index.mdx', 'utf8'), pin);
+  assert.deepEqual(
+    docsPages('content/docs/v1.8').filter((path) => pin.test(readFileSync(path, 'utf8'))),
+    [],
+  );
+});
+
+test('features that shipped in v1.8.0 are not labelled as a release candidate', () => {
+  const pages = [...readmes, ...docsPages('content/docs/current')];
+  assert.deepEqual(
+    pages.filter((path) => /v1\.8 RC\b/u.test(readFileSync(path, 'utf8'))),
+    [],
+  );
+});
+
+test('the README integration counts match the names listed', () => {
+  const integrations = readFileSync('README.md', 'utf8').split('id="supported-integrations"')[1];
+  for (const kind of ['Actions', 'Notifications']) {
+    const match = integrations.match(
+      new RegExp(`### ${kind} \\((\\d+)\\)\\n\\n(.+)\\n\\nNew in v1\\.9: (.+)\\n`, 'u'),
+    );
+    assert.ok(match, `${kind} must list the names each release line has`);
+    const [, count, earlier, added] = match;
+    assert.equal(`${earlier} · ${added}`.split(' · ').length, Number(count), kind);
+  }
+});
+
+test('config migrate examples never pass an absolute path, which the CLI rejects', () => {
+  const pages = [
+    ...readmes,
+    ...docsPages('content/docs/current'),
+    ...docsPages('content/docs/v1.8'),
+  ];
+  assert.deepEqual(
+    pages.filter((path) =>
+      /config migrate[^\n`]*--file \//u.test(readFileSync(path, 'utf8').replaceAll('\\\n', ' ')),
+    ),
+    [],
+  );
 });

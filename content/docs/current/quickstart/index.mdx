@@ -144,14 +144,20 @@ From 1.10 there's also an opt-in `-hardened` tag for each release (for example `
 
 If you are coming from What's Up Docker, migrate `WUD_*` environment variables and `wud.*` labels before starting v1.6 or later; those runtime aliases have been removed.
 
-To rewrite your local config to drydock naming (`DD_*` and `dd.*`), run:
+To rewrite your local config to drydock naming (`DD_*` and `dd.*`), run these from the folder that holds your files. The disposable container mounts that folder and runs as your user. Pass only the files you have, and use your Compose file's real name.
 
 ```bash
 # preview changes only
-docker exec -it drydock node dist/index.js config migrate --dry-run
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.9.0-rc.14 /home/node/app/dist/index.js config migrate \
+  --dry-run --file .env --file compose.yaml
 
-# apply changes to specific files
-docker exec -it drydock node dist/index.js config migrate --file .env --file compose.yaml
+# apply the same changes
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.9.0-rc.14 /home/node/app/dist/index.js config migrate \
+  --file .env --file compose.yaml
 ```
 
 `config migrate` reads/writes only local files in your deployment. It does not send usage data to external services.

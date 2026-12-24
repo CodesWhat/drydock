@@ -1,0 +1,156 @@
+{
+  "reason": "The v1.8.0 source docs still pinned v1.8.0-rc.18, named v1.7.1 as the latest stable release and ran config migrate inside the running container, which cannot see the files to rewrite.",
+  "imagePin": {
+    "from": "codeswhat/drydock:1.8.0-rc.18",
+    "to": "codeswhat/drydock:1.8.2"
+  },
+  "changes": [
+    {
+      "path": "configuration/index.mdx",
+      "startLine": 109,
+      "endLine": 109,
+      "beforeSha256": "20d08b7031da74665b1165f38400734dcd8567a39752484d086b9882f0470115",
+      "replacement": "      - 'dd.tag.include=^1\\.8\\.\\d+$$'\n"
+    },
+    {
+      "path": "configuration/self-update/index.mdx",
+      "startLine": 21,
+      "endLine": 21,
+      "beforeSha256": "13ad31100b72036afc88c3fb872b80dcdee69052b88290be29abc9bae90ce6ee",
+      "replacement": "The examples below pin the `1.8.2` image and explicitly discover newer `1.8.x` releases. Their `local` Docker action uses `AUTO=onauto` with `dd.action.include=local`, so self-updates are manually available and automatic installs remain opt-in through `dd.action.auto=local`. Other update eligibility and security gates still apply. See [action execution policy](/docs/configuration/triggers#common-trigger-configuration).\n"
+    },
+    {
+      "path": "configuration/self-update/index.mdx",
+      "startLine": 142,
+      "endLine": 142,
+      "beforeSha256": "20d08b7031da74665b1165f38400734dcd8567a39752484d086b9882f0470115",
+      "replacement": "      - 'dd.tag.include=^1\\.8\\.\\d+$$'\n"
+    },
+    {
+      "path": "configuration/self-update/index.mdx",
+      "startLine": 187,
+      "endLine": 187,
+      "beforeSha256": "20d08b7031da74665b1165f38400734dcd8567a39752484d086b9882f0470115",
+      "replacement": "      - 'dd.tag.include=^1\\.8\\.\\d+$$'\n"
+    },
+    {
+      "path": "configuration/self-update/index.mdx",
+      "startLine": 214,
+      "endLine": 214,
+      "beforeSha256": "20d08b7031da74665b1165f38400734dcd8567a39752484d086b9882f0470115",
+      "replacement": "      - 'dd.tag.include=^1\\.8\\.\\d+$$'\n"
+    },
+    {
+      "path": "deprecations/index.mdx",
+      "startLine": 8,
+      "endLine": 8,
+      "beforeSha256": "77cb21046095c86331c5c9d57d66ed42d145f4db6ca528b16158ab92cb2688ba",
+      "replacement": "This page lists every deprecated feature, the version it is removed in, and how to migrate. Removals in v1.5.0, v1.6.0, v1.7.0 and v1.8.0 have shipped; v1.8 is a stable release line, and the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest) is listed on GitHub. Until a removal ships, deprecated features continue to work. Detection methods and warning behavior vary by feature; check the applicable **Detection** row and the [detection summary](#detection-summary).\n"
+    },
+    {
+      "path": "deprecations/index.mdx",
+      "startLine": 77,
+      "endLine": 77,
+      "beforeSha256": "d8ca8043cb70ad7fb8c98e611d22f6a3b1c419cad1e48fcad3519671b839a55a",
+      "replacement": "| **Migration** | Rename all `wud.*` labels to `dd.*` in your compose files. Run the [disposable migration container](/docs/v1.8/quickstart#migrating-from-wud) from the folder that holds them |\n"
+    },
+    {
+      "path": "faq/index.mdx",
+      "startLine": 476,
+      "endLine": 476,
+      "beforeSha256": "ecee47f2e9cfa4968c996d256a47eb484ce85dccf06e1bb96e6b9f4391b96863",
+      "replacement": "To convert your configuration in place, use the built-in migration CLI. Run these from the folder that holds your files. The disposable container mounts that folder and runs as your user. Pass only the files you have, and use your Compose file's real name.\n"
+    },
+    {
+      "path": "faq/index.mdx",
+      "startLine": 480,
+      "endLine": 480,
+      "beforeSha256": "61a064648742894b8c2ccf38584b46cb21047e66d0b389a3361314c97c19d33f",
+      "replacement": "docker run --rm --entrypoint node --user \"$(id -u):$(id -g)\" \\\n  --mount \"type=bind,src=$PWD,dst=/migration\" --workdir /migration \\\n  codeswhat/drydock:1.8.2 /home/node/app/dist/index.js config migrate \\\n  --dry-run --file .env --file compose.yaml\n"
+    },
+    {
+      "path": "faq/index.mdx",
+      "startLine": 482,
+      "endLine": 483,
+      "beforeSha256": "1fdf65cb8706d1b6e1d90c48ae9ce1d33f9d31782da386bdd580cf6a81f07565",
+      "replacement": "# Apply the same changes\ndocker run --rm --entrypoint node --user \"$(id -u):$(id -g)\" \\\n  --mount \"type=bind,src=$PWD,dst=/migration\" --workdir /migration \\\n  codeswhat/drydock:1.8.2 /home/node/app/dist/index.js config migrate \\\n  --file .env --file compose.yaml\n"
+    },
+    {
+      "path": "index.mdx",
+      "startLine": 8,
+      "endLine": 8,
+      "beforeSha256": "e313adcd8c2bd145102de199f5a826624f0e97eb3f4924df6c98c8224e8c7409",
+      "replacement": "<Callout type=\"warn\">**These v1.8 docs pin `codeswhat/drydock:1.8.2`** in deployment examples. Before using it, check that [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest). You can also stay on [the v1.7 docs](/docs/v1.7/quickstart). Stop Drydock and back up the complete store directory before upgrading from v1.7: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. Read [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json) before upgrading.</Callout>\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 9,
+      "endLine": 9,
+      "beforeSha256": "61927699a3d55335afa8948de9991124321822a49223a141ebd03bd526bbf9b4",
+      "replacement": "**Before using these tags**, verify that [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).\n\n<Callout type=\"warn\">**These versioned examples pin the latest stable release (v1.8.2), `codeswhat/drydock:1.8.2`.** It includes the v1.8.1 security fixes and ignores registry lookup labels baked into container images. If you set `DD_EXPERIMENTAL_PORTWING=false` as a workaround on 1.8.0, you can remove it after upgrading. The [v1.7 docs](/docs/v1.7/quickstart) remain available for migration reference. Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 113,
+      "endLine": 114,
+      "beforeSha256": "37eb8002eb607bf6c31b0cb882a0d16ee772566eb18a4b432961e443cfc4e913",
+      "replacement": "| `1.8.2-rc.2` | Final 1.8.2 candidate, promoted unchanged to 1.8.2 GA |\n| `1.8-rc` | Rolling release-candidate channel; moves to the newest 1.8 candidate, currently `1.8.2-rc.2` |\n| `1.8.1-rc.1` | Final 1.8.1 candidate, promoted unchanged to the 1.8.1 GA on 2026-12-14 |\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 117,
+      "endLine": 117,
+      "beforeSha256": "e476f0957d557cee259513c68e7b7b477ba04a274e29a6f1665c73d9aafacb30",
+      "replacement": "| `1.8.2` | Immutable exact GA release, promoted unchanged from `1.8.2-rc.2` |\n| `1.8.1` | Immutable exact GA release, promoted unchanged from `1.8.1-rc.1`; best for reproducible deployments |\n| `1.8.0` | Earlier immutable GA release, superseded by the 1.8.1 security maintenance release |\n| `1.8` | Rolling stable minor channel for the current stable line; resolves to `1.8.2`; published only for GA releases |\n| `1.7.1` | Immutable exact GA release, promoted unchanged from `1.7.1-rc.7`; final release of the previous stable line |\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 119,
+      "endLine": 119,
+      "beforeSha256": "8dfe3326de8c470b304e68bb8a834fc07f8c4dcddee473f61379f92a82ada1cc",
+      "replacement": "| `1.7` | Rolling channel for the previous stable line; resolves to `1.7.1`; published only for GA releases |\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 122,
+      "endLine": 123,
+      "beforeSha256": "cd72b8af5b69dd7a46dc0f7ff24b82b073d310f728bcbe0fd0e1d25d961f8a56",
+      "replacement": "| `1` | Rolling stable major channel; resolves to `1.8.2`; published only for GA releases |\n| `latest` | Newest GA release; resolves to `1.8.2` and never points at a prerelease |\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 125,
+      "endLine": 125,
+      "beforeSha256": "4be47e39e307462209459349d670d63e050a148780982075196a33241763e694",
+      "replacement": "Use the exact version tag when reporting a regression. The 1.8.2 GA image retains the `1.8.2-rc.2` build identity because promotion reuses the tested image. Use `1.8-rc` only when you intentionally want each candidate cut without editing your Compose file.\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 135,
+      "endLine": 135,
+      "beforeSha256": "0a5200e9f728cb3f3c319a5aa71f0cdfd3f6e14ac64cda6bf7200856a105c6f6",
+      "replacement": "To rewrite your local config to drydock naming (`DD_*` and `dd.*`), run these from the folder that holds your files. The disposable container mounts that folder and runs as your user. Pass only the files you have, and use your Compose file's real name.\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 139,
+      "endLine": 139,
+      "beforeSha256": "0d0d881f029790e6e8b9d1322ea35a89371e11ca1a2e977286c89113954ea261",
+      "replacement": "docker run --rm --entrypoint node --user \"$(id -u):$(id -g)\" \\\n  --mount \"type=bind,src=$PWD,dst=/migration\" --workdir /migration \\\n  codeswhat/drydock:1.8.2 /home/node/app/dist/index.js config migrate \\\n  --dry-run --file .env --file compose.yaml\n"
+    },
+    {
+      "path": "quickstart/index.mdx",
+      "startLine": 141,
+      "endLine": 142,
+      "beforeSha256": "03790553c4a87b229843f490351371439adca5dead27a7e3181c9d5848d3c1b3",
+      "replacement": "# apply the same changes\ndocker run --rm --entrypoint node --user \"$(id -u):$(id -g)\" \\\n  --mount \"type=bind,src=$PWD,dst=/migration\" --workdir /migration \\\n  codeswhat/drydock:1.8.2 /home/node/app/dist/index.js config migrate \\\n  --file .env --file compose.yaml\n"
+    },
+    {
+      "path": "updates/index.mdx",
+      "startLine": 8,
+      "endLine": 8,
+      "beforeSha256": "54fba7b8bd70ba675435d4582e53f36808688993afe4e0e0dedf175180c650dd",
+      "replacement": "<Callout type=\"warn\">**Current release status:** v1.8 is a stable release line. See the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest). Stop Drydock and back up the complete store directory before upgrading from v1.7 or earlier. First startup migrates JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>\n"
+    }
+  ]
+}
