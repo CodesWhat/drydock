@@ -146,8 +146,7 @@ services:
   drydock:
     image: codeswhat/drydock
     depends_on:
-      sockguard:
-        condition: service_healthy
+      - sockguard
     volumes:
       - drydock-store:/store
     environment:
@@ -160,24 +159,22 @@ services:
 
   sockguard:
     image: codeswhat/sockguard
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./sockguard.yaml:/etc/sockguard/config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
     environment:
-      - SOCKGUARD_CONFIG_FILE=/etc/sockguard/config.yaml
-    healthcheck:
-      test: wget --spider http://localhost:2375/version || exit 1
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
+      - SOCKGUARD_LISTEN_ADDRESS=:2375
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
     restart: unless-stopped
 
 volumes:
   drydock-store:
 ```
 
-See sockguard's [`app/configs/drydock.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) preset for a starting `sockguard.yaml`.
+Set `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)`, save sockguard's [`drydock.yaml` preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) as `./sockguard.yaml`, and don't publish port `2375`.
 
 </details>
 

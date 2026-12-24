@@ -24,7 +24,7 @@ environment:
   - DD_WATCHER_LOCAL_PROXYWARNING=false
 ```
 
-Do this when the socket you mount is already a filtered one, for example a sockguard listener bind-mounted into the container. Drydock can't tell a proxy socket from the real one by looking at the path.
+Do this when the socket you mount is already a filtered one, for example a sockguard listener bind-mounted into the container. sockguard's own socket is private to UID 65532 by default and Drydock runs as UID 1000, so that takes extra permissions. The TCP setup below doesn't. Drydock can't tell a proxy socket from the real one by looking at the path.
 
 ## Set up sockguard
 

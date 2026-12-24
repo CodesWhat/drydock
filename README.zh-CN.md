@@ -143,8 +143,7 @@ services:
   drydock:
     image: codeswhat/drydock
     depends_on:
-      sockguard:
-        condition: service_healthy
+      - sockguard
     volumes:
       - drydock-store:/store
     environment:
@@ -157,24 +156,22 @@ services:
 
   sockguard:
     image: codeswhat/sockguard
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./sockguard.yaml:/etc/sockguard/config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
     environment:
-      - SOCKGUARD_CONFIG_FILE=/etc/sockguard/config.yaml
-    healthcheck:
-      test: wget --spider http://localhost:2375/version || exit 1
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
+      - SOCKGUARD_LISTEN_ADDRESS=:2375
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
     restart: unless-stopped
 
 volumes:
   drydock-store:
 ```
 
-请参阅 sockguard 的 [`app/configs/drydock.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) 预设，了解起始 `sockguard.yaml`。
+使用 `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)` 设置 `DOCKER_SOCK_GID`，将 sockguard 的 [`drydock.yaml` 预设](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml)保存为 `./sockguard.yaml`，并且不要发布 `2375` 端口。
 
 </details>
 

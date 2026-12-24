@@ -1,5 +1,5 @@
 {
-  "reason": "Stable 1.7.1 documentation derives from the exact promoted rc.7 source, with reviewed GA metadata and retained security-example corrections. The generated changelog includes the GA summary.",
+  "reason": "Stable 1.7.1 documentation derives from the exact promoted rc.7 source, with reviewed GA metadata and retained security-example corrections. The generated changelog includes the GA summary. The sockguard and Portwing Edge Compose examples are corrected so they start and connect.",
   "changes": [
     {
       "path": "configuration/authentications/oidc/index.mdx",
@@ -176,6 +176,62 @@
       "beforeSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "replacement": "\n## v1.7.1 Highlights - November 11, 2026\n\n1.7.1 is the stable maintenance release for the 1.7 line. It keeps anonymous volumes during updates, reconnects dependent containers, handles Compose includes, prevents include-filter downgrades and recognizes local images with Docker's containerd store. It also redacts recognized environment secrets in the JSON store and includes the runtime and dependency security fixes from the candidate series.\n\nGA promotes the exact signed rc.7 image. Its Expat and Git fixes ship with an owner-approved shorter soak; the release notes record the reason and candidate age. The image still reports `1.7.1-rc.7` as its build identity. Back up the store and upgrade traditional agents alongside the controller. This stays on JSON storage; SQLite arrives in 1.8. See [the full changelog](https://github.com/CodesWhat/drydock/blob/v1.7.1/CHANGELOG.md) and [release notes](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).\n",
       "kind": "release-metadata"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 66,
+      "endLine": 66,
+      "beforeSha256": "2af01250d5d7bdd781b8cb137615e4ebc92d402734749094348946977bc33c7b",
+      "replacement": "[sockguard](https://github.com/CodesWhat/sockguard) is a default-deny Docker socket filter from the same CodesWhat ecosystem as Drydock and portwing. Instead of an allowlist of environment flags, it ships a YAML preset built for this exact use case.\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 71,
+      "endLine": 71,
+      "beforeSha256": "1baacd31402d841a1d9dda47adbfaa1bd4da3b951e946cb1eae2f38806264504",
+      "replacement": "    image: codeswhat/sockguard\n    group_add:\n      - \"${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}\"\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 73,
+      "endLine": 74,
+      "beforeSha256": "ddfa9c77792884ffeb70470e02d031d9c7b130b963778a6e6c7265869917e0d4",
+      "replacement": "      - /var/run/docker.sock:/var/run/docker.sock:ro\n      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 76,
+      "endLine": 82,
+      "beforeSha256": "94c60dd1eca7513259eaaf507916900125474e8b95d2188da8a74d5a12850c6b",
+      "replacement": "      - SOCKGUARD_LISTEN_ADDRESS=:2375\n      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true\n      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true\n    restart: unless-stopped\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 87,
+      "endLine": 88,
+      "beforeSha256": "6a56a1e82e2b1369835a088e523d959a21bf5a1cdba9f3c086bd53fb50ee38ce",
+      "replacement": "      - sockguard\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 92,
+      "endLine": 92,
+      "beforeSha256": "47c06c561d5c327343685268a46b3391f3998eee890d2be51f0d21cc4a53ae6d",
+      "replacement": "```\n\nSet `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)`, save sockguard's [`drydock.yaml` preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) as `./sockguard.yaml`, and don't publish port `2375`.\n"
+    },
+    {
+      "path": "configuration/agents/index.mdx",
+      "startLine": 52,
+      "endLine": 52,
+      "beforeSha256": "1531e260398ad610914dfc28f048d39264ba7d503278dd2f8bb1c4c14b499d98",
+      "replacement": "    restart: unless-stopped\n    group_add:\n      - \"${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}\"\n"
+    },
+    {
+      "path": "configuration/agents/index.mdx",
+      "startLine": 68,
+      "endLine": 68,
+      "beforeSha256": "47c06c561d5c327343685268a46b3391f3998eee890d2be51f0d21cc4a53ae6d",
+      "replacement": "```\n\nPortwing runs as UID 65532 and refuses a world-readable key, so give it ownership of the key with `sudo chown 65532:65532 portwing_ed25519.pem && sudo chmod 0400 portwing_ed25519.pem`. Set `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)` so it can reach the Docker socket.\n"
     }
   ]
 }

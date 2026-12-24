@@ -1,10 +1,24 @@
 {
-  "reason": "The v1.8.0 source docs still pinned v1.8.0-rc.18, named v1.7.1 as the latest stable release and ran config migrate inside the running container, which cannot see the files to rewrite.",
+  "reason": "The v1.8.0 source docs still pinned v1.8.0-rc.18, named v1.7.1 as the latest stable release and ran config migrate inside the running container, which cannot see the files to rewrite. Its sockguard and Portwing Edge Compose examples could not start or connect.",
   "imagePin": {
     "from": "codeswhat/drydock:1.8.0-rc.18",
     "to": "codeswhat/drydock:1.8.2"
   },
   "changes": [
+    {
+      "path": "configuration/agents/index.mdx",
+      "startLine": 91,
+      "endLine": 91,
+      "beforeSha256": "1531e260398ad610914dfc28f048d39264ba7d503278dd2f8bb1c4c14b499d98",
+      "replacement": "    restart: unless-stopped\n    group_add:\n      - \"${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}\"\n"
+    },
+    {
+      "path": "configuration/agents/index.mdx",
+      "startLine": 107,
+      "endLine": 107,
+      "beforeSha256": "47c06c561d5c327343685268a46b3391f3998eee890d2be51f0d21cc4a53ae6d",
+      "replacement": "```\n\nPortwing runs as UID 65532 and refuses a world-readable key, so give it ownership of the key with `sudo chown 65532:65532 portwing_ed25519.pem && sudo chmod 0400 portwing_ed25519.pem`. Set `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)` so it can reach the Docker socket.\n"
+    },
     {
       "path": "configuration/index.mdx",
       "startLine": 109,
@@ -74,6 +88,48 @@
       "endLine": 483,
       "beforeSha256": "1fdf65cb8706d1b6e1d90c48ae9ce1d33f9d31782da386bdd580cf6a81f07565",
       "replacement": "# Apply the same changes\ndocker run --rm --entrypoint node --user \"$(id -u):$(id -g)\" \\\n  --mount \"type=bind,src=$PWD,dst=/migration\" --workdir /migration \\\n  codeswhat/drydock:1.8.2 /home/node/app/dist/index.js config migrate \\\n  --file .env --file compose.yaml\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 66,
+      "endLine": 66,
+      "beforeSha256": "2af01250d5d7bdd781b8cb137615e4ebc92d402734749094348946977bc33c7b",
+      "replacement": "[sockguard](https://github.com/CodesWhat/sockguard) is a default-deny Docker socket filter from the same CodesWhat ecosystem as Drydock and portwing. Instead of an allowlist of environment flags, it ships a YAML preset built for this exact use case.\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 71,
+      "endLine": 71,
+      "beforeSha256": "1baacd31402d841a1d9dda47adbfaa1bd4da3b951e946cb1eae2f38806264504",
+      "replacement": "    image: codeswhat/sockguard\n    group_add:\n      - \"${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}\"\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 73,
+      "endLine": 74,
+      "beforeSha256": "ddfa9c77792884ffeb70470e02d031d9c7b130b963778a6e6c7265869917e0d4",
+      "replacement": "      - /var/run/docker.sock:/var/run/docker.sock:ro\n      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 76,
+      "endLine": 82,
+      "beforeSha256": "94c60dd1eca7513259eaaf507916900125474e8b95d2188da8a74d5a12850c6b",
+      "replacement": "      - SOCKGUARD_LISTEN_ADDRESS=:2375\n      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true\n      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true\n    restart: unless-stopped\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 87,
+      "endLine": 88,
+      "beforeSha256": "6a56a1e82e2b1369835a088e523d959a21bf5a1cdba9f3c086bd53fb50ee38ce",
+      "replacement": "      - sockguard\n"
+    },
+    {
+      "path": "guides/security/index.mdx",
+      "startLine": 92,
+      "endLine": 92,
+      "beforeSha256": "47c06c561d5c327343685268a46b3391f3998eee890d2be51f0d21cc4a53ae6d",
+      "replacement": "```\n\nSet `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)`, save sockguard's [`drydock.yaml` preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) as `./sockguard.yaml`, and don't publish port `2375`.\n"
     },
     {
       "path": "index.mdx",

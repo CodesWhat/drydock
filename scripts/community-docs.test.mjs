@@ -182,3 +182,89 @@ test('config migrate examples never pass an absolute path, which the CLI rejects
     [],
   );
 });
+
+const installDocs = [
+  ...readmes,
+  ...['current', 'v1.6', 'v1.7', 'v1.8'].flatMap((version) => docsPages(`content/docs/${version}`)),
+];
+const getStartedPath = 'apps/web/src/components/get-started.tsx';
+
+function yamlBlocks(path) {
+  return [...readFileSync(path, 'utf8').matchAll(/^```yaml[^\n]*\n(.*?)^```/gmsu)].map(
+    (match) => match[1],
+  );
+}
+
+// Flattens the JSX of the hardened snippet back into the YAML a visitor sees.
+function getStartedCompose() {
+  const snippet = readFileSync(getStartedPath, 'utf8')
+    .split('function SecureSnippet')[1]
+    .split(/<code[^>]*>/u)[1]
+    .split('</code>')[0];
+  return snippet
+    .split('\n')
+    .map((line) => line.trim())
+    .join('')
+    .replaceAll('{SITE_CONFIG.dockerImage}', 'codeswhat/drydock')
+    .replace(/<\/?span[^>]*>/gu, '')
+    .replace(/\{(["'])((?:\\.|(?!\1)[^\\])*)\1\}/gu, (_, quote, body) =>
+      quote === "'" ? body : JSON.parse(`"${body}"`),
+    )
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>');
+}
+
+test('no install example uses a sockguard setting or policy path that is ignored', () => {
+  assert.deepEqual(
+    [...installDocs, getStartedPath].filter((path) =>
+      /SOCKGUARD_CONFIG_FILE|\/etc\/sockguard\/config\.yaml/u.test(readFileSync(path, 'utf8')),
+    ),
+    [],
+  );
+});
+
+test('every compose example that runs sockguard can start and be reached', () => {
+  const examples = [
+    ...installDocs.flatMap((path) => yamlBlocks(path).map((block) => [path, block])),
+    [getStartedPath, getStartedCompose()],
+  ].filter(([, block]) => /image:\s*codeswhat\/sockguard/u.test(block));
+  // 8 READMEs, the current socket-proxy guide, 4 security guides and the website.
+  assert.equal(examples.length, 14);
+  for (const [path, block] of examples) {
+    const { services } = parse(block);
+    const { sockguard } = services;
+    assert.ok(
+      sockguard.environment.some((entry) => entry.startsWith('SOCKGUARD_LISTEN_ADDRESS=')),
+      `${path}: listen address`,
+    );
+    assert.ok(sockguard.group_add?.length, `${path}: group_add`);
+    assert.ok(
+      sockguard.volumes.some((volume) => volume.includes(':/etc/sockguard/sockguard.yaml')),
+      `${path}: policy mount`,
+    );
+    assert.equal(sockguard.healthcheck, undefined, `${path}: the image has no shell or wget`);
+    assert.notEqual(
+      services.drydock?.depends_on?.sockguard?.condition,
+      'service_healthy',
+      `${path}: depends_on`,
+    );
+  }
+});
+
+test('the Portwing Edge example can read the socket and its key', () => {
+  for (const version of ['current', 'v1.6', 'v1.7', 'v1.8']) {
+    const path = `content/docs/${version}/configuration/agents/index.mdx`;
+    const block = yamlBlocks(path).find((yaml) =>
+      yaml.includes('image: ghcr.io/codeswhat/portwing'),
+    );
+    assert.ok(block, path);
+    assert.ok(parse(block).services.portwing.group_add?.length, `${path}: group_add`);
+    assert.match(
+      readFileSync(path, 'utf8'),
+      /sudo chown 65532:65532 portwing_ed25519\.pem && sudo chmod 0400 portwing_ed25519\.pem/u,
+      path,
+    );
+  }
+});
