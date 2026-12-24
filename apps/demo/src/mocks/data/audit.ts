@@ -355,3 +355,7 @@ export const auditEntries: AuditEntry[] = [
     details: 'Rolled back to jellyfin/jellyfin:10.10.0',
   },
 ];
+
+export function recordAuditEntry(entry: AuditEntry): void {
+  auditEntries.unshift(entry);
+}

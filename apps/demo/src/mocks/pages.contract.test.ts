@@ -1,8 +1,14 @@
 import { setupServer } from 'msw/node';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { agents } from './data/agents';
+import { auditEntries } from './data/audit';
 import { containers } from './data/containers';
+import { resetOperations } from './data/operations';
+import { subscribeDemoEvents } from './events';
 import { handlers } from './handlers';
+import { resetApprovals } from './handlers/approvals';
+import { resetImageInventory } from './handlers/images';
+import { FakeEventSource } from './sse';
 
 const server = setupServer(...handlers);
 
@@ -14,6 +20,15 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterAll(() => server.close());
+
+// Finished updates rewrite the mock state, so every test starts from a fresh copy.
+const seedContainers = structuredClone(containers);
+const seedAudit = [...auditEntries];
+beforeEach(() => {
+  resetOperations();
+  containers.splice(0, containers.length, ...structuredClone(seedContainers));
+  auditEntries.splice(0, auditEntries.length, ...seedAudit);
+});
 
 const base = 'http://localhost';
 const jsonHeaders = { 'Content-Type': 'application/json' };
@@ -288,7 +303,7 @@ describe('container actions contract', () => {
         operationId: expect.any(String),
       },
     ]);
-    expect(result.rejected.map((r: { statusCode: number }) => r.statusCode)).toEqual([409, 404]);
+    expect(result.rejected.map((r: { statusCode: number }) => r.statusCode)).toEqual([400, 404]);
 
     const operation = await getJson(`/api/v1/update-operations/${result.accepted[0].operationId}`);
     expect(operation).toMatchObject({
@@ -956,5 +971,211 @@ describe('dashboard update history', () => {
   test('defaults to a month and rejects invalid ranges', async () => {
     expect((await getJson('/api/v1/operations/summary')).range).toBe('30d');
     expect((await fetch(`${base}/api/v1/operations/summary?range=2d`)).status).toBe(400);
+  });
+});
+
+describe('finished updates', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    resetApprovals();
+    resetImageInventory();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const byName = (name: string) => {
+    const found = containers.find((c) => c.name === name);
+    if (!found) throw new Error(`no demo container named ${name}`);
+    return found;
+  };
+  const finish = () => vi.advanceTimersByTimeAsync(4_000);
+  const singleUpdate = (id: string) => postJson(`/api/v1/containers/${id}/update`, {});
+  const bulkUpdate = async (...ids: string[]) =>
+    (await postJson('/api/v1/containers/update', { containerIds: ids })).json();
+  const pendingCount = async () => {
+    const { data } = await getJson('/api/v1/containers');
+    return data.filter((c: { updateAvailable: boolean }) => c.updateAvailable).length;
+  };
+
+  function expectUpdated(container: Record<string, any>, tag: string) {
+    expect(container.image.tag.value).toBe(tag);
+    expect(container.updateAvailable).toBe(false);
+    expect(container).not.toHaveProperty('result');
+    expect(container).not.toHaveProperty('updateKind');
+    expect(container).not.toHaveProperty('updateDetectedAt');
+    expect(container.security.updateScan).toBeUndefined();
+  }
+
+  test.each(['single', 'bulk'])('%s update moves the container to the new tag', async (route) => {
+    const { id } = byName('authelia');
+    const before = await pendingCount();
+    const newScan = byName('authelia').security.updateScan;
+    if (route === 'single') {
+      const body = await (await singleUpdate(id)).json();
+      expect(body).toEqual({
+        success: true,
+        action: 'update',
+        id,
+        operationId: expect.any(String),
+      });
+      expect(await getJson(`/api/v1/update-operations/${body.operationId}`)).toMatchObject({
+        status: 'queued',
+        fromVersion: '4.38.16',
+        toVersion: '4.39.0',
+      });
+    } else {
+      expect((await bulkUpdate(id)).accepted).toHaveLength(1);
+    }
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect((await getJson(`/api/v1/containers/${id}`)).updateAvailable).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+
+    // Nothing polled the operation: the container read alone has to show it.
+    const after = await getJson(`/api/v1/containers/${id}`);
+    expectUpdated(after, '4.39.0');
+    expect(after.security.scan).toEqual(newScan);
+    expect(await pendingCount()).toBe(before - 1);
+    const { statuses } = await getJson('/api/v1/containers/recent-status');
+    expect(statuses).not.toHaveProperty(id);
+    const groups = await getJson('/api/v1/containers/groups');
+    const member = groups.data
+      .flatMap((group: { containers: { id: string }[] }) => group.containers)
+      .find((c: { id: string }) => c.id === id);
+    expect(member.updateAvailable).toBe(false);
+  });
+
+  test('a cancelled update changes nothing', async () => {
+    const { id } = byName('grafana');
+    const { operationId } = await (await singleUpdate(id)).json();
+    await send('POST', `/api/v1/operations/${operationId}/cancel`);
+    await finish();
+    const after = await getJson(`/api/v1/containers/${id}`);
+    expect(after.image.tag.value).toBe('11.3.0');
+    expect(after.updateAvailable).toBe(true);
+    expect((await singleUpdate(id)).status).toBe(200);
+  });
+
+  test('a restart entry in a dependency chain changes nothing', async () => {
+    const { id } = byName('authelia');
+    const ran = await (
+      await send(
+        'POST',
+        `/api/v1/dependency-groups/${id}/update`,
+        {},
+        { 'X-DD-Confirm-Action': 'dependency-group-update' },
+      )
+    ).json();
+    expect(ran.accepted).toEqual([expect.objectContaining({ actionKind: 'restart' })]);
+    await finish();
+    const after = await getJson(`/api/v1/containers/${id}`);
+    expect(after.image.tag.value).toBe('4.38.16');
+    expect(after.updateAvailable).toBe(true);
+  });
+
+  test('refuses a second request while one is active and once nothing is pending', async () => {
+    const { id } = byName('grafana');
+    await singleUpdate(id);
+    const queued = await singleUpdate(id);
+    expect(queued.status).toBe(409);
+    expect(await queued.json()).toEqual({ error: 'Container update already queued' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await bulkUpdate(id)).rejected).toEqual([
+      expect.objectContaining({
+        statusCode: 409,
+        message: 'Container update already in progress',
+      }),
+    ]);
+    await finish();
+    const done = await singleUpdate(id);
+    expect(done.status).toBe(400);
+    expect(await done.json()).toEqual({ error: 'No update available for this container' });
+    expect((await bulkUpdate(id)).rejected).toEqual([
+      expect.objectContaining({
+        statusCode: 400,
+        message: 'No update available for this container',
+      }),
+    ]);
+  });
+
+  test('applies once and records it in history, backups and the audit log', async () => {
+    const { id } = byName('grafana');
+    const applied: unknown[] = [];
+    const unsubscribe = subscribeDemoEvents((type) => {
+      if (type === 'update-applied') applied.push(type);
+    });
+    const { operationId } = await (await singleUpdate(id)).json();
+    await finish();
+    await getJson(`/api/v1/update-operations/${operationId}`);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await getJson(`/api/v1/update-operations/${operationId}`);
+    unsubscribe();
+    expect(applied).toHaveLength(1);
+
+    const history = await getJson(`/api/v1/containers/${id}/update-operations`);
+    expect(history.data.filter((op: { id: string }) => op.id === operationId)).toEqual([
+      expect.objectContaining({ status: 'succeeded', fromVersion: '11.3.0', toVersion: '11.4.0' }),
+    ]);
+    const backups = await getJson(`/api/v1/containers/${id}/backups`);
+    expect(backups.data[0]).toMatchObject({ imageTag: '11.3.0' });
+    const audit = await getJson('/api/v1/audit?limit=1&container=grafana');
+    expect(audit.data[0]).toMatchObject({
+      action: 'update-applied',
+      fromVersion: '11.3.0',
+      toVersion: '11.4.0',
+    });
+  });
+
+  test('clears the pending approval and moves the image inventory', async () => {
+    const { id } = byName('grafana');
+    const pending = () => getJson(`/api/v1/approvals?status=pending&containerId=${id}`);
+    expect((await pending()).total).toBe(1);
+    await singleUpdate(id);
+    await finish();
+    expect((await pending()).total).toBe(0);
+    const images = await getJson('/api/v1/images');
+    const use = (tag: string) =>
+      images.data.find((image: { repoTags: string[] }) =>
+        image.repoTags.includes(`grafana/grafana:${tag}`),
+      )?.containers;
+    expect(use('11.4.0')).toBe(1);
+    expect(use('11.3.0')).toBe(0);
+  });
+
+  test('approving an update runs it', async () => {
+    const { id } = byName('jellyfin');
+    const list = await getJson(`/api/v1/approvals?status=pending&containerId=${id}`);
+    const approved = await (
+      await postJson(`/api/v1/approvals/${list.data[0].id}/approve`, {})
+    ).json();
+    await finish();
+    expectUpdated(await getJson(`/api/v1/containers/${id}`), '10.10.6');
+    expect(await getJson(`/api/v1/update-operations/${approved.operationId}`)).toMatchObject({
+      status: 'succeeded',
+    });
+  });
+
+  test('the event stream reports each step and the updated container', async () => {
+    const { id } = byName('grafana');
+    const source = new FakeEventSource('/api/v1/events/ui');
+    const seen: Array<[string, any]> = [];
+    for (const type of [
+      'dd:update-operation-changed',
+      'dd:update-applied',
+      'dd:container-updated',
+    ]) {
+      source.addEventListener(type, (event) => seen.push([type, JSON.parse(event.data)]));
+    }
+    await Promise.resolve();
+    await singleUpdate(id);
+    await finish();
+    source.close();
+
+    expect(
+      seen.map(([type, data]) =>
+        data.status && type === 'dd:update-operation-changed' ? data.status : type,
+      ),
+    ).toEqual(['queued', 'in-progress', 'succeeded', 'dd:update-applied', 'dd:container-updated']);
+    expect(seen.at(-1)?.[1]).toMatchObject({ id, updateAvailable: false });
   });
 });

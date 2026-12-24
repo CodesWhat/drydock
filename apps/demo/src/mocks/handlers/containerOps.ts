@@ -1,104 +1,23 @@
 import { HttpResponse, http } from 'msw';
 import type { OperationsSummary, OperationsSummaryRange } from '@/services/operations';
-import type { ApiContainerUpdateOperation } from '@/types/api';
 import { containers } from '../data/containers';
 import { dependencyEdges } from '../data/dependencies';
+import {
+  allOperations,
+  cancelOperation,
+  type DemoContainer,
+  getOperation,
+  startOperation,
+  updateRejection,
+  viewOperation,
+} from '../data/operations';
 import { confirmationMissing, errorResponse } from './errors';
 import { readJsonRecord } from './json';
 
-type DemoContainer = (typeof containers)[number];
-
 const BULK_MAX_IDS = 200;
-const OPERATOR_CANCELLED = 'Cancelled by operator';
-const QUEUED_MS = 1_000;
-const IN_PROGRESS_MS = 4_000;
-
-interface StoredOperation {
-  id: string;
-  containerId: string;
-  containerName: string;
-  fromVersion: string;
-  toVersion: string;
-  createdAtMs: number;
-  cancelledAtMs?: number;
-}
-
-const operations = new Map<string, StoredOperation>();
-let operationCounter = 0;
 
 function findContainer(id: string | readonly string[] | undefined): DemoContainer | undefined {
   return containers.find((container) => container.id === id);
-}
-
-function startOperation(container: DemoContainer): string {
-  operationCounter += 1;
-  const id = `demo-op-${container.name}-${operationCounter}`;
-  operations.set(id, {
-    id,
-    containerId: container.id,
-    containerName: container.name,
-    fromVersion: container.image.tag.value,
-    toVersion: container.result?.tag ?? container.image.tag.value,
-    createdAtMs: Date.now(),
-  });
-  return id;
-}
-
-function viewOperation(op: StoredOperation): ApiContainerUpdateOperation {
-  const base = {
-    id: op.id,
-    kind: 'container-update' as const,
-    containerId: op.containerId,
-    containerName: op.containerName,
-    fromVersion: op.fromVersion,
-    toVersion: op.toVersion,
-    createdAt: new Date(op.createdAtMs).toISOString(),
-  };
-  if (op.cancelledAtMs !== undefined) {
-    const at = new Date(op.cancelledAtMs).toISOString();
-    return {
-      ...base,
-      status: 'rolled-back',
-      phase: 'rolled-back',
-      rollbackReason: 'cancelled',
-      lastError: OPERATOR_CANCELLED,
-      updatedAt: at,
-      completedAt: at,
-    };
-  }
-  const age = Date.now() - op.createdAtMs;
-  if (age < QUEUED_MS) {
-    return { ...base, status: 'queued', phase: 'queued', updatedAt: base.createdAt };
-  }
-  if (age < IN_PROGRESS_MS) {
-    return {
-      ...base,
-      status: 'in-progress',
-      phase: 'pulling',
-      updatedAt: new Date(op.createdAtMs + QUEUED_MS).toISOString(),
-    };
-  }
-  const done = new Date(op.createdAtMs + IN_PROGRESS_MS).toISOString();
-  return { ...base, status: 'succeeded', phase: 'succeeded', updatedAt: done, completedAt: done };
-}
-
-/** Ids minted by the older single-container handlers (`demo-update-<id>`, `demo-op-...`). */
-function synthesizeFinishedOperation(id: string): ApiContainerUpdateOperation | undefined {
-  if (!id.startsWith('demo-')) return undefined;
-  const at = new Date().toISOString();
-  return {
-    id,
-    kind: 'container-update',
-    status: 'succeeded',
-    phase: 'succeeded',
-    createdAt: at,
-    updatedAt: at,
-    completedAt: at,
-  };
-}
-
-function hasUpdate(container: DemoContainer): boolean {
-  return Boolean(container.updateAvailable && container.result?.tag);
 }
 
 function buildGraph() {
@@ -189,7 +108,7 @@ function demoHistory(range: OperationsSummaryRange): OperationsSummary {
       failed: Number(day % 9 === 0),
     };
   });
-  for (const op of operations.values()) {
+  for (const op of allOperations()) {
     const result = viewOperation(op);
     if (!result.completedAt) continue;
     const bucket = days[Math.floor((Date.parse(result.completedAt) - start) / dayMs)];
@@ -245,6 +164,7 @@ export const containerOpsHandlers = [
     }> = [];
     for (const id of new Set(ids as string[])) {
       const container = findContainer(id);
+      const rejection = container && updateRejection(container);
       if (!container) {
         rejected.push({
           containerId: id,
@@ -252,13 +172,8 @@ export const containerOpsHandlers = [
           statusCode: 404,
           message: 'Container not found',
         });
-      } else if (!hasUpdate(container)) {
-        rejected.push({
-          containerId: id,
-          containerName: container.name,
-          statusCode: 409,
-          message: 'No update available',
-        });
+      } else if (rejection) {
+        rejected.push({ containerId: id, containerName: container.name, ...rejection });
       } else {
         accepted.push({
           containerId: id,
@@ -275,25 +190,19 @@ export const containerOpsHandlers = [
   }),
 
   http.get('/api/v1/update-operations/:id', ({ params }) => {
-    const id = String(params.id);
-    const stored = operations.get(id);
-    const view = stored ? viewOperation(stored) : synthesizeFinishedOperation(id);
-    if (!view) return errorResponse(404, 'Operation not found');
-    return HttpResponse.json(view);
+    const stored = getOperation(String(params.id));
+    if (!stored) return errorResponse(404, 'Operation not found');
+    return HttpResponse.json(viewOperation(stored));
   }),
 
   http.post('/api/v1/operations/:id/cancel', ({ params }) => {
-    const stored = operations.get(String(params.id));
-    if (!stored) {
-      const synthetic = synthesizeFinishedOperation(String(params.id));
-      if (!synthetic) return errorResponse(404, 'Operation not found');
-      return errorResponse(409, 'Operation is not active', { status: synthetic.status });
-    }
+    const stored = getOperation(String(params.id));
+    if (!stored) return errorResponse(404, 'Operation not found');
     const current = viewOperation(stored);
     if (current.status !== 'queued' && current.status !== 'in-progress') {
       return errorResponse(409, 'Operation is not active', { status: current.status });
     }
-    stored.cancelledAtMs = Date.now();
+    cancelOperation(stored);
     return HttpResponse.json(
       { data: viewOperation(stored) },
       { status: current.status === 'queued' ? 200 : 202 },
@@ -353,21 +262,19 @@ export const containerOpsHandlers = [
     for (const wave of waves) {
       for (const entry of wave.containers) {
         const container = findContainer(entry.id);
-        if (container && (entry.actionKind === 'restart' || hasUpdate(container))) {
+        if (!container) continue;
+        const restartOnly = entry.actionKind === 'restart';
+        const rejection = updateRejection(container, restartOnly);
+        if (!rejection) {
           accepted.push({
             containerId: entry.id,
             containerName: entry.name,
-            operationId: startOperation(container),
+            operationId: startOperation(container, restartOnly),
             wave: wave.index,
             actionKind: entry.actionKind,
           });
         } else {
-          rejected.push({
-            containerId: entry.id,
-            containerName: entry.name,
-            statusCode: 409,
-            message: 'No update available',
-          });
+          rejected.push({ containerId: entry.id, containerName: entry.name, ...rejection });
         }
       }
     }

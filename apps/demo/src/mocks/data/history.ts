@@ -45,7 +45,25 @@ function runsFor(name: string) {
   return container ? { container, runs: historyByContainer[name] ?? [] } : undefined;
 }
 
-export function backupsFor(containerId: string) {
+/** Updates finished in this session, newest first. */
+const recorded: Array<{ operation: ApiContainerUpdateOperation; imageName: string }> = [];
+
+export function recordRun(operation: ApiContainerUpdateOperation, imageName: string): void {
+  recorded.unshift({
+    operation: { ...operation, triggerName: 'docker.local' },
+    imageName,
+  });
+}
+
+export function clearRecordedRuns(): void {
+  recorded.length = 0;
+}
+
+function recordedFor(containerId: string) {
+  return recorded.filter((run) => run.operation.containerId === containerId);
+}
+
+function seededBackups(containerId: string) {
   const match = containers.find((candidate) => candidate.id === containerId);
   const found = match ? runsFor(match.name) : undefined;
   if (!found) return [];
@@ -63,7 +81,29 @@ export function backupsFor(containerId: string) {
     .reverse();
 }
 
+export function backupsFor(containerId: string) {
+  return [
+    ...recordedFor(containerId).map(({ operation, imageName }) => ({
+      id: `bkp-${operation.containerName}-${operation.fromVersion}`,
+      containerId,
+      containerName: operation.containerName,
+      imageName,
+      imageTag: operation.fromVersion,
+      timestamp: operation.completedAt,
+      triggerName: 'docker.local',
+    })),
+    ...seededBackups(containerId),
+  ];
+}
+
 export function updateOperationsFor(containerId: string): ApiContainerUpdateOperation[] {
+  return [
+    ...recordedFor(containerId).map((run) => run.operation),
+    ...seededOperations(containerId),
+  ];
+}
+
+function seededOperations(containerId: string): ApiContainerUpdateOperation[] {
   const match = containers.find((candidate) => candidate.id === containerId);
   const found = match ? runsFor(match.name) : undefined;
   if (!found) return [];

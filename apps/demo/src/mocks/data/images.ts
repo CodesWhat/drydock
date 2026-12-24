@@ -59,6 +59,29 @@ export function createImageInventory(): ImageInventoryItem[] {
   return [...current, ...leftovers].sort((a, b) => b.size - a.size || a.id.localeCompare(b.id));
 }
 
+/** Move one container's use from the old image to the newly pulled one. */
+export function applyImageUpdate(
+  inventory: ImageInventoryItem[],
+  name: string,
+  from: string,
+  to: string,
+): void {
+  const previous = inventory.find((item) => item.repoTags.includes(`${name}:${from}`));
+  if (previous && previous.containers > 0) {
+    previous.containers -= 1;
+    previous.reclaimable = previous.containers === 0 ? previous.size : 0;
+    previous.lastSeen = new Date().toISOString();
+  }
+  const next = inventory.find((item) => item.repoTags.includes(`${name}:${to}`));
+  if (next) {
+    next.containers += 1;
+    next.reclaimable = 0;
+    return;
+  }
+  inventory.push(image(`${name}:${to}`, { containers: 1, ageDays: 1 }));
+  inventory.sort((a, b) => b.size - a.size || a.id.localeCompare(b.id));
+}
+
 export const imageHosts: ImageHostSummary[] = [
   { id: 'docker.local', name: 'local', supported: true },
   {

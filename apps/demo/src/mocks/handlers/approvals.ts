@@ -2,6 +2,9 @@ import { HttpResponse, http } from 'msw';
 import type { ApprovalRecord, ApprovalStatusFilter } from '@/services/approval';
 import { daysToMs } from '../../utils/time';
 import { createApprovalSeed } from '../data/approvals';
+import { containers } from '../data/containers';
+import { startOperation, updateRejection } from '../data/operations';
+import { publishDemoEvent, subscribeDemoEvents } from '../events';
 import { readJsonRecord } from './json';
 
 const approvals = createApprovalSeed();
@@ -13,6 +16,29 @@ const BULK_ACTIONS = new Set(['approve', 'reject']);
 const decidedBy = 'demo';
 
 type DecisionBody = Record<string, unknown>;
+
+export function resetApprovals(): void {
+  approvals.splice(0, approvals.length, ...createApprovalSeed());
+}
+
+// An update that has been applied leaves nothing to approve.
+subscribeDemoEvents((type, payload) => {
+  if (type !== 'update-applied') return;
+  const { containerId } = payload as { containerId: string };
+  for (let index = approvals.length - 1; index >= 0; index -= 1) {
+    const record = approvals[index];
+    if (record.containerId !== containerId) continue;
+    if (record.decision !== 'pending' && record.decision !== 'deferred') continue;
+    approvals.splice(index, 1);
+    publishDemoEvent('approval-resolved', {
+      id: record.id,
+      containerId,
+      containerName: record.containerName,
+      decision: record.decision,
+      pendingCount: countApprovals().pending,
+    });
+  }
+});
 
 function error(status: number, message: string) {
   return HttpResponse.json({ error: message }, { status });
@@ -84,14 +110,17 @@ function decide(
   if (record.decision !== 'pending') {
     return { statusCode: 409, message: 'Approval already decided' };
   }
+  const container = containers.find((c) => c.id === record.containerId);
+  if (decision === 'approved' && container) {
+    const rejection = updateRejection(container);
+    if (rejection) return rejection;
+    record.operationId = startOperation(container);
+  }
   record.decision = decision;
   record.decidedAt = new Date().toISOString();
   record.decidedBy = decidedBy;
   if (note !== undefined) record.decisionNote = note;
   if (deferredUntil !== undefined) record.deferredUntil = deferredUntil;
-  if (decision === 'approved') {
-    record.operationId = `demo-op-${record.containerName}-${Date.now()}`;
-  }
   return { record };
 }
 

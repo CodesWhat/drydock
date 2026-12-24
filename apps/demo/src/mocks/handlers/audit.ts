@@ -1,8 +1,6 @@
 import { HttpResponse, http } from 'msw';
 import { auditEntries } from '../data/audit';
 
-const newestFirst = [...auditEntries].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-
 export const auditHandlers = [
   http.get('/api/v1/audit', ({ request }) => {
     const url = new URL(request.url);
@@ -14,7 +12,7 @@ export const auditHandlers = [
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
 
-    let filtered = newestFirst;
+    let filtered = [...auditEntries].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 
     if (action) {
       filtered = filtered.filter((e) => e.action === action);

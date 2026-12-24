@@ -1,9 +1,20 @@
 import { HttpResponse, http } from 'msw';
 import type { ImageInventoryItem, PruneMode } from '@/services/images';
-import { createImageInventory, imageHosts } from '../data/images';
+import { applyImageUpdate, createImageInventory, imageHosts } from '../data/images';
+import { subscribeDemoEvents } from '../events';
 import { readJsonRecord } from './json';
 
 const inventory = createImageInventory();
+
+subscribeDemoEvents((type, payload) => {
+  if (type !== 'update-applied') return;
+  const update = payload as { imageName: string; fromVersion: string; toVersion: string };
+  applyImageUpdate(inventory, update.imageName, update.fromVersion, update.toVersion);
+});
+
+export function resetImageInventory(): void {
+  inventory.splice(0, inventory.length, ...createImageInventory());
+}
 
 function error(status: number, message: string) {
   return HttpResponse.json({ error: message }, { status });
