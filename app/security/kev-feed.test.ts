@@ -285,6 +285,103 @@ describe('outages', () => {
   });
 });
 
+describe('reading the cache through one handle', () => {
+  const spies: { mockRestore: () => void }[] = [];
+
+  afterEach(() => {
+    spies.splice(0).forEach((spy) => {
+      spy.mockRestore();
+    });
+  });
+
+  /** Records every handle the module opens and runs `afterStat` once its size is checked. */
+  function watchHandles(afterStat: () => void = () => undefined) {
+    const closes: ReturnType<typeof vi.fn>[] = [];
+    const realOpen = fs.promises.open.bind(fs.promises);
+    spies.push(
+      vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+        const handle = await realOpen(...args);
+        const realStat = handle.stat.bind(handle);
+        const realClose = handle.close.bind(handle);
+        const close = vi.fn(realClose);
+        closes.push(close);
+        handle.close = close;
+        handle.stat = (async () => {
+          const stats = await realStat();
+          afterStat();
+          return stats;
+        }) as typeof handle.stat;
+        return handle;
+      }),
+    );
+    return closes;
+  }
+
+  test.each([
+    ['oversized', ' '.repeat(KEV_MAX_FEED_BYTES)],
+    ['different', ''],
+  ])('a file swapped to %s content after the size check is not read', async (_name, padding) => {
+    writeCacheFile({ url: URL_A, ids: ['CVE-2021-44228'] });
+    const replacement = `${cachePath()}.swap`;
+    fs.writeFileSync(
+      replacement,
+      `${JSON.stringify({ url: URL_A, ids: ['CVE-2022-0001'] })}${padding}`,
+    );
+    let swapped = false;
+    const swap = () => {
+      if (!swapped) {
+        swapped = true;
+        fs.renameSync(replacement, cachePath());
+      }
+    };
+    // Covers a size check made by path as well as one made on the handle.
+    const realStat = fs.promises.stat.bind(fs.promises);
+    spies.push(
+      vi.spyOn(fs.promises, 'stat').mockImplementation(async (...args) => {
+        const stats = await realStat(...args);
+        swap();
+        return stats;
+      }),
+    );
+    watchHandles(swap);
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(swapped).toBe(true);
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(isKevListed('CVE-2022-0001')).toBe(false);
+  });
+
+  test.each([
+    ['a good cache', JSON.stringify({ url: URL_A, ids: ['CVE-2021-44228'] }), true],
+    ['an oversized cache', ' '.repeat(KEV_MAX_FEED_BYTES + 1), false],
+    ['invalid JSON', '{not json', false],
+  ])('closes the handle after %s', async (_name, content, loaded) => {
+    writeCacheFile(content);
+    const closes = watchHandles();
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(isKevCatalogActive()).toBe(loaded);
+    expect(closes).toHaveLength(1);
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+  });
+
+  test('ignores a cache path that is not a file', async () => {
+    fs.mkdirSync(cachePath(), { recursive: true });
+    const closes = watchHandles();
+    mocks.get.mockRejectedValue(new Error('down'));
+
+    await initKevFeed();
+
+    expect(isKevCatalogActive()).toBe(false);
+    expect(closes).toHaveLength(1);
+    expect(closes[0]).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('shutdown', () => {
   test('drops the catalog and stops refreshing', async () => {
     mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });

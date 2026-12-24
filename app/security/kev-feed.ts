@@ -52,19 +52,24 @@ function resolveCachePath(): string {
  */
 async function readCache(url: string): Promise<string[] | undefined> {
   try {
-    const cachePath = resolveCachePath();
-    const stats = await fs.promises.stat(cachePath);
-    if (!stats.isFile() || stats.size > KEV_MAX_FEED_BYTES) {
-      return undefined;
+    // One handle, so the file that passes the size check is the file that gets read.
+    const handle = await fs.promises.open(resolveCachePath(), 'r');
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile() || stats.size > KEV_MAX_FEED_BYTES) {
+        return undefined;
+      }
+      const document = JSON.parse(await handle.readFile('utf8')) as Partial<
+        Record<keyof KevCacheDocument, unknown>
+      >;
+      if (document.url !== url || !Array.isArray(document.ids)) {
+        return undefined;
+      }
+      const ids = document.ids.filter(isKevCveId);
+      return ids.length > 0 ? ids : undefined;
+    } finally {
+      await handle.close();
     }
-    const document = JSON.parse(await fs.promises.readFile(cachePath, 'utf8')) as Partial<
-      Record<keyof KevCacheDocument, unknown>
-    >;
-    if (document.url !== url || !Array.isArray(document.ids)) {
-      return undefined;
-    }
-    const ids = document.ids.filter(isKevCveId);
-    return ids.length > 0 ? ids : undefined;
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
       logKev.debug(`KEV cache not usable (${sanitizeLogParam(getErrorMessage(error))})`);
