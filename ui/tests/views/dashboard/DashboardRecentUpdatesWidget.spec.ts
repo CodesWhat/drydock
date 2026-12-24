@@ -560,4 +560,26 @@ describe('DashboardRecentUpdatesWidget', () => {
       wrapper.find('[data-test="dashboard-update-all-btn"]').attributes('disabled'),
     ).toBeDefined();
   });
+
+  it.each([
+    ['major', 'Major'],
+    ['minor', 'Minor'],
+    ['patch', 'Patch'],
+    ['digest', 'Image update'],
+  ] as const)('spells out the %s update type when the widget is narrow', async (kind, label) => {
+    const wrapper = mountWidget({ recentUpdates: [makeRecentUpdate({ updateKind: kind })] });
+    triggerResize(400);
+    await nextTick();
+    const type = wrapper.get('[data-slot="type"]');
+    expect(type.findAll('[data-test="status-indicator"]')).toHaveLength(1);
+    expect(type.text()).toBe(label);
+  });
+
+  it('gives the narrow type column room for a word', async () => {
+    const wrapper = mountWidget();
+    triggerResize(400);
+    await nextTick();
+    const column = (wrapper.vm as any).tableColumns.find((c: any) => c.key === 'type');
+    expect(column.size).toBeGreaterThanOrEqual(130);
+  });
 });

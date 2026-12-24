@@ -31,9 +31,9 @@ const tableColumns = computed(() =>
           key: 'type',
           label: t('dashboardView.recentUpdates.columns.type'),
           sortable: false,
-          size: 48,
+          size: 130,
           minSize: 42,
-          maxSize: 82,
+          maxSize: 150,
         },
         {
           key: 'actions',
@@ -274,10 +274,6 @@ function updateKindLabel(kind?: string): string {
   if (!kind) return t('common.unknown');
   return t(`dashboardView.updateKind.${kind}`);
 }
-
-function updateKindInitial(kind?: string): string {
-  return updateKindLabel(kind).slice(0, 1);
-}
 </script>
 
 <template>
@@ -429,18 +425,8 @@ function updateKindInitial(kind?: string): string {
               marker="icon"
               :icon="getUpdateKindIcon(row.updateKind)"
               :tone="getUpdateKindTone(row.updateKind)"
-              :label="updateKindInitial(row.updateKind)"
-              size="xs"
-              uppercase
-              v-show="narrow" />
-            <AppStatusIndicator
-              v-tooltip.top="updateKindLabel(row.updateKind)"
-              marker="icon"
-              :icon="getUpdateKindIcon(row.updateKind)"
-              :tone="getUpdateKindTone(row.updateKind)"
               :label="updateKindLabel(row.updateKind)"
-              size="sm"
-              v-show="!narrow" />
+              :size="narrow ? 'xs' : 'sm'" />
           </template>
 
           <template #cell-actions="{ row }">

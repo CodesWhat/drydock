@@ -57,7 +57,7 @@ describe('DashboardResourceUsageWidget coverage', () => {
     });
 
     resizeObserverCallback?.(
-      [{ contentRect: { height: 450 } } as ResizeObserverEntry],
+      [{ contentRect: { height: 340 } } as ResizeObserverEntry],
       {} as ResizeObserver,
     );
     await nextTick();

@@ -104,6 +104,8 @@ const containerLogRef = ref<HTMLElement | null>(null);
 const containerScrollBlocked = ref(false);
 const previewLoading = ref(false);
 const actionInProgress = ref(new Map<string, 'update' | 'scan' | 'lifecycle' | 'delete'>());
+const isContainerUpdateInProgress = vi.fn(() => false);
+const isContainerUpdateQueued = vi.fn(() => false);
 const policyInProgress = ref<string | null>(null);
 const snoozeDateInput = ref('');
 const selectedSnoozeUntil = ref<string | null>(null);
@@ -237,6 +239,8 @@ vi.mock('@/components/containers/containersViewTemplateContext', () => ({
     previewLoading,
     runContainerPreview: mockRunContainerPreview,
     actionInProgress,
+    isContainerUpdateInProgress,
+    isContainerUpdateQueued,
     policyInProgress,
     skipCurrentForSelected: mockSkipCurrentForSelected,
     snoozeSelected: mockSnoozeSelected,
@@ -352,6 +356,8 @@ function resetState() {
   containerScrollBlocked.value = false;
   previewLoading.value = false;
   actionInProgress.value = new Map();
+  isContainerUpdateInProgress.mockReturnValue(false);
+  isContainerUpdateQueued.mockReturnValue(false);
   policyInProgress.value = null;
   snoozeDateInput.value = '';
   selectedSnoozeUntil.value = null;
@@ -1862,5 +1868,35 @@ describe('ContainerFullPageTabContent', () => {
     expect(recheckButton).toBeDefined();
     expect(recheckButton!.attributes('disabled')).toBeDefined();
     expect(recheckButton!.text()).toContain('Rechecking');
+  });
+});
+
+describe('update buttons during a tracked update operation', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    activeDetailTab.value = 'actions';
+    selectedContainer.value = makeContainer();
+    actionInProgress.value = new Map();
+    updateMode.value = 'manual';
+  });
+
+  afterEach(() => {
+    isContainerUpdateInProgress.mockReturnValue(false);
+    isContainerUpdateQueued.mockReturnValue(false);
+  });
+
+  it.each([
+    ['in progress', isContainerUpdateInProgress],
+    ['queued', isContainerUpdateQueued],
+  ])('disables Update Now while the update is %s', async (_state, predicate) => {
+    const updateNow = () => findButtonByText(wrapper, 'Update Now');
+    const wrapper = mountComponent();
+    expect(updateNow()!.attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
+
+    predicate.mockReturnValue(true);
+    const busy = mountComponent();
+    expect(findButtonByText(busy, 'Update Now')!.attributes('disabled')).toBeDefined();
+    busy.unmount();
   });
 });

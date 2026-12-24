@@ -25,6 +25,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - Updates in the live demo now finish: the container moves to the new version.
+- The dashboard Resource Usage widget no longer cuts a CPU or memory row in half.
+- The narrow Updates Available table spells out the update type instead of showing only "M" or "P".
+- Notifications now appear at the bottom of the screen, so they no longer cover the side panel controls.
+- Update Now and the other side panel and full page actions stay disabled while an update is queued or running.
 - Docs on phones have a Docs pages button again, which opens the page list and version picker.
 - The sockguard and Portwing Compose examples in the READMEs, docs and website now start and connect: correct policy path, TCP listener and socket group.
 - Corrected the v1.8 install pins, the WUD migration commands, the README integration counts and a stale release candidate label in the docs.

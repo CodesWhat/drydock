@@ -52,4 +52,16 @@ describe('AppToast queue', () => {
     await wrapper.find('button').trigger('click');
     expect(wrapper.findAll('button')).toHaveLength(0);
   });
+
+  it('stacks toasts at the bottom so they never cover page or panel headers', () => {
+    const wrapper = mountWithPlugins(AppToast, {
+      global: { plugins: [pinia], stubs: { Teleport: true } },
+    });
+    onTestFinished(() => wrapper.unmount());
+    const stack = wrapper.get('[data-test="toast-stack"]');
+    expect(stack.classes()).toEqual(
+      expect.arrayContaining(['fixed', 'bottom-24', 'sm:right-4', 'z-[60]']),
+    );
+    expect(stack.classes().some((name) => name.startsWith('top-'))).toBe(false);
+  });
 });

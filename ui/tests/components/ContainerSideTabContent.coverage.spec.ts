@@ -78,6 +78,8 @@ function makeContext() {
     previewLoading: ref(false),
     runContainerPreview: vi.fn(),
     actionInProgress: ref(new Map()),
+    isContainerUpdateInProgress: () => false,
+    isContainerUpdateQueued: () => false,
     policyInProgress: ref(null),
     skipCurrentForSelected: vi.fn(),
     snoozeSelected: vi.fn(),

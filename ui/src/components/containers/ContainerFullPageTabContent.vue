@@ -123,6 +123,8 @@ const {
   previewLoading,
   runContainerPreview,
   actionInProgress,
+  isContainerUpdateInProgress,
+  isContainerUpdateQueued,
   policyInProgress,
   skipCurrentForSelected,
   snoozeSelected,
@@ -216,8 +218,12 @@ const uptimeString = computed(() =>
   formatUptimeFromIso(selectedContainer.value?.details?.startedAt, nowMs.value, locale.value, t),
 );
 
-function isActionInProgress(container: { id?: unknown; name?: unknown }) {
-  return hasTrackedContainerAction(actionInProgress.value, container);
+function isActionInProgress(container: Container) {
+  return (
+    hasTrackedContainerAction(actionInProgress.value, container) ||
+    isContainerUpdateInProgress(container) ||
+    isContainerUpdateQueued(container)
+  );
 }
 
 function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility }) {

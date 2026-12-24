@@ -100,6 +100,8 @@ vi.mock('@/components/containers/containersViewTemplateContext', () => ({
     previewLoading: emptyRef(false),
     runContainerPreview: noopFn,
     actionInProgress: emptyRef(new Map()),
+    isContainerUpdateInProgress: () => false,
+    isContainerUpdateQueued: () => false,
     policyInProgress: emptyRef<string | null>(null),
     skipCurrentForSelected: noopFn,
     snoozeSelected: noopFn,

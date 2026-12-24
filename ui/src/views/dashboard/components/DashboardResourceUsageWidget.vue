@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watchEffect } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ContainerStatsSummarySnapshot } from '../../../services/stats';
 import {
@@ -37,7 +37,18 @@ function handleViewAll() {
 }
 
 const rootEl = ref<HTMLElement | null>(null);
+const headerEl = ref<HTMLElement | null>(null);
+const totalsEl = ref<HTMLElement | null>(null);
 const containerHeight = ref(999);
+// Measured height of the header and totals block, which wrap at narrow widths.
+const chromeHeight = ref(0);
+const fontScale = ref(1);
+
+// Unscaled px below the totals block: body padding, section spacing, the gap between the two
+// lists and their labels, less one row gap each. ROW_PAIR is one row plus its gap in both lists.
+const LISTS_BASE_HEIGHT = 100;
+const ROW_PAIR_HEIGHT = 80;
+const MAX_ROWS = 5;
 
 let observer: ResizeObserver | null = null;
 
@@ -45,10 +56,17 @@ onMounted(() => {
   if (!rootEl.value) return;
   observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
-      containerHeight.value = entry.contentRect.height;
+      if (entry.target !== totalsEl.value) containerHeight.value = entry.contentRect.height;
     }
+    // The header is gone once collapsed; the totals block is always rendered.
+    chromeHeight.value =
+      (headerEl.value?.offsetHeight ?? 0) + (totalsEl.value as HTMLElement).offsetHeight;
+    fontScale.value =
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1;
   });
   observer.observe(rootEl.value);
+  // The totals block changes height when the header collapses or its text wraps.
+  observer.observe(totalsEl.value as HTMLElement);
 });
 
 onBeforeUnmount(() => {
@@ -56,18 +74,13 @@ onBeforeUnmount(() => {
 });
 
 // Progressive collapse thresholds
-const showHeader = ref(true);
-const topListLimit = ref(5);
+const showHeader = computed(() => containerHeight.value >= 200);
 
-watchEffect(() => {
-  const h = containerHeight.value;
-  showHeader.value = h >= 200;
-  // Progressively reduce top list items — always show at least 1 if space permits
-  if (h >= 500) topListLimit.value = 5;
-  else if (h >= 400) topListLimit.value = 3;
-  else if (h >= 250) topListLimit.value = 2;
-  else if (h >= 180) topListLimit.value = 1;
-  else topListLimit.value = 0;
+// Only whole rows: as many per list as fit under the header and totals.
+const topListLimit = computed(() => {
+  const spare = containerHeight.value - chromeHeight.value - LISTS_BASE_HEIGHT * fontScale.value;
+  const rows = Math.floor(spare / (ROW_PAIR_HEIGHT * fontScale.value));
+  return Math.max(0, Math.min(MAX_ROWS, rows));
 });
 </script>
 
@@ -79,7 +92,7 @@ watchEffect(() => {
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
 
     <!-- Header — hides when compact -->
-    <div v-if="showHeader" class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+    <div v-if="showHeader" ref="headerEl" data-test="resource-usage-header" class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
       <div class="flex items-center gap-2">
         <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
         <AppIcon name="uptime" :size="14" class="text-drydock-secondary" />
@@ -94,7 +107,7 @@ watchEffect(() => {
       <!-- Drag handle when header is hidden — pinned top-left -->
       <div v-if="!showHeader && editMode" class="drag-handle dd-drag-handle absolute top-2 left-2 z-10" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six" :size="14" /></div>
 
-      <div>
+      <div ref="totalsEl" data-test="resource-usage-totals">
         <div v-if="showHeader" class="dd-text-label mb-2 dd-text-muted">
           {{ t('dashboardView.resourceUsage.totalUsage', { watched: summary.watchedCount }) }}
         </div>
@@ -168,6 +181,7 @@ watchEffect(() => {
             <div
               v-for="row in summary.topMemory.slice(0, topListLimit)"
               :key="`memory-${row.id}`"
+              data-test="top-memory-row"
               class="px-2.5 py-2 dd-rounded"
               :style="{ backgroundColor: getUsageThresholdMutedColor(row.memoryPercent) }">
               <div class="flex items-center justify-between gap-2">

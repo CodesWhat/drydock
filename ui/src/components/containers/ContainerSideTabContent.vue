@@ -114,6 +114,8 @@ const {
   previewLoading,
   runContainerPreview,
   actionInProgress,
+  isContainerUpdateInProgress,
+  isContainerUpdateQueued,
   policyInProgress,
   skipCurrentForSelected,
   snoozeSelected,
@@ -202,8 +204,12 @@ function openUpdateStatusTab(tab: string, section?: string) {
 const { t, locale } = useI18n();
 const operationStore = useOperationStore();
 
-function isActionInProgress(container: { id?: unknown; name?: unknown }) {
-  return hasTrackedContainerAction(actionInProgress.value, container);
+function isActionInProgress(container: Container) {
+  return (
+    hasTrackedContainerAction(actionInProgress.value, container) ||
+    isContainerUpdateInProgress(container) ||
+    isContainerUpdateQueued(container)
+  );
 }
 
 function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility }) {
