@@ -31,9 +31,12 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/web': 'block',
   'ci-verify.yml/grype-image': 'block',
   'ci-verify.yml/ci-timing': 'block',
+  'closing-keywords-guard.yml/closing-keywords': 'block',
   'fuzz-nightly.yml/fuzz': 'block',
   'load-test.yml/ci': 'block',
   'load-test.yml/behavior': 'block',
+  'load-test-dev.yml/resolve': 'block',
+  'load-test-dev.yml/dispatch': 'block',
   // Required-context rename mirrors. They run one `test` against a `needs`
   // result and touch no network at all, so they start at 'block' rather than
   // joining the audit->block migration. Deleted with the rest of that block
@@ -45,6 +48,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'quality-mutation-monthly.yml/aggregate': 'block',
   'quality-portwing-fleet-soak.yml/fleet-soak': 'block',
   'security-grype.yml/grype-deps': 'block',
+  'security-grype.yml/grype-image': 'block',
 };
 
 function loadWorkflowFiles(): Array<{
@@ -270,6 +274,35 @@ const pinnedEndpoints: Record<string, string[]> = {
   ],
   'load-test.yml/ci': loadTestEndpoints,
   'load-test.yml/behavior': loadTestEndpoints,
+  // Only runs on pull requests into main, so a green run on a dev PR proves
+  // nothing about this list.
+  'closing-keywords-guard.yml/closing-keywords': [
+    '*.actions.githubusercontent.com:443',
+    'github.com:443',
+  ],
+  // load-test-dev runs weekly and from main, so a green PR never exercises it.
+  'load-test-dev.yml/resolve': ['*.actions.githubusercontent.com:443', 'github.com:443'],
+  // Same weekly, main-only schedule as the resolve job.
+  'load-test-dev.yml/dispatch': ['*.actions.githubusercontent.com:443', 'api.github.com:443'],
+  // dl-cdn.alpinelinux.org is only reached when an apk layer misses the cache,
+  // and the S3 host only when Docker Hub serves a blob from it instead of
+  // CloudFront, so one green run can pass with either of them missing.
+  'security-grype.yml/grype-image': [
+    '*.actions.githubusercontent.com:443',
+    'api.github.com:443',
+    'auth.docker.io:443',
+    'dl-cdn.alpinelinux.org:443',
+    'docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443',
+    'get.anchore.io:443',
+    'github.com:443',
+    'grype.anchore.io:443',
+    'objects.githubusercontent.com:443',
+    'production.cloudfront.docker.com:443',
+    'raw.githubusercontent.com:443',
+    'registry-1.docker.io:443',
+    'registry.npmjs.org:443',
+    'release-assets.githubusercontent.com:443',
+  ],
 };
 
 function jobSteps(key: string) {
@@ -296,6 +329,15 @@ test('CI timing keeps gh telemetry off', () => {
   const publish = jobSteps('ci-timing').find((step) => step.name === 'Publish timing summary');
 
   expect(publish?.env?.GH_TELEMETRY).toBe('false');
+});
+
+// gh samples telemetry to cafe.github.com, which the dispatch job doesn't allow.
+test('the load-test-dev dispatch step keeps gh telemetry off', () => {
+  const dispatch = jobSteps('load-test-dev.yml/dispatch').find(
+    (step) => step.name === 'Dispatch the CI and behavior profiles on the resolved ref',
+  );
+
+  expect(dispatch?.env?.GH_TELEMETRY).toBe('false');
 });
 
 // Neither host is in the lint allowlist: Qlty posts usage events to
