@@ -61,6 +61,7 @@
 - [Roadmap](#roadmap)
 - [Star History](#star-history)
 - [Built With](#built-with)
+- [Contributing](#contributing)
 - [Community & Support](#community-support)
 - [CodesWhat Ecosystem](#codeswhat-ecosystem)
 
@@ -512,6 +513,10 @@ High-level themes only; see [CHANGELOG.md](CHANGELOG.md) for per-release detail.
 [![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
 [![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
+
+<h2 align="center" id="contributing">Contributing</h2>
+
+Bug reports, fixes, docs and new trigger providers are all welcome. Open a PR even if it's rough. [`CONTRIBUTING.md`](CONTRIBUTING.md) covers setup and how PRs get finished. For ideas and questions, start a [discussion](https://github.com/CodesWhat/drydock/discussions).
 
 <h2 align="center" id="community-support">Community & Support</h2>
 

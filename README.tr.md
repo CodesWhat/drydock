@@ -61,6 +61,7 @@
 - [Yol Haritası](#roadmap)
 - [Star History](#star-history)
 - [Kullanılan Teknolojiler](#built-with)
+- [Katkıda Bulunma](#contributing)
 - [Topluluk ve Destek](#community-support)
 - [CodesWhat Ekosistemi](#codeswhat-ecosystem)
 
@@ -506,6 +507,10 @@ v1.10 geliştirme dalında önizleme, durdurulanlar da dahil olmak üzere aynı 
 [![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
 [![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
+
+<h2 align="center" id="contributing">Katkıda Bulunma</h2>
+
+Hata bildirimleri, düzeltmeler, belgeler ve yeni tetikleyici sağlayıcıları memnuniyetle karşılanır. Tamamlanmamış olsa bile bir PR açın. [`CONTRIBUTING.md`](CONTRIBUTING.md) kurulumu ve PR'ların nasıl tamamlandığını anlatır. Fikir ve sorularınız için bir [tartışma](https://github.com/CodesWhat/drydock/discussions) başlatın.
 
 <h2 align="center" id="community-support">Topluluk ve Destek</h2>
 

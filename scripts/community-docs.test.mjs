@@ -268,3 +268,12 @@ test('the Portwing Edge example can read the socket and its key', () => {
     );
   }
 });
+
+test('every README has a contributing section that links the guide', () => {
+  for (const path of readmes) {
+    const content = readFileSync(path, 'utf8');
+    assert.match(content, /\(#contributing\)/u, `${path}: contents entry`);
+    const section = content.split('id="contributing">')[1]?.split('<h2')[0];
+    assert.match(section ?? '', /\]\(CONTRIBUTING\.md\)/u, path);
+  }
+});

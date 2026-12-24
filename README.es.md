@@ -62,6 +62,7 @@ Para producción, usa la última versión estable publicada en GitHub cuya image
 - [Hoja de ruta](#roadmap)
 - [Historia de las estrellas](#star-history)
 - [Construido con](#built-with)
+- [Contribuir](#contributing)
 - [Comunidad y soporte](#community-support)
 - [Ecosistema CodesWhat](#codeswhat-ecosystem)
 
@@ -505,6 +506,10 @@ En la rama de desarrollo de v1.10, la vista previa muestra todos los servicios q
 [![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
 [![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
+
+<h2 align="center" id="contributing">Contribuir</h2>
+
+Se agradecen informes de errores, correcciones, documentación y nuevos proveedores de activadores. Abra un PR aunque no esté terminado. [`CONTRIBUTING.md`](CONTRIBUTING.md) explica la configuración y cómo se completan los PR. Para ideas y preguntas, inicie una [discusión](https://github.com/CodesWhat/drydock/discussions).
 
 <h2 align="center" id="community-support">Comunidad y soporte</h2>
 

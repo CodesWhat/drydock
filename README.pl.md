@@ -62,6 +62,7 @@ W wersji v1.8.0 klient bez uwierzytelnienia może spowodować awarię Drydock. U
 - [Plan działania](#roadmap)
 - [Historia gwiazd](#star-history)
 - [Zbudowany z](#built-with)
+- [Współtworzenie](#contributing)
 - [Społeczność i wsparcie](#community-support)
 - [Ekosystem CodesWhat](#codeswhat-ecosystem)
 
@@ -505,6 +506,10 @@ W gałęzi rozwojowej v1.10 podgląd pokazuje wszystkie usługi korzystające z 
 [![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
 [![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
+
+<h2 align="center" id="contributing">Współtworzenie</h2>
+
+Zgłoszenia błędów, poprawki, dokumentacja i nowi dostawcy wyzwalaczy są mile widziane. Otwórz PR, nawet jeśli nie jest skończony. [`CONTRIBUTING.md`](CONTRIBUTING.md) opisuje konfigurację i sposób kończenia PR-ów. Pomysły i pytania zgłaszaj w [dyskusjach](https://github.com/CodesWhat/drydock/discussions).
 
 <h2 align="center" id="community-support">Społeczność i wsparcie</h2>
 

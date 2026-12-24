@@ -62,6 +62,7 @@ Na v1.8.0, mantenha `DD_EXPERIMENTAL_PORTWING=false` até atualizar para a v1.8.
 - [Roteiro](#roadmap)
 - [História da estrela](#star-history)
 - [Construído com](#built-with)
+- [Contribuir](#contributing)
 - [Comunidade e suporte](#community-support)
 - [Ecossistema CodesWhat](#codeswhat-ecosystem)
 
@@ -505,6 +506,10 @@ Na versão de desenvolvimento da v1.10, a prévia mostra todos os serviços que 
 [![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
 [![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
+
+<h2 align="center" id="contributing">Contribuir</h2>
+
+Relatos de bugs, correções, documentação e novos provedores de gatilhos são bem-vindos. Abra um PR mesmo que não esteja pronto. O [`CONTRIBUTING.md`](CONTRIBUTING.md) explica a configuração e como os PRs são finalizados. Para ideias e perguntas, inicie uma [discussão](https://github.com/CodesWhat/drydock/discussions).
 
 <h2 align="center" id="community-support">Comunidade e suporte</h2>
 

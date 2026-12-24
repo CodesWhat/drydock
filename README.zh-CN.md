@@ -60,6 +60,7 @@
 - [路线图](#roadmap)
 - [星史](#star-history)
 - [技术栈](#built-with)
+- [参与贡献](#contributing)
 - [社区与支持](#community-support)
 - [CodesWhat 生态系统](#codeswhat-ecosystem)
 
@@ -503,6 +504,10 @@ Drydock 可以转换在 Drydock 中有对应项的 Watchtower 标签。[指南�
 [![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
 [![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
+
+<h2 align="center" id="contributing">参与贡献</h2>
+
+欢迎提交错误报告、修复、文档和新的触发器提供商。即使 PR 尚未完成，也可以直接提交。[`CONTRIBUTING.md`](CONTRIBUTING.md) 介绍了环境设置以及 PR 的完善流程。如有想法或问题，请发起[讨论](https://github.com/CodesWhat/drydock/discussions)。
 
 <h2 align="center" id="community-support">社区与支持</h2>
 
