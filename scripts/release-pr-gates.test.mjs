@@ -39,11 +39,12 @@ const makeRules = () => [
   },
 ];
 
-const summaryBody = (sourceCommitId, coveredCommitId, kind = 'reviewed') =>
+const summaryBody = (sourceCommitId, coveredCommitId, kind = 'reviewed', extra = {}) =>
   `Walkthrough\n<!-- final_review_risk_coverage:${JSON.stringify({
     sourceCommitId,
     coveredCommitId,
     kind,
+    ...extra,
   })} -->`;
 
 const botComment = (body, login = BOT) => ({ user: { login }, body });
@@ -369,10 +370,9 @@ test('the latest decision from a non-author must approve this head', () => {
   assert.ok(!current(approval, { ...approval, state: 'CHANGES_REQUESTED' }));
 });
 test('a quota notice or excluded files cannot count as a complete summary', () => {
-  const marker = summaryBody(HEAD, HEAD);
   for (const body of [
-    `Rate limit exceeded ${marker}`,
-    marker.replace('{', '{"pathFiltersExcludedFiles":true,'),
+    `Rate limit exceeded ${summaryBody(HEAD, HEAD)}`,
+    summaryBody(HEAD, HEAD, 'reviewed', { pathFiltersExcludedFiles: true }),
   ]) {
     assert.equal(assess({ comments: [botComment(body)] }).summaryReviewed, false);
   }

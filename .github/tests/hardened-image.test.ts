@@ -48,7 +48,14 @@ describe('Dockerfile hardened target', () => {
     expect(argMatch).not.toBeNull();
     expect(argMatch?.index).toBeLessThan(dockerfile.search(/^FROM /m));
     expect(dockerfile).toMatch(/^FROM \$\{HARDENED_BASE_IMAGE\} AS hardened$/m);
-    expect(dockerfile).not.toMatch(/dhi\.io\/node:\S+-dev/);
+    // Every node image named anywhere (ARG, FROM, COPY --from), from any host.
+    const nodeTags = dockerfile
+      .split(/[\s=,]+/)
+      .map((word) => word.split('@')[0].split(':'))
+      .filter(([name, tag]) => tag !== undefined && name.split('/').at(-1) === 'node')
+      .map(([, tag]) => tag);
+    expect(nodeTags).toContain('24-alpine3.24');
+    expect(nodeTags.filter((tag) => tag.includes('-dev'))).toEqual([]);
   });
 
   test('the final stage has no RUN, because the base has no shell', () => {

@@ -141,7 +141,7 @@ test(
     const { STABLE_CAPABILITIES: stable } = await import("../src/lib/site-config.ts");
     const text = (file) =>
       read(`server/app/${file}.html`)
-        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, " ")
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/giu, " ")
         .replace(/<[^>]+>/gu, " ")
         .replace(/\s+/gu, " ");
     const home = text("index");
