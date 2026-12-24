@@ -20,9 +20,9 @@ const deprecatedPutWarning =
 // and the "PUT /api/v1/settings" entry in DEPRECATIONS.md) — the date this
 // route actually became deprecated. Per RFC 9745 the Deprecation value must
 // be the instant the resource became deprecated, a past/current date, never
-// the same instant as the future Sunset removal date below.
+// a future one. No Sunset header: API v1 is frozen, the alias stays for all of
+// it, and API v2 has no date yet.
 const deprecatedPutDeprecation = '@1772236800';
-const deprecatedPutSunset = 'Fri, 01 Jan 2027 00:00:00 GMT';
 
 const settingsSchema = joi
   .object({
@@ -72,7 +72,6 @@ function updateSettings(req: Request, res: Response): void {
 function updateSettingsDeprecatedPut(req: Request, res: Response): void {
   log.warn(deprecatedPutWarning);
   res.setHeader('Deprecation', deprecatedPutDeprecation);
-  res.setHeader('Sunset', deprecatedPutSunset);
   updateSettings(req, res);
 }
 

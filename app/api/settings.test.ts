@@ -2,7 +2,6 @@ import { createMockResponse } from '../test/helpers.js';
 import { validateOpenApiJsonResponse } from './openapi-contract.js';
 
 const deprecatedPutDeprecation = '@1772236800';
-const deprecatedPutSunset = 'Fri, 01 Jan 2027 00:00:00 GMT';
 
 const { mockRouter, mockGetSettings, mockUpdateSettings, mockLogWarn, mockRecordAuditEvent } =
   vi.hoisted(() => ({
@@ -203,7 +202,8 @@ describe('Settings Router', () => {
       expect.objectContaining({ action: 'settings-updated', status: 'success' }),
     );
     expect(res.setHeader).toHaveBeenCalledWith('Deprecation', deprecatedPutDeprecation);
-    expect(res.setHeader).toHaveBeenCalledWith('Sunset', deprecatedPutSunset);
+    // No Sunset: API v2 has no date, and PUT stays for all of API v1.
+    expect(res.setHeader).not.toHaveBeenCalledWith('Sunset', expect.anything());
     // Pinned to the versioned path. `/api/settings` returns 410 since v1.6.0
     // removed the unversioned alias, so a warning naming it would send the
     // consumer to a dead endpoint.
@@ -212,11 +212,9 @@ describe('Settings Router', () => {
     );
 
     // RFC 9745: Deprecation is the instant the resource BECAME deprecated
-    // (past/current), never the same instant as the future Sunset removal
-    // date.
+    // (past/current), never a future date.
     const deprecationEpochMs = Number(deprecatedPutDeprecation.replace('@', '')) * 1000;
-    const sunsetEpochMs = Date.parse(deprecatedPutSunset);
-    expect(deprecationEpochMs).toBeLessThan(sunsetEpochMs);
+    expect(deprecationEpochMs).toBeLessThan(Date.parse('2026-12-23T00:00:00Z'));
   });
 
   test('should not return deprecation headers on PATCH', () => {
@@ -238,7 +236,7 @@ describe('Settings Router', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.setHeader).not.toHaveBeenCalledWith('Deprecation', deprecatedPutDeprecation);
-    expect(res.setHeader).not.toHaveBeenCalledWith('Sunset', deprecatedPutSunset);
+    expect(res.setHeader).not.toHaveBeenCalledWith('Sunset', expect.anything());
   });
 });
 

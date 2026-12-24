@@ -88,13 +88,13 @@ Simple template aliases (`id`, `name`, `watcher`, `kind`, `semver`, `local`, `re
 
 ### `PUT /api/v1/settings` {#put-api-settings}
 
-The `PUT` method on `/api/v1/settings` is a compatibility alias for `PATCH`. Responses include `Deprecation` and `Sunset` HTTP headers. The unversioned `/api/settings` path is not a working alias for this endpoint — like the rest of the unversioned surface, it returns `410 Gone` (see [Unversioned API paths](#unversioned-api-paths)); settings is not among the four wud-card compatibility endpoints exempted from that tombstone.
+The `PUT` method on `/api/v1/settings` is a compatibility alias for `PATCH`. Responses include a `Deprecation` HTTP header. The unversioned `/api/settings` path is not a working alias for this endpoint — like the rest of the unversioned surface, it returns `410 Gone` (see [Unversioned API paths](#unversioned-api-paths)); settings is not among the four wud-card compatibility endpoints exempted from that tombstone.
 
 | | |
 | --- | --- |
 | **Deprecated since** | v1.4.0 |
-| **Removal** | The `Sunset` header gives January 1, 2027 at 00:00 UTC as the earliest retirement date. The alias stays available in API v1. Switch to `PATCH` before migrating to API v2. |
-| **Detection** | Log warning on each `PUT` request; `Deprecation` and `Sunset` response headers |
+| **Removal** | No removal date is set. `PUT` stays available for all of API v1. Switch to `PATCH` before moving to API v2. |
+| **Detection** | Log warning on each `PUT` request; `Deprecation` response header |
 | **Migration** | Change `PUT /api/v1/settings` to `PATCH /api/v1/settings` |
 
 ### `/api/v1/triggers` (combined trigger routes) {#combined-trigger-routes}
@@ -427,5 +427,5 @@ Drydock provides multiple channels for discovering deprecated feature usage:
 | **Startup log warnings** | All runtime-detectable deprecations |
 | **UI deprecation banners** | Active `dd.trigger.*` container-label usage (the `DD_TRIGGER_*` env var prefix now fails startup instead, so there is no running instance left to surface a banner for) |
 | **Prometheus counters** | `dd_legacy_input_total{source,key}` for active `dd.trigger.*` label usage, API tombstones, and historical observations |
-| **HTTP response headers** | `Deprecation` and `Sunset` on `PUT /api/v1/settings`; `Deprecation` and `Link` on the combined `/api/v1/triggers` routes |
+| **HTTP response headers** | `Deprecation` on `PUT /api/v1/settings`; `Deprecation` and `Link` on the combined `/api/v1/triggers` routes |
 | **Migration CLI** | `node dist/index.js config migrate --dry-run` previews all env var and label renames |

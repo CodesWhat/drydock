@@ -20,6 +20,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - The image healthcheck runs without a shell. `HEALTHCHECK` is now exec form (`["/bin/healthcheck"]`), and `/bin/healthcheck` reads `DD_SERVER_ENABLED`, `DD_SERVER_PORT` and `DD_SERVER_TLS_ENABLED` itself instead of leaving that to a `sh -c` wrapper. An HTTPS server is probed by `node dist/healthcheck.js` instead of the openssl CLI. A port argument still wins, so existing overrides such as `/bin/healthcheck 3000` keep working.
 - The UI text scale now has a 12px minimum for readability. Body text, captions, labels and badges that were 7 to 11px now render at 12px at the default font size, the larger steps move up 1px to stay above them, and the container detail header wraps its actions instead of overflowing. The font picker and the 80 to 130% size setting work as before.
+- The deprecated `PUT /api/v1/settings` alias no longer sends a `Sunset` header. It stays available for all of API v1 and no removal date is set. The `Deprecation` header and log warning are unchanged, so switch to `PATCH` before moving to API v2.
 
 ### Fixed
 

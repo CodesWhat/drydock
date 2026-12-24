@@ -13,7 +13,7 @@ Entries marked v1.8.0 first appear in v1.8.0-rc.1. The current test candidate is
 | | |
 | --- | --- |
 | **Deprecated in** | v1.4.0 |
-| **Removal** | The `Sunset` header gives January 1, 2027 at 00:00 UTC as the earliest retirement date. The alias stays available in API v1. Switch to `PATCH` before migrating to API v2. |
+| **Removal** | No removal date is set. `PUT` stays available for all of API v1. Switch to `PATCH` before moving to API v2. |
 | **Affects** | API consumers using `PUT /api/v1/settings` |
 
 `PUT /api/v1/settings` is a compatibility alias for `PATCH /api/v1/settings`. Use `PATCH` for partial settings updates. An earlier revision of this entry scheduled the removal for v1.6.0; that predated the API versioning policy freezing `/api/v1`, under which removing a method from the versioned surface is a breaking change reserved for `/api/v2`.
