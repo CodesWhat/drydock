@@ -1,0 +1,3 @@
+# checkov otherwise fetches doc links from Prisma Cloud (api0.prismacloud.io) on
+# each run. Checks and findings are the same without it.
+skip-download: true

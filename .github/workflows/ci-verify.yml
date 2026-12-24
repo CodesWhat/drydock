@@ -670,12 +670,40 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # Qlty posts usage events to cdp.customer.io and gh samples telemetry to cafe.github.com.
+      QLTY_TELEMETRY: "off"
+      GH_TELEMETRY: "false"
 
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          # Qlty downloads its plugins and runtimes on every run. The last three hosts
+          # are for the attestation check in the Qlty CLI install.
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            release-assets.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            go.dev:443
+            dl.google.com:443
+            storage.googleapis.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            api.osv.dev:443
+            github-proxy.qlty.sh:443
+            qlty-releases.s3.amazonaws.com:443
+            radarlint-releases.s3.amazonaws.com:443
+            tmaproduction.blob.core.windows.net:443
+            tuf-repo-cdn.sigstore.dev:443
+            tuf-repo.github.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0

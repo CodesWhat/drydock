@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import yaml from 'yaml';
 
-import type { WorkflowDefinition } from './workflow-test-utils';
+import { loadWorkflow, type WorkflowDefinition } from './workflow-test-utils';
 
 const workflowsDir = fileURLToPath(new URL('../workflows', import.meta.url));
 const hardenRunnerRef = 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c';
@@ -21,6 +21,7 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/codeql': 'block',
   'ci-verify.yml/secrets': 'block',
   'ci-verify.yml/fuzz': 'block',
+  'ci-verify.yml/lint': 'block',
   'ci-verify.yml/test': 'block',
   'ci-verify.yml/test-repo': 'block',
   'ci-verify.yml/test-app': 'block',
@@ -241,6 +242,32 @@ const pinnedEndpoints: Record<string, string[]> = {
     'registry-1.docker.io:443',
     'registry.npmjs.org:443',
   ],
+  // Qlty downloads its plugins and their runtimes on every run, and
+  // files.pythonhosted.org and proxy.golang.org were missing from the connection
+  // log of some green runs. The Qlty CLI install verifies its attestation with
+  // gh, which needs tmaproduction.blob.core.windows.net and the two TUF hosts.
+  lint: [
+    '*.actions.githubusercontent.com:443',
+    'api.github.com:443',
+    'api.osv.dev:443',
+    'dl.google.com:443',
+    'files.pythonhosted.org:443',
+    'github-proxy.qlty.sh:443',
+    'github.com:443',
+    'go.dev:443',
+    'nodejs.org:443',
+    'proxy.golang.org:443',
+    'pypi.org:443',
+    'qlty-releases.s3.amazonaws.com:443',
+    'radarlint-releases.s3.amazonaws.com:443',
+    'registry.npmjs.org:443',
+    'release-assets.githubusercontent.com:443',
+    'storage.googleapis.com:443',
+    'sum.golang.org:443',
+    'tmaproduction.blob.core.windows.net:443',
+    'tuf-repo-cdn.sigstore.dev:443',
+    'tuf-repo.github.com:443',
+  ],
   'load-test.yml/ci': loadTestEndpoints,
   'load-test.yml/behavior': loadTestEndpoints,
 };
@@ -269,6 +296,21 @@ test('CI timing keeps gh telemetry off', () => {
   const publish = jobSteps('ci-timing').find((step) => step.name === 'Publish timing summary');
 
   expect(publish?.env?.GH_TELEMETRY).toBe('false');
+});
+
+// Neither host is in the lint allowlist: Qlty posts usage events to
+// cdp.customer.io and gh samples telemetry to cafe.github.com.
+test('the lint job keeps Qlty and gh telemetry off', () => {
+  const lint = loadWorkflow(join(workflowsDir, 'ci-verify.yml')).jobs?.lint;
+
+  expect(lint?.env).toMatchObject({ QLTY_TELEMETRY: 'off', GH_TELEMETRY: 'false' });
+});
+
+// Without this, checkov fetches doc links from api0.prismacloud.io on every run.
+test('checkov skips its Prisma Cloud download', () => {
+  const config = readFileSync(new URL('../../.checkov.yaml', import.meta.url), 'utf8');
+
+  expect(yaml.parse(config)).toStrictEqual({ 'skip-download': true });
 });
 
 // Artillery posts usage events to us.i.posthog.com unless this variable is set.
