@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   evaluateBaseline,
@@ -88,9 +88,15 @@ test('lowerBaseline only lowers', () => {
   );
 });
 
+const tempDirs = [];
+after(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
 // End to end: a fake `qlty` on PATH emits SARIF with the requested rule counts.
 function runGate(counts, baselineValue, extraArgs = []) {
   const dir = mkdtempSync(join(tmpdir(), 'smells-gate-'));
+  tempDirs.push(dir);
   const results = Object.entries(counts).flatMap(([ruleId, count]) =>
     Array.from({ length: count }, () => ({ ruleId })),
   );

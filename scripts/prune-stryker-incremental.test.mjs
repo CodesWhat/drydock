@@ -3,9 +3,20 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 const scriptPath = path.join(process.cwd(), 'scripts', 'prune-stryker-incremental.mjs');
+
+const tempDirs = [];
+after(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 function runScript(args) {
   return spawnSync(process.execPath, [scriptPath, ...args], { encoding: 'utf8' });
@@ -16,7 +27,7 @@ function writeIncremental(filePath, report) {
 }
 
 test('drops files outside the mutate globs and keeps everything else', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-stryker-'));
+  const tmpDir = makeTempDir('prune-stryker-');
   const incrementalPath = path.join(tmpDir, 'incremental.json');
   const testFiles = { 'Docker.test.ts': { tests: [{ id: '0', name: 'works' }] } };
   writeIncremental(incrementalPath, {
@@ -46,7 +57,7 @@ test('drops files outside the mutate globs and keeps everything else', () => {
 });
 
 test('leaves a clean baseline byte-for-byte untouched', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-stryker-clean-'));
+  const tmpDir = makeTempDir('prune-stryker-clean-');
   const incrementalPath = path.join(tmpDir, 'incremental.json');
   const original = '{"files":{"src/a.ts":{"mutants":[]}}}';
   fs.writeFileSync(incrementalPath, original);
@@ -58,14 +69,14 @@ test('leaves a clean baseline byte-for-byte untouched', () => {
 });
 
 test('a missing incremental file is a cold start, not an error', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-stryker-missing-'));
+  const tmpDir = makeTempDir('prune-stryker-missing-');
   const result = runScript([path.join(tmpDir, 'absent.json')]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /No incremental file/);
 });
 
 test('an unreadable incremental file fails loudly', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-stryker-bad-'));
+  const tmpDir = makeTempDir('prune-stryker-bad-');
   const incrementalPath = path.join(tmpDir, 'incremental.json');
   fs.writeFileSync(incrementalPath, '{not json');
   const result = runScript([incrementalPath]);
