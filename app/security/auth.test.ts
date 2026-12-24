@@ -78,3 +78,10 @@ test('failClosedAuth should use default insecure flag name when not provided', (
 
   expect(logger.warn).toHaveBeenCalledWith('auth failed; continuing because insecure=true');
 });
+
+test.each([
+  ['no logger', undefined],
+  ['a logger without warn', {}],
+])('failClosedAuth should continue in insecure mode with %s', (_label, logger) => {
+  expect(() => failClosedAuth('auth failed', { allowInsecure: true, logger })).not.toThrow();
+});

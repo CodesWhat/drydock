@@ -37,6 +37,10 @@ describe('parseKevFeed', () => {
     ).toEqual(['CVE-2021-44228']);
   });
 
+  test('trims an id that only appears padded', () => {
+    expect(parseKevFeed(feed([{ cveID: ' CVE-2021-44228\n' }]))).toEqual(['CVE-2021-44228']);
+  });
+
   test('rejects text that is not JSON', () => {
     expect(() => parseKevFeed('<html>Access denied</html>')).toThrow('not valid JSON');
   });
@@ -61,6 +65,8 @@ describe('parseKevFeed', () => {
         { cveID: 'CVE-21-1' },
         { cveID: 'CVE-2021-123' },
         { cveID: 'cve-2021-44228x' },
+        { cveID: 'CVE-2021-44228x' },
+        { cveID: 'xCVE-2020-0003' },
         { cveID: 12345 },
         { cveID: null },
         { other: 'CVE-2020-0001' },
@@ -141,6 +147,18 @@ describe('the catalog', () => {
     expect(annotated).toEqual([{ ...listed, kev: true }, clean]);
     expect(annotated[1]).toBe(clean);
     expect(listed).not.toHaveProperty('kev');
+  });
+
+  test('skips findings that are null or missing', () => {
+    setKevCatalog(['CVE-2021-44228']);
+    const findings = [null, undefined, { id: 'CVE-2021-44228' }] as unknown as { id?: unknown }[];
+
+    expect(countKevFindings(findings)).toBe(1);
+    expect(annotateKevFindings(findings)).toEqual([
+      null,
+      undefined,
+      { id: 'CVE-2021-44228', kev: true },
+    ]);
   });
 
   test('returns the same array when no catalog is loaded', () => {

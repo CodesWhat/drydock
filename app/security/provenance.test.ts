@@ -40,6 +40,7 @@ describe('parseTrivyVersionProvenance', () => {
   test.each([
     ['not an object', 'text'],
     ['null', null],
+    ['undefined', undefined],
     ['no version', { VulnerabilityDB: { UpdatedAt: 'x' } }],
     ['blank version', { Version: ' ', VulnerabilityDB: { UpdatedAt: 'x' } }],
     ['no DB', { Version: '0.58.0' }],
@@ -134,6 +135,26 @@ describe('resolveTrivyProvenance', () => {
     const load = vi.fn(async () => payload);
     await Promise.all([resolveTrivyProvenance(load), resolveTrivyProvenance(load)]);
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  test('a load that was invalidated does not detach the one that replaced it', async () => {
+    const releases: Array<(value: unknown) => void> = [];
+    const load = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          releases.push(resolve);
+        }),
+    );
+    const stale = resolveTrivyProvenance(load);
+    invalidateTrivyProvenance();
+    const current = resolveTrivyProvenance(load);
+    releases[0](payload);
+    await stale;
+    const joined = resolveTrivyProvenance(load);
+
+    expect(load).toHaveBeenCalledTimes(2);
+    releases[1](payload);
+    expect(await Promise.all([current, joined])).toEqual([trivy, trivy]);
   });
 
   test('reloads after the DB changed under a new hint', async () => {

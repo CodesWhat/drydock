@@ -16,6 +16,7 @@ describe('isImmutableDigest', () => {
     ['uppercase hex', `sha256:${'A'.repeat(64)}`],
     ['another algorithm', `sha512:${'a'.repeat(64)}`],
     ['trailing text', `sha256:${'a'.repeat(64)} `],
+    ['a whole reference', `registry/app@sha256:${'a'.repeat(64)}`],
     ['undefined', undefined],
     ['a number', 5],
   ])('rejects %s', (_label, value) => {
@@ -73,7 +74,14 @@ describe('runningImageReplaced', () => {
     expect(runningImageReplaced(ref(undefined, 'sha256:x'), ref(undefined, 'sha256:x'))).toBe(
       false,
     );
+    expect(runningImageReplaced(ref(undefined, 'sha256:x'), ref('a', 'sha256:x'))).toBe(false);
     expect(runningImageReplaced(undefined, undefined)).toBe(false);
+  });
+
+  test('compares containers that have no image record', () => {
+    expect(runningImageReplaced({}, {})).toBe(false);
+    expect(runningImageReplaced(ref('a'), {})).toBe(false);
+    expect(runningImageReplaced({}, ref(undefined, 'sha256:x'))).toBe(true);
   });
 });
 
