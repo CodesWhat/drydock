@@ -426,7 +426,8 @@ function updateKindLabel(kind?: string): string {
               :icon="getUpdateKindIcon(row.updateKind)"
               :tone="getUpdateKindTone(row.updateKind)"
               :label="updateKindLabel(row.updateKind)"
-              :size="narrow ? 'xs' : 'sm'" />
+              :size="narrow ? 'xs' : 'sm'"
+              :wrap="narrow" />
           </template>
 
           <template #cell-actions="{ row }">

@@ -52,4 +52,24 @@ describe('AppStatusIndicator', () => {
     expect(wrapper.findComponent({ name: 'AppIcon' }).exists()).toBe(false);
     expect(wrapper.text()).toBe('4');
   });
+
+  it('truncates the label within a bounded parent by default', () => {
+    const wrapper = mount(AppStatusIndicator, { props: { label: 'running' } });
+    const indicator = wrapper.get('[data-test="status-indicator"]');
+    const label = indicator.get('span:last-child');
+
+    expect(indicator.classes()).toContain('max-w-full');
+    expect(label.classes()).toContain('truncate');
+    expect(label.classes()).not.toContain('break-words');
+  });
+
+  it('wraps the label instead of truncating it when wrap is set', () => {
+    const wrapper = mount(AppStatusIndicator, { props: { label: 'Image update', wrap: true } });
+    const label = wrapper.get('[data-test="status-indicator"] > span:last-child');
+
+    expect(label.classes()).not.toContain('truncate');
+    expect(label.classes()).toEqual(
+      expect.arrayContaining(['min-w-0', 'whitespace-normal', 'break-words', 'text-left']),
+    );
+  });
 });

@@ -582,4 +582,22 @@ describe('DashboardRecentUpdatesWidget', () => {
     const column = (wrapper.vm as any).tableColumns.find((c: any) => c.key === 'type');
     expect(column.size).toBeGreaterThanOrEqual(130);
   });
+
+  it('wraps the update type label when the widget is narrow', async () => {
+    const wrapper = mountWidget();
+    triggerResize(400);
+    await nextTick();
+    const indicator = wrapper
+      .get('[data-slot="type"]')
+      .findComponent({ name: 'AppStatusIndicator' });
+    expect(indicator.props('wrap')).toBe(true);
+  });
+
+  it('does not wrap the update type label when the widget is wide', () => {
+    const wrapper = mountWidget();
+    const indicator = wrapper
+      .get('[data-slot="type"]')
+      .findComponent({ name: 'AppStatusIndicator' });
+    expect(indicator.props('wrap')).toBe(false);
+  });
 });
