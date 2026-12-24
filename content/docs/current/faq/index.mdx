@@ -473,14 +473,20 @@ Upgrading to 1.5.2 or later prevents this from happening again. Note that if you
 
 Drydock v1.6 ignores legacy `WUD_*` environment variables and `wud.*` container labels. Convert them to `DD_*` and `dd.*` before starting the upgraded service.
 
-To convert your configuration in place, use the built-in migration CLI:
+To convert your configuration in place, use the built-in migration CLI. Run these from the folder that holds your files. The disposable container mounts that folder and runs as your user. Pass only the files you have, and use your Compose file's real name.
 
 ```bash
 # Preview changes without writing
-docker exec drydock node dist/index.js config migrate --dry-run
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.9.0-rc.14 /home/node/app/dist/index.js config migrate \
+  --dry-run --file .env --file compose.yaml
 
-# Apply migration to a specific file
-docker exec drydock node dist/index.js config migrate --file /path/to/compose.yml
+# Apply the same changes
+docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
+  codeswhat/drydock:1.9.0-rc.14 /home/node/app/dist/index.js config migrate \
+  --file .env --file compose.yaml
 ```
 
 See the [Quick start](/docs/quickstart) for the recommended `DD_*` / `dd.*` configuration format.
