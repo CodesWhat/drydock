@@ -118,6 +118,10 @@ async function runRefresh(feed: KevFeedState, runGeneration: number): Promise<bo
     }
     setKevCatalog(ids);
     await writeCache(feed.url, ids);
+    // A shutdown or re-init during the write: what follows belongs to the newer feed.
+    if (runGeneration !== generation) {
+      return false;
+    }
     if (failureLogged) {
       logKev.info('KEV feed refresh succeeded again');
     }

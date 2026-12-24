@@ -558,6 +558,57 @@ describe('shutdown', () => {
     },
   );
 
+  /** Holds the next cache write at its final rename until the returned `release` is called. */
+  function holdNextCacheWrite() {
+    const held = Promise.withResolvers<void>();
+    const rename = vi.spyOn(fs.promises, 'rename').mockImplementationOnce(() => held.promise);
+    return { rename, release: held.resolve };
+  }
+
+  test('a shutdown while the cache is being written resolves false', async () => {
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+    await initKevFeed();
+    const write = holdNextCacheWrite();
+    try {
+      const refreshing = refreshKevFeed();
+      await vi.waitFor(() => expect(write.rename).toHaveBeenCalledTimes(1));
+      mocks.logger.debug.mockClear();
+
+      shutdownKevFeed();
+      write.release();
+
+      await expect(refreshing).resolves.toBe(false);
+      expect(mocks.logger.debug).not.toHaveBeenCalled();
+    } finally {
+      write.rename.mockRestore();
+    }
+  });
+
+  test('a stale cache write does not reset the outage state of the new feed', async () => {
+    mocks.get.mockResolvedValueOnce({ data: feed('CVE-2021-44228') });
+    mocks.get.mockRejectedValue(new Error('down'));
+    const write = holdNextCacheWrite();
+    try {
+      const first = initKevFeed();
+      await vi.waitFor(() => expect(write.rename).toHaveBeenCalledTimes(1));
+      configure({ url: 'https://mirror.example/feed.json' });
+      await initKevFeed();
+
+      write.release();
+      await first;
+      await refreshKevFeed();
+
+      // Still the same outage: one warning, the repeat goes to debug.
+      expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
+      expect(mocks.logger.debug).toHaveBeenCalledWith(
+        expect.stringContaining('KEV feed refresh failed (down)'),
+      );
+      expect(mocks.logger.info).not.toHaveBeenCalled();
+    } finally {
+      write.rename.mockRestore();
+    }
+  });
+
   test('a stale refresh finishing does not detach the one running for the new feed', async () => {
     const stale = Promise.withResolvers<{ data: string }>();
     const current = Promise.withResolvers<{ data: string }>();
