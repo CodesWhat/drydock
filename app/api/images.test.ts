@@ -475,8 +475,14 @@ describe('Images Router', () => {
     });
 
     test('prunes dangling images, records a success audit entry and returns the result envelope', async () => {
+      localDockerApi.listImages.mockResolvedValue([makeImage({ Id: 'sha256:one' })]);
       localDockerApi.pruneImages.mockResolvedValue({
-        ImagesDeleted: [{ Deleted: 'sha256:one' }, { Untagged: 'app:old' }],
+        ImagesDeleted: [
+          { Untagged: 'app:old' },
+          { Deleted: 'sha256:one' },
+          { Deleted: 'sha256:layer-1' },
+          { Deleted: 'sha256:layer-2' },
+        ],
         SpaceReclaimed: 4096,
       });
 
@@ -494,6 +500,18 @@ describe('Images Router', () => {
         containerName: 'docker.local',
         details: 'dangling: 1 images, 4096 bytes',
       });
+    });
+
+    test('does not start a prune when the images cannot be listed first', async () => {
+      agentDockerApi.listImages.mockRejectedValue(new Error('socket hang up'));
+
+      const res = await invokePostPrune(
+        pruneRequest({ body: { host: 'edge.docker.remote', mode: 'dangling' } }),
+      );
+
+      expect(agentDockerApi.pruneImages).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(504);
+      expect(JSON.stringify(res.json.mock.calls)).toContain('No prune was started');
     });
 
     test('defaults imagesDeleted and spaceReclaimed to zero when the driver omits them', async () => {

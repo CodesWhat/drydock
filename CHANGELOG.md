@@ -25,6 +25,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - Updates in the live demo now finish: the container moves to the new version.
+- The Images page and audit log now count only images after a prune. They also counted each removed image's layers.
 - Cleanup on a Portwing agent now waits up to 5 minutes for Docker to measure disk usage. It gave up after 30 seconds, which is too short on slow storage such as a NAS.
 - The README screenshots and update GIF show the current navigation and a finished update.
 - The dashboard Resource Usage widget no longer cuts a CPU or memory row in half.

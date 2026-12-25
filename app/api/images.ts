@@ -323,11 +323,19 @@ async function pruneImages(req: Request, res: Response) {
   }
   const { host, mode } = resolved;
 
+  let timeoutMessage = AGENT_PREVIEW_TIMEOUT_MESSAGE;
   try {
+    // Docker reports removed layers as `Deleted` entries next to removed images,
+    // so only the ids that were images before the prune are counted.
+    const imagesBefore = await host.dockerApi!.listImages({ all: false });
+    const imageIds = new Set(imagesBefore.map((image) => image.Id));
+    timeoutMessage = AGENT_PRUNE_STILL_RUNNING_MESSAGE;
     const pruneResult = await host.dockerApi!.pruneImages(
       mode === 'unused' ? { filters: { dangling: ['false'] } } : {},
     );
-    const imagesDeleted = (pruneResult.ImagesDeleted ?? []).filter((entry) => entry.Deleted).length;
+    const imagesDeleted = (pruneResult.ImagesDeleted ?? []).filter((entry) =>
+      imageIds.has(entry.Deleted),
+    ).length;
     const spaceReclaimed = pruneResult.SpaceReclaimed ?? 0;
 
     recordAuditEvent({
@@ -354,7 +362,7 @@ async function pruneImages(req: Request, res: Response) {
       details: message,
     });
 
-    respondWithHostError(res, host, e, AGENT_PRUNE_STILL_RUNNING_MESSAGE);
+    respondWithHostError(res, host, e, timeoutMessage);
   }
 }
 
