@@ -117,7 +117,7 @@ describe('session user schema v2', () => {
   });
 
   test('rejects a JSON value that is not an object', () => {
-    expect(() => deserializeSessionUser('null')).toThrow();
+    expect(() => deserializeSessionUser('null')).toThrow('must be of type object');
     expect(() => deserializeSessionUser('[]')).toThrow();
     expect(() => deserializeSessionUser('"alice"')).toThrow();
   });

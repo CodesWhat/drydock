@@ -443,3 +443,57 @@ describe('session-principal', () => {
     });
   });
 });
+
+describe('stored payloads that are not a signed-in user', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCheckSessionIdentity.mockReturnValue('valid');
+  });
+
+  test.each([null, '', 'garbage', 5, true])(
+    'a user container of %j reads as signed out and is replaced by the next login',
+    (container) => {
+      const session: Record<string, unknown> = { [SESSION_USER_KEY]: container };
+      const req = createRequest(session);
+
+      expect(readSessionPrincipal(req)).toBeUndefined();
+      expect(() => clearSessionPrincipal(req)).not.toThrow();
+
+      writeSessionPrincipal(req, { kind: 'session', username: 'admin' });
+
+      expect(session[SESSION_USER_KEY]).toEqual({ user: '{"username":"admin"}' });
+    },
+  );
+
+  test.each([null, 5, { username: 'admin' }, 'null', '1', '"admin"', '[]', '{}', '{"v":2}'])(
+    'a stored user of %j is refused and dropped',
+    (user) => {
+      const container: { user?: unknown } = { user };
+
+      expect(
+        readSessionPrincipal(createRequest({ [SESSION_USER_KEY]: container })),
+      ).toBeUndefined();
+      expect(container).not.toHaveProperty('user');
+    },
+  );
+
+  test('a signed-out container is read quietly, with nothing to validate', () => {
+    expect(readSessionPrincipal(createRequest({ [SESSION_USER_KEY]: {} }))).toBeUndefined();
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
+  test('a legacy session restores without an identity property', () => {
+    const req = createRequest({ [SESSION_USER_KEY]: { user: '{"username":"admin"}' } });
+
+    expect(readSessionPrincipal(req)).toStrictEqual({ kind: 'session', username: 'admin' });
+  });
+
+  test('restoring a session with no stored identity leaves the request principal alone', () => {
+    const principal = { kind: 'anonymous', username: 'anonymous' } as const;
+    const req = { ...createRequest({}), principal } as AuthRequest;
+
+    restoreSessionPrincipal(req as never, {} as never, vi.fn());
+
+    expect(req.principal).toBe(principal);
+  });
+});

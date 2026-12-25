@@ -103,6 +103,7 @@ describe('reconcileBasicCredentialFingerprints', () => {
       expect.objectContaining({
         action: 'auth-sessions-revoked',
         status: 'info',
+        containerName: 'authentication',
         details: 'reason=password-changed; user=alice; sessions=2',
       }),
     );
@@ -220,6 +221,19 @@ describe('reconcileBasicCredentialFingerprints', () => {
     );
     await expect(reconcileBasicCredentialFingerprints(store)).resolves.toBeUndefined();
     expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  test('skips another provider type that happens to carry a user and hash', async () => {
+    setProviders({ ...basicProvider('alice', 'hash-1'), type: 'ldap' });
+    await reconcileBasicCredentialFingerprints(store);
+
+    expect(fingerprints.getCredentialFingerprint(SUBJECT)).toBeUndefined();
+  });
+
+  test('skips a Basic provider with no configuration', async () => {
+    setProviders({ type: 'basic', getId: () => PROVIDER_ID });
+
+    await expect(reconcileBasicCredentialFingerprints(store)).resolves.toBeUndefined();
   });
 
   test('logs and moves on when the fingerprint store is unavailable', async () => {
@@ -473,5 +487,85 @@ describe('revokeOtherSessions', () => {
     const res = makeRes();
     await revokeOtherSessions(makeReq(localSession, { sessionStore: undefined }), res as never);
     expect(res.statusCode).toBe(500);
+  });
+});
+
+describe('what revokeOtherSessions tells the client', () => {
+  let db: Database;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db = createMigratedMemoryDatabase();
+    totp.createCollections(db);
+    mocks.destroySubject.mockResolvedValue(0);
+    mocks.replaceSession.mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  async function revoke(principal: unknown, extra: Record<string, unknown> = {}) {
+    const res = makeRes();
+    await revokeOtherSessions(makeReq(principal, extra), res as never);
+    return res;
+  }
+
+  test('400 when there is no session to keep', async () => {
+    const res = await revoke(undefined);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ error: 'There is no signed-in session to keep' });
+  });
+
+  test('403 when the caller is not a signed-in session', async () => {
+    const res = await revoke({ kind: 'session', username: 'alice' });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({
+      error: 'Signing out other sessions requires a signed-in session',
+    });
+  });
+
+  test('500 with no session store, before anything is revoked', async () => {
+    const res = await revoke(localSession, { sessionStore: undefined });
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({ error: 'Unable to sign out other sessions' });
+    expect(totp.getSessionsNotBefore(SUBJECT)).toBe(0);
+    expect(mocks.replaceSession).not.toHaveBeenCalled();
+    expect(mocks.recordAudit).not.toHaveBeenCalled();
+  });
+
+  test('500 asking the caller to sign in again when their session cannot be kept', async () => {
+    mocks.replaceSession.mockResolvedValue(false);
+
+    const res = await revoke(localSession);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({
+      error: 'Unable to refresh the current session; sign in again',
+    });
+  });
+
+  test('a failure after the marker is audited even when no stored row was counted', async () => {
+    mocks.replaceSession.mockRejectedValue(new Error('store gone'));
+
+    const res = await revoke(localSession);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({ error: 'Unable to sign out other sessions' });
+    expect(mocks.recordAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: 'reason=user-request; user=alice; sessions=0; incomplete',
+      }),
+    );
+  });
+
+  test('a successful answer is not cacheable', async () => {
+    const res = await revoke(localSession);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
   });
 });
