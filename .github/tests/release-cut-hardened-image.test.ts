@@ -351,10 +351,10 @@ describe('hardened image checks, signing and attestation mirror the default imag
   test('the hardened SBOM has its own file name so it cannot overwrite the default one', () => {
     const generate = getStep('Generate hardened container SBOM');
 
-    expect(generate.run).toContain(
+    expect(generate.with?.command).toContain(
       'sbom_path="dist/drydock-${RELEASE_TAG}.hardened.image.spdx.json"',
     );
-    expect(getStep('Generate container SBOM').run).toContain(
+    expect(getStep('Generate container SBOM').with?.command).toContain(
       'sbom_path="dist/drydock-${RELEASE_TAG}.image.spdx.json"',
     );
   });

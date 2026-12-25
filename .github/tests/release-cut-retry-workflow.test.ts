@@ -20,6 +20,8 @@ const transientRetryStepNames = [
   'Retry manifest publish on transient registry failure',
   'Sign container images',
   'Verify container image signatures',
+  'Generate container SBOM',
+  'Generate hardened container SBOM',
   'Sign release artifact',
   'Prepare draft GitHub Release and upload signed assets',
   'Publish release image tags',
@@ -358,10 +360,10 @@ test('release-cut generates the container SBOM with a pinned Syft image', () => 
     SYFT_IMAGE:
       'ghcr.io/anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a',
   });
-  expect(sbomStep?.run).toContain('"${SYFT_IMAGE}"');
-  expect(sbomStep?.run).toContain('"registry:${image_ref}"');
-  expect(sbomStep?.run).toContain('--output "spdx-json=/out/');
-  expect(sbomStep?.run).not.toMatch(/trivy/i);
+  expect(sbomStep?.with?.command).toContain('"${SYFT_IMAGE}"');
+  expect(sbomStep?.with?.command).toContain('"registry:${image_ref}"');
+  expect(sbomStep?.with?.command).toContain('--output "spdx-json=/out/');
+  expect(sbomStep?.with?.command).not.toMatch(/trivy/i);
 });
 
 test('release-cut image signing retries as a fresh keyless cosign invocation per attempt', () => {

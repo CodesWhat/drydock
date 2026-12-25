@@ -1175,20 +1175,25 @@ jobs:
           GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           SYFT_IMAGE: ghcr.io/anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a  # v1.55.0
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          image_ref="ghcr.io/${GHCR_REPO}@${DIGEST}"
-          sbom_path="dist/drydock-${RELEASE_TAG}.image.spdx.json"
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 15
+          command: |
+            set -euo pipefail
+            mkdir -p dist
+            image_ref="ghcr.io/${GHCR_REPO}@${DIGEST}"
+            sbom_path="dist/drydock-${RELEASE_TAG}.image.spdx.json"
 
-          docker run --rm \
-            --volume "${PWD}/dist:/out" \
-            --volume "${HOME}/.docker:/root/.docker:ro" \
-            "${SYFT_IMAGE}" \
-            "registry:${image_ref}" \
-            --output "spdx-json=/out/$(basename "${sbom_path}")"
+            docker run --rm \
+              --volume "${PWD}/dist:/out" \
+              --volume "${HOME}/.docker:/root/.docker:ro" \
+              "${SYFT_IMAGE}" \
+              "registry:${image_ref}" \
+              --output "spdx-json=/out/$(basename "${sbom_path}")"
 
-          jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array")' "${sbom_path}" >/dev/null
+            jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array")' "${sbom_path}" >/dev/null
 
       - name: Attest container SBOM
         id: attest_container_sbom
@@ -1521,20 +1526,25 @@ jobs:
           GHCR_REPO: ${{ steps.target.outputs.repo_lower }}
           RELEASE_TAG: ${{ steps.next.outputs.release_tag }}
           SYFT_IMAGE: ghcr.io/anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a  # v1.55.0
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          image_ref="ghcr.io/${GHCR_REPO}@${DIGEST}"
-          sbom_path="dist/drydock-${RELEASE_TAG}.hardened.image.spdx.json"
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 15
+          command: |
+            set -euo pipefail
+            mkdir -p dist
+            image_ref="ghcr.io/${GHCR_REPO}@${DIGEST}"
+            sbom_path="dist/drydock-${RELEASE_TAG}.hardened.image.spdx.json"
 
-          docker run --rm \
-            --volume "${PWD}/dist:/out" \
-            --volume "${HOME}/.docker:/root/.docker:ro" \
-            "${SYFT_IMAGE}" \
-            "registry:${image_ref}" \
-            --output "spdx-json=/out/$(basename "${sbom_path}")"
+            docker run --rm \
+              --volume "${PWD}/dist:/out" \
+              --volume "${HOME}/.docker:/root/.docker:ro" \
+              "${SYFT_IMAGE}" \
+              "registry:${image_ref}" \
+              --output "spdx-json=/out/$(basename "${sbom_path}")"
 
-          jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array")' "${sbom_path}" >/dev/null
+            jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array")' "${sbom_path}" >/dev/null
 
       - name: Attest hardened container SBOM
         id: attest_hardened_sbom
