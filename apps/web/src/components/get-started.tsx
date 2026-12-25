@@ -145,7 +145,7 @@ export function GetStarted() {
   const activatePreset = (id: Preset) => {
     setPreset(id);
     document.getElementById(`tab-${id}`)?.focus();
-    if (id !== preset) captureCta(pathname, `preset_${id}`, "get_started");
+    if (id !== preset) captureCta(pathname, "install_tab", "get_started");
   };
 
   const reportInstallCopy = () => {
