@@ -240,9 +240,15 @@ describe('volume tar fuzz tests', () => {
   );
 
   fcTest.prop([
-    fc
-      .string({ unit: 'binary-ascii', minLength: 256, maxLength: 400 })
-      .filter((name) => !name.includes('\0') && !name.includes('/')),
+    // Filter characters, not whole names: nearly every name this long holds a NUL or a slash.
+    fc.string({
+      unit: fc
+        .integer({ min: 0x01, max: 0x7f })
+        .filter((code) => code !== 0x2f)
+        .map((code) => String.fromCharCode(code)),
+      minLength: 256,
+      maxLength: 400,
+    }),
     fc.integer({ min: 0, max: 200 }),
   ])('a name over 255 bytes is rejected, never truncated', async (name, extra) => {
     const longName = `${name}${'x'.repeat(extra)}`;
