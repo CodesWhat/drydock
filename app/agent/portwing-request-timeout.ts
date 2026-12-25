@@ -14,6 +14,7 @@ const MIN_TIMEOUT_HINT_MS = 1_000;
 const MAX_TIMEOUT_HINT_MS = 900_000;
 const TIMEOUT_HINT_MARGIN_MS = 5_000;
 const STOP_GRACE_MS = 15_000;
+const DISK_USAGE_HINT_MS = 300_000;
 
 export function clampTimeoutHintMs(hintMs: number): number {
   return Math.min(MAX_TIMEOUT_HINT_MS, Math.max(MIN_TIMEOUT_HINT_MS, Math.trunc(hintMs)));
@@ -28,8 +29,8 @@ export function controllerTimeoutForHint(hintMs: number | undefined): number {
 
 /**
  * Per-request timeout hint for the long Docker calls: stop/restart with `t`,
- * wait, image load, archive upload and prune. Returns undefined when the 30 s
- * default is enough.
+ * wait, image load, archive upload, prune and the disk usage reads. Returns
+ * undefined when the 30 s default is enough.
  */
 export function longRequestTimeoutHintMs(method: string, target: string): number | undefined {
   const [rawPath, query = ''] = target.split('?', 2);
@@ -37,6 +38,15 @@ export function longRequestTimeoutHintMs(method: string, target: string): number
   const verb = method.toUpperCase();
   if (verb === 'PUT') {
     return /\/containers\/[^/]+\/archive$/.test(path) ? MAX_TIMEOUT_HINT_MS : undefined;
+  }
+  if (verb === 'GET') {
+    // Docker measures layers and volumes on disk for both of these, which can
+    // take over a minute on slow storage.
+    const measuresDisk =
+      /\/system\/df$/.test(path) ||
+      (/\/containers\/json$/.test(path) &&
+        ['1', 'true'].includes(new URLSearchParams(query).get('size') ?? ''));
+    return measuresDisk ? DISK_USAGE_HINT_MS : undefined;
   }
   if (verb !== 'POST') {
     return undefined;
