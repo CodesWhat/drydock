@@ -306,6 +306,53 @@ describe('GET /', () => {
     });
   });
 
+  test.each(['pending', 'deferred', 'decided', 'all'])('accepts status=%s', (status) => {
+    callList({ status });
+
+    expect(mockListApprovals).toHaveBeenCalledWith({ status, offset: 0 });
+  });
+
+  test.each(['major', 'minor', 'patch', 'prerelease', 'unknown'])(
+    'accepts semverDiff=%s',
+    (semverDiff) => {
+      callList({ semverDiff });
+
+      expect(mockListApprovals).toHaveBeenCalledWith({
+        status: 'pending',
+        semverDiff,
+        offset: 0,
+      });
+    },
+  );
+
+  test('ignores a query value that parsed into an object', () => {
+    callList({ q: { a: 'b' }, containerId: { a: 'b' } });
+
+    expect(mockListApprovals).toHaveBeenCalledWith({ status: 'pending', offset: 0 });
+  });
+
+  test('accepts a search of exactly 200 characters', () => {
+    callList({ q: 'x'.repeat(200) });
+
+    expect(mockListApprovals).toHaveBeenCalledWith({
+      status: 'pending',
+      q: 'x'.repeat(200),
+      offset: 0,
+    });
+  });
+
+  test.each([
+    ['first', '0', true],
+    ['middle', '1', true],
+    ['last', '2', false],
+  ])('reports hasMore on the %s page', (_label, offset, hasMore) => {
+    mockListApprovals.mockReturnValue({ records: [createRecord()], total: 3 });
+
+    const { body } = callList({ limit: '1', offset });
+
+    expect(body.hasMore).toBe(hasMore);
+  });
+
   test('caps the page size at 200', () => {
     callList({ limit: '5000' });
 
@@ -595,6 +642,27 @@ describe('decision preconditions', () => {
       await callDecision(path, { user: { username: '  scott  ' }, body: { note: ' hold ' } });
 
       expect(getReservedPatch()).toMatchObject({ decidedBy: 'scott', decisionNote: 'hold' });
+    },
+  );
+
+  test.each(DECISION_PATHS)('%s accepts a note of exactly 500 characters', async (path) => {
+    mockGetApprovalById.mockReturnValue(createRecord());
+    mockGetContainer.mockReturnValue(createContainer());
+
+    await callDecision(path, { body: { note: 'x'.repeat(500) } });
+
+    expect(getReservedPatch()).toMatchObject({ decisionNote: 'x'.repeat(500) });
+  });
+
+  test.each(DECISION_PATHS)(
+    '%s records a session user without a username as anonymous',
+    async (path) => {
+      mockGetApprovalById.mockReturnValue(createRecord());
+      mockGetContainer.mockReturnValue(createContainer());
+
+      await callDecision(path, { user: {} });
+
+      expect(getReservedPatch()).toMatchObject({ decidedBy: 'anonymous' });
     },
   );
 

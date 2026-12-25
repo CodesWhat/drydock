@@ -1139,6 +1139,38 @@ describe('api/container/triggers', () => {
       expect(proxy.trigger).not.toHaveBeenCalled();
     });
 
+    test('running a Portainer trigger queues an update instead of firing it directly', async () => {
+      const portainer = createTrigger({
+        id: 'portainer.update',
+        type: 'portainer',
+        name: 'update',
+      });
+      const harness = createHarness({
+        container: {
+          id: 'c1',
+          labels: {
+            'com.docker.compose.project': 'demo',
+            'com.docker.compose.service': 'web',
+          },
+        },
+        triggerMap: { 'portainer.update': portainer },
+      });
+      const spy = vi
+        .spyOn(requestUpdate, 'requestContainerUpdate')
+        .mockResolvedValue({ operationId: 'op-1' } as never);
+
+      const res = await callRunTrigger(
+        harness.handlers,
+        { id: 'c1', triggerType: 'portainer', triggerName: 'update' },
+        updateKey,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(202);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(portainer.trigger).not.toHaveBeenCalled();
+      spy.mockRestore();
+    });
+
     test('a canonical explicit-agent update is accepted once through requestContainerUpdate', async () => {
       const proxy = agentProxy('edge1', 'docker', 'update');
       const harness = createHarness({

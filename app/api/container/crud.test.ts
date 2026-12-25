@@ -4078,4 +4078,200 @@ describe('api/container/crud', () => {
       expect(mockEmitContainerReports).not.toHaveBeenCalled();
     });
   });
+
+  describe('update operation history', () => {
+    function listOperations(
+      byId: Record<string, unknown>[],
+      byIdentity: Record<string, unknown>[] = [],
+      query: Record<string, unknown> = {},
+    ) {
+      const harness = createHarness({ containers: [createContainer()] });
+      harness.deps.updateOperationStore.getOperationsByContainerId.mockReturnValue(byId as never);
+      harness.deps.updateOperationStore.getOperationsByContainerIdentity.mockReturnValue(
+        byIdentity as never,
+      );
+      const res = callGetContainerUpdateOperations(harness.handlers, 'c1', query);
+      return res.json.mock.calls[0][0];
+    }
+
+    const newestByUpdate = {
+      id: 'updated-last',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    };
+    const createdOnly = { id: 'created-only', createdAt: '2026-04-01T00:00:00.000Z' };
+    const olderByUpdate = {
+      id: 'updated-earlier',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-02T00:00:00.000Z',
+    };
+    const undated = { id: 'undated' };
+    const expectedOrder = ['updated-last', 'created-only', 'updated-earlier', 'undated'];
+
+    test.each([
+      ['oldest first', [undated, olderByUpdate, createdOnly, newestByUpdate]],
+      ['mixed', [olderByUpdate, newestByUpdate, undated, createdOnly]],
+      ['undated in the middle', [createdOnly, undated, newestByUpdate, olderByUpdate]],
+    ])(
+      'lists newest first, by updatedAt before createdAt, undated last (%s)',
+      (_label, operations) => {
+        const body = listOperations(operations);
+
+        expect(body.data.map((op: { id: string }) => op.id)).toEqual(expectedOrder);
+      },
+    );
+
+    test('lists an operation once when both lookups return it', () => {
+      const shared = { id: 'op-1', createdAt: '2026-01-01T00:00:00.000Z' };
+
+      const body = listOperations([shared], [shared]);
+
+      expect(body.data).toEqual([shared]);
+      expect(body.total).toBe(1);
+    });
+
+    test.each([
+      ['first', '0', true],
+      ['middle', '1', true],
+      ['last', '2', false],
+    ])('reports hasMore on the %s page', (_label, offset, hasMore) => {
+      const body = listOperations([newestByUpdate, createdOnly, olderByUpdate], [], {
+        limit: '1',
+        offset,
+      });
+
+      expect(body.hasMore).toBe(hasMore);
+    });
+  });
+
+  describe('watch request validation', () => {
+    function watchHarness(containers = [createContainer()]) {
+      const harness = createHarness({ containers });
+      const watcher = {
+        watch: vi.fn().mockResolvedValue(undefined),
+        watchContainer: vi.fn().mockResolvedValue({ container: containers[0] }),
+      };
+      harness.deps.getWatchers.mockReturnValue({ 'docker.local': watcher });
+      return { harness, watcher };
+    }
+
+    test('treats a null body as watch-all', async () => {
+      const { harness, watcher } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body: null });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(watcher.watch).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([5, true])('refuses a %j body without scanning', async (body) => {
+      const { harness, watcher } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body });
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(watcher.watch).not.toHaveBeenCalled();
+    });
+
+    test('names every unknown property', async () => {
+      const { harness } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body: { first: 1, second: 2 } });
+
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: 'Unknown request properties: first, second' }),
+      );
+    });
+
+    test.each([
+      [200, 200],
+      [201, 400],
+    ])('answers %i container ids with %i', async (count, status) => {
+      const containers = Array.from({ length: count }, (_, index) =>
+        createContainer({ id: `c${index}` }),
+      );
+      const { harness } = watchHarness(containers);
+
+      const res = await callWatchContainers(harness.handlers, {
+        body: { containerIds: containers.map((container) => container.id) },
+      });
+
+      expect(res.status).toHaveBeenCalledWith(status);
+    });
+
+    test('refuses a non-string container id', async () => {
+      const { harness, watcher } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body: { containerIds: [42] } });
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(watcher.watchContainer).not.toHaveBeenCalled();
+    });
+
+    test('does not forward a null report', async () => {
+      const { harness, watcher } = watchHarness();
+      watcher.watchContainer.mockResolvedValue(null);
+      mockEmitContainerReports.mockClear();
+
+      const res = await callWatchContainers(harness.handlers, { body: { containerIds: ['c1'] } });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(mockEmitContainerReports).not.toHaveBeenCalled();
+    });
+
+    test('reports coalesced when only one of two watchers joined a running scan', async () => {
+      const { harness, watcher } = watchHarness();
+      harness.deps.getWatchers.mockReturnValue({
+        'docker.local': watcher,
+        'docker.busy': {
+          watch: vi.fn(),
+          watchContainer: vi.fn(),
+          watchFromCron: vi.fn().mockResolvedValue(undefined),
+          cronWatchInFlight: Promise.resolve([]),
+        },
+      });
+
+      const res = await callWatchContainers(harness.handlers);
+
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ coalesced: true }));
+    });
+  });
+
+  describe('revealContainerEnv with sparse data', () => {
+    function revealHarness(container: Record<string, unknown>, inspected: unknown) {
+      const harness = createHarness({ containers: [container] });
+      harness.deps.getWatchers.mockReturnValue({
+        'docker.local': {
+          dockerApi: {
+            getContainer: () => ({ inspect: vi.fn().mockResolvedValue(inspected) }),
+          },
+        },
+      });
+      return harness;
+    }
+
+    test.each([
+      ['nothing', undefined],
+      ['no Config', {}],
+      ['a Config without Env', { Config: {} }],
+    ])('returns an empty env when the inspect has %s', async (_label, inspected) => {
+      const harness = revealHarness(createContainer(), inspected);
+
+      const res = await callRevealContainerEnv(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ env: [] });
+    });
+
+    test('audits a reveal for a container that carries no image', async () => {
+      const harness = revealHarness(createContainer({ image: undefined }), {
+        Config: { Env: [] },
+      });
+
+      const res = await callRevealContainerEnv(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.auditStore.insertAudit).toHaveBeenCalledTimes(1);
+    });
+  });
 });

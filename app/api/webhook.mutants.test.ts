@@ -140,6 +140,7 @@ describe('credential selection by endpoint', () => {
   test.each([
     ['/x/webhook/watch', WATCHALL],
     ['/x/api/webhook/watch', WATCHALL],
+    ['/api/webhook/watch/web', WATCH],
     ['/X/Webhook/WATCH', WATCHALL],
     ['/x/webhook/watch/web', WATCH],
     ['/x/api/webhook/update/web', UPDATE],
