@@ -66,11 +66,11 @@ export const DOCKER_API_OPERATIONS: Record<string, DockerApiOperation> = {
 };
 
 const API_VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/;
-// Anything that is not a plain, printable, unambiguous path character: control
-// characters, whitespace, backslashes, and the percent-encodings of dot, slash
-// and backslash that a lenient upstream could decode into traversal.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this rejects
-const UNSAFE_PATH = /[\u0000- \u007f\\]|%(?:2e|2f|5c|00)/i;
+// Anything that is not a plain, printable, unambiguous path character: control,
+// format (including bidi) and whitespace characters of any script, backslashes,
+// and the percent-encodings of dot, slash and backslash that a lenient upstream
+// could decode into traversal.
+const UNSAFE_PATH = /[\p{Cc}\p{Cf}\s\\]|%(?:2e|2f|5c|00)/iu;
 
 /**
  * Reduce a request target to the Docker API path it addresses: query string and
@@ -132,7 +132,9 @@ export function matchDockerApiRequest(method: string, target: string): DockerApi
   if (path === undefined) {
     return { allowed: false };
   }
-  const upperMethod = method.toUpperCase();
+  // ASCII letters only: toUpperCase() on the whole string would also fold
+  // characters such as U+017F into S.
+  const upperMethod = method.replace(/[a-z]/g, (letter) => letter.toUpperCase());
   const route = ROUTES.find(
     (candidate) => candidate.method === upperMethod && candidate.pattern.test(path),
   );

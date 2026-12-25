@@ -161,6 +161,35 @@ describe('matchDockerApiRequest', () => {
     expect(matchDockerApiRequest(method, target)).toEqual({ allowed: false });
   });
 
+  test.each([
+    ['a C1 control', '\u0080'],
+    ['next line', '\u0085'],
+    ['a no-break space', '\u00a0'],
+    ['a line separator', '\u2028'],
+    ['an ideographic space', '\u3000'],
+    ['a byte order mark', '\ufeff'],
+    ['a zero-width space', '\u200b'],
+    ['a bidi override', '\u202e'],
+    ['a soft hyphen', '\u00ad'],
+  ])('denies a path holding %s', (_case, character) => {
+    expect(normalizeDockerApiPath(`/containers/a${character}b/json`)).toBeUndefined();
+    expect(matchDockerApiRequest('GET', `/containers/a${character}b/json`)).toEqual({
+      allowed: false,
+    });
+  });
+
+  test.each(['po\u017ft', 'po\ufb06', 'PO\ufb05'])(
+    'denies the method %s, which only reads as POST after case folding',
+    (method) => {
+      expect(matchDockerApiRequest(method, '/images/create')).toEqual({ allowed: false });
+    },
+  );
+
+  test('still matches a method written in lower or mixed case', () => {
+    expect(matchDockerApiRequest('post', '/images/create').allowed).toBe(true);
+    expect(matchDockerApiRequest('PoSt', '/images/create').allowed).toBe(true);
+  });
+
   test('image references may contain slashes, tags and digests', () => {
     expect(matchDockerApiRequest('GET', '/images/library/nginx:latest/json').allowed).toBe(true);
     expect(matchDockerApiRequest('GET', '/images/repo@sha256:abc/json').allowed).toBe(true);
