@@ -205,7 +205,7 @@ export class SessionStore extends session.Store {
       sessionStore.touchSession(sid, expiresAt);
       callback?.();
     } catch (error: unknown) {
-      log.warn(`Failed to touch session ${sid}: ${String(error)}`);
+      log.warn(`Failed to touch session: ${String(error)}`);
       callback?.(error);
     }
   }

@@ -564,6 +564,8 @@ describe('SessionStore', () => {
       await expect(
         touchAsync('sid-1', sessionWithExpiry(new Date(Date.now() + TTL_MS).toISOString())),
       ).rejects.toThrow('boom');
+      expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('boom'));
+      expect(mockWarn).not.toHaveBeenCalledWith(expect.stringContaining('sid-1'));
     });
 
     test('all reports a store failure through the callback rather than throwing', async () => {
@@ -622,5 +624,132 @@ describe('SessionStore', () => {
 
       vi.restoreAllMocks();
     });
+  });
+});
+
+describe('SessionStore defaults and boundaries', () => {
+  const NOW = 1_000_000;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  test('a session with no cookie expiry lives 24 hours by default', async () => {
+    store?.stop();
+    store = new SessionStore();
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+
+    await setAsync('sid-1', sessionWithExpiry(undefined));
+
+    expect(sessionModel.getSession('sid-1')?.expiresAt).toBe(NOW + 86_400_000);
+  });
+
+  test('a null cookie falls back to the configured lifetime', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+
+    await setAsync('sid-1', { cookie: null } as unknown as SessionData);
+
+    expect(sessionModel.getSession('sid-1')?.expiresAt).toBe(NOW + TTL_MS);
+  });
+
+  test('a cookie expiry held as a string is honoured exactly', async () => {
+    await setAsync('sid-1', sessionWithExpiry('2031-02-03T04:05:06.000Z'));
+
+    expect(sessionModel.getSession('sid-1')?.expiresAt).toBe(Date.UTC(2031, 1, 3, 4, 5, 6));
+  });
+
+  test('a session is over at the instant it expires, for get and all', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    sessionModel.setSession('sid-1', NOW, '{"cookie":{}}');
+
+    await expect(allAsync()).resolves.toEqual({});
+    await expect(getAsync('sid-1')).resolves.toBeNull();
+    expect(sessionModel.getSession('sid-1')).toBeUndefined();
+  });
+
+  test('the background sweep runs every 15 minutes by default', () => {
+    store?.stop();
+    vi.useFakeTimers();
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    store = new SessionStore();
+    // Checked before the clock moves: fake timers never get past a sub-millisecond interval.
+    expect(timers).toHaveBeenCalledWith(expect.any(Function), 900_000);
+    sessionModel.setSession('expired', Date.now() - 1000, '{}');
+
+    vi.advanceTimersByTime(900_000 - 1);
+    expect(sessionModel.getSession('expired')).toBeDefined();
+
+    vi.advanceTimersByTime(1);
+    expect(sessionModel.getSession('expired')).toBeUndefined();
+  });
+
+  test('stop ends the background sweep', () => {
+    store?.stop();
+    vi.useFakeTimers();
+    store = new SessionStore({ sweepIntervalMs: 1_000 });
+    store.stop();
+    sessionModel.setSession('expired', Date.now() - 1000, '{}');
+
+    vi.advanceTimersByTime(10_000);
+
+    expect(sessionModel.getSession('expired')).toBeDefined();
+  });
+
+  test('the sweep timer does not keep the process alive', () => {
+    store?.stop();
+    const timers = vi.spyOn(globalThis, 'setInterval');
+
+    store = new SessionStore();
+
+    const timer = timers.mock.results[0]?.value as NodeJS.Timeout;
+    expect(timer.hasRef()).toBe(false);
+  });
+
+  test('a destroyed sid is refused for 10 minutes by default', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const live = () => sessionWithExpiry(new Date(NOW + 3_600_000));
+    await destroyAsync('sid-1');
+
+    now.mockReturnValue(NOW + 600_000 - 1);
+    await setAsync('sid-1', live());
+    expect(sessionModel.getSession('sid-1')).toBeUndefined();
+
+    now.mockReturnValue(NOW + 600_000);
+    await setAsync('sid-1', live());
+    expect(sessionModel.getSession('sid-1')).toBeDefined();
+  });
+
+  test('a late touch does not extend a destroyed session whose row could not be deleted', async () => {
+    const expires = new Date(Date.now() + TTL_MS);
+    await setAsync('sid-1', sessionWithExpiry(expires));
+    vi.spyOn(sessionModel, 'destroySession').mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    await expect(destroyAsync('sid-1')).rejects.toThrow('boom');
+
+    await touchAsync('sid-1', sessionWithExpiry(new Date(Date.now() + TTL_MS * 2)));
+
+    expect(sessionModel.getSession('sid-1')?.expiresAt).toBe(expires.getTime());
+  });
+
+  test('touch without a callback succeeds quietly, on a live or destroyed sid', async () => {
+    const live = sessionWithExpiry(new Date(Date.now() + TTL_MS));
+    await setAsync('sid-1', live);
+    await destroyAsync('sid-2');
+    mockWarn.mockClear();
+
+    store?.touch('sid-1', live);
+    store?.touch('sid-2', live);
+
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
+  test('clear without a callback does not throw when the store fails', () => {
+    vi.spyOn(sessionModel, 'clearSessions').mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+
+    expect(() => store?.clear()).not.toThrow();
   });
 });

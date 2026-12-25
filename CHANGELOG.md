@@ -29,6 +29,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The dashboard Resource Usage widget no longer cuts a CPU or memory row in half.
 - The narrow Updates Available table spells out the update type instead of showing only "M" or "P".
 - Notifications now appear at the bottom of the screen, so they no longer cover the side panel controls.
+- The warning for a session that can't be refreshed in the store no longer includes the session ID.
 - Update Now and the other side panel and full page actions stay disabled while an update is queued or running.
 - Docs on phones have a Docs pages button again, which opens the page list and version picker.
 - The sockguard and Portwing Compose examples in the READMEs, docs and website now start and connect: correct policy path, TCP listener and socket group.
