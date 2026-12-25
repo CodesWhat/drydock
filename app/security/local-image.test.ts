@@ -110,3 +110,9 @@ describe('createLocalImageSourceResolver', () => {
     await expect(resolve(localContainer())?.exportImage()).rejects.toThrow('no such image');
   });
 });
+
+test('the unsupported-image error identifies itself by name', () => {
+  const error = new LocalImageUnsupportedError('no engine here');
+
+  expect(String(error)).toBe('LocalImageUnsupportedError: no engine here');
+});

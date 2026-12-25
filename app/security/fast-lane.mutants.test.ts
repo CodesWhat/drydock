@@ -126,3 +126,19 @@ describe('fast lane fixed ids', () => {
     });
   });
 });
+
+describe('fast lane scanner match', () => {
+  test("a candidate scanned by another scanner is not compared, even when both scanners' provenance is current", () => {
+    const grype = { scanner: 'grype', version: '0.80.0', dbBuild: '2026-12-01#abc' } as const;
+    recordScannerProvenance(grype);
+    const subject = container({
+      security: {
+        scan: scan(['CVE-1'], []),
+        updateScan: { ...candidate([], []), scanner: 'grype', provenance: [grype] },
+      },
+    });
+
+    expect(evaluateSecurityFastLane(subject)).toBeUndefined();
+    expect(needsFastLaneCandidateScan(subject)).toBe(true);
+  });
+});

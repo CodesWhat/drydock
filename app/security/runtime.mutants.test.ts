@@ -41,6 +41,7 @@ import {
   clearTrivyDatabaseStatusCache,
   getSecurityRuntimeStatus,
   getTrivyDatabaseStatus,
+  loadTrivyVersionPayload,
 } from './runtime.js';
 
 const trivyWorkerImage = `aquasec/trivy@sha256:${'a'.repeat(64)}`;
@@ -448,4 +449,19 @@ describe('getSecurityRuntimeStatus worker providers', () => {
     });
     expect(status.ready).toBe(true);
   });
+});
+
+describe('loadTrivyVersionPayload command output', () => {
+  test.each(['null', '42', '"0.58.0"'])(
+    'rejects output that is not an object (%s)',
+    async (output) => {
+      useConfiguration({ backend: 'command' });
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        (callback as (...args: unknown[]) => void)(null, output, '');
+        return { exitCode: 0 };
+      };
+
+      await expect(loadTrivyVersionPayload()).rejects.toThrow('Trivy did not report its version');
+    },
+  );
 });

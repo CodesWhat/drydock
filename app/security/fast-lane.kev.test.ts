@@ -288,3 +288,50 @@ describe('security fast lane with the KEV policy', () => {
     });
   });
 });
+
+describe('KEV fixes and the candidate finding list', () => {
+  test.each([
+    ['CRITICAL', 'critical'],
+    ['HIGH', 'high'],
+    ['LOW', 'low'],
+  ] as const)(
+    'a candidate list cut off below its %s count proves no KEV fix',
+    (severity, summaryKey) => {
+      const kept: Array<[string, Severity]> = [
+        ['CVE-2020-1', severity],
+        ['CVE-2020-2', severity],
+      ];
+      const running = scan([...kept, [KEV_MEDIUM, 'MEDIUM']]);
+      const summary = { unknown: 0, low: 0, medium: 0, high: 0, critical: 0, [summaryKey]: 2 };
+      const complete = makeContainer(running, candidateScan(kept, { summary }));
+      const truncated = makeContainer(
+        running,
+        candidateScan(kept, { summary, vulnerabilities: [{ id: 'CVE-2020-1', severity }] }),
+      );
+
+      expect(evaluateSecurityFastLane(complete)?.fixedIds).toStrictEqual([KEV_MEDIUM]);
+      expect(evaluateSecurityFastLane(truncated)).toBeUndefined();
+    },
+  );
+
+  test('a new finding that is not known exploited does not block a KEV-only fix', () => {
+    const container = makeContainer(
+      scan([[KEV_MEDIUM, 'MEDIUM']]),
+      candidateScan([['CVE-2024-9999', 'LOW']]),
+    );
+
+    expect(evaluateSecurityFastLane(container)?.fixedIds).toStrictEqual([KEV_MEDIUM]);
+  });
+
+  test('lists the KEV fixes sorted, whatever order the scan reported them in', () => {
+    const container = makeContainer(
+      scan([
+        [KEV_OTHER, 'LOW'],
+        [KEV_MEDIUM, 'MEDIUM'],
+      ]),
+      candidateScan([]),
+    );
+
+    expect(evaluateSecurityFastLane(container)?.fixedIds).toStrictEqual([KEV_MEDIUM, KEV_OTHER]);
+  });
+});
