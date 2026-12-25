@@ -1927,6 +1927,16 @@ describe('callback records the provider session for back-channel logout', () => 
     expect(user).not.toHaveProperty('idpSidHash');
   });
 
+  test('stores the issuer and client for a login that has only a sid', async () => {
+    const user = await loginWithClaims({ sid: 'idp-session-1' });
+    expect(user).toMatchObject({
+      idpSidHash: hashIdpValue('idp-session-1'),
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('123465798'),
+    });
+    expect(user).not.toHaveProperty('idpSubHash');
+  });
+
   test('stores neither when the ID token has no claims', async () => {
     const user = await loginWithClaims(undefined);
     expect(user).not.toHaveProperty('idpSidHash');

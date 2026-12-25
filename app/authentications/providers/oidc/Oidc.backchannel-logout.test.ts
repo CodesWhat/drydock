@@ -88,11 +88,16 @@ function createOidc(configurationOverrides: Record<string, unknown> = {}) {
   return oidc;
 }
 
-async function start(options: { withSession?: boolean; oidc?: any } = {}): Promise<Harness> {
+async function start(
+  options: { withSession?: boolean; oidc?: any; before?: express.RequestHandler } = {},
+): Promise<Harness> {
   const store = new SessionStore({ ttlMs: 3_600_000 });
   stores.push(store);
   const oidc = options.oidc ?? createOidc();
   const app = express();
+  if (options.before !== undefined) {
+    app.use(options.before);
+  }
   if (options.withSession !== false) {
     app.use(
       session({
@@ -355,6 +360,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       expect(recordAuditEvent).toHaveBeenCalledTimes(1);
       expect(recordAuditEvent.mock.calls[0][0]).toMatchObject({
         action: 'auth-sessions-revoked',
+        containerName: 'authentication',
         status: 'success',
         details: 'reason=idp-backchannel-logout; provider=idp1; sessions=2',
       });
@@ -456,6 +462,60 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       await expectGenericRefusal(response);
     });
 
+    const refusedFor = (target: Harness, reason: string) =>
+      expect(target.oidc.log.warn).toHaveBeenCalledWith(expect.stringContaining(`(${reason})`));
+
+    test('refuses a JSON body even when an earlier parser has already read it', async () => {
+      const target = await start({ before: express.json() });
+      await createSession('s-alice', { idpSid: 'sid-alice' }, target);
+      const body = JSON.stringify({ logout_token: await signToken(claims()) });
+
+      await expectGenericRefusal(await post(body, { target, contentType: 'application/json' }));
+
+      refusedFor(target, 'content-type-invalid');
+      expect(await exists('s-alice', target)).toBe(true);
+    });
+
+    test.each([
+      ['is over 16 KB', () => `&pad=${'a'.repeat(LOGOUT_TOKEN_MAX_BODY_BYTES)}`],
+      ['has more than 10 parameters', () => '&p=1'.repeat(10)],
+    ])('refuses a good token in a body that %s', async (_name, padding) => {
+      await createSession('s-alice', { idpSid: 'sid-alice' });
+
+      await expectGenericRefusal(await post(`${form(await signToken(claims()))}${padding()}`));
+
+      refusedFor(harness, 'body-invalid');
+      expect(await exists('s-alice')).toBe(true);
+    });
+
+    test('reads parameter names literally, so a bracketed one is just another parameter', async () => {
+      await createSession('s-alice', { idpSid: 'sid-alice' });
+
+      const response = await post(`${form(await signToken(claims()))}&logout_token%5Bextra%5D=1`);
+
+      expect(response.status).toBe(200);
+      expect(await exists('s-alice')).toBe(false);
+    });
+
+    test('calls an empty logout_token missing', async () => {
+      await expectGenericRefusal(await post('logout_token='));
+
+      refusedFor(harness, 'logout_token-missing');
+    });
+
+    test('refuses, without failing, a body that was consumed before the route', async () => {
+      const target = await start({
+        before: (req, _res, next) => {
+          req.on('end', () => next());
+          req.resume();
+        },
+      });
+
+      await expectGenericRefusal(await post(form(await signToken(claims())), { target }));
+
+      refusedFor(target, 'logout_token-missing');
+    });
+
     test('answers 404 for a provider that is not configured', async () => {
       const response = await post(form(await signToken(claims())), {
         path: '/auth/oidc/nobody/backchannel-logout',
@@ -478,6 +538,10 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       }
       expect(statuses.slice(0, 5).every((status) => status === 400)).toBe(true);
       expect(statuses[5]).toBe(429);
+      // The limiter answers this one, not the handler, and it must not be cached either.
+      const limited = await post('other=1', { target });
+      expect(limited.status).toBe(429);
+      expect(limited.headers.get('cache-control')).toBe('no-store');
     });
 
     test('is not used up by browser traffic from the same address', async () => {
@@ -662,6 +726,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
 
       expect(response.status).toBe(503);
       expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(89);
+      expect(Number(response.headers.get('retry-after'))).toBeLessThanOrEqual(90);
       expect(await exists('s-alice')).toBe(true);
 
       full.forget('live');
@@ -1043,6 +1108,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
 
       expect(response.status).toBe(503);
       expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(69);
+      expect(Number(response.headers.get('retry-after'))).toBeLessThanOrEqual(70);
       expect(await response.json()).toEqual({
         error: 'temporarily_unavailable',
         code: 'service-unavailable',
@@ -1204,6 +1270,18 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       });
     });
 
+    test('audits nothing when a delete failed before any session went', async () => {
+      await createSession('s-alice', { idpSid: 'sid-alice' });
+      vi.spyOn(harness.store, 'destroy').mockImplementationOnce((_sid, callback) =>
+        callback?.(new Error('disk is full')),
+      );
+
+      const response = await post(form(await signToken(claims())));
+
+      expect(response.status).toBe(500);
+      expect(recordAuditEvent).not.toHaveBeenCalled();
+    });
+
     test('answers 500 when there is no session store', async () => {
       const bare = await start({ withSession: false });
 
@@ -1242,6 +1320,7 @@ describe('POST /auth/oidc/<name>/backchannel-logout', () => {
       const response = await post(form(await signToken(claims())), { target });
 
       expect(response.status).toBe(500);
+      expect(target.oidc.log.warn).toHaveBeenCalledWith(expect.stringContaining('no jwks_uri'));
     });
   });
 

@@ -261,6 +261,26 @@ describe('verifyLogoutToken', () => {
     }
   });
 
+  // The literal URI from Back-Channel Logout 1.0 section 2.4, not the module's constant.
+  test('takes the specification event URI and no other', async () => {
+    const events = { 'http://schemas.openid.net/event/backchannel-logout': {} };
+    await expect(
+      verifyLogoutToken(await sign(claims({ events })), context()),
+    ).resolves.toBeDefined();
+    await expectRefused(await sign(claims({ events: { '': {} } })), /events-invalid/);
+  });
+
+  test('names the failed check by code, with a claim only when there is one', async () => {
+    await expectRefused(
+      await sign(claims(), { key: strangerKey }),
+      /^jwt:ERR_JWS_SIGNATURE_VERIFICATION_FAILED$/,
+    );
+    await expectRefused(
+      await sign(claims({ aud: 'someone-else' })),
+      /^jwt:ERR_JWT_CLAIM_VALIDATION_FAILED:aud$/,
+    );
+  });
+
   test('refuses a token with neither sid nor sub', async () => {
     await expectRefused(await sign(claims({ sid: undefined })), /sid-and-sub-missing/);
   });
@@ -426,6 +446,13 @@ describe('ExpiringKeySet', () => {
     expect(cache.size).toBe(2);
     expect(cache.has('b', 1000)).toBe(true);
     expect(cache.has('d', 1000)).toBe(true);
+  });
+
+  test('makes room from a key that expires at this very moment', () => {
+    const cache = new ExpiringKeySet(1);
+    cache.add('a', 0, 100);
+    expect(cache.add('b', 100, 200)).toBe('added');
+    expect(cache.size).toBe(1);
   });
 
   test('stays bounded under a flood of distinct ids', () => {
