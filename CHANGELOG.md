@@ -25,6 +25,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - Updates in the live demo now finish: the container moves to the new version.
+- A configured agent that can't register at startup, for example because its secret is missing, keeps its containers and their update settings. Drydock used to delete those records until the agent came back.
+- `DD_AUTH_ANONYMOUS_CONFIRM=true` no longer reports a failed login provider at startup or when the configuration is checked. Anonymous access already worked with it.
 - The Images page and audit log now count only images after a prune. They also counted each removed image's layers.
 - Cleanup on a Portwing agent now waits up to 5 minutes for Docker to measure disk usage. It gave up after 30 seconds, which is too short on slow storage such as a NAS.
 - The README screenshots and update GIF show the current navigation and a finished update.

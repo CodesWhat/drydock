@@ -1977,6 +1977,15 @@ describe('getAuthenticationConfigurations TOTP key ring vars', () => {
     delete configuration.ddEnvVars.DD_AUTH_BASIC_JOHN_USER;
   });
 
+  test('does not discover a provider from the anonymous access alias', () => {
+    configuration.ddEnvVars.DD_AUTH_ANONYMOUS_CONFIRM = 'true';
+    try {
+      expect(configuration.getAuthenticationConfigurations()).toStrictEqual({});
+    } finally {
+      delete configuration.ddEnvVars.DD_AUTH_ANONYMOUS_CONFIRM;
+    }
+  });
+
   test('does not discover a totp provider from the key ring variables', () => {
     configuration.ddEnvVars.DD_AUTH_TOTP_KEYRING = '{"k1":"x"}';
     configuration.ddEnvVars.DD_AUTH_TOTP_ACTIVE_KEY_ID = 'k1';

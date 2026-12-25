@@ -13,6 +13,7 @@ import {
 import { logWarn } from '../log/warn.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
 import { parseEnvNonNegativeInteger, toPositiveInteger } from '../util/parse.js';
+import { isAuthenticationProviderEnvKey } from './auth-env-key.js';
 import { getConfigFileInterpolatedKeys, getConfigFileLayer } from './file/layer.js';
 import { type ConfigValueSource, mergeConfigLayers, toSettingKey } from './file/sources.js';
 
@@ -854,15 +855,15 @@ export function getRegistryConfigurations() {
 /**
  * Get authentication configurations.
  *
- * `DD_AUTH_TOTP_*` (the TOTP key ring and active key id, read directly by
- * `loadTotpKeyringFromEnv`) is not an authentication provider. Excluded here
- * so it isn't discovered as a provider literally named `totp`, the same reason
+ * Variables under the prefix that configure no provider are left out (see
+ * `isAuthenticationProviderEnvKey`), so `DD_AUTH_TOTP_*` isn't discovered as a
+ * provider literally named `totp`, the same reason
  * `getAgentConfigurations` excludes `DD_AGENT_ALLOW_INSECURE_SECRET`.
  * @returns {*}
  */
 export function getAuthenticationConfigurations() {
   const authEnvVars = Object.fromEntries(
-    Object.entries(ddEnvVars).filter(([key]) => !key.toUpperCase().startsWith('DD_AUTH_TOTP_')),
+    Object.entries(ddEnvVars).filter(([key]) => isAuthenticationProviderEnvKey(key)),
   );
   return get('dd.auth', authEnvVars);
 }
