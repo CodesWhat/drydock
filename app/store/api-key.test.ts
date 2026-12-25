@@ -803,7 +803,7 @@ describe('pending revocation audits', () => {
     const created = createUserKey();
     apiKey.revokeApiKey(created.record.keyId, { revokedBy: 'user:scott' });
 
-    for (const corrupt of ['not json', '{"a":1}', '[1,2]']) {
+    for (const corrupt of ['not json', '{"a":1}', '[1,2]', '["key-a",2]']) {
       db.prepare('UPDATE api_key_revocation_audit SET revoked_key_ids = ?').run(corrupt);
       expect(apiKey.listPendingRevocationAudits()[0].revokedKeyIds).toEqual([]);
     }
@@ -1211,6 +1211,9 @@ describe('restrictions', () => {
 
     test('rejects a dimension it does not know, so a typo cannot silently widen a key', () => {
       expect(create({ agent: ['edge-a'] })).toThrow(/Unknown API key restriction\(s\): agent/);
+      expect(create({ agent: ['edge-a'], group: ['web'] })).toThrow(
+        'Unknown API key restriction(s): agent, group',
+      );
     });
 
     test('rejects an entry that is not a string or is blank', () => {
