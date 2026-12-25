@@ -26,6 +26,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - Updates in the live demo now finish: the container moves to the new version.
 - A configured agent that can't register at startup, for example because its secret is missing, keeps its containers and their update settings. Drydock used to delete those records until the agent came back.
+- Containers of Edge agents stay listed when Drydock restarts, instead of disappearing until the agent reconnects. An Edge agent that comes back under a new name takes its containers and their update settings with it. Revoking an Edge agent's key removes its containers at the next restart.
+- Deleting a container that runs on a Portwing agent now only stops tracking it, as the confirmation says. Drydock used to ask the agent to delete it, and Portwing force-removed the running Docker container.
+- You can delete the containers of an agent that is gone or not connected. The request used to fail with a 500.
 - `DD_AUTH_ANONYMOUS_CONFIRM=true` no longer reports a failed login provider at startup or when the configuration is checked. Anonymous access already worked with it.
 - The Images page and audit log now count only images after a prune. They also counted each removed image's layers.
 - Cleanup on a Portwing agent now waits up to 5 minutes for Docker to measure disk usage. It gave up after 30 seconds, which is too short on slow storage such as a NAS.

@@ -50,7 +50,9 @@ vi.mock('../autoheal/executor.js', () => ({
   shutdown: vi.fn(),
 }));
 
+import * as agentKeys from '../store/agent-keys.js';
 import * as storeContainer from '../store/container.js';
+import * as nameBindings from '../store/name-bindings.js';
 import { createContainerFixture } from '../test/helpers.js';
 import Component from './Component.js';
 import * as registry from './index.js';
@@ -105,5 +107,64 @@ describe('pruneOrphanedAgentContainers identity hand-off (real store/container.j
     );
 
     expect(reingested.updatePolicy).toEqual(MATURITY_POLICY);
+  });
+});
+
+describe('pruneOrphanedAgentContainers and Edge agent name bindings (real stores)', () => {
+  let db: Database;
+
+  beforeEach(() => {
+    db = createMigratedMemoryDatabase();
+    storeContainer.createCollections(db);
+    storeContainer._resetContainerStoreStateForTests();
+    agentKeys.createCollections(db);
+    nameBindings.createCollections(db);
+    for (const agentId of Object.keys(registry.getState().agent)) {
+      delete registry.getState().agent[agentId];
+    }
+  });
+
+  afterEach(() => {
+    nameBindings.clearCollectionForTesting();
+    db.close();
+  });
+
+  function insertAgentContainer(agent: string) {
+    storeContainer.insertContainer(
+      createContainerFixture({ id: `${agent}-id`, name: 'nginx', watcher: 'docker', agent }),
+    );
+  }
+
+  test('keeps the records of an offline Edge agent whose key is still active', () => {
+    const { keyId } = agentKeys.addKey(Buffer.alloc(32, 1), 'edge');
+    // The fallback name carries the agentId's case.
+    nameBindings.upsertBinding('portwing-edge-Host-A', keyId, Date.now());
+    insertAgentContainer('portwing-edge-Host-A');
+
+    registry.testable_pruneOrphanedAgentContainers();
+
+    expect(storeContainer.getContainer('portwing-edge-Host-A-id')).toBeDefined();
+  });
+
+  test('deletes the records of a revoked key, an unknown key and an unbound name', () => {
+    const { keyId } = agentKeys.addKey(Buffer.alloc(32, 2), 'edge');
+    agentKeys.revokeKey(keyId);
+    nameBindings.upsertBinding('revoked-edge', keyId, Date.now());
+    nameBindings.upsertBinding('unknown-edge', '0000000000000000', Date.now());
+    for (const agent of ['revoked-edge', 'unknown-edge', 'unbound-edge']) {
+      insertAgentContainer(agent);
+    }
+
+    registry.testable_pruneOrphanedAgentContainers();
+
+    expect(storeContainer.getContainersRaw()).toEqual([]);
+  });
+
+  test('deletes nothing when the bindings cannot be read', () => {
+    insertAgentContainer('unbound-edge');
+    db.exec('DROP TABLE name_bindings');
+
+    expect(() => registry.testable_pruneOrphanedAgentContainers()).toThrow('name_bindings');
+    expect(storeContainer.getContainer('unbound-edge-id')).toBeDefined();
   });
 });

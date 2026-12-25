@@ -1984,6 +1984,92 @@ describe('identity binding — agentName bound to authenticating pubKeyId (Bug 2
     });
   });
 
+  describe('former names the connected agent may take containers from', () => {
+    function formerName(name: string): boolean | undefined {
+      const client = getLastAgentClientInstance() as unknown as {
+        isFormerName?: (name: string) => boolean;
+      };
+      return client.isFormerName?.(name);
+    }
+
+    function newAgent() {
+      const pair = generateKeyPair();
+      const record = makeRecord(pair.keyId, pair.pubkeyBase64);
+      return (nonce: string, agentName: string, agentId = 'stable-id') =>
+        helloAs(record, pair.privateKey, pair.keyId, nonce.padStart(32, '0'), {
+          agentId,
+          agentName,
+        });
+    }
+
+    test('includes a name released by a rename while the controller stayed up', async () => {
+      const hello = newAgent();
+      await hello('c1', 'old-name');
+      await hello('c2', 'new-name');
+
+      expect(formerName('old-name')).toBe(true);
+      expect(formerName('new-name')).toBe(false);
+      expect(formerName('never-seen')).toBe(false);
+
+      // Once another key holds the released name it is that agent's.
+      const client = getLastAgentClientInstance() as unknown as {
+        isFormerName: (name: string) => boolean;
+      };
+      await newAgent()('c3', 'old-name', 'someone-else');
+      expect(client.isFormerName('old-name')).toBe(false);
+    });
+
+    test('includes a rehydrated name of the same key after a controller restart', async () => {
+      const db = createMigratedMemoryDatabase();
+      nameBindingsStore.createCollections(db);
+      try {
+        const pair = generateKeyPair();
+        nameBindingsStore.upsertBinding('old-name', pair.keyId, Date.now());
+
+        await helloAs(
+          makeRecord(pair.keyId, pair.pubkeyBase64),
+          pair.privateKey,
+          pair.keyId,
+          'c4'.padStart(32, '0'),
+          { agentId: 'stable-id', agentName: 'new-name' },
+        );
+
+        expect(formerName('old-name')).toBe(true);
+      } finally {
+        nameBindingsStore.clearCollectionForTesting();
+        db.close();
+      }
+    });
+
+    test('excludes a name held by another key', async () => {
+      await newAgent()('c5', 'their-name', 'someone-else');
+      await newAgent()('c6', 'my-name');
+
+      expect(formerName('their-name')).toBe(false);
+    });
+
+    test('excludes a name of the same key that has a live connection', async () => {
+      const { getAgent } = await import('../agent/manager.js');
+      const hello = newAgent();
+      await hello('c7', 'live-name', 'first-host');
+      vi.mocked(getAgent).mockImplementation(((name: string) =>
+        name === 'live-name' ? { name } : undefined) as unknown as typeof getAgent);
+      await hello('c8', 'my-name', 'second-host');
+
+      expect(formerName('live-name')).toBe(false);
+    });
+
+    test('excludes a name of the same key that is still registering', async () => {
+      const hello = newAgent();
+      // The first hello stays in flight: its binding flush never resolves.
+      mockSaveStore.mockReturnValueOnce(new Promise(() => {}));
+      await hello('c9', 'pending-name', 'first-host');
+      await hello('ca', 'my-name', 'second-host');
+
+      expect(formerName('pending-name')).toBe(false);
+    });
+  });
+
   test('a different key claiming an in-use agentName is rejected as a squat attempt', async () => {
     const owner = generateKeyPair();
     const attacker = generateKeyPair();

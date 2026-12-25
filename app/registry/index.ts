@@ -9,8 +9,10 @@ import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
 import { shutdownKevFeed } from '../security/kev-feed.js';
 import * as securityScheduler from '../security/scheduler.js';
+import { getKey } from '../store/agent-keys.js';
 import * as storeContainer from '../store/container.js';
 import * as store from '../store/index.js';
+import { listBindings } from '../store/name-bindings.js';
 
 const log = logger.child({ component: 'registry' });
 
@@ -534,6 +536,13 @@ function pruneOrphanedLocalContainers(configuredLocalWatcherNames: Set<string>) 
   }
 }
 
+// Edge agents dial in, so at startup they are known only by the names bound to their keys.
+function getEdgeAgentNames(): string[] {
+  return listBindings()
+    .filter((binding) => getKey(binding.keyId) !== null)
+    .map((binding) => binding.agentName);
+}
+
 /**
  * Delete container records whose agent is neither registered nor configured.
  * A configured agent that failed to register (missing secret, unreadable CA
@@ -544,7 +553,7 @@ function pruneOrphanedAgentContainers(configuredAgentNames: string[] = []) {
     Object.values(getState().agent)
       .map((agent) => agent.name)
       .filter((name): name is string => typeof name === 'string')
-      .concat(configuredAgentNames)
+      .concat(configuredAgentNames, getEdgeAgentNames())
       .map((name) => name.toLowerCase()),
   );
 

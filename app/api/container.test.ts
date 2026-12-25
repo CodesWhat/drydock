@@ -226,7 +226,7 @@ async function callDeleteContainer(id = 'c1') {
 async function callDeleteRemoteContainer(agentSetup) {
   storeContainer.getContainer.mockReturnValue({ id: 'c1', agent: 'remote' });
   if (agentSetup) {
-    getAgent.mockReturnValue(agentSetup);
+    getAgent.mockReturnValue({ isConnected: true, ...agentSetup });
   } else {
     getAgent.mockReturnValue(undefined);
   }
@@ -2544,14 +2544,11 @@ describe('Container Router', () => {
       expect(res.sendStatus).toHaveBeenCalledWith(204);
     });
 
-    test('should return 500 when agent not found for remote container', async () => {
+    test('should delete the stored record when the agent is not connected', async () => {
       getServerConfiguration.mockReturnValue({ feature: { delete: true } });
       const res = await callDeleteRemoteContainer(undefined);
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({
-        error: expect.stringContaining('Agent remote not found'),
-        code: 'internal-error',
-      });
+      expect(storeContainer.deleteContainer).toHaveBeenCalledWith('c1');
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
     });
 
     test('should delete remote container successfully', async () => {

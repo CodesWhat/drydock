@@ -550,6 +550,11 @@ export class AgentClient {
    */
   public edgeAdapter?: EdgeAgentAdapter;
   /**
+   * Set by portwing-ws.ts for edge-mode connections: whether another agent name
+   * is one this agent used before a rename.
+   */
+  public isFormerName?: (name: string) => boolean;
+  /**
    * Capability strings a standard Portwing agent advertised in its `dd:ack`
    * event. Replaced on every ack; empty until the first one arrives.
    */
@@ -3945,10 +3950,35 @@ export class AgentClient {
   }
 
   /**
+   * A renamed edge agent's records are still filed under its old name, which the
+   * ownership gate refuses. A container id is unique to a host, so a former name
+   * owning a reported id was this same host: delete all of its records, keeping
+   * each update policy under its id for the incoming report to inherit.
+   */
+  private releaseFormerNameContainers(containers: Container[]): void {
+    const formerNames = new Set<string>();
+    for (const { id } of containers) {
+      const owner = typeof id === 'string' ? storeContainer.getContainer(id)?.agent : undefined;
+      if (owner && owner !== this.name && this.isFormerName?.(owner)) {
+        formerNames.add(owner);
+      }
+    }
+    for (const formerName of formerNames) {
+      this.log.info(
+        `Taking over containers from former agent name ${sanitizeLogParam(formerName)}`,
+      );
+      for (const { id } of storeContainer.getContainers({ agent: formerName })) {
+        storeContainer.deleteContainer(id, { identityChangeExpected: true });
+      }
+    }
+  }
+
+  /**
    * Public shim: process an authoritative container list received from an edge
    * agent via dd:container_sync. Replaces handshake() for edge connections.
    */
   async handleContainerSync(containers: Container[]): Promise<void> {
+    this.releaseFormerNameContainers(containers);
     // Prune (and stash any same-identity replacement's update policy) before
     // processAuthoritativeContainers() inserts/updates below — insertContainer()
     // consumes the stash as its first action, so it must already exist. See the

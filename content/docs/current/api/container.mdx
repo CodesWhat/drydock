@@ -1264,6 +1264,7 @@ Returns 400 when `from` is missing, 404 when the container is not found, and 422
 ## Delete a Container
 
 This operation lets you delete a container by id. Requires `DD_SERVER_FEATURE_DELETE` to be enabled.
+It stops tracking the container and leaves the Docker container alone. Drydock lists it again if a later scan or agent report finds it. It also works when the container's agent isn't connected.
 Delete is destructive and requires explicit confirmation via `X-DD-Confirm-Action: container-delete`.
 
 ```bash

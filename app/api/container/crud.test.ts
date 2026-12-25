@@ -3516,20 +3516,40 @@ describe('api/container/crud', () => {
       expect(harness.deps.getAgent).not.toHaveBeenCalled();
     });
 
-    test('returns 500 when container points to a missing agent', async () => {
+    test.each([
+      ['unknown', undefined],
+      ['disconnected', { isConnected: false }],
+    ])('deletes only the stored record when its agent is %s', async (_label, agent) => {
       const harness = createHarness({
         containers: [createContainer({ id: 'c1', agent: 'remote-a' })],
       });
-      harness.deps.getAgent.mockReturnValue(undefined);
+      const deleteOnAgent = vi.fn();
+      harness.deps.getAgent.mockReturnValue(agent && { ...agent, deleteContainer: deleteOnAgent });
 
       const res = await callDeleteContainer(harness.handlers);
 
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({
-        error: 'Agent remote-a not found',
-        code: 'internal-error',
+      expect(deleteOnAgent).not.toHaveBeenCalled();
+
+      expect(harness.deps.storeContainer.deleteContainer).toHaveBeenCalledWith('c1');
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
+    });
+
+    test('never asks a Portwing agent, which would remove the Docker container', async () => {
+      const harness = createHarness({
+        containers: [createContainer({ id: 'c1', agent: 'remote-a' })],
       });
-      expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
+      const deleteOnAgent = vi.fn();
+      harness.deps.getAgent.mockReturnValue({
+        isConnected: true,
+        isPortwing: true,
+        deleteContainer: deleteOnAgent,
+      });
+
+      const res = await callDeleteContainer(harness.handlers);
+
+      expect(deleteOnAgent).not.toHaveBeenCalled();
+      expect(harness.deps.storeContainer.deleteContainer).toHaveBeenCalledWith('c1');
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
     });
 
     test('deletes local state after a successful remote delete', async () => {
@@ -3537,6 +3557,7 @@ describe('api/container/crud', () => {
         containers: [createContainer({ id: 'c1', agent: 'remote-a' })],
       });
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockResolvedValue(undefined),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3555,6 +3576,7 @@ describe('api/container/crud', () => {
       const remoteNotFoundError = new Error('missing');
       (remoteNotFoundError as any).response = { status: 404 };
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockRejectedValue(remoteNotFoundError),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3573,6 +3595,7 @@ describe('api/container/crud', () => {
       const remoteError = new Error('upstream unavailable');
       (remoteError as any).response = { status: 500 };
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockRejectedValue(remoteError),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3596,6 +3619,7 @@ describe('api/container/crud', () => {
       );
       (remoteError as any).response = { status: 500 };
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockRejectedValue(remoteError),
       };
       harness.deps.getAgent.mockReturnValue(agent);
