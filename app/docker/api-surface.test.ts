@@ -11,6 +11,47 @@ const allEndpoints = Object.entries(DOCKER_API_OPERATIONS).flatMap(([operation, 
   entry.endpoints.map((endpoint) => ({ operation, tier: entry.tier, ...endpoint })),
 );
 
+// Every Docker call Drydock makes, written out by hand rather than read from the source,
+// so that dropping, renaming or re-tiering a route fails here.
+const EXPECTED_ROUTES = [
+  ['api.listContainers', 'GET', '/containers/json', 'read'],
+  ['api.listImages', 'GET', '/images/json', 'read'],
+  ['api.info', 'GET', '/info', 'read'],
+  ['api.version', 'GET', '/version', 'read'],
+  ['api.getEvents', 'GET', '/events', 'read'],
+  ['api.getService', 'GET', '/services/abc123', 'read'],
+  ['api.listNetworks', 'GET', '/networks', 'read'],
+  ['api.df', 'GET', '/system/df', 'cleanup'],
+  ['api.pruneNetworks', 'POST', '/networks/prune', 'cleanup'],
+  ['api.pruneBuilder', 'POST', '/build/prune', 'cleanup'],
+  ['api.pruneImages', 'POST', '/images/prune', 'cleanup'],
+  ['api.pull', 'POST', '/images/create', 'update'],
+  ['api.createContainer', 'POST', '/containers/create', 'update'],
+  ['api.createVolume', 'POST', '/volumes/create', 'scanner'],
+  ['api.listVolumes', 'GET', '/volumes', 'scanner'],
+  ['container.inspect', 'GET', '/containers/abc123/json', 'read'],
+  ['container.stats', 'GET', '/containers/abc123/stats', 'read'],
+  ['container.logs', 'GET', '/containers/abc123/logs', 'scanner'],
+  ['container.attach', 'POST', '/containers/abc123/attach', 'scanner'],
+  ['container.putArchive', 'PUT', '/containers/abc123/archive', 'scanner'],
+  ['container.getArchive', 'GET', '/containers/abc123/archive', 'scanner'],
+  ['container.start', 'POST', '/containers/abc123/start', 'update'],
+  ['container.stop', 'POST', '/containers/abc123/stop', 'update'],
+  ['container.restart', 'POST', '/containers/abc123/restart', 'update'],
+  ['container.kill', 'POST', '/containers/abc123/kill', 'update'],
+  ['container.rename', 'POST', '/containers/abc123/rename', 'update'],
+  ['container.wait', 'POST', '/containers/abc123/wait', 'update'],
+  ['container.remove', 'DELETE', '/containers/abc123', 'update'],
+  ['container.exec', 'POST', '/containers/abc123/exec', 'exec'],
+  ['exec.start', 'POST', '/exec/abc123/start', 'exec'],
+  ['exec.inspect', 'GET', '/exec/abc123/json', 'exec'],
+  ['image.inspect', 'GET', '/images/ghcr.io/owner/repo:1.2.3/json', 'read'],
+  ['image.remove', 'DELETE', '/images/ghcr.io/owner/repo:1.2.3', 'update'],
+  ['volume.remove', 'DELETE', '/volumes/abc123', 'cleanup'],
+  ['volume.inspect', 'GET', '/volumes/abc123', 'cleanup'],
+  ['network.connect', 'POST', '/networks/abc123/connect', 'update'],
+] as const;
+
 describe('normalizeDockerApiPath', () => {
   test.each([
     ['/version', '/version'],
@@ -21,6 +62,9 @@ describe('normalizeDockerApiPath', () => {
     ['/images/repo@sha256:abc/json', '/images/repo@sha256:abc/json'],
     ['/v1.44', '/v1.44'],
     ['/vx.y/info', '/vx.y/info'],
+    ['/v10.41/containers/json', '/containers/json'],
+    ['/networks/v1.2/prune', '/networks/v1.2/prune'],
+    ['/', '/'],
   ])('%s -> %s', (target, expected) => {
     expect(normalizeDockerApiPath(target)).toBe(expected);
   });
@@ -50,6 +94,16 @@ describe('matchDockerApiRequest', () => {
   test('covers every mapped endpoint exactly once per method and path', () => {
     const keys = allEndpoints.map(({ method, path }) => `${method} ${path}`);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test('maps exactly the expected operations', () => {
+    expect(Object.keys(DOCKER_API_OPERATIONS).sort()).toEqual(
+      EXPECTED_ROUTES.map(([operation]) => operation).sort(),
+    );
+  });
+
+  test.each(EXPECTED_ROUTES)('%s is allowed as %s %s in the %s tier', (_, method, path, tier) => {
+    expect(matchDockerApiRequest(method, path)).toEqual({ allowed: true, tier });
   });
 
   test.each(allEndpoints)('allows $method $path ($operation, $tier)', ({ method, path, tier }) => {
@@ -102,6 +156,7 @@ describe('matchDockerApiRequest', () => {
     ['GET', '/info/extra'],
     ['GET', '/containers/abc123/../../swarm'],
     ['GET', '/containers/a%2Fb/json'],
+    ['POST', '/networks/v1.2/prune'],
   ])('denies %s %s', (method, target) => {
     expect(matchDockerApiRequest(method, target)).toEqual({ allowed: false });
   });
