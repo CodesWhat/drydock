@@ -185,6 +185,10 @@ describe('a restricted key on any other route (default deny)', () => {
     ['GET', '/containers/security/vulnerabilities'],
     ['POST', '/containers/scan-all'],
     ['POST', '/containers/watch'],
+    ['GET', '/containers/scan-all'],
+    ['DELETE', '/containers/scan-all'],
+    ['GET', '/containers/watch'],
+    ['DELETE', '/containers/watch'],
     // By-id routes outside this slice.
     ['GET', '/containers/inscope/backups'],
     ['POST', '/containers/inscope/backups'],

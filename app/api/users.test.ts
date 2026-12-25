@@ -23,13 +23,19 @@ vi.mock('../log/index.js', () => ({
 }));
 vi.mock('../registry/index.js', () => ({ getState: mockGetState }));
 vi.mock('../util/session-limit.js', () => ({ destroyOtherSubjectSessions: mockDestroy }));
+// Real implementations, spied on so a refusal can be shown to have stopped there.
+vi.mock('../store/users.js', { spy: true });
+vi.mock('../store/totp.js', { spy: true });
+vi.mock('./api-key-revocation.js', { spy: true });
 
 import { hashPassword, verifyPassword } from '../authentications/providers/basic/password-hash.js';
 import * as apiKeyStore from '../store/api-key.js';
 import type { Database } from '../store/db/driver.js';
 import * as totpStore from '../store/totp.js';
 import * as usersStore from '../store/users.js';
+import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
+import { revokeKeysBeyondRole } from './api-key-revocation.js';
 import { clearAuthenticators, registerAuthenticator } from './authenticator-chain.js';
 import type { PrincipalCarrier } from './principal.js';
 import { SESSION_ONLY_MESSAGE } from './route-scopes.js';
@@ -48,6 +54,7 @@ const PASSWORD = 'correct-horse-battery';
 let db: Database;
 let server: http.Server;
 let baseUrl: string;
+let router: express.Router;
 let attachSessionStore = false;
 
 const ADMIN_PRINCIPAL = { kind: 'session', username: 'ops', role: 'admin' };
@@ -144,6 +151,45 @@ function envBasic(user: string, role?: string) {
   });
 }
 
+type Method = 'post' | 'patch' | 'delete';
+
+/** Run a mounted handler to completion, which an HTTP response does not wait for. */
+async function invoke(method: Method, who: string, request: { id?: string; body?: unknown } = {}) {
+  // One route per write method, so the method alone picks it.
+  const layer = (router.stack as any[]).find((entry) => entry.route?.methods[method]);
+  const res = createMockResponse();
+  await layer.route.stack[0].handle(
+    createMockRequest({
+      params: { id: request.id },
+      body: request.body,
+      principal: principalFor(who),
+      sessionStore: {},
+    }),
+    res,
+  );
+  return res;
+}
+
+function sent(res: ReturnType<typeof createMockResponse>) {
+  return vi.mocked(res.json).mock.calls[0][0] as { error: string; details?: unknown };
+}
+
+function expectNothingTouched() {
+  for (const write of [
+    usersStore.createUser,
+    usersStore.updateUser,
+    usersStore.deleteUser,
+    revokeKeysBeyondRole,
+    totpStore.revokeSessionsIssuedBefore,
+    totpStore.removeFactor,
+    totpStore.deleteEnrollment,
+    mockDestroy,
+    audit,
+  ]) {
+    expect(write).not.toHaveBeenCalled();
+  }
+}
+
 beforeAll(async () => {
   const app = express();
   app.use(express.json());
@@ -154,7 +200,8 @@ beforeAll(async () => {
     }
     next();
   });
-  app.use('/users', usersRouter.init());
+  router = usersRouter.init();
+  app.use('/users', router);
   server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
@@ -219,6 +266,73 @@ describe('who may call', () => {
   });
 });
 
+describe('a refused caller stops at the refusal', () => {
+  const newUser = { username: 'mallory', password: PASSWORD, role: 'admin' };
+
+  test.each(['anonymous', 'recovery'])('%s cannot go on to create a user', async (who) => {
+    const res = await invoke('post', who, { body: newUser });
+
+    expect(res.status).toHaveBeenCalledTimes(1);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledTimes(1);
+    expectNothingTouched();
+  });
+
+  test.each([
+    ['patch', 'anonymous'],
+    ['patch', 'recovery'],
+    ['delete', 'anonymous'],
+    ['delete', 'recovery'],
+  ] as const)('%s by %s leaves a real user alone', async (method, who) => {
+    const vera = await seed('vera');
+    vi.clearAllMocks();
+
+    const res = await invoke(method, who, { id: vera.id, body: { disabled: true } });
+
+    expect(res.status).toHaveBeenCalledTimes(1);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledTimes(1);
+    expectNothingTouched();
+  });
+
+  test.each([
+    ['patch', 'nope', 404],
+    ['patch', 'basic.eve', 409],
+    ['delete', 'nope', 404],
+    ['delete', 'basic.eve', 409],
+  ] as const)('%s of %s answers %i once and changes nothing', async (method, id, status) => {
+    envBasic('eve');
+
+    const res = await invoke(method, 'admin', { id, body: { disabled: true } });
+
+    expect(res.status).toHaveBeenCalledTimes(1);
+    expect(res.status).toHaveBeenCalledWith(status);
+    expect(res.json).toHaveBeenCalledTimes(1);
+    expectNothingTouched();
+  });
+});
+
+describe('a body that is not an object is read as an empty one', () => {
+  test.each([
+    ['a missing', undefined],
+    ['a null', null],
+    ['a string', 'role'],
+    ['an array', ['x']],
+  ])('%s body gets the empty-body 400 from POST and PATCH', async (_name, body) => {
+    const vera = await seed('vera');
+
+    for (const [method, id] of [
+      ['post', undefined],
+      ['patch', vera.id],
+    ] as const) {
+      const res = await invoke(method, 'admin', { id, body });
+      const empty = await invoke(method, 'admin', { id, body: {} });
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(sent(res)).toEqual(sent(empty));
+    }
+  });
+});
+
 describe('GET /users', () => {
   test('lists stored and environment users and never the hash', async () => {
     envBasic('eve', 'operator');
@@ -278,6 +392,36 @@ describe('POST /users', () => {
       expect.objectContaining({ action: 'user-created', status: 'success' }),
     );
     expect(JSON.stringify(audit.mock.calls)).not.toContain(PASSWORD);
+  });
+
+  test.each([
+    [12, 201],
+    [1024, 201],
+    [11, 400],
+    [1025, 400],
+  ])('a %i character password gets %i', async (length, status) => {
+    const result = await call('POST', '/users', 'admin', {
+      username: 'vera',
+      password: 'x'.repeat(length),
+      role: 'viewer',
+    });
+    expect(result.status).toBe(status);
+  });
+
+  test('the audit row names the new user and the role granted', async () => {
+    await call('POST', '/users', 'admin', {
+      username: 'vera',
+      password: PASSWORD,
+      role: 'operator',
+    });
+    expect(audit).toHaveBeenCalledWith(
+      expect.objectContaining({ details: 'Created user vera with role operator' }),
+    );
+  });
+
+  test('a missing role is answered with the roles to choose from', async () => {
+    const result = await call('POST', '/users', 'admin', { username: 'ok', password: PASSWORD });
+    expect(result.body.error).toContain('viewer, operator, admin');
   });
 
   test('accepts a password containing colons, which a Basic credential can carry', async () => {
@@ -404,6 +548,51 @@ describe('PATCH /users/:id', () => {
     const result = await call('PATCH', `/users/${vera.id}`, 'admin', payload);
     expect(result.status).toBe(400);
     expect(result.body.error).toContain(fragment);
+  });
+
+  test.each([
+    [{ username: 'new' }, 'role, disabled, password'],
+    [{ role: 'root' }, 'viewer, operator, admin'],
+    [{}, 'role, disabled, password'],
+  ])('the 400 for %j lists the choices readably', async (payload, list) => {
+    const vera = await seed('vera');
+    const result = await call('PATCH', `/users/${vera.id}`, 'admin', payload);
+    expect(result.body.error).toContain(list);
+  });
+
+  test.each([[{ password: 'a-brand-new-password' }], [{ role: 'admin' }]])(
+    'the last admin may still send %j',
+    async (payload) => {
+      const ann = await seed('ann', 'admin');
+      const result = await call('PATCH', `/users/${ann.id}`, 'admin', payload);
+      expect(result.status).toBe(200);
+    },
+  );
+
+  test('a password-only change does not touch API keys', async () => {
+    const vera = await seed('vera');
+    await call('PATCH', `/users/${vera.id}`, 'admin', { password: 'a-brand-new-password' });
+    expect(revokeKeysBeyondRole).not.toHaveBeenCalled();
+  });
+
+  test('a sign-in that grants a lower role, or none, is not another admin', async () => {
+    const ann = await seed('ann', 'admin');
+    registerAuthenticator({
+      id: 'api-key',
+      persistsSession: false,
+      authenticate: async () => undefined,
+    });
+    registerAuthenticator({
+      id: 'basic.watcher',
+      persistsSession: false,
+      grantedRole: { role: 'viewer', explicit: true },
+      authenticate: async () => undefined,
+    });
+
+    const result = await call('PATCH', `/users/${ann.id}`, 'admin', { role: 'viewer' });
+
+    expect(result.status).toBe(409);
+    expect(result.body.details).toEqual({ reason: 'last-admin' });
   });
 
   test('404 for an unknown id and 409 for an environment user', async () => {

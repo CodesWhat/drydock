@@ -131,4 +131,20 @@ describe('verifyRegistryWebhookSignature', () => {
       verifyRegistryWebhookSignature({ payload, secret, signature: `${signature}g` }).valid,
     ).toBe(false);
   });
+
+  test.each([
+    ['before', (hex: string) => `zz${hex}`],
+    ['after', (hex: string) => `${hex}zz`],
+  ])('treats hex with junk %s it as a missing signature', (_name, wrap) => {
+    const payload = Buffer.from('{"event":"push"}');
+    const secret = 'super-secret';
+
+    expect(
+      verifyRegistryWebhookSignature({
+        payload,
+        secret,
+        signature: `sha256=${wrap(signPayload(payload, secret))}`,
+      }),
+    ).toStrictEqual({ valid: false, reason: 'missing-signature' });
+  });
 });
