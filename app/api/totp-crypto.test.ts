@@ -609,3 +609,119 @@ describe('recovery codes', () => {
     });
   });
 });
+
+describe('a code that two steps of the window share', () => {
+  // Steps 153567 and 153569 of the RFC 4226 secret both produce 468457.
+  const nowMs = 153_568 * 30_000;
+  const verify = (lastAcceptedCounter: number | null) =>
+    verifyTotp({ secret: RFC_SECRET, code: '468457', nowMs, lastAcceptedCounter });
+
+  test('spends the later step, so the same code cannot be accepted a second time', () => {
+    expect(computeHotp(RFC_SECRET, 153_567)).toBe('468457');
+    expect(computeHotp(RFC_SECRET, 153_569)).toBe('468457');
+
+    expect(verify(null)).toEqual({ valid: true, counter: 153_569 });
+    expect(verify(153_569)).toEqual({ valid: false });
+  });
+});
+
+describe('a non-default period', () => {
+  test('is the one codes are counted in', () => {
+    const nowMs = 6000 * 1000;
+    const code = computeHotp(RFC_SECRET, 100);
+
+    expect(verifyTotp({ secret: RFC_SECRET, code, nowMs, periodSeconds: 60 })).toEqual({
+      valid: true,
+      counter: 100,
+    });
+  });
+});
+
+describe('key ring values', () => {
+  const encoded = key(1).toString('base64');
+  const parse = (value: string) => () => parseTotpKeyring(JSON.stringify({ k1: value }), 'k1');
+
+  test.each([
+    ['text before the key', `!${encoded}`],
+    ['text after the key', `${encoded}!`],
+    ['a trailing newline', `${encoded}\n`],
+  ])('refuses %s, though the decoder would skip over it', (_name, value) => {
+    expect(parse(value)).toThrow(expect.objectContaining({ code: 'KEYRING_INVALID' }));
+  });
+
+  test('accepts a key written without its padding', () => {
+    expect(parse(encoded.replace(/=+$/, ''))().keys.get('k1')?.equals(key(1))).toBe(true);
+  });
+});
+
+describe('stored seeds: fixed vectors', () => {
+  // AES-256-GCM of the RFC secret under key(1) with a nonce of 7s, bound to `binding`.
+  const stored = {
+    encryptionKeyId: 'k1',
+    secretNonce: 'BwcHBwcHBwcHBwcH',
+    secretCiphertext: 'vMHZkDqYhpkgqjUClfRS/JCRuOk=', // gitleaks:allow
+    secretAuthTag: 'DQ0ukadfyqgZ2eI88bvUfg==', // gitleaks:allow
+  };
+
+  test('a row written by an earlier start still decrypts: the binding context is fixed', () => {
+    expect(decryptTotpSeed(stored, binding, ring()).equals(RFC_SECRET)).toBe(true);
+  });
+
+  test('a nonce of another length is refused, even one the tag authenticates', () => {
+    const longNonce = {
+      ...stored,
+      secretNonce: 'BwcHBwcHBwcHBwcHBwcHBw==',
+      secretCiphertext: 'dJsI6uKtDbZlq9rBJuCK/6ZSGqs=', // gitleaks:allow
+      secretAuthTag: 'c87xfy9c1kq3AeXU0FqqaQ==', // gitleaks:allow
+    };
+
+    expect(() => decryptTotpSeed(longNonce, binding, ring())).toThrow(
+      expect.objectContaining({ code: 'DECRYPT_FAILED' }),
+    );
+  });
+
+  test('a truncated tag is refused', () => {
+    const tag = Buffer.from(stored.secretAuthTag, 'base64').subarray(0, 4).toString('base64');
+
+    expect(() => decryptTotpSeed({ ...stored, secretAuthTag: tag }, binding, ring())).toThrow(
+      expect.objectContaining({ code: 'DECRYPT_FAILED' }),
+    );
+  });
+});
+
+describe('recovery code format and matching', () => {
+  const plain = '0123456789abcdef'.repeat(2);
+  const row = (code: string, id: string) => ({
+    id,
+    codeDigest: digestRecoveryCode(code),
+    usedAt: null,
+  });
+
+  test('is four dash-joined groups of eight hex characters', () => {
+    for (const code of generateRecoveryCodes(3)) {
+      expect(code).toMatch(/^[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}$/);
+    }
+  });
+
+  test('a stored digest keeps meaning the same code: the digest context is fixed', () => {
+    expect(digestRecoveryCode(plain)).toBe(
+      'f0a11cd70e212608abdf316cbd28d408ed751cbd0ce19c1810608f2fbc5dc21e',
+    );
+  });
+
+  test('a malformed code matches nothing, not even the row of the all-zero code', () => {
+    expect(findRecoveryCodeMatch('not a code', [row('0'.repeat(32), 'zero')])).toBeUndefined();
+  });
+
+  test('a row whose stored digest is damaged is passed over', () => {
+    const damaged = { id: 'damaged', codeDigest: 'abcd', usedAt: null };
+
+    expect(findRecoveryCodeMatch(plain, [damaged, row(plain, 'good')])?.id).toBe('good');
+  });
+
+  test('of several matching rows the first is the one spent', () => {
+    expect(findRecoveryCodeMatch(plain, [row(plain, 'first'), row(plain, 'second')])?.id).toBe(
+      'first',
+    );
+  });
+});

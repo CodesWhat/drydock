@@ -1,6 +1,11 @@
 vi.mock('../log/index.js', () => ({ default: { warn: vi.fn(), child: vi.fn() } }));
 
-import { createManagementSessionGate, guarded } from './totp-management.js';
+import {
+  createManagementSessionGate,
+  guarded,
+  isAllowedTransport,
+  parseReauthBody,
+} from './totp-management.js';
 
 function response(headersSent: boolean) {
   const res = { headersSent, status: vi.fn(), json: vi.fn() };
@@ -81,4 +86,82 @@ describe('the management session gate: transport', () => {
       expect(res.status).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('what counts as a loopback client', () => {
+  const request = (remoteAddress: string, host = 'localhost') =>
+    ({ secure: false, headers: { host }, socket: { remoteAddress } }) as never;
+
+  test.each([['127.0.0.1'], ['127.100.100.100'], ['::1']])('a peer of %s', (address) => {
+    expect(isAllowedTransport(request(address), false)).toBe(true);
+  });
+
+  test.each([['127.100.100.100'], ['127.0.0.1:3000'], ['[::1]:3000']])(
+    'a Host header of %s',
+    (host) => {
+      expect(isAllowedTransport(request('127.0.0.1', host), false)).toBe(true);
+    },
+  );
+
+  test.each([['evil127.0.0.1'], ['127.0.0.1.example.com'], ['10.127.0.0.1']])(
+    'a Host header of %s is not loopback',
+    (host) => {
+      expect(isAllowedTransport(request('127.0.0.1', host), false)).toBe(false);
+    },
+  );
+
+  test('a request with no socket is not local', () => {
+    expect(
+      isAllowedTransport({ secure: false, headers: { host: 'localhost' } } as never, false),
+    ).toBe(false);
+  });
+});
+
+describe('the management session gate: no session', () => {
+  test.each([['GET'], ['POST']])('a %s with no principal is a 403 that says why', (method) => {
+    const res = { locals: {}, set: vi.fn(), status: vi.fn(), json: vi.fn() };
+    res.status.mockReturnValue(res);
+    const next = vi.fn();
+
+    createManagementSessionGate({ allowPlainHttp: true })(
+      { method, headers: {} } as never,
+      res as never,
+      next,
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: 'Two-factor management requires a signed-in session' }),
+    );
+  });
+});
+
+describe('parseReauthBody', () => {
+  test.each([[null], [undefined], ['password'], [5], [['password']]])(
+    'refuses a body of %j',
+    (body) => {
+      expect(parseReauthBody(body)).toBeUndefined();
+    },
+  );
+
+  test('refuses an empty password', () => {
+    expect(parseReauthBody({ password: '' })).toBeUndefined();
+  });
+
+  test('takes a password of up to 1024 characters', () => {
+    expect(parseReauthBody({ password: 'p'.repeat(1024) })).toEqual({ password: 'p'.repeat(1024) });
+    expect(parseReauthBody({ password: 'p'.repeat(1025) })).toBeUndefined();
+  });
+
+  test.each([
+    ['code', 'totp'],
+    ['recoveryCode', 'recovery'],
+  ])('takes a %s of up to 64 characters', (field, kind) => {
+    expect(parseReauthBody({ password: 'p', [field]: '1'.repeat(64) })).toEqual({
+      password: 'p',
+      proof: { kind, value: '1'.repeat(64) },
+    });
+    expect(parseReauthBody({ password: 'p', [field]: '1'.repeat(65) })).toBeUndefined();
+  });
 });

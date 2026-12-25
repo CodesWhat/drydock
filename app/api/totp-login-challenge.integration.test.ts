@@ -90,6 +90,7 @@ import {
   LOGIN_CHALLENGE_TTL_MS,
   resetLoginChallengesForTests,
 } from './totp-challenge.js';
+import { createLoginChallengeCompletion } from './totp-challenge-routes.js';
 import {
   digestRecoveryCode,
   encryptTotpSeed,
@@ -409,6 +410,7 @@ describe('TOTP slice 3: login challenge and the closed Basic bypass', () => {
 
   afterEach(async () => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     for (const h of harnesses.splice(0)) {
       h.wsServer.close();
       await new Promise<void>((resolve) => h.server.close(() => resolve()));
@@ -513,6 +515,12 @@ describe('TOTP slice 3: login challenge and the closed Basic bypass', () => {
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(response.headers.get('set-cookie')).toBeNull();
       expect(storedUsers(h.db)).toEqual([]);
+      expect(auditEvents).toContainEqual(
+        expect.objectContaining({
+          status: 'success',
+          details: `Password verified; second factor required; user=${TEST_USER}`,
+        }),
+      );
     });
 
     test('offers recovery only while unused codes remain', async () => {
@@ -563,6 +571,13 @@ describe('TOTP slice 3: login challenge and the closed Basic bypass', () => {
       expect(refused.status).toBe(429);
       expect(refused.headers.get('retry-after')).toBe('1');
       expect(refused.headers.get('set-cookie')).toBeNull();
+      expect(await refused.json()).toMatchObject({ error: 'Too many pending login challenges' });
+      expect(auditEvents).toContainEqual(
+        expect.objectContaining({
+          status: 'error',
+          details: `Too many pending login challenges; user=${TEST_USER}`,
+        }),
+      );
       expect(getLoginChallengeCountForTests()).toBe(LOGIN_CHALLENGE_MAX_ENTRIES);
 
       const completed = await put(h, first.id, { code: totpNow(enrolled.seed) });
@@ -1129,6 +1144,141 @@ describe('TOTP slice 3: login challenge and the closed Basic bypass', () => {
       } finally {
         testable_accountLockoutPolicy.maxAttempts = original;
       }
+    });
+  });
+
+  describe('the edges of a completion', () => {
+    const noStore = (response: Awaited<ReturnType<typeof put>>) =>
+      expect(response.headers.get('cache-control')).toBe('no-store');
+
+    test.each([[null], [undefined], ['123456'], [5], [['123456']]])(
+      'a body of %j is a 400 before any challenge is looked up',
+      (body) => {
+        const res = { set: vi.fn(), status: vi.fn(), json: vi.fn() };
+        res.status.mockReturnValue(res);
+
+        createLoginChallengeCompletion(vi.fn())(
+          { body, params: { id: 'unused' } } as never,
+          res as never,
+          vi.fn(),
+        );
+
+        expect(res.status).toHaveBeenCalledWith(400);
+      },
+    );
+
+    test('a proof of up to 64 characters is looked at, a longer one is not', async () => {
+      const h = await boot();
+      const enrolled = enroll();
+      const challenge = await startChallenge(h);
+
+      const tooLong = await put(h, challenge.id, {
+        recoveryCode: enrolled.recoveryCodes[0].padEnd(65),
+      });
+      expect(tooLong.status).toBe(400);
+      noStore(tooLong);
+
+      const longest = await put(h, challenge.id, {
+        recoveryCode: enrolled.recoveryCodes[0].padEnd(64),
+      });
+      expect(longest.status).toBe(200);
+    });
+
+    test('a challenge outlived by its factor is dropped and counts as no guess', async () => {
+      const h = await boot();
+      enroll();
+      const challenge = await startChallenge(h);
+      const replacement = enroll();
+
+      const response = await put(h, challenge.id, { code: totpNow(replacement.seed) });
+
+      expect(response.status).toBe(401);
+      expect(getLoginChallengeCountForTests()).toBe(0);
+      expect(totpStore.getFactorFailureState(SUBJECT_ID).failures).toBe(0);
+    });
+
+    test('a TOTP login is not treated as a recovery: other sessions live and no code is recorded', async () => {
+      const h = await boot();
+      const enrolled = enroll();
+      const first = await loginWithCode(h, enrolled);
+
+      const second = await loginWithCode(h, enrolled, 30_000);
+
+      expect(await protectedStatus(h, first)).toBe(200);
+      expect(await protectedStatus(h, second)).toBe(200);
+      expect(totpStore.getSessionsNotBefore(SUBJECT_ID)).toBe(0);
+      expect(auditEvents).not.toContainEqual(
+        expect.objectContaining({ action: 'totp-recovery-used' }),
+      );
+    });
+
+    test('a TOTP login that gets no session has no recovery code to hand back', async () => {
+      const h = await boot();
+      const enrolled = enroll();
+      const challenge = await startChallenge(h);
+      const release = vi.spyOn(totpStore, 'releaseRecoveryCodeUse');
+      const establish = vi.fn().mockResolvedValue(false);
+      const next = vi.fn();
+
+      createLoginChallengeCompletion(establish)(
+        {
+          body: { code: totpNow(enrolled.seed) },
+          params: { id: challenge.id },
+          headers: {},
+          ip: '127.0.0.1',
+        } as never,
+        { set: vi.fn() } as never,
+        next,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(establish).toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    test('a store that cannot answer is a 503 with a fixed body', async () => {
+      const h = await boot();
+      enroll();
+      const challenge = await startChallenge(h);
+      vi.spyOn(totpStore, 'getFactorBySubject').mockImplementationOnce(() => {
+        throw new Error('detail that stays on the server');
+      });
+
+      const response = await put(h, challenge.id, { code: '123456' });
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: 'Second factor verification is unavailable',
+      });
+    });
+
+    test('a recovery login that cannot be revoked against is a 503 with a fixed body', async () => {
+      const h = await boot();
+      const enrolled = enroll();
+      const challenge = await startChallenge(h);
+      vi.spyOn(totpStore, 'revokeSessionsIssuedBefore').mockImplementationOnce(() => {
+        throw new Error('detail that stays on the server');
+      });
+
+      const response = await put(h, challenge.id, { recoveryCode: enrolled.recoveryCodes[0] });
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({
+        error: 'Second factor verification is unavailable',
+      });
+    });
+
+    test('a cancel is never cached', async () => {
+      const h = await boot();
+
+      const response = await fetch(url(h, '/auth/login-challenges/unknown'), {
+        method: 'DELETE',
+        headers: HTTPS_HEADERS,
+      });
+
+      expect(response.status).toBe(204);
+      noStore(response);
     });
   });
 
