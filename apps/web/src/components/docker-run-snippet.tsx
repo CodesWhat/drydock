@@ -26,7 +26,7 @@ export function DockerRunSnippet({
         </div>
         <pre className="overflow-x-auto text-sm">
           <code className="text-neutral-300">
-            <span className="text-neutral-500">$</span>{" "}
+            <span className="select-none text-neutral-500">$ </span>
             <span className="text-[#C4FF00]">docker run</span> -d \{"\n"}
             {"  "}--name drydock \{"\n"}
             {"  "}-v /var/run/docker.sock:/var/run/docker.sock \{"\n"}

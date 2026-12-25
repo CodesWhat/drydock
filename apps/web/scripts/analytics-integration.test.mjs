@@ -207,11 +207,51 @@ test("all approved Drydock CTA families have exact annotations", () => {
   assert.match(buttons, /ctaId="docs_root"\s+placement=\{placement\}/u);
   assert.match(hero, /<CtaButtons[^>]*placement="hero"/u);
   assert.match(comparison, /<CtaButtons[^>]*placement="comparison"/u);
-  assert.match(getStarted, /captureCta\(pathname, `install_\$\{id\}`, "get_started"\)/u);
+  assert.match(getStarted, /captureCta\(pathname, `preset_\$\{id\}`, "get_started"\)/u);
+  assert.match(getStarted, /captureCta\(pathname, `install_\$\{preset\}`, "get_started"\)/u);
   assert.match(getStarted, /ctaId="docs_security"\s+placement="get_started"/u);
   assert.match(footer, /ctaId: "docs_root"/u);
   assert.match(footer, /ctaId: "github_repository"/u);
   assert.match(footer, /ctaId="community_discord"\s+placement="footer"/u);
+});
+
+test("a tab choice reports a preset change and never an install", () => {
+  const getStarted = source("src/components/get-started.tsx");
+  const activate = getStarted.match(/const activatePreset = [\s\S]*?\n {2}\};/u)?.[0] ?? "";
+
+  assert.match(activate, /if \(id !== preset\)[\s\S]*captureCta\(pathname, `preset_\$\{id\}`/u);
+  assert.match(activate, /\.focus\(\)/u);
+  assert.doesNotMatch(activate, /install_/u);
+});
+
+test("installs are reported once per preset from a snippet copy, without touching the clipboard", () => {
+  const getStarted = source("src/components/get-started.tsx");
+  const handler = getStarted.match(/const reportInstallCopy = [\s\S]*?\n {2}\};/u)?.[0] ?? "";
+
+  assert.match(handler, /window\.getSelection\(\)\?\.toString\(\)/u);
+  assert.match(
+    handler,
+    /isInstallCopy\(window\.getSelection\(\)\?\.toString\(\), SITE_CONFIG\.dockerImage\)/u,
+  );
+  assert.match(handler, /\.has\(preset\)/u);
+  assert.match(handler, /\.add\(preset\)/u);
+  assert.doesNotMatch(handler, /preventDefault|clipboardData|navigator\.clipboard/u);
+  assert.match(
+    getStarted,
+    /<div onCopy=\{reportInstallCopy\}>\s*\{preset === "quick" \? <QuickSnippet \/> : <SecureSnippet \/>\}\s*<\/div>/u,
+  );
+});
+
+test("shell prompts in command snippets are not selectable", () => {
+  for (const path of ["src/components/get-started.tsx", "src/components/docker-run-snippet.tsx"]) {
+    const component = source(path);
+    const prompts = [...component.matchAll(/<span className="([^"]*)">\$ ?<\/span>/gu)];
+
+    assert.equal(prompts.length, 1, path);
+    assert.match(prompts[0][1], /(?:^| )select-none(?: |$)/u, path);
+    // The space belongs to the prompt, so a copy starts at "docker".
+    assert.match(prompts[0][0], />\$ <\/span>$/u, path);
+  }
 });
 
 test("docs header variant is bare; marketing header keeps Compare, theme toggle and search-free nav", () => {

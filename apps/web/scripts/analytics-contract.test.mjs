@@ -34,6 +34,8 @@ const APPROVED_CTA_TUPLES = [
   ["marketing", "github_repository", "comparison"],
   ["marketing", "install_quick", "get_started"],
   ["marketing", "install_secure", "get_started"],
+  ["marketing", "preset_quick", "get_started"],
+  ["marketing", "preset_secure", "get_started"],
   ["marketing", "docs_security", "get_started"],
   ["marketing", "docs_root", "footer"],
   ["marketing", "github_repository", "footer"],
@@ -102,6 +104,28 @@ test("CTA tuples are finite and surface-aware", () => {
   assert.equal(isAllowedCta("docs", "github_repository", "hero"), false);
   assert.equal(isAllowedCta("marketing", "live_demo", "hero"), false);
   assert.equal(isAllowedCta("marketing", "github_repository", "unknown"), false);
+});
+
+test("preset CTA ids are allowed only for the marketing install section", () => {
+  for (const ctaId of ["preset_quick", "preset_secure"]) {
+    assert.equal(isAllowedCta("marketing", ctaId, "get_started"), true);
+    assert.equal(isAllowedCta("docs", ctaId, "get_started"), false);
+    for (const placement of ["header", "hero", "comparison", "footer"]) {
+      assert.equal(isAllowedCta("marketing", ctaId, placement), false);
+    }
+  }
+});
+
+test("a copy counts as an install only when it includes the image", () => {
+  const image = "codeswhat/drydock";
+  const { isInstallCopy } = analyticsContract;
+
+  assert.equal(isInstallCopy(`docker run -d \\\n  -p 3000:3000 \\\n  ${image}`, image), true);
+  assert.equal(isInstallCopy(`    image: ${image}\n`, image), true);
+  assert.equal(isInstallCopy("docker run -d --name drydock", image), false);
+  assert.equal(isInstallCopy("", image), false);
+  assert.equal(isInstallCopy(null, image), false);
+  assert.equal(isInstallCopy(undefined, image), false);
 });
 
 test("CTA allowlist exactly matches the canonical exported tuple contract", () => {
