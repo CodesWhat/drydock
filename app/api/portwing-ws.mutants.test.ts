@@ -462,6 +462,80 @@ describe('hello field limits', () => {
   });
 });
 
+describe('hello frames of the wrong shape', () => {
+  async function sendRaw(frame: string, pair = keyPair()): Promise<MockWs> {
+    return send(gatewayFor(storeOf(pair.record)).connect(), frame);
+  }
+
+  test.each(['null', '[]', '[{"type":"hello"}]', '5', 'true', '"hello"'])(
+    'the frame %s is a parse error',
+    async (frame) => {
+      const ws = await sendRaw(frame);
+
+      expectRefusal(ws, 'parse-error');
+      expect(mockLog.error).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    ['null', null],
+    ['a number', 5],
+    ['an array', ['1.0.0']],
+    ['an object', { major: 1 }],
+    ['an object with no string form', { toString: null, valueOf: null }],
+  ])('a version that is %s is a parse error', async (_case, version) => {
+    const pair = keyPair();
+
+    const ws = await sendRaw(helloFrame(pair, { version }), pair);
+
+    expectRefusal(ws, 'parse-error');
+    expect(reply(ws).data.message).toBe('Invalid version');
+    expect(mockLog.error).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['null', 'null'],
+    ['a hello with a numeric version', '{"type":"hello","data":{"agentId":"a","version":1}}'],
+  ])('%s counts against the failed-hello budget', async (_case, frame) => {
+    const gateway = gatewayFor(storeOf());
+    for (let i = 0; i < PORTWING_HELLO_MAX_FAILURES_PER_ADDRESS; i += 1) {
+      await send(gateway.connect(), frame);
+    }
+
+    const ws = await send(gateway.connect(), frame);
+
+    expect(ws.sentMessages).toEqual([]);
+    expect(ws.close).toHaveBeenCalledWith(1008, 'parse-error');
+  });
+
+  test.each([
+    ['an object', { toString: null, valueOf: null }, 'object'],
+    ['an array', ['hello'], 'array'],
+    ['a number', 5, 'number'],
+    ['null', null, 'null'],
+    ['missing', undefined, 'undefined'],
+  ])('names the kind of a type that is %s', async (_case, type, named) => {
+    const ws = await sendRaw(JSON.stringify({ type, data: {} }));
+
+    expectRefusal(ws, 'expected-hello');
+    expect(reply(ws).data.message).toBe(`Expected hello, got ${named}`);
+  });
+
+  test.each([
+    ['an object', { toString: null, valueOf: null }, 'object'],
+    ['an array', ['portwing/1.0'], 'array'],
+    ['a number', 1, 'number'],
+    ['missing', undefined, 'undefined'],
+  ])('names the kind of a protocol that is %s', async (_case, protocol, named) => {
+    const pair = keyPair();
+
+    const ws = await sendRaw(helloFrame(pair, { protocol }), pair);
+
+    expectRefusal(ws, 'protocol-mismatch');
+    expect(reply(ws).data.message).toBe(`Unsupported protocol: ${named}. Expected portwing/1.0`);
+  });
+});
+
 describe('the error frame tells the agent why it was refused', () => {
   interface Refusal {
     ws: MockWs;
@@ -937,13 +1011,10 @@ describe('what the controller records about a connected agent', () => {
     });
   });
 
-  test.each([
-    ['an empty version', ''],
-    ['a numeric version', 2],
-  ])('%s is kept as reported, with no build identity', async (_case, version) => {
-    const { client } = await connectWith({ version });
+  test('an empty version is kept as reported, with no build identity', async () => {
+    const { client } = await connectWith({ version: '' });
 
-    expect(client.info).toStrictEqual({ version, pollInterval: '300' });
+    expect(client.info).toStrictEqual({ version: '', pollInterval: '300' });
   });
 
   test('capabilities that are not strings are dropped', async () => {

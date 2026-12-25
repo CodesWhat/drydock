@@ -813,6 +813,21 @@ function handleConnection(
   });
 }
 
+/** A string as sent; anything else by its kind, so nothing is converted to text. */
+function describeHelloValue(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (value === null) {
+    return 'null';
+  }
+  return Array.isArray(value) ? 'array' : typeof value;
+}
+
+function isPlainObject(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 async function processHello(
   ws: WebSocketLike,
   raw: unknown,
@@ -829,9 +844,19 @@ async function processHello(
     return;
   }
 
+  if (!isPlainObject(envelope)) {
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Failed to parse hello frame', 1008);
+    return;
+  }
+
   // Step 2: Expect type === 'hello'
   if (envelope.type !== 'hello') {
-    sendErrorAndClose(ws, 'expected-hello', `Expected hello, got ${String(envelope.type)}`, 1008);
+    sendErrorAndClose(
+      ws,
+      'expected-hello',
+      `Expected hello, got ${describeHelloValue(envelope.type)}`,
+      1008,
+    );
     return;
   }
 
@@ -853,6 +878,12 @@ async function processHello(
     !/^[a-zA-Z0-9_-]+$/.test(hello.agentId)
   ) {
     rejectUnauthenticatedHello(ws, context, 'parse-error', 'Invalid agentId', 1008);
+    return;
+  }
+
+  // version is logged and parsed later, so only a string or nothing gets through.
+  if (hello.version !== undefined && typeof hello.version !== 'string') {
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Invalid version', 1008);
     return;
   }
 
@@ -886,7 +917,7 @@ async function processHello(
     sendErrorAndClose(
       ws,
       'protocol-mismatch',
-      `Unsupported protocol: ${String(hello.protocol)}. Expected ${PROTOCOL_STRING}`,
+      `Unsupported protocol: ${describeHelloValue(hello.protocol)}. Expected ${PROTOCOL_STRING}`,
       1008,
     );
     return;
