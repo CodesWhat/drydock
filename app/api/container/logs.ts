@@ -132,9 +132,13 @@ export function demuxDockerStream(buffer: Buffer | string | Uint8Array): string 
   return lines.join('');
 }
 
-function parseSinceQueryParam(rawValue: unknown, fallback: number): number {
+// Date.parse reads a signed number such as "-5" as a date.
+const SIGNED_NUMBER_PATTERN = /^[+-][0-9]+(?:\.[0-9]+)?$/;
+
+/** A `since` value in Unix seconds, from a number of seconds or a date. */
+export function parseSinceQueryParam(rawValue: unknown, fallback: number): number {
   const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
-  if (typeof value !== 'string') {
+  if (typeof value !== 'string' || SIGNED_NUMBER_PATTERN.test(value.trim())) {
     return fallback;
   }
 

@@ -27,7 +27,7 @@ import {
   type UpgradeRequest,
   writeUpgradeError,
 } from '../ws-upgrade-utils.js';
-import { detectDockerLogFormat, isLocalDockerWatcherApi } from './logs.js';
+import { detectDockerLogFormat, isLocalDockerWatcherApi, parseSinceQueryParam } from './logs.js';
 
 const STREAM_ROUTE_PATTERN = /^\/api(?:\/v1)?\/containers\/([^/]+)\/logs\/stream$/;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -126,27 +126,6 @@ function parseIntegerParam(rawValue: string | null, fallback: number): number {
   return parsedValue;
 }
 
-function parseSinceParam(rawValue: string | null, fallback: number): number {
-  if (rawValue === null) {
-    return fallback;
-  }
-
-  const trimmedValue = rawValue.trim();
-  if (/^[0-9]+$/.test(trimmedValue)) {
-    const parsedNumericValue = parseIntegerParam(trimmedValue, Number.NaN);
-    if (Number.isFinite(parsedNumericValue)) {
-      return parsedNumericValue;
-    }
-  }
-
-  const parsedTimestamp = Date.parse(trimmedValue);
-  if (!Number.isNaN(parsedTimestamp) && parsedTimestamp >= 0) {
-    return Math.floor(parsedTimestamp / 1000);
-  }
-
-  return fallback;
-}
-
 export function parseContainerLogStreamQuery(
   query: URLSearchParams,
 ): ParsedContainerLogStreamQuery {
@@ -155,7 +134,7 @@ export function parseContainerLogStreamQuery(
     stdout: parseBooleanParam(query.get('stdout'), true),
     stderr: parseBooleanParam(query.get('stderr'), true),
     tail: Math.min(MAX_CONTAINER_LOG_STREAM_TAIL, requestedTail),
-    since: parseSinceParam(query.get('since'), 0),
+    since: parseSinceQueryParam(query.get('since'), 0),
     follow: parseBooleanParam(query.get('follow'), true),
   };
 }
@@ -449,6 +428,31 @@ function truncateWebSocketCloseReason(reason: string): string {
   return truncated;
 }
 
+/**
+ * Listens for the viewer leaving from before Docker has answered, so a stream that
+ * opens for a viewer who is already gone is still released.
+ */
+function watchViewer(webSocket: WebSocketLike) {
+  let gone = false;
+  let release: (() => void) | undefined;
+  const handleGone = () => {
+    gone = true;
+    release?.();
+  };
+  webSocket.on('close', handleGone);
+  webSocket.on('error', handleGone);
+  return {
+    isGone: () => gone,
+    onGone: (listener: () => void) => {
+      release = listener;
+    },
+    stop: () => {
+      webSocket.off?.('close', handleGone);
+      webSocket.off?.('error', handleGone);
+    },
+  };
+}
+
 async function streamContainerLogsToWebSocket({
   webSocket,
   containerId,
@@ -491,6 +495,7 @@ async function streamContainerLogsToWebSocket({
     return;
   }
 
+  const viewer = watchViewer(webSocket);
   let dockerStream: Buffer | string | Uint8Array | Readable;
   try {
     dockerStream = await watcher.dockerApi.getContainer(container.name).logs({
@@ -502,6 +507,10 @@ async function streamContainerLogsToWebSocket({
       timestamps: true,
     });
   } catch (error: unknown) {
+    viewer.stop();
+    if (viewer.isGone()) {
+      return;
+    }
     try {
       webSocket.close(
         1011,
@@ -509,6 +518,14 @@ async function streamContainerLogsToWebSocket({
       );
     } catch {
       /* socket already closed */
+    }
+    return;
+  }
+
+  if (viewer.isGone()) {
+    viewer.stop();
+    if (isReadableStream(dockerStream)) {
+      dockerStream.destroy();
     }
     return;
   }
@@ -553,6 +570,7 @@ async function streamContainerLogsToWebSocket({
     emitMessages(decoder.flush());
 
   if (!isReadableStream(dockerStream)) {
+    viewer.stop();
     if (emitChunk(dockerStream) && emitRemaining()) {
       webSocket.close(1000, 'Stream complete');
     }
@@ -568,8 +586,7 @@ async function streamContainerLogsToWebSocket({
     dockerStream.off('data', handleData);
     dockerStream.off('end', handleEnd);
     dockerStream.off('error', handleError);
-    webSocket.off?.('close', handleWebSocketClose);
-    webSocket.off?.('error', handleWebSocketError);
+    viewer.stop();
     dockerStream.destroy();
   };
 
@@ -598,18 +615,11 @@ async function streamContainerLogsToWebSocket({
     }
     cleanup();
   };
-  const handleWebSocketClose = () => {
-    cleanup();
-  };
-  const handleWebSocketError = () => {
-    cleanup();
-  };
 
   dockerStream.on('data', handleData);
   dockerStream.on('end', handleEnd);
   dockerStream.on('error', handleError);
-  webSocket.on('close', handleWebSocketClose);
-  webSocket.on('error', handleWebSocketError);
+  viewer.onGone(cleanup);
 }
 
 export function createContainerLogStreamGateway(
