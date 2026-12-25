@@ -219,3 +219,149 @@ test("a signal that appears after init stops queued and later captures", async (
   runtime.capturePageview("/compare");
   assert.deepEqual(calls, ["init"]);
 });
+
+const TEST_SOURCE = "codeswhat-test";
+
+// Runs a runtime against a stub SDK that passes every event through the real
+// before_send, including the ones posthog-js raises on its own.
+async function startVisit(search, { privacySignal = () => false, extra = {} } = {}) {
+  const sent = [];
+  let options;
+  let location = search;
+  let loads = 0;
+  const emit = (event, properties) => {
+    const result = options.before_send({
+      uuid: "u",
+      event,
+      properties: {
+        $raw_user_agent: "Mozilla/5.0 (Test Runner)",
+        $host: "getdrydock.com",
+        ...extra,
+        ...properties,
+      },
+    });
+    if (result !== null) sent.push(result);
+  };
+  const runtime = createAnalyticsRuntime({
+    env: VALID_ENV,
+    routes: ROUTES,
+    hasPrivacySignal: privacySignal,
+    readSearch: () => location,
+    loadPostHog: async () => {
+      loads += 1;
+      return {
+        init: (_token, initOptions) => {
+          options = initOptions;
+        },
+        capture: emit,
+      };
+    },
+  });
+  // Client-side navigation drops the query.
+  const navigate = () => {
+    location = "";
+  };
+  await runtime.initialize();
+  return { runtime, sent, emit, navigate, loads: () => loads };
+}
+
+function sendOneOfEach({ runtime, emit }) {
+  runtime.capturePageview("/");
+  runtime.captureCta("/", "github_repository", "hero");
+  emit("$pageleave", { path: "/" });
+  emit("$web_vitals", { path: "/", $web_vitals_LCP_value: 100 });
+}
+
+test("a test visit marks page views, clicks, page leaves and web vitals", async () => {
+  const visit = await startVisit(`?utm_source=${TEST_SOURCE}`);
+  sendOneOfEach(visit);
+
+  assert.deepEqual(
+    visit.sent.map(({ event, properties }) => [event, properties.utm_source]),
+    [
+      ["$pageview", TEST_SOURCE],
+      ["cta activated", TEST_SOURCE],
+      ["$pageleave", TEST_SOURCE],
+      ["$web_vitals", TEST_SOURCE],
+    ],
+  );
+  for (const { properties } of visit.sent) {
+    assert.equal(properties.schema_version, 1);
+    assert.equal(properties.path, "/");
+    assert.equal(String(properties.$current_url ?? "").includes("?"), false);
+    assert.equal(String(properties.$pathname ?? "").includes("?"), false);
+  }
+});
+
+test("the test mark survives a client-side page change", async () => {
+  const visit = await startVisit(`?utm_source=${TEST_SOURCE}`);
+  visit.navigate();
+  visit.runtime.capturePageview("/compare");
+  visit.runtime.captureCta("/compare", "github_repository", "comparison");
+
+  assert.deepEqual(
+    visit.sent.map(({ properties }) => [properties.path, properties.utm_source]),
+    [
+      ["/compare", TEST_SOURCE],
+      ["/compare", TEST_SOURCE],
+    ],
+  );
+});
+
+test("only the exact single test source marks a visit, whatever the events claim", async () => {
+  for (const search of [
+    "",
+    "?",
+    "?utm_source=",
+    "?utm_source=secret",
+    "?utm_source=CodesWhat-Test",
+    "?utm_source=codeswhat-tes",
+    "?utm_source=codeswhat-test-2",
+    "?utm_source=my-codeswhat-test",
+    "?utm_source=codeswhat-test+",
+    "?UTM_SOURCE=codeswhat-test",
+    "?utm_medium=codeswhat-test",
+    "?utm_source=codeswhat-test&utm_source=codeswhat-test",
+    "?utm_source=codeswhat-test&utm_source=secret",
+    "?utm_source=secret&utm_source=codeswhat-test",
+  ]) {
+    const visit = await startVisit(search, { extra: { utm_source: TEST_SOURCE } });
+    sendOneOfEach(visit);
+
+    assert.equal(visit.sent.length, 4, search);
+    for (const { properties } of visit.sent) {
+      assert.equal("utm_source" in properties, false, search);
+    }
+  }
+});
+
+test("other campaign values stay dropped on a marked visit", async () => {
+  const visit = await startVisit(`?utm_medium=secret&utm_source=${TEST_SOURCE}&gclid=secret`, {
+    extra: {
+      utm_source: "secret",
+      utm_medium: "secret",
+      utm_campaign: "secret",
+      utm_content: "secret",
+      utm_term: "secret",
+      gclid: "secret",
+    },
+  });
+  sendOneOfEach(visit);
+
+  assert.equal(visit.sent.length, 4);
+  for (const { properties } of visit.sent) {
+    assert.equal(properties.utm_source, TEST_SOURCE);
+    assert.equal(JSON.stringify(properties).includes("secret"), false);
+  }
+});
+
+test("a privacy signal sends nothing, test visit or not", async () => {
+  for (const search of ["", `?utm_source=${TEST_SOURCE}`]) {
+    const visit = await startVisit(search, { privacySignal: () => true });
+    visit.runtime.capturePageview("/");
+    visit.runtime.captureCta("/", "github_repository", "hero");
+
+    assert.equal(visit.loads(), 0, search);
+    assert.deepEqual(visit.sent, []);
+  }
+});

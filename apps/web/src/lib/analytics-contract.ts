@@ -5,6 +5,8 @@ export const PRODUCTION_ORIGIN = "https://getdrydock.com";
 const PROJECT_TOKEN_PATTERN = /^phc_[A-Za-z0-9_-]+$/u;
 const OTHER_PATH = "/_other";
 const COOKILESS_DISTINCT_ID = "$posthog_cookieless";
+// The dashboard filters out this exact source, so our own checks stay out of it.
+const TEST_UTM_SOURCE = "codeswhat-test";
 
 export const ANALYTICS_CTA_TUPLES = [
   ["marketing", "docs_root", "header"],
@@ -17,6 +19,8 @@ export const ANALYTICS_CTA_TUPLES = [
   ["marketing", "github_repository", "comparison"],
   ["marketing", "install_quick", "get_started"],
   ["marketing", "install_secure", "get_started"],
+  ["marketing", "preset_quick", "get_started"],
+  ["marketing", "preset_secure", "get_started"],
   ["marketing", "docs_security", "get_started"],
   ["marketing", "docs_root", "footer"],
   ["marketing", "github_repository", "footer"],
@@ -54,6 +58,8 @@ export type AnalyticsCtaId =
   | "community_discord"
   | "install_quick"
   | "install_secure"
+  | "preset_quick"
+  | "preset_secure"
   | "docs_security";
 export type AnalyticsCtaPlacement = "header" | "hero" | "comparison" | "get_started" | "footer";
 
@@ -127,6 +133,17 @@ export function isAllowedCta(surface: unknown, ctaId: unknown, placement: unknow
   );
 }
 
+// A copy is an install only if it took the image with it, so copying a stray
+// word from the snippet doesn't count. The text itself is never reported.
+export function isInstallCopy(text: string | null | undefined, image: string): boolean {
+  return typeof text === "string" && text.includes(image);
+}
+
+export function isTestVisit(search: string): boolean {
+  const sources = new URLSearchParams(search).getAll("utm_source");
+  return sources.length === 1 && sources[0] === TEST_UTM_SOURCE;
+}
+
 function getRawPath(properties: CaptureProperties): unknown {
   if (typeof properties.path === "string") {
     return properties.path;
@@ -147,6 +164,7 @@ function createCommonProperties(
   input: CaptureProperties,
   rawPath: unknown,
   routes: ReadonlySet<string>,
+  testVisit: boolean,
 ): CaptureProperties {
   const path = canonicalizePathname(rawPath, routes);
   const properties: CaptureProperties = {
@@ -167,6 +185,8 @@ function createCommonProperties(
   properties.site = "drydock";
   properties.surface = getSurface(rawPath);
   properties.path = path;
+  // Always the constant, never text from the address or the incoming event.
+  if (testVisit) properties.utm_source = TEST_UTM_SOURCE;
 
   return properties;
 }
@@ -198,7 +218,7 @@ function sanitizeReferringDomain(value: unknown): string | undefined {
   return value.toLowerCase();
 }
 
-export function createBeforeSend(token: string, routes: ReadonlySet<string>) {
+export function createBeforeSend(token: string, routes: ReadonlySet<string>, testVisit = false) {
   return (input: CaptureResult | null): CaptureResult | null => {
     if (
       input === null ||
@@ -228,7 +248,7 @@ export function createBeforeSend(token: string, routes: ReadonlySet<string>) {
     }
 
     const rawPath = getRawPath(input.properties);
-    const properties = createCommonProperties(token, input.properties, rawPath, routes);
+    const properties = createCommonProperties(token, input.properties, rawPath, routes, testVisit);
     properties.$raw_user_agent = rawUserAgent;
     properties.$host = host;
     const referringDomain = sanitizeReferringDomain(input.properties.$referring_domain);

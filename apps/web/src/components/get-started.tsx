@@ -2,10 +2,11 @@
 
 import { ShieldCheck, Terminal, TriangleAlert, Zap } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { SectionHeading } from "@/components/section-heading";
 import { TrackedLink } from "@/components/tracked-link";
 import { captureCta } from "@/lib/analytics";
+import { isInstallCopy } from "@/lib/analytics-contract";
 import { DOCS_ROOT, SITE_CONFIG } from "@/lib/site-config";
 
 type Preset = "quick" | "secure";
@@ -34,8 +35,8 @@ function QuickSnippet() {
   return (
     <CodeCard label="Quick start · docker run">
       <code className="text-[#abb2bf]">
-        <span className="text-[#8f97a8]">$</span> <span className="text-[#98c379]">docker run</span>{" "}
-        -d \{"\n"}
+        <span className="select-none text-[#8f97a8]">$ </span>
+        <span className="text-[#98c379]">docker run</span> -d \{"\n"}
         {"  "}--name drydock \{"\n"}
         {"  "}-v /var/run/docker.sock:/var/run/docker.sock \{"\n"}
         {"  "}-v drydock-store:/store \{"\n"}
@@ -139,11 +140,19 @@ function SecureSnippet() {
 export function GetStarted() {
   const [preset, setPreset] = useState<Preset>("quick");
   const pathname = usePathname();
+  const copiedInstalls = useRef(new Set<Preset>());
 
   const activatePreset = (id: Preset) => {
     setPreset(id);
     document.getElementById(`tab-${id}`)?.focus();
-    captureCta(pathname, `install_${id}`, "get_started");
+    if (id !== preset) captureCta(pathname, `preset_${id}`, "get_started");
+  };
+
+  const reportInstallCopy = () => {
+    if (copiedInstalls.current.has(preset)) return;
+    if (!isInstallCopy(window.getSelection()?.toString(), SITE_CONFIG.dockerImage)) return;
+    copiedInstalls.current.add(preset);
+    captureCta(pathname, `install_${preset}`, "get_started");
   };
 
   return (
@@ -211,7 +220,9 @@ export function GetStarted() {
           aria-labelledby={`tab-${preset}`}
           className="max-w-[880px]"
         >
-          {preset === "quick" ? <QuickSnippet /> : <SecureSnippet />}
+          <div onCopy={reportInstallCopy}>
+            {preset === "quick" ? <QuickSnippet /> : <SecureSnippet />}
+          </div>
 
           {/* Contextual note under the snippet */}
           <div className="mt-4 flex items-start justify-start gap-2 text-sm">
