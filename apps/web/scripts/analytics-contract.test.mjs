@@ -34,8 +34,7 @@ const APPROVED_CTA_TUPLES = [
   ["marketing", "github_repository", "comparison"],
   ["marketing", "install_quick", "get_started"],
   ["marketing", "install_secure", "get_started"],
-  ["marketing", "preset_quick", "get_started"],
-  ["marketing", "preset_secure", "get_started"],
+  ["marketing", "install_tab", "get_started"],
   ["marketing", "docs_security", "get_started"],
   ["marketing", "docs_root", "footer"],
   ["marketing", "github_repository", "footer"],
@@ -106,13 +105,11 @@ test("CTA tuples are finite and surface-aware", () => {
   assert.equal(isAllowedCta("marketing", "github_repository", "unknown"), false);
 });
 
-test("preset CTA ids are allowed only for the marketing install section", () => {
-  for (const ctaId of ["preset_quick", "preset_secure"]) {
-    assert.equal(isAllowedCta("marketing", ctaId, "get_started"), true);
-    assert.equal(isAllowedCta("docs", ctaId, "get_started"), false);
-    for (const placement of ["header", "hero", "comparison", "footer"]) {
-      assert.equal(isAllowedCta("marketing", ctaId, placement), false);
-    }
+test("the install tab id is allowed only for the marketing install section", () => {
+  assert.equal(isAllowedCta("marketing", "install_tab", "get_started"), true);
+  assert.equal(isAllowedCta("docs", "install_tab", "get_started"), false);
+  for (const placement of ["header", "hero", "comparison", "footer"]) {
+    assert.equal(isAllowedCta("marketing", "install_tab", placement), false);
   }
 });
 

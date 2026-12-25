@@ -207,7 +207,7 @@ test("all approved Drydock CTA families have exact annotations", () => {
   assert.match(buttons, /ctaId="docs_root"\s+placement=\{placement\}/u);
   assert.match(hero, /<CtaButtons[^>]*placement="hero"/u);
   assert.match(comparison, /<CtaButtons[^>]*placement="comparison"/u);
-  assert.match(getStarted, /captureCta\(pathname, `preset_\$\{id\}`, "get_started"\)/u);
+  assert.match(getStarted, /captureCta\(pathname, "install_tab", "get_started"\)/u);
   assert.match(getStarted, /captureCta\(pathname, `install_\$\{preset\}`, "get_started"\)/u);
   assert.match(getStarted, /ctaId="docs_security"\s+placement="get_started"/u);
   assert.match(footer, /ctaId: "docs_root"/u);
@@ -215,13 +215,13 @@ test("all approved Drydock CTA families have exact annotations", () => {
   assert.match(footer, /ctaId="community_discord"\s+placement="footer"/u);
 });
 
-test("a tab choice reports a preset change and never an install", () => {
+test("a tab choice reports install_tab and never an install", () => {
   const getStarted = source("src/components/get-started.tsx");
   const activate = getStarted.match(/const activatePreset = [\s\S]*?\n {2}\};/u)?.[0] ?? "";
 
-  assert.match(activate, /if \(id !== preset\)[\s\S]*captureCta\(pathname, `preset_\$\{id\}`/u);
+  assert.match(activate, /if \(id !== preset\)[\s\S]*captureCta\(pathname, "install_tab"/u);
   assert.match(activate, /\.focus\(\)/u);
-  assert.doesNotMatch(activate, /install_/u);
+  assert.doesNotMatch(activate, /install_(?!tab\b)/u);
 });
 
 test("installs are reported once per preset from a snippet copy, without touching the clipboard", () => {

@@ -19,8 +19,7 @@ export const ANALYTICS_CTA_TUPLES = [
   ["marketing", "github_repository", "comparison"],
   ["marketing", "install_quick", "get_started"],
   ["marketing", "install_secure", "get_started"],
-  ["marketing", "preset_quick", "get_started"],
-  ["marketing", "preset_secure", "get_started"],
+  ["marketing", "install_tab", "get_started"],
   ["marketing", "docs_security", "get_started"],
   ["marketing", "docs_root", "footer"],
   ["marketing", "github_repository", "footer"],
@@ -58,8 +57,7 @@ export type AnalyticsCtaId =
   | "community_discord"
   | "install_quick"
   | "install_secure"
-  | "preset_quick"
-  | "preset_secure"
+  | "install_tab"
   | "docs_security";
 export type AnalyticsCtaPlacement = "header" | "hero" | "comparison" | "get_started" | "footer";
 
