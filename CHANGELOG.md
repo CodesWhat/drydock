@@ -42,6 +42,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Closing a log viewer while Docker is still opening the stream no longer leaves that stream running.
 - The configuration API and debug dump now hide webhook addresses and provider credentials set through variables with mixed-case names.
 - Saving configuration or an image list from the editors is refused when the file would grow past 1 MiB. Drydock couldn't read it back.
+- An agent's update progress event can no longer attach a different container's details to an update that is running.
 
 - Large inventories no longer rebuild every container's display state for each row. Live update bursts check countdowns once per render.
 - Docker, Docker Compose and Portainer can apply updates that were pending at startup, even if an earlier version marked them as notified ([#1987](https://github.com/CodesWhat/drydock/issues/1987)).

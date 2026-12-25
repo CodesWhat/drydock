@@ -3036,11 +3036,21 @@ export class AgentClient {
       this.warnForeignOperation(operationId);
       return;
     }
-    const base = this.buildAgentOperationBase(payload);
 
     if (isActiveContainerUpdateOperationStatus(payload.status)) {
       if (existing) {
         if (isActiveContainerUpdateOperationStatus(existing.status)) {
+          if (
+            payload.container &&
+            !this.resolveReportedContainer('dd:update-operation-changed', payload.containerName, {
+              snapshot: payload.container,
+              operation: existing,
+              stored: this.getStoredContainerForAgentOperation(payload),
+            })
+          ) {
+            return;
+          }
+          const base = this.buildAgentOperationBase(payload);
           updateOperationStore.updateOperation(operationId, {
             containerName: payload.containerName,
             ...(this.qualifyAgentTriggerName(payload.triggerName, existing.triggerName) !==
