@@ -336,7 +336,7 @@ const oddValue = fc.oneof(
     [],
     { toString: 1 },
     { toString: null, valueOf: null },
-    { __proto__: 1 },
+    JSON.parse('{"__proto__":1}'),
   ),
 );
 
