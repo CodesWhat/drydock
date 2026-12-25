@@ -449,3 +449,68 @@ describe('Semaphore', () => {
     expect(s.pending()).toBe(1);
   });
 });
+
+describe('LockManager snapshots and cleanup', () => {
+  const gate = () => {
+    let open!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { promise, open };
+  };
+
+  test('held() and pending() are sorted by key, not by arrival', async () => {
+    const lm = new LockManager();
+    const hold = gate();
+    const running = ['z', 'a'].flatMap((key) => [
+      lm.withLocks([key], () => hold.promise),
+      lm.withLocks([key], async () => {}),
+    ]);
+    await tick();
+
+    expect(lm.held()).toEqual(['a', 'z']);
+    expect(lm.pending()).toEqual([
+      { key: 'a', waiters: 1 },
+      { key: 'z', waiters: 1 },
+    ]);
+    hold.open();
+    await Promise.all(running);
+  });
+
+  test('a release with a waiter queued keeps later callers behind that waiter', async () => {
+    const lm = new LockManager();
+    const first = gate();
+    const second = gate();
+    const order: string[] = [];
+    const a = lm.withLocks(['k'], () => first.promise);
+    const b = lm.withLocks(['k'], async () => {
+      order.push('b-start');
+      await second.promise;
+      order.push('b-end');
+    });
+    first.open();
+    await a;
+    await tick();
+
+    const c = lm.withLocks(['k'], async () => {
+      order.push('c-start');
+    });
+    await tick();
+    expect(order).toEqual(['b-start']);
+
+    second.open();
+    await Promise.all([b, c]);
+    expect(order).toEqual(['b-start', 'b-end', 'c-start']);
+  });
+
+  test('drops the per-key queue entry once nobody holds or waits for the key', async () => {
+    const lm = new LockManager();
+    await Promise.all([
+      lm.withLocks(['k1', 'k2'], async () => {}),
+      lm.withLocks(['k1'], async () => {}),
+    ]);
+
+    // Not visible through the public API, but a leak here grows with every key ever locked.
+    expect((lm as unknown as { tails: Map<string, unknown> }).tails.size).toBe(0);
+  });
+});

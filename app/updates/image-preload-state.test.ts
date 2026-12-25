@@ -114,3 +114,21 @@ test('reset forgets retained references', () => {
   resetImagePreloads();
   expect(countRetainedImagePreloads('h1')).toBe(0);
 });
+
+test('a second owner does not replace the first owner of a reference', () => {
+  const a = makeContainer({ identityKey: 'a' });
+  const b = makeContainer({ identityKey: 'b' });
+  retainImagePreload('h1', 'img:1', a);
+  retainImagePreload('h1', 'img:1', b);
+
+  expect(releaseImagePreload('h1', 'img:1', b)).toBe(false);
+  expect(releaseImagePreload('h1', 'img:1', a)).toBe(true);
+});
+
+test('releasing a reference the host never held is a no-op', () => {
+  const a = makeContainer({ identityKey: 'a' });
+  retainImagePreload('h1', 'img:1', a);
+
+  expect(releaseImagePreload('h1', 'img:other', a)).toBe(false);
+  expect(countRetainedImagePreloads('h1')).toBe(1);
+});
