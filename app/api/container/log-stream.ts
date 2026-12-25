@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { type WebSocket, WebSocketServer } from 'ws';
 import type {
   ContainerLogStreamChunk,
@@ -26,7 +27,7 @@ import {
   type UpgradeRequest,
   writeUpgradeError,
 } from '../ws-upgrade-utils.js';
-import { isLocalDockerWatcherApi } from './logs.js';
+import { detectDockerLogFormat, isLocalDockerWatcherApi } from './logs.js';
 
 const STREAM_ROUTE_PATTERN = /^\/api(?:\/v1)?\/containers\/([^/]+)\/logs\/stream$/;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -203,33 +204,66 @@ function isReadableStream(value: unknown): value is Readable {
   );
 }
 
+function toStdoutFrames(text: string): DockerLogFrame[] {
+  return text ? [{ type: 'stdout', payload: text }] : [];
+}
+
+/** Take every whole frame off the front of the buffered bytes. */
+function takeDockerLogFrames(buffered: Buffer): { frames: DockerLogFrame[]; rest: Buffer } {
+  const frames: DockerLogFrame[] = [];
+  let rest = buffered;
+  while (rest.length >= 8) {
+    const streamType = rest[0];
+    const payloadSize = rest.readUInt32BE(4);
+    if (rest.length < 8 + payloadSize) {
+      break;
+    }
+
+    const payload = rest.subarray(8, 8 + payloadSize).toString('utf8');
+    rest = rest.subarray(8 + payloadSize);
+
+    if (streamType === 1) {
+      frames.push({ type: 'stdout', payload });
+    } else if (streamType === 2) {
+      frames.push({ type: 'stderr', payload });
+    }
+  }
+  return { frames, rest };
+}
+
+/**
+ * Turns a Docker log stream into typed frames. The format is decided once, from
+ * the first bytes: output without frame headers (a TTY container) is passed on
+ * as stdout text.
+ */
 export function createDockerLogFrameDemuxer() {
-  let bufferedChunk = Buffer.alloc(0);
+  let bufferedChunk: Buffer = Buffer.alloc(0);
+  let format: ReturnType<typeof detectDockerLogFormat> = 'undecided';
+  // Holds the tail of a character that a chunk boundary split.
+  const rawText = new StringDecoder('utf8');
 
   return {
     push(chunk: Buffer | string | Uint8Array): DockerLogFrame[] {
       const chunkBuffer = Buffer.from(chunk);
+      if (format === 'raw') {
+        return toStdoutFrames(rawText.write(chunkBuffer));
+      }
       bufferedChunk =
         bufferedChunk.length > 0 ? Buffer.concat([bufferedChunk, chunkBuffer]) : chunkBuffer;
-
-      const frames: DockerLogFrame[] = [];
-      while (bufferedChunk.length >= 8) {
-        const streamType = bufferedChunk[0];
-        const payloadSize = bufferedChunk.readUInt32BE(4);
-        if (bufferedChunk.length < 8 + payloadSize) {
-          break;
-        }
-
-        const payload = bufferedChunk.subarray(8, 8 + payloadSize).toString('utf8');
-        bufferedChunk = bufferedChunk.subarray(8 + payloadSize);
-
-        if (streamType === 1) {
-          frames.push({ type: 'stdout', payload });
-        } else if (streamType === 2) {
-          frames.push({ type: 'stderr', payload });
+      if (format === 'undecided') {
+        format = detectDockerLogFormat(bufferedChunk);
+        if (format === 'raw') {
+          return toStdoutFrames(rawText.write(bufferedChunk));
         }
       }
+
+      const { frames, rest } = takeDockerLogFrames(bufferedChunk);
+      bufferedChunk = rest;
       return frames;
+    },
+    /** What is still held once the stream has ended. */
+    flush(): DockerLogFrame[] {
+      return toStdoutFrames(rawText.end());
     },
   };
 }
@@ -514,8 +548,12 @@ async function streamContainerLogsToWebSocket({
     return true;
   };
 
+  const emitRemaining = (): boolean =>
+    demuxer.flush().every((frame) => emitMessages(decoder.push(frame))) &&
+    emitMessages(decoder.flush());
+
   if (!isReadableStream(dockerStream)) {
-    if (emitChunk(dockerStream) && emitMessages(decoder.flush())) {
+    if (emitChunk(dockerStream) && emitRemaining()) {
       webSocket.close(1000, 'Stream complete');
     }
     return;
@@ -541,7 +579,7 @@ async function streamContainerLogsToWebSocket({
     }
   };
   const handleEnd = () => {
-    emitMessages(decoder.flush());
+    emitRemaining();
     try {
       webSocket.close(1000, 'Stream ended');
     } catch {

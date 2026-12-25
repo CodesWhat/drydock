@@ -284,6 +284,30 @@ describe('agent API container', () => {
       expect(res.json).toHaveBeenCalledWith({ logs: '' });
     });
 
+    test('returns the raw text of a TTY container, which has no frame headers', async () => {
+      const raw = '2026-01-01T00:00:00.000000000Z first\r\nsecond\r\n';
+      const mockDockerContainer = { logs: vi.fn().mockResolvedValue(Buffer.from(raw)) };
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        name: 'my-container',
+        watcher: 'local',
+      });
+      registry.getState.mockReturnValue({
+        watcher: {
+          'docker.local': {
+            dockerApi: { getContainer: vi.fn().mockReturnValue(mockDockerContainer) },
+          },
+        },
+        trigger: {},
+      });
+      req.params.id = 'c1';
+      req.query = {};
+
+      await containerApi.getContainerLogs(req, res);
+
+      expect(res.json).toHaveBeenCalledWith({ logs: raw });
+    });
+
     test('should pass timestamps=false when query param is false', async () => {
       const mockLogs = Buffer.alloc(0);
       const mockDockerContainer = { logs: vi.fn().mockResolvedValue(mockLogs) };

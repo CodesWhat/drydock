@@ -5,6 +5,7 @@ import { createMockResponse } from '../../test/helpers.js';
 import {
   createLogHandlers,
   demuxDockerStream,
+  detectDockerLogFormat,
   getBoundedLocalDockerLogs,
   isLocalDockerWatcherApi,
   parseContainerLogDownloadQuery,
@@ -180,6 +181,65 @@ describe('api/container/logs', () => {
       header.writeUInt32BE(100, 4);
       const truncated = Buffer.concat([header, payload]);
       expect(demuxDockerStream(truncated)).toBe('');
+    });
+  });
+
+  describe('unframed (TTY) logs', () => {
+    const raw = '2026-01-01T00:00:00.000000000Z first\r\n2026-01-01T00:00:01.000000000Z second\r\n';
+
+    test.each([
+      ['nothing yet', [], 'undecided'],
+      ['a lone stream type byte', [1], 'undecided'],
+      ['a header prefix of three bytes', [3, 0, 0], 'undecided'],
+      ['a whole header prefix', [2, 0, 0, 0], 'framed'],
+      ['stream type zero', [0, 0, 0, 0, 9], 'framed'],
+      ['a first byte above 3', [4], 'raw'],
+      ['a non-zero second byte', [1, 1], 'raw'],
+      ['a non-zero third byte', [1, 0, 1], 'raw'],
+      ['a non-zero fourth byte', [1, 0, 0, 1], 'raw'],
+    ])('reads %s as %s', (_case, bytes, format) => {
+      expect(detectDockerLogFormat(Buffer.from(bytes))).toBe(format);
+    });
+
+    test('returns the whole text, line ends included', () => {
+      expect(demuxDockerStream(Buffer.from(raw))).toBe(raw);
+      expect(demuxDockerStream('héllo 😀\r\n')).toBe('héllo 😀\r\n');
+      expect(demuxDockerStream(Buffer.from('ok'))).toBe('ok');
+    });
+
+    test('treats fewer than four bytes that fit a header as a truncated header', () => {
+      expect(demuxDockerStream(Buffer.from([1, 0, 0]))).toBe('');
+      expect(demuxDockerStream(Buffer.alloc(0))).toBe('');
+    });
+
+    test('downloads the raw text of a local container', async () => {
+      const handlers = createLogHandlers({
+        storeContainer: {
+          getContainer: vi.fn(() => ({
+            id: 'c1',
+            name: 'tty',
+            watcher: 'local',
+            status: 'running',
+          })),
+        },
+        getAgent: vi.fn(() => undefined),
+        getWatchers: vi.fn(() => ({
+          'docker.local': {
+            dockerApi: {
+              getContainer: vi.fn(() => ({ logs: vi.fn().mockResolvedValue(Buffer.from(raw)) })),
+            },
+          },
+        })),
+        getErrorMessage: vi.fn(() => 'error'),
+      } as any);
+      const res = createMockResponse();
+
+      await handlers.getContainerLogs(
+        { params: { id: 'c1' }, query: {}, headers: {} } as any,
+        res as any,
+      );
+
+      expect(res.send).toHaveBeenCalledWith(raw);
     });
   });
 

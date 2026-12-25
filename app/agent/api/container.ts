@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import {
   CONTAINER_LOG_TOO_LARGE_MESSAGE,
   ContainerLogPayloadTooLargeError,
+  demuxDockerStream,
   getBoundedLocalDockerLogs,
   type LocalDockerContainerApi,
   MAX_CONTAINER_LOG_DOWNLOAD_BYTES,
@@ -43,25 +44,6 @@ export function getContainers(req: Request, res: Response) {
       ),
     );
   res.json(containers);
-}
-
-/**
- * Demultiplex Docker stream output.
- * Docker uses an 8-byte header per frame: [streamType(1), padding(3), size(4BE)].
- */
-function demuxDockerStream(buffer: Buffer | string | Uint8Array): string {
-  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-  const lines: string[] = [];
-  let offset = 0;
-  // Stryker disable next-line EqualityOperator, BlockStatement: exact-header remainder is equivalent and block removal creates an artificial infinite loop.
-  while (offset + 8 <= buf.length) {
-    const size = buf.readUInt32BE(offset + 4);
-    offset += 8;
-    if (offset + size > buf.length) break;
-    lines.push(buf.subarray(offset, offset + size).toString());
-    offset += size;
-  }
-  return lines.join('');
 }
 
 /**

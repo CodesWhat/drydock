@@ -174,6 +174,66 @@ describe('api/container/log-stream', () => {
       expect(demuxer.push(unknownFrame)).toEqual([]);
     });
 
+    const stdout = (payload: string) => ({ type: 'stdout', payload });
+
+    test('passes unframed (TTY) output on as stdout from the first chunk', () => {
+      const demuxer = createDockerLogFrameDemuxer();
+
+      expect(demuxer.push('one\r\n')).toEqual([stdout('one\r\n')]);
+      expect(demuxer.push('two')).toEqual([stdout('two')]);
+      expect(demuxer.flush()).toEqual([]);
+    });
+
+    test('decides the format once, however later chunks look', () => {
+      const raw = createDockerLogFrameDemuxer();
+      raw.push('text');
+      const header = dockerFrame('x', 1);
+      expect(raw.push(header)).toEqual([stdout(header.toString('utf8'))]);
+
+      const framed = createDockerLogFrameDemuxer();
+      framed.push(dockerFrame('a', 1));
+      expect(framed.push('plain text, not a header')).toEqual([]);
+    });
+
+    test('waits for four bytes only while they could be a header', () => {
+      const demuxer = createDockerLogFrameDemuxer();
+
+      expect(demuxer.push(Buffer.from([1]))).toEqual([]);
+      expect(demuxer.push(Buffer.from([0]))).toEqual([]);
+      expect(demuxer.push('x')).toEqual([stdout('\u0001\u0000x')]);
+    });
+
+    test('keeps a character split across chunks', () => {
+      const demuxer = createDockerLogFrameDemuxer();
+      const bytes = Buffer.from('ab 😀 é');
+      const frames = [...bytes].flatMap((byte) => demuxer.push(Buffer.from([byte])));
+
+      expect(frames.map((frame) => frame.payload).join('')).toBe('ab 😀 é');
+    });
+
+    test('gives up a half-received character when the stream ends', () => {
+      const demuxer = createDockerLogFrameDemuxer();
+
+      expect(demuxer.push(Buffer.from('end é').subarray(0, 5))).toEqual([stdout('end ')]);
+      expect(demuxer.flush()).toEqual([stdout('\uFFFD')]);
+    });
+
+    test('decodes framed output delivered one byte at a time', () => {
+      const demuxer = createDockerLogFrameDemuxer();
+      const bytes = Buffer.concat([dockerFrame('é out\n', 1), dockerFrame('err\n', 2)]);
+      const frames = [...bytes].flatMap((byte) => demuxer.push(Buffer.from([byte])));
+
+      expect(frames).toEqual([stdout('é out\n'), { type: 'stderr', payload: 'err\n' }]);
+      expect(demuxer.flush()).toEqual([]);
+    });
+
+    test('drops a header that never finished', () => {
+      const demuxer = createDockerLogFrameDemuxer();
+
+      expect(demuxer.push(Buffer.from([1, 0]))).toEqual([]);
+      expect(demuxer.flush()).toEqual([]);
+    });
+
     test('converts payloads to typed ts/line messages and flushes trailing partial lines', () => {
       const decoder = createDockerLogMessageDecoder();
 
@@ -1126,6 +1186,102 @@ describe('api/container/log-stream', () => {
         line: 'hello',
       });
       expect(ws.close).toHaveBeenCalledWith(1000, 'Stream complete');
+    });
+
+    async function viewLocalLogs(logs: unknown) {
+      const ws = new EventEmitter() as EventEmitter & {
+        send: ReturnType<typeof vi.fn>;
+        close: ReturnType<typeof vi.fn>;
+      };
+      ws.send = vi.fn();
+      ws.close = vi.fn();
+      const gateway = createContainerLogStreamGateway({
+        getContainer: vi.fn(() => ({
+          id: 'c1',
+          name: 'tty-container',
+          watcher: 'local',
+          status: 'running',
+        })),
+        getWatchers: vi.fn(() => ({
+          'docker.local': {
+            dockerApi: {
+              getContainer: vi.fn(() => ({ logs: vi.fn().mockResolvedValue(logs) })),
+            },
+          },
+        })),
+        sessionMiddleware: (req: any, _res: unknown, next: (error?: unknown) => void) => {
+          req.session = { passport: { user: '{"username":"alice"}' } };
+          req.sessionID = 'session-1';
+          next();
+        },
+        webSocketServer: {
+          handleUpgrade: vi.fn((_req, _socket, _head, callback: (socket: unknown) => void) =>
+            callback(ws),
+          ),
+        },
+        isRateLimited: vi.fn(() => false),
+      });
+      await gateway.handleUpgrade(
+        createUpgradeRequest('/api/v1/containers/c1/logs/stream') as any,
+        createUpgradeSocket() as any,
+        Buffer.alloc(0),
+      );
+      const messages = () =>
+        ws.send.mock.calls.map(([payload]) => {
+          const { type, ts, line } = JSON.parse(payload);
+          return { type, ts, line };
+        });
+      return { ws, messages };
+    }
+
+    const ttyText =
+      '2026-01-01T00:00:00.000000000Z first\r\n2026-01-01T00:00:01.000000000Z second\r\n';
+    const ttyMessages = [
+      { type: 'stdout', ts: '2026-01-01T00:00:00.000000000Z', line: 'first' },
+      { type: 'stdout', ts: '2026-01-01T00:00:01.000000000Z', line: 'second' },
+    ];
+
+    test('shows the lines of a TTY container from a one-shot payload', async () => {
+      const { ws, messages } = await viewLocalLogs(Buffer.from(ttyText));
+
+      expect(messages()).toEqual(ttyMessages);
+      expect(ws.close).toHaveBeenCalledWith(1000, 'Stream complete');
+    });
+
+    test('shows the lines of a TTY container as they stream', async () => {
+      const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      const { ws, messages } = await viewLocalLogs(dockerStream);
+
+      dockerStream.emit('data', Buffer.from(ttyText.slice(0, 10)));
+      dockerStream.emit('data', Buffer.from(ttyText.slice(10)));
+      dockerStream.emit('end');
+
+      expect(messages()).toEqual(ttyMessages);
+      expect(ws.close).toHaveBeenCalledWith(1000, 'Stream ended');
+    });
+
+    test('sends a half-received character before closing the stream', async () => {
+      const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      const { messages } = await viewLocalLogs(dockerStream);
+
+      dockerStream.emit('data', Buffer.from('cut é').subarray(0, 5));
+      dockerStream.emit('end');
+
+      expect(messages()).toEqual([{ type: 'stdout', ts: 'cut', line: '\uFFFD' }]);
+    });
+
+    test('stops sending at stream end once the viewer is gone', async () => {
+      const dockerStream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      const { ws } = await viewLocalLogs(dockerStream);
+      ws.send.mockImplementation(() => {
+        throw new Error('WebSocket is not open');
+      });
+
+      dockerStream.emit('data', Buffer.from('cut é').subarray(0, 5));
+      dockerStream.emit('end');
+
+      expect(ws.send).toHaveBeenCalledTimes(1);
+      expect(dockerStream.destroy).toHaveBeenCalledTimes(1);
     });
 
     test('does not throw when send fails on one-shot non-readable payload', async () => {
