@@ -294,7 +294,7 @@ test('v1.8.1 GA is the stable identity on the 1.9 line', () => {
   assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
   assert.ok(updates.includes('`DD_EXPERIMENTAL_PORTWING=false`'));
   assert.ok(quickstart.includes('| `1.8.1` | Immutable exact GA release'));
-  assert.ok(readme.includes('**Stable release: [v1.8.1]'));
+  assert.ok(readme.includes('| **v1.8** | Stable |'));
   assert.ok(changelog.includes('## [1.8.1] - 2026-12-14'));
   assert.ok(changelog.includes('## [1.8.0] - 2026-12-07'));
   assert.ok(
@@ -694,7 +694,7 @@ test('v1.6 fail-closed upgrade docs preserve public auth routes and health seman
   const changelog = read('CHANGELOG.md');
   const deprecations = read('DEPRECATIONS.md');
 
-  for (const document of [readme, changelog, deprecations]) {
+  for (const document of [changelog, deprecations]) {
     assert.match(document, /protected API requests? (?:are rejected with|return) `401`/u);
     assert.match(
       document,
@@ -704,10 +704,10 @@ test('v1.6 fail-closed upgrade docs preserve public auth routes and health seman
     assert.doesNotMatch(document, BROAD_401_CLAIM);
   }
 
-  assert.match(
-    readme,
-    /The SPA shell may still load, but it cannot read protected application data/u,
-  );
+  // The README only points at DEPRECATIONS.md, but it must not overstate the 401.
+  assert.match(readme, /protected API requests return `401`/u);
+  assert.match(readme, /\[`DEPRECATIONS\.md`\]\(DEPRECATIONS\.md\)/u);
+  assert.doesNotMatch(readme, BROAD_401_CLAIM);
   assert.match(deprecations, /the process continues running/u);
   assert.doesNotMatch(deprecations, /refusing to serve/u);
 });
@@ -731,23 +731,12 @@ test('security policy distinguishes stable and prerelease support', () => {
   assert.doesNotMatch(security, /\|\s*latest\s*\|/iu);
 });
 
-test('translated upgrade notices explain when to remove the v1.8.0 workaround', () => {
-  for (const [locale, recreateController] of [
-    ['es', /vuelve a crear el controlador/iu],
-    ['pl', /utwórz kontener kontrolera ponownie/iu],
-    ['pt-BR', /recrie o contêiner do controlador/iu],
-  ]) {
-    const readme = read(`README.${locale}.md`);
-    const notice =
-      readme
-        .split('\n\n')
-        .find((paragraph) => paragraph.includes('DD_EXPERIMENTAL_PORTWING=false')) ?? '';
-    assert.match(notice, /v1\.8\.0/u, locale);
-    assert.match(notice, /v1\.8\.1/u, locale);
-    if (locale === 'es') assert.match(notice, /última versión estable.*GitHub.*registro/u);
-    if (locale === 'pl') assert.match(notice, /bez uwierzytelnienia.*awarię Drydock/u);
-    assert.match(notice, recreateController, locale);
-  }
+test('release notes explain the v1.8.0 Portwing workaround and when to remove it', () => {
+  const changelog = read('CHANGELOG.md');
+  const release = (version) => changelog.split(`\n## [${version}]`)[1]?.split('\n## [')[0] ?? '';
+  assert.match(release('1.8.0'), /unauthenticated client can crash the process/u);
+  assert.match(release('1.8.0'), /DD_EXPERIMENTAL_PORTWING=false/u);
+  assert.match(release('1.8.1'), /DD_EXPERIMENTAL_PORTWING=false[^\n]*remove it after upgrading/u);
 });
 
 test('security policy covers interim v1.8.2 support before v1.9.0 GA', () => {

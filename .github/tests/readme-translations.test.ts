@@ -15,49 +15,14 @@ const translatedReadmes = [
 const allReadmes = ['README.md', ...translatedReadmes];
 const sourceReadme = readFileSync(`${repoRoot}/README.md`, 'utf8');
 const sourceUrls = [...sourceReadme.matchAll(/https?:\/\/[^)<>"\s]+/g)].map(([url]) => url).sort();
-const localizedSurfaceFragments: Record<
-  string,
-  {
-    featureTableHeader: string;
-    builtWithHeading: string;
-    communityQaHeading: string;
-  }
-> = {
-  'README.de.md': {
-    featureTableHeader: '| | Funktion | Beschreibung |',
-    builtWithHeading: '<h2 align="center" id="built-with">Gebaut mit</h2>',
-    communityQaHeading: '### Community-QA',
-  },
-  'README.es.md': {
-    featureTableHeader: '| | Característica | Descripción |',
-    builtWithHeading: '<h2 align="center" id="built-with">Construido con</h2>',
-    communityQaHeading: '### Control de calidad de la comunidad',
-  },
-  'README.fr.md': {
-    featureTableHeader: '| | Fonctionnalité | Descriptif |',
-    builtWithHeading: '<h2 align="center" id="built-with">Construit avec</h2>',
-    communityQaHeading: '### Contrôle qualité de la communauté',
-  },
-  'README.pl.md': {
-    featureTableHeader: '| | Funkcja | Opis |',
-    builtWithHeading: '<h2 align="center" id="built-with">Zbudowany z</h2>',
-    communityQaHeading: '### Kontrola jakości społeczności',
-  },
-  'README.pt-BR.md': {
-    featureTableHeader: '| | Recurso | Descrição |',
-    builtWithHeading: '<h2 align="center" id="built-with">Construído com</h2>',
-    communityQaHeading: '### Controle de qualidade da comunidade',
-  },
-  'README.tr.md': {
-    featureTableHeader: '| | Özellik | Açıklama |',
-    builtWithHeading: '<h2 align="center" id="built-with">Kullanılan Teknolojiler</h2>',
-    communityQaHeading: '### Topluluk Kalite Güvencesi (QA)',
-  },
-  'README.zh-CN.md': {
-    featureTableHeader: '| |特色|描述 |',
-    builtWithHeading: '<h2 align="center" id="built-with">技术栈</h2>',
-    communityQaHeading: '### 社区质量检查',
-  },
+const featuresHeadings: Record<string, string> = {
+  'README.de.md': 'Funktionen',
+  'README.es.md': 'Características',
+  'README.fr.md': 'Fonctionnalités',
+  'README.pl.md': 'Funkcje',
+  'README.pt-BR.md': 'Recursos',
+  'README.tr.md': 'Özellikler',
+  'README.zh-CN.md': '功能',
 };
 
 const balancedTagPairs = [
@@ -67,35 +32,25 @@ const balancedTagPairs = [
 ];
 
 const forbiddenSourceEnglishProse = [
-  'Most tools force a tradeoff.',
-  'Nothing changes until you say so.',
-  'Data based on publicly available documentation as of March 2026.',
-  'Drydock v1.6 no longer loads `WUD_*` environment variables',
-  'This direction covers at least the next twelve months',
-  'High-level themes only; see [CHANGELOG.md](CHANGELOG.md)',
+  'This setup puts a socket proxy',
+  'nothing changes until you allow it',
+  'Drydock no longer reads',
+  'This covers the next year',
+  'Every release is in',
 ];
 
 const requiredFragments = [
   'img.shields.io/github/v/release/CodesWhat/drydock?include_prereleases',
   'img.shields.io/github/license/CodesWhat/drydock',
   'img.shields.io/docker/pulls/codeswhat/drydock',
-  'img.shields.io/github/stars/CodesWhat/drydock',
-  'https://www.bestpractices.dev/projects/11915',
-  '`drydock.sid`',
-  '`allowmetadata=true`',
-  '`DD_NOTIFICATION_HTTP_*`',
-  'DEPRECATIONS.md#enforced-security-changes-no-deprecation-window',
-  'Portwing 0.9.0+',
-  'Standard HTTP',
-  '`DD_EXPERIMENTAL_PORTWING=false`',
+  'codecov.io/gh/CodesWhat/drydock/graph/badge.svg',
+  'DD_AUTH_BASIC_ADMIN_HASH',
   '2027',
+  '[`DEPRECATIONS.md`](DEPRECATIONS.md)',
   '[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)',
   '[`GOVERNANCE.md`](GOVERNANCE.md)',
   '[`SECURITY-ASSURANCE.md`](SECURITY-ASSURANCE.md)',
   '[`SECURITY.md`](SECURITY.md)',
-  'https://www.star-history.com/?repos=CodesWhat%2Fdrydock&type=timeline&legend=top-left',
-  'https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&theme=dark&legend=top-left',
-  'https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&legend=top-left',
 ];
 
 describe.each(translatedReadmes)('%s', (readme) => {
@@ -107,12 +62,11 @@ describe.each(translatedReadmes)('%s', (readme) => {
     }
   });
 
-  test('carries the security and SQLite RC migration warnings', () => {
-    expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(2);
-    expect(content).toContain('1.9.0-rc.14');
+  test('carries one upgrade warning covering the store backup and authentication', () => {
+    expect(content.match(/^> \[!WARNING\]$/gm)).toHaveLength(1);
+    expect(content).toContain('`/store`');
     expect(content).toContain('SQLite');
     expect(content).toContain('`401`');
-    expect(content).toContain('`503`');
   });
 
   test('does not retain superseded release markup', () => {
@@ -121,10 +75,7 @@ describe.each(translatedReadmes)('%s', (readme) => {
   });
 
   test('keeps public README labels in the target language', () => {
-    const surface = localizedSurfaceFragments[readme];
-    expect(content).toContain(surface.featureTableHeader);
-    expect(content).toContain(surface.builtWithHeading);
-    expect(content).toContain(surface.communityQaHeading);
+    expect(content).toContain(`<h2 id="features">${featuresHeadings[readme]}</h2>`);
   });
 
   test('carries no per-release highlights block', () => {
@@ -249,41 +200,24 @@ describe.each(allReadmes)('%s markup', (readme) => {
   });
 });
 
-const marks2 = (text: string) =>
-  text
-    .split('\n')
-    .filter((line) => line.startsWith('<tr><td>'))
-    .map((line) => [...line.matchAll(/<td align="center">([^<]*)<\/td>/g)].map((m) => m[1]));
-
-describe.each(allReadmes)('%s roadmap and compare copy', (readme) => {
+describe.each(allReadmes)('%s length, roadmap and license', (readme) => {
   const content = readFileSync(`${repoRoot}/${readme}`, 'utf8');
 
-  test('names the current 1.8 candidate and no retired v2.0+ items', () => {
-    expect(content).not.toContain('v1.8.0-rc.17');
-    expect(content).toContain('v1.8.0-rc.18');
+  test('stays short enough to scan', () => {
+    // The README grew to 564 lines before it was cut to about 150. Longer
+    // material belongs in content/docs, the compare pages or CHANGELOG.md.
+    expect(content.split('\n').length).toBeLessThan(200);
+  });
+
+  test('names no retired v2.0+ items', () => {
     const v2Row = content.split('\n').find((line) => line.startsWith('| **v2.0+**')) ?? '';
+    expect(v2Row).not.toBe('');
     expect(v2Row).not.toMatch(/GitOps|canary|kanarya|金丝雀|Wolfi/i);
   });
 
   test('credits the WUD fork in the license section', () => {
-    const license = content.slice(content.indexOf('LICENSE)**'));
+    const license = content.slice(content.indexOf('id="license"'));
     expect(license).toContain('`NOTICE`');
     expect(license).toContain('Manfred Martin');
-  });
-  test('compare rows carry the same marks as README.md', () => {
-    const marks = (text: string) =>
-      text
-        .split('\n')
-        .filter((line) => line.startsWith('<tr><td>'))
-        .map((line) => [...line.matchAll(/<td align="center">([^<]*)<\/td>/g)].map((m) => m[1]));
-    expect(marks(content)).toEqual(marks(sourceReadme));
-  });
-
-  test('one-shot and dependency ordering read as yes for drydock', () => {
-    const rows = marks2(content);
-    expect(rows).toHaveLength(48);
-    expect(rows[22]).toEqual(['✅', '✅', '✅']);
-    expect(rows[7][0]).toBe('✅');
-    expect(rows[7][1]).toBe('✅');
   });
 });

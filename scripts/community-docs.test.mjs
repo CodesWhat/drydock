@@ -52,29 +52,16 @@ test('dependency label guidance states the supported host boundary', () => {
   assert.match(section, /cross-host.*not supported/iu);
 });
 
-test('the roadmap preserves unfinished community requests', () => {
-  const document = readFileSync('README.md', 'utf8');
-  const section = document.split('Open community requirements')[1]?.split('</details>')[0];
-  assert.ok(section, 'unfinished requests must not be described as shipped');
-  for (const number of [219, 558, 897, 1502, 1831]) {
-    assert.ok(section.includes(`/discussions/${number}`), `missing discussion ${number}`);
+test('the roadmap links the community requests v1.10 is building', () => {
+  const section = readFileSync('README.md', 'utf8').split('id="roadmap"')[1]?.split('<h2')[0];
+  const row = section?.split('\n').find((line) => line.startsWith('| **v1.10**'));
+  assert.ok(
+    row?.includes('In development'),
+    'unfinished requests must not be described as shipped',
+  );
+  for (const number of [219, 1502, 1831]) {
+    assert.ok(row.includes(`/discussions/${number}`), `missing discussion ${number}`);
   }
-  assert.match(
-    section,
-    /discussions\/219.*experimental in v1\.10.*DD_UPDATE_CROSS_HOST_ORDERING=true/u,
-  );
-  assert.doesNotMatch(section, /discussions\/219\)\) are not implemented/u);
-  assert.match(
-    section,
-    /discussions\/1502.*Implemented on the development branch.*issues\/1999.*status:running/u,
-  );
-  assert.match(section, /discussions\/1831.*development branch.*Stage the change/u);
-  assert.match(section, /DD_DEFAULTS_WATCH_DIGEST/u);
-  const candidate = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
-    /^\s*version: "([^"]+)"/mu,
-  )?.[1];
-  assert.ok(candidate, 'the site must identify the current candidate');
-  assert.ok(section.includes(`available for testing in v${candidate}`));
 });
 
 test('the current translation guide matches the UI-only Crowdin mapping', () => {
@@ -158,14 +145,15 @@ test('features that shipped in v1.8.0 are not labelled as a release candidate', 
 });
 
 test('the README integration counts match the names listed', () => {
-  const integrations = readFileSync('README.md', 'utf8').split('id="supported-integrations"')[1];
-  for (const kind of ['Actions', 'Notifications']) {
+  const integrations = readFileSync('README.md', 'utf8')
+    .split('id="supported-integrations"')[1]
+    .split('<h2')[0];
+  for (const kind of ['registries', 'notification channels', 'update actions']) {
     const match = integrations.match(
-      new RegExp(`### ${kind} \\((\\d+)\\)\\n\\n(.+)\\n\\nNew in v1\\.9: (.+)\\n`, 'u'),
+      new RegExp(`\\*\\*\\[(\\d+) ${kind}\\][^\\n]*?:\\*\\* (.+)`, 'u'),
     );
-    assert.ok(match, `${kind} must list the names each release line has`);
-    const [, count, earlier, added] = match;
-    assert.equal(`${earlier} · ${added}`.split(' · ').length, Number(count), kind);
+    assert.ok(match, `${kind} must list its providers`);
+    assert.equal(match[2].split(' · ').length, Number(match[1]), kind);
   }
 });
 
@@ -230,8 +218,8 @@ test('every compose example that runs sockguard can start and be reached', () =>
     ...installDocs.flatMap((path) => yamlBlocks(path).map((block) => [path, block])),
     [getStartedPath, getStartedCompose()],
   ].filter(([, block]) => /image:\s*codeswhat\/sockguard/u.test(block));
-  // 8 READMEs, the current socket-proxy guide, 4 security guides and the website.
-  assert.equal(examples.length, 14);
+  // The current socket-proxy guide, 4 security guides and the website.
+  assert.equal(examples.length, 6);
   for (const [path, block] of examples) {
     const { services } = parse(block);
     const { sockguard } = services;
@@ -272,7 +260,6 @@ test('the Portwing Edge example can read the socket and its key', () => {
 test('every README has a contributing section that links the guide', () => {
   for (const path of readmes) {
     const content = readFileSync(path, 'utf8');
-    assert.match(content, /\(#contributing\)/u, `${path}: contents entry`);
     const section = content.split('id="contributing">')[1]?.split('<h2')[0];
     assert.match(section ?? '', /\]\(CONTRIBUTING\.md\)/u, path);
   }

@@ -18,12 +18,6 @@
     "reason": "Placeholder user and password in an example URL."
   },
   {
-    "detector": "Gitlab",
-    "path": "README.de.md",
-    "sha256": "80c929346a345da5978dc31f8512beca49cfe0f1f5dbed6b819c46a4a3b49bf2",
-    "reason": "Ordinary code identifier or feature name next to the word GitLab."
-  },
-  {
     "detector": "Postgres",
     "path": "app/debug/redact.ts",
     "sha256": "5be8288317e846c77184acef9c171bae0e61fed254dfc5dd6cd106e37543d013",

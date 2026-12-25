@@ -5,94 +5,32 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/whale-logo-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/whale-logo.png" />
-  <img src="docs/assets/whale-logo.png" alt="drydock" width="220">
+  <img src="docs/assets/whale-logo.png" alt="drydock" width="180">
 </picture>
 
 <a id="drydock"></a>
 <h1>drydock</h1>
 
-**Obserwator aktualizacji obrazów kontenerów, 27 rejestry, 34 dostawców powiadomień i działań.**
+**Sprawdź, które kontenery Dockera mają aktualizacje i co się zmieniło, a potem zainstaluj je, gdy będziesz gotów.**
+
+<p>
+  <a href="https://github.com/CodesWhat/drydock/releases"><img src="https://img.shields.io/github/v/release/CodesWhat/drydock?include_prereleases&label=release" alt="Wydanie"></a>
+  <a href="https://hub.docker.com/r/codeswhat/drydock"><img src="https://img.shields.io/docker/pulls/codeswhat/drydock?logo=docker&logoColor=white&label=Docker+Hub" alt="Pobrania z Docker Hub"></a>
+  <a href="https://github.com/CodesWhat/drydock/actions/workflows/ci-verify.yml"><img src="https://github.com/CodesWhat/drydock/actions/workflows/ci-verify.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://codecov.io/gh/CodesWhat/drydock"><img src="https://codecov.io/gh/CodesWhat/drydock/graph/badge.svg" alt="Pokrycie testami"></a>
+  <a href="https://securityscorecards.dev/viewer/?uri=github.com/CodesWhat/drydock"><img src="https://img.shields.io/ossf-scorecard/github.com/CodesWhat/drydock?label=openssf+scorecard&style=flat" alt="OpenSSF Scorecard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/CodesWhat/drydock" alt="Licencja"></a>
+</p>
+
+[Strona](https://getdrydock.com/) · [Demo na żywo](https://demo.getdrydock.com) · [Dokumentacja](https://getdrydock.com/docs) · [Lista zmian](CHANGELOG.md) · [Discord](https://discord.gg/mWHCPJRzSx)
+
+<img src="docs/assets/drydock-demo.gif" alt="Drydock wykrywa i instaluje aktualizację kontenera" width="880">
 
 </div>
 
-<p align="center"><a href="https://github.com/CodesWhat/drydock/releases"><img src="https://img.shields.io/github/v/release/CodesWhat/drydock?include_prereleases&label=release" alt="Release"></a>
-  <a href="https://github.com/orgs/CodesWhat/packages/container/package/drydock"><img src="https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-informational?logo=linux&logoColor=white" alt="Multi-arch"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/CodesWhat/drydock" alt="License"></a>
-  <br>
-  <a href="https://github.com/CodesWhat/drydock/actions/workflows/ci-verify.yml"><img src="https://github.com/CodesWhat/drydock/actions/workflows/ci-verify.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://securityscorecards.dev/viewer/?uri=github.com/CodesWhat/drydock"><img src="https://img.shields.io/ossf-scorecard/github.com/CodesWhat/drydock?label=openssf+scorecard&style=flat" alt="OpenSSF Scorecard"></a>
-  <a href="https://www.bestpractices.dev/projects/11915"><img src="https://www.bestpractices.dev/projects/11915/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://qlty.sh/gh/CodesWhat/projects/drydock"><img src="https://qlty.sh/gh/CodesWhat/projects/drydock/maintainability.svg" alt="Maintainability"></a>
-  <a href="https://dashboard.stryker-mutator.io/reports/github.com/CodesWhat/drydock/main"><img src="https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2FCodesWhat%2Fdrydock%2Fmain" alt="Mutation testing"></a>
-  <a href="https://codecov.io/gh/CodesWhat/drydock"><img src="https://codecov.io/gh/CodesWhat/drydock/graph/badge.svg" alt="Coverage"></a>
-  <br>
-  <a href="https://hub.docker.com/r/codeswhat/drydock"><img src="https://img.shields.io/docker/pulls/codeswhat/drydock?logo=docker&logoColor=white&label=Docker+Hub" alt="Docker Hub pulls"></a>
-  <a href="https://github.com/CodesWhat/drydock"><img src="https://img.shields.io/github/stars/CodesWhat/drydock?style=flat" alt="Stars"></a>
-  <a href="https://github.com/veggiemonk/awesome-docker#container-management"><img src="https://awesome.re/mentioned-badge.svg" alt="Mentioned in Awesome Docker"></a>
-  <a href="https://crowdin.com/project/drydock"><img src="https://badges.crowdin.net/drydock/localized.svg" alt="Crowdin localization"></a>
-  <a href="https://github.com/sponsors/CodesWhat"><img src="https://img.shields.io/badge/Sponsor-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
-</p>
+<h2 id="quick-start">Szybki start</h2>
 
-<hr>
-
-> [!WARNING]
-> **v1.9.0-rc.14 to opcjonalne wydanie testowe.** Przed próbą zatrzymaj Drydock i wykonaj kopię całego katalogu danych. Pierwsze uruchomienie importuje dane JSON do SQLite. Powrót do starszej wersji wymaga przywrócenia kopii sprzed aktualizacji; zmiany zapisane tylko w SQLite nie są przenoszone z powrotem. Zobacz [migrację i wycofywane funkcje](DEPRECATIONS.md).
-
-<!-- separate release and upgrade alerts -->
-
-> [!WARNING]
-> **Aktualizujesz z 1.5.x lub starszej wersji?** Dodatkowe zabezpieczenia obowiązują bez okresu przejściowego. Instancja bez skonfigurowanego uwierzytelniania albo z włączonym, lecz niepotwierdzonym dostępem anonimowym po aktualizacji działa teraz w trybie zamkniętym, tak samo jak nowa instalacja: kontener działa, chronione żądania API zwracają `401`, publiczne trasy wykrywania i stanu uwierzytelniania pozostają dostępne, a `/health` zwraca `503`. Powłoka SPA może się załadować, ale nie odczyta chronionych danych. Przed aktualizacją ustaw `DD_ANONYMOUS_AUTH_CONFIRM=true` lub skonfiguruj `DD_AUTH_BASIC_*`/OIDC. Nazwa cookie sesji zmienia się z `connect.sid` na `drydock.sid`, co jednorazowo wyloguje użytkowników. Wyzwalacze powiadomień HTTP, webhook Hass i pobieranie ikon rejestrów rozwiązują teraz nazwy hostów za pomocą chronionego wyszukiwania DNS, które blokuje cele metadanych chmurowych i adresy link-local oraz nigdy nie podąża za przekierowaniami — ustaw `allowmetadata=true` dla konkretnego wyzwalacza `DD_NOTIFICATION_HTTP_*` tylko wtedy, gdy rzeczywiście jest to potrzebne. Pełne wskazówki zawiera **[DEPRECATIONS.md](DEPRECATIONS.md#enforced-security-changes-no-deprecation-window)**.
-
-**Wydanie stabilne: [v1.8.1](https://github.com/CodesWhat/drydock/releases/tag/v1.8.1).** Wydanie poprawkowe linii 1.8: v1.8.0 plus aktualizacje bezpieczeństwa zależności, w tym poprawka `ws` dla awarii bez uwierzytelnienia przez `/api/portwing/ws` (GHSA-37g9-w4hg-h9qr), bez zmian w kodzie. Wprowadza magazyn SQLite, konfigurację przez `drydock.yml`, kolejkę zatwierdzania, polityki grup, klucze API z zakresami i logowanie TOTP. Użyj `codeswhat/drydock:1.8.1`, aby przypiąć wersję. Przed aktualizacją z v1.7 zatrzymaj Drydock, wykonaj kopię całego katalogu danych i zaktualizuj klasyczne agenty razem z kontrolerem. Promowany obraz zachowuje identyfikator kompilacji `1.8.1-rc.1`. Zobacz [changelog](CHANGELOG.md#181---2026-12-14).
-
-W wersji v1.8.0 klient bez uwierzytelnienia może spowodować awarię Drydock. Ustaw `DD_EXPERIMENTAL_PORTWING=false` i pozostaw to ustawienie do czasu aktualizacji do v1.8.1 lub nowszej wersji. Jeśli używasz go jako obejścia, po aktualizacji usuń je i utwórz kontener kontrolera ponownie, aby agenci Edge mogli się połączyć.
-
-**Poprzednie stabilne wydanie poprawkowe: [v1.7.1](https://github.com/CodesWhat/drydock/releases/tag/v1.7.1).** Zawiera poprawki odtwarzania kontenerów, ukrywanie sekretów środowiska i aktualizacje bezpieczeństwa. Użyj `codeswhat/drydock:1.7.1`, aby przypiąć wersję. Promowany obraz zachowuje identyfikator kompilacji `1.7.1-rc.7`. Przed aktualizacją wykonaj kopię magazynu danych i zaktualizuj klasyczne agenty razem z kontrolerem. Zobacz [uwagi dotyczące aktualizacji stabilnej wersji](https://getdrydock.com/docs/v1.7/updates).
-
-<h2 align="center">Spis treści</h2>
-
-- [Dokumentacja](#documentation)
-- [Szybki start](#quick-start)
-- [Zrzuty ekranu i demonstracja na żywo](#screenshots)
-- [Dlaczego Drydock](#why-drydock)
-- [Funkcje](#features)
-- [Obsługiwane integracje](#supported-integrations)
-- [Porównanie funkcji](#feature-comparison)
-- [Migracja](#migration)
-- [Plan działania](#roadmap)
-- [Historia gwiazd](#star-history)
-- [Zbudowany z](#built-with)
-- [Współtworzenie](#contributing)
-- [Społeczność i wsparcie](#community-support)
-- [Ekosystem CodesWhat](#codeswhat-ecosystem)
-
-<h2 align="center" id="documentation">Dokumentacja</h2>
-
-| Zasób                      | Link                                                                                                                   |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Strona internetowa         | [getdrydock.com](https://getdrydock.com/)                                                              |
-| Demo na żywo               | [demo.getdrydock.com](https://demo.getdrydock.com)                                     |
-| Dokumenty                  | [getdrydock.com/docs](https://getdrydock.com/docs)                                                     |
-| Konfiguracja               | [Konfiguracja](https://getdrydock.com/docs/configuration)                                                              |
-| Szybki start               | [Szybki start](https://getdrydock.com/docs/quickstart)                                                                 |
-| Dziennik zmian             | [`CHANGELOG.md`](CHANGELOG.md)                                                                                         |
-| Deprecations               | [`DEPRECATIONS.md`](DEPRECATIONS.md)                                                                                   |
-| Mapa drogowa               | Zobacz sekcję [Roadmap](#roadmap) poniżej                                                                              |
-| Contributing               | [`CONTRIBUTING.md`](CONTRIBUTING.md)                                                                                   |
-| Kodeks postępowania        | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)                                                                             |
-| Zarządzanie                | [`GOVERNANCE.md`](GOVERNANCE.md)                                                                                       |
-| Zapewnienie bezpieczeństwa | [`SECURITY-ASSURANCE.md`](SECURITY-ASSURANCE.md)                                                                       |
-| Polityka bezpieczeństwa    | [`SECURITY.md`](SECURITY.md)                                                                                           |
-| Problemy                   | [Problemy z GitHubem](https://github.com/CodesWhat/drydock/issues)                                                     |
-| Dyskusje                   | [GitHub Discussions](https://github.com/CodesWhat/drydock/discussions) — prośby o nowe funkcje i pomysły mile widziane |
-
-<hr>
-
-<h2 align="center" id="quick-start">Szybki start</h2>
-
-**Zalecane: użyj gniazda proxy**, aby ograniczyć punkty końcowe Docker API, do których Drydock może uzyskać dostęp. Pozwala to uniknąć zapewnienia kontenerowi pełnego dostępu do gniazda Docker.
-
-> **Uwaga:** Compose traktuje `$` jako składnię interpolacji zmiennych, więc wklejony hash argon2id z pojedynczym `$` dotrze do Drydock uszkodzony. Podwój każdy `$` do `$$` przy wklejaniu prawdziwego hasha, na przykład `$$argon2id$$v=19$$m=65536,t=3,p=4$$salt$$hash`.
+W tej konfiguracji między Drydockiem a Dockerem stoi proxy gniazda, więc Drydock nigdy nie dostaje pełnego dostępu do gniazda Dockera.
 
 ```yaml
 services:
@@ -134,424 +72,81 @@ volumes:
   drydock-store:
 ```
 
-<details>
-<summary>Alternatywa: <a href="https://github.com/CodesWhat/sockguard">sockguard</a> proxy gniazda</summary>
-
-[sockguard](https://github.com/CodesWhat/sockguard) to filtr gniazda Docker z domyślną odmową z tego samego ekosystemu CodesWhat, z ustawieniem wstępnym zbudowanym dla drydock:
-
-> **Uwaga:** Compose traktuje `$` jako składnię interpolacji zmiennych, więc wklejony hash argon2id z pojedynczym `$` dotrze do Drydock uszkodzony. Podwój każdy `$` do `$$` przy wklejaniu prawdziwego hasha, na przykład `$$argon2id$$v=19$$m=65536,t=3,p=4$$salt$$hash`.
-
-```yaml
-services:
-  drydock:
-    image: codeswhat/drydock
-    depends_on:
-      - sockguard
-    volumes:
-      - drydock-store:/store
-    environment:
-      - DD_WATCHER_LOCAL_HOST=sockguard
-      - DD_WATCHER_LOCAL_PORT=2375
-      - DD_AUTH_BASIC_ADMIN_USER=admin
-      - "DD_AUTH_BASIC_ADMIN_HASH=<paste-argon2id-hash>"
-    ports:
-      - 3000:3000
-
-  sockguard:
-    image: codeswhat/sockguard
-    group_add:
-      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
-    environment:
-      - SOCKGUARD_LISTEN_ADDRESS=:2375
-      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
-      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
-    restart: unless-stopped
-
-volumes:
-  drydock-store:
-```
-
-Ustaw `DOCKER_SOCK_GID` poleceniem `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)`, zapisz [ustawienie wstępne `drydock.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) z sockguard jako `./sockguard.yaml` i nie publikuj portu `2375`.
-
-</details>
-
-<details>
-<summary>Alternatywa: szybki start z bezpośrednim montażem na gnieździe</summary>
+Wygeneruj hash hasła narzędziem `argon2`, a przed wklejeniem go do pliku Compose zamień każdy znak `$` na `$$`:
 
 ```bash
-docker run -d \
-  --name drydock \
-  -p 3000:3000 \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v drydock-store:/store \
-  -e DD_AUTH_BASIC_ADMIN_USER=admin \
-  -e 'DD_AUTH_BASIC_ADMIN_HASH=<paste-argon2id-hash>' \
-  codeswhat/drydock:latest
+echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -l 64 -e
 ```
 
-> **Ostrzeżenie:** Bezpośredni dostęp do gniazda zapewnia kontenerowi pełną kontrolę nad demonem Dockera. W przypadku wdrożeń produkcyjnych użyj powyższej konfiguracji gniazda proxy. Zobacz [Przewodnik dotyczący zabezpieczeń gniazd Docker](https://getdrydock.com/docs/configuration/watchers#docker-socket-security), aby zapoznać się ze wszystkimi opcjami, w tym zdalnym TLS i Dockerem bez rootowania.
->
-> Użyj pojedynczych cudzysłowów wokół wartości hasha, jak pokazano. Podwójne cudzysłowy nadal pozwalają powłoce rozwinąć `$`, zanim docker go zobaczy, uszkadzając prawdziwy hash argon2id.
+Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się jako `admin`.
 
-</details>
+[Przewodnik szybkiego startu](https://getdrydock.com/docs/quickstart) opisuje też `docker run`, bezpośrednie montowanie gniazda i reverse proxy. Osobne przewodniki dotyczą [innych proxy gniazda](https://getdrydock.com/docs/guides/socket-proxy), w tym naszego [sockguard](https://github.com/CodesWhat/sockguard), oraz [OIDC i dostępu anonimowego](https://getdrydock.com/docs/configuration/authentications).
 
-> Wygeneruj skrót hasła (`argon2` CLI — zainstaluj za pośrednictwem menedżera pakietów):
->
-> ```bash
-> echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -l 64 -e
-> ```
->
-> Lub z Node.js 24.7+ (nie są potrzebne żadne dodatkowe pakiety):
->
-> ```bash
-> node -e 'const c=require("node:crypto");const s=c.randomBytes(32);const h=c.argon2Sync("argon2id",{message:process.argv[1],nonce:s,memory:65536,passes:3,parallelism:4,tagLength:64});console.log("argon2id$65536$3$4$"+s.toString("base64")+"$"+h.toString("base64"));' "yourpassword"
-> ```
->
-> Drydock v1.6 akceptuje tylko skróty uwierzytelniające argon2id Basic. Starsze wersje `{SHA}`, `$apr1$`/`$1$`, `crypt` i skróty zwykłego tekstu są odrzucane; zregeneruj je przed aktualizacją.
-> Uwierzytelnienie jest **wymagane domyślnie**. Zobacz [auth docs](https://getdrydock.com/docs/configuration/authentications) dla OIDC, dostępu anonimowego i innych opcji.
-> Dostęp anonimowy musi zostać jawnie potwierdzony ustawieniem `DD_ANONYMOUS_AUTH_CONFIRM=true` zarówno w nowych, jak i aktualizowanych instalacjach. Bez tego instancja bez skonfigurowanego uwierzytelniania lub z niepotwierdzonym trybem anonimowym uruchamia się w trybie zamkniętym: chronione żądania API zwracają `401`, publiczne trasy wykrywania i stanu uwierzytelniania pozostają dostępne, a `/health` zwraca `503`.
+> [!WARNING]
+> **Aktualizujesz?** Najpierw zatrzymaj Drydocka i zrób kopię zapasową całego katalogu `/store`. W v1.8 magazyn danych przeniesiono do SQLite, więc do powrotu na v1.7 potrzebna jest ta kopia. Przy przejściu z wersji 1.5 lub starszej skonfiguruj uwierzytelnianie przed aktualizacją, inaczej chronione żądania API zwrócą `401`. [`DEPRECATIONS.md`](DEPRECATIONS.md) zawiera wszystkie zmiany niezgodne wstecz.
 
-Obraz nie zawiera plików binarnych skanerów. Z `DD_SECURITY_SCANNER=grype` Drydock uruchamia Grype, Syft i cosign w przypiętych kontenerach roboczych.
+<h2 id="features">Funkcje</h2>
 
-Przetestowano z Docker Engine 24 do 29 (test dymny z 2026-12-03 na 1.9.0-rc.4). Na każdym z tych silników Drydock wyświetla obserwowany kontener, wykrywa nowszy tag i go aktualizuje.
-
-Zobacz [Przewodnik szybkiego startu](https://getdrydock.com/docs/quickstart) dla Docker Compose, bezpieczeństwo gniazd, odwrotne proxy i alternatywne rejestry.
-
-Zmiany w każdym wydaniu znajdziesz w [`CHANGELOG.md`](CHANGELOG.md) i na stronie [GitHub Releases](https://github.com/CodesWhat/drydock/releases).
-
-<hr>
-
-<h2 align="center" id="screenshots">Zrzuty ekranu i demonstracja na żywo</h2>
+- **Informuje, zanim czegokolwiek dotknie.** Każda aktualizacja jest oznaczona jako major, minor, patch lub digest i nic się nie zmienia, dopóki na to nie pozwolisz.
+- **Aktualizuje kontenery i stosy Compose.** Ręcznie, automatycznie lub przez kolejkę zatwierdzania, w kolejności zależności.
+- **Wycofuje zmiany.** Zachowuje kopię starego obrazu i przywraca go, gdy kontrola stanu się nie powiedzie.
+- **Blokuje niebezpieczne obrazy.** Trivy lub Grype najpierw skanuje nowy obraz. cosign sprawdza jego podpis, a Ty możesz wyeksportować SBOM.
+- **Działa według Twoich reguł.** Filtruj tagi wyrażeniami regularnymi, odczekaj, aż wydanie będzie miało kilka dni, albo ustaw okna serwisowe dla kontenera lub grupy.
+- **Obsługuje zdalne hosty.** Agenci raportują do jednego panelu, a [Portwing](https://github.com/CodesWhat/portwing) może sam nawiązać połączenie, więc nie trzeba otwierać portu przychodzącego.
+- **Pasuje do Twojego środowiska.** REST API, webhooki, metryki Prometheus, Home Assistant przez MQTT, OIDC, logowanie dwuskładnikowe i interfejs w 17 językach.
 
 <p align="center">
-  <img src="docs/assets/drydock-demo.gif" alt="Drydock detecting and applying a container update" width="880">
+  <img src="docs/assets/drydock-dashboard-light.png" alt="Panel w jasnym motywie" width="49%">
+  <img src="docs/assets/drydock-dashboard-dark.png" alt="Panel w ciemnym motywie" width="49%">
 </p>
 
-<p align="center"><em>Znajdź aktualizację, zobacz dokładnie, jakie zmiany i zastosuj ją. Obsługiwane kopie zapasowe, sprawdzanie stanu i przywracanie zmian.</em></p>
+<h2 id="supported-integrations">Integracje</h2>
 
-<table>
-<tbody><tr>
-<td width="50%" align="center"><strong>Światło</strong></td>
-<td width="50%" align="center"><strong>Ciemny</strong></td>
-</tr>
-<tr>
-<td><img src="docs/assets/drydock-dashboard-light.png" alt="Dashboard Light"></td>
-<td><img src="docs/assets/drydock-dashboard-dark.png" alt="Dashboard Dark"></td>
-</tr>
-</tbody></table>
+**[27 rejestrów](https://getdrydock.com/docs/configuration/registries):** Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Custom · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic\* · Linode\* · Scaleway\* · ProGet\*
 
-<div align="center">
+**[28 kanałów powiadomień](https://getdrydock.com/docs/configuration/triggers):** Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · AMQP\* · Bark\* · NATS\* · Opsgenie\* · PagerDuty\* · Prowl\* · Signal\* · Uptime Kuma\* · WhatsApp\* · XMPP\* · Zulip\*
 
-**Po co oglądać zrzuty ekranu, skoro możesz tego doświadczyć na własnej skórze?**
+**[6 akcji aktualizacji](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command · GitHub Dispatch\* · GitLab Pipeline\*
 
-<a href="https://demo.getdrydock.com"><img src="https://img.shields.io/badge/Try_the_Live_Demo-4f46e5?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBvbHlnb24gcG9pbnRzPSI2IDMgMjAgMTIgNiAyMSA2IDMiLz48L3N2Zz4=&logoColor=white" alt="Try the Live Demo" height="36"></a>
+\* Od v1.9.
 
-W pełni interaktywny — prawdziwy interfejs użytkownika, próbne dane, nie wymaga instalacji. Działa całkowicie w przeglądarce.
+<h2 id="feature-comparison">Porównanie i przesiadka</h2>
 
-</div>
+- Zobacz, jak Drydock wypada w porównaniu z [WUD](https://getdrydock.com/compare/wud), [Watchtower](https://getdrydock.com/compare/watchtower), [Diun](https://getdrydock.com/compare/diun), [Portainer](https://getdrydock.com/compare/portainer), [Komodo](https://getdrydock.com/compare/komodo), [Arcane](https://getdrydock.com/compare/arcane), [Dockhand](https://getdrydock.com/compare/dockhand) i [innymi](https://getdrydock.com/compare).
+- **Z WUD:** Drydock nie odczytuje już zmiennych `WUD_*` ani etykiet `wud.*`. Przed uruchomieniem [przekonwertuj je jednym poleceniem](https://getdrydock.com/docs/quickstart#migrating-from-wud).
+- **Z Watchtower:** [wyświetl podgląd zmian etykiet w swoim pliku Compose](https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files).
 
-<hr>
+<h2 id="roadmap">Plan rozwoju</h2>
 
-<h2 align="center" id="why-drydock">Dlaczego Drydock</h2>
+| Wersja | Status | Zakres |
+| --- | --- | --- |
+| **v1.8** | Stabilna | Magazyn danych SQLite, kolejka zatwierdzania, `drydock.yml`, polityki grup, klucze API, logowanie dwuskładnikowe |
+| **v1.9** | Kandydat do wydania | Konta użytkowników i role, alerty o stanie, godziny ciszy, narzędzia migracji z WUD i Watchtower, więcej dostawców |
+| **v1.10** | W trakcie prac | Przeglądarka woluminów, graf sieci, [zależności między hostami](https://github.com/CodesWhat/drydock/discussions/219), [tagi Compose w plikach env](https://github.com/CodesWhat/drydock/discussions/1831), [filtry wyszukiwania kontenerów](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v2.0+** | Planowane | Watchery Swarm i Kubernetes, terminal webowy, LDAP/AD |
 
-Obrazy kontenerów po cichu stają się nieaktualne. Obraz bazowy łata CVE, aplikacja wycofuje wersję, tag się przenosi. Jeśli nie będziesz oglądać każdego rejestru ręcznie, działające kontenery pozostaną w tyle, dopóki coś się nie zepsuje lub nie zostanie wykorzystane.
+Plan obejmuje najbliższy rok, do października 2027. Wszystkie wydania znajdziesz w [`CHANGELOG.md`](CHANGELOG.md) i na [stronie wydań](https://github.com/CodesWhat/drydock/releases).
 
-Większość narzędzi wymusza kompromis. Automatyczne aktualizacje (Ouroboros i podobne) pobierają się i uruchamiają ponownie przy niewielkiej widoczności lub kontroli i obecnie w dużej mierze nie są konserwowane. Pulpity nawigacyjne (Portainer) zarządzają kontenerami, ale nie są zbudowane pod kątem analizy aktualizacji. Drydock to **najpierw monitor**: obserwuje 27 rejestry i dokładnie informuje Cię, co się zmieniło (główne, poboczne, poprawki lub podsumowanie), zanim cokolwiek się wydarzy, a następnie działa tylko wtedy, gdy na to pozwolisz. I sięga dalej niż którykolwiek z nich. Skanowanie pod kątem luk w zabezpieczeniach Trivy/Grype blokuje niebezpieczne aktualizacje, cosign weryfikuje podpisy, kopie zapasowe obrazów przed aktualizacją przywracają się automatycznie w przypadku niepowodzenia kontroli stanu, rozproszoni agenci obsługują zdalne hosty, a 34 integracji powiadomień i działań zamyka pętlę. Pełny cykl życia aktualizacji z interfejsem internetowym i interfejsem API REST.
+<h2 id="contributing">Współtworzenie</h2>
 
-<hr>
+Zgłoszenia błędów, poprawki, dokumentacja i nowi dostawcy wyzwalaczy są mile widziani. Otwórz PR, nawet jeśli jest niedopracowany. [`CONTRIBUTING.md`](CONTRIBUTING.md) opisuje konfigurację środowiska i sposób finalizowania PR-ów.
 
-<h2 align="center" id="features">Funkcje</h2>
+<h2 id="community-support">Społeczność i wsparcie</h2>
 
-| | Funkcja | Opis |
-| --- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 🔭  | **Wykrywanie najpierw na monitorze**                  | Obserwuje każdy działający kontener i zanim cokolwiek się wydarzy, klasyfikuje każdą dostępną aktualizację jako główną, pomocniczą, poprawkę lub podsumowanie. Nic się nie zmieni, dopóki tak nie powiesz.                                                                                                                                                                                                                                                                                                                                     |
-| 📦  | **27 Dostawcy rejestru**                              | Docker Hub, GHCR, ECR, ACR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus i 16 innych. Publiczne i prywatne, w chmurze i na własnym serwerze, z TLS i uwierzytelnianiem dla poszczególnych rejestrów.                                                                                                                                                                                                                                                                                                                                     |
-| 🔔  | **34 wyzwalaczy**                                     | 28 kanałów powiadomień (Slack, Discord, Telegram, Teams, SMTP, MQTT, ntfy, NATS, AMQP i więcej) oraz Docker, Docker Compose, Portainer i akcje poleceń (oraz GitHub Dispatch i GitLab Pipeline od v1.9), z szablonami dla poszczególnych zdarzeń/dostawców, podglądem na żywo, filtrowaniem progów i trybem wsadowym.                                                                                                                                                                                                                                                                                               |
-| 🥊  | **Update Bouncer**                                    | Skanowanie pod kątem luk w zabezpieczeniach Trivy/Grype blokuje niebezpieczne aktualizacje przed ich wdrożeniem, z weryfikacją podpisu Cosign i generowaniem SBOM (CycloneDX i SPDX).                                                                                                                                                                                                                                                                                                                                                       |
-| ↩️  | **Kopia zapasowa obrazu i automatyczne przywracanie** | Wstępnie aktualizuj migawki obrazów z konfigurowalnym przechowywaniem, automatycznym przywracaniem w przypadku niepowodzenia kontroli stanu i ręcznym przywracaniem jednym kliknięciem z poziomu interfejsu użytkownika.                                                                                                                                                                                                                                                                                                                                       |
-| 🪝  | **Haki cyklu życia**                                  | Polecenia powłoki przed i po aktualizacji za pośrednictwem etykiet kontenerów, z limitami czasu dla poszczególnych haków i kontrolą przerwania w przypadku awarii.                                                                                                                                                                                                                                                                                                                                                                                             |
-| 🗂️ | **Aktualizacje Docker Compose**                       | Pobieraj i odtwarzaj usługi Compose za pośrednictwem interfejsu API Docker Engine z łataniem obrazów zachowującym YAML.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 🎛️ | **Zasady dotyczące kontenera**                        | Reguły tagów Regex i routing wyzwalaczy korzystają z etykiet `dd.*`, a reguły dojrzałości i pomijania można też ustawić etykietami `dd.updatePolicy.*`; odkładanie, przypinanie i okna konserwacji są przechowywane za pośrednictwem interfejsu użytkownika/API lub konfiguracji obserwatora.                                                                                                                                                                                                                                                                                                                        |
-| 🛰️ | **Agenci rozproszeni**                                | Monitoruj zdalne hosty Dockera przez SSE. Agenci Portwing 0.9.0+ działają przez przychodzący Standard HTTP lub wychodzący transport WebSocket Edge; Drydock 1.6.0-rc.11+ wykonuje po stronie kontrolera natywne kontrole rejestru oraz pojedyncze i zbiorcze aktualizacje Dockera przez oba uwierzytelnione kanały. Edge przesyła też ciągłe logi bez portu przychodzącego; `DD_EXPERIMENTAL_PORTWING=false` pozostaje wyłącznikiem awaryjnym. |
-| 🖥️ | **Panel sieciowy**                                    | Interfejs użytkownika Vue 3 z konfigurowalną siatką widżetów o zerowej zależności, responsywnymi widokami tabel/kart, aktualizacjami SSE na żywo, sterowaniem dzwonkiem powiadomień oraz szczegółami, dziennikami i statystykami dotyczącymi poszczególnych kontenerów.                                                                                                                                                                                                                                                                                        |
-| 🔗  | **REST API i webhooki**                               | Punkty końcowe uwierzytelniane tokenem dla wyzwalaczy monitorowania i aktualizacji CI/CD oraz pozyskiwania podpisanego elementu webhook rejestru dla zdarzeń push.                                                                                                                                                                                                                                                                                                                                                                                             |
-| 🔐  | **Uwierzytelnianie OIDC**                             | Zabezpiecz deskę rozdzielczą za pomocą OpenID Connect (Authelia, Auth0, Authentik). Domyślnie każdy błąd przepływu uwierzytelniania powoduje odmowę dostępu (fail-closed).                                                                                                                                                                                                                                                                                                                                                  |
-| 📈  | **Dane Prometheus**                                   | Wbudowany punkt końcowy `/metrics` z opcjonalnym obejściem uwierzytelniania dla stosów monitorowania Prometheus i Grafana.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 🌍  | **17 ustawień regionalnych interfejsu użytkownika**   | W pełni przewodowy system tłumaczeń z pełnym językiem angielskim i 16 obsługiwanymi przez społeczność lokalizacjami zsynchronizowanymi za pośrednictwem Crowdin, przełączalny w konfiguracji.                                                                                                                                                                                                                                                                                                                                                                  |
-| 🔒  | **ReDoS-Regex immunologiczny**                        | Każdy wzorzec znacznika dostarczony przez użytkownika jest kompilowany przez re2js (port oparty wyłącznie na JS RE2) w celu uzyskania liniowego dopasowania, którego nie może zatrzymać katastrofalny wzorzec cofania się.                                                                                                                                                                                                                                                                                                                  |
+Błędy zgłaszaj w [issues](https://github.com/CodesWhat/drydock/issues), pytania i pomysły przynoś do [dyskusji](https://github.com/CodesWhat/drydock/discussions) albo porozmawiaj na [Discordzie](https://discord.gg/mWHCPJRzSx). Problemy z bezpieczeństwem zgłaszaj zgodnie z [`SECURITY.md`](SECURITY.md). Zasady projektu opisują [`GOVERNANCE.md`](GOVERNANCE.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) i [`SECURITY-ASSURANCE.md`](SECURITY-ASSURANCE.md).
 
-<hr>
-
-<h2 align="center" id="supported-integrations">Obsługiwane integracje</h2>
-
-### Rejestry (27)
-
-Docker Hub · GHCR · ECR · ACR · GCR · GAR · GitLab · Quay · LSCR · Harbor · Artifactory · Nexus · Gitea · Forgejo · Codeberg · MAU · TrueForge · Niestandardowy · DOCR · DHI · IBM Cloud · Oracle Cloud · Alibaba Cloud · Elastic · Linode · Scaleway · ProGet
-
-### Akcje (6)
-
-Doker · Docker Compose · Portainer · Command
-
-Nowe w v1.9: GitHub Dispatch · GitLab Pipeline
-
-### Powiadomienia (28)
-
-Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram
-
-Nowe w v1.9: AMQP · Bark · NATS · Opsgenie · PagerDuty · Prowl · Signal · Uptime Kuma · WhatsApp · XMPP · Zulip
-
-### Uwierzytelnianie
-
-Anonimowy (opcja poprzez `DD_ANONYMOUS_AUTH_CONFIRM=true`) · Podstawowy (nazwa użytkownika + skrót hasła) · OIDC (Authelia, Auth0, Authentik). Domyślnie każdy błąd przepływu uwierzytelniania powoduje odmowę dostępu (fail-closed).
-
-### Update Bouncer
-
-Skanowanie pod kątem luk w zabezpieczeniach oparte na Trivy lub Grype blokuje niebezpieczne aktualizacje przed ich wdrożeniem. Obejmuje weryfikację podpisu Cosign i generowanie SBOM (CycloneDX i SPDX).
-
-<hr>
-
-<h2 align="center" id="feature-comparison">Porównanie funkcji</h2>
-
-<details>
-<summary><strong>Jak drydock wypada w porównaniu z innymi narzędziami do aktualizacji kontenerów?</strong></summary>
-
-> ✅ = obsługiwane &nbsp; ❌ = nieobsługiwane &nbsp; ⚠️ = częściowy / ograniczony &nbsp; ? = niepotwierdzone
-
-<h4 align="center">Menedżery aktualizacji</h4>
-
-<table>
-<thead>
-<tr>
-<th width="32%">Funkcja</th>
-<th width="17%" align="center">drydock</th>
-<th width="17%" align="center">WUD</th>
-<th width="17%" align="center">Diun</th>
-</tr>
-</thead>
-<tbody>
-<tr><td>Aktywnie utrzymywane</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Interfejs webowy / pulpit</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Automatyczna aktualizacja kontenerów</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Aktualizacje Docker Compose</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Aktualizacje zgodne z SemVer</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>Monitorowanie digestów</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Filtrowanie progu aktualizacji (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Kolejność aktualizacji uwzględniająca zależności</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Watchery Swarm / Kubernetes / Nomad</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">✅</td></tr>
-<tr><td>Kolejka oczekujących zatwierdzeń (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Kopia i przywracanie obrazów</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Hooki cyklu życia (przed/po)</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Skanowanie podatności</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Dziennik audytu</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>RBAC / role wielu użytkowników</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Uwierzytelnianie OIDC / SSO</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Kanały wyzwalaczy / powiadomień</td><td align="center">34</td><td align="center">33</td><td align="center">17</td></tr>
-<tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>Dostawcy rejestrów</td><td align="center">27</td><td align="center">25</td><td align="center">⚠️</td></tr>
-<tr><td>REST API</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>Webhook API dla CI/CD</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Tokeny / klucze API z zakresem uprawnień</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Tryb jednorazowy (uruchom raz i zakończ)</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Metryki Prometheus</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Agenci rozproszeni (zdalni)</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Grupowanie kontenerów / stosy</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td></tr>
-<tr><td>Start/stop/restart/aktualizacja kontenerów</td><td align="center">✅</td><td align="center">⚠️</td><td align="center">❌</td></tr>
-<tr><td>Podgląd logów kontenera</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td></tr>
-</tbody>
-</table>
-
-> WUD 9.0 do 9.5 (wrzesień do października 2026) dodał RBAC z rolami administratora, odczytu i zapisu oraz tylko do odczytu, osobiste tokeny API z zakresem uprawnień, SQLite, watchery Swarm, Kubernetes i Nomad (tylko obserwacja, poza Nomad), tryb jednorazowy dla CI, hooki pre/post i cyklu życia z exec, automatyczne wycofanie po niepowodzeniu HEALTHCHECK oraz uwierzytelniane webhooki rejestru. Oznaczenia częściowe: wycofanie w WUD cofa aktualizację, która nie przeszła HEALTHCHECK, ale nie przechowuje kopii obrazu, jego webhooki to kontrole wyzwalane push z rejestru, a nie ogólne API dla CI, a przycisk ręcznej aktualizacji obejmuje tylko aktualizacje. Tryb jednorazowy WUD (`--fail-on-update`) i polecenie `scan` w drydock sterują CI kodami wyjścia; Diun uruchamia się raz i kończy, gdy nie ustawiono harmonogramu, ale nie zwraca kodu wyjścia zależnego od aktualizacji.
-
-<h4 align="center">Platformy zarządzania</h4>
-
-<table>
-<thead>
-<tr>
-<th width="32%">Funkcja</th>
-<th width="17%" align="center">drydock</th>
-<th width="17%" align="center">Arcane</th>
-<th width="17%" align="center">Komodo</th>
-<th width="17%" align="center">Dockhand</th>
-</tr>
-</thead>
-<tbody>
-<tr><td>Aktywnie utrzymywane</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Interfejs webowy / pulpit</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Automatyczna aktualizacja kontenerów</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Aktualizacje Docker Compose</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Aktualizacje zgodne z SemVer</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Monitorowanie digestów</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Filtrowanie progu aktualizacji (major/minor/patch/digest)</td><td align="center">✅</td><td align="center">❌</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>Kolejność aktualizacji uwzględniająca zależności</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
-<tr><td>Kolejka oczekujących zatwierdzeń (v1.8)</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Kopia i przywracanie obrazów</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">❌</td></tr>
-<tr><td>Skanowanie podatności</td><td align="center">✅</td><td align="center">✅</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Dziennik audytu</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>RBAC / role wielu użytkowników</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">⚠️</td></tr>
-<tr><td>Uwierzytelnianie OIDC / SSO</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Kanały wyzwalaczy / powiadomień</td><td align="center">34</td><td align="center">11+</td><td align="center">5</td><td align="center">15+</td></tr>
-<tr><td>MQTT / Home Assistant</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Dostawcy rejestrów</td><td align="center">27</td><td align="center">⚠️</td><td align="center">⚠️</td><td align="center">⚠️</td></tr>
-<tr><td>Metryki Prometheus</td><td align="center">✅</td><td align="center">❌</td><td align="center">❌</td><td align="center">✅</td></tr>
-<tr><td>Agenci rozproszeni (zdalni)</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td></tr>
-<tr><td>Grupowanie kontenerów / stosy</td><td align="center">✅</td><td align="center">✅</td><td align="center">✅</td><td align="center">?</td></tr>
-</tbody>
-</table>
-
-> Porównano też: Dozzle v11 dodaje sprawdzanie aktualizacji po digeście, zbiorcze i harmonogramowe automatyczne aktualizacje, bezpieczną wymianę i czyszczenie, ale to przede wszystkim przeglądarka logów i nie ma tu kolumny. Kolumna Komodo obejmuje odpytywanie i automatyczną aktualizację wyłącznie po digeście, Swarm, uprawnienia i alertery.
->
-> Opracowano na podstawie publicznej dokumentacji i repozytoriów poszczególnych projektów, stan na 29.08.2026 r. WUD, Dozzle i Komodo sprawdzono ponownie 22.10.2026 r.
-> Komentarze są mile widziane, jeśli jakiekolwiek informacje są niedokładne.
-
-</details>
-
-<hr>
-
-<h2 align="center" id="migration">Migracja</h2>
-
-<details>
-<summary><strong>Migracja z WUD (Co słychać w oknie dokowanym?)</strong></summary>
-
-Drydock v1.6 nie ładuje już zmiennych środowiskowych `WUD_*` ani etykiet `wud.*` w czasie wykonywania. Przepisz je przed uruchomieniem uaktualnionej usługi; stan utrwalony nadal migruje automatycznie. Aby przepisać konfigurację na nazewnictwo `DD_*` i `dd.*`, uruchom to w folderze z Twoimi plikami. Pierwsze polecenie wyświetla podgląd, drugie zapisuje zmiany. Podaj tylko te pliki, które masz, i użyj prawdziwej nazwy swojego pliku Compose.
-
-```bash
-docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
-  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
-  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
-  --dry-run --file .env --file compose.yaml
-
-docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
-  --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
-  codeswhat/drydock:1.8.1 /home/node/app/dist/index.js config migrate \
-  --file .env --file compose.yaml
-```
-
-</details>
-
-<details>
-<summary><strong>Migracja z Watchtower</strong></summary>
-
-Drydock potrafi przekonwertować etykiety Watchtower, które mają odpowiednik w Drydock. [Przewodnik pokazuje, jak wyświetlić podgląd zmian w pliku Compose](https://getdrydock.com/docs/guides/migrating-from-watchtower#convert-your-compose-files) w jednorazowym kontenerze. Raport pokazuje, co zostało przekonwertowane. Wszystkie zmienne `WATCHTOWER_*` i etykiety bez odpowiednika w Drydock trzeba przenieść ręcznie. Pierwszą instalację i pełną procedurę opisuje [przewodnik migracji z Watchtower](https://getdrydock.com/docs/guides/migrating-from-watchtower).
-
-</details>
-
-<hr>
-
-<h2 align="center" id="roadmap">Roadmap</h2>
-
-<details>
-<summary><strong>Motywy i najważniejsze wersje wersji</strong></summary>
-
-Ten kierunek obejmuje co najmniej następne dwanaście miesięcy, do października 2027 r.
-Tylko motywy ogólne; szczegóły poszczególnych wersji zawiera [CHANGELOG.md](CHANGELOG.md).
-
-| Wersja                                       | Motyw                                             | Najważniejsze informacje                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **v1.3.x** ✅ | Bezpieczeństwo i stabilność                       | Skanowanie Trivy, Update Bouncer, SBOM, 7 nowych rejestrów, 4 nowe wyzwalacze, silnik re2js regex                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| **v1.4.x** ✅ | Modernizacja i wzmocnienie interfejsu użytkownika | Tailwind 4 + niestandardowe komponenty, 6 motywów, paleta Cmd/K, OpenAPI 3.1, aktualizacje YAML natywne dla Compose, skanowanie z dwoma gniazdami, utwardzanie OIDC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **v1.5.0** ✅ | Obserwowalność i i18n                             | Podział taksonomii wyzwalaczy (`DD_ACTION_*`/`DD_NOTIFICATION_*`), przeglądarka dzienników WebSocket, dostosowywanie pulpitu, monitorowanie zasobów, skrzynka nadawcza powiadomień + DLQ, podsumowanie skanowania bezpieczeństwa, 17 ustawień regionalnych, odtwarzanie Last-Event-ID w SSE, wychodzące połączenie agenta Edge z uwierzytelnianiem Ed25519 (eksperymentalne, `DD_EXPERIMENTAL_PORTWING=true`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **v1.5.1** ✅ | Bezpieczeństwo i konserwacja                      | Poprawka autoryzacji pull-auth GCR/GAR, zakończenie TLS rejestru (M-2), utwardzanie wtrysku hook env-var, obsługa `DD_SESSION_SECRET__FILE`, redakcja poświadczeń debug-dump, sprawdzanie uprawnień do plików tajnych, naprawa zakleszczenia bramy dojrzałości, pełna translacja interfejsu użytkownika + tłumaczenia społeczności, bramka automatycznego stosowania okna konserwacji, wyświetlanie czasu pracy kontenera, wersja oprogramowania z podziałem kolumny tagu/wersji (etykieta OCI, z `dd.inspect.tag.path` podwójny zapis + opcjonalne routowanie przez `dd.inspect.tag.version-only`), opcjonalne dopasowywanie prefiksu montowania w Compose, zmienna szablonu `${currentReleaseNotes}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **v1.5.2** ✅ | Niezawodność zasad i przypiętych tagów            | Zachowywanie zasad dojrzałości/pomijania/odraczania podczas ponownego tworzenia kontenera, wykrywanie przebudowy digestu przypiętych tagów i informacyjne spostrzeżenia dotyczące tej samej rodziny, czyszczenie kandydatów do wycofania, zapobieganie kaskadzie wycofywania, jawne zachowywanie adresów MAC i zachowanie pomijania rejestru obrazów lokalnych                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| **v1.6.0** ✅ | Powiadomienia, zasady i informacje o wydaniach    | Szablony powiadomień dla poszczególnych reguł/wyzwalaczy z podglądem na żywo, preferencjami dzwonka powiadomień, synchronizacją preferencji między urządzeniami, niestandardową siatką pulpitu nawigacyjnego o zerowej zależności ([#281](https://github.com/CodesWhat/drydock/issues/281)), deklaratywną polityką aktualizacji ([#320](https://github.com/CodesWhat/drydock/issues/320)), odliczaniem stabilizacji dojrzałości + natychmiastową widocznością kandydata + ręcznym zastąpieniem ([#406](https://github.com/CodesWhat/drydock/discussions/406)), praktycznym panelem stanu aktualizacji i globalnym trybem aktualizacji `notify` / `manual` / `auto` ([#325](https://github.com/CodesWhat/drydock/discussions/325)), dziedziczenie zasad tagów obserwatora/imgset/kontenera plus warstwowa widoczność bieżącego → nowszego przypiętego tagu ([#498](https://github.com/CodesWhat/drydock/issues/498)), ujednolicone do 44 px akcje zasobów: Źródło / informacje o wydaniu / rejestr w tabelach, kartach i widokach szczegółów ([#295](https://github.com/CodesWhat/drydock/discussions/295)), powiadomienia o zdarzeniach dotyczących stanu zdrowia ([#198](https://github.com/CodesWhat/drydock/discussions/198)), dwukierunkowy Home Assistant MQTT, responsywne widoki tabel/list kart, Trivy/Grype/oba skanowanie za pośrednictwem poleceń lub przypiętych backendów Docker-worker, kontrola ściągania/ogrzewania zasobów skanera, praca poza stertą deduplikowana pamięć SBOM, poprawność długiego skanowania Trivy ([#490](https://github.com/CodesWhat/drydock/issues/490)), ostrzeżenia o migracji wyzwalacza-taksonomii, usunięcie zgodności z wersją 1.6, higiena dokumentów/API oraz zakończenie migracji `/api` → `/api/v1` z opcjonalną podkładką zgodności wud-card/strony głównej (`DD_COMPAT_WUDCARD`). |
-| **v1.7.0** ✅ | Inteligentne aktualizacje i UX | Kolejność aktualizacji uwzględniająca zależności ([#219](https://github.com/CodesWhat/drydock/discussions/219)), zasady aktualizacji według akcji ([#511](https://github.com/CodesWhat/drydock/discussions/511)), ujednolicony zegar dojrzałości/wieku aktualizacji, klikalne łącza do portów, skróty klawiaturowe, PWA, poprawa kontrastu ciemnego motywu (WCAG 2.2) ([#850](https://github.com/CodesWhat/drydock/issues/850), [#865](https://github.com/CodesWhat/drydock/discussions/865)), usuwanie `DD_TRIGGER_*` (koniec okresu wycofywania dla wersji 1.5.0), curl usunięty z obrazu |
-| **v1.8.0** ✅ | Zarządzanie flotą i konfiguracja na żywo | **Wydane 2026-12-07; v1.8.1 (2026-12-14) to wydanie poprawkowe z aktualizacjami bezpieczeństwa zależności:** SQLite, kolejka zatwierdzania, konfiguracja YAML, ograniczone edytory polityk obserwatorów/powiadomień/akcji i szablony podsumowań bezpieczeństwa, równoległe i selektywne aktualizacje zbiorcze ([#232](https://github.com/CodesWhat/drydock/discussions/232)), interfejs zależności, inwentaryzacja i czyszczenie obrazów, stan floty i odświeżanie inwentarza, udostępnianie grupowania etykietami, routing według dokładnej grupy tylko dla powiadomień ([#1251](https://github.com/CodesWhat/drydock/pull/1251)), trwałe polityki grup z ograniczeniami akcji, widok i edytor efektywnej polityki, nadpisywanie przez Drydock ustawień kontenerów pochodzących z etykiet, logowanie TOTP z kodami odzyskiwania, okna serwisowe tylko dla instalacji ([#946](https://github.com/CodesWhat/drydock/discussions/946)), własne uwierzytelnianie, klucze API z ograniczonym zakresem ([#469](https://github.com/CodesWhat/drydock/discussions/469)) oraz postęp/urządzenia Home Assistant ([#210](https://github.com/CodesWhat/drydock/discussions/210)). **Pozostało:** Szersza konfiguracja na żywo wymaga decyzji o zarządzaniu ustawieniami. |
-| **v1.9.0** | Głębia polityk i ekosystem | **Dostępne do testów w v1.9.0-rc.14; GA jeszcze niewydane:** kandydaci według typu aktualizacji i limity działającej wersji, filtry include/exclude watchera, aktor, filtr, eksport i retencja audytu, role viewer, operator i admin dla dostępu Basic i anonimowego, lista dozwolonych logowania OIDC, alerty stanu kontenerów (także agentów i Portwing), wycofanie bez healthchecka, odrzucenie całej linii minor lub major, zaplanowana i progowa polityka czyszczenia, szybka ścieżka bezpieczeństwa, podsumowanie wydania i przyciski Home Assistant, triggery przebudowy GitHub dispatch i GitLab pipeline, provider watchera plikowego, godziny ciszy i wyciszenia, lokalnie zbudowane obrazy monitorowane względem swojej bazy upstream, wymagane przystanki aktualizacji, RBAC z mapowaniem grup OIDC. |
-| **v1.10** | W trakcie prac | Przeglądarka lokalnych woluminów dla administratorów, `DD_UPDATE_CROSS_HOST_ORDERING=true` |
-| **v2.0+** | Rozszerzanie platformy i nie tylko | Obserwatorzy Swarm, terminal webowy, LDAP/AD, Kubernetes (v3.x) |
-
-**Status wydań i aktualizacji:** v1.8.1 to najnowsze wydanie stabilne (GA 14.12.2026, awansowane z v1.8.1-rc.1); to v1.8.0 plus aktualizacje bezpieczeństwa zależności, a v1.8.0 ukazało się 07.12.2026 (z v1.8.0-rc.18). v1.7.1 to poprzednie stabilne wydanie poprawkowe (GA 11.11.2026, awansowane z v1.7.1-rc.7). v1.9.0-rc.14 służy do dobrowolnych testów, a opublikowana dokumentacja 1.7 jest przechowywana osobno od aktywnej dokumentacji 1.9.
-
-**Zgodność:** v1.7 usuwa starsze dane wejściowe wyzwalaczy, curl i `/api/auth/methods`. v1.8 zmienia tożsamość encji MQTT i starą odpowiedź `/auth/strategies`. `PUT /api/v1/settings` pozostaje dostępne przez cały okres API v1 i nie wyznaczono daty usunięcia; przed przejściem na API v2 przełącz się na `PATCH`. `/api/auth/status` pozostaje obsługiwane.
-
-**Rotacja Portwing:** kontroler Drydock obsługuje etapową rotację od v1.8.0-rc.1. [Opublikowany przewodnik zgodności Portwing v1.2.0](https://github.com/CodesWhat/portwing/blob/v1.2.0/COMPATIBILITY.md#controller-assisted-rotation) wskazuje stabilne Portwing v1.x, od v1.0, wraz z Drydock v1.8.0-rc.1 lub nowszym z linii v1.8. Wymagane są zarządzany magazyn kluczy oraz konfiguracja i możliwości właściwe dla danego trybu. Odpowiedź edge `202` oznacza oczekiwanie na ponowne połączenie, a nie zakończoną rotację. Do nowych rejestracji Standard używaj najnowszego wspieranego wydania Portwing v1.x wskazanego w jego [polityce bezpieczeństwa](https://github.com/CodesWhat/portwing/security/policy). Poprawka rejestracji pojawiła się po raz pierwszy w v1.0.1.
-
-**Otwarte wymagania społeczności:** Aktualizacje i restarty zależności między hostami ([#219](https://github.com/CodesWhat/drydock/discussions/219)) są eksperymentalne w v1.10 (`DD_UPDATE_CROSS_HOST_ORDERING=true`). Dojrzałość oparta na liczbie wydań ([#558](https://github.com/CodesWhat/drydock/discussions/558)) obejmuje w v1.9.0-rc.14 (dostępnej do testów) logikę rodzin wersji, opcjonalny warunek wieku jako rozwiązanie zastępcze oraz ograniczoną weryfikację digestów dla aliasów z wersją. Historyczne zliczanie digestów kanałów bez wersji (`dd.channel.lag`) trafiło do v1.9.0-rc.4. Kolejność zależności na jednym hoście nie obsługuje zdalnych hostów. Monitorowanie lokalnie zbudowanych obrazów względem ich bazy upstream, z triggerami przebudowy, jest dostępne do testów w v1.9.0-rc.14 ([#897](https://github.com/CodesWhat/drydock/discussions/897)). Domyślne ustawienie digestów procesu ([#657](https://github.com/CodesWhat/drydock/discussions/657)) jest dostępne do testów w v1.9.0-rc.14 przez `DD_DEFAULTS_WATCH_DIGEST`; każdego agenta konfiguruje się osobno. Nie są to obietnice terminów wydania.
-
-W gałęzi rozwojowej v1.10 podgląd pokazuje wszystkie usługi korzystające z tego samego tagu obrazu, także zatrzymane. Drydock zmienia tag raz w pliku środowiskowym. Wdrożenie uruchamiasz samodzielnie przez Compose ([#1831](https://github.com/CodesWhat/drydock/discussions/1831)). Lista kontenerów obsługuje autouzupełnianie i filtry, które można usuwać pojedynczo. Różne pola łączy operator AND. Dotychczasowe linki do filtrów nadal działają([#1502](https://github.com/CodesWhat/drydock/discussions/1502), [#1999](https://github.com/CodesWhat/drydock/issues/1999)).
-
-</details>
-
-<hr>
-
-<h2 align="center" id="star-history">Historia gwiazd</h2>
+Dziękujemy [@RK62](https://github.com/RK62), [@flederohr](https://github.com/flederohr), [@rj10rd](https://github.com/rj10rd), [@larueli](https://github.com/larueli), [@Waler](https://github.com/Waler), [@ElVit](https://github.com/ElVit), [@begunfx](https://github.com/begunfx) i [@Ra72xx](https://github.com/Ra72xx) za testowanie kandydatów do wydania.
 
 <div align="center">
   <a href="https://www.star-history.com/?repos=CodesWhat%2Fdrydock&type=timeline&legend=top-left">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&theme=dark&legend=top-left" />
       <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&legend=top-left" />
-      <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&legend=top-left" />
+      <img alt="Historia gwiazdek CodesWhat/drydock" src="https://api.star-history.com/chart?repos=CodesWhat/drydock&type=timeline&legend=top-left" width="600" />
     </picture>
   </a>
 </div>
 
----
+<h2 id="license">Licencja</h2>
 
-<div align="center">
-
-<h2 align="center" id="built-with">Zbudowany z</h2>
-
-[![TypeScript](https://img.shields.io/badge/TypeScript_6.0-3178C6?logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
-[![Vue 3](https://img.shields.io/badge/Vue_3-42b883?logo=vuedotjs&logoColor=fff)](https://vuejs.org/)
-[![Express 5](https://img.shields.io/badge/Express_5-000?logo=express&logoColor=fff)](https://expressjs.com/)
-[![Vitest](https://img.shields.io/badge/Vitest_4-6E9F18?logo=vitest&logoColor=fff)](https://vitest.dev/)
-[![Biome](https://img.shields.io/badge/Biome_2.6-60a5fa?logo=biome&logoColor=fff)](https://biomejs.dev/)
-[![Node 24](https://img.shields.io/badge/Node_24_Alpine-339933?logo=nodedotjs&logoColor=fff)](https://nodejs.org/)
-[![Anthropic](https://img.shields.io/badge/Anthropic-CC785C?style=flat&logo=anthropic&logoColor=white)](https://claude.ai/)
-[![OpenAI](https://img.shields.io/badge/OpenAI-10A37F?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSIjZmZmZmZmIiBkPSJNMjIuMjgxOSA5LjgyMTFhNS45ODQ3IDUuOTg0NyAwIDAgMC0uNTE1Ny00LjkxMDggNi4wNDYyIDYuMDQ2MiAwIDAgMC02LjUwOTgtMi45QTYuMDY1MSA2LjA2NTEgMCAwIDAgNC45ODA3IDQuMTgxOGE1Ljk4NDcgNS45ODQ3IDAgMCAwLTMuOTk3NyAyLjkgNi4wNDYyIDYuMDQ2MiAwIDAgMCAuNzQyNyA3LjA5NjYgNS45OCA1Ljk4IDAgMCAwIC41MTEgNC45MTA3IDYuMDUxIDYuMDUxIDAgMCAwIDYuNTE0NiAyLjkwMDFBNS45ODQ3IDUuOTg0NyAwIDAgMCAxMy4yNTk5IDI0YTYuMDU1NyA2LjA1NTcgMCAwIDAgNS43NzE4LTQuMjA1OCA1Ljk4OTQgNS45ODk0IDAgMCAwIDMuOTk3Ny0yLjkwMDEgNi4wNTU3IDYuMDU1NyAwIDAgMC0uNzQ3NS03LjA3Mjl6bS05LjAyMiAxMi42MDgxYTQuNDc1NSA0LjQ3NTUgMCAwIDEtMi44NzY0LTEuMDQwOGwuMTQxOS0uMDgwNCA0Ljc3ODMtMi43NTgyYS43OTQ4Ljc5NDggMCAwIDAgLjM5MjctLjY4MTN2LTYuNzM2OWwyLjAyIDEuMTY4NmEuMDcxLjA3MSAwIDAgMSAuMDM4LjA1MnY1LjU4MjZhNC41MDQgNC41MDQgMCAwIDEtNC40OTQ1IDQuNDk0NHptLTkuNjYwNy00LjEyNTRhNC40NzA4IDQuNDcwOCAwIDAgMS0uNTM0Ni0zLjAxMzdsLjE0Mi4wODUyIDQuNzgzIDIuNzU4MmEuNzcxMi43NzEyIDAgMCAwIC43ODA2IDBsNS44NDI4LTMuMzY4NXYyLjMzMjRhLjA4MDQuMDgwNCAwIDAgMS0uMDMzMi4wNjE1TDkuNzQgMTkuOTUwMmE0LjQ5OTIgNC40OTkyIDAgMCAxLTYuMTQwOC0xLjY0NjR6TTIuMzQwOCA3Ljg5NTZhNC40ODUgNC40ODUgMCAwIDEgMi4zNjU1LTEuOTcyOFYxMS42YS43NjY0Ljc2NjQgMCAwIDAgLjM4NzkuNjc2NWw1LjgxNDQgMy4zNTQzLTIuMDIwMSAxLjE2ODVhLjA3NTcuMDc1NyAwIDAgMS0uMDcxIDBsLTQuODMwMy0yLjc4NjVBNC41MDQgNC41MDQgMCAwIDEgMi4zNDA4IDcuODcyem0xNi41OTYzIDMuODU1OEwxMy4xMDM4IDguMzY0IDE1LjExOTIgNy4yYS4wNzU3LjA3NTcgMCAwIDEgLjA3MSAwbDQuODMwMyAyLjc5MTNhNC40OTQ0IDQuNDk0NCAwIDAgMS0uNjc2NSA4LjEwNDJ2LTUuNjc3MmEuNzkuNzkgMCAwIDAtLjQwNy0uNjY3em0yLjAxMDctMy4wMjMxbC0uMTQyLS4wODUyLTQuNzczNS0yLjc4MThhLjc3NTkuNzc1OSAwIDAgMC0uNzg1NCAwTDkuNDA5IDkuMjI5N1Y2Ljg5NzRhLjA2NjIuMDY2MiAwIDAgMSAuMDI4NC0uMDYxNWw0LjgzMDMtMi43ODY2YTQuNDk5MiA0LjQ5OTIgMCAwIDEgNi42ODAyIDQuNjZ6TTguMzA2NSAxMi44NjNsLTIuMDItMS4xNjM4YS4wODA0LjA4MDQgMCAwIDEtLjAzOC0uMDU2N1Y2LjA3NDJhNC40OTkyIDQuNDk5MiAwIDAgMSA3LjM3NTctMy40NTM3bC0uMTQyLjA4MDVMOC43MDQgNS40NTlhLjc5NDguNzk0OCAwIDAgMC0uMzkyNy42ODEzem0xLjA5NzYtMi4zNjU0bDIuNjAyLTEuNDk5OCAyLjYwNjkgMS40OTk4djIuOTk5NGwtMi41OTc0IDEuNDk5Ny0yLjYwNjctMS40OTk3WiIvPjwvc3ZnPg%3D%3D)](https://openai.com)
-
-[![SemVer](https://img.shields.io/badge/semver-2.0.0-blue)](https://semver.org/)
-[![Conventional Commits](https://img.shields.io/badge/commits-conventional-fe5196?logo=conventionalcommits&logoColor=fff)](https://www.conventionalcommits.org/)
-[![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-E05735)](https://keepachangelog.com/)
-
-<h2 align="center" id="contributing">Współtworzenie</h2>
-
-Zgłoszenia błędów, poprawki, dokumentacja i nowi dostawcy wyzwalaczy są mile widziane. Otwórz PR, nawet jeśli nie jest skończony. [`CONTRIBUTING.md`](CONTRIBUTING.md) opisuje konfigurację i sposób kończenia PR-ów. Pomysły i pytania zgłaszaj w [dyskusjach](https://github.com/CodesWhat/drydock/discussions).
-
-<h2 align="center" id="community-support">Społeczność i wsparcie</h2>
-
-Czat na żywo i wczesne wsparcie: **[CodesWhat Discord](https://discord.gg/mWHCPJRzSx)**
-
-Błędy i konkretne prośby o nowe funkcje trafiają do **[GitHub Issues](https://github.com/CodesWhat/drydock/issues)**; otwarte pytania, pomysły i prezentacje trafiają do **[GitHub Discussions](https://github.com/CodesWhat/drydock/discussions)**; czat na żywo odbywa się na **[CodesWhat Discord](https://discord.gg/mWHCPJRzSx)**.
-
-### Kontrola jakości społeczności
-
-Dziękujemy użytkownikom, którzy pomogli w testowaniu wersji 1.4.0 i 1.5.0 oraz zgłosili błędy:
-
-[@RK62](https://github.com/RK62) &middot; [@flederohr](https://github.com/flederohr) &middot; [@rj10rd](https://github.com/rj10rd) &middot; [@larueli](https://github.com/larueli) &middot; [@Waler](https://github.com/Waler) &middot; [@ElVit](https://github.com/ElVit) &middot; [@begunfx](https://github.com/begunfx) &middot; [@Ra72xx](https://github.com/Ra72xx)
-
-<h2 align="center" id="codeswhat-ecosystem">Część ekosystemu CodesWhat</h2>
-
-<table>
-  <tbody><tr><th>Narzędzie</th><th>Rola</th></tr>
-  <tr><td><b>drydock</b></td><td>Monitorowanie aktualizacji kontenera — interfejs WWW i silnik powiadomień</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/portwing"><b>portwing</b></a></td><td>Zdalny agent Docker — bezpieczny dostęp na poziomie gniazda z poziomu Drydock lub samodzielnego</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/sockguard"><b>sockguard</b></a></td><td>Serwer proxy gniazda Docker — domyślny filtr listy dozwolonych chroniący gniazdo</td></tr>
-</tbody></table>
-
-Te trzy narzędzia zaprojektowano z myślą o nakładaniu warstw: sockguard filtruje gniazdo, portwing udostępnia je zdalnie, a drydock monitoruje stan kontenera i oddziałuje na niego.
-
-Zobacz plik [portwing's COMPATIBILITY.md](https://github.com/CodesWhat/portwing/blob/main/COMPATIBILITY.md), aby zapoznać się z pełną matrycą kompatybilności wszystkich trzech narzędzi.
-
-Małe, ostre narzędzia od jednego programisty i wielu agentów. Więcej na [codeswhat.com](https://codeswhat.com).
-
----
-
-**[Licencja MIT](LICENSE)**
-
-drydock powstał jako fork WUD (What's Up Docker) na licencji MIT, copyright 2019 Manfred Martin. Informacja o autorstwie jest w pliku `NOTICE` w katalogu głównym repozytorium.
-
-<a href="https://github.com/CodesWhat">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/codeswhat-logo-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/codeswhat-logo-original.svg" />
-    <img src="docs/assets/codeswhat-logo-original.svg" alt="CodesWhat" height="28">
-  </picture>
-</a>
-
-<a href="#drydock">Powrót do góry</a>
-
-</div>
+[MIT](LICENSE). Drydock powstał jako fork WUD (What's Up Docker), copyright 2019 Manfred Martin, również na licencji MIT. Informacja o autorstwie jest w pliku `NOTICE`. Tworzy go [CodesWhat](https://codeswhat.com).
