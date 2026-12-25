@@ -28,6 +28,34 @@ export function controllerTimeoutForHint(hintMs: number | undefined): number {
 }
 
 /**
+ * Docker measures layers and volumes on disk for these reads, which can take
+ * over a minute on slow storage.
+ */
+function measuresDiskUsage(path: string, query: string): boolean {
+  return (
+    /\/system\/df$/.test(path) ||
+    (/\/containers\/json$/.test(path) &&
+      ['1', 'true'].includes(new URLSearchParams(query).get('size') ?? ''))
+  );
+}
+
+/** Hint for a stop or restart, from its `t` grace period in seconds. */
+function stopTimeoutHintMs(query: string): number | undefined {
+  const raw = new URLSearchParams(query).get('t');
+  if (raw === null || !/^-?\d+$/.test(raw)) {
+    return undefined;
+  }
+  const seconds = Number(raw);
+  if (seconds < 0) {
+    return MAX_TIMEOUT_HINT_MS;
+  }
+  const hint = seconds * 1000 + STOP_GRACE_MS;
+  return hint > DEFAULT_REQUEST_TIMEOUT_MS - TIMEOUT_HINT_MARGIN_MS
+    ? clampTimeoutHintMs(hint)
+    : undefined;
+}
+
+/**
  * Per-request timeout hint for the long Docker calls: stop/restart with `t`,
  * wait, image load, archive upload, prune and the disk usage reads. Returns
  * undefined when the 30 s default is enough.
@@ -40,30 +68,13 @@ export function longRequestTimeoutHintMs(method: string, target: string): number
     return /\/containers\/[^/]+\/archive$/.test(path) ? MAX_TIMEOUT_HINT_MS : undefined;
   }
   if (verb === 'GET') {
-    // Docker measures layers and volumes on disk for both of these, which can
-    // take over a minute on slow storage.
-    const measuresDisk =
-      /\/system\/df$/.test(path) ||
-      (/\/containers\/json$/.test(path) &&
-        ['1', 'true'].includes(new URLSearchParams(query).get('size') ?? ''));
-    return measuresDisk ? DISK_USAGE_HINT_MS : undefined;
+    return measuresDiskUsage(path, query) ? DISK_USAGE_HINT_MS : undefined;
   }
   if (verb !== 'POST') {
     return undefined;
   }
   if (/\/containers\/[^/]+\/(stop|restart)$/.test(path)) {
-    const raw = new URLSearchParams(query).get('t');
-    if (raw === null || !/^-?\d+$/.test(raw)) {
-      return undefined;
-    }
-    const seconds = Number(raw);
-    if (seconds < 0) {
-      return MAX_TIMEOUT_HINT_MS;
-    }
-    const hint = seconds * 1000 + STOP_GRACE_MS;
-    return hint > DEFAULT_REQUEST_TIMEOUT_MS - TIMEOUT_HINT_MARGIN_MS
-      ? clampTimeoutHintMs(hint)
-      : undefined;
+    return stopTimeoutHintMs(query);
   }
   if (
     /\/containers\/[^/]+\/wait$/.test(path) ||
