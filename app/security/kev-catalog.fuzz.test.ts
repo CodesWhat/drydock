@@ -111,7 +111,8 @@ describe('KEV feed parsing fuzz tests', () => {
     },
   );
 
-  fcTest.prop([feedDocument, fc.integer({ min: 1, max: 50 })])(
+  // The smallest feed is 47 bytes, so the cap stays positive.
+  fcTest.prop([feedDocument, fc.integer({ min: 1, max: 40 })])(
     'the byte cap rejects a feed that is over it',
     ({ text }, under) => {
       const size = Buffer.byteLength(text, 'utf8');

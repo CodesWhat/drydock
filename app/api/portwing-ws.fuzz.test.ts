@@ -1,6 +1,9 @@
 /**
  * The hello frame is read before anything is authenticated. Real Ed25519 keys
  * and real stores; only the transport and the agent registry are faked.
+ *
+ * Anything called per frame is a plain function. Vitest keeps every vi.fn and
+ * its arguments for the whole file, which runs out of memory on a deep run.
  */
 import {
   createHash,
@@ -28,27 +31,27 @@ import {
 } from './portwing-ws.js';
 
 const { adapters } = vi.hoisted(() => ({
-  adapters: [] as { activate: ReturnType<typeof vi.fn> }[],
+  adapters: [] as { activations: number }[],
 }));
 
 vi.mock('../log/index.js', () => ({
   default: {
     child: () => ({
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-      debug: vi.fn(),
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+      debug: () => undefined,
       isLevelEnabled: () => false,
     }),
   },
 }));
-vi.mock('../store/index.js', () => ({ save: vi.fn(async () => undefined) }));
+vi.mock('../store/index.js', () => ({ save: async () => undefined }));
 vi.mock('../configuration/index.js', () => ({
-  getPortwingAllowInsecureEdgeUrl: vi.fn(() => false),
-  getPortwingAllowInsecureEnrollment: vi.fn(() => false),
-  getPortwingPollInterval: vi.fn(() => 300),
-  getServerConfiguration: vi.fn(() => ({})),
-  getVersion: vi.fn(() => '9.9.9-test'),
+  getPortwingAllowInsecureEdgeUrl: () => false,
+  getPortwingAllowInsecureEnrollment: () => false,
+  getPortwingPollInterval: () => 300,
+  getServerConfiguration: () => ({}),
+  getVersion: () => '9.9.9-test',
 }));
 vi.mock('ws', () => ({ WebSocketServer: class {} }));
 vi.mock('../agent/AgentClient.js', () => ({
@@ -59,19 +62,22 @@ vi.mock('../agent/AgentClient.js', () => ({
 }));
 vi.mock('../agent/EdgeAgentAdapter.js', () => ({
   EdgeAgentAdapter: class {
-    activate = vi.fn();
-    shutdown = vi.fn();
-    terminate = vi.fn();
+    activations = 0;
+    activate() {
+      this.activations += 1;
+    }
+    shutdown() {}
+    terminate() {}
     constructor() {
       adapters.push(this);
     }
   },
 }));
 vi.mock('../agent/manager.js', () => ({
-  getAgent: vi.fn(() => undefined),
-  getAgents: vi.fn(() => []),
-  addAgent: vi.fn(),
-  removeAgent: vi.fn(),
+  getAgent: () => undefined,
+  getAgents: () => [],
+  addAgent: () => undefined,
+  removeAgent: () => undefined,
 }));
 
 const NOW = new Date('2026-06-01T12:00:00.000Z');
@@ -131,8 +137,8 @@ const keyStore = {
           revokedAt: null,
         }
       : null,
-  confirmRotationKey: vi.fn(),
-  addKey: vi.fn(),
+  confirmRotationKey: () => undefined,
+  addKey: () => undefined,
 };
 
 function canonical(timestamp: unknown, nonce: unknown): Buffer {
@@ -163,9 +169,17 @@ const frameOf = (data: unknown, type: unknown = 'hello') => JSON.stringify({ typ
 
 function createSocket() {
   const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+  const sent: string[] = [];
+  const closes: [code: number, reason: string][] = [];
   return {
-    send: vi.fn<(frame: string) => void>(),
-    close: vi.fn<(code: number, reason: string) => void>(),
+    sent,
+    closes,
+    send: (frame: string) => {
+      sent.push(frame);
+    },
+    close: (code: number, reason: string) => {
+      closes.push([code, reason]);
+    },
     on: (event: string, listener: (...args: unknown[]) => void) => {
       listeners.set(event, [...(listeners.get(event) ?? []), listener]);
     },
@@ -202,7 +216,7 @@ function freshController(secure = false) {
         headers: {},
         socket: { remoteAddress: ADDRESS, encrypted: secure },
       } as unknown as IncomingMessage,
-      { write: vi.fn(), destroy: vi.fn(), destroyed: false } as unknown as Socket,
+      { write: () => true, destroy: () => undefined, destroyed: false } as unknown as Socket,
       Buffer.alloc(0),
     );
     for (const frame of frames) {
@@ -214,21 +228,21 @@ function freshController(secure = false) {
 }
 
 function sentFrames(ws: FakeSocket): { type: string; data: { code?: string } }[] {
-  return ws.send.mock.calls.map(([frame]) => JSON.parse(frame));
+  return ws.sent.map((frame) => JSON.parse(frame));
 }
 
 /** Exactly one of: a welcome, or one documented refusal that leaves nothing behind. */
 function outcomeOf(ws: FakeSocket): 'welcome' | string {
   const sent = sentFrames(ws);
-  if (ws.close.mock.calls.length === 0) {
+  if (ws.closes.length === 0) {
     expect(sent.map((frame) => frame.type)).toEqual(['welcome']);
     expect(adapters).toHaveLength(1);
-    expect(adapters[0].activate).toHaveBeenCalledTimes(1);
+    expect(adapters[0].activations).toBe(1);
     expect(nameBindingsSizeForTesting()).toBe(1);
     return 'welcome';
   }
-  expect(ws.close).toHaveBeenCalledTimes(1);
-  const [closeCode, code] = ws.close.mock.calls[0];
+  expect(ws.closes).toHaveLength(1);
+  const [closeCode, code] = ws.closes[0];
   expect(REFUSALS).toHaveProperty([code]);
   expect(closeCode).toBe(REFUSALS[code]);
   expect(sent.length).toBeLessThanOrEqual(1);
@@ -494,7 +508,7 @@ describe('Portwing hello frame fuzz tests', () => {
       expectAuthentic(frame);
       const replay = await connect(frame);
       expect(sentFrames(replay).map((sent) => sent.data.code)).toEqual(['replay']);
-      expect(replay.close).toHaveBeenCalledWith(1008, 'replay');
+      expect(replay.closes).toEqual([[1008, 'replay']]);
       expect(adapters).toHaveLength(1);
     },
   );
