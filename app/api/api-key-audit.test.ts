@@ -162,6 +162,19 @@ describe('authentication failures', () => {
     );
   });
 
+  test('reports no row for a new source once the window budget is spent', () => {
+    const start = new Date('2026-09-02T12:00:00.000Z');
+    for (let index = 0; index < API_KEY_AUTH_FAILURE_AUDIT_MAX_ROWS_PER_WINDOW; index += 1) {
+      const keyId = index.toString(16).padStart(12, '0');
+      expect(recordApiKeyAuthFailureAuditEvent(`ddk_${keyId}_${SECRET}`, start)).toBe(true);
+    }
+
+    expect(recordApiKeyAuthFailureAuditEvent(CREDENTIAL, start)).toBe(false);
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(
+      API_KEY_AUTH_FAILURE_AUDIT_MAX_ROWS_PER_WINDOW,
+    );
+  });
+
   test('an exhausted budget does not suppress the source it already recorded', () => {
     const start = new Date('2026-09-02T12:00:00.000Z');
     expect(recordApiKeyAuthFailureAuditEvent(CREDENTIAL, start)).toBe(true);

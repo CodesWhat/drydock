@@ -141,6 +141,12 @@ describe('acknowledgeApiKeyReview', () => {
     expect(res.json).toHaveBeenCalledWith({ apiKeyReviewPending: false });
   });
 
+  test('forbids caching the answer', () => {
+    const res = response();
+    acknowledgeApiKeyReview(request(), res as never);
+    expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+
   test('is idempotent on an unflagged session and tolerates a missing one', () => {
     const res = response();
     acknowledgeApiKeyReview(request(), res as never);

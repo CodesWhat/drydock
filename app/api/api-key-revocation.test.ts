@@ -3,18 +3,21 @@
  * role rule are the whole point, and a mocked store would only assert that the
  * code calls itself.
  */
-const { mockRecordRevoked, mockCloseSseClients, mockCloseStreams } = vi.hoisted(() => ({
-  mockRecordRevoked: vi.fn(),
-  mockCloseSseClients: vi.fn(),
-  mockCloseStreams: vi.fn(),
-}));
+const { mockRecordRevoked, mockCloseSseClients, mockCloseStreams, mockLogError } = vi.hoisted(
+  () => ({
+    mockRecordRevoked: vi.fn(),
+    mockCloseSseClients: vi.fn(),
+    mockCloseStreams: vi.fn(),
+    mockLogError: vi.fn(),
+  }),
+);
 
 vi.mock('./api-key-audit.js', () => ({ recordApiKeyRevokedAuditEvent: mockRecordRevoked }));
 vi.mock('./sse.js', () => ({ closeSseClientsForRevokedApiKeys: mockCloseSseClients }));
 vi.mock('./session-streams.js', () => ({ closeStreamsForRevokedApiKeys: mockCloseStreams }));
 vi.mock('../log/index.js', () => ({
   default: {
-    child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() })),
+    child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: mockLogError })),
   },
 }));
 
@@ -158,6 +161,28 @@ describe('keyOwnerOf', () => {
   });
 });
 
+describe('keyOwnerOf for a local principal that shares an OIDC username', () => {
+  test('is the username alone, never the OIDC identity', () => {
+    oidcIdentityStore.createCollections(db);
+    const holder = oidcIdentityStore.linkOidcIdentity({
+      issuer: 'https://idp',
+      subject: 'sub-olive',
+      username: 'olive',
+    });
+    expect(oidcIdentityStore.findOidcIdentityByUsername('olive')?.id).toBe(holder?.id);
+
+    expect(
+      keyOwnerOf({ kind: 'session', username: 'olive', identity: { type: 'local' } as never }),
+    ).toStrictEqual({ username: 'olive' });
+    expect(keyOwnerOf({ kind: 'session', username: 'olive' })).toStrictEqual({
+      username: 'olive',
+    });
+    expect(keyOwnerOf({ kind: 'basic', username: 'olive', identity: {} as never })).toStrictEqual({
+      username: 'olive',
+    });
+  });
+});
+
 describe('isOwnedByUser', () => {
   test('a key the person minted is theirs, and another person is not the owner', () => {
     const key = mintFor('olive', ['read']).record;
@@ -258,6 +283,22 @@ describe('a failing audit insert', () => {
     expect(statusOf(root.keyId)).not.toBeNull();
     expect(mockCloseSseClients).toHaveBeenCalledWith([root.keyId]);
     expect(mockCloseStreams).toHaveBeenCalledWith([root.keyId]);
+  });
+
+  test.each([
+    ['revokeApiKeyCascade', (keyId: string) => revokeApiKeyCascade(keyId, 'user:scott')],
+    ['revokeKeysBeyondRole', () => revokeKeysBeyondRole('olive', null, 'user:scott')],
+  ])('%s logs the underlying error', (_label, revoke) => {
+    const key = mintFor('olive', ['read']).record;
+    mockRecordRevoked.mockImplementationOnce(() => {
+      throw new Error('audit insert failed');
+    });
+
+    expect(() => revoke(key.keyId)).toThrow();
+
+    expect(mockLogError).toHaveBeenCalledWith(
+      'Could not record the API key revocation audit event: audit insert failed',
+    );
   });
 
   test('revokeKeysBeyondRole revokes the second key and closes both streams when the first audit fails', () => {

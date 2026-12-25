@@ -392,6 +392,59 @@ describe('the failed-attempt budget', () => {
     }
   });
 
+  test.each([
+    ['exactly one window later', API_KEY_AUTH_FAILURE_WINDOW_MS],
+    ['well past the window', API_KEY_AUTH_FAILURE_WINDOW_MS * 5],
+  ])('enforces the budget of a new window opened %s', async (_label, elapsedMs) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-09-02T12:00:00.000Z'));
+      for (let attempt = 0; attempt < API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
+        expect(await statusOfFailureFrom('203.0.113.16')).toBe(401);
+      }
+
+      vi.advanceTimersByTime(elapsedMs);
+      for (let attempt = 0; attempt < API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
+        expect(await statusOfFailureFrom('203.0.113.16')).toBe(401);
+      }
+
+      expect(await statusOfFailureFrom('203.0.113.16')).toBe(429);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  async function statusOfFailureWithout(overrides: Record<string, unknown>) {
+    const outcome = await apiKeyAuthenticator.authenticate({
+      headers: { authorization: `Bearer ${UNKNOWN_CREDENTIAL}` },
+      ...overrides,
+    } as AuthRequest);
+    return isAuthenticationRejection(outcome) ? outcome.status : undefined;
+  }
+
+  test.each([
+    ['undefined', undefined],
+    ['empty', ''],
+  ])('budgets each socket address separately when req.ip is %s', async (_label, ip) => {
+    const first = { ip, socket: { remoteAddress: '203.0.113.21' } };
+    const second = { ip, socket: { remoteAddress: '203.0.113.22' } };
+    for (let attempt = 0; attempt < API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
+      expect(await statusOfFailureWithout(first)).toBe(401);
+    }
+
+    expect(await statusOfFailureWithout(first)).toBe(429);
+    expect(await statusOfFailureWithout(second)).toBe(401);
+  });
+
+  test('rejects with 401, on one shared budget, a request with no discoverable address', async () => {
+    for (let attempt = 0; attempt < API_KEY_AUTH_MAX_FAILURES_PER_SOURCE; attempt += 1) {
+      expect(await statusOfFailureWithout(attempt % 2 === 0 ? {} : { socket: {} })).toBe(401);
+    }
+
+    expect(await statusOfFailureWithout({})).toBe(429);
+    expect(await statusOfFailureWithout({ socket: {} })).toBe(429);
+  });
+
   test('frees expired windows before it evicts a live one', async () => {
     vi.useFakeTimers();
     try {

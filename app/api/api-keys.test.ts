@@ -392,6 +392,19 @@ describe('listing', () => {
     expect(body.error).toBe(INVALID_CURSOR_MESSAGE);
   });
 
+  test.each([
+    ['before', 'zza1b2c3d4e5f6'],
+    ['after', 'a1b2c3d4e5f6zz'],
+  ])('rejects a cursor whose key id has extra characters %s 12 hex digits', (_label, keyId) => {
+    mint('ci', ['read']);
+    const cursor = Buffer.from(`2026-09-03T00:00:00.000Z|${keyId}`).toString('base64url');
+
+    const { res, body } = listPage({ cursor });
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body.error).toBe(INVALID_CURSOR_MESSAGE);
+  });
+
   test('accepts the cursor it issued, byte for byte', () => {
     for (let index = 0; index < 3; index += 1) {
       mint(`key-${index}`, ['read']);
@@ -407,6 +420,12 @@ describe('listing', () => {
     mint('ci', ['read']);
 
     expect(listPage({ limit: '10ms' }).body).toMatchObject({ limit: 50, hasMore: false });
+  });
+
+  test('does not read a leading plus as part of a limit', () => {
+    mint('ci', ['read']);
+
+    expect(listPage({ limit: '+5' }).body).toMatchObject({ limit: 50 });
   });
 
   test('reads the first value when limit arrives repeated', () => {
@@ -518,6 +537,42 @@ describe('creation', () => {
     );
 
     expect(bodyOf(res)).toMatchObject({ rateLimitMax: 25 });
+  });
+
+  test.each([
+    ['no body', undefined],
+    ['a null body', null],
+  ])('answers 400 for %s', (_label, body) => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(sessionRequest({ body }), res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(bodyOf(res).error).toBe('API key scopes must be an array');
+  });
+
+  test.each([
+    ['missing', undefined],
+    ['a string', 'read'],
+  ])('says scopes must be an array when they are %s', (_label, scopes) => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(sessionRequest({ body: { name: 'ci', scopes } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(bodyOf(res).error).toBe('API key scopes must be an array');
+  });
+
+  test('names every unknown scope', () => {
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      sessionRequest({ body: { name: 'ci', scopes: ['read', 'nope', 'also:nope'] } }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(bodyOf(res).error).toBe('Unknown API key scope(s): nope, also:nope');
   });
 
   test('falls back to an unnamed key being rejected rather than defaulted', () => {
@@ -815,6 +870,33 @@ describe('the minting ceiling', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  test.each([
+    ['exactly its own expiry', 0, 201],
+    ['one millisecond past its own expiry', 1, 403],
+  ])('an expiring key minting a child with %s answers %i', (_label, extraMs, status) => {
+    const expiresAt = Date.now() + 600_000;
+    const caller = mint('short-lived', ['api-keys:manage', 'read'], {
+      expiresAt: new Date(expiresAt).toISOString(),
+    });
+    const res = createMockResponse();
+
+    handlerFor('post', '/')(
+      keyRequest(
+        { keyId: caller.record.keyId, scopes: ['api-keys:manage', 'read'] },
+        {
+          body: {
+            name: 'child',
+            scopes: ['read'],
+            expiresAt: new Date(expiresAt + extraMs).toISOString(),
+          },
+        },
+      ),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(status);
   });
 
   test('a never-expiring key may mint a never-expiring child', () => {
