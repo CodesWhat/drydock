@@ -40,6 +40,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Inventory cards fit 320 px screens and zoomed windows without horizontal scrolling. Tap anywhere in the larger checkbox target to select a container.
 - Logs of containers started with a TTY now show in the log viewer and downloads, including on agents. They came out empty.
 - Closing a log viewer while Docker is still opening the stream no longer leaves that stream running.
+- The configuration API and debug dump now hide webhook addresses and provider credentials set through variables with mixed-case names.
 
 - Large inventories no longer rebuild every container's display state for each row. Live update bursts check countdowns once per render.
 - Docker, Docker Compose and Portainer can apply updates that were pending at startup, even if an earlier version marked them as notified ([#1987](https://github.com/CodesWhat/drydock/issues/1987)).
