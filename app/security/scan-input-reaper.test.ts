@@ -46,6 +46,16 @@ describe('reapStaleScanInputs', () => {
     );
   });
 
+  test('reports equal numbers of removed containers and volumes', async () => {
+    mockReapStaleInputs.mockResolvedValue({ containers: 1, volumes: 1 });
+
+    await reapStaleScanInputs();
+
+    expect(mockLogInfo).toHaveBeenCalledWith(
+      'Removed 1 leftover scan-input volume(s) and 1 leftover scan-input container(s)',
+    );
+  });
+
   test('says nothing when there was nothing to remove', async () => {
     await reapStaleScanInputs();
 
