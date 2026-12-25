@@ -12,7 +12,7 @@ import { flattenConfigTree } from './flatten.js';
 import { interpolateConfigTree } from './interpolate.js';
 import { reloadConfiguration } from './reload.js';
 import { validateConfiguration } from './validate.js';
-import { withConfigurationWrite, writeFileAtomically } from './write.js';
+import { isTooLargeToReadBack, withConfigurationWrite, writeFileAtomically } from './write.js';
 
 interface WatcherChange {
   path: string[];
@@ -157,6 +157,8 @@ async function performEdits(request: unknown, editor: EditorKind) {
   if (configurationRevision(await readFile(document.path)) !== body.revision)
     return refusal(409, 'Configuration changed; reload the editor');
   const raw = document.doc.toString();
+  if (isTooLargeToReadBack(raw))
+    return refusal(400, 'The configuration file would be larger than 1 MiB');
   await writeFileAtomically(document.path, raw);
   const saved = {
     status: 200,

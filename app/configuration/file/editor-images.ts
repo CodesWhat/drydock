@@ -12,7 +12,7 @@ import {
   inspectImageListFile,
 } from '../../watchers/providers/file/file-entries.js';
 import { configurationRevision } from './editor-snapshot.js';
-import { withConfigurationWrite, writeFileAtomically } from './write.js';
+import { isTooLargeToReadBack, withConfigurationWrite, writeFileAtomically } from './write.js';
 
 /**
  * Editor for the YAML image list behind a `file` watcher (roadmap 7.5, static image list).
@@ -380,6 +380,9 @@ async function performImageEdits(watcher: File, request: unknown): Promise<Image
   } catch {
     // The only way a parsed list stops serializing is an alias whose anchor the edit removed.
     return refuse(400, 'The edit would leave an alias in the list without its anchor');
+  }
+  if (isTooLargeToReadBack(output)) {
+    return refuse(400, 'The image list would be larger than 1 MiB');
   }
   const after = inspectImageListFile(output);
   if (after.problems.length > 0) {

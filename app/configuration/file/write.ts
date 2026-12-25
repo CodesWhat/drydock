@@ -39,6 +39,14 @@ import { type ConfigurationValidationResult, validateConfiguration } from './val
 // already duplicate it: this stays as low in the module graph as its siblings.
 const CONFIG_FILE_MAX_ALIAS_COUNT = 100;
 
+// The largest file the loader, the editors and the image list reader accept.
+// A bigger one must never be written: Drydock could not start from it.
+const MAX_CONFIGURATION_FILE_BYTES = 1024 * 1024;
+
+export function isTooLargeToReadBack(content: string): boolean {
+  return Buffer.byteLength(content, 'utf-8') > MAX_CONFIGURATION_FILE_BYTES;
+}
+
 // spec-7.1-config-file.md section 3's DB column: settings, ui_preferences,
 // notification_rules (+ its two join tables), api_keys, approvals,
 // containers. Named both with and without underscores since a URL path
@@ -276,7 +284,15 @@ async function performWrite(section: string, sectionBody: unknown): Promise<Conf
   }
 
   doc.set(sectionKey, sectionBody);
-  await writeFileAtomically(fileInfo.path, doc.toString());
+  const output = doc.toString();
+  if (isTooLargeToReadBack(output)) {
+    return {
+      kind: 'invalid',
+      section: sectionNormalized,
+      errors: singleDocumentError('The configuration file would be larger than 1 MiB'),
+    };
+  }
+  await writeFileAtomically(fileInfo.path, output);
 
   const reload = await reloadConfiguration();
   const changedKeys = diff.changed

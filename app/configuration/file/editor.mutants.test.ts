@@ -79,6 +79,23 @@ describe('configuration editor request and result contracts', () => {
     return { revision, changes: [{ path: CRON_PATH, operation: 'set', value }] };
   }
 
+  test('refuses an edit that would make the file too large to load again', async () => {
+    const body = 'watcher:\n  local:\n    cron: "0 * * * *"\n';
+    const original = `# ${'x'.repeat(1024 * 1024 - body.length - '# \n'.length)}\n${body}`;
+    fixture(original);
+    const { revision } = await getWatcherEditSnapshot();
+
+    const outcome = await writeWatcherEdits(cronEdit(revision as string, '0 */12 * * *'));
+
+    expect(outcome).toMatchObject({
+      status: 400,
+      saved: false,
+      errors: refusalErrors('The configuration file would be larger than 1 MiB'),
+    });
+    expect(fs.readFileSync(configPath, 'utf-8')).toBe(original);
+    expect(mockReload).not.toHaveBeenCalled();
+  });
+
   describe('request shape', () => {
     test('refuses a callable request that carries valid-looking properties', async () => {
       const request = Object.assign(() => undefined, cronEdit(REVISION, '0 */8 * * *'));

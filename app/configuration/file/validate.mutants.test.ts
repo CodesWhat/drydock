@@ -60,6 +60,18 @@ describe('validateConfiguration survivors', () => {
     ]);
   });
 
+  test('a maturity sweep setting it does not know is reported under its own path and variable', async () => {
+    const result = await validateConfiguration({ DD_MATURITY_SWEEP_BOGUS: 'x' });
+
+    expect(result.errors).toEqual([
+      {
+        path: 'maturity.sweep.bogus',
+        envKey: 'DD_MATURITY_SWEEP_BOGUS',
+        message: expect.stringContaining('bogus'),
+      },
+    ]);
+  });
+
   test('a component that throws a non-object value is still reported at the instance root', async () => {
     vi.spyOn(Component.prototype, 'validateConfiguration').mockImplementation(() => {
       throw null;
