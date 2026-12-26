@@ -173,6 +173,28 @@ describe('Docker Hub registry mirrors', () => {
       expect(callsTo('registry-1.docker.io').some((call) => call[0].method === 'head')).toBe(true);
     });
 
+    test('a manifest requested by digest falls back when the mirror answers with another digest', async () => {
+      routeAxios({
+        mirror: () => ({
+          status: 200,
+          headers: { 'docker-content-digest': `sha256:${'d'.repeat(64)}` },
+          data: { schemaVersion: 2, mediaType: OCI_MANIFEST, config: { digest: 'sha256:other' } },
+        }),
+      });
+
+      const manifest = await runWithRegistryMirrors([MIRROR], () =>
+        hub.callRegistry({
+          image,
+          url: `https://registry-1.docker.io/v2/library/nginx/manifests/${MANIFEST_DIGEST}`,
+          headers: { Accept: OCI_MANIFEST },
+        }),
+      );
+
+      expect(callsTo('mirror.example.com')).toHaveLength(1);
+      expect(callsTo('registry-1.docker.io')).toHaveLength(1);
+      expect(manifest).toMatchObject({ config: { digest: 'sha256:cfg' } });
+    });
+
     test('tries the next mirror before going upstream', async () => {
       axiosMock.mockImplementation(async (options: { url: string }) => {
         const { host } = new URL(options.url);

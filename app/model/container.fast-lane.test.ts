@@ -148,6 +148,20 @@ describe('validate: security fast lane', () => {
     expect(container.validate(stale).securityFastLane).toBeUndefined();
   });
 
+  test('a stored flag counting several known exploited fixes validates again', () => {
+    const stored = {
+      ...build(held),
+      securityFastLane: {
+        fixedIds: ['CVE-1', 'CVE-3'],
+        fixedCount: 2,
+        fixedCritical: 2,
+        fixedHigh: 0,
+        fixedKev: 2,
+      },
+    };
+    expect(container.validate(stored).securityFastLane?.fixedIds).toEqual(['CVE-1']);
+  });
+
   test('is not set when scans qualify but the candidate is not a pending update', () => {
     const validated = container.validate(build({ result: { tag: '1.0.0', digest: NEW } }));
     expect(validated.securityFastLane).toBeUndefined();
