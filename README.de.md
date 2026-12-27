@@ -89,9 +89,9 @@ Die [Schnellstart-Anleitung](https://getdrydock.com/docs/quickstart) behandelt a
 
 - **Sagt Bescheid, bevor etwas angefasst wird.** Jedes Update ist als Major, Minor, Patch oder Digest markiert, und nichts ändert sich, bevor Sie es erlauben.
 - **Aktualisiert Container und Compose-Stacks.** Manuell, automatisch oder über eine Freigabe-Warteschlange, in der Reihenfolge der Abhängigkeiten.
-- **Macht Updates rückgängig.** Drydock sichert das alte Image und stellt es wieder her, wenn der Healthcheck fehlschlägt.
-- **Blockiert unsichere Images.** Trivy oder Grype scannt zuerst das neue Image. cosign prüft die Signatur, und Sie können eine SBOM exportieren.
-- **Folgt Ihren Regeln.** Filtern Sie Tags per Regex, warten Sie, bis ein Release ein paar Tage alt ist, oder legen Sie Wartungsfenster fest, pro Container oder pro Gruppe.
+- **Macht Updates rückgängig.** Drydock sichert das alte Image. Mit `dd.rollback.auto=true` stellt es diese Sicherung wieder her, wenn der Healthcheck fehlschlägt.
+- **Blockiert unsichere Images.** Setzen Sie `DD_SECURITY_SCANNER`, dann scannt Grype oder Trivy zuerst das neue Image. Drydock kann auch cosign-Signaturen prüfen und eine SBOM exportieren.
+- **Folgt Ihren Regeln.** Filtern Sie Tags per Regex, warten Sie, bis ein Release ein paar Tage alt ist, oder aktualisieren Sie nur in einem Wartungsfenster.
 - **Deckt Remote-Hosts ab.** Agents melden an ein gemeinsames Dashboard, und [Portwing](https://github.com/CodesWhat/portwing) kann die Verbindung selbst aufbauen, sodass kein eingehender Port nötig ist.
 - **Passt in Ihr Setup.** REST-API, Webhooks, Prometheus-Metriken, Home Assistant über MQTT, OIDC, Zwei-Faktor-Anmeldung und eine Oberfläche in 17 Sprachen.
 

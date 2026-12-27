@@ -89,9 +89,9 @@ La [guía de inicio rápido](https://getdrydock.com/docs/quickstart) también cu
 
 - **Avisa antes de tocar nada.** Cada actualización se marca como major, minor, patch o digest, y nada cambia hasta que usted lo permite.
 - **Actualiza contenedores y stacks de Compose.** A mano, automáticamente o mediante una cola de aprobación, en orden de dependencias.
-- **Deshace actualizaciones.** Guarda una copia de la imagen anterior y la restaura si falla la comprobación de estado.
-- **Bloquea imágenes inseguras.** Trivy o Grype analiza primero la imagen nueva. cosign comprueba su firma, y puede exportar un SBOM.
-- **Sigue sus reglas.** Filtre etiquetas con regex, espere a que una versión tenga unos días o defina ventanas de mantenimiento, por contenedor o por grupo.
+- **Deshace actualizaciones.** Guarda una copia de la imagen anterior. Con `dd.rollback.auto=true`, la restaura si falla la comprobación de estado.
+- **Bloquea imágenes inseguras.** Defina `DD_SECURITY_SCANNER` y Grype o Trivy analizará primero la imagen nueva. También puede comprobar firmas de cosign y exportar un SBOM.
+- **Sigue sus reglas.** Filtre etiquetas con regex, espere a que una versión tenga unos días o actualice solo en una ventana de mantenimiento.
 - **Cubre hosts remotos.** Los agentes informan a un único panel, y [Portwing](https://github.com/CodesWhat/portwing) puede iniciar la conexión hacia fuera, sin necesidad de puertos de entrada.
 - **Se adapta a su entorno.** API REST, webhooks, métricas de Prometheus, Home Assistant por MQTT, OIDC, inicio de sesión en dos pasos y una interfaz en 17 idiomas.
 

@@ -89,9 +89,9 @@ The [quick start guide](https://getdrydock.com/docs/quickstart) also covers `doc
 
 - **Tells you before it touches anything.** Each update is marked major, minor, patch or digest, and nothing changes until you allow it.
 - **Updates containers and Compose stacks.** By hand, automatically or through an approval queue, in dependency order.
-- **Rolls back.** It keeps a backup of the old image and restores it when the health check fails.
-- **Blocks unsafe images.** Trivy or Grype scans the new image first. cosign checks its signature, and you can export an SBOM.
-- **Follows your rules.** Filter tags by regex, wait until a release is a few days old, or set maintenance windows, per container or per group.
+- **Rolls back.** It keeps a backup of the old image. Set `dd.rollback.auto=true` and it restores that backup when the health check fails.
+- **Blocks unsafe images.** Set `DD_SECURITY_SCANNER` and Grype or Trivy scans the new image first. It can also check cosign signatures and export an SBOM.
+- **Follows your rules.** Filter tags by regex, wait until a release is a few days old, or only update in a maintenance window.
 - **Covers remote hosts.** Agents report to one dashboard, and [Portwing](https://github.com/CodesWhat/portwing) can dial out so no inbound port is needed.
 - **Fits your setup.** REST API, webhooks, Prometheus metrics, Home Assistant over MQTT, OIDC, two-factor sign-in, and a UI in 17 languages.
 
