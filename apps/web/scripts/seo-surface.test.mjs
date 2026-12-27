@@ -147,7 +147,9 @@ test("hero shows stable first and links the RC to its migration warning", () => 
   assert.match(hero, /available to test/);
   assert.match(hero, /upgrade-from-json/);
   assert.doesNotMatch(hero, /SITE_CONFIG\.version\}/);
-  assert.match(siteConfig.SITE_CONFIG.version, /rc/);
+  assert.equal(siteConfig.SITE_CONFIG.version, siteConfig.SITE_CONFIG.stableVersion);
+  assert.ok(hero.includes('SITE_CONFIG.version.includes("-rc.")'));
+  assert.match(hero, /Upgrade guide/);
 });
 
 test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cells", () => {
@@ -218,7 +220,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   const v17 = roadmap.find((m) => m.version === "v1.7.0");
   assert.doesNotMatch(v17.items.join(" "), /static-image|Image cleanup/i);
   assert.doesNotMatch(v17.title, /latest stable/i);
-  assert.ok(roadmap.some((m) => m.version === "v1.9.0-rc.15" && m.status === "next"));
+  assert.ok(roadmap.some((m) => m.version === "v1.9.0" && m.status === "released"));
   assert.ok(roadmap.some((m) => m.version === "v2.0+"));
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);

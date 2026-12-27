@@ -1,0 +1,23 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/CodesWhat/drydock/security/axios-1.20.0",
+  "author": "https://github.com/CodesWhat",
+  "timestamp": "2026-12-23T18:00:50Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "GHSA-6746-99mh-37fc",
+        "aliases": ["CVE-2026-139876"]
+      },
+      "products": [
+        {
+          "@id": "pkg:npm/axios@1.20.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The vulnerable code is the AbortSignal cleanup used by the axios fetch adapter, and exploiting it also needs a separate prototype pollution flaw. Drydock never sets the axios adapter option. The axios 1.20.0 default preference is xhr, http, fetch, and under Node.js XMLHttpRequest is absent, so the http adapter is selected before the fetch adapter is considered. The only other dependency on axios in the application lockfile is @slack/web-api, which Drydock constructs without an adapter. No other axios release or vulnerability is covered. Reassess if any code selects the fetch adapter."
+    }
+  ]
+}
