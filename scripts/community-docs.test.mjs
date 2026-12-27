@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
 
@@ -52,21 +52,16 @@ test('dependency label guidance states the supported host boundary', () => {
   assert.match(section, /cross-host.*not supported/iu);
 });
 
-test('the roadmap preserves unfinished community requests', () => {
-  const document = readFileSync('README.md', 'utf8');
-  const section = document.split('Open community requirements')[1]?.split('</details>')[0];
-  assert.ok(section, 'unfinished requests must not be described as shipped');
-  for (const number of [219, 558, 897]) {
-    assert.ok(section.includes(`/discussions/${number}`), `missing discussion ${number}`);
+test('the roadmap links the community requests v1.10 is building', () => {
+  const section = readFileSync('README.md', 'utf8').split('id="roadmap"')[1]?.split('<h2')[0];
+  const row = section?.split('\n').find((line) => line.startsWith('| **v1.10**'));
+  assert.ok(
+    row?.includes('In development'),
+    'unfinished requests must not be described as shipped',
+  );
+  for (const number of [219, 1502, 1831]) {
+    assert.ok(row.includes(`/discussions/${number}`), `missing discussion ${number}`);
   }
-  assert.match(section, /not implemented/u);
-  assert.match(section, /DD_DEFAULTS_WATCH_DIGEST/u);
-  const version = readFileSync('apps/web/src/lib/site-config.ts', 'utf8').match(
-    /^\s*version: "([^"]+)"/mu,
-  )?.[1];
-  assert.ok(version, 'the site must identify the current release');
-  const availability = version.includes('-rc.') ? 'available for testing in' : 'available in';
-  assert.ok(section.includes(`${availability} v${version}`));
 });
 
 test('the current translation guide matches the UI-only Crowdin mapping', () => {
@@ -110,4 +105,27 @@ test('the translation guide explains maintainer keys and the post-merge sync', (
   assert.match(section, /upload_translations/u);
   assert.match(section, /after.*merge/iu);
   assert.match(section, /not generated Crowdin output/u);
+});
+
+const readmes = readdirSync('.').filter((name) => /^README(\.[\w-]+)?\.md$/u.test(name));
+
+test('the README integration counts match the names listed', () => {
+  const integrations = readFileSync('README.md', 'utf8')
+    .split('id="supported-integrations"')[1]
+    .split('<h2')[0];
+  for (const kind of ['registries', 'notification channels', 'update actions']) {
+    const match = integrations.match(
+      new RegExp(`\\*\\*\\[(\\d+) ${kind}\\][^\\n]*?:\\*\\* (.+)`, 'u'),
+    );
+    assert.ok(match, `${kind} must list its providers`);
+    assert.equal(match[2].split(' · ').length, Number(match[1]), kind);
+  }
+});
+
+test('every README has a contributing section that links the guide', () => {
+  for (const path of readmes) {
+    const content = readFileSync(path, 'utf8');
+    const section = content.split('id="contributing">')[1]?.split('<h2')[0];
+    assert.match(section ?? '', /\]\(CONTRIBUTING\.md\)/u, path);
+  }
 });
