@@ -62,25 +62,25 @@ test("v1.8.1 roadmap entry is the GA security maintenance release", () => {
   assert.doesNotMatch(siteContent, /version: "v1\.8\.1-rc\.1"/);
 });
 
-test("v1.9 roadmap identifies an opt-in candidate without claiming GA", () => {
-  const milestone = siteContent.match(/version: "v1\.9\.0-rc\.15",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+test("v1.9 roadmap identifies the promoted release", () => {
+  const milestone = siteContent.match(/version: "v1\.9\.0",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.9 must have a roadmap entry");
-  assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
+  assert.match(milestone, /title: "[^"]*GA 2026-12-27/i);
   assert.match(milestone, /Landed:.*ceilings/);
   assert.match(milestone, /Landed:.*file watcher/);
   assert.match(milestone, /Landed:.*admin user management and role-aware controls/);
   assert.match(milestone, /Landed:.*WUD and Watchtower migration/);
-  assert.doesNotMatch(milestone, /status: "released"/);
+  assert.match(milestone, /status: "released"/);
 });
 
-test("roadmap HEAD follows the active RC while retaining older candidates", () => {
+test("roadmap HEAD follows GA while retaining older releases", () => {
   assert.equal(typeof marketing.getRoadmapHead, "function");
-  assert.equal(marketing.getRoadmapHead().version, "v1.9.0-rc.15");
+  assert.equal(marketing.getRoadmapHead().version, "v1.9.0");
   assert.equal(marketing.roadmap.find((item) => item.version === "v1.7.0").status, "released");
   assert.equal(
     marketing.getRoadmapHead(marketing.roadmap.filter((item) => item.status === "released"))
       .version,
-    "v1.8.1",
+    "v1.9.0",
   );
   assert.equal(marketing.getRoadmapHead([]), undefined);
 });

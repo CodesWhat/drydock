@@ -388,12 +388,12 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0-rc.15",
-    title: "Policy depth & Ecosystem (RC, testing only)",
+    version: "v1.9.0",
+    title: "Policy depth & Ecosystem (GA 2026-12-27)",
     emoji: "\u{1F9ED}",
-    status: "next",
+    status: "released",
     dotColor:
-      "border-orange-400 bg-orange-50 text-orange-500 dark:border-orange-500 dark:bg-orange-950 dark:text-orange-400",
+      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
     items: [
       "Landed: per-update-type candidates and running-version ceilings",
       "Landed: watcher include/exclude filters and a file watcher provider",
