@@ -136,9 +136,10 @@ export function Footer({ maxWidthClassName = "" }: { maxWidthClassName?: string 
         <p className="mt-8 max-w-[80ch]">
           This site uses PostHog analytics to record page views and exits, page speed, install tab
           switches, install command copies and clicks on some docs, GitHub and Discord links, each
-          with the page path, referring domain and your browser&apos;s user agent. There are no
-          analytics cookies, and nothing&apos;s sent if your browser has Do Not Track or Global
-          Privacy Control turned on.
+          with the page path and referring domain. To count daily visitors, PostHog hashes your IP
+          address and browser&apos;s user agent with a salt that changes every day, and doesn&apos;t
+          keep either one with the event. There are no analytics cookies, and nothing&apos;s sent if
+          your browser has Do Not Track or Global Privacy Control turned on.
         </p>
         <div className="website-footer-bottom">
           <p>
