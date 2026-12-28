@@ -150,6 +150,19 @@ describe('persisted responsive layouts', () => {
     }
   });
 
+  it.each([42, {}])('uses default visibility for a malformed hidden list %j', (hidden) => {
+    Reflect.set(preferences.dashboard, 'hiddenWidgets', hidden);
+    preferences.dashboard.gridLayouts = {
+      xs: [
+        { i: 'stat-updates', x: 0, y: 0, w: 1, h: 3 },
+        { i: 'stat-triggers', x: 0, y: 3, w: 1, h: 3 },
+        { i: 'stat-containers', x: 0, y: 6, w: 1, h: 3 },
+      ],
+    };
+    const { responsiveLayouts } = createState();
+    expect(findItem(responsiveLayouts.value.xs, 'stat-containers')).toMatchObject({ x: 1, y: 0 });
+  });
+
   it('preserves free space around a widened tablet card in a legacy profile', () => {
     Reflect.deleteProperty(preferences.dashboard, 'hiddenWidgets');
     preferences.dashboard.gridLayouts = {

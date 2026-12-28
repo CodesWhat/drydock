@@ -164,7 +164,8 @@ function getCurrentBreakpointLayout(
 }
 
 function savedHiddenWidgets(): ReadonlySet<string> {
-  return new Set(preferences.dashboard.hiddenWidgets ?? DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
+  const hidden = preferences.dashboard.hiddenWidgets;
+  return new Set(Array.isArray(hidden) ? hidden : DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
 }
 
 function repairWidenedCards(
