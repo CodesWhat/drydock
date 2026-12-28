@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Signal from './Signal.js';
 
 vi.mock('axios', () => ({
@@ -69,7 +70,11 @@ test('trigger should post title and body to every recipient', async () => {
       number: '+1234567890',
       recipients: ['+1987654321', '+1122334455'],
     },
-    { headers: { 'Content-Type': 'application/json' }, timeout: expect.any(Number) },
+    {
+      headers: { 'Content-Type': 'application/json' },
+      timeout: expect.any(Number),
+      beforeRedirect: rejectBodyDroppingRedirect,
+    },
   );
 });
 

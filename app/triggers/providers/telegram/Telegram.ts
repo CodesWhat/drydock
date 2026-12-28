@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface TelegramConfiguration extends TriggerConfiguration {
@@ -110,7 +111,7 @@ class Telegram extends Trigger<TelegramConfiguration> {
         text,
         parse_mode: this.getParseMode(),
       },
-      { timeout: getOutboundHttpTimeoutMs() },
+      { timeout: getOutboundHttpTimeoutMs(), beforeRedirect: rejectBodyDroppingRedirect },
     );
 
     return response.data;

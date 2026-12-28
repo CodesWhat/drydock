@@ -175,6 +175,8 @@ Portainer is also an update-action provider and uses the `DD_ACTION_PORTAINER_*`
 - [**WhatsApp**](/docs/configuration/triggers/whatsapp) -- WhatsApp Cloud API message
 - [**XMPP**](/docs/configuration/triggers/xmpp) -- XMPP chat message
 
+<Callout type="info">Notification triggers that send over HTTP fail on a redirect that would drop the message (`301`, `302` or `303` in answer to a `POST`). Set the URL to its final address. `307` and `308` redirects are followed. The [`http`](/docs/configuration/triggers/http) trigger follows no redirects, and Slack and Pushover use their own client libraries, which don't follow them either.</Callout>
+
 ## Common trigger configuration
 
 All implemented triggers, in addition to their specific configuration, also support the following common configuration variables. The table uses `DD_NOTIFICATION_{trigger_type}_{trigger_name}_*` for notification triggers and `DD_ACTION_{trigger_type}_{trigger_name}_*` for action triggers (see [Environment variable prefixes](#environment-variable-prefixes) above). For brevity the rows below show the `DD_NOTIFICATION_*` form; replace with `DD_ACTION_*` for Docker, Docker Compose, Portainer, and Command triggers.
@@ -241,7 +243,7 @@ A digest update on a floating tag (`:16`, `:latest`) also carries a `semverDiff`
 
 ### Notes
 
-- `RESOLVENOTIFICATIONS` is currently implemented for Gotify (auto-deletes the notification message after a successful update). Other providers can be extended to support it.
+- `RESOLVENOTIFICATIONS` is currently implemented for Gotify (auto-deletes the message sent for one container in `simple` mode after a successful update; batch and digest messages stay). Other providers can be extended to support it.
 - Some messaging triggers (Slack, Telegram, Teams, Matrix, Mattermost, Rocket.Chat, Google Chat, Signal, Zulip, PagerDuty, Opsgenie, Uptime Kuma) also support `DISABLETITLE` (default `false`) to send only the body without a title line.
 - You can set `DD_NOTIFICATION_{trigger_type}_THRESHOLD`, `_ONCE`, `_MODE`, or `_ORDER` to define a default for all triggers of the same type, e.g. `DD_NOTIFICATION_NTFY_THRESHOLD=minor` (or `DD_ACTION_{trigger_type}_...` for action triggers). The same four keys, `THRESHOLD`, `ONCE`, `MODE`, and `ORDER`, are the ones this type-level default mechanism supports.
 - Triggers are executed by ascending `ORDER`; when two triggers have the same `ORDER`, they are sorted by trigger id.

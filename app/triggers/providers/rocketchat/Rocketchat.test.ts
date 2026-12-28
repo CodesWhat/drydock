@@ -1,4 +1,5 @@
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Rocketchat from './Rocketchat.js';
 
 // Mock axios
@@ -147,6 +148,7 @@ describe('Rocketchat Trigger', () => {
           accept: 'application/json',
         },
         timeout: 30000,
+        beforeRedirect: rejectBodyDroppingRedirect,
       },
     );
   });

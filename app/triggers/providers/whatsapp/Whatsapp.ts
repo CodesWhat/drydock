@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 const DEFAULT_GRAPH_URL = 'https://graph.facebook.com/v19.0';
@@ -94,6 +95,7 @@ class Whatsapp extends Trigger<WhatsappConfiguration> {
           'Content-Type': 'application/json',
         },
         timeout: getOutboundHttpTimeoutMs(),
+        beforeRedirect: rejectBodyDroppingRedirect,
       },
     );
     return response.data;

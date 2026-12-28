@@ -35,6 +35,8 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
 
+<Callout type="warn">Set `URL` to the final address of the ntfy server root. A send fails if the server redirects it with 301, 302 or 303 (for example an `http://` to `https://` redirect), or if the response isn't an ntfy message with an `id`.</Callout>
+
 ## Examples
 
 ### Configure the trigger to publish to the official public ntfy service

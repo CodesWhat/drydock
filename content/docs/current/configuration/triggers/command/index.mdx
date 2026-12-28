@@ -20,6 +20,8 @@ The `command` trigger lets you run arbitrary commands upon container update noti
 | `DD_ACTION_COMMAND_{trigger_name}_ENV` | ⚪ | Additional parent environment variable names to pass through to the subprocess | Comma-separated list of key names (e.g. `KUBECONFIG,DOCKER_HOST`) | (none) |
 | `DD_ACTION_COMMAND_{trigger_name}_CONCURRENCY` | ⚪ | Max simultaneous command executions through this trigger; overrides the global [`DD_UPDATE_CONCURRENCY`](/docs/configuration/actions#update-concurrency) | Positive integer | inherits the global value (`1`) |
 
+<Callout type="info">A command still running at `TIMEOUT` gets `SIGTERM` and is reported as failed, even if it then exits with code `0`. Drydock doesn't follow up with `SIGKILL`, so a command that ignores `SIGTERM` keeps running and the action stays pending until it exits.</Callout>
+
 This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration). Update information is passed as environment variables (see below).
 
 <Callout type="warn">Security: `DD_ACTION_COMMAND_{trigger_name}_CMD` is executed as `{shell} -c {cmd}` with drydock process privileges. This is an intentional admin-only feature configured through environment variables (not API-exposed). Use only trusted command strings and validate any interpolated values.</Callout>
