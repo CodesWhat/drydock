@@ -85,7 +85,7 @@ function resolveContainerId(dockerEvent: UnknownRecord): string | undefined {
     return dockerEvent.id;
   }
   const actorId = asRecord(dockerEvent.Actor)?.ID;
-  return typeof actorId === 'string' && actorId !== '' ? actorId : undefined;
+  return typeof actorId === 'string' ? actorId : undefined;
 }
 
 function parseExitCode(value: unknown): number | undefined {

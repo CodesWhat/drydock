@@ -8,6 +8,10 @@ import * as store from '../../../store/container.js';
 import type { Database } from '../../../store/db/driver.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
+import {
+  _resetControllerLocalContainerIdsForTests,
+  findControllerLocalWatcherClaimingContainerId,
+} from '../../controller-local-container-ids.js';
 import Docker from './Docker.js';
 
 vi.mock('../../../log');
@@ -42,6 +46,7 @@ function seed(id = 'known', overrides = {}) {
 beforeEach(() => {
   vi.useFakeTimers();
   store._resetContainerStoreStateForTests();
+  _resetControllerLocalContainerIdsForTests();
   db = createMigratedMemoryDatabase();
   store.createCollections(db);
   docker = new Docker();
@@ -349,11 +354,30 @@ test('rejects foreign stored identities rather than overwriting them', async () 
   const before = seed('new', { agent: 'edge' });
   const result = await docker.refreshInventory();
   expect(result.authoritative).toBe(false);
-  expect(result.errors).toEqual([expect.objectContaining({ phase: 'ownership', id: 'new' })]);
+  expect(result.errors).toEqual([
+    { phase: 'ownership', id: 'new', message: 'Container belongs to another Docker source' },
+  ]);
   expect(store.getContainer('new')).toEqual(before);
+  expect(inspect).not.toHaveBeenCalled();
 });
 
-test.each(['deregister', 'source', 'newer'] as const)(
+test('does not overwrite a foreign record that appears while Docker inspection is in flight', async () => {
+  inspect.mockImplementation(async () => {
+    seed('new', { agent: 'edge' });
+    return inspection();
+  });
+  const result = await docker.refreshInventory();
+  expect(result.errors).toEqual([
+    {
+      phase: 'ownership',
+      id: 'new',
+      message: 'Container identity changed while refreshing inventory',
+    },
+  ]);
+  expect(store.getContainer('new')).toMatchObject({ agent: 'edge', status: 'unknown' });
+});
+
+test.each(['deregister', 'source', 'newer', 'scan', 'client'] as const)(
   'checks generation and watcher identity before any store mutation (%s)',
   async (change) => {
     const insert = vi.spyOn(store, 'insertContainer');
@@ -364,6 +388,8 @@ test.each(['deregister', 'source', 'newer'] as const)(
         Object.assign(docker, { scanGeneration: 1, isWatcherDeregistered: true });
       if (change === 'source') docker.configuration.socket = '/different.sock';
       if (change === 'newer') Object.assign(docker, { controllerLocalEnumerationGeneration: 2 });
+      if (change === 'scan') Object.assign(docker, { scanGeneration: 1 });
+      if (change === 'client') docker.dockerApi = { ...docker.dockerApi } as Dockerode;
       return inspection();
     });
     const result = await docker.refreshInventory();
@@ -383,6 +409,13 @@ test('does not resurrect a record removed while Docker inspection is in flight',
   const result = await docker.refreshInventory();
   expect(store.getContainer('known')).toBeUndefined();
   expect(result.authoritative).toBe(false);
+  expect(result.errors).toEqual([
+    {
+      phase: 'ownership',
+      id: 'known',
+      message: 'Container identity changed while refreshing inventory',
+    },
+  ]);
 });
 
 test('carries retained policy into a confirmed recreation and emits real-store lifecycle events', async () => {
@@ -465,29 +498,35 @@ test('reports a per-target read failure without discarding independent successfu
   expect(store.getContainer('new')).toBeDefined();
 });
 
-test.each([undefined, [{ Id: '', Image: 'nginx' }]])(
+test.each([undefined, [{ Id: '', Image: 'nginx' }], [{ Image: 'nginx' }], [null]])(
   'returns a degraded result for malformed Docker listings (%s)',
   async (response) => {
     seed();
     list.mockResolvedValue(response);
     const result = await docker.refreshInventory();
     expect(result.authoritative).toBe(false);
-    expect(result.errors[0].phase).toBe('enumerate');
+    expect(result.errors).toEqual([
+      { phase: 'enumerate', message: 'Docker returned an invalid container listing' },
+    ]);
+    expect(inspect).not.toHaveBeenCalled();
     expect(store.getContainer('known')).toBeDefined();
   },
 );
 
-test.each(['mismatch', 'missing-status'])(
-  'rejects incomplete or mismatched inspection identity (%s)',
-  async (failure) => {
-    inspect.mockResolvedValue(
-      failure === 'mismatch' ? inspection('wrong') : { ...inspection(), State: {} },
-    );
-    const result = await docker.refreshInventory();
-    expect(result.errors[0]).toMatchObject({ phase: 'inspect', id: 'new' });
-    expect(store.getContainer('new')).toBeUndefined();
-  },
-);
+test.each([
+  ['mismatched id', inspection('wrong')],
+  ['missing status', { ...inspection(), State: {} }],
+  ['missing state', { ...inspection(), State: undefined }],
+])('rejects incomplete or mismatched inspection identity (%s)', async (_failure, response) => {
+  inspect.mockResolvedValue(response);
+  const result = await docker.refreshInventory();
+  expect(result.errors[0]).toEqual({
+    phase: 'inspect',
+    id: 'new',
+    message: 'Docker inspection identity or state is invalid',
+  });
+  expect(store.getContainer('new')).toBeUndefined();
+});
 
 test.each(['rejected', 'missing'])(
   'treats missing effective Swarm labels as degraded (%s)',
@@ -682,15 +721,16 @@ test('returns a store error if the final persisted snapshot cannot be read', asy
   expect(store.getContainer('new')).toBeDefined();
 });
 
-test.each([true, false])(
-  'falls back to the listed name or id when inspect has no name (%s)',
-  async (hasListedName) => {
-    list.mockResolvedValue([{ ...summary(), Names: hasListedName ? ['/listed'] : [] }]);
-    inspect.mockResolvedValue({ ...inspection(), Name: undefined });
-    await docker.refreshInventory();
-    expect(store.getContainer('new')?.name).toBe(hasListedName ? 'listed' : 'new');
-  },
-);
+test.each([
+  [['/listed'], 'listed'],
+  [[], 'new'],
+  [undefined, 'new'],
+])('falls back to the listed name or id when inspect has no name (%s)', async (names, expected) => {
+  list.mockResolvedValue([{ ...summary(), Names: names }]);
+  inspect.mockResolvedValue({ ...inspection(), Name: undefined });
+  await docker.refreshInventory();
+  expect(store.getContainer('new')?.name).toBe(expected);
+});
 
 test('does not require an image reference to refresh a known stopped container', async () => {
   seed();
@@ -833,3 +873,118 @@ test('reads the image by ID, not the moved tag, when the listing omits a stored 
   expect(refreshed).toBeDefined();
   expect(refreshed?.labels?.['dd.action.include']).toBeUndefined();
 });
+
+test('preserves a listed record that inspection reports as missing', async () => {
+  const before = seed();
+  list.mockResolvedValue([summary('known')]);
+  inspect.mockRejectedValue(Object.assign(new Error('not found'), { statusCode: 404 }));
+  const result = await docker.refreshInventory();
+  expect(result.removedIds).toEqual([]);
+  expect(result.errors).toEqual([{ phase: 'inspect', id: 'known', message: 'not found' }]);
+  expect(store.getContainer('known')).toEqual(before);
+});
+
+test('claims the listed container ids for the controller-local watcher', async () => {
+  await docker.refreshInventory();
+  expect(findControllerLocalWatcherClaimingContainerId('new')).toBe(docker.getId());
+});
+
+test('does not claim ids from a listing that went stale during inspection', async () => {
+  const cancellation = new AbortController();
+  inspect.mockImplementation(async () => {
+    cancellation.abort();
+    return inspection();
+  });
+  await docker.refreshInventory({ signal: cancellation.signal });
+  expect(findControllerLocalWatcherClaimingContainerId('new')).toBeUndefined();
+});
+
+test('stops before inspecting anything when the request is aborted during listing', async () => {
+  const cancellation = new AbortController();
+  list.mockImplementation(async () => {
+    cancellation.abort();
+    return [summary()];
+  });
+  const result = await docker.refreshInventory({ signal: cancellation.signal });
+  expect(result.errors).toEqual([
+    { phase: 'stale', message: 'Watcher changed while refreshing inventory' },
+  ]);
+  expect(inspect).not.toHaveBeenCalled();
+});
+
+test('keeps an older refresh stale after a full scan and another refresh have run', async () => {
+  let resolveFirst!: (value: ReturnType<typeof summary>[]) => void;
+  list.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+  );
+  const first = docker.refreshInventory();
+  await Promise.resolve();
+  list.mockResolvedValue([]);
+  await docker.getContainers();
+  await docker.refreshInventory();
+  resolveFirst([summary()]);
+  expect((await first).errors).toContainEqual(expect.objectContaining({ phase: 'stale' }));
+  expect(store.getContainer('new')).toBeUndefined();
+});
+
+test('keeps an old container renamed to an unrelated name when its old name is reused', async () => {
+  seed('old');
+  list.mockResolvedValue([summary('old', 'service-backup'), summary('new')]);
+  inspect.mockImplementation(async (id) =>
+    inspection(id, id === 'old' ? 'service-backup' : 'service'),
+  );
+  const result = await docker.refreshInventory();
+  expect(result).toMatchObject({ removedIds: [], errors: [], authoritative: true });
+  expect(store.getContainer('old')?.name).toBe('service-backup');
+  expect(store.getContainer('new')?.name).toBe('service');
+});
+
+test('defers a replacement while any one of several same-name records remains', async () => {
+  seed('gone');
+  seed('unreadable');
+  inspect.mockImplementation(async (id) => {
+    if (id === 'gone') throw Object.assign(new Error('not found'), { statusCode: 404 });
+    if (id === 'unreadable') throw new Error('timed out');
+    return inspection(id);
+  });
+  const result = await docker.refreshInventory();
+  expect(result.removedIds).toEqual(['gone']);
+  expect(result.errors).toContainEqual({
+    phase: 'ownership',
+    id: 'new',
+    message: 'Cannot confirm replacement while the prior container remains',
+  });
+  expect(store.getContainer('new')).toBeUndefined();
+});
+
+test('applies name filters to the inspected name of a container the listing omits', async () => {
+  seed('known');
+  docker.configuration = {
+    ...docker.configuration,
+    containers: { exclude: '^service$' },
+  } as typeof docker.configuration;
+  list.mockResolvedValue([]);
+  inspect.mockResolvedValue(inspection('known', 'service', 'exited'));
+  const result = await docker.refreshInventory();
+  expect(result.removedIds).toEqual(['known']);
+});
+
+test.each([
+  ['nginx:latest', [['nginx:latest']]],
+  [undefined, []],
+])(
+  'reads image labels for an omitted container from its configured image (%s)',
+  async (image, expectedCalls) => {
+    seed('known');
+    list.mockResolvedValue([]);
+    inspect.mockResolvedValue({
+      ...inspection('known', 'service', 'exited'),
+      Config: { Image: image, Labels: { 'dd.action.include': 'local' } },
+    });
+    await docker.refreshInventory();
+    expect(getImage.mock.calls).toEqual(expectedCalls);
+  },
+);

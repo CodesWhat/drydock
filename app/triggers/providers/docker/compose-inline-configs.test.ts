@@ -180,6 +180,16 @@ describe('resolveInlineConfigTargets', () => {
     expect(resolveInlineConfigTargets(documents, 'web')).toEqual(['/other']);
   });
 
+  test('a relative target with a trailing slash is still rooted at /', () => {
+    const documents = [
+      {
+        configs,
+        services: { web: { configs: [{ source: 'inline_cfg', target: 'etc/dir/' }] } },
+      },
+    ];
+    expect(resolveInlineConfigTargets(documents, 'web')).toEqual(['/etc/dir']);
+  });
+
   test('drops a target that names the root and strips a trailing slash', () => {
     const documents = [
       {
@@ -315,7 +325,7 @@ describe('captureInlineConfigs', () => {
 
     expect(await captureInlineConfigs({ oldContainer, targets: ['/big'], log })).toBeUndefined();
     expect(log.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Unable to read inline config /big'),
+      'Unable to read inline config /big from the old container (larger than 1048576 bytes)',
     );
   });
 
@@ -332,6 +342,74 @@ describe('captureInlineConfigs', () => {
     expect(log.warn).toHaveBeenCalledWith(
       'Skip inline config /cfg: the old container does not hold a plain file there',
     );
+  });
+
+  function withSizeField(field: string): Buffer {
+    const archive = fileArchive('cfg', 'abc');
+    archive.fill(0, 124, 136);
+    archive.write(field, 124, 'latin1');
+    return archive;
+  }
+
+  test.each([
+    ['a signed size', withSizeField('+3')],
+    ['a size with trailing junk', withSizeField('3x')],
+    ['a size with a NUL inside it', withSizeField('00000\x00000003')],
+  ])('%s is rejected', async (_label, archive) => {
+    const oldContainer = createOldContainer({ '/cfg': archive });
+
+    expect(
+      await captureInlineConfigs({ oldContainer, targets: ['/cfg'], log: createLog() }),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ['a size ended by a space and a NUL', withSizeField('0000000003 \0'), 'abc'],
+    ['the old-style NUL type flag', fileArchive('cfg', 'abc', { type: '\0' }), 'abc'],
+    [
+      'data that ends where the archive ends',
+      fileArchive('cfg', 'x'.repeat(512)).subarray(0, 1024),
+      'x'.repeat(512),
+    ],
+    ['an empty file with no trailer', fileArchive('cfg', '').subarray(0, 512), ''],
+  ])('accepts %s', async (_label, archive, data) => {
+    const oldContainer = createOldContainer({ '/cfg': archive });
+
+    const snapshot = await captureInlineConfigs({
+      oldContainer,
+      targets: ['/cfg'],
+      log: createLog(),
+    });
+
+    expect(readFirstEntry(snapshot?.entries[0].archive as Buffer).data).toBe(data);
+  });
+
+  test('accepts an archive exactly at the size cap', async () => {
+    // header + data + two trailer blocks
+    const archive = fileArchive('cfg', 'x'.repeat(1024 * 1024 - 3 * 512));
+    expect(archive).toHaveLength(1024 * 1024);
+    const oldContainer = createOldContainer({ '/cfg': archive });
+
+    const snapshot = await captureInlineConfigs({
+      oldContainer,
+      targets: ['/cfg'],
+      log: createLog(),
+    });
+
+    expect(snapshot?.entries).toHaveLength(1);
+  });
+
+  test('a target path that exactly fills the tar name field is kept', async () => {
+    const target = `/${'a'.repeat(100)}`;
+    const oldContainer = createOldContainer({ [target]: fileArchive('a', 'x') });
+
+    const snapshot = await captureInlineConfigs({
+      oldContainer,
+      targets: [target],
+      log: createLog(),
+    });
+
+    expect(readFirstEntry(snapshot?.entries[0].archive as Buffer).name).toBe('a'.repeat(100));
   });
 
   test('a target path too long for a plain tar name is skipped', async () => {
@@ -471,6 +549,9 @@ configs:
     expect(await captureInlineConfigsFromLabels(options)).toBeUndefined();
     expect(mockReadFile).not.toHaveBeenCalled();
     expect(options.log.debug).toHaveBeenCalledTimes(1);
+    expect(options.log.debug).toHaveBeenCalledWith(
+      expect.stringContaining('image labels could not be verified'),
+    );
   });
 
   test.each([
@@ -482,6 +563,20 @@ configs:
     expect(await captureInlineConfigsFromLabels(options)).toBeUndefined();
     expect(mockReadFile).not.toHaveBeenCalled();
     expect(options.log.debug).toHaveBeenCalledTimes(1);
+    expect(options.log.debug).toHaveBeenCalledWith(
+      expect.stringContaining('compose labels come from the image'),
+    );
+  });
+
+  test('reads a compose file that reuses one anchor many times', async () => {
+    const aliases = Array.from({ length: 150 }, (_, index) => `  k${index}: *shared`).join('\n');
+    mockReadFile.mockResolvedValue(
+      `x-shared: &shared {a: b}\nx-copies:\n${aliases}\n${composeText}`,
+    );
+
+    const snapshot = await captureInlineConfigsFromLabels(setup());
+
+    expect(snapshot?.entries.map((entry) => entry.target)).toEqual(['/etc/repro/inline.txt']);
   });
 
   test('an unreadable compose file copies nothing and does not throw', async () => {

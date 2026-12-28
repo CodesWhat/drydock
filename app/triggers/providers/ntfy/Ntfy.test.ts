@@ -489,9 +489,13 @@ describe('rich notification fields', () => {
     ['a control character', 'a,b\u0007c'],
     ['a newline', 'a\nb'],
     ['a DEL character', 'a\u007fb'],
+    ['the last C0 control character', 'a\u001fb'],
   ])('validateConfiguration should reject tags with %s', (_label, tags) => {
     expect(() => ntfy.validateConfiguration({ ...configurationValid, tags })).toThrowError(
       joi.ValidationError,
+    );
+    expect(() => ntfy.validateConfiguration({ ...configurationValid, tags })).toThrowError(
+      '"tags" contains an invalid value',
     );
   });
 
@@ -581,7 +585,22 @@ describe('rich notification fields', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('click'));
   });
 
+  test('trigger should send plain http icon and click URLs', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      icon: 'http://example.test/icon.png',
+      click: 'http://example.test/click',
+    };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.trigger(container);
+    expect(axios.mock.calls[0][0].data).toMatchObject({
+      icon: 'http://example.test/icon.png',
+      click: 'http://example.test/click',
+    });
+  });
+
   test('trigger should keep the payload unchanged when no rich fields are set', async () => {
+    const warn = useWarnLog();
     ntfy.configuration = configurationValid;
     axios.mockResolvedValue({ data: { id: 'msg1' } });
     await ntfy.trigger(container);
@@ -593,6 +612,7 @@ describe('rich notification fields', () => {
     for (const key of ['markdown', 'tags', 'icon', 'click']) {
       expect(data).not.toHaveProperty(key);
     }
+    expect(warn).not.toHaveBeenCalled();
   });
 
   test('trigger should not send markdown when it is false', async () => {

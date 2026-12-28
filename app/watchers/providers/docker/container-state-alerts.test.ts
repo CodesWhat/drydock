@@ -289,6 +289,19 @@ describe('ContainerStateAlertTracker event time (catch-up events)', () => {
     tracker.dispose();
   });
 
+  test.each([
+    { label: 'exactly the settle delay apart', offsets: [0, STATE_ALERT_SETTLE_MS] },
+    { label: 'measured from the latest of out-of-order times', offsets: [1000, 0, 2000] },
+  ])('events $label belong to one crash', async ({ offsets }) => {
+    const { tracker, emit } = build();
+    for (const offset of offsets) {
+      tracker.observe(dockerEvent('die', { exitCode: '1' }), at(offset));
+    }
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(1);
+    tracker.dispose();
+  });
+
   test('one tick of crashes inside the window, by event time, is a restart loop', async () => {
     const { tracker, emit } = build();
     for (let i = 0; i < 3; i += 1) {
