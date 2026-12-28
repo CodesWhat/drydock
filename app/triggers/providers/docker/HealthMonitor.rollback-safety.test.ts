@@ -129,6 +129,7 @@ function createDockerApi(
 
 function createRealDocker(log: ReturnType<typeof createLog>) {
   const docker = new Docker();
+  docker.postStartLivenessGraceMs = 0;
   docker.log = log as never;
   docker.configuration = { autoremovetimeout: 1000 } as never;
   vi.spyOn(docker.runtimeConfigManager, 'getCloneRuntimeConfigOptions').mockResolvedValue({});
@@ -464,6 +465,45 @@ describe('rollbacks are recorded as operations so state alerts stay quiet', () =
       phase: 'rollback-failed',
       lastError: expect.stringContaining('is not running after the rollback'),
     });
+    controller.abort();
+  });
+});
+
+describe('rollback waits to see the restored container stay up', () => {
+  test('records an error when the restored container crash-loops', async () => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi();
+    const getContainer = dockerApi.getContainer.getMockImplementation()!;
+    dockerApi.getContainer.mockImplementation((idOrName: string) => {
+      const found = getContainer(idOrName);
+      if (!state.created?.running) {
+        return found;
+      }
+      return {
+        ...found,
+        inspect: async () => ({
+          ...(await found.inspect()),
+          RestartCount: 3,
+          State: { Running: true, Restarting: true, ExitCode: 1 },
+        }),
+      };
+    });
+    const docker = createRealDocker(log);
+    docker.postStartLivenessGraceMs = 100;
+    const controller = arm(dockerApi, docker, log);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'auto-rollback',
+        status: 'error',
+        details: expect.stringContaining('is restarting repeatedly after start'),
+      }),
+    );
+    expect(mockInsertAudit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'auto-rollback', status: 'success' }),
+    );
     controller.abort();
   });
 });

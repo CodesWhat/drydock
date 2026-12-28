@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { isRollbackContainerName } from '../../../model/container.js';
+import { POST_START_LIVENESS_GRACE_MS } from '../../../updates/post-start-liveness.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import {
@@ -487,7 +488,8 @@ async function executeSelfUpdateTransition(
   const helperDockerApi = observedHelperRuntime?.dockerApi ?? dockerApi;
   const finalizeUrl = dependencies.resolveFinalizeUrl();
   const finalizeSecret = dependencies.resolveFinalizeSecret(selfUpdateOperationId);
-  const helperImage = (await dependencies.resolveHelperImage?.()) ?? newImage;
+  const helperImage =
+    observedHelperRuntime?.helperImage ?? (await dependencies.resolveHelperImage?.()) ?? newImage;
 
   let hostConfig: SelfUpdateHelperContainerCreateOptions['HostConfig'];
   if (observedHelperRuntime) {
@@ -599,6 +601,7 @@ async function executeSelfUpdateTransition(
     `DD_SELF_UPDATE_START_TIMEOUT_MS=${SELF_UPDATE_START_TIMEOUT_MS}`,
     `DD_SELF_UPDATE_HEALTH_TIMEOUT_MS=${SELF_UPDATE_HEALTH_TIMEOUT_MS}`,
     `DD_SELF_UPDATE_POLL_INTERVAL_MS=${SELF_UPDATE_POLL_INTERVAL_MS}`,
+    `DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS=${POST_START_LIVENESS_GRACE_MS}`,
   ];
 
   const tcpEnv =

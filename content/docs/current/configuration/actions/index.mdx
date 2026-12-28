@@ -205,7 +205,13 @@ services:
 
 ## Post-start liveness check
 
-After Docker's `start()` call returns, the new container has been launched but may still exit immediately (bad command, broken entrypoint, missing dependency). For images without a configured `HEALTHCHECK`, the existing health gate is skipped — meaning an immediate exit-on-launch was being silently treated as a successful update. The post-start liveness check closes this gap: drydock sleeps a brief grace period after start, then re-inspects the container. If the container is no longer running, the update is treated as a failure and the existing rollback machinery takes over.
+After Docker's `start()` call returns, the new container has been launched but may still exit immediately (bad command, broken entrypoint, missing dependency). Drydock waits a short grace period after start and then inspects the container again. If it is no longer running, the update fails and the existing rollback takes over.
+
+The check applies to Docker and Docker Compose updates, Portainer redeploys and self-updates (including `dd.update.mode=infrastructure` containers).
+
+A container that has to be restored after a failed update gets the same check. If the restored container doesn't stay up either, the rollback is reported as failed. This also covers automatic rollback, and an update that was interrupted by a Drydock restart is checked before the previous container is removed.
+
+A restart policy can hide a crash, because Docker reports a restarting container as running. When the container is restarting or has already restarted, Drydock waits again (the grace period, and at least 5 seconds) and fails the update only if the container is down, still restarting or has restarted again. A container that exits once on first start and then stays up still counts as updated.
 
 | Env var | Required | Description | Default |
 | --- | :---: | --- | --- |
@@ -218,7 +224,11 @@ After Docker's `start()` call returns, the new container has been launched but m
 - Positive integer ≥ 100 → wait this many milliseconds, then re-inspect.
 - Values between 1 and 99 (inclusive) → drydock fails fast at startup with a descriptive error (minimum enforced to prevent accidental near-zero values that would be indistinguishable from `0`).
 
-The check is conservative: inspect failures are warned-and-tolerated (Drydock cannot prove the container died) and the check only converts a "definitively exited" state into a failure. Containers that pass the grace window continue to the health gate as normal.
+A failed inspect is logged and tolerated, since Drydock can't prove the container died, and fields the Docker API leaves out (some proxies and Podman) are ignored. Containers that pass the check continue to the health gate as normal. Differences by action:
+
+- **Docker Compose** restores the previous container when the check fails. `post_start` hooks run right after start, before the check, and run again on a restored container. Containers that borrow the service's network or volumes are pointed at the restored container. Services that were stopped stay stopped and aren't checked. There's no health gate on this path. Every container that is recreated adds the grace period to the update.
+- **Portainer** lists the service again after the grace period and expects the same containers to still be running. It reads restart counts when the Docker API allows inspect. If the containers changed or restarted it keeps waiting until `REDEPLOYTIMEOUT`, then restores the previous stack. The waits end at that timeout, and a listing that fails is retried until then. A redeploy picked up again after a Drydock restart is checked the same way.
+- **Self-update** checks containers without a `HEALTHCHECK` before it removes the old one. There a failed inspect is retried, and if it keeps failing the old container is restored. The grace period is capped at a quarter of the helper completion timeout, and the check stops early enough to leave time for the rollback. The helper for an infrastructure container runs the same image as the Drydock that starts it, even if the tag has moved since.
 
 ```yaml
 services:

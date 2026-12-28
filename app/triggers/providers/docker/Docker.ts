@@ -47,6 +47,7 @@ import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
+import { POST_START_LIVENESS_GRACE_MS } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -538,6 +539,8 @@ function pickOrchestratorCallbacks<K extends keyof DockerTriggerOrchestrator>(
 class Docker<
   TConfiguration extends DockerTriggerConfiguration = DockerTriggerConfiguration,
 > extends Trigger<TConfiguration> {
+  postStartLivenessGraceMs: number = POST_START_LIVENESS_GRACE_MS;
+
   public strictAgentMatch = true;
 
   registryResolver: RegistryResolver;
@@ -2381,6 +2384,27 @@ class Docker<
     return `container:${localRuntime.identity.id}`;
   }
 
+  /**
+   * The image ID the controller itself runs. Its tag can be moved to an older
+   * build, whose helper would skip checks this controller counts on.
+   */
+  private async resolveControllerImageId(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<string | undefined> {
+    try {
+      const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
+        inspect: () => Promise<{ Image?: unknown }>;
+      };
+      return normalizeNonEmptyString((await handle.inspect()).Image);
+    } catch (error: unknown) {
+      this.log.warn(
+        `Unable to resolve the controller image ID, using its tag for the helper (${getErrorMessage(error)})`,
+      );
+      return undefined;
+    }
+  }
+
   async resolveObservedHelperRuntime(context, container): Promise<SelfUpdateObservedHelperRuntime> {
     if (normalizeNonEmptyString(container?.agent)) {
       throw new Error('Infrastructure helper updates are unsupported for agent-owned watchers');
@@ -2433,9 +2457,14 @@ class Docker<
     if (targetInspect.Id !== targetId || inspectedName !== targetName) {
       throw new Error('Infrastructure target identity does not match the local Docker daemon');
     }
+    const helperImage = await this.resolveControllerImageId(
+      stableDockerApi,
+      localRuntime.identity.id,
+    );
     return {
       dockerApi: stableDockerApi,
       networkMode: `container:${localRuntime.identity.id}`,
+      ...(helperImage ? { helperImage } : {}),
     };
   }
 

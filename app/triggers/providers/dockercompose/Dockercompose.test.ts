@@ -265,6 +265,7 @@ describe('Dockercompose Trigger', () => {
     };
 
     trigger = new Dockercompose();
+    trigger.postStartLivenessGraceMs = 0;
     trigger.log = mockLog;
     trigger.resetHostToContainerBindMountCache();
     trigger.configuration = {

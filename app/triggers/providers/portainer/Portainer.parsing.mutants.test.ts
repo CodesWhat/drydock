@@ -26,6 +26,7 @@ vi.mock('../../../registry/index.js', () => ({
 
 function makeTrigger() {
   const trigger = new Portainer();
+  trigger.postStartLivenessGraceMs = 0;
   trigger.configuration = {
     url: 'https://portainer.lan',
     apikey: 'secret',

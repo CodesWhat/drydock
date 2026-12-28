@@ -20,6 +20,7 @@ The trigger will:
 - Create the new container
 - Start the new container (if the previous one was running)
 - Run `post_start` hooks declared on the updated service (if any)
+- [Check that the container stays up](/docs/configuration/actions#post-start-liveness-check), restoring the previous container if it doesn't
 - Remove the previous image (optionally)
 
 ## Variables

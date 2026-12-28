@@ -45,6 +45,7 @@ If any step fails, drydock attempts to restore the previous state:
 - If new container creation fails, the old container is renamed back to its original name
 - If the helper container fails to spawn, the new container is removed and the old container is renamed back
 - If the new container fails to start, the helper restarts the old container
+- If the new container has no `HEALTHCHECK` and exits or keeps restarting within the [post-start liveness check](/docs/configuration/actions#post-start-liveness-check), the helper restores the old container
 
 ## SSE acknowledgment
 

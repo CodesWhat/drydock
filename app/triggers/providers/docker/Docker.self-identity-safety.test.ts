@@ -858,6 +858,47 @@ describe('Drydock self identity safety boundary', () => {
     });
   });
 
+  test.each([
+    [
+      'the image ID the controller runs',
+      () => Promise.resolve({ Image: 'sha256:controller' }),
+      { helperImage: 'sha256:controller' },
+    ],
+    ['no image ID when the controller inspect has none', () => Promise.resolve({}), {}],
+    [
+      'no image ID when the controller cannot be inspected',
+      () => Promise.reject(new Error('proxy denied')),
+      {},
+    ],
+  ])('hands the helper %s', async (_label, inspectController, expected) => {
+    const targetInspect = { Id: 'target-id', Name: '/target' };
+    const stableDockerApi = {
+      ...createInspectingDockerApi({}),
+      createContainer: vi.fn(),
+      getContainer: vi.fn((id: string) => ({
+        inspect: id === 'local-drydock-id' ? inspectController : async () => targetInspect,
+      })),
+    };
+    const prodWatcher = createDirectWatcher(stableDockerApi);
+    const state = mockGetState();
+    mockGetState.mockReturnValue({ ...state, watcher: { 'docker.prod': prodWatcher } });
+    vi.spyOn(docker, 'getWatcher').mockReturnValue(prodWatcher as never);
+    docker.selfUpdateOrchestrator.resolveSelfContainerIdentity = vi
+      .fn()
+      .mockResolvedValue({ id: 'local-drydock-id', name: 'drydock' });
+
+    await expect(
+      docker.resolveObservedHelperRuntime(
+        { currentContainerSpec: { ...targetInspect, HostConfig: {} } },
+        { watcher: 'prod' },
+      ),
+    ).resolves.toEqual({
+      dockerApi: stableDockerApi,
+      networkMode: 'container:local-drydock-id',
+      ...expected,
+    });
+  });
+
   test('wires the orchestrator stable-runtime callback to the Docker trigger', async () => {
     const runtime = {
       dockerApi: { createContainer: vi.fn() },

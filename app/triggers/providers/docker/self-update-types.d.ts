@@ -93,6 +93,7 @@ export interface SelfUpdateDockerApi {
 export interface SelfUpdateObservedHelperRuntime {
   dockerApi: SelfUpdateDockerApi;
   networkMode: string;
+  helperImage?: string;
 }
 
 export interface SelfUpdateExecutionContext {

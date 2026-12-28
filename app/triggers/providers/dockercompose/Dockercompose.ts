@@ -17,6 +17,7 @@ import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../../../runtime/paths.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
+import { verifyContainerStillRunning } from '../../../updates/post-start-liveness.js';
 import {
   buildComposeFileLockKeys,
   buildComposeProjectLockKey,
@@ -355,6 +356,12 @@ type ComposeRuntimeRefreshOptions = {
     imageIdentity?: string,
     options?: PostPullHookOptions,
   ) => Promise<void>;
+};
+
+type ComposePostStartHook = {
+  run: () => Promise<void>;
+  /** The run against the replacement; a failure is reported once the refresh is done. */
+  replacementRun?: Promise<void>;
 };
 
 /**
@@ -1076,6 +1083,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * to tell it apart from an update that was silently skipped.
    */
   _stagedEnvTagContainerKeys = new Set<string>();
+  /** post_start hooks of the updates in flight, run by the refresh right after start. */
+  private _pendingPostStartHooks = new WeakMap<object, ComposePostStartHook>();
 
   get _composeCacheMaxEntries() {
     return this._composeFileParser._composeCacheMaxEntries;
@@ -2428,20 +2437,30 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       postPullHook,
     );
 
-    await this.maybeRunPerServiceComposeRefresh(
-      requiredComposeCtx,
-      container,
-      composeUpdateOptions,
-    );
+    const postStartHook: ComposePostStartHook = {
+      run: () =>
+        this.runServicePostStartHooks(
+          container,
+          requiredComposeCtx.service,
+          requiredComposeCtx.serviceDefinition,
+        ),
+    };
+    this._pendingPostStartHooks.set(container, postStartHook);
+    try {
+      await this.maybeRunPerServiceComposeRefresh(
+        requiredComposeCtx,
+        container,
+        composeUpdateOptions,
+      );
+    } finally {
+      this._pendingPostStartHooks.delete(container);
+    }
     if (!this.configuration.dryrun) {
       requiredComposeCtx.onRuntimeUpdateApplied?.();
     }
 
-    await this.runServicePostStartHooks(
-      container,
-      requiredComposeCtx.service,
-      requiredComposeCtx.serviceDefinition,
-    );
+    // Already run if the refresh started a replacement; this reports how it went.
+    await (postStartHook.replacementRun ?? postStartHook.run());
 
     if (this.configuration.dryrun) {
       this.markRequestedOperationDryRun(container, runtimeContext);
@@ -4630,9 +4649,22 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         container,
         logContainer,
         explicitEndpointMacAddresses,
-        undefined,
+        await this.resolveRestoreRuntimeConfig(
+          dockerApi,
+          originalContainerSpec,
+          originalImage,
+          logContainer,
+        ),
         inlineConfigs,
       );
+      const dependentFailures = originalContainerSpec.State?.Running
+        ? await this.settleRestoredContainer(
+            dockerApi,
+            originalContainerSpec.Id,
+            container,
+            logContainer,
+          )
+        : [];
       logContainer.info(
         `Original container ${containerName} restored successfully after failed update`,
       );
@@ -4640,7 +4672,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         status: 'rolled-back',
         phase: 'rolled-back',
         rollbackReason: COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
-        lastError,
+        lastError:
+          dependentFailures.length > 0
+            ? `${lastError}; dependents_recreate_failed: ${dependentFailures.join('; ')}`
+            : lastError,
       };
     } catch (rollbackError: unknown) {
       logContainer.warn(
@@ -4664,6 +4699,73 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         lastError,
       };
     }
+  }
+
+  /**
+   * Finish a restore that started the old image again: run its post_start hook,
+   * make sure it stays up, then point namespace borrowers at its new ID.
+   * Returns the borrowers that could not follow.
+   */
+  private async settleRestoredContainer(
+    dockerApi: DockerApiLike,
+    previousContainerId: string,
+    container,
+    logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
+  ): Promise<string[]> {
+    await this._pendingPostStartHooks
+      .get(container)
+      ?.run()
+      .catch((error: unknown) => {
+        logContainer.warn(
+          `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
+        );
+      });
+    await verifyContainerStillRunning({
+      container: dockerApi.getContainer(container.name),
+      containerName: container.name,
+      graceMs: this.postStartLivenessGraceMs,
+      logger: logContainer,
+    });
+    return this.recreateSharedNamespaceDependents(
+      dockerApi,
+      previousContainerId,
+      container.name,
+      logContainer,
+      container,
+    );
+  }
+
+  /**
+   * A same-tag pull moves the original reference to the candidate, so restoring
+   * from it would recreate the build that just failed. Returns options that pin
+   * the restore to the old image ID unless the reference is known to still name
+   * it. An ID Docker cannot create from then fails the restore.
+   */
+  private async resolveRestoreRuntimeConfig(
+    dockerApi,
+    originalContainerSpec,
+    originalImage: string,
+    logContainer,
+  ) {
+    const originalImageId: string | undefined = originalContainerSpec.Image;
+    if (!originalImageId || originalImage.includes('@')) {
+      return undefined;
+    }
+    try {
+      if ((await dockerApi.getImage(originalImage).inspect()).Id === originalImageId) {
+        return undefined;
+      }
+    } catch {
+      // The reference no longer resolves locally: pin by ID.
+    }
+    const runtimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+      dockerApi,
+      originalContainerSpec,
+      originalImageId,
+      logContainer,
+      true,
+    );
+    return { ...runtimeConfig, targetImageId: originalImageId };
   }
 
   /**
@@ -4916,6 +5018,22 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
       if (currentContainerSpec.State.Running) {
         await this.startContainer(newContainer, container.name, logContainer);
+        // The service may need its hook to stay up, so it cannot wait for the check.
+        const postStartHook = this._pendingPostStartHooks.get(container);
+        if (postStartHook) {
+          postStartHook.replacementRun = postStartHook.run();
+          await postStartHook.replacementRun.catch((error: unknown) => {
+            logContainer.warn(
+              `Compose post_start hook for ${container.name} failed (${getErrorMessage(error)})`,
+            );
+          });
+        }
+        await verifyContainerStillRunning({
+          container: newContainer as DockerContainerHandle,
+          containerName: container.name,
+          graceMs: this.postStartLivenessGraceMs,
+          logger: logContainer,
+        });
       }
       return keptMovedTagAudit;
     } catch (recreateError: unknown) {

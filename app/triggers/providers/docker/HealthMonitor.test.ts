@@ -1388,6 +1388,7 @@ describe('HealthMonitor', () => {
     ]);
 
     var composeTrigger = new Dockercompose();
+    composeTrigger.postStartLivenessGraceMs = 0;
     var pullImageSpy = vi.spyOn(composeTrigger, 'pullImage').mockResolvedValue(undefined);
     composeTrigger.log = { ...createMockLog(), child: vi.fn().mockReturnThis() } as any;
     composeTrigger.configuration = {
@@ -1493,6 +1494,7 @@ describe('HealthMonitor', () => {
     ]);
 
     var composeTrigger = new Dockercompose();
+    composeTrigger.postStartLivenessGraceMs = 0;
     var pullImageSpy = vi.spyOn(composeTrigger, 'pullImage').mockResolvedValue(undefined);
     composeTrigger.log = { ...createMockLog(), child: vi.fn().mockReturnThis() } as any;
     composeTrigger.configuration = {

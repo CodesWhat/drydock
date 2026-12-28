@@ -39,6 +39,7 @@ afterEach(() => {
 function makeTrigger(options: { skipEndpointVerification?: boolean } = {}) {
   mockGetSecurityConfiguration.mockReset();
   const trigger = new Portainer();
+  trigger.postStartLivenessGraceMs = 0;
   trigger.configuration = {
     url: 'http://portainer.lan',
     apikey: 'secret',
@@ -957,5 +958,75 @@ describe('update lock keys', () => {
   ])('adds keys for %s', (_label, labels, added) => {
     const keys = makeTrigger().getUpdateLockKeys({ name: 'pihole', watcher: 'local', labels });
     expect(keys.slice(1)).toStrictEqual(added);
+  });
+});
+
+describe('recovery confirms the stack stays up before a terminal status', () => {
+  function reached(
+    phase: 'portainer-target' | 'portainer-restore',
+    overrides: { recovery?: Record<string, unknown>; stack?: Record<string, unknown> } = {},
+  ) {
+    const onTarget = phase === 'portainer-target';
+    const run = makeRecoveryRun({
+      phase,
+      stackFile: composeFile(onTarget ? TARGET : ORIGINAL),
+      replicas: [onTarget ? targetReplica() : makeReplica()],
+      ...overrides,
+    });
+    run.trigger.postStartLivenessGraceMs = 2000;
+    return run;
+  }
+
+  test.each([
+    ['portainer-target', TARGET, 'sha256:new', SUCCEEDED],
+    ['portainer-restore', ORIGINAL, 'sha256:old', ROLLED_BACK],
+  ] as const)('%s waits for the running service to stay up', async (phase, image, id, outcome) => {
+    const run = reached(phase);
+
+    await run.reconcile();
+
+    expect(run.wait.mock.calls[0][2]).toMatchObject({ targetImage: image, targetImageId: id });
+    expect(run.redeploy).not.toHaveBeenCalled();
+    expect(run.terminal).toHaveBeenCalledWith('op-1', outcome);
+  });
+
+  test('restores the original stack when the target does not stay up', async () => {
+    const run = reached('portainer-target');
+    run.wait.mockRejectedValueOnce(new Error('did not converge'));
+
+    await expect(run.reconcile()).rejects.toThrow(
+      'Portainer recovery found the updated service unstable for operation op-1: did not converge (restored the original stack)',
+    );
+
+    expect(run.update.mock.calls).toStrictEqual([
+      ['op-1', { phase: 'portainer-restore', portainerRecovery: run.recovery }],
+    ]);
+    expect(run.redeploy.mock.calls).toStrictEqual([[run.stack, composeFile(ORIGINAL), []]]);
+    expect(run.wait.mock.calls[1][2]).toMatchObject({
+      targetImage: ORIGINAL,
+      targetImageId: 'sha256:old',
+    });
+    expect(run.terminal).not.toHaveBeenCalled();
+  });
+
+  test('says so when the restore of an unstable target also fails', async () => {
+    const run = reached('portainer-target');
+    run.wait.mockRejectedValueOnce(new Error('did not converge'));
+    run.redeploy.mockRejectedValue(new Error('put refused'));
+
+    await expect(run.reconcile()).rejects.toThrow(
+      '(Portainer recovery restore failed: put refused)',
+    );
+    expect(run.redeploy).toHaveBeenCalledTimes(1);
+  });
+
+  test('records nothing when the restored service does not stay up', async () => {
+    const run = reached('portainer-restore');
+    run.wait.mockRejectedValueOnce(new Error('still restarting'));
+
+    await expect(run.reconcile()).rejects.toThrow('still restarting');
+
+    expect(run.redeploy).not.toHaveBeenCalled();
+    expect(run.terminal).not.toHaveBeenCalled();
   });
 });
