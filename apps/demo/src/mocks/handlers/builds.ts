@@ -1,5 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import type { Build, BuildCapabilities, BuildLogLine, BuildSummary } from '@/services/builds';
+import { containers } from '../data/containers';
+import { startOperation, updateRejection } from '../data/operations';
 import { publishDemoEvent } from '../events';
 import { readJsonRecord } from './json';
 
@@ -29,6 +31,7 @@ function example(
   tag: string,
   status: 'succeeded' | 'failed' | 'running',
   age: number,
+  { base, copy } = { base: 'nginx:alpine', copy: 'index.html /usr/share/nginx/html/' },
 ): Build {
   const startedAt = new Date(Date.now() - age).toISOString();
   const finishedAt = status === 'running' ? null : new Date(Date.now() - age + 3500).toISOString();
@@ -53,8 +56,8 @@ function example(
     tagCurrentImageId: imageId,
     imageSize: success ? 48332800 : null,
     sourceType: 'dockerfile',
-    dockerfile: 'FROM nginx:alpine\nCOPY index.html /usr/share/nginx/html/',
-    files: error ? [] : [{ path: 'index.html', content: 'Hello from Drydock' }],
+    dockerfile: `FROM ${base}\nCOPY ${copy}`,
+    files: error ? [] : [{ path: copy.split(' ')[0], content: 'Hello from Drydock' }],
     gitUrl: null,
     gitRef: null,
     gitSubdirectory: null,
@@ -71,7 +74,7 @@ function example(
     steps: [
       {
         id: '1',
-        name: '[1/2] FROM nginx:alpine',
+        name: `[1/2] FROM ${base}`,
         state: 'cached',
         startedAt,
         finishedAt: startedAt,
@@ -81,7 +84,7 @@ function example(
       },
       {
         id: '2',
-        name: '[2/2] COPY index.html /usr/share/nginx/html/',
+        name: `[2/2] COPY ${copy}`,
         state: error ? 'failed' : success ? 'done' : 'running',
         startedAt,
         finishedAt,
@@ -90,9 +93,7 @@ function example(
         warnings: [],
       },
     ],
-    bases: [
-      { reference: 'nginx:alpine', digest: null, changed: id === 'abc1', checkedAt: finishedAt },
-    ],
+    bases: [{ reference: base, digest: null, changed: id === 'abc1', checkedAt: finishedAt }],
     pushes: [],
     logTruncated: false,
     cursor: 2,
@@ -103,13 +104,18 @@ function example(
       push: disabled,
       tag: disabled,
       rebuild: finishedAt ? allowed : disabled,
+      recreate: success ? allowed : disabled,
     },
   };
 }
 
 const builds = [
   example('abc2', 'docs:preview', 'failed', 60000),
-  example('abc1', 'docs:stable', 'succeeded', 3600000),
+  // Tagged like a demo container, so there is something to recreate.
+  example('abc1', 'searxng/searxng:2024.11.1', 'succeeded', 3600000, {
+    base: 'searxng/searxng:latest',
+    copy: 'settings.yml /etc/searxng/',
+  }),
 ];
 const missing = () => HttpResponse.json({ error: 'Build not found' }, { status: 404 });
 
@@ -225,6 +231,25 @@ export const buildHandlers = [
   http.post(`${root}/:id/rebuild`, ({ params }) => {
     const build = builds.find((item) => item.id === params.id);
     return build ? start(build.tag, build.id, build.dockerfile) : missing();
+  }),
+  http.post(`${root}/:id/recreate`, async ({ params, request }) => {
+    const build = builds.find((item) => item.id === params.id);
+    if (!build) return missing();
+    const body = await readJsonRecord(request);
+    if (!build.actions.recreate.allowed || body?.imageId !== build.imageId)
+      return HttpResponse.json({ error: 'The built image is not available' }, { status: 409 });
+    const requested = body.containers;
+    if (!Array.isArray(requested) || !requested.length)
+      return HttpResponse.json({ error: 'Choose a container' }, { status: 400 });
+    const data = requested.map((containerId: string) => {
+      const container = containers.find((candidate) => candidate.id === containerId);
+      if (!container) return { containerId, name: containerId, error: 'Container not found' };
+      const { name } = container;
+      const rejection = updateRejection(container, true);
+      if (rejection) return { containerId, name, error: rejection.message };
+      return { containerId, name, operationId: startOperation(container, true, build.imageId) };
+    });
+    return HttpResponse.json({ data }, { status: 202 });
   }),
   http.post(`${root}/:id/cancel`, ({ params }) => {
     const build = builds.find((item) => item.id === params.id);

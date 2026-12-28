@@ -2,6 +2,7 @@ import { getRollbackDefaults } from '../../../configuration/index.js';
 import type { ContainerBackupScope } from '../../../util/backup.js';
 import { parseEnvNonNegativeInteger } from '../../../util/parse.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { registerRollbackMonitor } from './rollback-monitor-registry.js';
 
 type RollbackMonitorLogger = {
@@ -205,11 +206,13 @@ class RollbackMonitor {
     return defaultValue;
   }
 
+  /** `expectedContainerId`, when given, is the only container the monitor may be armed for. */
   async start(
     dockerApi: unknown,
     container: RollbackContainer,
     rollbackConfig: RollbackConfig,
     logContainer: RollbackMonitorLogger,
+    expectedContainerId?: string,
   ) {
     const livenessWindow = rollbackConfig.livenessWindow ?? 0;
     if (!rollbackConfig.autoRollback && livenessWindow <= 0) {
@@ -222,7 +225,18 @@ class RollbackMonitor {
       return;
     }
 
-    const newContainerSpec = await this.inspectContainer(newContainer, logContainer);
+    const inspection = this.inspectContainer(newContainer, logContainer);
+    // A recreation from a build arms this under its update lock, which a stalled read must
+    // not keep.
+    const newContainerSpec = await (expectedContainerId === undefined
+      ? inspection
+      : readWithDeadline(inspection, 'Inspect of recreated container'));
+    if (expectedContainerId !== undefined && newContainerSpec?.Id !== expectedContainerId) {
+      logContainer.warn(
+        'The recreated container has been replaced again — skipping health monitoring',
+      );
+      return;
+    }
     if (!this.wasRunningBeforeUpdate(container, newContainerSpec)) {
       // A rollback restores the pre-update running state, and a container that
       // was stopped before the update is stopped now by design. Watching it

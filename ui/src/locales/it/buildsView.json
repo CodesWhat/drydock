@@ -237,6 +237,22 @@
       "done": "Spinto a {destination}",
       "digest": "Digest",
       "invalid": "Inserisci un repository e un tag, come ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "Seleziona {name}",
+      "button": "Ricrea {count} container | Ricrea {count} container",
+      "title": "Ricreare i container?",
+      "body": "Ricrea su {host} da {tag}, immagine {id}: {names}. Ogni container si arresta e si riavvia.",
+      "accept": "Ricrea",
+      "started": "Ricreazione richiesta",
+      "running": "Ricreazione in corso",
+      "done": "Fatto",
+      "failed": "Non riuscito",
+      "failedWith": "Non riuscito: {error}",
+      "rolledBack": "Ripristinato",
+      "rolledBackWith": "Ripristinato: {error}",
+      "skipped": "Saltato",
+      "dryRun": "Simulazione completata: {name} non è stato sostituito"
     }
   }
 }

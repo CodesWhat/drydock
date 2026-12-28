@@ -64,6 +64,22 @@ export function isLocalBuildContainer(container: Pick<Container, 'image'> | unde
   return container?.image?.isLocalImage === true;
 }
 
+/** Whether the image a container runs can be pulled again from a registry. */
+export function hasRegistryCopy(container: Pick<Container, 'image'>): boolean {
+  return container.image.isLocalImage !== true && Boolean(container.image.digest?.repo);
+}
+
+export const REGISTRY_DIGEST_REQUIRED_MESSAGE =
+  'A local image ID cannot satisfy the required registry digest policy';
+
+/** Whether the update policy only admits an image a registry digest identifies. */
+export function requiresRegistryDigest(container: Container): boolean {
+  const pinnedDigest = container.approvedDigest || container.dispatchedDigest;
+  const maturityGated =
+    container.maturityAdmission || container.updatePolicy?.maturityMode === 'mature';
+  return Boolean(pinnedDigest || container.securityFastLane || maturityGated);
+}
+
 export const LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE =
   'This container runs a locally built image. A base image update is notification-only; rebuild the image to apply it.';
 
@@ -338,6 +354,15 @@ export interface ApprovedDigest {
   indexDigest?: string;
 }
 
+/** The confirmed local build a container is being recreated from (see `Container.buildRecreate`). */
+export interface BuildRecreateMarker {
+  buildId: string;
+  imageId: string;
+  tag: string;
+  /** The admin who asked, for the audit row written when the operation ends. */
+  actor: string;
+}
+
 export interface Container {
   id: string;
   name: string;
@@ -441,6 +466,12 @@ export interface Container {
    * binds the install to this digest. Absent for a tag-only approval and every other update path.
    */
   approvedDigest?: ApprovedDigest;
+  /**
+   * Never on the stored container record: the local build an admin chose to recreate this
+   * container from, attached to the dispatched copy. That copy is the queued operation's
+   * snapshot, so startup recovery never replays the recreation as a registry update.
+   */
+  buildRecreate?: BuildRecreateMarker;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
   // Attached by the container API only, never persisted: the auto-rollback settings once each
   // dd.rollback.* label is resolved against its DD_ROLLBACK_* default.

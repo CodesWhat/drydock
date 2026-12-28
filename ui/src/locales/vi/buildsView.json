@@ -237,6 +237,22 @@
       "done": "Đã đẩy đến {destination}",
       "digest": "Digest",
       "invalid": "Nhập kho lưu trữ và thẻ, ví dụ ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "Chọn {name}",
+      "button": "Tạo lại {count} container | Tạo lại {count} container",
+      "title": "Tạo lại các container?",
+      "body": "Tạo lại trên {host} từ {tag}, image {id}: {names}. Mỗi container sẽ dừng rồi khởi động lại.",
+      "accept": "Tạo lại",
+      "started": "Đã yêu cầu tạo lại",
+      "running": "Đang tạo lại",
+      "done": "Xong",
+      "failed": "Thất bại",
+      "failedWith": "Thất bại: {error}",
+      "rolledBack": "Đã khôi phục",
+      "rolledBackWith": "Đã khôi phục: {error}",
+      "skipped": "Đã bỏ qua",
+      "dryRun": "Chạy thử hoàn tất: {name} không bị thay thế"
     }
   }
 }

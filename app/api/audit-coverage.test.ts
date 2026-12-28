@@ -57,6 +57,7 @@ const ROUTES: Record<string, Classification> = {
   'api/builds.ts POST /:id/cancel': at('image-builds/manager.ts', 'image-build-cancel'),
   'api/builds.ts POST /:id/push': at('image-builds/manager.ts', 'image-push'),
   'api/builds.ts POST /:id/rebuild': at('image-builds/manager.ts', 'image-build'),
+  'api/builds.ts POST /:id/recreate': at('updates/build-recreate-audit.ts', 'container-update'),
   'api/builds.ts POST /:id/tag': at('image-builds/manager.ts', 'image-build'),
   'api/cleanup.ts POST /run': at('cleanup/run.ts', 'cleanup'),
   'api/config.ts PATCH /editor/watchers': at('api/config.ts', 'config-written'),

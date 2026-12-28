@@ -237,6 +237,22 @@
       "done": "{destination} へプッシュ完了",
       "digest": "ダイジェスト",
       "invalid": "リポジトリとタグを入力してください。例: ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "{name} を選択",
+      "button": "コンテナを再作成: {count}",
+      "title": "コンテナを再作成しますか？",
+      "body": "{host} で {tag}（イメージ {id}）から再作成します: {names}。各コンテナは一度停止して再起動します。",
+      "accept": "再作成",
+      "started": "再作成をリクエスト済み",
+      "running": "再作成中",
+      "done": "完了",
+      "failed": "失敗",
+      "failedWith": "失敗: {error}",
+      "rolledBack": "ロールバック済み",
+      "rolledBackWith": "ロールバック済み: {error}",
+      "skipped": "スキップ",
+      "dryRun": "ドライランが完了しました：{name} は置き換えられていません"
     }
   }
 }

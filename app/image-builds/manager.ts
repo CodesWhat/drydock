@@ -5,11 +5,20 @@
 import { randomUUID } from 'node:crypto';
 import type Dockerode from 'dockerode';
 import { recordAuditEvent } from '../api/audit-events.js';
+import {
+  areContainerActionsEnabled,
+  CONTAINER_ACTIONS_DISABLED_MESSAGE,
+} from '../api/container-update-dispatch.js';
 import { API_ERROR_CODES } from '../api/error-codes.js';
 import { readPullStream } from '../docker/pull-stream.js';
 import logger from '../log/index.js';
 import type { AuditEntry } from '../model/audit.js';
+import { getContainer } from '../store/container.js';
 import * as store from '../store/image-build.js';
+import {
+  type BuildRecreateOutcome,
+  requestBuildRecreate,
+} from '../updates/request-build-recreate.js';
 import { getErrorMessage } from '../util/error.js';
 import { checkBase, collectBases, type Platform } from './bases.js';
 import { withDeadline } from './deadline.js';
@@ -37,6 +46,7 @@ import {
   listHostWatchers,
 } from './hosts.js';
 import { BuildJournal } from './journal.js';
+import { type BuildRecreatePlan, validateBuildRecreate } from './recreate.js';
 import { canonicalName, parseAuthority } from './reference.js';
 import {
   findCredentialOwner,
@@ -53,6 +63,7 @@ import {
   OWNED_REPOSITORY,
   type PushRequest,
   type RebuildRequest,
+  type RecreateRequest,
 } from './request.js';
 import { type BuildSession, openBuildSession, type SessionServices } from './session.js';
 import { onImageBuildShutdown } from './shutdown.js';
@@ -109,6 +120,7 @@ export interface BuildActions {
   tag: Allowed;
   delete: Allowed;
   rebuild: Allowed;
+  recreate: Allowed;
 }
 
 type StopReason = 'cancel' | 'timeout' | 'shutdown';
@@ -141,6 +153,13 @@ interface Operation {
 
 const allow: Allowed = { allowed: true, reason: null };
 const refuse = (reason: string): Allowed => ({ allowed: false, reason });
+
+function recreateReason(imageReason: string | null, tagged: boolean): string | null {
+  if (!areContainerActionsEnabled()) {
+    return CONTAINER_ACTIONS_DISABLED_MESSAGE;
+  }
+  return imageReason ?? (tagged ? null : 'The tag no longer points to the built image');
+}
 
 function splitTag(reference: string): [repository: string, tag: string] {
   const at = reference.lastIndexOf(':');
@@ -823,6 +842,43 @@ export class BuildManager {
     return build;
   }
 
+  async validateRecreate(
+    id: string,
+    containerIds: readonly string[],
+    expectedDockerApi?: object,
+  ): Promise<BuildRecreatePlan> {
+    this.requireEnabled();
+    this.requireOpen();
+    const build = this.getBuild(id);
+    const host = this.getHost(build.hostId);
+    if (expectedDockerApi !== undefined && host.dockerApi !== expectedDockerApi) {
+      throw conflict('The build host has changed');
+    }
+    return validateBuildRecreate(build, host, containerIds, getContainer);
+  }
+
+  /** Recreate the selected containers from the image this build produced. */
+  async recreate(
+    id: string,
+    { imageId, containers }: RecreateRequest,
+    actor: string,
+  ): Promise<BuildRecreateOutcome[]> {
+    this.requireEnabled();
+    if (this.getBuild(id).imageId !== imageId) {
+      throw conflict('The build result is not the image that was confirmed');
+    }
+    if ([...this.slots].some((slot) => slot.buildId === id)) {
+      throw conflict('Something is running for this build');
+    }
+    // The whole selection is checked before any container is restarted.
+    const plan = await this.validateRecreate(id, containers);
+    return requestBuildRecreate({
+      plan,
+      validate: (buildId, ids, dockerApi) => this.validateRecreate(buildId, ids, dockerApi),
+      actor,
+    });
+  }
+
   cancel(id: string): void {
     this.requireEnabled();
     const build = this.getBuild(id);
@@ -1153,6 +1209,12 @@ export class BuildManager {
       }
       return hostReason ?? (present ? running : 'The built image is no longer on the host');
     };
+    // The tag can have been superseded or be waiting on a conflict, and every recreation
+    // would then be refused.
+    const tagged =
+      present &&
+      (await inspectImage(watcher?.dockerApi as Dockerode, build.tag).catch(() => undefined))
+        ?.Id === build.imageId;
     const decide = (reason: string | null): Allowed => {
       if (!enabled) {
         return refuse(MESSAGES.disabled);
@@ -1169,6 +1231,7 @@ export class BuildManager {
       ),
       delete: decide(running),
       rebuild: decide(rebuildReason(build, host, hostReason)),
+      recreate: decide(recreateReason(imageReason(), tagged)),
     };
   }
 

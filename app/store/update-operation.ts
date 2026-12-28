@@ -30,6 +30,7 @@ import {
   TERMINAL_CONTAINER_UPDATE_OPERATION_STATUSES,
 } from '../model/container-update-operation.js';
 import { daysToMs } from '../model/maturity-policy.js';
+import { auditBuildRecreateResult } from '../updates/build-recreate-audit.js';
 import { toPositiveInteger } from '../util/parse.js';
 import type { Database, Row } from './db/driver.js';
 
@@ -764,7 +765,23 @@ function isInProgressUpdateOperation(
   return operation.status === 'in-progress';
 }
 
+/** Recreations from a build that a dispatcher in this process has yet to finish. */
+const heldRecreations = new Set<string>();
+
+export function holdRecreation(operationId: string): void {
+  heldRecreations.add(operationId);
+}
+
+export function releaseRecreation(operationId: string): void {
+  heldRecreations.delete(operationId);
+}
+
 function isStaleActiveOperation(operation: UpdateOperation, nowMs = Date.now()): boolean {
+  // Expiring a queued row the dispatcher holds would record a result, and the dispatcher
+  // would then run it anyway.
+  if (operation.status === 'queued' && heldRecreations.has(operation.id)) {
+    return false;
+  }
   return nowMs - getOperationTimestamp(operation) > UPDATE_OPERATION_ACTIVE_TTL_MS;
 }
 
@@ -814,13 +831,23 @@ function emitOperationChangedEvent(operation: UpdateOperation): void {
   });
 }
 
+/** The container as subscribers get it, without the admin named in a build recreation. */
+function getLifecycleEventContainer({ container }: UpdateOperation) {
+  if (!container?.buildRecreate) {
+    return container;
+  }
+  const { buildRecreate: _marker, ...visible } = container;
+  return visible as Container;
+}
+
 function buildTerminalLifecycleEventBase(operation: UpdateOperation, batchId?: string) {
+  const container = getLifecycleEventContainer(operation);
   return {
     operationId: operation.id,
     ...(operation.containerId ? { containerId: operation.containerId } : {}),
     containerName: operation.containerName,
     ...(batchId ? { batchId } : {}),
-    ...(operation.container ? { container: operation.container } : {}),
+    ...(container ? { container } : {}),
     ...(operation.newContainerId ? { newContainerId: operation.newContainerId } : {}),
     ...(operation.phase === 'dryrun' ? { phase: 'dryrun' as const } : {}),
   };
@@ -1513,6 +1540,7 @@ export function markOperationTerminal(
 
   if (updated) {
     emitTerminalLifecycleEvent(updated, preBatchId);
+    auditBuildRecreateResult(updated);
   }
 
   // After writing terminal state, check if this was the last active operation in the batch.

@@ -1,5 +1,8 @@
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { containers } from './data/containers';
+import { resetOperations } from './data/operations';
+import { subscribeDemoEvents } from './events';
 import { agentHandlers } from './handlers/agents';
 import { buildHandlers } from './handlers/builds';
 import { fontHandlers } from './handlers/fonts';
@@ -231,6 +234,45 @@ test('simulates a new image without retaining build secrets', async () => {
     expect((await fetch(`${url}/log.txt`)).status).toBe(200);
     expect((await fetch(url, { method: 'DELETE' })).status).toBe(204);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('recreates the container on an older image and reports each request', async () => {
+  const root = 'http://localhost/api/v1/builds';
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+  const events: string[] = [];
+  const unsubscribe = subscribeDemoEvents((type) => events.push(type));
+  try {
+    const { data: rows } = await readJson(await fetch(root));
+    const built = rows.find((row: { tag: string }) => row.tag === 'searxng/searxng:2024.11.1');
+    const { data: build } = await readJson(await fetch(`${root}/${built.id}`));
+    expect(build.actions.recreate).toEqual({ allowed: true, reason: null });
+    const container = containers.find((candidate) => candidate.name === 'searxng');
+    const send = (body: unknown, id = built.id) =>
+      fetch(`${root}/${id}/recreate`, { method: 'POST', body: JSON.stringify(body) });
+    expect((await send({}, 'gone')).status).toBe(404);
+    expect((await send({ imageId: 'sha256:moved', containers: [container.id] })).status).toBe(409);
+    expect((await send({ imageId: build.imageId, containers: [] })).status).toBe(400);
+    const accepted = await send({ imageId: build.imageId, containers: [container.id, 'gone'] });
+    expect(accepted.status).toBe(202);
+    const { data } = await accepted.json();
+    expect(data).toEqual([
+      { containerId: container.id, name: 'searxng', operationId: expect.any(String) },
+      { containerId: 'gone', name: 'gone', error: 'Container not found' },
+    ]);
+    const { data: again } = await (
+      await send({ imageId: build.imageId, containers: [container.id] })
+    ).json();
+    expect(again[0].error).toBe('Container update already queued');
+    expect((container.image as { id?: string }).id).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect((container.image as { id?: string }).id).toBe(build.imageId);
+    expect(events).toContain('update-operation-changed');
+    expect(events).toContain('container-updated');
+  } finally {
+    unsubscribe();
+    resetOperations();
     vi.useRealTimers();
   }
 });

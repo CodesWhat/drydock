@@ -315,8 +315,22 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     batchId?: string;
   }> = [];
   let abandoned = 0;
+  let closedRecreations = 0;
 
   for (const operation of queued) {
+    // A recreation from a build is confirmed against the build and the containers as they
+    // were then. It is never replayed, least of all as a registry update.
+    if (operation.container?.buildRecreate) {
+      updateOperationStore.markOperationTerminal(operation.id, {
+        status: 'failed',
+        phase: 'failed',
+        lastError:
+          'Recovery abandoned: a recreation from a build does not continue after a restart. Recreate the container from the build again.',
+      });
+      closedRecreations++;
+      continue;
+    }
+
     const container = operation.containerId
       ? (containerStore.getContainer(operation.containerId) as Container | undefined)
       : undefined;
@@ -409,5 +423,5 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     );
   }
 
-  return { resumed: accepted.length, abandoned };
+  return { resumed: accepted.length, abandoned: abandoned + closedRecreations };
 }

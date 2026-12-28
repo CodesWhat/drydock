@@ -108,7 +108,7 @@ export interface Build extends Omit<BuildSummary, 'baseChanged' | 'lastPush'> {
   }[];
   pushes: BuildPush[];
   logTruncated: boolean;
-  actions: Record<'cancel' | 'push' | 'tag' | 'delete' | 'rebuild', Allowed>;
+  actions: Record<'cancel' | 'push' | 'tag' | 'delete' | 'rebuild' | 'recreate', Allowed>;
   cursor: number;
   oldestSeq: number;
 }
@@ -139,6 +139,13 @@ interface Secret {
 interface GitAuth {
   username?: string;
   password: string;
+}
+
+export interface RecreateResult {
+  containerId: string;
+  name: string;
+  operationId?: string;
+  error?: string;
 }
 
 export interface Replace {
@@ -246,6 +253,10 @@ export const pushBuild = (
   id: string,
   body: { registryId: string; repository: string; tag: string; replace?: Replace },
 ) => post<BuildPush>(`${byId(id)}/push`, body);
+export const recreateBuildContainers = (
+  id: string,
+  body: { imageId: string; containers: string[] },
+) => post<RecreateResult[]>(`${byId(id)}/recreate`, body);
 export const tagBuild = (id: string, imageId: string) =>
   post<Build>(`${byId(id)}/tag`, { replace: { imageId } });
 export const rebuildBuild = (id: string, body: RebuildRequest) =>

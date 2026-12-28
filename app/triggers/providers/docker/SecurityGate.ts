@@ -10,12 +10,14 @@ import {
   type CosignTrustMaterial,
   resolveCosignPolicy as resolveCosignPolicyDefault,
 } from '../../../security/cosign-policy.js';
+import type { LocalImageSource } from '../../../security/local-image-source.js';
 import { applyRelativeVerdict, getFreshRunningScan } from '../../../security/relative-gate.js';
-import type {
-  ContainerSecuritySbom,
-  ContainerSecurityScan,
-  ContainerSignatureVerification,
-  ContainerVulnerabilitySummary,
+import {
+  type ContainerSecuritySbom,
+  type ContainerSecurityScan,
+  type ContainerSignatureVerification,
+  type ContainerVulnerabilitySummary,
+  SharedLocalImage,
 } from '../../../security/scan.js';
 import {
   platformFromImageInspect,
@@ -23,6 +25,7 @@ import {
 } from '../../../security/scan-platform.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
@@ -80,12 +83,18 @@ type SecurityGateUpdateContext = {
   newImage: string;
   auth: SecurityScannerRequest['auth'];
   dockerApi?: DockerApiLike;
+  /**
+   * A locally built image, read from the engine instead of a registry. Its results are
+   * never stored as the container's update candidate, which is a registry image.
+   */
+  localImage?: LocalImageSource;
 };
 
 type SecurityScannerRequest = {
   image: string;
   platform?: string;
-  auth: unknown;
+  auth?: unknown;
+  localImage?: LocalImageSource;
   retryTransient?: boolean;
   cosign?: CosignTrustMaterial;
 };
@@ -366,6 +375,8 @@ class SecurityGate {
   async resolveGateModeOverride(
     container: SecurityContainer,
     logContainer?: SecurityGateLogger,
+    /** Set under a recreation's update lock, which a stalled read must not keep. */
+    boundedRead = false,
   ): Promise<'on' | 'off' | undefined> {
     const labelMode = this.getContainerGateModeOverride(container);
     if (labelMode !== 'off') {
@@ -374,7 +385,10 @@ class SecurityGate {
 
     let imageLabels: Record<string, string> | undefined;
     try {
-      imageLabels = await this.readRunningImageLabels(container);
+      const read = this.readRunningImageLabels(container);
+      imageLabels = await (boundedRead
+        ? readWithDeadline(read, 'Inspect of the running image')
+        : read);
     } catch {
       imageLabels = undefined;
     }
@@ -406,12 +420,26 @@ class SecurityGate {
     container: SecurityContainer,
     securityConfiguration: SecurityConfiguration,
     logContainer?: SecurityGateLogger,
+    boundedRead = false,
   ): Promise<'on' | 'off'> {
-    const labelMode = await this.resolveGateModeOverride(container, logContainer);
+    const labelMode = await this.resolveGateModeOverride(container, logContainer, boundedRead);
     if (labelMode) {
       return labelMode;
     }
     return securityConfiguration.gate?.mode ?? 'on';
+  }
+
+  /** Whether an update of this container is scanned and held to the scan's verdict. */
+  async isScanGateActive(
+    container: SecurityContainer,
+    logContainer?: SecurityGateLogger,
+  ): Promise<boolean> {
+    const securityConfiguration = this.securityConfig.getSecurityConfiguration();
+    return (
+      this.shouldRunSecurityGate(securityConfiguration) &&
+      (await this.getEffectiveGateMode(container, securityConfiguration, logContainer, true)) ===
+        'on'
+    );
   }
 
   getGateDisabledAuditDetails(
@@ -427,6 +455,17 @@ class SecurityGate {
     }
 
     return 'Security scan skipped because the effective security gate mode is off';
+  }
+
+  private async persistCandidateState(
+    context: SecurityGateUpdateContext,
+    container: SecurityContainer,
+    securityPatch: SecurityStatePatch,
+    logContainer: SecurityGateLogger,
+  ): Promise<void> {
+    if (!context.localImage) {
+      await this.persistSecurityState(container, securityPatch, logContainer);
+    }
   }
 
   async resolveCosignDecision(
@@ -466,7 +505,8 @@ class SecurityGate {
       logContainer.warn(warning);
     });
     if (decision.action === 'skip') {
-      await this.persistSecurityState(
+      await this.persistCandidateState(
+        context,
         container,
         { slot: 'update', signature: undefined },
         logContainer,
@@ -482,7 +522,8 @@ class SecurityGate {
     }
     if (decision.action === 'error') {
       const reason = `Image signature verification failed: ${decision.error}`;
-      await this.persistSecurityState(
+      await this.persistCandidateState(
+        context,
         container,
         {
           slot: 'update',
@@ -499,6 +540,13 @@ class SecurityGate {
         logContainer,
       );
       throw this.createSecurityFailure('security-signature-failed', reason);
+    }
+
+    if (context.localImage) {
+      throw this.createSecurityFailure(
+        'security-signature-blocked',
+        'Image signature verification is required for this container, and a local build has no registry signature to verify',
+      );
     }
 
     logContainer.info(`Verifying image signature for candidate image ${context.newImage}`);
@@ -560,6 +608,14 @@ class SecurityGate {
   ): Promise<VulnerabilityScanResult> {
     logContainer.info(`Running security scan for candidate image ${context.newImage}`);
 
+    if (context.localImage) {
+      return this.scanners.scanImageForVulnerabilities({
+        image: context.newImage,
+        localImage: context.localImage,
+        retryTransient: true,
+      });
+    }
+
     const { scanImageWithDedup, getTrivyDbUpdatedAt, getScanIntervalMs } = this.scanCache;
 
     const inspected = await this.inspectImage(context.newImage, context.dockerApi);
@@ -619,17 +675,25 @@ class SecurityGate {
     }
 
     logContainer.info(`Generating SBOM for candidate image ${context.newImage}`);
-    const inspected = await this.inspectImage(context.newImage, context.dockerApi);
+    const { localImage } = context;
+    const inspected = localImage
+      ? undefined
+      : await this.inspectImage(context.newImage, context.dockerApi);
     const platform = platformFromImageInspect(inspected);
     const generatedSbom = await this.scanners.generateImageSbom({
       image: context.newImage,
       ...(platform ? { platform } : {}),
-      auth: context.auth,
+      ...(localImage ? { localImage } : { auth: context.auth }),
       formats: securityConfiguration.sbom.formats,
     });
-    const subjectDigest = inspected?.RepoDigests?.[0]?.split('@')[1];
+    const subjectDigest = localImage?.imageId ?? inspected?.RepoDigests?.[0]?.split('@')[1];
     const sbomResult = await this.offloadSbom(generatedSbom, subjectDigest);
-    await this.persistSecurityState(container, { slot: 'update', sbom: sbomResult }, logContainer);
+    await this.persistCandidateState(
+      context,
+      container,
+      { slot: 'update', sbom: sbomResult },
+      logContainer,
+    );
 
     if (sbomResult.status === 'error') {
       this.telemetry.recordSecurityAudit(
@@ -795,14 +859,31 @@ class SecurityGate {
     context: SecurityGateUpdateContext,
     container: SecurityContainer,
     logContainer: SecurityGateLogger,
-    options: { setPhase?: (phase: 'scanning' | 'sbom-generating') => void } = {},
+    options: {
+      setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
+      /** A recreation from a build. `scanRequired` means a blocker was set aside for it. */
+      builtImage?: { scanRequired: boolean; onScanPassed?: () => void };
+    } = {},
   ): Promise<void> {
     const securityConfiguration = this.securityConfig.getSecurityConfiguration();
+    const scanRequired = options.builtImage?.scanRequired === true;
     if (!this.shouldRunSecurityGate(securityConfiguration)) {
+      if (scanRequired) {
+        throw this.createSecurityFailure(
+          'security-scan-blocked',
+          'Security scan blocked update: the built image has to be scanned, and scanning is off',
+        );
+      }
       return;
     }
 
-    const labelMode = await this.resolveGateModeOverride(container, logContainer);
+    const labelMode = scanRequired
+      ? 'on'
+      : await this.resolveGateModeOverride(
+          container,
+          logContainer,
+          options.builtImage !== undefined,
+        );
     const gateMode = labelMode ?? securityConfiguration.gate?.mode ?? 'on';
     if (gateMode === 'off') {
       logContainer.info(
@@ -817,11 +898,14 @@ class SecurityGate {
       return;
     }
 
+    // One export feeds the scanners and the SBOM generator, and this gate owns it.
+    const localImage = context.localImage ? new SharedLocalImage(context.localImage) : undefined;
+    const scanContext = localImage ? { ...context, localImage } : context;
     try {
       options.setPhase?.('scanning');
       let rawScanResult: VulnerabilityScanResult;
       try {
-        rawScanResult = await this.scanImageForUpdate(context, container, logContainer);
+        rawScanResult = await this.scanImageForUpdate(scanContext, container, logContainer);
       } catch (error: unknown) {
         if (error instanceof ScanPlatformMismatchError) {
           // The scanner looked at a different platform than the one that will run, so its
@@ -835,7 +919,8 @@ class SecurityGate {
       }
       const scanResult = this.applyRelativeGate(container, rawScanResult, securityConfiguration);
       if (scanResult !== rawScanResult) {
-        await this.persistSecurityState(
+        await this.persistCandidateState(
+          scanContext,
           container,
           { slot: 'update', scan: scanResult },
           logContainer,
@@ -844,13 +929,17 @@ class SecurityGate {
       if (securityConfiguration.sbom.enabled) {
         options.setPhase?.('sbom-generating');
         await this.maybeGenerateSbomForUpdate(
-          context,
+          scanContext,
           container,
           logContainer,
           securityConfiguration,
         );
       }
-      if (scanResult.status === 'error' && securityConfiguration.availabilityPolicy === 'warn') {
+      if (
+        scanResult.status === 'error' &&
+        securityConfiguration.availabilityPolicy === 'warn' &&
+        !scanRequired
+      ) {
         this.telemetry.recordSecurityAudit(
           'security-scan-skipped',
           container,
@@ -860,13 +949,16 @@ class SecurityGate {
         return;
       }
       await this.evaluateScanOutcome(container, scanResult);
+      options.builtImage?.onScanPassed?.();
     } catch (error: unknown) {
       if (TriggerPipelineError.isTriggerPipelineError(error)) {
         const pipelineError = error as TriggerPipelineError;
         this.recordSecurityFailure(container, pipelineError);
+        // A blocked local build is the user's own image, so it is never removed here.
         if (
           pipelineError.code === 'security-scan-blocked' &&
-          securityConfiguration.prune?.onBlock
+          securityConfiguration.prune?.onBlock &&
+          !context.localImage
         ) {
           try {
             await this.scanCache.pruneImage?.(context.newImage, context.dockerApi);
@@ -876,6 +968,8 @@ class SecurityGate {
         }
       }
       throw error;
+    } finally {
+      await localImage?.release();
     }
   }
 

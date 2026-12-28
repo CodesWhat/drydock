@@ -1,4 +1,5 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import AppLogViewer from '@/components/AppLogViewer.vue';
 import BuildLogPane from '@/components/builds/BuildLogPane.vue';
 import BuildRebuildForm from '@/components/builds/BuildRebuildForm.vue';
@@ -45,6 +46,7 @@ function result(build = makeBuild()) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  setActivePinia(createPinia());
   vi.mocked(pushBuild).mockResolvedValue(push);
   vi.mocked(getAllContainers).mockResolvedValue([]);
 });
@@ -131,7 +133,7 @@ describe('finished builds', () => {
   });
   it('reports progress, failure and a copyable registry digest', async () => {
     const w = result(makeBuild({ pushes: [{ ...push, status: 'running', digest: null }] }));
-    expect(w.get('[role=status]').text()).toContain(push.destination);
+    expect(w.get('[data-test=push-state] [role=status]').text()).toContain(push.destination);
     await w.setProps({
       build: makeBuild({ pushes: [{ ...push, status: 'failed', error: 'offline', digest: null }] }),
     });

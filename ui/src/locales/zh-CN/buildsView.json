@@ -237,6 +237,22 @@
       "done": "已推送到 {destination}",
       "digest": "摘要",
       "invalid": "输入仓库和标签，例如 ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "选择 {name}",
+      "button": "重新创建容器：{count}",
+      "title": "重新创建容器？",
+      "body": "在 {host} 上使用 {tag}（镜像 {id}）重新创建：{names}。每个容器都会停止后重新启动。",
+      "accept": "重新创建",
+      "started": "已请求重新创建",
+      "running": "正在重新创建",
+      "done": "完成",
+      "failed": "失败",
+      "failedWith": "失败：{error}",
+      "rolledBack": "已回滚",
+      "rolledBackWith": "已回滚：{error}",
+      "skipped": "已跳过",
+      "dryRun": "试运行完成：{name} 未被替换"
     }
   }
 }

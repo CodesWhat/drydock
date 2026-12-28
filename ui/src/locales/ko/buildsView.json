@@ -237,6 +237,22 @@
       "done": "{destination}에 푸시 완료",
       "digest": "다이제스트",
       "invalid": "ghcr.io/me/app:1과 같은 레지스트리와 태그를 입력하세요"
+    },
+    "recreate": {
+      "select": "{name} 선택",
+      "button": "컨테이너 다시 만들기: {count}",
+      "title": "컨테이너를 다시 만들까요?",
+      "body": "{host}에서 {tag} 태그의 이미지 {id}(으)로 다시 만듭니다: {names}. 각 컨테이너는 중지된 뒤 다시 시작됩니다.",
+      "accept": "다시 만들기",
+      "started": "다시 만들기 요청됨",
+      "running": "다시 만드는 중",
+      "done": "완료",
+      "failed": "실패",
+      "failedWith": "실패: {error}",
+      "rolledBack": "롤백됨",
+      "rolledBackWith": "롤백됨: {error}",
+      "skipped": "건너뜀",
+      "dryRun": "드라이 런 완료: {name}은(는) 교체되지 않았습니다"
     }
   }
 }
