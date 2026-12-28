@@ -3,6 +3,9 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PickerColumn } from '../../composables/useViewColumnVisibility';
 import { FLEET_TAG_TYPES } from '../../preferences/schema';
+import { preferences } from '../../preferences/store';
+import { getContainerNetworks, getContainerStack } from '../../utils/container-membership';
+import { labelFilterSuggestions, parseLabelFilter } from '../../utils/label-filter';
 import AppIconButton from '../AppIconButton.vue';
 import DataSortControl from '../DataSortControl.vue';
 import DataTableColumnPicker from '../DataTableColumnPicker.vue';
@@ -38,6 +41,9 @@ const {
   filterBouncer,
   filterRegistry,
   filterServer,
+  filterStack,
+  filterNetwork,
+  setNetworkFilter,
   serverNames,
   filterKinds,
   filterHidePinned,
@@ -192,15 +198,42 @@ const fleetFields = computed(() => {
   ];
 });
 
+const namedOptions = (names: readonly string[]) =>
+  [...new Set(names)]
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b))
+    .map((value) => ({ value, label: value }));
+
+const membershipFields = computed(() => [
+  {
+    key: 'stack',
+    label: content('stackField'),
+    model: filterStack,
+    options: namedOptions(
+      containers.value.map((item) => getContainerStack(item, preferences.containers.manualGroups)),
+    ),
+  },
+  {
+    key: 'network',
+    label: content('networkField'),
+    model: filterNetwork,
+    options: namedOptions(containers.value.flatMap((item) => getContainerNetworks(item) ?? [])),
+  },
+]);
+
 const searchFields = computed(() =>
   [
     { key: 'kind', label: content('kindField'), options: kindOptions.value },
     ...dropdowns.value,
     ...fleetFields.value,
+    ...membershipFields.value,
     {
       key: 'label',
       label: dimension('label'),
-      options: (fleet?.labelKeys.value ?? []).map((value) => ({ value, label: value })),
+      options: (fleet ? labelFilterSuggestions(containers.value) : []).map((value) => ({
+        value,
+        label: value,
+      })),
     },
     {
       key: 'pinned',
@@ -214,9 +247,17 @@ function selectFilter(key: string, value: string) {
   if (key === 'kind') {
     if (!filterKinds.value.includes(value)) filterKinds.value = [...filterKinds.value, value];
   } else if (key === 'label' && fleet) {
-    fleet.labelMatch.value = 'exists';
-    fleet.labelValue.value = '';
-    fleet.labelKey.value = value;
+    // A key may itself contain '=', so an exact key wins over the key=value reading.
+    const filter = fleet.labelKeys.value.includes(value)
+      ? ({ key: value, match: 'exists', value: '' } as const)
+      : parseLabelFilter(value);
+    fleet.labelMatch.value = filter.match;
+    fleet.labelValue.value = filter.value;
+    fleet.labelKey.value = filter.key;
+  } else if (key === 'stack') {
+    filterStack.value = value;
+  } else if (key === 'network') {
+    setNetworkFilter(value);
   } else if (key === 'pinned') {
     filterHidePinned.value = true;
   } else {
@@ -245,6 +286,18 @@ const activeFilterChips = computed(() => {
           : t('containerComponents.listContent.fieldValue', { field: field.label, value: label }),
       remove: () => {
         field.model.value = 'all';
+      },
+    });
+  }
+  for (const field of membershipFields.value) {
+    const value = field.model.value;
+    if (!value) continue;
+    chips.push({
+      key: field.key,
+      label: t('containerComponents.listContent.fieldValue', { field: field.label, value }),
+      remove: () => {
+        if (field.key === 'network') setNetworkFilter('');
+        else field.model.value = '';
       },
     });
   }
@@ -313,8 +366,8 @@ function clearSearch() {
       :filtered-count="filteredContainers.length"
       :total-count="containers.length"
       :active-filter-count="activeFilterCount"
-      :hide-view-toggle="containerCardReflowForced">
-      <template v-if="inCardMode && sortableColumns.length > 0" #sort>
+      :hide-view-toggle="containerCardReflowForced || !!$slots.alternate">
+      <template v-if="!$slots.alternate && inCardMode && sortableColumns.length > 0" #sort>
         <DataSortControl
           :columns="sortableColumns"
           :sort-key="containerSortKey"
@@ -391,20 +444,20 @@ function clearSearch() {
       </template>
       <template #left>
         <slot name="view-switch" />
-        <FleetDimensionsControls v-if="fleet" :fleet="fleet" mode="grouping" />
-        <AppIconButton icon="stack" size="sm" variant="secondary" class="shrink-0"
+        <FleetDimensionsControls v-if="fleet && !$slots.alternate" :fleet="fleet" mode="grouping" />
+        <AppIconButton v-if="!$slots.alternate" icon="stack" size="sm" variant="secondary" class="shrink-0"
           :class="groupByStack ? 'dd-text dd-bg-elevated' : ''"
           :tooltip="tt(t('containerComponents.listContent.groupByStackTooltip'))"
           :aria-label="t('containerComponents.listContent.groupByStackTooltip')"
           @click="groupByStack = !groupByStack" />
-        <AppIconButton icon="network" size="sm" variant="secondary" class="shrink-0"
+        <AppIconButton v-if="!$slots.alternate" icon="network" size="sm" variant="secondary" class="shrink-0"
           :class="groupByDependency ? 'dd-text dd-bg-elevated' : ''"
           :tooltip="tt(t('containerComponents.listContent.groupByDependencyTooltip'))"
           :aria-label="t('containerComponents.listContent.groupByDependencyTooltip')"
           data-test="group-by-dependency"
           @click="groupByDependency = !groupByDependency" />
         <AppButton
-          v-if="groupByStack || groupByDependency || (fleet && fleet.groupBy.value !== 'none')"
+          v-if="!$slots.alternate && (groupByStack || groupByDependency || (fleet && fleet.groupBy.value !== 'none'))"
           size="sm"
           variant="secondary"
           weight="semibold"

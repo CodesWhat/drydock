@@ -25,6 +25,8 @@ const open = ref(false);
 const activeIndex = ref(-1);
 const pickedField = ref(false);
 let restoringFocus = false;
+/** Label and stack values can run to hundreds; typing narrows the rest. */
+const MAX_VALUE_SUGGESTIONS = 50;
 const listId = useId();
 
 function parseQuery(value: string) {
@@ -60,6 +62,7 @@ const suggestions = computed(() => {
       .filter(({ value, label }) =>
         [value, label].some((part) => part.toLowerCase().includes(needle)),
       )
+      .slice(0, MAX_VALUE_SUGGESTIONS)
       .map(({ value, label }) => ({ field: query.field, value, label, text: query.text }));
   }
 
