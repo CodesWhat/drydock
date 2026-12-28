@@ -43,7 +43,7 @@ describe('DashboardGrid', () => {
     const wrapper = mountGrid();
 
     expect(wrapper.get('.dd-dashboard-grid').attributes('style')).toContain(
-      'grid-template-columns: repeat(12, minmax(0, 1fr))',
+      'grid-template-columns: repeat(12, minmax(0px, 1fr))',
     );
     const cells = wrapper.findAll('.dd-grid-item');
     await cells[0]!.get('.drag-handle').trigger('pointerdown');
@@ -217,7 +217,7 @@ describe('DashboardGrid', () => {
       hiddenItems: ['stat-security'],
     });
     expect(readOnly.get('.dd-dashboard-grid').attributes('style')).toContain(
-      'grid-template-columns: repeat(1, minmax(0, 1fr))',
+      'grid-template-columns: repeat(1, minmax(0px, 1fr))',
     );
     expect(readOnly.findAll('.dd-grid-resizer')).toHaveLength(0);
     expect(readOnly.findAll('.dd-grid-item')[1]!.attributes('style')).toContain('display: none');
