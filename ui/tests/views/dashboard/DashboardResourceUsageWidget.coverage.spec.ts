@@ -57,7 +57,7 @@ describe('DashboardResourceUsageWidget coverage', () => {
     });
 
     resizeObserverCallback?.(
-      [{ contentRect: { height: 340 } } as ResizeObserverEntry],
+      [{ contentRect: { height: 270 } } as ResizeObserverEntry],
       {} as ResizeObserver,
     );
     await nextTick();
@@ -72,7 +72,7 @@ describe('DashboardResourceUsageWidget coverage', () => {
       props: { editMode: false, summary: makeSummary({ totalMemoryUsageBytes: Number.NaN }) },
     });
 
-    expect(wrapper.text()).toContain('0 B /');
+    expect(wrapper.text()).toContain('0 B of');
     wrapper.unmount();
   });
 });

@@ -1,4 +1,5 @@
 import type { ContainerReport } from '../../../model/container.js';
+import { isScanIncomplete } from '../../watch-outcome.js';
 import type { CronWatchOrchestrationWatcher } from './docker-cron-watch.js';
 import {
   getCronIntervalMs,
@@ -505,6 +506,7 @@ describe('watchFromCronOrchestration', () => {
 
       await vi.advanceTimersByTimeAsync(1);
       await expect(call).resolves.toEqual([]);
+      expect(isScanIncomplete(await call)).toBe(true);
       expect(watcher.log?.warn).toHaveBeenCalledWith(
         expect.stringContaining(`exceeded its ${expectedDeadlineMs}ms deadline`),
       );

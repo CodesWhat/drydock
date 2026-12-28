@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 type MattermostMessageBody = {
@@ -90,6 +91,7 @@ class Mattermost extends Trigger<MattermostConfiguration> {
         'content-type': 'application/json',
       },
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectBodyDroppingRedirect,
     });
   }
 }

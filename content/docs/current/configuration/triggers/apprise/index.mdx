@@ -21,6 +21,8 @@ The `apprise` trigger lets you send container update notifications via the [Appr
 
 <Callout type="warn">Either `URLS` or `CONFIG` must be set, but not both. These options are mutually exclusive.</Callout>
 
+<Callout type="warn">With `CONFIG`, a send fails when the Apprise API answers `204`, which means the configuration with that name is missing or empty.</Callout>
+
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
 
 ## Examples

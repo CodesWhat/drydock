@@ -84,6 +84,7 @@ describe('HookRunner', () => {
         stdout: '',
         stderr: 'Lifecycle hooks are disabled. Set DD_HOOKS_ENABLED=true to enable execution.',
         timedOut: false,
+        skipped: true,
       });
     } finally {
       childProcessMockControl.execFileImpl = null;

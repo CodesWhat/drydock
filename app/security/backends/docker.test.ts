@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { createPullStream, openPullStream, pullResponseCases } from '../../test/pull-stream.js';
 import { createDockerScannerBackend, type DockerScannerRegistryAuth } from './docker.js';
 
 const PINNED_IMAGE = `registry.example.com/security/trivy@sha256:${'a'.repeat(64)}`;
@@ -60,9 +61,9 @@ function createHarness(options: HarnessOptions = {}) {
       },
     ),
   );
-  const pullStream = {};
-  const pull = vi.fn((_image, _pullOptions, callback) => callback(null, pullStream));
-  const followProgress = vi.fn((_stream, callback) => callback(null, [{ status: 'done' }]));
+  const pull = vi.fn((_image, _pullOptions, callback) =>
+    callback(null, createPullStream({ status: 'done' })),
+  );
   const demuxStream = vi.fn((source, stdout, stderr) => {
     if (source === stream) {
       if (options.stdout) stdout.write(Buffer.from(options.stdout));
@@ -99,7 +100,7 @@ function createHarness(options: HarnessOptions = {}) {
     volumeRemove,
     containerRemove,
     getImage: vi.fn(() => ({ inspect })),
-    modem: { demuxStream, followProgress },
+    modem: { demuxStream },
     pull,
   };
   const backend = createDockerScannerBackend({
@@ -114,10 +115,8 @@ function createHarness(options: HarnessOptions = {}) {
     container,
     createContainer,
     demuxStream,
-    followProgress,
     inspect,
     pull,
-    pullStream,
     stream,
     logsStream,
   };
@@ -387,8 +386,11 @@ describe('createDockerScannerBackend', () => {
     expect(createContainer).not.toHaveBeenCalled();
   });
 
-  test('pulls a pinned worker image through followProgress with registry auth', async () => {
-    const { backend, followProgress, pull, pullStream } = createHarness();
+  test('pulls a pinned worker image and reads its progress stream with registry auth', async () => {
+    const { backend, pull } = createHarness();
+    const pullStream = createPullStream({ status: 'done' });
+    const read = vi.spyOn(pullStream, 'on');
+    pull.mockImplementationOnce((_image, _options, callback) => callback(null, pullStream));
     const auth = {
       username: 'scanner-user',
       password: 'scanner-token',
@@ -398,28 +400,30 @@ describe('createDockerScannerBackend', () => {
     await backend.pullImage(PINNED_IMAGE, auth);
 
     expect(pull).toHaveBeenCalledWith(PINNED_IMAGE, { authconfig: auth }, expect.any(Function));
-    expect(followProgress).toHaveBeenCalledWith(pullStream, expect.any(Function));
+    expect(read).toHaveBeenCalledWith('data', expect.any(Function));
+    expect(pullStream.readableEnded).toBe(true);
   });
 
   test('single-flights concurrent pulls for the same pinned worker image', async () => {
-    const { backend, followProgress, pull } = createHarness();
-    let finishPull: ((error: Error | null) => void) | undefined;
-    followProgress.mockImplementationOnce((_stream, callback) => {
-      finishPull = callback;
-    });
+    const { backend, pull } = createHarness();
+    const pullStream = openPullStream();
+    const read = vi.spyOn(pullStream, 'on');
+    pull.mockImplementationOnce((_image, _options, callback) => callback(null, pullStream));
 
     const first = backend.pullImage(PINNED_IMAGE);
     const second = backend.pullImage(PINNED_IMAGE);
     await vi.waitFor(() => expect(pull).toHaveBeenCalledOnce());
-    finishPull?.(null);
+    pullStream.end();
 
     await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
-    expect(followProgress).toHaveBeenCalledOnce();
+    expect(read.mock.calls.filter(([event]) => event === 'data')).toHaveLength(1);
   });
 
   test('clears failed pull single-flight state so a later pull can retry', async () => {
-    const { backend, followProgress, pull } = createHarness();
-    followProgress.mockImplementationOnce((_stream, callback) => callback(new Error('denied')));
+    const { backend, pull } = createHarness();
+    pull.mockImplementationOnce((_image, _options, callback) =>
+      callback(null, createPullStream({ error: 'denied' })),
+    );
 
     await expect(backend.pullImage(PINNED_IMAGE)).rejects.toThrow('denied');
     await expect(backend.pullImage(PINNED_IMAGE)).resolves.toBeUndefined();
@@ -443,11 +447,60 @@ describe('createDockerScannerBackend', () => {
     );
   });
 
-  test('reports synchronous followProgress failures', async () => {
-    const { backend, followProgress } = createHarness();
-    followProgress.mockImplementationOnce(() => {
-      throw new Error('progress unavailable');
+  test.each(pullResponseCases())('a worker image pull handles $name', async ({ open, error }) => {
+    const { backend, pull } = createHarness();
+    const pullStream = open();
+    pull.mockImplementationOnce((_image, _options, callback) => callback(null, pullStream));
+
+    if (error) {
+      await expect(backend.pullImage(PINNED_IMAGE)).rejects.toThrow(error);
+      expect(pullStream.destroyed).toBe(true);
+      await expect(backend.pullImage(PINNED_IMAGE)).resolves.toBeUndefined();
+    } else {
+      await expect(backend.pullImage(PINNED_IMAGE)).resolves.toBeUndefined();
+    }
+  });
+
+  test('destroys a silent pull stream when the pull times out', async () => {
+    const { backend, pull } = createHarness();
+    const pullStream = openPullStream();
+    pull.mockImplementationOnce((_image, _options, callback) => callback(null, pullStream));
+
+    await expect(backend.pullImage(PINNED_IMAGE, undefined, 10)).rejects.toThrow(
+      'timed out after 10ms',
+    );
+
+    expect(pullStream.destroyed).toBe(true);
+    // The reader lets go when the destroyed stream reports its close.
+    await vi.waitFor(() => expect(pullStream.listenerCount('data')).toBe(0));
+  });
+
+  test('destroys a pull stream that arrives after the timeout without reading it', async () => {
+    const { backend, pull } = createHarness();
+    let deliver: ((error: Error | null, stream?: unknown) => void) | undefined;
+    pull.mockImplementationOnce((_image, _options, callback) => {
+      deliver = callback;
     });
+    const pullStream = openPullStream();
+
+    await expect(backend.pullImage(PINNED_IMAGE, undefined, 10)).rejects.toThrow(
+      'timed out after 10ms',
+    );
+    deliver?.(null, pullStream);
+
+    expect(pullStream.destroyed).toBe(true);
+    expect(pullStream.listenerCount('data')).toBe(0);
+  });
+
+  test('reports a progress stream that cannot be read', async () => {
+    const { backend, pull } = createHarness();
+    pull.mockImplementationOnce((_image, _options, callback) =>
+      callback(null, {
+        on: () => {
+          throw new Error('progress unavailable');
+        },
+      }),
+    );
 
     await expect(backend.pullImage(PINNED_IMAGE)).rejects.toThrow('progress unavailable');
   });

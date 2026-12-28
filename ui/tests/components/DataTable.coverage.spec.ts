@@ -29,6 +29,17 @@ function dispatchPointer(target: EventTarget, type: string, init: Record<string,
   target.dispatchEvent(event);
 }
 
+// These pointers don't exist for the document, so the real calls would throw NotFoundError.
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'setPointerCapture').mockImplementation(() => {});
+  vi.spyOn(Element.prototype, 'releasePointerCapture').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.mocked(Element.prototype.setPointerCapture).mockRestore();
+  vi.mocked(Element.prototype.releasePointerCapture).mockRestore();
+});
+
 function factory(props: Record<string, any> = {}) {
   return mount(DataTable, {
     props: { columns, rows, rowKey: 'id', ...props },

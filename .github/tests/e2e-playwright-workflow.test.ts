@@ -330,10 +330,11 @@ test('the file watcher override merges with the QA stack', () => {
     ],
     { encoding: 'utf8', timeout: 20_000 },
   );
-  if (result.error || result.status === null) {
+  if (result.error && 'code' in result.error && result.error.code === 'ENOENT') {
     // Docker is not installed here; the structure checks above still run.
     return;
   }
+  expect(result.error).toBeUndefined();
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
-});
+}, 30_000);

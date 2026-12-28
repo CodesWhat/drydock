@@ -130,6 +130,8 @@ interface ApiContainerSecuritySummary {
 interface ApiContainerSecurityScan {
   status?: unknown;
   summary?: ApiContainerSecuritySummary | null;
+  error?: unknown;
+  lastFailure?: { failedAt?: unknown } | null;
 }
 
 interface ApiContainerUpdateBlocker {
@@ -357,7 +359,7 @@ function deriveBouncerFromScan(scan: ApiContainerSecurityScan | undefined): Boun
 function deriveSecurityScanStateFromScan(
   scan: ApiContainerSecurityScan | undefined,
 ): 'scanned' | 'not-scanned' {
-  if (!scan || scan.status === 'not-scanned') return 'not-scanned';
+  if (!scan || scan.status === 'not-scanned' || scan.status === 'error') return 'not-scanned';
   return 'scanned';
 }
 
@@ -379,6 +381,8 @@ function normalizeSecuritySummary(
 function deriveSecuritySummaryFromScan(
   scan: ApiContainerSecurityScan | undefined,
 ): ContainerSecuritySummary | undefined {
+  // A failed scan carries a zero summary, which would read as a clean image.
+  if (scan?.status === 'error') return undefined;
   return normalizeSecuritySummary(scan?.summary);
 }
 
@@ -403,6 +407,11 @@ function deriveSecuritySummary(
   apiContainer: ApiContainerInput,
 ): ContainerSecuritySummary | undefined {
   return deriveSecuritySummaryFromScan(getSecurityScan(apiContainer, 'scan'));
+}
+
+/** When a later scan failed and the earlier result was kept. */
+function deriveSecurityScanLastFailureAt(apiContainer: ApiContainerInput): string | undefined {
+  return asNonEmptyString(getSecurityScan(apiContainer, 'scan')?.lastFailure?.failedAt);
 }
 
 /** Derive `updateBouncer` (security gate verdict) from candidate-update scan data. */
@@ -1034,10 +1043,14 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     bouncer: deriveBouncer(apiContainer),
     securityScanState: deriveSecurityScanState(apiContainer),
     securitySummary: currentSummary,
+    securityScanLastFailureAt: deriveSecurityScanLastFailureAt(apiContainer),
     updateBouncer: deriveUpdateBouncer(apiContainer),
     updateSecurityScanState: deriveUpdateSecurityScanState(apiContainer),
     updateSecuritySummary: updateSummary,
-    securityDelta: computeSecurityDelta(currentSummary, updateSummary),
+    // A partly failed update scan undercounts, so it can't show that anything was fixed.
+    securityDelta: getSecurityScan(apiContainer, 'updateScan')?.error
+      ? undefined
+      : computeSecurityDelta(currentSummary, updateSummary),
     softwareVersion: asNonEmptyString(apiContainer.image?.softwareVersion),
     imageCreated: deriveImageCreated(apiContainer),
     server: deriveServer(apiContainer),

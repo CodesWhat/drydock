@@ -188,6 +188,8 @@ export interface DashboardStatCard {
   colorMuted: string;
   route?: RouteLocationRaw;
   detail?: string;
+  /** Wording for cards too narrow for the full label. */
+  shortLabel?: string;
   expanded?: string[];
 }
 
@@ -247,6 +249,14 @@ export interface DashboardServerRow {
 }
 
 export type UpdateKind = NonNullable<Container['updateKind']>;
+
+/** Badge tones for the update size labels. */
+export const UPDATE_KIND_TEXT_COLORS: Record<UpdateKind, string> = {
+  major: 'var(--dd-danger-badge)',
+  minor: 'var(--dd-warning-badge)',
+  patch: 'var(--dd-primary-badge)',
+  digest: 'var(--dd-neutral-badge)',
+};
 
 export interface UpdateBreakdownBucket {
   kind: UpdateKind;

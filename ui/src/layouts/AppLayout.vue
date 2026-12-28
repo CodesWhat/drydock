@@ -6,6 +6,7 @@ import whaleLogo from '@/assets/whale-logo.png';
 import { withBasePath } from '@/utils/base-path';
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue';
 import AppIconButton from '@/components/AppIconButton.vue';
+import BuildActivityBadge from '@/components/builds/BuildActivityBadge.vue';
 import InstallBanner from '@/components/InstallBanner.vue';
 import OfflineBanner from '@/components/OfflineBanner.vue';
 import NotificationBell from '@/components/NotificationBell.vue';
@@ -58,6 +59,7 @@ const isCollapsed = computed(() => sidebarCollapsed.value && !isMobile.value);
 const containerCount = ref('');
 const securityIssueCount = ref('');
 const approvalCount = ref('');
+const imageBuildsEnabled = ref(false);
 const currentUser = ref<{ username?: string; displayName?: string } | null>(null);
 const userInitials = computed(() => {
   const name = currentUser.value?.displayName || currentUser.value?.username || 'U';
@@ -197,6 +199,9 @@ const baseNavGroups = computed<NavGroup[]>(() => [
       { label: t('appShell.layout.nav.registries'), icon: 'registries', route: ROUTES.REGISTRIES },
       { label: t('appShell.layout.nav.watchers'), icon: 'watchers', route: ROUTES.WATCHERS },
       { label: t('appShell.layout.nav.images'), icon: 'images', route: ROUTES.IMAGES },
+      ...(currentIsAdmin.value
+        ? [{ label: t('buildsView.tabs.builds'), icon: 'images', route: ROUTES.BUILDS }]
+        : []),
     ],
   },
   {
@@ -224,7 +229,12 @@ const baseNavGroups = computed<NavGroup[]>(() => [
 const workspaces = computed(() => [
   {
     label: t('appShell.layout.nav.inventory'),
-    routes: [ROUTES.CONTAINERS, ROUTES.IMAGES, ROUTES.REGISTRIES],
+    routes: [
+      ROUTES.CONTAINERS,
+      ROUTES.IMAGES,
+      ...(currentIsAdmin.value ? [ROUTES.BUILDS] : []),
+      ROUTES.REGISTRIES,
+    ],
   },
   { label: t('appShell.layout.nav.fleet'), routes: [ROUTES.FLEET, ROUTES.SERVERS, ROUTES.AGENTS] },
   {
@@ -240,7 +250,11 @@ const pages = computed(
   () => new Map(navGroups.value.flatMap((group) => group.items).map((item) => [item.route, item])),
 );
 const logId = computed(() => route.path.match(/^\/containers\/([^/]+)\/logs\/?$/)?.[1]);
-const activePath = computed(() => (logId.value ? ROUTES.LOGS : route.path));
+const activePath = computed(() => {
+  if (logId.value) return ROUTES.LOGS;
+  if (route.path.startsWith(`${ROUTES.BUILDS}/`)) return ROUTES.BUILDS;
+  return route.path;
+});
 const workspace = computed(() =>
   workspaces.value.find((group) => group.routes.some((path) => path === activePath.value)),
 );
@@ -941,6 +955,7 @@ const legacyApiPathBannerTitle = computed(() => {
 });
 async function refreshLegacyInputSummary() {
   const serverData = await getServer().catch(() => null);
+  imageBuildsEnabled.value = serverData?.configuration?.feature?.imagebuilds === true;
   const summary = normalizeLegacyInputSummary(serverData?.compatibility?.legacyInputs);
   const curlHealthcheckOverride = normalizeCurlHealthcheckOverrideSummary(
     serverData?.compatibility?.curlHealthcheckOverride,
@@ -1810,7 +1825,10 @@ onUnmounted(() => {
             :aria-current="activePath === tab.route ? 'page' : undefined"
             class="px-2 py-1 dd-rounded text-[0.8125rem] font-medium hover:dd-bg-elevated"
             :class="activePath === tab.route ? 'bg-drydock-secondary/10 text-drydock-secondary' : 'dd-text-secondary'"
-            @click="navigateTo(tab.route)">{{ tab.label }}</AppButton>
+            @click="navigateTo(tab.route)">
+            {{ tab.label }}
+            <BuildActivityBadge v-if="tab.route === ROUTES.BUILDS && imageBuildsEnabled" />
+          </AppButton>
         </nav>
 
         <!-- Right: theme, notifications, avatar -->

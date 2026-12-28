@@ -133,6 +133,12 @@ test('match should reject hosts that only contain an ECR hostname as a substring
   ).toBeFalsy();
 });
 
+test('match should reject a host with an extra label in front of the account', () => {
+  const url = 'other.123456789012.dkr.ecr.eu-west-1.amazonaws.com';
+
+  expect(ecr.match({ registry: { url } })).toBe(false);
+});
+
 test('match should accept protocol-less public ECR gallery host', async () => {
   expect(
     ecr.match({
@@ -922,6 +928,10 @@ describe('authenticate private ECR credential origin', () => {
     [
       'an ECR host in a different region than the configured one',
       'https://123456789012.dkr.ecr.us-east-1.amazonaws.com/v2/x',
+    ],
+    [
+      'an extra label in front of the account',
+      'https://other.123456789012.dkr.ecr.eu-west-1.amazonaws.com/v2/x',
     ],
     ['a malformed URL', '://not-a-url'],
     ['a relative URL', '/v2/test/image/tags/list'],

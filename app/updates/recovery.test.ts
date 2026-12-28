@@ -67,6 +67,7 @@ import {
   recoverInProgressOperationsOnStartup,
   recoverQueuedOperationsOnStartup,
 } from './recovery.js';
+import { withContainerUpdateLocks } from './update-locks.js';
 
 describe('recoverQueuedOperationsOnStartup', () => {
   beforeEach(() => {
@@ -687,7 +688,12 @@ describe('recoverQueuedOperationsOnStartup', () => {
       abandoned: 0,
     });
     expect(portainerTrigger.getWatcher).toHaveBeenCalledOnce();
-    expect(reconcile).toHaveBeenCalledWith({}, container, expect.any(Object));
+    expect(reconcile).toHaveBeenCalledWith(
+      {},
+      container,
+      expect.any(Object),
+      'op-portainer-recover',
+    );
   });
 
   test('expires a Portainer operation when runtime recovery is unavailable', async () => {
@@ -762,7 +768,12 @@ describe('recoverQueuedOperationsOnStartup', () => {
       reconciled: 1,
       abandoned: 0,
     });
-    expect(reconcile).toHaveBeenCalledWith(dockerApi, replacement, expect.any(Object));
+    expect(reconcile).toHaveBeenCalledWith(
+      dockerApi,
+      replacement,
+      expect.any(Object),
+      'op-replacement-only',
+    );
   });
 
   test.each([
@@ -867,7 +878,12 @@ describe('recoverQueuedOperationsOnStartup', () => {
       });
 
       expect(trigger.getWatcher).toHaveBeenCalledWith(persistedContainer);
-      expect(reconcile).toHaveBeenCalledWith(dockerApi, persistedContainer, expect.any(Object));
+      expect(reconcile).toHaveBeenCalledWith(
+        dockerApi,
+        persistedContainer,
+        expect.any(Object),
+        `op-${phase}`,
+      );
       expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
     },
   );
@@ -937,6 +953,99 @@ describe('recoverQueuedOperationsOnStartup', () => {
       'op-still-active',
       expect.objectContaining({ lastError: expect.stringContaining('left operation') }),
     );
+  });
+
+  test('leaves an operation in progress when Docker could not be read', async () => {
+    const container = { id: 'c-old', name: 'web', watcher: 'local' };
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'op-deferred',
+        status: 'in-progress',
+        phase: 'new-started',
+        containerId: 'c-old',
+        containerName: 'web',
+      },
+    ]);
+    mockGetContainer.mockReturnValue(container);
+    mockFindDockerTriggerForContainer.mockReturnValue({
+      getWatcher: vi.fn(() => ({ dockerApi: {} })),
+      reconcileInProgressContainerUpdateOperation: vi.fn().mockResolvedValue('deferred'),
+    });
+    mockGetOperationById.mockReturnValue({ id: 'op-deferred', status: 'in-progress' });
+    mockMarkOperationTerminal.mockClear();
+
+    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 0,
+    });
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['the default container key', undefined, 'container:local:web'],
+    ['the keys of the trigger', () => ['compose:local:demo'], 'compose:local:demo'],
+  ])('reconciles only once %s is free', async (_name, getUpdateLockKeys, key) => {
+    const container = { id: 'c-old', name: 'web', watcher: 'local' };
+    const reconcile = vi.fn().mockResolvedValue(undefined);
+    mockListActiveOperations.mockReturnValue([
+      { id: 'op-locked', status: 'in-progress', phase: 'renamed', containerName: 'web', container },
+    ]);
+    mockGetContainer.mockReturnValue(undefined);
+    mockFindDockerTriggerForContainer.mockReturnValue({
+      getWatcher: vi.fn(() => ({ dockerApi: {} })),
+      reconcileInProgressContainerUpdateOperation: reconcile,
+      ...(getUpdateLockKeys ? { getUpdateLockKeys } : {}),
+    });
+    mockGetOperationById.mockReturnValue({ id: 'op-locked', status: 'rolled-back' });
+    let release!: () => void;
+    const held = withContainerUpdateLocks(
+      [key],
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    const recovery = recoverInProgressOperationsOnStartup();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(reconcile).not.toHaveBeenCalled();
+
+    release();
+    await held;
+    await expect(recovery).resolves.toEqual({ reconciled: 1, abandoned: 0 });
+    expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not wait for a self-update that needs the API to end', async () => {
+    const container = { id: 'c-old', name: 'web', watcher: 'local' };
+    mockListActiveOperations.mockReturnValue([
+      { id: 'op-gate', status: 'in-progress', phase: 'renamed', containerName: 'web', container },
+    ]);
+    mockGetContainer.mockReturnValue(undefined);
+    mockFindDockerTriggerForContainer.mockReturnValue({
+      getWatcher: vi.fn(() => ({ dockerApi: {} })),
+      reconcileInProgressContainerUpdateOperation: vi.fn().mockResolvedValue(undefined),
+    });
+    mockGetOperationById.mockReturnValue({ id: 'op-gate', status: 'rolled-back' });
+    let release!: () => void;
+    const selfUpdate = withContainerUpdateLocks(
+      ['container:local:drydock'],
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      { exclusive: true },
+    );
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+      reconciled: 1,
+      abandoned: 0,
+    });
+
+    release();
+    await selfUpdate;
   });
 
   test('groups queued recovery by batch and supplies live dependency context', () => {

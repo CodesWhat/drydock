@@ -152,7 +152,7 @@ type UpdateLifecycleExecutorCallbacks = {
     runtimeContext?: unknown,
   ) => Promise<boolean>;
   markSelfUpdateOperationFailed: (operationId: string, lastError: string) => Promise<void> | void;
-  markSelfUpdateOperationSkipped: (operationId: string, lastError: string) => Promise<void> | void;
+  markSelfUpdateOperationSkipped: (operationId: string) => Promise<void> | void;
   runPreRuntimeUpdateLifecycle: (
     context: UpdateLifecycleContext,
     container: UpdateLifecycleContainer,
@@ -432,10 +432,7 @@ class UpdateLifecycleExecutor {
           );
           if (!updated) {
             try {
-              await this.selfUpdate.markSelfUpdateOperationSkipped(
-                selfUpdateOperationId,
-                'Self-update transition skipped because dry-run mode is enabled',
-              );
+              await this.selfUpdate.markSelfUpdateOperationSkipped(selfUpdateOperationId);
             } catch (markErr: unknown) {
               containerLogger.warn?.(
                 `Failed to mark self-update operation ${selfUpdateOperationId} as skipped: ${String((markErr as Error)?.message ?? markErr)}`,

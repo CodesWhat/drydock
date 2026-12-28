@@ -1,5 +1,10 @@
 /* One Dark (default) */
 :root {
+  --dd-widget-band: color-mix(in srgb, var(--dd-primary) 16%, var(--dd-bg-card));
+  --dd-widget-selected: color-mix(in srgb, var(--dd-primary) 25%, var(--dd-bg-card));
+  --dd-widget-ink: #ffffff;
+  --dd-band-text: color-mix(in srgb, var(--dd-text) 65%, var(--dd-widget-ink));
+  --dd-band-link: color-mix(in srgb, var(--dd-primary-badge) 65%, var(--dd-widget-ink));
   --dd-bg: #282c34;
   --dd-bg-sidebar: #21252b;
   --dd-bg-card: #2c313c;
@@ -51,6 +56,10 @@
   --dd-log-divider: color-mix(in srgb, var(--dd-border-strong) 70%, transparent);
   --dd-log-footer-bg: color-mix(in srgb, var(--dd-bg-code) 80%, var(--dd-bg-elevated) 20%);
   --dd-zebra-stripe: color-mix(in srgb, var(--dd-bg-card) 92%, var(--dd-text) 8%);
+}
+
+html.light {
+  --dd-widget-ink: #000000;
 }
 
 /* One Dark Light */

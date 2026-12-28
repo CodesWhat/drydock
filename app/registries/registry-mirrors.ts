@@ -13,6 +13,7 @@ import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { isImmutableDigest } from '../security/digest.js';
 import { getErrorMessage } from '../util/error.js';
 import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
+import { assertTagListBody } from './tag-list-body.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 import { parseBearerChallenge } from './www-authenticate.js';
 
@@ -227,6 +228,18 @@ function assertDigestHeader(request: MirrorRequest, response: AxiosResponse) {
   }
 }
 
+/** A mirror answering a tag list with anything else is skipped, so the lookup goes upstream. */
+function assertTagList(request: MirrorRequest, response: AxiosResponse) {
+  if (!request.pathAndQuery.split('?')[0].endsWith('/tags/list')) {
+    return;
+  }
+  try {
+    assertTagListBody(response.data);
+  } catch (error: unknown) {
+    throw new MirrorResponseRejectedError(getErrorMessage(error));
+  }
+}
+
 async function requestOneMirror(mirror: string, request: MirrorRequest): Promise<AxiosResponse> {
   const options: AxiosRequestConfig = {
     url: `${mirror}${request.pathAndQuery}`,
@@ -253,6 +266,7 @@ async function requestOneMirror(mirror: string, request: MirrorRequest): Promise
     );
   }
   assertDigestHeader(request, response);
+  assertTagList(request, response);
   return response;
 }
 

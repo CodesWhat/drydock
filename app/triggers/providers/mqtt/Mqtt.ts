@@ -8,6 +8,7 @@ import {
   type UpdateOperationChangedEventPayload,
 } from '../../../event/index.js';
 import { type Container, flatten } from '../../../model/container.js';
+import type { NotificationOutboxEntry } from '../../../model/notification-outbox.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import * as containerStore from '../../../store/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
@@ -40,6 +41,8 @@ const hassAgentTopicSegmentDefault = true;
 // drydock device via `via_device`. Default-on for v1.8; `false` restores the
 // pre-v1.8 layout where every entity hangs off the single drydock device.
 const hassDevicePerContainerDefault = true;
+// How long trigger() waits for a publish before counting it as failed.
+const MQTT_PUBLISH_TIMEOUT_MS = 10_000;
 
 function generateClientId() {
   return `dd_${randomBytes(4).toString('hex')}`;
@@ -179,7 +182,8 @@ class Mqtt extends Trigger<MqttConfiguration> {
    * Publish the current retained state of every stored container the trigger covers.
    * Discovery is republished at startup, but state only went out on container events,
    * so a container that never changes kept an empty retained topic (and an `unknown`
-   * Home Assistant entity) after an upgrade moved the state topic (#1945).
+   * Home Assistant entity) after an upgrade moved the state topic (#1945). Also runs
+   * after a reconnect, to send what trigger() refused while offline.
    */
   private async resyncContainerStates(): Promise<void> {
     let containers: Container[];
@@ -442,14 +446,20 @@ class Mqtt extends Trigger<MqttConfiguration> {
 
     if (this.configuration.hass.enabled) {
       // Birth message: connectAsync resolved on the first connect, so publish it
-      // here and listen for later (re)connects, which need it again because the
-      // Will fired when the previous connection dropped. mqtt.js resubscribes
-      // the command topics itself on reconnect, so nothing is subscribed twice.
+      // here. The connect listener below sends it again on later (re)connects.
       void this.publishBirth();
-      this.connectListener = () => {
+    }
+    // Only later (re)connects reach this listener. The birth message is needed
+    // again because the Will fired, and container state because trigger() refuses
+    // to publish while offline. mqtt.js resubscribes the command topics itself.
+    this.connectListener = () => {
+      if (this.configuration.hass.enabled) {
         void this.publishBirth();
-      };
-      this.client.on?.('connect', this.connectListener);
+      }
+      void this.resyncContainerStates();
+    };
+    this.client.on?.('connect', this.connectListener);
+    if (this.configuration.hass.enabled) {
       this.hass = new Hass({
         client: this.client,
         configuration: this.configuration,
@@ -475,7 +485,7 @@ class Mqtt extends Trigger<MqttConfiguration> {
 
   private async publishBirth(): Promise<void> {
     try {
-      await this.client.publish(
+      await this.client.publishAsync(
         getAvailabilityTopic(this.configuration.topic),
         HASS_AVAILABILITY_ONLINE,
         { retain: true, qos: 1 },
@@ -550,14 +560,8 @@ class Mqtt extends Trigger<MqttConfiguration> {
     };
   }
 
-  /**
-   * Send an MQTT message with new image version details.
-   *
-   * @param container the container
-   * @returns {Promise}
-   */
-  async trigger(container) {
-    const containerTopic = getContainerStateTopic({
+  private getStateTopic(container): string {
+    return getContainerStateTopic({
       baseTopic: this.configuration.topic,
       container,
       // #386 — the state payload has to land on the exact topic the Home
@@ -569,6 +573,63 @@ class Mqtt extends Trigger<MqttConfiguration> {
       // `agenttopicsegment` opt-in is on (DR-130).
       agentTopicSegment: this.isAgentTopicSegmentEnabled(),
     });
+  }
+
+  /**
+   * Publish a state message and wait for the broker to acknowledge it (QoS 1; a
+   * QoS 0 publish resolves before the socket write can fail). mqtt.js waits out a
+   * dropped connection, so bound the wait.
+   */
+  private async publishState(topic: string, payload: string, retain: boolean): Promise<void> {
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        this.client.publishAsync(topic, payload, { qos: 1, retain }),
+        new Promise<never>((_resolve, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error(`MQTT publish timed out after ${MQTT_PUBLISH_TIMEOUT_MS}ms`)),
+            MQTT_PUBLISH_TIMEOUT_MS,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * Send an MQTT message with new image version details.
+   *
+   * @param container the container
+   * @returns {Promise}
+   */
+  async trigger(container) {
+    await this.publishContainer(container, true);
+  }
+
+  /**
+   * The outbox holds the container as it was when the publish failed. The state
+   * topic is retained, so send what the store holds now instead of replacing newer
+   * state. A container that is gone is still announced, but not retained.
+   */
+  async dispatchOutboxEntry(entry: NotificationOutboxEntry): Promise<void> {
+    const snapshot = (entry.payload as { container?: Container }).container;
+    if (!snapshot) {
+      return super.dispatchOutboxEntry(entry);
+    }
+    const stored = containerStore.getContainers({}) as Container[];
+    const topic = this.getStateTopic(snapshot);
+    const current =
+      stored.find((container) => container.id === snapshot.id) ??
+      stored.find((container) => this.getStateTopic(container) === topic);
+    if (!current) {
+      return this.publishContainer(snapshot, false);
+    }
+    return super.dispatchOutboxEntry({ ...entry, payload: { container: current } });
+  }
+
+  private async publishContainer(container, retain: boolean): Promise<void> {
+    const containerTopic = this.getStateTopic(container);
 
     const filterConfig = this.getFilterConfig();
     const containerToPublish =
@@ -591,10 +652,13 @@ class Mqtt extends Trigger<MqttConfiguration> {
       ? { ...containerToPublishFlattened, [HASS_UPDATE_STATE_KEY]: hassUpdateState }
       : containerToPublishFlattened;
 
+    // Refuse instead of letting mqtt.js queue in memory: the caller records a
+    // resolved trigger as sent, and a restart would drop the queued message.
+    if (this.client.connected === false) {
+      throw new Error('MQTT broker is not connected');
+    }
     this.log.debug(`Publish container result to ${containerTopic}`);
-    return this.client.publish(containerTopic, JSON.stringify(containerToPublishWithState), {
-      retain: true,
-    });
+    await this.publishState(containerTopic, JSON.stringify(containerToPublishWithState), retain);
   }
 
   /**

@@ -54,6 +54,7 @@ interface FlattenedSecurityVulnerability {
 
 interface AppendedContainerScanData {
   scannedAt: string;
+  completed: boolean;
 }
 
 interface SecurityScanFailure {
@@ -276,7 +277,10 @@ function appendContainerScanData(
     existingGroup.containerIds.push(container.id);
   }
 
-  const updateSummary = container.security?.updateScan?.summary;
+  // The summary only feeds the current-to-update delta, which an incomplete scan can't support.
+  const updateScan = container.security?.updateScan;
+  const updateSummary =
+    updateScan?.status === 'error' || updateScan?.error ? undefined : updateScan?.summary;
   if (updateSummary) {
     existingGroup.updateSummary = normalizeUpdateSummary(updateSummary);
   }
@@ -299,6 +303,8 @@ function appendContainerScanData(
   images.set(image, existingGroup);
   return {
     scannedAt: scan.scannedAt,
+    // A failed scan with nothing to show is listed in scanFailures, not counted as scanned.
+    completed: scan.status !== 'error' || vulnerabilityList.length > 0,
   };
 }
 
@@ -315,7 +321,7 @@ function collectSecurityVulnerabilityData(containers: Container[]) {
     if (!scanData) {
       continue;
     }
-    scannedContainers += 1;
+    scannedContainers += scanData.completed ? 1 : 0;
     latestScannedAt = chooseLatestScannedAt(latestScannedAt, scanData.scannedAt);
   }
 

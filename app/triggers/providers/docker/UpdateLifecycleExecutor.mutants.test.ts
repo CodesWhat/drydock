@@ -203,16 +203,13 @@ describe('UpdateLifecycleExecutor mutation guards', () => {
       expect(h.markSelfUpdateOperationFailed).not.toHaveBeenCalled();
     });
 
-    test('marks a skipped self-update with the dry-run reason', async () => {
+    test('closes a skipped self-update operation', async () => {
       const h = selfUpdateHarness({ executeSelfUpdate: vi.fn().mockResolvedValue(false) });
       await expect(h.executor.run(createContainer() as never)).resolves.toStrictEqual({
         updated: false,
         operationId: 'self-op',
       });
-      expect(h.markSelfUpdateOperationSkipped).toHaveBeenCalledWith(
-        'self-op',
-        'Self-update transition skipped because dry-run mode is enabled',
-      );
+      expect(h.markSelfUpdateOperationSkipped).toHaveBeenCalledWith('self-op');
     });
 
     test('logs the error message when marking a skip fails', async () => {

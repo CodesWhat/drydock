@@ -17,7 +17,7 @@ test.describe('Login flow', () => {
 
     await loginWithBasicAuth(page, getCredentials());
 
-    await expect(page.locator('main')).toContainText('Updates Available');
+    await expect(page.locator('main')).toContainText('Updates available');
   });
 
   test('redirects unauthenticated users to login before dashboard', async ({ page }) => {

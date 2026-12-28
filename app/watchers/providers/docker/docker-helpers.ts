@@ -91,6 +91,34 @@ export function getOldContainers(newContainers: Container[], containersFromTheSt
 }
 
 /**
+ * True only when a failed inspect says the container is gone. Any other failure leaves the
+ * question open.
+ */
+export function isMissingContainerError(error: unknown): boolean {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: unknown; message?: unknown };
+  if (statusCode !== undefined) {
+    return statusCode === 404;
+  }
+  return /no such container/i.test(String(message));
+}
+
+/**
+ * True when the same Docker API call may well succeed if repeated: no HTTP answer, a 408, a
+ * 429 or a server error. A Swarm worker's "not a swarm manager" 503, a 501 and a proxy's 403
+ * are settled answers that would repeat on every scan.
+ */
+export function isTransientDockerApiError(error: unknown): boolean {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: unknown; message?: unknown };
+  if (typeof statusCode !== 'number') {
+    return true;
+  }
+  if (statusCode === 408 || statusCode === 429) {
+    return true;
+  }
+  return statusCode >= 500 && statusCode !== 501 && !/not a swarm manager/i.test(String(message));
+}
+
+/**
  * Store container ids to treat as "still in watch scope" when pruning (#869).
  * An id is affirmatively OUT of scope only when it was actually present in
  * this cycle's raw Docker list (`rawListedContainers`) but filtered out by

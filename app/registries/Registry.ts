@@ -17,6 +17,7 @@ import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
 import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
 import { fetchFromRegistryMirrors, getActiveRegistryMirrors } from './registry-mirrors.js';
+import { assertTagListBody, TagListBodyError } from './tag-list-body.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 type RegistryRequestOptions = AxiosRequestConfig;
@@ -745,6 +746,7 @@ class Registry<
       const lastItem = page?.data?.tags?.at(-1);
 
       page = await this.getTagsPage(image, lastItem, link);
+      assertTagListBody(page?.data);
       const pageTags = page?.data?.tags ?? [];
       link = page?.headers?.link;
       hasNext = page?.headers?.link !== undefined;
@@ -785,6 +787,20 @@ class Registry<
     try {
       await this.appendTailTags(image, currentTag, tags, new Set(tags), tags[0]);
     } catch (e) {
+      // The head of a creation-ordered listing holds the oldest tags, so without the tail it
+      // cannot say there is no update. A 4xx other than 429 rejects the cursor itself, which
+      // would repeat on every scan, so that keeps the partial list. An answer that is not a tag
+      // list is a failed check on any registry.
+      if (e instanceof TagListBodyError) {
+        throw e;
+      }
+      const status = (e as { response?: { status?: number } } | undefined)?.response?.status;
+      if (
+        this.listsTagsInCreationOrder() &&
+        (status === undefined || status === 429 || status >= 500)
+      ) {
+        throw e;
+      }
       this.log.warn(
         `Unable to continue listing ${image.name} tags from tag ${currentTag} (${e instanceof Error ? e.message : e})`,
       );
@@ -827,6 +843,7 @@ class Registry<
     while (tailHasNext) {
       const tailLastItem: string | undefined = tailPage ? tailPage.data?.tags?.at(-1) : currentTag;
       tailPage = await this.getTagsPage(image, tailLastItem, tailLink);
+      assertTagListBody(tailPage.data);
       const tailTags = tailPage.data?.tags ?? [];
       tailLink = tailPage.headers?.link;
       tailHasNext = tailLink !== undefined;

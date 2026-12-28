@@ -515,6 +515,16 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       expect(docker.watchContainer).not.toHaveBeenCalled();
     });
 
+    test('leaves the pending update alone after a dry run', async () => {
+      event.getContainerUpdateAppliedEventContainerName.mockReturnValue('dashy');
+
+      await docker.maybeFastResyncAfterUpdate({ containerName: 'dashy', phase: 'dryrun' });
+
+      expect(storeContainer.getContainers).not.toHaveBeenCalled();
+      expect(storeContainer.markPendingFreshStateAfterManualUpdate).not.toHaveBeenCalled();
+      expect(docker.watchContainer).not.toHaveBeenCalled();
+    });
+
     test('looks the container up among this watcher rows only', async () => {
       event.getContainerUpdateAppliedEventContainerName.mockReturnValue('dashy');
 

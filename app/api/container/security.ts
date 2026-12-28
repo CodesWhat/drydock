@@ -32,6 +32,7 @@ import {
   type ContainerSignatureVerification,
   SharedLocalImage,
 } from '../../security/scan.js';
+import { retainLastGoodScan } from '../../security/scan-retention.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
 import { API_ERROR_CODES } from '../error-codes.js';
@@ -507,6 +508,8 @@ interface CurrentImageScanOptions {
   container: Container;
   securityConfiguration: SecurityConfiguration;
   cycleId: string;
+  /** Told as soon as the scanner answers, so a later step failing does not change the count. */
+  onScanStatus: (status: ContainerSecurityScan['status']) => void;
 }
 
 /**
@@ -562,6 +565,7 @@ async function scanCurrentImageWithSource(
     sharedScan?.scanResult ??
     (await context.scanImageForVulnerabilities({ image: scanImage, auth, localImage }));
   const scanResult = { ...rawScanResult, image, imageDigest: pinnedDigest };
+  options.onScanStatus(scanResult.status);
   const currentRecord = context.storeContainer.getContainerRaw(container.id);
   if (currentRecord && runningImageReplaced(container, currentRecord)) {
     // The container moved to a newer image while the scan ran, so this result
@@ -768,6 +772,15 @@ function persistAndBroadcast(options: {
     patchToApply = rest;
   }
 
+  // A failed current-image scan keeps the last good record. Merged only here, so the relative
+  // gate never takes that older record as this run's baseline.
+  if (patchToApply.scan) {
+    patchToApply = {
+      ...patchToApply,
+      scan: retainLastGoodScan(current.security?.scan, patchToApply.scan),
+    };
+  }
+
   const containerToStore = {
     ...current,
     security: {
@@ -831,6 +844,7 @@ async function handleScanContainer(
   const releaseScanState = beginContainerScan(id);
 
   let alertCount = 0;
+  let scannedCount = 0;
   try {
     const {
       auth,
@@ -842,6 +856,9 @@ async function handleScanContainer(
       container,
       securityConfiguration,
       cycleId,
+      onScanStatus: (status) => {
+        scannedCount = status === 'error' ? 0 : 1;
+      },
     });
     alertCount = scanAlertCount;
     await scanUpdateImage({
@@ -869,7 +886,8 @@ async function handleScanContainer(
     const completedAt = new Date().toISOString();
     await context.emitSecurityScanCycleComplete({
       cycleId,
-      scannedCount: 1,
+      scannedCount,
+      failedCount: 1 - scannedCount,
       alertCount,
       scope: 'on-demand-single',
       startedAt,

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 const OPSGENIE_ENDPOINTS = {
@@ -76,6 +77,7 @@ class Opsgenie extends Trigger<OpsgenieConfiguration> {
         'Content-Type': 'application/json',
       },
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectBodyDroppingRedirect,
     });
     return response.data;
   }

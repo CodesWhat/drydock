@@ -2499,3 +2499,39 @@ describe('per-container cosign trust policy', () => {
     expect(harness.verifyImageSignature).not.toHaveBeenCalled();
   });
 });
+
+describe('partial SBOM generation', () => {
+  test('records a non-success row naming the missing format and carries on', async () => {
+    const harness = createGateHarness({
+      securityConfiguration: {
+        sbom: { enabled: true, formats: ['spdx-json', 'cyclonedx-json'] },
+      },
+      generateImageSbom: vi.fn().mockResolvedValue({
+        status: 'generated',
+        formats: ['spdx-json'],
+        error: 'cyclonedx-json: timed out',
+      }),
+    });
+
+    await harness.gate.maybeScanAndGateUpdate(createContext(), createContainer(), createLog());
+
+    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+      'security-sbom-generated',
+      expect.anything(),
+      'error',
+      'SBOM generated (spdx-json) but not cyclonedx-json: cyclonedx-json: timed out',
+    );
+    expect(harness.recordSecurityAudit).not.toHaveBeenCalledWith(
+      'security-sbom-generated',
+      expect.anything(),
+      'success',
+      expect.anything(),
+    );
+    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+      'security-scan-passed',
+      expect.anything(),
+      'success',
+      expect.any(String),
+    );
+  });
+});

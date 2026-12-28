@@ -40,6 +40,15 @@ export const API_ERROR_CODES = {
   REGISTRY_AUTH_FAILED: 'registry-auth-failed',
   REGISTRY_NETWORK_ERROR: 'registry-network-error',
   REGISTRY_NOT_FOUND: 'registry-not-found',
+
+  // Image builds
+  IMAGE_TAG_EXISTS: 'image-tag-exists',
+  IMAGE_BUILD_BUSY: 'image-build-busy',
+  IMAGE_BUILD_UNSUPPORTED: 'image-build-unsupported',
+  IMAGE_BUILD_IMAGE_MISSING: 'image-build-image-missing',
+  IMAGE_BUILD_ARGS_REQUIRED: 'image-build-args-required',
+  IMAGE_BUILD_SECRETS_REQUIRED: 'image-build-secrets-required',
+  IMAGE_BUILD_GIT_AUTH_REQUIRED: 'image-build-git-auth-required',
 } as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[keyof typeof API_ERROR_CODES];

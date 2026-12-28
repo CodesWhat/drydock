@@ -159,6 +159,11 @@ function nameIdentity(container: Container) {
   return JSON.stringify([container.agent || '', container.watcher, container.name]);
 }
 
+function persistRank({ remove, previous }: Observation) {
+  if (remove) return 0;
+  return previous ? 1 : 2;
+}
+
 function confirmRecreatedRemovals(observations: Observation[]) {
   const replacements = new Set(
     observations.flatMap(({ discovered }) => (discovered ? [nameIdentity(discovered)] : [])),
@@ -330,7 +335,8 @@ async function refreshDockerInventory(
   }
   // Confirmed removals precede inserts so the existing retention mechanism can
   // transfer policies to a recreated container with the same logical identity.
-  observations.sort((a, b) => Number(Boolean(b.remove)) - Number(Boolean(a.remove)));
+  // Updates come next, so a rename frees its old name before that name is reused.
+  observations.sort((a, b) => persistRank(a) - persistRank(b));
   for (const observation of observations) {
     if (!current()) break;
     const { id, previous: prior, inspect, discovered, remove } = observation;

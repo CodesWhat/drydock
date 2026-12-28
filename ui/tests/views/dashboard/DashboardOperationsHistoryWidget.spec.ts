@@ -45,7 +45,8 @@ describe('DashboardOperationsHistoryWidget', () => {
   it('renders one stacked bar per day with a segment per outcome', () => {
     const wrapper = mountWidget();
 
-    expect(wrapper.get('[data-history-window]').text()).toMatch(/^7 · .*9.*15/);
+    expect(wrapper.get('[data-history-totals]').text()).toContain('7 updates');
+    expect(wrapper.get('[data-history-axis]').text()).toMatch(/13.*15/);
     const days = wrapper.findAll('[data-history-day]');
     expect(days).toHaveLength(3);
     expect(
@@ -59,9 +60,29 @@ describe('DashboardOperationsHistoryWidget', () => {
     expect(days[2]!.attributes('title')).toContain('2026-12-15');
   });
 
+  it('changes Today to its UTC date when the tab stays open across midnight', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T23:59:30Z'));
+    try {
+      const wrapper = mountWidget();
+      const axis = wrapper.get('[data-history-axis]');
+      expect(axis.text()).toContain('Today');
+
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(axis.text()).toContain('Today');
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(axis.text()).not.toContain('Today');
+      expect(axis.text()).toContain('Dec 15');
+      expect(wrapper.findAll('[data-history-day]')).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the chart usable when the reported time window is invalid', () => {
     const wrapper = mountWidget({ summary: makeSummary({ from: 'invalid' }) });
-    expect(wrapper.find('[data-history-window]').exists()).toBe(false);
+    expect(wrapper.get('[data-history-axis]').text()).not.toContain('invalid');
     expect(wrapper.findAll('[data-history-day]')).toHaveLength(3);
   });
 

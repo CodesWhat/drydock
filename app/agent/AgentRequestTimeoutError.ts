@@ -22,6 +22,9 @@ const BRIDGE_RESPONSE_TIMEOUT_REASON = 'response-timeout';
 /** Portwing's stable code on an `error` frame or `stream_end` for a request the agent cancelled. */
 export const AGENT_REQUEST_CANCELLED_CODE = 'cancelled';
 
+/** Portwing's `stream_end` reason when the Docker response body broke off. */
+export const AGENT_STREAM_ERROR_REASON = 'error';
+
 export const AGENT_REQUEST_TIMEOUT_MESSAGE =
   'The agent timed out waiting for Docker. The operation may still have completed; check the container state before retrying.';
 

@@ -73,9 +73,40 @@ describe('scan command', () => {
 
       expect(await runScanCommand(['--help'], { io })).toBe(0);
 
-      expect(out.join('\n')).toContain('Usage: node dist/index.js scan');
-      expect(out.join('\n')).toContain('Exit codes');
+      expect(out).toEqual([
+        'Usage: node dist/index.js scan [--format json|ndjson] [--updates-only] [--timeout <seconds>]',
+        '',
+        'Runs one fresh scan of the configured watchers, prints the result to stdout and',
+        'exits. Observation only: no API listener, no store writes, no notifications,',
+        'no updates. Logs go to stderr.',
+        '',
+        'Options:',
+        '  --format <fmt>      json (one document, default) or ndjson (one line per container)',
+        '  --updates-only      Only list containers with an update available',
+        '  --timeout <secs>    Give up after this long (default 300)',
+        '  --help              Show this help',
+        '',
+        'Exit codes: 0 no updates, 1 failure, 2 usage error, 3 updates found, 4 timeout',
+      ]);
       expect(mockStoreInit).not.toHaveBeenCalled();
+    });
+
+    test('-h is the short form of --help', async () => {
+      const { io, out } = makeIo();
+
+      expect(await runScanCommand(['-h'], { io })).toBe(0);
+
+      expect(out[0]).toContain('Usage:');
+      expect(mockStoreInit).not.toHaveBeenCalled();
+    });
+
+    test('--format json is accepted explicitly', async () => {
+      setWatchers({ name: 'local', watch: vi.fn().mockResolvedValue(reports(makeContainer())) });
+      const { io, out } = makeIo();
+
+      expect(await runScanCommand(['--format', 'json'], { io })).toBe(0);
+
+      expect(JSON.parse(out[0]).status).toBe('ok');
     });
 
     test.each([
@@ -85,8 +116,14 @@ describe('scan command', () => {
       [['--timeout'], '--timeout requires'],
       [['--timeout', '0'], '--timeout requires'],
       [['--timeout', 'soon'], '--timeout requires'],
+      [['--timeout', '5m'], '--timeout requires'],
+      [['--timeout', '-5'], '--timeout requires'],
       [['--notify'], 'observation-only'],
+      [['--notifications'], 'observation-only'],
+      [['--trigger'], 'observation-only'],
+      [['--action'], 'observation-only'],
       [['--update'], 'observation-only'],
+      [['--apply'], 'observation-only'],
     ])('rejects %j with exit 2 and touches nothing', async (args, message) => {
       const { io, err, out } = makeIo();
 
@@ -211,6 +248,29 @@ describe('scan command', () => {
         updateKind: { kind: 'tag', semverDiff: 'minor', local: '1.0.0', remote: '1.1.0' },
         result: { tag: '1.1.0', digest: 'sha256:abc' },
       });
+    });
+
+    test('the watcher decides the order before the container name does', async () => {
+      setWatchers(
+        {
+          name: 'local',
+          watch: vi.fn().mockResolvedValue(reports(makeContainer({ name: 'zeta' }))),
+        },
+        {
+          name: 'remote',
+          watch: vi
+            .fn()
+            .mockResolvedValue(reports(makeContainer({ name: 'alpha', watcher: 'remote' }))),
+        },
+      );
+      const { io, out } = makeIo();
+
+      await runScanCommand([], { io });
+
+      expect(JSON.parse(out[0]).containers.map((c: { name: string }) => c.name)).toEqual([
+        'zeta',
+        'alpha',
+      ]);
     });
 
     test('--updates-only filters the list but the summary still counts everything scanned', async () => {
@@ -338,15 +398,17 @@ describe('scan command', () => {
       setWatchers({ name: 'local', watch: vi.fn(() => new Promise<ContainerReport[]>(() => {})) });
       const { io, out, err } = makeIo();
 
-      const run = runScanCommand(['--timeout', '5'], { io, now: FIXED_NOW });
-      await vi.advanceTimersByTimeAsync(5000);
+      const run = runScanCommand(['--timeout', '15'], { io, now: FIXED_NOW });
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(out).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
 
       expect(await run).toBe(SCAN_EXIT_TIMEOUT);
       expect(SCAN_EXIT_TIMEOUT).toBe(4);
-      expect(err[0]).toContain('did not finish within 5 seconds');
+      expect(err[0]).toContain('did not finish within 15 seconds');
       const document = JSON.parse(out[0]);
       expect(document).toMatchObject({ status: 'timeout', containers: [] });
-      expect(document.errors).toEqual(['the scan did not finish within 5 seconds']);
+      expect(document.errors).toEqual(['the scan did not finish within 15 seconds']);
       expect(mockDeregisterObservationOnly).toHaveBeenCalledTimes(1);
       expect(vi.getTimerCount()).toBe(0);
     });

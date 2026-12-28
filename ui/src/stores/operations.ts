@@ -249,6 +249,7 @@ function normalizeUpdateAppliedPayload(payload: unknown): UpdateAppliedPayload |
     containerId,
     containerName,
     batchId: getString(payload.batchId) ?? null,
+    ...(payload.phase === 'dryrun' ? { phase: 'dryrun' as const } : {}),
     timestamp,
   };
 }
@@ -299,6 +300,7 @@ function normalizeBatchCompletedPayload(payload: unknown): BatchUpdateCompletedP
         containerId: getString(item.containerId) || '',
         containerName: getString(item.containerName) || '',
         status: item.status === 'succeeded' ? 'succeeded' : 'failed',
+        ...(item.phase === 'staged' || item.phase === 'dryrun' ? { phase: item.phase } : {}),
       }))
       .filter((item) => item.operationId !== ''),
   };
@@ -444,7 +446,7 @@ export const useOperationStore = defineStore('operations', () => {
       containerName: payload.containerName,
       batchId: payload.batchId || undefined,
       status: 'succeeded',
-      phase: 'succeeded',
+      phase: payload.phase ?? 'succeeded',
       completedAt: payload.timestamp,
       updatedAt: payload.timestamp,
     });
@@ -478,13 +480,19 @@ export const useOperationStore = defineStore('operations', () => {
     };
 
     for (const item of payload.items) {
+      // An older agent's summary omits the phase; keep one already known.
+      const known = byId.value[item.operationId]?.phase;
+      const unreplaced =
+        item.status === 'succeeded' && (known === 'dryrun' || known === 'staged')
+          ? known
+          : undefined;
       upsertOperation({
         operationId: item.operationId,
         containerId: item.containerId,
         containerName: item.containerName,
         batchId: payload.batchId,
         status: item.status,
-        phase: item.status,
+        phase: item.phase ?? unreplaced ?? item.status,
         completedAt: payload.timestamp,
         updatedAt: payload.timestamp,
       });

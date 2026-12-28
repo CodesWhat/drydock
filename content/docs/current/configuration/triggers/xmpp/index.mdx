@@ -21,6 +21,10 @@ The `xmpp` trigger lets you send container update notifications as chat messages
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
 
+## Delivery
+
+A notification fails when the server returns an error for the message, for example when the recipient's domain cannot be reached, or closes the stream with an error that refuses the message, such as `policy-violation` for a message that is too large. After sending, Drydock pings your server and closes the session when it answers, or after 3 seconds. Some servers drop messages to unknown users without an error, and an error from a remote domain can arrive too late. Those still count as sent.
+
 ## Examples
 
 ### Configure the trigger

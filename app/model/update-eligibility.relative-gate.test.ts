@@ -149,6 +149,41 @@ describe('security-scan-blocked with the relative gate', () => {
       expect(securityBlocker(container)?.actionHint).toBe(STANDARD_HINT);
     });
 
+    test('a stored relative pass of a partly failed candidate scan stays blocked', () => {
+      const container = makeContainer({
+        scan: scan(),
+        updateScan: { ...noWorseCandidate, error: 'Grype: database download failed' },
+      });
+      expect(securityBlocker(container)?.actionHint).toBe(STANDARD_HINT);
+    });
+
+    test.each([
+      ['passed', scan({ status: 'passed' })],
+      ['missing', undefined],
+    ])(
+      'a stored partial relative pass stays blocked when the running scan is %s',
+      (_label, running) => {
+        const container = makeContainer({
+          scan: running,
+          updateScan: { ...noWorseCandidate, error: 'Grype: database download failed' },
+        });
+        expect(securityBlocker(container)?.actionHint).toBe(STANDARD_HINT);
+      },
+    );
+
+    test('a partial relative pass of an older candidate does not block this one', () => {
+      const container = makeContainer({
+        scan: scan({ status: 'passed' }),
+        updateScan: {
+          ...noWorseCandidate,
+          imageDigest: `sha256:${'c'.repeat(64)}`,
+          image: `nginx@sha256:${'c'.repeat(64)}`,
+          error: 'Grype: database download failed',
+        },
+      });
+      expect(securityBlocker(container)).toBeUndefined();
+    });
+
     test('a running scan that is not blocked never blocks', () => {
       const container = makeContainer({ scan: scan({ status: 'passed' }) });
       expect(securityBlocker(container)).toBeUndefined();

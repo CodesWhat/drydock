@@ -1,6 +1,7 @@
 import type { ContainerReport } from '../../../model/container.js';
 import { resolveMaintenanceWindowScope } from '../../../model/watcher-maintenance-window.js';
 import { getMaintenanceSkipCounter } from '../../../prometheus/watcher.js';
+import { markScanIncomplete } from '../../watch-outcome.js';
 
 export interface CronWatchOptions {
   ignoreMaintenanceWindow?: boolean;
@@ -394,7 +395,7 @@ export async function watchFromCronOrchestration(
       watcher.cronWatchRescanReason = undefined;
       watcher.cronWatchRescanIgnoreMaintenanceWindow = false;
       watcher.cronWatchPendingDiscoveryRequested = false;
-      return [];
+      return markScanIncomplete<ContainerReport[]>([]);
     } finally {
       clearTimeout(deadlineTimer);
       // Per-scan identity: after a deregister-and-restart the watcher may

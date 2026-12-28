@@ -10,7 +10,10 @@ import logger from '../../log/index.js';
 import { sanitizeLogParam } from '../../log/sanitize.js';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
-import { markContainerFreshForScheduledPollSkip } from '../../watchers/registry-webhook-fresh.js';
+import {
+  consumeFreshContainerScheduledPollSkip,
+  markContainerFreshForScheduledPollSkip,
+} from '../../watchers/registry-webhook-fresh.js';
 import { sendErrorResponse } from '../error-response.js';
 import { getFirstHeaderValue } from '../header-value.js';
 import { ROLE_FLOOR_EXEMPT, SESSION_ONLY, scoped } from '../route-scopes.js';
@@ -103,6 +106,7 @@ async function processRegistryWebhook(req: Request, res: Response, expectedProvi
     containers: storeContainer.getContainers({}),
     watchers: registryState.watcher,
     markContainerFresh: markContainerFreshForScheduledPollSkip,
+    clearContainerFresh: consumeFreshContainerScheduledPollSkip,
   });
 
   // One Distribution credential covers every self-hosted registry, so the

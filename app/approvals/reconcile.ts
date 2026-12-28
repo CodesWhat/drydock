@@ -233,9 +233,14 @@ function stampOutcome(operationId: string | undefined, outcome: ApprovalOutcome)
   updateApproval(record.id, { outcome });
 }
 
-/** Pre-v1.5.0 callers emit the container name as a bare string, which carries no id. */
+/**
+ * Pre-v1.5.0 callers emit the container name as a bare string, which carries no id.
+ * A dry run applied nothing, so it has no outcome to record.
+ */
 function getAppliedOperationId(payload: ContainerUpdateAppliedEvent): string | undefined {
-  return typeof payload === 'string' ? undefined : payload.operationId;
+  return typeof payload === 'string' || payload.phase === 'dryrun'
+    ? undefined
+    : payload.operationId;
 }
 
 function runSafely(action: () => void): void {

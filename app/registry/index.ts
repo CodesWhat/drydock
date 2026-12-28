@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 import * as autohealExecutor from '../autoheal/executor.js';
+import { shutdownImageBuilds } from '../image-builds/shutdown.js';
 import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
@@ -1251,6 +1252,7 @@ async function shutdown() {
     shutdownKevFeed();
     maturityScheduler.shutdown();
     autohealExecutor.shutdown();
+    await shutdownImageBuilds();
     await deregisterAll();
     await store.save();
     process.exit(0);

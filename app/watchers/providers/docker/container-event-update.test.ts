@@ -1216,3 +1216,110 @@ describe('container event update helpers', () => {
     });
   });
 });
+
+describe('processDockerEvent when the inspect fails', () => {
+  async function run(error: unknown, inspectUnavailable = vi.fn()) {
+    const dependencies = {
+      watchCronDebounced: vi.fn(),
+      ensureRemoteAuthHeaders: vi.fn().mockResolvedValue(undefined),
+      inspectContainer: vi.fn().mockRejectedValue(error),
+      getContainerFromStore: vi.fn(),
+      updateContainerFromInspect: vi.fn(),
+      onInspectUnavailable: inspectUnavailable,
+      debug: vi.fn(),
+    };
+    await processDockerEvent({ Action: 'die', id: 'container123' }, dependencies);
+    return dependencies;
+  }
+
+  test.each([
+    ['a proxy 503', Object.assign(new Error('unavailable'), { statusCode: 503 })],
+    ['a timeout', new Error('socket hang up')],
+  ])('hands %s on to be retried', async (_label, error) => {
+    const dependencies = await run(error);
+
+    expect(dependencies.onInspectUnavailable).toHaveBeenCalledWith('container123', error);
+    expect(dependencies.getContainerFromStore).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a 404', Object.assign(new Error('no such container'), { statusCode: 404 })],
+    ['a status-less missing container error', new Error('No such container: container123')],
+  ])('stays quiet on %s', async (_label, error) => {
+    const dependencies = await run(error);
+
+    expect(dependencies.onInspectUnavailable).not.toHaveBeenCalled();
+    expect(dependencies.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('does not retry when the failure comes after the inspect', async () => {
+    const dependencies = {
+      watchCronDebounced: vi.fn(),
+      ensureRemoteAuthHeaders: vi.fn().mockResolvedValue(undefined),
+      inspectContainer: vi.fn().mockResolvedValue({ State: { Status: 'exited' } }),
+      getContainerFromStore: vi.fn(() => {
+        throw new Error('store closed');
+      }),
+      updateContainerFromInspect: vi.fn(),
+      onInspectUnavailable: vi.fn(),
+      debug: vi.fn(),
+    };
+
+    await processDockerEvent({ Action: 'die', id: 'container123' }, dependencies);
+
+    expect(dependencies.onInspectUnavailable).not.toHaveBeenCalled();
+    expect(dependencies.debug).toHaveBeenCalledWith(expect.stringContaining('store closed'));
+  });
+});
+
+describe('labels of a swarm task on a docker event', () => {
+  const serviceId = 'com.docker.swarm.service.id';
+  const inspect = (labels: Record<string, string>) => ({
+    State: { Status: 'running' },
+    Name: '/old-name',
+    Config: { Labels: labels },
+  });
+
+  function apply(storedLabels: Record<string, string>, inspectLabels: Record<string, string>) {
+    const updateContainer = vi.fn();
+    updateContainerFromInspect(
+      createMockContainer({ status: 'running', labels: storedLabels }) as never,
+      inspect(inspectLabels),
+      { updateContainer, getCustomDisplayNameFromLabels: () => undefined },
+    );
+    return updateContainer.mock.calls[0]?.[1]?.labels;
+  }
+
+  test('keeps the service labels an inspect cannot show', () => {
+    const labels = apply(
+      { [serviceId]: 'svc', 'dd.watch': 'true', 'dd.tag.include': '^1', own: 'old' },
+      { [serviceId]: 'svc', own: 'new' },
+    );
+
+    expect(labels).toEqual({
+      [serviceId]: 'svc',
+      'dd.watch': 'true',
+      'dd.tag.include': '^1',
+      own: 'new',
+    });
+  });
+
+  test('does not keep a grant or a lookup redirect', () => {
+    const labels = apply(
+      {
+        [serviceId]: 'svc',
+        'dd.watch': 'true',
+        'dd.action.auto': 'docker.local',
+        'dd.action.include': 'docker.local',
+        'dd.registry.lookup.image': 'other/image',
+      },
+      { [serviceId]: 'svc' },
+    );
+
+    expect(labels).toEqual({ [serviceId]: 'svc', 'dd.watch': 'true' });
+  });
+
+  test('takes the inspect labels of a container outside a swarm', () => {
+    expect(apply({ 'dd.watch': 'true' }, { own: 'x' })).toEqual({ own: 'x' });
+  });
+});

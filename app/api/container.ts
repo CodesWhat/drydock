@@ -96,7 +96,7 @@ function buildRecentStatusResponse(entries: unknown): RecentContainerStatusRespo
   const statusByContainer: Record<string, RecentContainerStatus> = {};
   const statusByIdentity: Record<string, RecentContainerStatus> = {};
   for (const entry of entries) {
-    if (!entry || typeof entry !== 'object') continue;
+    if (!entry) continue;
     const mappedStatus = mapAuditActionToRecentStatus((entry as { action?: unknown }).action);
     if (!mappedStatus) continue;
 

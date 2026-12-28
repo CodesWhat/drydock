@@ -118,6 +118,13 @@ export const openApiSchemas = {
           'registry-auth-failed',
           'registry-network-error',
           'registry-not-found',
+          'image-tag-exists',
+          'image-build-busy',
+          'image-build-unsupported',
+          'image-build-image-missing',
+          'image-build-args-required',
+          'image-build-secrets-required',
+          'image-build-git-auth-required',
         ],
       },
       details: { ...genericObjectSchema },
@@ -243,6 +250,12 @@ export const openApiSchemas = {
             description:
               "True when at least one watcher scan landed while a scan was already in flight (cron, another manual request, ...) and was coalesced into that scan's single follow-up rather than starting an independent one.",
           },
+          incomplete: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Watchers whose scan could not see every container. Absent when all scans were complete.',
+          },
         },
         required: ['watchers', 'coalesced'],
         additionalProperties: false,
@@ -259,6 +272,10 @@ export const openApiSchemas = {
         type: 'object',
         properties: {
           container: { type: 'string' },
+          error: {
+            type: 'string',
+            description: 'Present when the check ran but the registry lookup failed.',
+          },
         },
         required: ['container'],
         additionalProperties: false,

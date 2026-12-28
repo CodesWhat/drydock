@@ -4,7 +4,7 @@
     "loadFailed": "فشل تحميل لوحة التحكم",
     "dragToReorder": "اسحب لإعادة الترتيب",
     "resizeWidget": "تغيير حجم عنصر لوحة التحكم",
-    "viewAll": "عرض الكل →",
+    "viewAll": "عرض الكل",
     "editToggle": {
       "showWidgetPanel": "إظهار لوحة الأدوات",
       "doneCustomizing": "انتهاء التخصيص",
@@ -64,7 +64,7 @@
       "title": "حالة المضيف",
       "connected": "متصل",
       "disconnected": "غير متصل",
-      "containerCount": "{running}/{total} حاوية"
+      "containerCount": "{running} من {total} قيد التشغيل"
     },
     "resourceUsage": {
       "title": "استخدام الموارد",
@@ -74,7 +74,10 @@
       "topCpu": "أعلى CPU",
       "topMemory": "أعلى ذاكرة",
       "noCpuData": "لا تتوفر بيانات CPU مباشرة",
-      "noMemoryData": "لا تتوفر بيانات ذاكرة مباشرة"
+      "noMemoryData": "لا تتوفر بيانات ذاكرة مباشرة",
+      "high": "استخدام مرتفع",
+      "veryHigh": "استخدام مرتفع جدًا",
+      "memoryOf": "{used} من {limit}"
     },
     "securityOverview": {
       "title": "نظرة عامة على الأمان",
@@ -88,7 +91,8 @@
       "medium": "{count} متوسطة",
       "low": "{count} منخفضة",
       "topVulnerabilities": "أبرز الثغرات",
-      "noVulnerabilities": "لم تُبلَّغ عن ثغرات"
+      "noVulnerabilities": "لم تُبلَّغ عن ثغرات",
+      "headline": "صور بها مشكلات: {issues} من {total}"
     },
     "updateBreakdown": {
       "title": "توزيع التحديثات",
@@ -99,7 +103,7 @@
       "containers": "الحاويات",
       "containerDetail": "{running} تعمل · {stopped} متوقفة",
       "updatesAvailable": "التحديثات المتاحة",
-      "updateDetail": "{fresh} جديدة · {mature} ناضجة",
+      "updateDetail": "جديد خلال 7 أيام: {fresh} · أخرى: {mature}",
       "securityIssues": "مشكلات الأمان",
       "registries": "السجلات",
       "approvals": "الموافقات",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} إجراءات · {notifications} إشعارات",
       "watchers": "المراقبون",
       "watcherDetailHealthy": "الكل متصل",
-      "watcherDetailDisconnected": "{healthy} متصل · {disconnected} غير متصل"
+      "watcherDetailDisconnected": "{healthy} متصل · {disconnected} غير متصل",
+      "approvalsShort": "الموافقات",
+      "oldestApproval": "أقدم طلب: {age}",
+      "updatesShort": "التحديثات"
     },
     "updateKind": {
       "major": "رئيسي",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "النشاط الأخير",
-      "viewAudit": "عرض سجل التدقيق →",
+      "viewAudit": "عرض سجل التدقيق",
       "loading": "جارٍ تحميل النشاط...",
       "loadFailed": "فشل تحميل النشاط الأخير",
       "empty": "لا يوجد نشاط حديث",
@@ -157,7 +164,9 @@
       "empty": "لا توجد تحديثات في هذه الفترة",
       "summary": "نتائج التحديث خلال آخر {days} يومًا: {applied} تم تطبيقها، {failed} فشلت، {rolledBack} تم التراجع عنها.",
       "dayTitle": "{date}: {applied} تم تطبيقها، {failed} فشلت، {rolledBack} تم التراجع عنها",
-      "date": "التاريخ"
+      "date": "التاريخ",
+      "today": "اليوم",
+      "updates": "التحديثات: {count}"
     }
   }
 }

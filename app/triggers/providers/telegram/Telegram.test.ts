@@ -1,6 +1,7 @@
 import axios from 'axios';
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios', () => ({
   default: {
@@ -237,7 +238,7 @@ test('sendMessage should post to telegram API and return data', async () => {
       text: 'Hello',
       parse_mode: 'MarkdownV2',
     },
-    { timeout: 30000 },
+    { timeout: 30000, beforeRedirect: rejectBodyDroppingRedirect },
   );
   expect(result).toEqual({ ok: true });
 });

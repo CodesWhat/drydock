@@ -4,7 +4,7 @@
     "loadFailed": "Kontrol paneli yüklenemedi",
     "dragToReorder": "Yeniden sıralamak için sürükleyin",
     "resizeWidget": "Pano widget boyutunu değiştir",
-    "viewAll": "Tümünü görüntüle →",
+    "viewAll": "Tümünü görüntüle",
     "editToggle": {
       "showWidgetPanel": "Widget panelini göster",
       "doneCustomizing": "Özelleştirme tamamlandı",
@@ -64,7 +64,7 @@
       "title": "Ana Bilgisayar Durumu",
       "connected": "Bağlı",
       "disconnected": "Bağlantı kesildi",
-      "containerCount": "{running}/{total} kapsayıcıları"
+      "containerCount": "{total} kapsayıcıdan {running} tanesi çalışıyor"
     },
     "resourceUsage": {
       "title": "Kaynak Kullanımı",
@@ -74,7 +74,10 @@
       "topCpu": "En iyi CPU",
       "topMemory": "En İyi Bellek",
       "noCpuData": "Canlı CPU verisi yok",
-      "noMemoryData": "Canlı hafıza verisi yok"
+      "noMemoryData": "Canlı hafıza verisi yok",
+      "high": "Yüksek kullanım",
+      "veryHigh": "Çok yüksek kullanım",
+      "memoryOf": "{limit} kapasitenin {used} kadarı"
     },
     "securityOverview": {
       "title": "Güvenliğe Genel Bakış",
@@ -88,7 +91,8 @@
       "medium": "{count} Orta",
       "low": "{count} Düşük",
       "topVulnerabilities": "En Önemli Güvenlik Açıkları",
-      "noVulnerabilities": "Herhangi bir güvenlik açığı bildirilmedi"
+      "noVulnerabilities": "Herhangi bir güvenlik açığı bildirilmedi",
+      "headline": "{total} imajdan {issues} tanesinde sorun var"
     },
     "updateBreakdown": {
       "title": "Güncelleme Dökümü",
@@ -99,7 +103,7 @@
       "containers": "Kapsayıcılar",
       "containerDetail": "{running} çalışıyor · {stopped} durduruldu",
       "updatesAvailable": "Mevcut Güncellemeler",
-      "updateDetail": "{fresh} yeni · {mature} olgun",
+      "updateDetail": "Son 7 gün: {fresh} · Diğer: {mature}",
       "securityIssues": "Güvenlik Sorunları",
       "registries": "Kayıt Defterleri",
       "approvals": "Onaylar",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} eylem · {notifications} bildirim",
       "watchers": "İzleyiciler",
       "watcherDetailHealthy": "Tümü bağlı",
-      "watcherDetailDisconnected": "{healthy} bağlı · {disconnected} bağlantısı kopuk"
+      "watcherDetailDisconnected": "{healthy} bağlı · {disconnected} bağlantısı kopuk",
+      "approvalsShort": "Onaylar",
+      "oldestApproval": "En eski istek: {age}",
+      "updatesShort": "Güncellemeler"
     },
     "updateKind": {
       "major": "Ana",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "Son etkinlik",
-      "viewAudit": "Denetim günlüğünü görüntüle →",
+      "viewAudit": "Denetim günlüğünü görüntüle",
       "loading": "Etkinlik yükleniyor...",
       "loadFailed": "Son etkinlik yüklenemedi",
       "empty": "Yakın zamanda etkinlik yok",
@@ -157,7 +164,9 @@
       "empty": "Bu dönemde güncelleme yok",
       "summary": "Son {days} günün güncelleme sonuçları: {applied} uygulandı, {failed} başarısız, {rolledBack} geri alındı.",
       "dayTitle": "{date}: {applied} uygulandı, {failed} başarısız, {rolledBack} geri alındı",
-      "date": "Tarih"
+      "date": "Tarih",
+      "today": "Bugün",
+      "updates": "{count} güncelleme"
     }
   }
 }

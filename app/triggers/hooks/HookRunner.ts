@@ -29,6 +29,8 @@ interface HookResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Set when nothing ran, so a zero exit code is not read as success. */
+  skipped?: boolean;
 }
 
 type HookLogger = Pick<typeof log, 'info' | 'warn'>;
@@ -292,6 +294,7 @@ export async function runHook(command: string, options: HookRunnerOptions): Prom
       stdout: '',
       stderr: HOOKS_DISABLED_MESSAGE,
       timedOut: false,
+      skipped: true,
     };
   }
 

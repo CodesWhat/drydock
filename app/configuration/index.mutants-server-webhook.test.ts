@@ -71,13 +71,18 @@ describe('getServerConfiguration section defaults', () => {
 
     expect(server.ui).toStrictEqual({ enabled: true });
     expect(server.cookie).toStrictEqual({ samesite: 'lax' });
-    expect(server.feature).toStrictEqual({ delete: true, containeractions: true });
+    expect(server.feature).toStrictEqual({
+      delete: true,
+      containeractions: true,
+      imagebuilds: false,
+    });
   });
 
   test('without any feature settings the feature flags default to enabled', () => {
     expect(configuration.getServerConfiguration().feature).toStrictEqual({
       delete: true,
       containeractions: true,
+      imagebuilds: false,
     });
   });
 
@@ -86,6 +91,7 @@ describe('getServerConfiguration section defaults', () => {
     expect(configuration.getServerConfiguration().feature).toStrictEqual({
       delete: false,
       containeractions: true,
+      imagebuilds: false,
     });
 
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_DELETE;
@@ -93,6 +99,7 @@ describe('getServerConfiguration section defaults', () => {
     expect(configuration.getServerConfiguration().feature).toStrictEqual({
       delete: true,
       containeractions: false,
+      imagebuilds: false,
     });
   });
 

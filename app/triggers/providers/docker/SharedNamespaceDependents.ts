@@ -1,4 +1,5 @@
 import { getErrorMessage } from '../../../util/error.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 
 /**
  * Containers that borrow another container's namespace or volumes
@@ -30,7 +31,7 @@ export type SharedNamespaceContainerSpec = {
 };
 
 type SharedNamespaceDockerApi = {
-  listContainers: (options: { all: boolean }) => Promise<Array<{ Id: string }>>;
+  listContainers: (options: { all: boolean }) => Promise<Array<{ Id: string; Names?: string[] }>>;
   getContainer: (identifier: string) => {
     inspect: () => Promise<SharedNamespaceContainerSpec>;
   };
@@ -44,6 +45,8 @@ type RecreateDependent = (
 export type SharedNamespaceRecreateResult = {
   /** One message per borrower that could not be recreated or was skipped. */
   failures: string[];
+  /** One message per container that could not be read, so it may or may not be a borrower. */
+  unchecked: string[];
 };
 
 const NETWORK_NAMESPACE_PREFIX = 'container:';
@@ -60,6 +63,41 @@ function matchesContainer(
     return 'id';
   }
   return reference === spec.Name.replace(/^\//, '') ? 'name' : undefined;
+}
+
+function isContainerGoneError(error: unknown): boolean {
+  return (error as { statusCode?: unknown } | undefined)?.statusCode === 404;
+}
+
+/**
+ * Inspect a listed container, retrying once. Returns undefined when it was
+ * removed since the list, so it cannot be a borrower any more. Any other error
+ * leaves that unknown and is thrown.
+ */
+async function inspectListedContainer(
+  dockerApi: SharedNamespaceDockerApi,
+  id: string,
+): Promise<SharedNamespaceContainerSpec | undefined> {
+  const inspect = async () =>
+    readWithDeadline((await dockerApi.getContainer(id)).inspect(), 'inspect');
+  try {
+    try {
+      return await inspect();
+    } catch (error: unknown) {
+      if (isContainerGoneError(error)) {
+        return undefined;
+      }
+      if ((error as { statusCode?: unknown } | undefined)?.statusCode === 504) {
+        throw error;
+      }
+      return await inspect();
+    }
+  } catch (error: unknown) {
+    if (isContainerGoneError(error)) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /** Every container reference in a host config: the shared namespace and each volumes_from entry. */
@@ -138,30 +176,45 @@ export async function recreateSharedNamespaceDependents(options: {
   const { dockerApi, previousContainerId, containerName, logContainer, recreateDependent } =
     options;
   const failures: string[] = [];
-  const fail = (message: string) => {
-    failures.push(message);
+  const unchecked: string[] = [];
+  const report = (messages: string[], message: string) => {
+    messages.push(message);
     logContainer.warn(message);
   };
+  const fail = (message: string) => report(failures, message);
 
   let ownerNewId: string;
   const specs = new Map<string, SharedNamespaceContainerSpec>();
   try {
-    ownerNewId = (await (await dockerApi.getContainer(containerName)).inspect()).Id;
-    for (const { Id } of await dockerApi.listContainers({ all: true })) {
+    const owner = await dockerApi.getContainer(containerName);
+    ownerNewId = (await readWithDeadline(owner.inspect(), 'inspect')).Id;
+    const listed = await readWithDeadline(
+      dockerApi.listContainers({ all: true }),
+      'container listing',
+    );
+    for (const { Id, Names } of listed) {
       if (Id === previousContainerId || Id === ownerNewId) {
         continue;
       }
       try {
-        specs.set(Id, await (await dockerApi.getContainer(Id)).inspect());
-      } catch {
-        // Removed between the list and the inspect: it cannot be a borrower any more.
+        const spec = await inspectListedContainer(dockerApi, Id);
+        if (spec) {
+          specs.set(Id, spec);
+        }
+      } catch (error: unknown) {
+        const name = Names?.[0]?.replace(/^\//, '') ?? Id.slice(0, 12);
+        report(
+          unchecked,
+          `Unable to check whether ${name} shares the namespace or volumes of ${containerName} (${getErrorMessage(error)})`,
+        );
       }
     }
   } catch (error: unknown) {
-    fail(
+    report(
+      unchecked,
       `Unable to look for containers sharing the namespace of ${containerName} (${getErrorMessage(error)})`,
     );
-    return { failures };
+    return { failures, unchecked };
   }
 
   // The container a reference names: the replaced owner, or another listed container.
@@ -258,5 +311,5 @@ export async function recreateSharedNamespaceDependents(options: {
   if (order.length < affected.size) {
     fail('Skipped containers with circular namespace or volume references');
   }
-  return { failures };
+  return { failures, unchecked };
 }

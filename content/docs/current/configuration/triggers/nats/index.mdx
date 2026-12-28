@@ -22,6 +22,10 @@ The `nats` trigger publishes container update events as JSON messages to a [NATS
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
 
+## Delivery
+
+A notification fails when the server reports that this user may not publish to `SUBJECT`. NATS does not acknowledge individual messages, so a successful publish means the server received it, not that a subscriber did.
+
 ## Message format
 
 Each message is a JSON object. A single update carries `title`, `message`, `mode` set to `simple`, and the full `container`. A batch carries `title`, `message`, `mode` set to `batch`, `eventKind`, `count` and the `containers` array.

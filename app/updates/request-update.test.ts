@@ -1746,6 +1746,89 @@ describe('request-update', () => {
       expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
     });
 
+    describe('an upstream that replaced no container', () => {
+      const phases = new Map<string, string>();
+
+      beforeEach(() => {
+        phases.clear();
+        mockRestartDependentContainer.mockResolvedValue(undefined);
+        mockGetOperationById.mockImplementation((id: string) =>
+          phases.has(id) ? { id, status: 'succeeded', phase: phases.get(id) } : undefined,
+        );
+        mockMarkOperationTerminal.mockImplementation((id: string, patch: { phase: string }) => {
+          phases.set(id, patch.phase);
+        });
+      });
+
+      const upstream = (id: string, phase: string) => ({
+        operationId: `op-${id}`,
+        container: createDependentContainer({ id, name: id }),
+        trigger: {
+          type: 'docker',
+          trigger: vi.fn(async () => {
+            phases.set(`op-${id}`, phase);
+          }),
+        },
+      });
+      const restartOnly = (id: string, dependsOn: string[]) => ({
+        operationId: `op-${id}`,
+        container: createDependentContainer({
+          id,
+          name: id,
+          dependsOn,
+          dependsOnSource: 'label',
+          dependsOnAction: 'restart',
+          updateAvailable: false,
+        }),
+        trigger: { type: 'docker', trigger: vi.fn() },
+      });
+
+      test.each(['dryrun', 'staged'])(
+        'does not restart restart-only dependents of a %s upstream',
+        async (phase) => {
+          await runAcceptedContainerUpdates([
+            restartOnly('proxy', ['api']),
+            restartOnly('api', ['db']),
+            upstream('db', phase),
+          ]);
+
+          expect(mockRestartDependentContainer).not.toHaveBeenCalled();
+          expect(mockMarkOperationTerminal.mock.calls).toEqual([
+            ['op-api', { status: 'succeeded', phase }],
+            ['op-proxy', { status: 'succeeded', phase }],
+          ]);
+        },
+      );
+
+      test('restarts a dependent when another of its upstreams was replaced', async () => {
+        await runAcceptedContainerUpdates([
+          restartOnly('api', ['db', 'redis']),
+          upstream('db', 'dryrun'),
+          upstream('redis', 'succeeded'),
+        ]);
+
+        expect(mockRestartDependentContainer).toHaveBeenCalledTimes(1);
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-api', {
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
+      });
+
+      test('still updates a dependent that has an update of its own', async () => {
+        const api = upstream('api', 'succeeded');
+        api.container = createDependentContainer({
+          id: 'api',
+          name: 'api',
+          dependsOn: ['db'],
+          dependsOnSource: 'label',
+        });
+
+        await runAcceptedContainerUpdates([api, upstream('db', 'dryrun')]);
+
+        expect(api.trigger.trigger).toHaveBeenCalledTimes(1);
+      });
+    });
+
     describe('no-work and restart-only admission', () => {
       const trigger = () => ({
         type: 'docker',
@@ -2292,6 +2375,37 @@ describe('request-update', () => {
         },
       };
     }
+
+    test('a remote upstream that was only previewed does not restart its dependent', async () => {
+      const db = remoteDb();
+      const api = dependent('c-api', ['edge-1:c-db']);
+      api.container = createContainer({
+        id: 'c-api',
+        name: 'c-api',
+        watcher: 'local',
+        dependsOn: ['edge-1:c-db'],
+        dependsOnSource: 'label',
+        dependsOnAction: 'restart',
+        updateAvailable: false,
+      });
+      mockRestartDependentContainer.mockResolvedValue(undefined);
+      mockGetOperationById.mockImplementation((id: string) => ({
+        id,
+        status: opStatus.get(id) ?? 'queued',
+        phase: opStatus.get(id) === 'succeeded' ? 'dryrun' : 'queued',
+      }));
+
+      const run = runAcceptedContainerUpdates([api, db]);
+      await settle();
+      await finishRemote('op-c-db', 'succeeded');
+      await run;
+
+      expect(mockRestartDependentContainer).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-c-api', {
+        status: 'succeeded',
+        phase: 'dryrun',
+      });
+    });
 
     test('wave 2 does not start until the remote wave-1 row goes terminal', async () => {
       const db = remoteDb();

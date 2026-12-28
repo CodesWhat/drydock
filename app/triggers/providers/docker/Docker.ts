@@ -7,6 +7,7 @@ import {
   getServerConfiguration,
   getStoreConfiguration,
 } from '../../../configuration/index.js';
+import { destroyPullStream, type PullStream, readPullStream } from '../../../docker/pull-stream.js';
 import {
   type ContainerRollbackTrigger,
   emitContainerUpdateApplied,
@@ -46,6 +47,7 @@ import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
+import { POST_START_LIVENESS_GRACE_MS } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -89,8 +91,12 @@ import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
+import type { SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
-import { RetainSelfUpdateLifecycleError } from './SelfUpdateTransitionShared.js';
+import {
+  pickHelperAccessSpec,
+  RetainSelfUpdateLifecycleError,
+} from './SelfUpdateTransitionShared.js';
 import { recreateSharedNamespaceDependents } from './SharedNamespaceDependents.js';
 import {
   markSelfUpdateOperationFailed as markSelfUpdateOperationFailedFromStore,
@@ -220,6 +226,83 @@ function isTcpDockerWatcher(
   return (
     !normalizeNonEmptyString(candidate.agent) &&
     !!normalizeNonEmptyString(candidate.configuration?.host)
+  );
+}
+
+/** The parts of the controller's own inspect that its helper is built from. */
+type ContainerNetworks = Record<string, { Aliases?: unknown } | undefined>;
+
+type ControllerInspect = {
+  Image?: unknown;
+  NetworkSettings?: { Networks?: ContainerNetworks };
+  Config?: { Image?: string; Env?: unknown[] };
+  HostConfig?: { GroupAdd?: unknown };
+};
+
+type ControllerHelperSettings = Pick<
+  SelfUpdateObservedHelperRuntime,
+  'helperImage' | 'controllerSpec'
+>;
+
+type InfrastructureTargetInspect = {
+  Id?: unknown;
+  Name?: unknown;
+  NetworkSettings?: { Networks?: ContainerNetworks };
+};
+
+const CONTROLLER_NOT_FOUND_MESSAGE =
+  'Infrastructure helper update could not find the running Drydock container on the Docker host behind this watcher. Remove any custom hostname from the Drydock container and recreate it, or update this container with Docker Compose';
+
+function readControllerHelperSettings(inspected: ControllerInspect): ControllerHelperSettings {
+  const helperImage = normalizeNonEmptyString(inspected.Image);
+  const controllerSpec = pickHelperAccessSpec(inspected);
+  return {
+    ...(helperImage ? { helperImage } : {}),
+    ...(controllerSpec ? { controllerSpec } : {}),
+  };
+}
+
+function isDrydockImageReference(reference: unknown): boolean {
+  if (typeof reference !== 'string') {
+    return false;
+  }
+  const { path } = parse(reference);
+  return path === 'drydock' || path?.endsWith('/drydock') === true;
+}
+
+/**
+ * Renaming a container drops its name from Docker DNS, while its network aliases
+ * stay. An alias only resolves on its own network, so Drydock has to be on it too.
+ */
+// Docker's DNS ignores case and a trailing dot.
+function normalizeDnsName(name: unknown): string | undefined {
+  return normalizeNonEmptyString(name)?.toLowerCase().replace(/\.$/, '');
+}
+
+function assertWatcherHostSurvivesRename(
+  host: unknown,
+  targetName: string,
+  target: InfrastructureTargetInspect,
+  controllerNetworks: ContainerNetworks,
+): void {
+  const targetDnsName = normalizeDnsName(targetName);
+  if (normalizeDnsName(host) !== targetDnsName) {
+    return;
+  }
+  const networks = Object.entries(target.NetworkSettings?.Networks ?? {});
+  if (
+    networks.some(
+      ([networkName, network]) =>
+        networkName in controllerNetworks &&
+        (network?.Aliases as string[] | undefined)?.some(
+          (alias) => normalizeDnsName(alias) === targetDnsName,
+        ),
+    )
+  ) {
+    return;
+  }
+  throw new Error(
+    `Infrastructure helper update would cut Drydock off, because the watcher host "${targetName}" is only the container's name. Add it as a network alias on that container, on a network Drydock is also on, or connect through its Docker Compose service name`,
   );
 }
 
@@ -537,6 +620,8 @@ function pickOrchestratorCallbacks<K extends keyof DockerTriggerOrchestrator>(
 class Docker<
   TConfiguration extends DockerTriggerConfiguration = DockerTriggerConfiguration,
 > extends Trigger<TConfiguration> {
+  postStartLivenessGraceMs: number = POST_START_LIVENESS_GRACE_MS;
+
   public strictAgentMatch = true;
 
   registryResolver: RegistryResolver;
@@ -710,8 +795,8 @@ class Docker<
           try {
             // Resolve by operation ID first — avoids cross-agent name collision
             // when both agents share the same default watcher name ('local') (#386).
-            const operationContainerId =
-              updateOperationStore.getOperationById(operationId)?.containerId;
+            const persistedOperation = updateOperationStore.getOperationById(operationId);
+            const operationContainerId = persistedOperation?.containerId;
             const container =
               (operationContainerId
                 ? storeContainer.getContainer(operationContainerId)
@@ -722,7 +807,8 @@ class Docker<
                   (c) =>
                     c.name === containerName &&
                     (c.agent ?? undefined) === (this.agent ?? undefined),
-                );
+                ) ??
+              persistedOperation?.container;
             if (!container) {
               return;
             }
@@ -735,10 +821,15 @@ class Docker<
               warn: () => {},
               debug: () => {},
             };
-            await this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
-              dockerApi,
-              container,
-              logContainer,
+            // Under the update lock, and only for the scheduled operation, so
+            // the timer never acts on an update that started meanwhile.
+            await withContainerUpdateLocks(this.getUpdateLockKeys(container), () =>
+              this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+                dockerApi,
+                container,
+                logContainer,
+                operationId,
+              ),
             );
           } catch (e: unknown) {
             this.log?.warn?.(
@@ -1160,7 +1251,7 @@ class Docker<
       const pullProgressLogger = this.createPullProgressLogger(logContainer, newImage);
       const pullTimeout = this.configuration.pulltimeout ?? DEFAULT_PULL_TIMEOUT_MS;
       const abortController = new AbortController();
-      let pullStream;
+      let pullStream: PullStream | undefined;
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
@@ -1177,17 +1268,6 @@ class Docker<
             resolve();
           }
         };
-        const destroyPullStream = (stream) => {
-          // Stryker disable next-line ConditionalExpression,BlockStatement: calling a missing destroy throws a TypeError that the try below swallows, same as the early return.
-          if (typeof stream?.destroy !== 'function') {
-            return;
-          }
-          try {
-            stream.destroy();
-          } catch {
-            // The timeout remains the authoritative failure if stream cleanup throws.
-          }
-        };
         const timeout = setTimeout(() => {
           const timeoutError = new Error(`Pull image ${newImage} timed out after ${pullTimeout}ms`);
           settle(timeoutError);
@@ -1200,38 +1280,27 @@ class Docker<
             authconfig: auth,
             abortSignal: abortController.signal,
           })
-          .then(
-            (stream) => {
-              pullStream = stream;
-              if (settled) {
-                destroyPullStream(stream);
-                return;
-              }
-              try {
-                dockerApi.modem.followProgress(
-                  stream,
-                  (error, output) => {
-                    if (settled) {
-                      return;
-                    }
-                    // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty output hands onDone undefined, which logs nothing.
-                    if (Array.isArray(output) && output.length > 0) {
-                      pullProgressLogger.onDone(output.at(-1));
-                    }
-                    settle(error);
-                  },
-                  (progressEvent) => {
-                    if (!settled) {
-                      pullProgressLogger.onProgress(progressEvent);
-                    }
-                  },
-                );
-              } catch (error: unknown) {
+          .then((stream) => {
+            pullStream = stream;
+            if (settled) {
+              destroyPullStream(stream);
+              return;
+            }
+            let lastEvent: unknown;
+            const finishPull = (error?: unknown) => {
+              if (!settled) {
+                pullProgressLogger.onDone(lastEvent);
                 settle(error);
               }
-            },
-            (error) => settle(error),
-          );
+            };
+            return readPullStream(stream, (progressEvent) => {
+              lastEvent = progressEvent;
+              if (!settled) {
+                pullProgressLogger.onProgress(progressEvent);
+              }
+            }).then(() => finishPull(), finishPull);
+          })
+          .catch(settle);
       });
       if (approvedTarget) {
         await dockerApi
@@ -1745,7 +1814,7 @@ class Docker<
     logContainer,
     container?,
   ): Promise<string[]> {
-    const { failures } = await recreateSharedNamespaceDependents({
+    const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
       containerName,
@@ -1753,15 +1822,23 @@ class Docker<
       recreateDependent: (dependentSpec, hostConfig) =>
         this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
     });
-    if (failures.length > 0 && container?.image) {
+    const problems = [
+      failures.length > 0
+        ? `containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`
+        : undefined,
+      unchecked.length > 0
+        ? `not every container could be checked for a shared namespace or volumes: ${unchecked.join('; ')}`
+        : undefined,
+    ].filter(Boolean);
+    if (problems.length > 0 && container?.image) {
       this.recordAudit(
         'container-update',
         container,
         'error',
-        `Updated ${containerName}, but containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`,
+        `Updated ${containerName}, but ${problems.join('. Also, ')}`,
       );
     }
-    return failures;
+    return [...unchecked, ...failures];
   }
 
   /**
@@ -2238,11 +2315,18 @@ class Docker<
     );
   }
 
-  async reconcileInProgressContainerUpdateOperation(dockerApi, container, logContainer) {
+  // Unknown so overrides that never defer (Portainer) keep their own return type.
+  async reconcileInProgressContainerUpdateOperation(
+    dockerApi,
+    container,
+    logContainer,
+    operationId?: string,
+  ): Promise<unknown> {
     return this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
       dockerApi,
       container,
       logContainer,
+      operationId,
     );
   }
 
@@ -2402,6 +2486,97 @@ class Docker<
     return `container:${localRuntime.identity.id}`;
   }
 
+  private async inspectController(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<ControllerInspect> {
+    const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
+      inspect: () => Promise<ControllerInspect>;
+    };
+    return handle.inspect();
+  }
+
+  /**
+   * The image ID the controller itself runs, and its access to the socket. The
+   * image tag can be moved to an older build, whose helper would skip checks
+   * this controller counts on.
+   */
+  private async resolveControllerHelperSettings(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<ControllerHelperSettings> {
+    try {
+      return readControllerHelperSettings(await this.inspectController(dockerApi, controllerId));
+    } catch (error: unknown) {
+      this.log.warn(
+        `Unable to resolve the controller image ID, using its tag for the helper (${getErrorMessage(error)})`,
+      );
+      return {};
+    }
+  }
+
+  /**
+   * The local runtime of a proxy-only setup, where Drydock mounts no Docker
+   * socket. The watcher's own connection can start the helper once Drydock is
+   * proven to run on that daemon. The helper itself uses the target's socket,
+   * so it keeps working while the proxy is down.
+   */
+  private async resolveTcpWatcherLocalRuntime(watcher: DirectLocalDockerWatcher): Promise<
+    Pick<AuthoritativeLocalDockerRuntime, 'dockerApi' | 'identity'> & {
+      controllerSettings: ControllerHelperSettings;
+      controllerNetworks: ContainerNetworks;
+    }
+  > {
+    if (!normalizeNonEmptyString(watcher.configuration?.host)) {
+      throw new Error('Infrastructure helper update requires one direct local Docker watcher');
+    }
+    let probe: SelfContainerProbe;
+    try {
+      probe = await this.selfUpdateOrchestrator.probeSelfContainerIdentity(watcher.dockerApi);
+    } catch {
+      probe = { status: 'unknown' };
+    }
+    if (probe.status === 'absent') {
+      throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
+    }
+    if (probe.status === 'unknown') {
+      throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
+    }
+    // With `network_mode: service:X` the hostname is X's, so the probe can find X.
+    const controller = await this.inspectController(
+      watcher.dockerApi as SelfUpdateDockerApi,
+      probe.identity.id,
+    ).catch(() => undefined);
+    if (!isDrydockImageReference(controller?.Config?.Image)) {
+      throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
+    }
+    return {
+      dockerApi: watcher.dockerApi,
+      identity: probe.identity,
+      controllerSettings: readControllerHelperSettings(controller),
+      controllerNetworks: controller.NetworkSettings?.Networks ?? {},
+    };
+  }
+
+  private async inspectInfrastructureTarget(
+    dockerApi: SelfUpdateDockerApi,
+    targetId: string,
+  ): Promise<InfrastructureTargetInspect> {
+    try {
+      const targetHandle = (await Promise.resolve(dockerApi.getContainer(targetId))) as {
+        inspect?: () => Promise<InfrastructureTargetInspect>;
+      };
+      if (typeof targetHandle?.inspect !== 'function') {
+        throw new Error('stable Docker target handle is not inspectable');
+      }
+      return await targetHandle.inspect();
+    } catch (error: unknown) {
+      throw new Error(
+        `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
   async resolveObservedHelperRuntime(context, container): Promise<SelfUpdateObservedHelperRuntime> {
     if (normalizeNonEmptyString(container?.agent)) {
       throw new Error('Infrastructure helper updates are unsupported for agent-owned watchers');
@@ -2422,10 +2597,11 @@ class Docker<
     ) {
       throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
     }
-    const localRuntime = await this.resolveAuthoritativeLocalDockerRuntime();
-    if (!localRuntime) {
-      throw new Error('Infrastructure helper update requires one direct local Docker watcher');
-    }
+    const directRuntime = await this.resolveAuthoritativeLocalDockerRuntime();
+    const proxyRuntime = directRuntime
+      ? undefined
+      : await this.resolveTcpWatcherLocalRuntime(targetWatcherRuntime);
+    const localRuntime = directRuntime ?? proxyRuntime!;
     const stableDockerApi = localRuntime.dockerApi as SelfUpdateDockerApi;
     if (
       typeof stableDockerApi.createContainer !== 'function' ||
@@ -2435,28 +2611,27 @@ class Docker<
     }
     const targetId = context.currentContainerSpec?.Id;
     const targetName = context.currentContainerSpec?.Name?.replace(/^\/+/, '');
-    let targetInspect: { Id?: unknown; Name?: unknown };
-    try {
-      const targetHandle = (await Promise.resolve(stableDockerApi.getContainer(targetId))) as {
-        inspect?: () => Promise<{ Id?: unknown; Name?: unknown }>;
-      };
-      if (typeof targetHandle?.inspect !== 'function') {
-        throw new Error('stable Docker target handle is not inspectable');
-      }
-      targetInspect = await targetHandle.inspect();
-    } catch (error: unknown) {
-      throw new Error(
-        `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
-      );
-    }
+    const targetInspect = await this.inspectInfrastructureTarget(stableDockerApi, targetId);
     const inspectedName =
       typeof targetInspect.Name === 'string' ? targetInspect.Name.replace(/^\/+/, '') : '';
     if (targetInspect.Id !== targetId || inspectedName !== targetName) {
       throw new Error('Infrastructure target identity does not match the local Docker daemon');
     }
+    if (proxyRuntime) {
+      assertWatcherHostSurvivesRename(
+        targetWatcherRuntime.configuration?.host,
+        inspectedName,
+        targetInspect,
+        proxyRuntime.controllerNetworks,
+      );
+    }
+    const controllerSettings =
+      proxyRuntime?.controllerSettings ??
+      (await this.resolveControllerHelperSettings(stableDockerApi, localRuntime.identity.id));
     return {
       dockerApi: stableDockerApi,
       networkMode: `container:${localRuntime.identity.id}`,
+      ...controllerSettings,
     };
   }
 
@@ -2536,8 +2711,8 @@ class Docker<
     markSelfUpdateOperationFailedFromStore(operationId, lastError);
   }
 
-  async markSelfUpdateOperationSkipped(operationId: string, lastError: string): Promise<void> {
-    markSelfUpdateOperationSkippedFromStore(operationId, lastError);
+  async markSelfUpdateOperationSkipped(operationId: string): Promise<void> {
+    markSelfUpdateOperationSkippedFromStore(operationId);
   }
 
   async finalizeObservedHelperOperation(
@@ -3145,6 +3320,21 @@ class Docker<
       });
     }
     return updated;
+  }
+
+  /**
+   * Close a dry run's operation from the provider. A provider that replaced
+   * nothing resolves the lifecycle the same way a completed update does, so the
+   * lifecycle wrapper would otherwise record it as applied.
+   */
+  protected markRequestedOperationDryRun(container, runtimeContext?: unknown): void {
+    const operationId = getRequestedOperationId(container, runtimeContext);
+    if (operationId) {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'succeeded',
+        phase: 'dryrun',
+      });
+    }
   }
 
   getRollbackConfig(container) {

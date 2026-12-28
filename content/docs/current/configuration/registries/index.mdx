@@ -79,6 +79,8 @@ GHCR's publish-date lookup (used to populate `getImagePublishedAt`) calls the Gi
 
 On a 429 or 503 response, drydock honors the upstream `Retry-After` header (both seconds and HTTP-date forms) and falls back to exponential backoff (1 s → 2 s → 4 s, capped at 60 s), up to 3 retries per call.
 
+A tag listing has to look like one. If a registry, mirror or proxy answers with a login page, a maintenance page or an error body, the container shows a failed check instead of "no update". A bad answer from a Docker Hub mirror falls back to Docker Hub. On GHCR, which lists the oldest tags first, a long listing that stops partway on a network error, a 429 or a server error is a failed check too, and the last result is kept.
+
 <Callout type="info">The rate limiter works alongside the watcher cron default of `0 */6 * * *` (every 6 hours). High-container-count deployments (40+ containers with many-page tag lists) benefit most from leaving the 6-hour default in place. See [Watcher cron and rate limits](/docs/configuration/watchers#variables) for guidance.</Callout>
 
 ## TLS and insecure registries

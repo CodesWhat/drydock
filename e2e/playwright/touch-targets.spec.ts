@@ -47,7 +47,7 @@ test.describe('Phone-width touch targets', () => {
   }, info) => {
     await page.goto('/');
     await dismissAnnouncementBanners(page);
-    await expect(page.locator('main')).toContainText('Updates Available', { timeout: 30_000 });
+    await expect(page.locator('main')).toContainText('Updates available', { timeout: 30_000 });
     const title = page.locator('[data-test="topbar-title"]');
     await expect(title).toHaveText('Dashboard');
     await page.evaluate(() => document.fonts.ready);
@@ -260,7 +260,7 @@ test.describe('Phone-width touch targets', () => {
   test('dashboard has no horizontal overflow and small buttons are 44 px', async ({ page }) => {
     await page.goto('/');
     await dismissAnnouncementBanners(page);
-    await expect(page.locator('main')).toContainText('Updates Available', { timeout: 30_000 });
+    await expect(page.locator('main')).toContainText('Updates available', { timeout: 30_000 });
     await expect(page.locator('button.min-h-11:visible').first()).toBeVisible({
       timeout: 30_000,
     });

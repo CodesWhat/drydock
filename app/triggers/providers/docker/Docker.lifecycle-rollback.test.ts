@@ -963,6 +963,11 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       wait: vi.fn().mockResolvedValue(undefined),
       start: vi.fn().mockResolvedValue(undefined),
+      // Stopped when the rollback looks, running once it has been started again.
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce({ State: { Running: false } })
+        .mockResolvedValue({ State: { Running: true } }),
     };
     const currentContainerSpec = {
       Id: 'old-container-id',
@@ -1489,8 +1494,8 @@ describe('executeContainerUpdate', () => {
     };
     const dockerApi = {
       getContainer: vi.fn((id) => {
-        if (id === 'container-name') return activeContainer;
-        if (id === 'container-name-old-stale') return staleTempContainer;
+        if (id === 'container-name' || id === 'active-id') return activeContainer;
+        if (id === 'container-name-old-stale' || id === 'temp-id') return staleTempContainer;
         return { inspect: vi.fn().mockRejectedValue(new Error('not found')) };
       }),
     };
@@ -1501,6 +1506,8 @@ describe('executeContainerUpdate', () => {
       containerName: 'container-name',
       oldName: 'container-name',
       tempName: 'container-name-old-stale',
+      phase: 'health-gate-passed',
+      newContainerId: 'active-id',
       oldContainerWasRunning: true,
       oldContainerStopped: true,
       fromVersion: '1.0.0',

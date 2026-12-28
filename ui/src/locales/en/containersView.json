@@ -5,6 +5,7 @@
       "recheckFailed": "Failed to recheck containers"
     },
     "toast": {
+      "recheckIncomplete": "Recheck was incomplete for: {watchers}",
       "updated": "Updated: {name}",
       "updateFailed": "Update failed: {name}",
       "updateFailedWithReason": "Update failed: {name} — {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "Updated {count} containers",
       "batchPartialNoGroup": "Updated {succeeded} of {total} containers; {failed} failed",
       "batchFailedNoGroup": "Failed to update {count} containers",
+      "dryRunFinished": "Dry run finished: {name} was not replaced",
+      "batchStagedNoGroup": "{count} staged but not applied yet. Run docker compose up to apply",
+      "batchDryRunNoGroup": "Dry run finished: {count} not replaced",
       "unknownGroup": "unknown group",
       "updateStarted": "Update started: {name}",
       "forceUpdateStarted": "Force update started: {name}",

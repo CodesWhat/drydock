@@ -1,4 +1,9 @@
 import Dockerode from 'dockerode';
+import {
+  DEFAULT_POST_START_LIVENESS_GRACE_MS,
+  parsePostStartLivenessGraceMs,
+  verifyContainerStillRunning,
+} from '../../../updates/post-start-liveness.js';
 import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
 import { toPositiveInteger } from '../../../util/parse.js';
 import { sleep } from '../../../util/sleep.js';
@@ -17,6 +22,9 @@ import {
   SELF_UPDATE_START_TIMEOUT_MS,
 } from './self-update-timeouts.js';
 
+// Kept back from the helper's deadline so a failed liveness check can still roll back.
+const ROLLBACK_RESERVE_MS = 10_000;
+
 type SelfUpdateControllerConfig = {
   opId: string;
   oldContainerId: string;
@@ -31,6 +39,7 @@ type SelfUpdateControllerConfig = {
   healthTimeoutMs: number;
   pollIntervalMs: number;
   helperCompletionTimeoutMs: number;
+  postStartLivenessGraceMs: number;
 };
 
 type ErrorWithStatusCode = {
@@ -87,6 +96,13 @@ function getRequiredEnv(name: string): string {
 function readConfigFromEnv(): SelfUpdateControllerConfig {
   const completionMode =
     process.env.DD_SELF_UPDATE_COMPLETION_MODE === 'observer' ? 'observer' : 'target-callback';
+  const helperCompletionTimeoutMs = toPositiveInteger(
+    process.env.DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
+    DEFAULT_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
+  );
+  const graceMs =
+    parsePostStartLivenessGraceMs(process.env.DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS) ??
+    DEFAULT_POST_START_LIVENESS_GRACE_MS;
   return {
     opId: process.env.DD_SELF_UPDATE_OP_ID || 'unknown',
     oldContainerId: getRequiredEnv('DD_SELF_UPDATE_OLD_CONTAINER_ID'),
@@ -108,10 +124,9 @@ function readConfigFromEnv(): SelfUpdateControllerConfig {
       process.env.DD_SELF_UPDATE_POLL_INTERVAL_MS,
       SELF_UPDATE_POLL_INTERVAL_MS,
     ),
-    helperCompletionTimeoutMs: toPositiveInteger(
-      process.env.DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
-      DEFAULT_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
-    ),
+    helperCompletionTimeoutMs,
+    // Leaves room to watch a restart inside a short helper deadline.
+    postStartLivenessGraceMs: Math.min(graceMs, Math.ceil(helperCompletionTimeoutMs / 4)),
   };
 }
 
@@ -189,6 +204,8 @@ class SelfUpdateController {
   // Set once the run has settled for good (success, or a rollback that restored the old
   // container), so a supervised helper removes itself instead of being restarted.
   terminalOutcomeReached = false;
+
+  readonly startedAt = Date.now();
 
   constructor(config: SelfUpdateControllerConfig, docker: Dockerode) {
     this.docker = docker;
@@ -276,6 +293,7 @@ class SelfUpdateController {
     const initialInspect = await this.inspectContainer(this.config.newContainerId);
     if (!hasHealthcheck(initialInspect)) {
       this.logState('HEALTH_GATE', 'Skipped (container has no healthcheck)');
+      await this.verifyNewContainerStaysUp();
       return;
     }
 
@@ -296,6 +314,26 @@ class SelfUpdateController {
       this.config.pollIntervalMs,
       `Timed out waiting for new container ${this.config.newContainerId} to become healthy`,
     );
+  }
+
+  /** When the liveness check has to be over, so the hard deadline leaves time to roll back. */
+  getLivenessDeadline(): number {
+    const { helperCompletionTimeoutMs } = this.config;
+    const reserveMs = Math.min(ROLLBACK_RESERVE_MS, Math.ceil(helperCompletionTimeoutMs / 2));
+    return this.startedAt + helperCompletionTimeoutMs - reserveMs;
+  }
+
+  /** With no healthcheck this is the last look before the old container is removed. */
+  async verifyNewContainerStaysUp(): Promise<void> {
+    const logLiveness = (message: string) => this.logState('LIVENESS', message);
+    await verifyContainerStillRunning({
+      container: this.docker.getContainer(this.config.newContainerId),
+      containerName: this.config.oldContainerName,
+      graceMs: this.config.postStartLivenessGraceMs,
+      logger: { info: logLiveness, warn: logLiveness },
+      requireInspection: true,
+      deadlineAt: this.getLivenessDeadline(),
+    });
   }
 
   async commitUpdate(): Promise<string | undefined> {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   POST_START_LIVENESS_GRACE_MS,
   PostStartLivenessFailedError,
@@ -296,5 +296,224 @@ describe('verifyContainerStillRunning failure detail', () => {
 
   test('passes when inspect resolves to nothing', async () => {
     await expect(run(undefined)).resolves.toBeUndefined();
+  });
+});
+
+describe('verifyContainerStillRunning restart evidence', () => {
+  const restarting = { RestartCount: 1, State: { Running: true, Restarting: true, ExitCode: 3 } };
+  const settled = { RestartCount: 1, State: { Running: true, Restarting: false, ExitCode: 0 } };
+
+  const setup = (...inspections: unknown[]) => {
+    const inspect = vi.fn();
+    for (const inspection of inspections) {
+      if (inspection instanceof Error) {
+        inspect.mockRejectedValueOnce(inspection);
+      } else {
+        inspect.mockResolvedValueOnce(inspection);
+      }
+    }
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const run = (extra: Record<string, unknown> = {}) =>
+      verifyContainerStillRunning({
+        container: { inspect },
+        containerName: 'web',
+        graceMs: 2000,
+        logger,
+        sleep,
+        ...extra,
+      });
+    return { inspect, logger, sleep, run };
+  };
+
+  test('passes a single restart that settles, after a longer second wait', async () => {
+    const { inspect, sleep, run } = setup(settled, settled);
+
+    await expect(run()).resolves.toBeUndefined();
+
+    expect(sleep.mock.calls).toEqual([[2000], [5000]]);
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  test('waits the grace period again when it is longer than five seconds', async () => {
+    const { sleep, run } = setup(restarting, settled);
+
+    await expect(run({ graceMs: 8000 })).resolves.toBeUndefined();
+
+    expect(sleep.mock.calls).toEqual([[8000], [8000]]);
+  });
+
+  test.each([
+    [
+      'is still restarting',
+      restarting,
+      restarting,
+      'Container web is restarting repeatedly after start (restart count 1) with exit code 3',
+    ],
+    [
+      'restarted again',
+      settled,
+      { ...settled, RestartCount: 4 },
+      'Container web is restarting repeatedly after start (restart count 4)',
+    ],
+    [
+      'exited after the restart',
+      settled,
+      { RestartCount: 1, State: { Running: false, ExitCode: 137 } },
+      'Container web is restarting repeatedly after start (restart count 1) with exit code 137',
+    ],
+    [
+      'restarted again after showing the exit code',
+      restarting,
+      { RestartCount: 2, State: { Running: true, ExitCode: 0 } },
+      'Container web is restarting repeatedly after start (restart count 2) with exit code 3',
+    ],
+    [
+      'is restarting without a restart count',
+      { State: { Running: true, Restarting: true } },
+      { State: { Running: true, Restarting: true } },
+      'Container web is restarting repeatedly after start',
+    ],
+  ])('fails when the container %s', async (_label, first, second, message) => {
+    const { run } = setup(first, second);
+
+    const failure = await run().catch((error) => error);
+
+    expect(failure).toBeInstanceOf(PostStartLivenessFailedError);
+    expect(failure.message).toBe(message);
+  });
+
+  test.each([
+    ['no State on the second inspect', restarting, { RestartCount: 1 }],
+    ['nothing on the second inspect', restarting, undefined],
+    [
+      'no restart count on the second inspect',
+      settled,
+      { State: { Running: true, Restarting: false } },
+    ],
+    [
+      'no restart count on the first inspect',
+      { State: { Running: true, Restarting: true } },
+      { RestartCount: 1, State: { Running: true } },
+    ],
+    ['a failed second inspect', restarting, new Error('gone')],
+  ])('treats %s as no evidence', async (_label, first, second) => {
+    const { run } = setup(first, second);
+
+    await expect(run()).resolves.toBeUndefined();
+  });
+
+  test('counts a restart without a State as evidence', async () => {
+    const { run } = setup({ RestartCount: 1 }, { RestartCount: 2 });
+
+    await expect(run()).rejects.toThrow('restarting repeatedly after start (restart count 2)');
+  });
+
+  test('ignores restarts at or below the baseline of a reused container', async () => {
+    const { inspect, sleep, run } = setup({ RestartCount: 4, State: { Running: true } });
+
+    await expect(run({ baselineRestartCount: 4 })).resolves.toBeUndefined();
+
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(sleep.mock.calls).toEqual([[2000]]);
+  });
+
+  describe('when the inspection is required', () => {
+    test('retries a failed inspect and passes once it answers', async () => {
+      const { inspect, sleep, run } = setup(new Error('busy'), {
+        State: { Running: true },
+      });
+
+      await expect(run({ requireInspection: true })).resolves.toBeUndefined();
+
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(sleep.mock.calls).toEqual([[2000], [1000]]);
+    });
+
+    test('fails after the last retry', async () => {
+      const { inspect, run } = setup(new Error('a'), new Error('b'), new Error('down'));
+
+      const failure = await run({ requireInspection: true }).catch((error) => error);
+
+      expect(failure).toBeInstanceOf(PostStartLivenessFailedError);
+      expect(failure.message).toBe('Unable to verify post-start liveness for container web (down)');
+      expect(inspect).toHaveBeenCalledTimes(3);
+    });
+
+    test('also requires the second inspect', async () => {
+      const { run } = setup(restarting, new Error('a'), new Error('b'), new Error('down'));
+
+      await expect(run({ requireInspection: true })).rejects.toThrow(
+        'Unable to verify post-start liveness for container web (down)',
+      );
+    });
+  });
+});
+
+describe('verifyContainerStillRunning final exit and deadline', () => {
+  const restarting = { RestartCount: 1, State: { Running: true, Restarting: true } };
+  const logger = { info: vi.fn(), warn: vi.fn() };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const check = (inspect, extra: Record<string, unknown> = {}) => {
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const run = verifyContainerStillRunning({
+      container: { inspect },
+      containerName: 'web',
+      graceMs: 2000,
+      logger,
+      sleep,
+      ...extra,
+    });
+    return { run, sleep };
+  };
+
+  test('fails at once on an exit Docker will not restart, whatever the restart count', async () => {
+    const inspect = vi
+      .fn()
+      .mockResolvedValueOnce({
+        RestartCount: 1,
+        State: { Running: false, Restarting: false, ExitCode: 7 },
+      })
+      .mockRejectedValue(new Error('socket hang up'));
+
+    const { run } = check(inspect);
+
+    await expect(run).rejects.toThrow('exited within 2000ms of start (status: exited)');
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  test('cuts both waits short at the deadline', async () => {
+    vi.useFakeTimers({ now: 0 });
+    const inspect = vi.fn().mockResolvedValue({ RestartCount: 1, State: { Running: true } });
+
+    const { run, sleep } = check(inspect, { deadlineAt: 1500 });
+
+    await expect(run).resolves.toBeUndefined();
+    expect(sleep.mock.calls).toEqual([[1500], [1500]]);
+  });
+
+  test('stops retrying a required inspect once the deadline has passed', async () => {
+    vi.useFakeTimers({ now: 5000 });
+    const inspect = vi.fn().mockRejectedValue(new Error('down'));
+
+    const { run } = check(inspect, { requireInspection: true, deadlineAt: 5000 });
+
+    await expect(run).rejects.toThrow('Unable to verify post-start liveness');
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  test('fails a required check that has no time left to watch a restart', async () => {
+    vi.useFakeTimers({ now: 5000 });
+    const inspect = vi.fn().mockResolvedValue(restarting);
+
+    const { run } = check(inspect, { requireInspection: true, deadlineAt: 4000 });
+
+    await expect(run).rejects.toThrow(
+      'Container web restarted after start and there is no time left to watch it',
+    );
   });
 });

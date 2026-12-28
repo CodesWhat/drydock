@@ -27,7 +27,7 @@ function make(configuration: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
 });
 
 describe('configuration schema', () => {

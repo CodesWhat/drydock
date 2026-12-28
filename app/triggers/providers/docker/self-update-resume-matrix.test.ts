@@ -51,6 +51,7 @@ const CONTROLLER_ENV: Record<string, string> = {
   DD_SELF_UPDATE_HEALTH_TIMEOUT_MS: '1000',
   DD_SELF_UPDATE_POLL_INTERVAL_MS: '1',
   DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '1000',
+  DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: '0',
 };
 
 function setControllerEnv(overrides: Record<string, string> = {}) {

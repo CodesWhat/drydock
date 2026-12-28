@@ -1,6 +1,7 @@
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import * as auditStore from '../../../store/audit.js';
 import * as backupStore from '../../../store/backup.js';
+import { verifyContainerStillRunning } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { type ContainerBackupScope, resolveRollbackImageReference } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -40,6 +41,8 @@ interface TriggerInstanceLike {
     containerRef: ContainerRef,
     log: LoggerLike,
   ): Promise<void>;
+  /** Optional for the same reason as recreateSharedNamespaceDependents. */
+  postStartLivenessGraceMs?: number;
   getCurrentContainer(dockerApi: DockerApiLike, containerRef: ContainerRef): Promise<unknown>;
   inspectContainer(container: unknown, log: LoggerLike): Promise<unknown>;
   /**
@@ -297,6 +300,13 @@ async function assertRestoredContainerRunning(
   if (asUnknownRecord(restoredSpec?.State)?.Running !== true) {
     throw new Error(`restored container ${containerName} is not running after the rollback`);
   }
+  // A restart policy reports a crash loop as running, so watch it too.
+  await verifyContainerStillRunning({
+    container: restoredContainer as Parameters<typeof verifyContainerStillRunning>[0]['container'],
+    containerName,
+    graceMs: triggerInstance.postStartLivenessGraceMs ?? 0,
+    logger: log,
+  });
 }
 
 async function runRollback(context: RollbackContext): Promise<void> {

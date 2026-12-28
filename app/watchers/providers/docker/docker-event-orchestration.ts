@@ -1,7 +1,7 @@
 import type Dockerode from 'dockerode';
 import type { Container } from '../../../model/container.js';
 import * as storeContainer from '../../../store/container.js';
-import { getErrorMessageProperty } from '../../../util/error.js';
+import { getErrorMessage, getErrorMessageProperty } from '../../../util/error.js';
 import { processDockerEvent as processDockerEventState } from './container-event-update.js';
 import {
   type DockerEventTimestamp,
@@ -44,6 +44,7 @@ interface DockerEventOrchestrationWatcher {
     ) => void;
   };
   watchCronDebounced?: (reason?: string) => void;
+  isWatcherDeregistered?: boolean;
   dockerEventsReconnectAttempt?: number;
   dockerEventsReconnectTimeout?: ReturnType<typeof setTimeout>;
   isDockerEventsListenerActive: boolean;
@@ -473,6 +474,119 @@ function recordDockerEventTimestamp(
   }
 }
 
+/**
+ * The delay before the one re-inspect of a container whose docker event could not be read.
+ * Long enough for a socket proxy blip to pass, short enough that the UI is not stale for long.
+ */
+const EVENT_INSPECT_RETRY_DELAY_MS = 5_000;
+
+interface InspectRetry {
+  isInspecting: boolean;
+  /** A later event was applied while the retry's inspect was open, so its answer is old. */
+  isOutdated: boolean;
+  /** A later event's inspect failed while the retry's was open, which may predate it. */
+  hasMissedEvent: boolean;
+}
+
+const pendingInspectRetries = new WeakMap<
+  DockerEventOrchestrationWatcher,
+  Map<string, InspectRetry>
+>();
+
+function outdateOpenInspectRetry(
+  watcher: DockerEventOrchestrationWatcher,
+  containerId: string,
+): void {
+  const retry = pendingInspectRetries.get(watcher)?.get(containerId);
+  if (retry?.isInspecting) {
+    retry.isOutdated = true;
+  }
+}
+
+function buildDockerEventDependencies(
+  watcher: DockerEventOrchestrationWatcher,
+  isCurrent: () => boolean,
+  onInspectUnavailable: (containerId: string, error: unknown) => void | Promise<void>,
+): Parameters<typeof processDockerEventState>[1] {
+  return {
+    watchCronDebounced: async () => {
+      if (isCurrent()) {
+        await watcher.watchCronDebounced();
+      }
+    },
+    ensureRemoteAuthHeaders: async () => {
+      if (isCurrent()) {
+        await watcher.ensureRemoteAuthHeaders();
+      }
+    },
+    inspectContainer: async (containerId: string) => {
+      const container = await watcher.dockerApi.getContainer(containerId);
+      return withOperatorAccessLabels(watcher, await container.inspect());
+    },
+    getContainerFromStore: (containerId: string) =>
+      isCurrent() ? storeContainer.getContainer(containerId) : undefined,
+    updateContainerFromInspect: (containerFound: Container, containerInspect: unknown) => {
+      if (isCurrent()) {
+        watcher.updateContainerFromInspect(containerFound, containerInspect);
+      }
+    },
+    onInspectUnavailable,
+    debug: (message: string) => watcher.log.debug(message),
+  };
+}
+
+/**
+ * Re-run one event whose inspect failed. A burst of events for the same container shares the
+ * retry, which stays pending until its inspect settles. It outlives the event stream, only a deregistered watcher drops it, because the
+ * reconnect's `since` skips the event. A second failure falls back to the debounced refresh.
+ */
+function scheduleInspectRetry(
+  watcher: DockerEventOrchestrationWatcher,
+  dockerEvent: unknown,
+  containerId: string,
+): void {
+  const pending = pendingInspectRetries.get(watcher) ?? new Map<string, InspectRetry>();
+  pendingInspectRetries.set(watcher, pending);
+  const existing = pending.get(containerId);
+  if (existing) {
+    existing.hasMissedEvent = existing.isInspecting;
+    return;
+  }
+  const state: InspectRetry = { isInspecting: false, isOutdated: false, hasMissedEvent: false };
+  pending.set(containerId, state);
+  const isRegistered = () => !watcher.isWatcherDeregistered;
+  const retry = async () => {
+    if (!isRegistered()) {
+      return;
+    }
+    state.isInspecting = true;
+    const dependencies = buildDockerEventDependencies(watcher, isRegistered, async (id, error) => {
+      watcher.log.warn(
+        `Unable to inspect container id=[${id}] after a docker event (${getErrorMessage(error)}), refreshing the watcher instead`,
+      );
+      await watcher.watchCronDebounced?.();
+    });
+    await processDockerEventState(dockerEvent, {
+      ...dependencies,
+      updateContainerFromInspect: (containerFound, containerInspect) => {
+        if (!state.isOutdated) {
+          dependencies.updateContainerFromInspect(containerFound, containerInspect);
+        }
+      },
+    });
+    if (state.hasMissedEvent && isRegistered()) {
+      await watcher.watchCronDebounced?.();
+    }
+  };
+  setTimeout(() => {
+    retry()
+      .catch((error: unknown) => {
+        watcher.log.debug(`Unable to retry a docker event (${getErrorMessage(error)})`);
+      })
+      .finally(() => pending.delete(containerId));
+  }, EVENT_INSPECT_RETRY_DELAY_MS).unref?.();
+}
+
 export async function processDockerEventOrchestration(
   watcher: DockerEventOrchestrationWatcher,
   dockerEvent: unknown,
@@ -485,31 +599,17 @@ export async function processDockerEventOrchestration(
     return;
   }
   watcher.recordRecentDockerEvent(dockerEvent);
+  const dependencies = buildDockerEventDependencies(
+    watcher,
+    () => isCurrentStreamGeneration(watcher, streamGeneration),
+    (containerId) => scheduleInspectRetry(watcher, dockerEvent, containerId),
+  );
   await processDockerEventState(dockerEvent, {
-    watchCronDebounced: async () => {
-      if (isCurrentStreamGeneration(watcher, streamGeneration)) {
-        await watcher.watchCronDebounced();
-      }
+    ...dependencies,
+    updateContainerFromInspect: (containerFound, containerInspect) => {
+      outdateOpenInspectRetry(watcher, containerFound.id);
+      dependencies.updateContainerFromInspect(containerFound, containerInspect);
     },
-    ensureRemoteAuthHeaders: async () => {
-      if (isCurrentStreamGeneration(watcher, streamGeneration)) {
-        await watcher.ensureRemoteAuthHeaders();
-      }
-    },
-    inspectContainer: async (containerId: string) => {
-      const container = await watcher.dockerApi.getContainer(containerId);
-      return withOperatorAccessLabels(watcher, await container.inspect());
-    },
-    getContainerFromStore: (containerId: string) =>
-      isCurrentStreamGeneration(watcher, streamGeneration)
-        ? storeContainer.getContainer(containerId)
-        : undefined,
-    updateContainerFromInspect: (containerFound: Container, containerInspect: unknown) => {
-      if (isCurrentStreamGeneration(watcher, streamGeneration)) {
-        watcher.updateContainerFromInspect(containerFound, containerInspect);
-      }
-    },
-    debug: (message: string) => watcher.log.debug(message),
   });
   if (isCurrentStreamGeneration(watcher, streamGeneration)) {
     recordDockerEventTimestamp(watcher, dockerEvent);

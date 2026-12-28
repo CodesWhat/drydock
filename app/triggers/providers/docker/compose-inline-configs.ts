@@ -69,7 +69,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function normalizeTarget(target: string): string | undefined {
   const absolute = target.startsWith('/') ? target : `/${target}`;
-  const normalized = path.posix.normalize(absolute).replace(/\/+$/, '');
+  const normalized = path.posix.normalize(absolute).replace(/\/$/, '');
   return normalized === '' ? undefined : normalized;
 }
 
@@ -258,7 +258,7 @@ function getContainerOwnedLabel(
   key: string,
 ): string | undefined {
   const value = labels[key];
-  return value !== undefined && imageLabels[key] === value ? undefined : value;
+  return imageLabels[key] === value ? undefined : value;
 }
 
 async function readComposeDocumentsFromLabels(

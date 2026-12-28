@@ -1,5 +1,6 @@
 import {
   DOCKER_API_OPERATIONS,
+  DOCKER_BUILD_OPERATIONS,
   matchDockerApiRequest,
   normalizeDockerApiPath,
 } from './api-surface.js';
@@ -91,6 +92,13 @@ describe('normalizeDockerApiPath', () => {
 });
 
 describe('matchDockerApiRequest', () => {
+  test.each(Object.values(DOCKER_BUILD_OPERATIONS).flatMap((operation) => operation.endpoints))(
+    'keeps the image build call $method $path out of the bridge',
+    ({ method, path }) => {
+      expect(matchDockerApiRequest(method, concretePath(path))).toEqual({ allowed: false });
+    },
+  );
+
   test('covers every mapped endpoint exactly once per method and path', () => {
     const keys = allEndpoints.map(({ method, path }) => `${method} ${path}`);
     expect(new Set(keys).size).toBe(keys.length);

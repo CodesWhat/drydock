@@ -1,4 +1,12 @@
-import { type ConnectionOptions, connect, type NatsConnection, nkeyAuthenticator } from 'nats';
+import {
+  type ConnectionOptions,
+  connect,
+  ErrorCode,
+  Events,
+  type NatsConnection,
+  nkeyAuthenticator,
+  type Status,
+} from 'nats';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface NatsConfiguration extends TriggerConfiguration {
@@ -20,6 +28,9 @@ const encoder = new TextEncoder();
  */
 class Nats extends Trigger<NatsConfiguration> {
   private connection?: NatsConnection;
+  private pendingConnection?: Promise<NatsConnection>;
+  /** Sends waiting on the server, so a permission error can fail them. */
+  private readonly pendingSends = new Set<{ denied: boolean }>();
 
   /**
    * Get the Trigger configuration schema.
@@ -50,24 +61,68 @@ class Nats extends Trigger<NatsConfiguration> {
    * @returns {Promise<NatsConnection>}
    */
   async getConnection(): Promise<NatsConnection> {
-    if (!this.connection || this.connection.isClosed()) {
-      const options: ConnectionOptions = {
-        servers: this.configuration.servers
-          .split(',')
-          .map((server) => server.trim())
-          .filter((server) => server.length > 0),
-      };
-      if (this.configuration.user && this.configuration.password) {
-        options.user = this.configuration.user;
-        options.pass = this.configuration.password;
-      } else if (this.configuration.token) {
-        options.token = this.configuration.token;
-      } else if (this.configuration.nkey) {
-        options.authenticator = nkeyAuthenticator(encoder.encode(this.configuration.nkey));
-      }
-      this.connection = await connect(options);
+    if (this.connection && !this.connection.isClosed()) {
+      return this.connection;
     }
-    return this.connection;
+    // Concurrent sends share one attempt, so they all see the same server.
+    this.pendingConnection ??= this.openConnection().finally(() => {
+      this.pendingConnection = undefined;
+    });
+    return this.pendingConnection;
+  }
+
+  private async openConnection(): Promise<NatsConnection> {
+    const options: ConnectionOptions = {
+      servers: this.configuration.servers
+        .split(',')
+        .map((server) => server.trim())
+        .filter((server) => server.length > 0),
+    };
+    if (this.configuration.user && this.configuration.password) {
+      options.user = this.configuration.user;
+      options.pass = this.configuration.password;
+    } else if (this.configuration.token) {
+      options.token = this.configuration.token;
+    } else if (this.configuration.nkey) {
+      options.authenticator = nkeyAuthenticator(encoder.encode(this.configuration.nkey));
+    }
+    const connection = await connect(options);
+    this.watchStatus(connection).catch((error: unknown) => {
+      this.log.debug(`NATS status monitoring stopped (${(error as Error).message})`);
+    });
+    this.connection = connection;
+    return connection;
+  }
+
+  /**
+   * Read the errors the server reports. A denied publish only shows up here:
+   * flush() still resolves. The iterator ends when the connection closes.
+   */
+  private async watchStatus(connection: NatsConnection): Promise<void> {
+    for await (const status of connection.status()) {
+      if (status.type === Events.Error) {
+        this.handleStatusError(status);
+      }
+    }
+  }
+
+  private handleStatusError({ data, permissionContext }: Status): void {
+    const detail = permissionContext
+      ? `: ${permissionContext.operation} on ${permissionContext.subject}`
+      : '';
+    this.log.warn(`NATS server error (${data}${detail})`);
+    // The context is missing when the client cannot parse the server's wording,
+    // so a violation without one counts against the publish too.
+    const deniesPublish =
+      data === ErrorCode.PermissionsViolation &&
+      (!permissionContext ||
+        (permissionContext.operation === 'publish' &&
+          permissionContext.subject === this.configuration.subject));
+    if (deniesPublish) {
+      for (const send of this.pendingSends) {
+        send.denied = true;
+      }
+    }
   }
 
   /**
@@ -109,8 +164,22 @@ class Nats extends Trigger<NatsConfiguration> {
    */
   async publishMessage(message: Record<string, unknown>): Promise<void> {
     const connection = await this.getConnection();
-    connection.publish(this.configuration.subject, encoder.encode(JSON.stringify(message)));
-    await connection.flush();
+    const send = { denied: false };
+    this.pendingSends.add(send);
+    try {
+      connection.publish(this.configuration.subject, encoder.encode(JSON.stringify(message)));
+      await connection.flush();
+      // The server's error precedes the flush reply, but the status iterator
+      // delivers it asynchronously.
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      this.pendingSends.delete(send);
+    }
+    if (send.denied) {
+      throw new Error(
+        `NATS server denied publishing to subject "${this.configuration.subject}" (permissions violation)`,
+      );
+    }
   }
 
   /**
