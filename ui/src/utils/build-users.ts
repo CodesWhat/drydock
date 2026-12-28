@@ -47,15 +47,18 @@ function isOwnImage(name: string) {
   return name === 'drydock' || name.endsWith('/drydock') || name === 'codeswhat/portwing';
 }
 
+/** Supporting infrastructure, or something Compose or Swarm manages. */
+function isExcludedByLabel(labels: RawContainer['labels']) {
+  return (
+    labels?.['dd.update.mode'] === 'infrastructure' ||
+    MANAGED_LABELS.some((label) => labels?.[label])
+  );
+}
+
 /** The server's refusals that the container list can show. One refusal fails the whole batch. */
 function recreatable({ name, status, labels, image }: RawContainer) {
-  return (
-    status === 'running' &&
-    !ROLLBACK_NAME.test(String(name)) &&
-    !isOwnImage(String(image?.name)) &&
-    labels?.['dd.update.mode'] !== 'infrastructure' &&
-    !MANAGED_LABELS.some((label) => labels?.[label])
-  );
+  const excluded = isOwnImage(String(image?.name)) || isExcludedByLabel(labels);
+  return status === 'running' && !ROLLBACK_NAME.test(String(name)) && !excluded;
 }
 
 /** Containers on the build's host that run the built repository, split by tag. */

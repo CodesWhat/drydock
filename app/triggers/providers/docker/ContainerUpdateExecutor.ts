@@ -323,6 +323,44 @@ type BuiltImageExecution = {
   replacementId?: string;
 };
 
+type PostPullHook = (
+  operationId: string,
+  imageIdentity?: string,
+  options?: PostPullHookOptions,
+) => Promise<void>;
+
+type UpdateExecutionOptions = {
+  runtimeContext?: unknown;
+  postPullHook?: PostPullHook;
+  /** Present when the replacement runs an image built on this host, so nothing is pulled. */
+  builtImage?: BuiltImageExecution;
+};
+
+/** A digest or maturity policy pins the update to a registry image, which a local build is not. */
+function requiresRegistryDigest(container: Container): boolean {
+  const pinnedDigest = container.approvedDigest || container.dispatchedDigest;
+  const maturityGated =
+    container.maturityAdmission || container.updatePolicy?.maturityMode === 'mature';
+  return Boolean(pinnedDigest || container.securityFastLane || maturityGated);
+}
+
+/** True while a fresh preflight still describes the build and container that were confirmed. */
+function isConfirmedRecreation(
+  fresh: BuildRecreatePlan,
+  confirmed: Omit<BuildRecreatePlan, 'targets'>,
+  selected: BuildRecreatePlan['targets'][number],
+): boolean {
+  const sameBuild = (['buildId', 'hostId', 'tag', 'imageId'] as const).every(
+    (key) => fresh[key] === confirmed[key],
+  );
+  const target = fresh.targets[0];
+  const sameTarget =
+    target?.id === selected.id &&
+    target.name === selected.name &&
+    target.previousImageId === selected.previousImageId;
+  return sameBuild && IMAGE_ID.test(confirmed.imageId) && sameTarget;
+}
+
 type PreparedContainerUpdateExecution = {
   dockerApi: DockerApiLike;
   newImage: string;
@@ -1520,7 +1558,7 @@ class ContainerUpdateExecutor {
       options?: PostPullHookOptions,
     ) => Promise<void>,
   ) {
-    return this.executeUpdate(context, container, logContainer, runtimeContext, postPullHook);
+    return this.executeUpdate(context, container, logContainer, { runtimeContext, postPullHook });
   }
 
   /** Take the normal native update lock before revalidating a confirmed local build. */
@@ -1540,29 +1578,13 @@ class ContainerUpdateExecutor {
       if (!this.getTriggerId().startsWith('docker.')) {
         throw new Error('Build recreation requires a native Docker action');
       }
-      if (
-        container.approvedDigest ||
-        container.dispatchedDigest ||
-        container.securityFastLane ||
-        container.maturityAdmission ||
-        container.updatePolicy?.maturityMode === 'mature'
-      ) {
+      if (requiresRegistryDigest(container)) {
         throw new Error('A local image ID cannot satisfy the required registry digest policy');
       }
       await request.recheck();
       const validate = async () => {
         const fresh = await request.validate(buildId, [container.id], dockerApi);
-        const target = fresh.targets[0];
-        if (
-          fresh.buildId !== buildId ||
-          fresh.hostId !== hostId ||
-          fresh.tag !== tag ||
-          fresh.imageId !== imageId ||
-          !IMAGE_ID.test(imageId) ||
-          target?.id !== selected.id ||
-          target.name !== selected.name ||
-          target.previousImageId !== selected.previousImageId
-        ) {
+        if (!isConfirmedRecreation(fresh, { buildId, hostId, tag, imageId }, selected)) {
           throw new Error('The build result or selected container changed after confirmation');
         }
       };
@@ -1606,9 +1628,11 @@ class ContainerUpdateExecutor {
         { dockerApi, auth: undefined, newImage: tag, currentContainer, currentContainerSpec },
         container as unknown as ContainerForUpdate,
         logContainer,
-        runtimeContext,
-        (operationId) => request.verifyAndPrepare(operationId, imageId),
-        builtImage,
+        {
+          runtimeContext,
+          postPullHook: (operationId) => request.verifyAndPrepare(operationId, imageId),
+          builtImage,
+        },
       );
       if (updated) {
         cancelRollbackMonitor(container);
@@ -1622,21 +1646,13 @@ class ContainerUpdateExecutor {
     context: ContainerUpdateContext,
     container: ContainerForUpdate,
     logContainer: ContainerUpdateLogger,
-    runtimeContext?: unknown,
-    postPullHook?: (
-      operationId: string,
-      imageIdentity?: string,
-      options?: PostPullHookOptions,
-    ) => Promise<void>,
-    builtImage?: BuiltImageExecution,
+    options: UpdateExecutionOptions = {},
   ) {
     const preparedExecution = await this.prepareContainerUpdateExecution(
       context,
       container,
       logContainer,
-      runtimeContext,
-      postPullHook,
-      builtImage,
+      options,
     );
     if (!preparedExecution) {
       return false;
@@ -1648,6 +1664,7 @@ class ContainerUpdateExecutor {
       oldContainerStopAttempted: false,
       failureReason: 'update_runtime_failed',
     };
+    const { builtImage } = options;
 
     try {
       attemptState.newContainer = await this.createAndStartReplacementContainer(
@@ -1725,15 +1742,10 @@ class ContainerUpdateExecutor {
     context: ContainerUpdateContext,
     container: ContainerForUpdate,
     logContainer: ContainerUpdateLogger,
-    runtimeContext?: unknown,
-    postPullHook?: (
-      operationId: string,
-      imageIdentity?: string,
-      options?: PostPullHookOptions,
-    ) => Promise<void>,
-    builtImage?: BuiltImageExecution,
+    options: UpdateExecutionOptions,
   ): Promise<PreparedContainerUpdateExecution | undefined> {
     const { dockerApi, auth, newImage } = context;
+    const { runtimeContext, postPullHook, builtImage } = options;
     let { currentContainer, currentContainerSpec } = context;
     const configuration = this.getConfiguration();
     const requestedOperationId = getRequestedOperationId(container, runtimeContext);

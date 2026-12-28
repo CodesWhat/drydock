@@ -31,6 +31,18 @@ export interface BuildRecreatePlan {
   targets: RecreateTarget[];
 }
 
+function isDrydockOrAgentImage(repository: string | undefined): boolean {
+  return isSelfContainerImage(repository) || repository === 'codeswhat/portwing';
+}
+
+/** True when the container is the one this process is running in. */
+function isOwnRuntime(live: Dockerode.ContainerInspectInfo, runtimeHostname: string): boolean {
+  return (
+    live.Config.Hostname === runtimeHostname ||
+    (RUNTIME_ID.test(runtimeHostname) && live.Id.startsWith(runtimeHostname))
+  );
+}
+
 function validateTargetRole(
   live: Dockerode.ContainerInspectInfo,
   reference: string,
@@ -38,11 +50,9 @@ function validateTargetRole(
 ): void {
   const configured = parseReference(reference);
   if (
-    isSelfContainerImage(configured?.repository) ||
-    configured?.repository === 'codeswhat/portwing' ||
+    isDrydockOrAgentImage(configured?.repository) ||
     live.Config.Labels?.['dd.update.mode'] === 'infrastructure' ||
-    live.Config.Hostname === runtimeHostname ||
-    (RUNTIME_ID.test(runtimeHostname) && live.Id.startsWith(runtimeHostname))
+    isOwnRuntime(live, runtimeHostname)
   ) {
     throw unsupported(
       'Drydock, its agents and supporting infrastructure cannot be recreated from a build',

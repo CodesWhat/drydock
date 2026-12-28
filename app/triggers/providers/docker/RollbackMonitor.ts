@@ -205,12 +205,12 @@ class RollbackMonitor {
     return defaultValue;
   }
 
+  /** `expectedContainerId`, when given, is the only container the monitor may be armed for. */
   async start(
     dockerApi: unknown,
     container: RollbackContainer,
     rollbackConfig: RollbackConfig,
     logContainer: RollbackMonitorLogger,
-    /** When given, the only container the monitor may be armed for. */
     expectedContainerId?: string,
   ) {
     const livenessWindow = rollbackConfig.livenessWindow ?? 0;

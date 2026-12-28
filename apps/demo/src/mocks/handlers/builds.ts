@@ -31,8 +31,7 @@ function example(
   tag: string,
   status: 'succeeded' | 'failed' | 'running',
   age: number,
-  base = 'nginx:alpine',
-  copy = 'index.html /usr/share/nginx/html/',
+  { base, copy } = { base: 'nginx:alpine', copy: 'index.html /usr/share/nginx/html/' },
 ): Build {
   const startedAt = new Date(Date.now() - age).toISOString();
   const finishedAt = status === 'running' ? null : new Date(Date.now() - age + 3500).toISOString();
@@ -113,14 +112,10 @@ function example(
 const builds = [
   example('abc2', 'docs:preview', 'failed', 60000),
   // Tagged like a demo container, so there is something to recreate.
-  example(
-    'abc1',
-    'searxng/searxng:2024.11.1',
-    'succeeded',
-    3600000,
-    'searxng/searxng:latest',
-    'settings.yml /etc/searxng/',
-  ),
+  example('abc1', 'searxng/searxng:2024.11.1', 'succeeded', 3600000, {
+    base: 'searxng/searxng:latest',
+    copy: 'settings.yml /etc/searxng/',
+  }),
 ];
 const missing = () => HttpResponse.json({ error: 'Build not found' }, { status: 404 });
 

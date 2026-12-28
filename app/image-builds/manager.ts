@@ -154,6 +154,13 @@ interface Operation {
 const allow: Allowed = { allowed: true, reason: null };
 const refuse = (reason: string): Allowed => ({ allowed: false, reason });
 
+function recreateReason(imageReason: string | null, tagged: boolean): string | null {
+  if (!areContainerActionsEnabled()) {
+    return CONTAINER_ACTIONS_DISABLED_MESSAGE;
+  }
+  return imageReason ?? (tagged ? null : 'The tag no longer points to the built image');
+}
+
 function splitTag(reference: string): [repository: string, tag: string] {
   const at = reference.lastIndexOf(':');
   return [reference.slice(0, at), reference.slice(at + 1)];
@@ -1208,12 +1215,6 @@ export class BuildManager {
       present &&
       (await inspectImage(watcher?.dockerApi as Dockerode, build.tag).catch(() => undefined))
         ?.Id === build.imageId;
-    const recreateReason = () => {
-      if (!areContainerActionsEnabled()) {
-        return CONTAINER_ACTIONS_DISABLED_MESSAGE;
-      }
-      return imageReason() ?? (tagged ? null : 'The tag no longer points to the built image');
-    };
     const decide = (reason: string | null): Allowed => {
       if (!enabled) {
         return refuse(MESSAGES.disabled);
@@ -1230,7 +1231,7 @@ export class BuildManager {
       ),
       delete: decide(running),
       rebuild: decide(rebuildReason(build, host, hostReason)),
-      recreate: decide(recreateReason()),
+      recreate: decide(recreateReason(imageReason(), tagged)),
     };
   }
 
