@@ -1748,7 +1748,7 @@ Each monitored container exposes runtime details sourced from Docker inspect and
 | `details.ports` | `string[]` | Published port mappings (e.g. `8080->80/tcp`, `443/tcp`) |
 | `details.volumes` | `string[]` | Volume and bind mounts (e.g. `myvolume:/data`, `/host/path:/container/path:ro`) |
 | `details.env` | `{ key, value }[]` | Environment variables set on the container |
-| `details.networkParent` | `string` | For `network_mode: container:<name>`, the id or name of the container whose network this one uses; absent otherwise. |
+| `details.networkParent` | `string` | For `network_mode: container:<name>`, the ID or name of the container that owns the network. A restricted API key only sees this field when the reference matches the ID of a container the key can read on the same agent and watcher. |
 | `details.startedAt` | `string (ISO 8601)` | When the container's current run started (`State.StartedAt` from Docker inspect). Drives the live "Up …" uptime display in the container list and detail views; absent for stopped containers. |
 
 In the UI, each host-published port in `details.ports` renders as a clickable link (opened in a new tab). The target scheme is auto-detected from the container-side port — `443` and `8443` get `https://`, everything else gets `http://` — and the host is the published `HostIp` when it's a real bindable address, falling back to the agent's configured host for agent-watched containers, or the browser's own hostname otherwise. Internal-only (unpublished) ports render as plain text. Use [`dd.port.label`](#labels) to give a port a friendly display name instead of the raw mapping.
