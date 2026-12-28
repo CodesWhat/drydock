@@ -65,7 +65,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- A pull that failed partway was reported as a success and the container was recreated from the old image. It now fails as `pull-failed` before the container is touched, and a pull response that is cut short no longer counts as a success. The same check covers scanner image pulls, and rate limit waits in GHCR's format are read correctly. ([#2005](https://github.com/CodesWhat/drydock/issues/2005))
+- A pull that failed partway was reported as a success and the container was recreated from the old image. It now fails as `pull-failed` before the container is touched, and a pull response that is cut short no longer counts as a success. This also covers scanner image pulls and containers on Portwing Edge agents. Rate limit waits in GHCR's format are read correctly. ([#2005](https://github.com/CodesWhat/drydock/issues/2005))
 - Updates in the live demo now finish: the container moves to the new version.
 - A configured agent that can't register at startup, for example because its secret is missing, keeps its containers and their update settings. Drydock used to delete those records until the agent came back.
 - Containers of Edge agents stay listed when Drydock restarts, instead of disappearing until the agent reconnects. An Edge agent that comes back under a new name takes its containers and their update settings with it. Revoking an Edge agent's key removes its containers at the next restart.

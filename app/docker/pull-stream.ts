@@ -15,18 +15,43 @@ const MAX_LINE_LENGTH = 1024 * 1024;
 export type PullStream = NodeJS.ReadableStream & {
   destroy?: () => unknown;
   destroyed?: boolean;
+  closed?: boolean;
+  readableEnded?: boolean;
 };
 
-const ignoreLateError = () => undefined;
+const guardedStreams = new WeakSet<PullStream>();
+
+/** Swallows errors from a stream nobody reads any more, until it has closed. */
+function guardUntilClosed(stream: PullStream): void {
+  if (guardedStreams.has(stream)) {
+    return;
+  }
+  guardedStreams.add(stream);
+  const ignoreLateError = () => undefined;
+  const release = () => {
+    stream.removeListener('error', ignoreLateError);
+    stream.removeListener('close', release);
+  };
+  stream.on?.('error', ignoreLateError);
+  stream.on?.('close', release);
+  // `closed` is set before the error and close events go out, so wait a turn
+  // for anything still queued. A stream closed long ago never says so again.
+  if (stream.closed) {
+    setImmediate(release);
+  }
+}
 
 /** Destroys a pull stream without letting cleanup replace the real failure. */
 export function destroyPullStream(stream: PullStream | undefined): void {
-  if (stream?.destroyed) {
+  if (!stream) {
     return;
   }
   try {
-    stream?.on?.('error', ignoreLateError);
-    stream?.destroy?.();
+    // A destroyed stream can still have its error to deliver.
+    guardUntilClosed(stream);
+    if (!stream.destroyed) {
+      stream.destroy?.();
+    }
   } catch {
     // The caller already has the failure that matters.
   }
@@ -79,22 +104,28 @@ export function readPullStream(
     let pending = '';
     let finished = false;
 
-    const finish = (error?: unknown) => {
-      if (finished) {
-        return;
-      }
+    const detach = () => {
       finished = true;
-      // Added before the others come off, so an error is never unhandled.
-      stream.on('error', ignoreLateError);
       stream.removeListener('data', onData);
       stream.removeListener('end', onEnd);
-      stream.removeListener('error', finish);
+      stream.removeListener('error', fail);
       stream.removeListener('close', onClose);
-      if (error) {
-        destroyPullStream(stream);
-        reject(error);
-      } else {
+    };
+    const succeed = () => {
+      if (!finished) {
+        // The connection can still fail between the last line and its close.
+        guardUntilClosed(stream);
+        detach();
         resolve();
+      }
+    };
+    // An 'error' event can carry no value, so a failure never depends on having one.
+    const fail = (error?: unknown) => {
+      if (!finished) {
+        // Guards the stream before our own error listener comes off.
+        destroyPullStream(stream);
+        detach();
+        reject(error || new Error(CLOSED_EARLY));
       }
     };
     const readLine = (line: string) => {
@@ -106,7 +137,7 @@ export function readPullStream(
       onProgress?.(event);
       const streamError = getPullStreamError(event);
       if (streamError) {
-        finish(streamError);
+        fail(streamError);
       }
     };
     const onData = (chunk: Buffer | string) => {
@@ -115,24 +146,29 @@ export function readPullStream(
         pending = lines.pop() as string;
         lines.forEach(readLine);
         if (pending.length > MAX_LINE_LENGTH) {
-          finish(new Error(UNREADABLE));
+          fail(new Error(UNREADABLE));
         }
       } catch (error: unknown) {
-        finish(error);
+        fail(error);
       }
     };
     const onEnd = () => {
       try {
         readLine(pending + decoder.end());
-        finish();
+        succeed();
       } catch (error: unknown) {
-        finish(error);
+        fail(error);
       }
     };
-    const onClose = () => finish(new Error(CLOSED_EARLY));
+    const onClose = () => fail();
 
+    // Its events have been and gone, so waiting would only run into the caller's timeout.
+    if (stream.readableEnded || stream.destroyed) {
+      fail();
+      return;
+    }
     stream.on('end', onEnd);
-    stream.on('error', finish);
+    stream.on('error', fail);
     stream.on('close', onClose);
     stream.on('data', onData);
   });

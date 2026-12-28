@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { PassThrough, type Readable } from 'node:stream';
 import {
   createPullStream,
@@ -71,11 +72,11 @@ describe('readPullStream', () => {
   const UNREADABLE = 'Docker sent an unreadable image pull response';
   const CLOSED = 'Docker closed the image pull before it finished';
 
-  function expectDetached(stream: Readable) {
-    expect(stream.listenerCount('data')).toBe(0);
-    expect(stream.listenerCount('end')).toBe(0);
-    expect(stream.listenerCount('close')).toBe(0);
-    expect(() => stream.emit('error', new Error('late'))).not.toThrow();
+  /** Nothing of the reader's stays on the stream; the guard goes on close. */
+  async function expectDetached(stream: Readable) {
+    for (const event of ['data', 'end', 'close', 'error']) {
+      await vi.waitFor(() => expect(stream.listenerCount(event)).toBe(0));
+    }
   }
 
   test.each(pullResponseCases())('handles $name', async ({ open, error }) => {
@@ -86,7 +87,87 @@ describe('readPullStream', () => {
     } else {
       await expect(readPullStream(stream)).resolves.toBeUndefined();
     }
-    expectDetached(stream);
+    await expectDetached(stream);
+  });
+
+  test('survives a late error after success and drops the guard on close', async () => {
+    const stream = new PassThrough({ emitClose: false, autoDestroy: false });
+    stream.end('{"status":"done"}\n');
+
+    await readPullStream(stream);
+
+    expect(() => stream.emit('error', new Error('late'))).not.toThrow();
+    stream.emit('close');
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
+  test('keeps one guard after a failure until the stream closes', async () => {
+    const stream = new PassThrough({ emitClose: false });
+    stream.write('{"error":"denied"}\n');
+
+    await expect(readPullStream(stream)).rejects.toThrow('denied');
+
+    expect(stream.listenerCount('error')).toBe(1);
+    expect(() => stream.emit('error', new Error('late'))).not.toThrow();
+    stream.emit('close');
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
+  test.each([[undefined], [null], [''], [0]])(
+    'rejects on an error event carrying %j',
+    async (value) => {
+      const stream = openPullStream();
+      const reading = readPullStream(stream);
+      stream.emit('error', value);
+
+      await expect(reading).rejects.toThrow(CLOSED);
+    },
+  );
+
+  test.each([
+    [
+      'already ended',
+      async () => {
+        // Never closes, so only readableEnded can tell.
+        const stream = new PassThrough({ autoDestroy: false });
+        stream.end();
+        await new Promise((resolve) => stream.on('end', resolve).resume());
+        return stream;
+      },
+    ],
+    [
+      'already closed',
+      async () => {
+        const stream = openPullStream();
+        stream.destroy();
+        await new Promise((resolve) => stream.on('close', resolve));
+        return stream;
+      },
+    ],
+    [
+      'destroyed with its error still to come',
+      async () => {
+        const stream = openPullStream();
+        stream.destroy(new Error('socket hang up'));
+        return stream;
+      },
+    ],
+  ])('rejects a stream that is %s at once', async (_name, prepare) => {
+    const stream = await prepare();
+
+    await expect(readPullStream(stream)).rejects.toThrow(CLOSED);
+    expect(stream.listenerCount('data')).toBe(0);
+  });
+
+  test('reads a stream that has no state fields', async () => {
+    const stream = new EventEmitter();
+    const onProgress = vi.fn();
+    const reading = readPullStream(stream as never, onProgress);
+    stream.emit('data', '{"status":"done"}\n');
+    stream.emit('end');
+
+    await expect(reading).resolves.toBeUndefined();
+    expect(onProgress).toHaveBeenCalledWith({ status: 'done' });
   });
 
   test('hands every event to onProgress, skipping blank lines', async () => {
@@ -122,6 +203,12 @@ describe('readPullStream', () => {
 
     await expect(readPullStream(stream)).rejects.toThrow(UNREADABLE);
     expect(stream.destroyed).toBe(true);
+  });
+
+  test('keeps the first failure when the same chunk holds a second one', async () => {
+    const stream = openPullStream(`{"error":"denied"}\n${'x'.repeat(1024 * 1024 + 1)}`);
+
+    await expect(readPullStream(stream)).rejects.toThrow('denied');
   });
 
   test('rejects on a stream error', async () => {
@@ -162,6 +249,16 @@ describe('readPullStream', () => {
 describe('destroyPullStream', () => {
   test.each([[undefined], [{}]])('ignores %j', (stream) => {
     expect(() => destroyPullStream(stream as never)).not.toThrow();
+  });
+
+  test('adds one guard however often it is called', () => {
+    const stream = openPullStream();
+    vi.spyOn(stream, 'destroy').mockReturnValue(stream);
+
+    destroyPullStream(stream);
+    destroyPullStream(stream);
+
+    expect(stream.listenerCount('error')).toBe(1);
   });
 
   test('destroys once and swallows a later error', () => {

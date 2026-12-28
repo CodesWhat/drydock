@@ -17,6 +17,7 @@ import type { AgentClient, AgentClientConfig } from './AgentClient.js';
 import {
   AGENT_REQUEST_CANCELLED_CODE,
   AGENT_REQUEST_TIMEOUT_CODE,
+  AGENT_STREAM_ERROR_REASON,
   AgentConnectionLostError,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
@@ -1117,6 +1118,10 @@ export class EdgeAgentAdapter {
         // The agent cancelled a stream we still track, so its body is a
         // truncated prefix, not a finished response.
         pending.reject(new AgentRequestCancelledError());
+        return;
+      }
+      if (data.reason === AGENT_STREAM_ERROR_REASON) {
+        pending.reject(new Error('The agent lost the Docker response before it finished'));
         return;
       }
       // O10: assemble accumulated chunks into a single body Buffer (O9 stashed
