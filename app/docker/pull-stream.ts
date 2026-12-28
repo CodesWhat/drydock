@@ -90,6 +90,39 @@ function parseLine(line: string): unknown {
   }
 }
 
+/** Splits a response into events. Throws on an unreadable line or a daemon error. */
+function createEventReader(onProgress?: (event: unknown) => void) {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+
+  const readLine = (line: string) => {
+    const text = line.trim();
+    if (!text) {
+      return;
+    }
+    const event = parseLine(text);
+    onProgress?.(event);
+    const streamError = getPullStreamError(event);
+    if (streamError) {
+      throw streamError;
+    }
+  };
+
+  return {
+    write(chunk: Buffer | string) {
+      const lines = (pending + decoder.write(chunk as Buffer)).split('\n');
+      pending = lines.pop() as string;
+      lines.forEach(readLine);
+      if (pending.length > MAX_LINE_LENGTH) {
+        throw new Error(UNREADABLE);
+      }
+    },
+    end() {
+      readLine(pending + decoder.end());
+    },
+  };
+}
+
 /**
  * Resolves once the pull response ends cleanly. Rejects, and destroys the
  * stream, on the first daemon error, unreadable line, stream error, early close
@@ -100,62 +133,35 @@ export function readPullStream(
   onProgress?: (event: unknown) => void,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const decoder = new StringDecoder('utf8');
-    let pending = '';
-    let finished = false;
+    const reader = createEventReader(onProgress);
 
     const detach = () => {
-      finished = true;
+      // Guards the stream before our own error listener comes off: the
+      // connection can still fail between the last line and its close.
+      guardUntilClosed(stream);
       stream.removeListener('data', onData);
       stream.removeListener('end', onEnd);
       stream.removeListener('error', fail);
       stream.removeListener('close', onClose);
     };
-    const succeed = () => {
-      if (!finished) {
-        // The connection can still fail between the last line and its close.
-        guardUntilClosed(stream);
-        detach();
-        resolve();
-      }
-    };
     // An 'error' event can carry no value, so a failure never depends on having one.
     const fail = (error?: unknown) => {
-      if (!finished) {
-        // Guards the stream before our own error listener comes off.
-        destroyPullStream(stream);
-        detach();
-        reject(error || new Error(CLOSED_EARLY));
-      }
-    };
-    const readLine = (line: string) => {
-      const text = line.trim();
-      if (finished || !text) {
-        return;
-      }
-      const event = parseLine(text);
-      onProgress?.(event);
-      const streamError = getPullStreamError(event);
-      if (streamError) {
-        fail(streamError);
-      }
+      detach();
+      destroyPullStream(stream);
+      reject(error || new Error(CLOSED_EARLY));
     };
     const onData = (chunk: Buffer | string) => {
       try {
-        const lines = (pending + decoder.write(chunk as Buffer)).split('\n');
-        pending = lines.pop() as string;
-        lines.forEach(readLine);
-        if (pending.length > MAX_LINE_LENGTH) {
-          fail(new Error(UNREADABLE));
-        }
+        reader.write(chunk);
       } catch (error: unknown) {
         fail(error);
       }
     };
     const onEnd = () => {
       try {
-        readLine(pending + decoder.end());
-        succeed();
+        reader.end();
+        detach();
+        resolve();
       } catch (error: unknown) {
         fail(error);
       }
