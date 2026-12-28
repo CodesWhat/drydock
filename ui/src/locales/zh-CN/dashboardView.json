@@ -69,7 +69,7 @@
     "resourceUsage": {
       "title": "资源使用",
       "totalUsage": "总使用量（监视 {watched} 个）",
-      "cpu": "CPU",
+      "cpu": "平均 CPU",
       "memory": "内存",
       "topCpu": "CPU 最高",
       "topMemory": "内存最高",
