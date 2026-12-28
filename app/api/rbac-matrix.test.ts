@@ -159,6 +159,7 @@ const EXPECTED_ROLE_MATRIX = [
   'POST /api/v1/builds/:id/cancel → admin',
   'POST /api/v1/builds/:id/push → admin',
   'POST /api/v1/builds/:id/rebuild → admin',
+  'POST /api/v1/builds/:id/recreate → admin',
   'POST /api/v1/builds/:id/tag → admin',
   'POST /api/v1/cleanup/run → admin',
   'POST /api/v1/config/reload → admin',

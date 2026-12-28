@@ -3,6 +3,7 @@ import {
   readBuildRequest,
   readPushRequest,
   readRebuildRequest,
+  readRecreateRequest,
   readTagRequest,
 } from './request.js';
 
@@ -272,5 +273,42 @@ describe('other build requests', () => {
     expect(() =>
       readPushRequest({ registryId: 'hub.private', repository: 'me/app', tag: 'a b' }),
     ).toThrow('not a valid image tag');
+  });
+});
+
+describe('recreate request', () => {
+  const containers = ['a'.repeat(64), 'b'.repeat(64)];
+
+  test('reads the confirmed image and the selected containers', () => {
+    expect(readRecreateRequest({ imageId: IMAGE_ID, containers })).toStrictEqual({
+      imageId: IMAGE_ID,
+      containers,
+    });
+    const most = Array.from({ length: 100 }, (_, index) => index.toString(16).padStart(64, '0'));
+    expect(readRecreateRequest({ imageId: IMAGE_ID, containers: most }).containers).toHaveLength(
+      100,
+    );
+  });
+
+  test.each([
+    [null, 'The request must be an object'],
+    [{ imageId: IMAGE_ID, containers, image: 'me/app:1' }, 'unsupported field: image'],
+    [{ containers }, 'imageId'],
+    [{ imageId: 'me/app:1', containers }, 'imageId must be a full image ID'],
+    [{ imageId: IMAGE_ID }, 'containers must list 1 to 100 container IDs'],
+    [{ imageId: IMAGE_ID, containers: [] }, 'containers must list 1 to 100 container IDs'],
+    [
+      { imageId: IMAGE_ID, containers: Array.from({ length: 101 }, () => containers[0]) },
+      'containers must list 1 to 100 container IDs',
+    ],
+    [{ imageId: IMAGE_ID, containers: ['abc'] }, 'containers must hold full container IDs'],
+    [{ imageId: IMAGE_ID, containers: [42] }, 'containers must hold full container IDs'],
+    [
+      { imageId: IMAGE_ID, containers: [containers[0], containers[0]] },
+      'containers must not repeat an ID',
+    ],
+  ])('rejects %j', (body, message) => {
+    expect(() => readRecreateRequest(body)).toThrow(BuildRequestError);
+    expect(() => readRecreateRequest(body)).toThrow(message);
   });
 });

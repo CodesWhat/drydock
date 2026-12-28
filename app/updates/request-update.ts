@@ -68,12 +68,12 @@ interface UpdateQueueBatchMetadata {
 
 type UpdateTriggerType = 'docker' | 'dockercompose' | 'portainer';
 
-type UpdateTriggerLike = {
+export type UpdateTriggerLike = {
   type: string;
   trigger: (container: Container, runtimeContext?: unknown) => Promise<unknown>;
 };
 
-type ResolvedUpdateTrigger = UpdateTriggerLike & {
+export type ResolvedUpdateTrigger = UpdateTriggerLike & {
   agent?: string;
   configuration?: object;
   getId: () => string;
@@ -89,6 +89,8 @@ export interface AcceptedContainerUpdateRequest {
   container: Container;
   operationId: string;
   trigger: UpdateTriggerLike;
+  /** Dispatch through `trigger` even for a `dd.depends_on.action=restart` dependent. */
+  alwaysRecreate?: boolean;
 }
 
 export interface AcceptedUpdateDispatchOptions {
@@ -181,7 +183,7 @@ function isResolvedUpdateTrigger(trigger: unknown): trigger is ResolvedUpdateTri
   );
 }
 
-function resolveUpdateTrigger(
+export function resolveUpdateTrigger(
   container: Container,
   options: EnqueueContainerUpdateOptions,
 ): ResolvedUpdateTrigger {
@@ -345,16 +347,15 @@ function formatAcceptedDispatchContext(accepted: AcceptedContainerUpdateRequest[
   return `${accepted.length} accepted updates${operationIds ? ` (operations ${operationIds})` : ''}`;
 }
 
-function prepareContainerUpdateRequest(
+/**
+ * The gates every admission shares, whatever it installs: the current group policy, no
+ * active operation, and an update mode that permits this source. Returns the container
+ * with its current group policy.
+ */
+export function admitContainerForSource(
   requested: Container,
-  options: EnqueueContainerUpdateOptions = {},
-  allowDependencyRestart = false,
-): PreparedContainerUpdateRequest {
-  // The lower-level enqueue path is used by watcher-driven action triggers.
-  // Manual/API callers go through requestContainerUpdate(s), which explicitly
-  // override this to manual. Defaulting to automatic keeps future internal
-  // callers fail-closed when the global mode is manual.
-  const source = options.source ?? 'automatic';
+  source: 'automatic' | 'manual',
+): Container {
   // Every source reads the group rule live, as the global mode is. A container handed in
   // (a scan's, or a stored member) carries a group snapshot that lags whenever a policy
   // was saved since, or a member projection write failed after the policy committed, and a
@@ -391,6 +392,35 @@ function prepareContainerUpdateRequest(
         : groupUpdateModeRejectionMessage(groupCeiling, 'manual'),
     );
   }
+
+  return container;
+}
+
+/** Refuse a container that any hard eligibility blocker holds. */
+export function assertNoHardUpdateBlocker(container: Container): UpdateEligibility {
+  const eligibility = computeUpdateEligibility(container, {
+    triggers: registry.getState().trigger,
+    getActiveOperation: () => undefined,
+    isSelfUpdateAvailable: isSelfUpdateAvailable(container),
+  });
+  const hardBlocker = getPrimaryHardBlocker(eligibility);
+  if (hardBlocker && hardBlocker.reason !== 'no-update-available') {
+    throw new UpdateRequestError(statusCodeForHardBlocker(hardBlocker), hardBlocker.message);
+  }
+  return eligibility;
+}
+
+function prepareContainerUpdateRequest(
+  requested: Container,
+  options: EnqueueContainerUpdateOptions = {},
+  allowDependencyRestart = false,
+): PreparedContainerUpdateRequest {
+  // The lower-level enqueue path is used by watcher-driven action triggers.
+  // Manual/API callers go through requestContainerUpdate(s), which explicitly
+  // override this to manual. Defaulting to automatic keeps future internal
+  // callers fail-closed when the global mode is manual.
+  const source = options.source ?? 'automatic';
+  const container = admitContainerForSource(requested, source);
 
   // A locally built image has no registry copy to pull. Its candidate is the declared
   // upstream base (dd.registry.lookup.image), so an update action would replace the user's
@@ -439,15 +469,7 @@ function prepareContainerUpdateRequest(
   // stays hard/fail-closed so a hard agent-mismatch can never be bypassed to enqueue
   // an update through a wrong-agent trigger during the component re-registration
   // window. See issue #605.
-  const eligibility = computeUpdateEligibility(container, {
-    triggers: registry.getState().trigger,
-    getActiveOperation: () => undefined,
-    isSelfUpdateAvailable: isSelfUpdateAvailable(container),
-  });
-  const hardBlocker = getPrimaryHardBlocker(eligibility);
-  if (hardBlocker && hardBlocker.reason !== 'no-update-available') {
-    throw new UpdateRequestError(statusCodeForHardBlocker(hardBlocker), hardBlocker.message);
-  }
+  const eligibility = assertNoHardUpdateBlocker(container);
 
   const trigger = resolveUpdateTrigger(container, options);
 
@@ -513,7 +535,7 @@ function recordSecurityFastLaneAudit(
   });
 }
 
-function createAcceptedContainerUpdateRequest(
+export function createAcceptedContainerUpdateRequest(
   prepared: PreparedContainerUpdateRequest,
   batchMetadata?: UpdateQueueBatchMetadata,
   providedOperationId?: string,
@@ -982,10 +1004,9 @@ export async function runAcceptedContainerUpdates(
           // not treat it as an upstream failure for dependents.
           continue;
         }
-        const actionKind = resolveDependencyActionKind(
-          entry.container,
-          containerIdsWithResolvedDependsOn,
-        );
+        const actionKind = entry.alwaysRecreate
+          ? 'update'
+          : resolveDependencyActionKind(entry.container, containerIdsWithResolvedDependsOn);
         try {
           if (actionKind === 'restart') {
             await runRestartEntry(entry);

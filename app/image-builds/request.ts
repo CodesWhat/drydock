@@ -319,6 +319,38 @@ function readReplace(value: unknown): string | null {
     : fail('replace.imageId must be a full image ID');
 }
 
+const CONTAINER_ID = /^[a-f0-9]{64}$/;
+const MAX_RECREATE_CONTAINERS = 100;
+
+export interface RecreateRequest {
+  /** The image the user confirmed. The server never takes an image reference here. */
+  imageId: string;
+  containers: string[];
+}
+
+export function readRecreateRequest(body: unknown): RecreateRequest {
+  const input = readObject(body, 'The request', ['imageId', 'containers']);
+  const imageId = readString(input.imageId, 'imageId', 71);
+  if (!IMAGE_ID.test(imageId)) {
+    fail('imageId must be a full image ID');
+  }
+  const { containers } = input;
+  if (
+    !Array.isArray(containers) ||
+    containers.length === 0 ||
+    containers.length > MAX_RECREATE_CONTAINERS
+  ) {
+    fail(`containers must list 1 to ${MAX_RECREATE_CONTAINERS} container IDs`);
+  }
+  if (!containers.every((value) => typeof value === 'string' && CONTAINER_ID.test(value))) {
+    fail('containers must hold full container IDs');
+  }
+  if (new Set(containers).size !== containers.length) {
+    fail('containers must not repeat an ID');
+  }
+  return { imageId, containers: containers as string[] };
+}
+
 export function readBuildRequest(body: unknown): BuildRequest {
   const input = readObject(body, 'The request', [
     'hostId',

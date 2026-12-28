@@ -11,7 +11,9 @@ const {
   mockFindDockerTriggerForContainer,
   mockIsTriggerCompatibleWithContainer,
   mockDispatchAcceptedGroups,
+  mockAuditBuildRecreate,
 } = vi.hoisted(() => ({
+  mockAuditBuildRecreate: vi.fn(),
   mockListActiveOperations: vi.fn(),
   mockGetOperationById: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
@@ -43,6 +45,10 @@ vi.mock('../registry/index.js', () => ({
 vi.mock('../api/docker-trigger.js', () => ({
   findDockerTriggerForContainer: mockFindDockerTriggerForContainer,
   isTriggerCompatibleWithContainer: mockIsTriggerCompatibleWithContainer,
+}));
+
+vi.mock('./request-build-recreate.js', () => ({
+  auditBuildRecreate: mockAuditBuildRecreate,
 }));
 
 vi.mock('./request-update.js', () => ({
@@ -82,6 +88,33 @@ describe('recoverQueuedOperationsOnStartup', () => {
   test('returns zeros and dispatches nothing when there are no active operations', () => {
     mockListActiveOperations.mockReturnValue([]);
     expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 0 });
+    expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
+  });
+
+  test('fails a queued recreation from a build instead of replaying it as an update', () => {
+    const container = {
+      id: 'c1',
+      name: 'web',
+      buildRecreate: { buildId: 'build-1', imageId: `sha256:${'a'.repeat(64)}`, tag: 'me/web:1' },
+    };
+    mockListActiveOperations.mockReturnValue([
+      { id: 'op-recreate', status: 'queued', containerId: 'c1', container },
+    ]);
+    mockGetContainer.mockReturnValue({ id: 'c1', name: 'web' });
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 1 });
+
+    expect(mockMarkOperationTerminal).toHaveBeenCalledExactlyOnceWith('op-recreate', {
+      status: 'failed',
+      phase: 'failed',
+      lastError:
+        'Recovery abandoned: a recreation from a build does not continue after a restart. Recreate the container from the build again.',
+    });
+    expect(mockAuditBuildRecreate).toHaveBeenCalledExactlyOnceWith(
+      container,
+      'op-recreate',
+      'failed',
+    );
     expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
   });
 

@@ -578,6 +578,88 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
+  describe('local build recreation bookkeeping', () => {
+    test('updates the queued operation it was handed instead of opening another', async () => {
+      mockGetOperationById.mockReturnValue({ id: 'queued-1', status: 'queued' });
+      mockUpdateOperation.mockReturnValue({ id: 'queued-1' });
+      const { executor, context, container, request } = builtImageFixture();
+
+      await expect(
+        executor.executeBuiltImage(context.dockerApi, container as never, createLog(), request, {
+          operationId: 'queued-1',
+        }),
+      ).resolves.toBe(true);
+
+      expect(mockInsertOperation).not.toHaveBeenCalled();
+      expect(mockUpdateOperation).toHaveBeenCalledWith(
+        'queued-1',
+        expect.objectContaining({ targetImage: BUILD_IMAGE, status: 'in-progress' }),
+      );
+      expect(request.verifyAndPrepare).toHaveBeenCalledWith('queued-1', BUILD_IMAGE);
+    });
+
+    test('leaves the registry candidate rollback record alone on success and on rollback', async () => {
+      const persistRollbackState = vi.fn();
+      const succeeded = builtImageFixture({}, {}, { persistRollbackState });
+      await expect(succeeded.execute()).resolves.toBe(true);
+
+      const failed = builtImageFixture({}, {}, { persistRollbackState });
+      failed.context.newContainer.inspect.mockResolvedValue({ Image: PREVIOUS_IMAGE });
+      await expect(failed.execute()).rejects.toThrow('recorded build image');
+
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({ status: 'rolled-back' }),
+      );
+      expect(persistRollbackState).not.toHaveBeenCalled();
+    });
+
+    test('does not record a registry rollback when recovery restores an interrupted build', async () => {
+      const persistRollbackState = vi.fn();
+      const executor = createExecutor({
+        persistRollbackState,
+        isContainerNotFoundError: vi.fn(() => true),
+      });
+      mockGetInProgressOperationByContainerIdentity.mockReturnValue({
+        id: 'built-update',
+        status: 'in-progress',
+        phase: 'renamed',
+        containerName: 'web',
+        oldName: 'web',
+        tempName: 'web-old-1',
+        oldContainerWasRunning: false,
+        oldContainerStopped: false,
+        targetImage: BUILD_IMAGE,
+      });
+      const restored = {
+        inspect: vi.fn().mockResolvedValue({ State: { Running: false } }),
+        rename: vi.fn().mockResolvedValue(undefined),
+      };
+      const dockerApi = {
+        getContainer: vi.fn((name: string) =>
+          name === 'web-old-1'
+            ? restored
+            : {
+                inspect: vi.fn().mockRejectedValue(new Error('not found')),
+                rename: vi.fn().mockResolvedValue(undefined),
+              },
+        ),
+      };
+
+      await executor.reconcileInProgressContainerUpdateOperation(
+        dockerApi,
+        createContainer(),
+        createLog(),
+      );
+
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'built-update',
+        expect.objectContaining({ status: 'rolled-back' }),
+      );
+      expect(persistRollbackState).not.toHaveBeenCalled();
+    });
+  });
+
   test('constructor provides default configuration fallback', () => {
     const executor = new ContainerUpdateExecutor({
       getTriggerId: vi.fn(() => 'docker.update'),

@@ -17,6 +17,7 @@ import {
 } from '../../../event/index.js';
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
+  type Container,
   deriveContainerIdentityKey,
   fullName,
   isLocalBuildContainer,
@@ -61,7 +62,9 @@ import { approvedDigestPullTarget, assertApprovedDigest } from './approved-diges
 import ContainerRuntimeConfigManager, {
   type RuntimeConfigOptions,
 } from './ContainerRuntimeConfigManager.js';
-import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
+import ContainerUpdateExecutor, {
+  type BuiltImageUpdateRequest,
+} from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
 import { type InlineConfigSnapshot, restoreInlineConfigs } from './compose-inline-configs.js';
 import {
@@ -1148,9 +1151,10 @@ class Docker<
    * @param registry
    * @param container
    * @param logContainer
+   * @param keepImageIds images that must survive whatever their tags say
    * @returns {Promise<void>}
    */
-  async pruneImages(dockerApi, registry, container, logContainer) {
+  async pruneImages(dockerApi, registry, container, logContainer, keepImageIds: string[] = []) {
     logContainer.info('Pruning previous tags');
     try {
       // Get all pulled images
@@ -1158,7 +1162,7 @@ class Docker<
 
       // Find all pulled images to remove
       const imagesToRemove = images
-        .filter((image) => hasRepoTags(image))
+        .filter((image) => hasRepoTags(image) && !keepImageIds.includes(image.Id))
         .map((image) => ({
           image,
           normalizedImage: normalizeListedImage(registry, image),
@@ -3251,10 +3255,11 @@ class Docker<
   }
 
   async runPreRuntimeUpdateLifecycle(context, container, logContainer, _runtimeContext?: unknown) {
-    const { dockerApi, registry } = context;
+    const { dockerApi, registry, keepImageIds } = context;
 
     if (this.configuration.prune) {
-      await this.pruneImages(dockerApi, registry, container, logContainer);
+      const keep: [string[]?] = keepImageIds ? [keepImageIds] : [];
+      await this.pruneImages(dockerApi, registry, container, logContainer, ...keep);
     }
 
     this.insertContainerImageBackup(context, container);
@@ -3358,6 +3363,84 @@ class Docker<
   }
 
   /**
+   * Close the requested operation after a failed update, unless something else
+   * owns closing it. The caller rethrows the error.
+   */
+  private terminalizeFailedUpdate(
+    error: unknown,
+    container,
+    requestedOperationId: string | undefined,
+  ): void {
+    const operation = requestedOperationId
+      ? updateOperationStore.getOperationById(requestedOperationId)
+      : undefined;
+
+    if (!operation) {
+      return;
+    }
+
+    if (operation.kind === 'self-update') {
+      // Self-update terminalization is owned by the helper finalize callback.
+      // If the outgoing process dies before that callback runs, startup
+      // reconciliation will fail the orphaned active row on the next boot.
+      return;
+    }
+
+    if (operation.phase === 'rollback-deferred') {
+      // rollback-deferred is terminalized by the deferred reconciliation callback in the
+      // normal case; if the process dies before that callback runs, startup reconciliation
+      // will fail the orphaned active row on the next boot.
+      return;
+    }
+
+    if (operation.status !== 'queued' && operation.status !== 'in-progress') {
+      // Already terminalized by an inner handler or prior recovery path. The outer wrapper
+      // must not rewrite completedAt/error fields by terminalizing the row a second time.
+      return;
+    }
+
+    // Issue #410 Part C / #421 (outer catch): if the error looks like a
+    // benign duplicate-update vanish (Docker 404, HTTP 409, compose "no
+    // longer exists") AND either a recent succeeded op exists for the same
+    // container name, OR another active operation is still in flight for
+    // the same container and identity (issue #421 race), reclassify to
+    // `expired` (silent) instead of `failed` (emits update-failed
+    // notification).
+    const composeRollbackPatch = getComposeRollbackTerminalPatch(error);
+    if (composeRollbackPatch) {
+      updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
+      if (composeRollbackPatch.status === 'rolled-back') {
+        const rollbackContainerId = getRollbackStateContainerId(operation, container);
+        if (rollbackContainerId) {
+          this.containerUpdateExecutor.persistRollbackState?.(rollbackContainerId, 'rolled-back', {
+            reason: composeRollbackPatch.rollbackReason ?? '',
+            lastError: composeRollbackPatch.lastError,
+          });
+        }
+      }
+    } else if (
+      classifyDuplicateOpTerminalStatus(
+        error,
+        operation.containerIdentityKey,
+        undefined,
+        operation.id,
+      ) === 'expired'
+    ) {
+      updateOperationStore.markOperationTerminal(operation.id, {
+        status: 'expired',
+        phase: 'expired',
+        lastError: getErrorMessage(error),
+      });
+    } else {
+      updateOperationStore.markOperationTerminal(operation.id, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: getErrorMessage(error),
+      });
+    }
+  }
+
+  /**
    * Shared per-container update lifecycle. Handles security scanning, hooks,
    * prune/backup preparation, backup pruning, rollback monitoring, and events.
    * Delegates the actual runtime update to `performContainerUpdate()` which
@@ -3422,78 +3505,7 @@ class Docker<
             exclusiveUpdateOperationId = error.operationId;
             options?.onSelfUpdateOperationId?.(error.operationId, true);
           }
-          const operation = requestedOperationId
-            ? updateOperationStore.getOperationById(requestedOperationId)
-            : undefined;
-
-          if (!operation) {
-            throw error;
-          }
-
-          if (operation.kind === 'self-update') {
-            // Self-update terminalization is owned by the helper finalize callback.
-            // If the outgoing process dies before that callback runs, startup
-            // reconciliation will fail the orphaned active row on the next boot.
-            throw error;
-          }
-
-          if (operation.phase === 'rollback-deferred') {
-            // rollback-deferred is terminalized by the deferred reconciliation callback in the
-            // normal case; if the process dies before that callback runs, startup reconciliation
-            // will fail the orphaned active row on the next boot.
-            throw error;
-          }
-
-          if (operation.status !== 'queued' && operation.status !== 'in-progress') {
-            // Already terminalized by an inner handler or prior recovery path. The outer wrapper
-            // must not rewrite completedAt/error fields by terminalizing the row a second time.
-            throw error;
-          }
-
-          // Issue #410 Part C / #421 (outer catch): if the error looks like a
-          // benign duplicate-update vanish (Docker 404, HTTP 409, compose "no
-          // longer exists") AND either a recent succeeded op exists for the same
-          // container name, OR another active operation is still in flight for
-          // the same container and identity (issue #421 race), reclassify to
-          // `expired` (silent) instead of `failed` (emits update-failed
-          // notification).
-          const composeRollbackPatch = getComposeRollbackTerminalPatch(error);
-          if (composeRollbackPatch) {
-            updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
-            if (composeRollbackPatch.status === 'rolled-back') {
-              const rollbackContainerId = getRollbackStateContainerId(operation, container);
-              if (rollbackContainerId) {
-                this.containerUpdateExecutor.persistRollbackState?.(
-                  rollbackContainerId,
-                  'rolled-back',
-                  {
-                    reason: composeRollbackPatch.rollbackReason ?? '',
-                    lastError: composeRollbackPatch.lastError,
-                  },
-                );
-              }
-            }
-          } else if (
-            classifyDuplicateOpTerminalStatus(
-              error,
-              operation.containerIdentityKey,
-              undefined,
-              operation.id,
-            ) === 'expired'
-          ) {
-            updateOperationStore.markOperationTerminal(operation.id, {
-              status: 'expired',
-              phase: 'expired',
-              lastError: getErrorMessage(error),
-            });
-          } else {
-            updateOperationStore.markOperationTerminal(operation.id, {
-              status: 'failed',
-              phase: 'failed',
-              lastError: getErrorMessage(error),
-            });
-          }
-
+          this.terminalizeFailedUpdate(error, container, requestedOperationId);
           throw error;
         }
       },
@@ -3536,6 +3548,16 @@ class Docker<
    * @returns {Promise<void>}
    */
   async trigger(container, runtimeContext?: unknown) {
+    await this.runWithUpdatePermit(container, runtimeContext, () =>
+      this.runContainerUpdateLifecycle(container, runtimeContext),
+    );
+  }
+
+  private async runWithUpdatePermit(
+    container,
+    runtimeContext: unknown,
+    update: () => Promise<unknown>,
+  ): Promise<void> {
     const release = await this.getUpdateSemaphore().acquire();
     try {
       // An operator can cancel while this update waits for a permit. The
@@ -3547,9 +3569,125 @@ class Docker<
       ) {
         return;
       }
-      await this.runContainerUpdateLifecycle(container, runtimeContext);
+      await update();
     } finally {
       release();
+    }
+  }
+
+  /**
+   * Recreate one container from a finished local build. The image is already on
+   * the target engine, so nothing is pulled; the gates, hooks, backup and
+   * follow-up work run as they do for a normal update.
+   */
+  async recreateFromBuild(
+    container: Container,
+    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate'>,
+    runtimeContext?: unknown,
+  ): Promise<void> {
+    await this.runWithUpdatePermit(container, runtimeContext, async () => {
+      try {
+        await this.runBuildRecreate(container, recreate, runtimeContext);
+      } catch (error: unknown) {
+        this.terminalizeFailedUpdate(
+          error,
+          container,
+          getRequestedOperationId(container, runtimeContext),
+        );
+        throw error;
+      }
+    });
+  }
+
+  private async runBuildRecreate(
+    container: Container,
+    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate'>,
+    runtimeContext: unknown,
+  ): Promise<void> {
+    const logContainer = this.log.child({ container: fullName(container) });
+    const { dockerApi } = this.getWatcher(container) as {
+      dockerApi: Parameters<ContainerUpdateExecutor['executeBuiltImage']>[0] & {
+        getImage: (name: string) => { get: () => Promise<NodeJS.ReadableStream> };
+      };
+    };
+    const { tag, imageId } = recreate.plan;
+    const previousImageId = container.image.id;
+    // Hooks and the rollback monitor describe this image change, not whatever
+    // the registry is offering the container.
+    const change: Container = {
+      ...container,
+      result: undefined,
+      updateKind: { kind: 'unknown', localValue: previousImageId, remoteValue: imageId },
+    };
+    // A backup row names an image to pull back later. A previous image with no
+    // registry copy gets none; the in-place rollback still covers this update.
+    const hasRegistryCopy =
+      container.image.isLocalImage !== true && Boolean(container.image.digest?.repo);
+    let hookConfig: Awaited<ReturnType<Docker['buildHookConfig']>>;
+    const verifyAndPrepare = async (operationId: string) => {
+      hookConfig = await this.buildHookConfig(change, { dockerApi });
+      this.recordHookConfigurationAudit(change, hookConfig);
+      const securityContext = {
+        dockerApi,
+        newImage: tag,
+        auth: undefined,
+        localImage: { imageId, exportImage: () => dockerApi.getImage(imageId).get() },
+      };
+      await this.verifySignaturePreUpdate(securityContext, container, logContainer);
+      await this.scanAndGatePostPull(securityContext, container, logContainer, {
+        setPhase: (phase: 'scanning' | 'sbom-generating') => {
+          updateOperationStore.updateOperation(operationId, { phase });
+        },
+      });
+      await this.runPreUpdateHook(change, hookConfig, logContainer);
+      if (hasRegistryCopy) {
+        const registry = this.resolveRegistryManager(container, logContainer, {
+          allowAnonymousFallback: true,
+        });
+        await this.runPreRuntimeUpdateLifecycle(
+          { dockerApi, registry, keepImageIds: [imageId, previousImageId] },
+          container,
+          logContainer,
+        );
+      }
+    };
+    const pruneOldBackups = () =>
+      backupStore.pruneOldBackups(
+        this.resolveContainerBackupScope(container),
+        this.configuration.backupcount,
+      );
+
+    try {
+      const updated = await this.containerUpdateExecutor.executeBuiltImage(
+        dockerApi,
+        container,
+        logContainer,
+        { plan: recreate.plan, validate: recreate.validate, verifyAndPrepare },
+        runtimeContext,
+      );
+      if (!updated) {
+        return;
+      }
+      await this.runPostUpdateHook(change, hookConfig, logContainer);
+      // No old image cleanup: it goes by tag, and the tag now names the new image.
+      if (hasRegistryCopy) {
+        await this.maybeStartAutoRollbackMonitor(
+          dockerApi,
+          change,
+          this.getRollbackConfig(container),
+          logContainer,
+        );
+      }
+      pruneOldBackups();
+    } catch (error: unknown) {
+      try {
+        pruneOldBackups();
+      } catch (pruneError: unknown) {
+        logContainer.warn(
+          `Failed to prune old backups after update failure for ${container.name}: ${getErrorMessage(pruneError)}`,
+        );
+      }
+      throw error;
     }
   }
 

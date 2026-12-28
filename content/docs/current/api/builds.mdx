@@ -38,6 +38,7 @@ All paths are under `/api/v1/builds`.
 | `POST /{id}/push` | Push the built image (`202`) |
 | `POST /{id}/tag` | Finish a build whose tag had moved |
 | `POST /{id}/rebuild` | Build again from the stored source (`202`) |
+| `POST /{id}/recreate` | Recreate selected containers from the built image (`202`) |
 | `DELETE /{id}` | Remove the record. The image stays |
 
 ## Start a build
@@ -93,6 +94,22 @@ The image is built under a temporary `drydock-build:<id>` name and gets your tag
 The destination is the registry's own host, under its configured path or namespace when it has one. A registry with no single host needs the host at the start of `repository`. The push is its own operation: follow it on the same log stream, and read its result in `pushes`.
 
 If a push is interrupted, the registry may or may not have the image. Drydock never repeats it by itself.
+
+## Recreate containers
+
+Building never restarts anything by itself. To put a finished image into service, name the containers:
+
+```json
+{ "imageId": "sha256:...", "containers": ["<container id>"] }
+```
+
+`imageId` is the build's image ID as you confirmed it, and `containers` takes 1 to 100 full container IDs. Drydock never takes an image reference here. Each container has to be running the image it had under the build's tag, and the tag has to still point at the built image. If any one of them doesn't, the request is refused before anything restarts.
+
+After that, each container goes through the gates a manual update does: update mode, action include and exclude rules, hooks, and the security gate on the exact built image. The `202` answer has one `operationId` or `error` per container, and `409` means none were accepted. Follow each operation like any update. A recreation that's still queued when Drydock restarts is closed as failed and isn't replayed.
+
+A local image has no registry signature, so a container that requires signature verification is refused. When the old image came from a registry, Drydock keeps it as a rollback backup. When it didn't, there's no backup entry to roll back to later, but a replacement that fails to start is still swapped back for the old container.
+
+Not supported: Compose and Swarm containers, auto-remove containers, containers on agents, containers whose network namespace or volumes another container shares, Drydock and its supporting infrastructure, and containers updated by anything other than a native Docker action.
 
 ## Base images and rebuilds
 

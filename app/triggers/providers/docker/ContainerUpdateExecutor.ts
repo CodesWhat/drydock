@@ -1306,10 +1306,14 @@ class ContainerUpdateExecutor {
       ...(cause && !pending.lastError ? { lastError: cause } : {}),
       recoveredAt: new Date().toISOString(),
     });
-    this.persistRollbackState?.(container.id, 'rolled-back', {
-      reason: pending.rollbackReason ?? '',
-      lastError: pending.lastError ?? cause ?? '',
-    });
+    // An image ID target is a local build. Its rollback says nothing about the registry
+    // candidate the stored rollback record gates.
+    if (!pending.targetImage || !IMAGE_ID.test(pending.targetImage)) {
+      this.persistRollbackState?.(container.id, 'rolled-back', {
+        reason: pending.rollbackReason ?? '',
+        lastError: pending.lastError ?? cause ?? '',
+      });
+    }
     this.recordRollbackTelemetry({
       container,
       outcome: 'success',
@@ -1519,6 +1523,7 @@ class ContainerUpdateExecutor {
     container: Container,
     logContainer: ContainerUpdateLogger,
     request: BuiltImageUpdateRequest,
+    runtimeContext?: unknown,
   ): Promise<boolean> {
     return withContainerUpdateLocks([buildContainerLockKey(container)], async () => {
       const { buildId, hostId, tag, imageId } = request.plan;
@@ -1583,7 +1588,7 @@ class ContainerUpdateExecutor {
         { dockerApi, auth: undefined, newImage: tag, currentContainer, currentContainerSpec },
         container as unknown as ContainerForUpdate,
         logContainer,
-        undefined,
+        runtimeContext,
         (operationId) => request.verifyAndPrepare(operationId, imageId),
         {
           tag,
@@ -1652,7 +1657,9 @@ class ContainerUpdateExecutor {
         }
       }
       this.markOperationSucceeded(preparedExecution.operationId);
-      this.persistRollbackState?.(container.id, 'succeeded');
+      if (!builtImage) {
+        this.persistRollbackState?.(container.id, 'succeeded');
+      }
       return true;
     } catch (e: unknown) {
       return this.rollbackFailedContainerUpdate(
@@ -2268,10 +2275,12 @@ class ContainerUpdateExecutor {
         rollbackReason: attemptState.failureReason,
         lastError: getErrorMessage(error),
       });
-      this.persistRollbackState?.(container.id, 'rolled-back', {
-        reason: attemptState.failureReason,
-        lastError: getErrorMessage(error),
-      });
+      if (!preparedExecution.builtImageTag) {
+        this.persistRollbackState?.(container.id, 'rolled-back', {
+          reason: attemptState.failureReason,
+          lastError: getErrorMessage(error),
+        });
+      }
     } else {
       updateOperationStore.markOperationTerminal(preparedExecution.operationId, {
         status: 'failed',

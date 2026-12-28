@@ -172,6 +172,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'POST /api/v1/builds/:id/cancel → session-only',
   'POST /api/v1/builds/:id/push → session-only',
   'POST /api/v1/builds/:id/rebuild → session-only',
+  'POST /api/v1/builds/:id/recreate → session-only',
   'POST /api/v1/builds/:id/tag → session-only',
   'POST /api/v1/cleanup/run → admin',
   'POST /api/v1/config/reload → admin',

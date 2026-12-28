@@ -11,6 +11,10 @@ import logger from '../log/index.js';
 import type { AuditEntry } from '../model/audit.js';
 import { getContainer } from '../store/container.js';
 import * as store from '../store/image-build.js';
+import {
+  type BuildRecreateOutcome,
+  requestBuildRecreate,
+} from '../updates/request-build-recreate.js';
 import { getErrorMessage } from '../util/error.js';
 import { checkBase, collectBases, type Platform } from './bases.js';
 import { withDeadline } from './deadline.js';
@@ -55,6 +59,7 @@ import {
   OWNED_REPOSITORY,
   type PushRequest,
   type RebuildRequest,
+  type RecreateRequest,
 } from './request.js';
 import { type BuildSession, openBuildSession, type SessionServices } from './session.js';
 import { onImageBuildShutdown } from './shutdown.js';
@@ -111,6 +116,7 @@ export interface BuildActions {
   tag: Allowed;
   delete: Allowed;
   rebuild: Allowed;
+  recreate: Allowed;
 }
 
 type StopReason = 'cancel' | 'timeout' | 'shutdown';
@@ -840,6 +846,28 @@ export class BuildManager {
     return validateBuildRecreate(build, host, containerIds, getContainer);
   }
 
+  /** Recreate the selected containers from the image this build produced. */
+  async recreate(
+    id: string,
+    { imageId, containers }: RecreateRequest,
+    actor: string,
+  ): Promise<BuildRecreateOutcome[]> {
+    this.requireEnabled();
+    if (this.getBuild(id).imageId !== imageId) {
+      throw conflict('The build result is not the image that was confirmed');
+    }
+    if ([...this.slots].some((slot) => slot.buildId === id)) {
+      throw conflict('Something is running for this build');
+    }
+    // The whole selection is checked before any container is restarted.
+    const plan = await this.validateRecreate(id, containers);
+    return requestBuildRecreate({
+      plan,
+      validate: (buildId, ids, dockerApi) => this.validateRecreate(buildId, ids, dockerApi),
+      actor,
+    });
+  }
+
   cancel(id: string): void {
     this.requireEnabled();
     const build = this.getBuild(id);
@@ -1186,6 +1214,7 @@ export class BuildManager {
       ),
       delete: decide(running),
       rebuild: decide(rebuildReason(build, host, hostReason)),
+      recreate: decide(imageReason()),
     };
   }
 

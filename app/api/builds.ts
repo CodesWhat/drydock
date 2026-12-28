@@ -14,6 +14,7 @@ import {
   readBuildRequest,
   readPushRequest,
   readRebuildRequest,
+  readRecreateRequest,
   readTagRequest,
 } from '../image-builds/request.js';
 import logger from '../log/index.js';
@@ -187,6 +188,22 @@ export function init(): express.Router {
     sessionOnly('rebuild the image', async (req, res) => {
       const build = await getManager().rebuild(id(req), readRebuildRequest(req.body), actor(req));
       res.status(202).json({ data: await getManager().view(build.id) });
+    }),
+  );
+  router.post(
+    '/:id/recreate',
+    sessionOnly('recreate the containers', async (req, res) => {
+      const outcomes = await getManager().recreate(
+        id(req),
+        readRecreateRequest(req.body),
+        actor(req),
+      );
+      // Nothing was accepted, so there is nothing to follow: answer with the first reason.
+      if (outcomes.every((outcome) => 'error' in outcome)) {
+        sendErrorResponse(res, 409, (outcomes[0] as { error: string }).error);
+        return;
+      }
+      res.status(202).json({ data: outcomes });
     }),
   );
   router.delete(

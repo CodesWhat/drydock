@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- After a build succeeds, admins can [recreate selected containers](https://getdrydock.com/docs/api/builds#recreate-containers) from the new local image through `POST /api/v1/builds/{id}/recreate`, with the same gates, hooks and security scan as a manual update. Native Docker containers only, and building never restarts anything by itself.
 - Containers can show a network graph as a second view next to the list (`?view=network`), grouped by agent and watcher and by stack, with traceable connections, shared network namespaces, health, pending updates and published ports, and a network-first list on phones. Stack, network and label filters apply to both views. Container details show GPU vendors inferred from Docker requests and device mappings.
 - Signed-in admins can [build images](https://getdrydock.com/docs/api/builds) under **Inventory → Builds** after setting `DD_SERVER_FEATURE_IMAGEBUILDS=true`. Start from a Dockerfile and text files or an HTTPS Git repository, follow the log, cancel a build or push the result to a configured registry. Drydock flags changed base images so you can rebuild when you're ready. BuildKit supports one-time secrets and private base images. Builds run on local Docker hosts only.
 - The Compose template and Dockerfile editors under Images run in the browser. You can edit and download a draft without enabling image builds or deploying anything.

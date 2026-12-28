@@ -1,4 +1,5 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { SharedLocalImage } from '../../../security/scan.js';
 import SecurityGate from './SecurityGate.js';
 
 function createContainer(overrides = {}) {
@@ -2533,5 +2534,182 @@ describe('partial SBOM generation', () => {
       'success',
       expect.any(String),
     );
+  });
+});
+
+describe('locally built images', () => {
+  const IMAGE = `sha256:${'a'.repeat(64)}`;
+  const localImage = { imageId: IMAGE, exportImage: vi.fn() };
+  const blocked = {
+    status: 'blocked',
+    summary: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
+    blockingCount: 1,
+    blockSeverities: ['CRITICAL'],
+  };
+
+  function createLocalHarness(securityOverrides = {}, gateOverrides = {}) {
+    const scanImageWithDedup = vi.fn();
+    const offloadSbom = vi.fn(async (sbom) => sbom);
+    const pruneImage = vi.fn();
+    const harness = createGateHarness({
+      securityConfiguration: securityOverrides,
+      scanImageWithDedup,
+      offloadSbom,
+      pruneImage,
+      ...gateOverrides,
+    });
+    const context = createContext({
+      newImage: 'me/web:stable',
+      localImage,
+      dockerApi: {
+        getImage: vi.fn(() => ({
+          inspect: vi.fn().mockResolvedValue({
+            Os: 'linux',
+            Architecture: 'amd64',
+            RepoDigests: ['me/web@sha256:beef'],
+          }),
+        })),
+      },
+    });
+    return { ...harness, context, scanImageWithDedup, offloadSbom, pruneImage };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  test('scans and describes one shared export with no registry auth or digest cache', async () => {
+    const release = vi.spyOn(SharedLocalImage.prototype, 'release');
+    const harness = createLocalHarness({ sbom: { enabled: true, formats: ['spdx-json'] } });
+
+    await harness.gate.scanAndGatePostPull(harness.context, createContainer(), createLog());
+
+    const scanRequest = harness.scanImageForVulnerabilities.mock.calls[0][0];
+    const sbomRequest = harness.generateImageSbom.mock.calls[0][0];
+    expect(scanRequest).toStrictEqual({
+      image: 'me/web:stable',
+      localImage: expect.any(SharedLocalImage),
+      retryTransient: true,
+    });
+    expect(sbomRequest).toStrictEqual({
+      image: 'me/web:stable',
+      localImage: scanRequest.localImage,
+      formats: ['spdx-json'],
+    });
+    expect(harness.scanImageWithDedup).not.toHaveBeenCalled();
+    expect(harness.offloadSbom).toHaveBeenCalledWith(expect.any(Object), IMAGE);
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+    expect(harness.cacheSecurityState).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  test('releases the export when the scanner throws', async () => {
+    const release = vi.spyOn(SharedLocalImage.prototype, 'release');
+    const harness = createLocalHarness();
+    harness.scanImageForVulnerabilities.mockRejectedValueOnce(new Error('export failed'));
+
+    await expect(
+      harness.gate.scanAndGatePostPull(harness.context, createContainer(), createLog()),
+    ).rejects.toThrow('export failed');
+
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks a failing build without deleting the image or marking the registry candidate', async () => {
+    const harness = createLocalHarness({ prune: { onBlock: true } });
+    harness.scanImageForVulnerabilities.mockResolvedValueOnce(blocked);
+
+    await expect(
+      harness.gate.scanAndGatePostPull(harness.context, createContainer(), createLog()),
+    ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+
+    expect(harness.pruneImage).not.toHaveBeenCalled();
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+  });
+
+  test('applies the relative gate without storing its verdict', async () => {
+    const harness = createLocalHarness({ gate: { allowNoWorse: true } });
+    harness.scanImageForVulnerabilities.mockResolvedValueOnce(blocked);
+    harness.getContainer.mockReturnValue(
+      createContainer({
+        security: {
+          scan: { ...blocked, scannedAt: new Date().toISOString(), scanner: 'trivy' },
+        },
+      }),
+    );
+
+    await harness.gate
+      .scanAndGatePostPull(harness.context, createContainer(), createLog())
+      .catch(() => undefined);
+
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['unconfigured-warn', 'warn'],
+    ['disabled', 'info'],
+  ])('proceeds when the cosign decision is skip (%s)', async (reason) => {
+    const harness = createLocalHarness(
+      { signature: { verify: true, cosign: {} } },
+      {
+        resolveCosignPolicy: vi
+          .fn()
+          .mockResolvedValue({ action: 'skip', reason, details: 'none', warnings: [] }),
+      },
+    );
+
+    await harness.gate.verifySignaturePreUpdate(harness.context, createContainer(), createLog());
+
+    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+      'security-scan-skipped',
+      expect.any(Object),
+      'info',
+      'Signature verification skipped: none',
+    );
+  });
+
+  test('refuses a build when a signature is required and never reports it verified', async () => {
+    const harness = createLocalHarness(
+      { signature: { verify: true, cosign: {} } },
+      {
+        resolveCosignPolicy: vi
+          .fn()
+          .mockResolvedValue({ action: 'verify', material: {}, warnings: [] }),
+      },
+    );
+
+    await expect(
+      harness.gate.verifySignaturePreUpdate(harness.context, createContainer(), createLog()),
+    ).rejects.toMatchObject({
+      code: 'security-signature-blocked',
+      message:
+        'Image signature verification is required for this container, and a local build has no registry signature to verify',
+    });
+
+    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+    expect(harness.recordSecurityAudit).not.toHaveBeenCalledWith(
+      'security-signature-verified',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  test('keeps the existing failure when the cosign policy cannot be resolved', async () => {
+    const harness = createLocalHarness(
+      { signature: { verify: true, cosign: {} } },
+      {
+        resolveCosignPolicy: vi
+          .fn()
+          .mockResolvedValue({ action: 'error', error: 'bad policy', warnings: [] }),
+      },
+    );
+
+    await expect(
+      harness.gate.verifySignaturePreUpdate(harness.context, createContainer(), createLog()),
+    ).rejects.toMatchObject({ code: 'security-signature-failed' });
+
+    expect(harness.updateContainer).not.toHaveBeenCalled();
   });
 });

@@ -338,6 +338,13 @@ export interface ApprovedDigest {
   indexDigest?: string;
 }
 
+/** The confirmed local build a container is being recreated from (see `Container.buildRecreate`). */
+export interface BuildRecreateMarker {
+  buildId: string;
+  imageId: string;
+  tag: string;
+}
+
 export interface Container {
   id: string;
   name: string;
@@ -441,6 +448,12 @@ export interface Container {
    * binds the install to this digest. Absent for a tag-only approval and every other update path.
    */
   approvedDigest?: ApprovedDigest;
+  /**
+   * Never on the stored container record: the local build an admin chose to recreate this
+   * container from, attached to the dispatched copy. That copy is the queued operation's
+   * snapshot, so startup recovery never replays the recreation as a registry update.
+   */
+  buildRecreate?: BuildRecreateMarker;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
   // Attached by the container API only, never persisted: the auto-rollback settings once each
   // dd.rollback.* label is resolved against its DD_ROLLBACK_* default.

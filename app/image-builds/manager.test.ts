@@ -3,6 +3,7 @@ import { recordAuditEvent } from '../api/audit-events.js';
 import type { Database } from '../store/db/driver.js';
 import * as store from '../store/image-build.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
+import { requestBuildRecreate } from '../updates/request-build-recreate.js';
 import * as dockerApi from './docker-api.js';
 import {
   BuildManager,
@@ -38,6 +39,7 @@ vi.mock('./docker-api.js', () => ({
 }));
 vi.mock('./session.js', () => ({ openBuildSession: vi.fn() }));
 vi.mock('./recreate.js', () => ({ validateBuildRecreate: vi.fn() }));
+vi.mock('../updates/request-build-recreate.js', () => ({ requestBuildRecreate: vi.fn() }));
 
 const IMAGE = `sha256:${'a'.repeat(64)}`;
 const OTHER = `sha256:${'b'.repeat(64)}`;
@@ -167,6 +169,74 @@ test('recreate preflight resolves the persisted build and its configured host', 
 
   delete watchers['docker.local'];
   await expect(manager.validateRecreate(record.id, ids)).rejects.toMatchObject({ status: 404 });
+});
+
+test('recreate validates the whole selection against the confirmed image before admission', async () => {
+  const record = await build();
+  const containers = ['a'.repeat(64), 'b'.repeat(64)];
+  const plan = {
+    buildId: record.id,
+    hostId: record.hostId,
+    tag: record.tag,
+    imageId: IMAGE,
+    targets: [],
+  };
+  const outcomes = [{ containerId: containers[0], name: 'web', operationId: 'op-1' }];
+  vi.mocked(validateBuildRecreate).mockResolvedValue(plan);
+  vi.mocked(requestBuildRecreate).mockReturnValue(outcomes);
+
+  await expect(
+    manager.recreate(record.id, { imageId: IMAGE, containers }, 'admin'),
+  ).resolves.toEqual(outcomes);
+
+  expect(validateBuildRecreate).toHaveBeenCalledWith(
+    record,
+    watchers['docker.local'],
+    containers,
+    expect.any(Function),
+  );
+  expect(requestBuildRecreate).toHaveBeenCalledWith({
+    plan,
+    validate: expect.any(Function),
+    actor: 'admin',
+  });
+  const { validate } = vi.mocked(requestBuildRecreate).mock.calls[0][0];
+  await expect(
+    validate(record.id, [containers[0]], watchers['docker.local'].dockerApi),
+  ).resolves.toEqual(plan);
+  await expect(validate(record.id, [containers[0]], {} as never)).rejects.toMatchObject({
+    status: 409,
+  });
+});
+
+test('recreate refuses another image, a busy build and a failed preflight before admission', async () => {
+  const record = await build();
+  const containers = ['a'.repeat(64)];
+  const confirmed = { imageId: IMAGE, containers };
+
+  await expect(
+    manager.recreate(record.id, { imageId: OTHER, containers }, 'admin'),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(validateBuildRecreate).not.toHaveBeenCalled();
+
+  vi.mocked(validateBuildRecreate).mockRejectedValueOnce(new Error('The build tag moved'));
+  await expect(manager.recreate(record.id, confirmed, 'admin')).rejects.toThrow('tag moved');
+
+  buildEvents = undefined;
+  pushEvents = undefined;
+  await manager.push(
+    record.id,
+    { registryId: 'custom.main', repository: 'team/app', tag: '1', replaceImageId: null },
+    'admin',
+  );
+  await expect(manager.recreate(record.id, confirmed, 'admin')).rejects.toMatchObject({
+    status: 409,
+    message: 'Something is running for this build',
+  });
+
+  settings.enabled = false;
+  await expect(manager.recreate(record.id, confirmed, 'admin')).rejects.toBeInstanceOf(Error);
+  expect(requestBuildRecreate).not.toHaveBeenCalled();
 });
 
 beforeEach(() => {
@@ -433,6 +503,7 @@ describe('building', () => {
         tag: { allowed: false },
         delete: { allowed: true },
         rebuild: { allowed: true },
+        recreate: { allowed: true, reason: null },
       },
     });
     expect(view.cursor).toBeGreaterThan(0);
@@ -606,7 +677,10 @@ describe('building', () => {
     expect(audits()).toEqual(['image-build error']);
     expect(dockerApi.tagImage).not.toHaveBeenCalled();
     await expect(manager.view(record.id)).resolves.toMatchObject({
-      actions: { push: { allowed: false, reason: 'The build did not produce an image' } },
+      actions: {
+        push: { allowed: false, reason: 'The build did not produce an image' },
+        recreate: { allowed: false, reason: 'The build did not produce an image' },
+      },
     });
   });
 
