@@ -154,6 +154,10 @@ test('recreate preflight resolves the persisted build and its configured host', 
   };
   vi.mocked(validateBuildRecreate).mockResolvedValue(plan);
   await expect(manager.validateRecreate(record.id, ids)).resolves.toEqual(plan);
+  await expect(
+    manager.validateRecreate(record.id, ids, watchers['docker.local'].dockerApi),
+  ).resolves.toEqual(plan);
+  await expect(manager.validateRecreate(record.id, ids, {})).rejects.toMatchObject({ status: 409 });
   expect(validateBuildRecreate).toHaveBeenCalledWith(
     record,
     watchers['docker.local'],

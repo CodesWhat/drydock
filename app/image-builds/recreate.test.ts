@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import type Dockerode from 'dockerode';
 import type { Container } from '../model/container.js';
-import { inspectBuildContainer, inspectImage } from './docker-api.js';
+import { inspectBuildContainer, inspectImage, readBuildContainerReference } from './docker-api.js';
 import { validateBuildRecreate } from './recreate.js';
 import type { BuildRecord } from './types.js';
 
@@ -10,6 +10,7 @@ vi.mock('./docker-api.js', () => ({
   DOCKER_REQUEST_MS: 10_000,
   inspectBuildContainer: vi.fn(),
   inspectImage: vi.fn(),
+  readBuildContainerReference: vi.fn(),
 }));
 
 const ID = 'a'.repeat(64);
@@ -55,6 +56,9 @@ beforeEach(() => {
   vi.mocked(hostname).mockReturnValue('drydock-runtime');
   vi.mocked(inspectBuildContainer).mockResolvedValue(live());
   vi.mocked(inspectImage).mockResolvedValue({ Id: BUILT_IMAGE });
+  vi.mocked(readBuildContainerReference).mockImplementation(
+    async (_docker, container) => container.Config.Image,
+  );
   lookup.mockReturnValue(CONTAINER);
 });
 
@@ -192,6 +196,15 @@ test('refuses a container already on the built image', async () => {
   await expect(validateBuildRecreate(BUILD, HOST, [ID], lookup)).rejects.toThrow(
     'already runs the built image',
   );
+});
+
+test('accepts an earlier build replacement wearing the same configured tag', async () => {
+  vi.mocked(inspectBuildContainer).mockResolvedValue(withConfig({ Image: OLD_IMAGE }));
+  vi.mocked(readBuildContainerReference).mockResolvedValue(TAG);
+  await expect(validateBuildRecreate(BUILD, HOST, [ID], lookup)).resolves.toMatchObject({
+    imageId: BUILT_IMAGE,
+    targets: [{ id: ID, previousImageId: OLD_IMAGE }],
+  });
 });
 
 test('refuses the whole selection when one container changed', async () => {

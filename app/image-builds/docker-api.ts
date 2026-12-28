@@ -7,6 +7,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type Dockerode from 'dockerode';
 import { withDeadline } from './deadline.js';
+import { BUILT_IMAGE_REFERENCE_LABEL, readBuiltImageTag } from './recreate-reference.js';
 import { canonicalName } from './reference.js';
 import type { BuilderKind } from './types.js';
 
@@ -258,6 +259,7 @@ export interface ImageDetails {
   Id: string;
   Size?: number;
   RepoDigests?: string[];
+  Config?: { Labels?: Record<string, string> };
 }
 
 /** The local image a name or ID refers to, `undefined` when there is none. */
@@ -301,14 +303,14 @@ export interface ImageUser {
 
 export async function inspectBuildContainer(
   docker: Dockerode,
-  id: string,
+  containerId: string,
   signal?: AbortSignal,
 ): Promise<Dockerode.ContainerInspectInfo | undefined> {
   try {
     return (await boundedDial(
       docker,
       {
-        path: `/containers/${encodeURIComponent(id)}/json`,
+        path: `/containers/${encodeURIComponent(containerId)}/json`,
         method: 'GET',
         statusCodes: { 200: true, 404: 'no such container' },
       },
@@ -320,6 +322,30 @@ export async function inspectBuildContainer(
     }
     throw error;
   }
+}
+
+export async function readBuildContainerReference(
+  docker: Dockerode,
+  live: Dockerode.ContainerInspectInfo,
+  signal?: AbortSignal,
+): Promise<string> {
+  const configured = live.Config.Image;
+  const label = live.Config.Labels?.[BUILT_IMAGE_REFERENCE_LABEL];
+  if (!label || configured !== live.Image) {
+    return configured;
+  }
+  const image = await inspectImage(docker, live.Image, signal);
+  if (image?.Id !== live.Image) {
+    return configured;
+  }
+  return (
+    readBuiltImageTag(
+      configured,
+      image.Id,
+      label,
+      image.Config?.Labels?.[BUILT_IMAGE_REFERENCE_LABEL],
+    ) ?? configured
+  );
 }
 
 /** Every container, running or not, configured to run the image called `reference`. */
@@ -343,10 +369,10 @@ export async function listImageUsers(
   for (const container of containers) {
     let image = container.Image;
     // A container whose tag has since moved is listed by image ID, not by name.
-    if (image.startsWith('sha256:')) {
+    if (image.startsWith('sha256:') || container.Labels?.[BUILT_IMAGE_REFERENCE_LABEL]) {
       const details = await inspectBuildContainer(docker, container.Id, signal);
       if (!details) continue;
-      image = details.Config.Image;
+      image = await readBuildContainerReference(docker, details, signal);
     }
     if (canonicalName(image) === wanted) {
       users.push({

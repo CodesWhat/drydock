@@ -15,6 +15,7 @@ import {
   startBuild,
   tagImage,
 } from './docker-api.js';
+import { BUILT_IMAGE_REFERENCE_LABEL } from './recreate-reference.js';
 
 type Sent = { request: Record<string, any>; data: unknown; printed: string; path: string };
 
@@ -208,6 +209,45 @@ describe('docker image calls', () => {
       '/containers/removed/json',
     ]);
   });
+
+  test.each(['container label', 'baked label', 'missing image'])(
+    'lists pinned local builds only when their tag is supported by the %s case',
+    async (source) => {
+      const imageId = `sha256:${'a'.repeat(64)}`;
+      const tag = 'me/app:v1';
+      const labels = { [BUILT_IMAGE_REFERENCE_LABEL]: `${imageId} ${tag}` };
+      const { docker, sent } = client(({ path }) => {
+        if (path.startsWith('/containers/json')) {
+          return [
+            null,
+            [
+              {
+                Id: 'c1',
+                Names: ['/web'],
+                Image: 'unrelated/alias:current',
+                State: 'running',
+                Labels: labels,
+              },
+            ],
+          ];
+        }
+        if (path.startsWith('/containers/')) {
+          return [null, { Image: imageId, Config: { Image: imageId, Labels: labels } }];
+        }
+        if (source === 'missing image') return [{ statusCode: 404 }];
+        return [null, { Id: imageId, Config: { Labels: source === 'baked label' ? labels : {} } }];
+      });
+
+      await expect(listImageUsers(docker, tag)).resolves.toEqual(
+        source === 'container label' ? [{ id: 'c1', name: 'web', running: true }] : [],
+      );
+      expect(sent.map(({ path }) => path)).toEqual([
+        '/containers/json?all=true',
+        '/containers/c1/json',
+        `/images/${imageId}/json`,
+      ]);
+    },
+  );
 
   test('propagates unexpected container lookup errors', async () => {
     const { docker } = client(({ path }) =>

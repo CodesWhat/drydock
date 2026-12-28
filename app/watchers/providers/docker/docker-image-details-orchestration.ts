@@ -1,5 +1,9 @@
 import { getDefaultDigestWatch } from '../../../configuration/index.js';
 import {
+  BUILT_IMAGE_REFERENCE_LABEL,
+  readBuiltImageTag,
+} from '../../../image-builds/recreate-reference.js';
+import {
   type Container,
   getCanonicalContainerName,
   normalizeContainerHealth,
@@ -923,7 +927,13 @@ function resolveContainerImageState(
   const containerLabels: Record<string, string> = container.Labels || {};
   const imageReference = resolveImageReferenceForParsing(container.Image, containerInspect);
   const parsedImage = helpers.resolveImageName(
-    resolveRollbackTag(imageReference, image, containerLabels[ddRuntimeRollbackImage]) ??
+    readBuiltImageTag(
+      containerInspect?.Config?.Image,
+      image.Id,
+      containerLabels[BUILT_IMAGE_REFERENCE_LABEL],
+      image.Config?.Labels?.[BUILT_IMAGE_REFERENCE_LABEL],
+    ) ??
+      resolveRollbackTag(imageReference, image, containerLabels[ddRuntimeRollbackImage]) ??
       imageReference,
     image,
     dockerContainerName,

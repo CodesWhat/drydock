@@ -3,7 +3,12 @@ import type Dockerode from 'dockerode';
 import { type Container, isRollbackContainerName } from '../model/container.js';
 import { isSelfContainerImage } from '../model/update-eligibility.js';
 import { withDeadline } from './deadline.js';
-import { DOCKER_REQUEST_MS, inspectBuildContainer, inspectImage } from './docker-api.js';
+import {
+  DOCKER_REQUEST_MS,
+  inspectBuildContainer,
+  inspectImage,
+  readBuildContainerReference,
+} from './docker-api.js';
 import { badRequest, conflict, notFound, unsupported } from './errors.js';
 import type { HostWatcher } from './hosts.js';
 import { canonicalName, IMAGE_ID, parseReference } from './reference.js';
@@ -26,8 +31,12 @@ export interface BuildRecreatePlan {
   targets: RecreateTarget[];
 }
 
-function validateTargetRole(live: Dockerode.ContainerInspectInfo, runtimeHostname: string): void {
-  const configured = parseReference(live.Config.Image);
+function validateTargetRole(
+  live: Dockerode.ContainerInspectInfo,
+  reference: string,
+  runtimeHostname: string,
+): void {
+  const configured = parseReference(reference);
   if (
     isSelfContainerImage(configured?.repository) ||
     configured?.repository === 'codeswhat/portwing' ||
@@ -52,8 +61,9 @@ async function readTarget(
   if (live?.Id !== container.id || live.Name !== `/${container.name}`) {
     throw conflict('A selected container changed identity or no longer exists');
   }
-  validateTargetRole(live, hostname());
-  if (canonicalName(live.Config.Image) !== tag) {
+  const reference = await readBuildContainerReference(docker, live, signal);
+  validateTargetRole(live, reference, hostname());
+  if (canonicalName(reference) !== tag) {
     throw conflict('A selected container no longer uses the built tag');
   }
   if (

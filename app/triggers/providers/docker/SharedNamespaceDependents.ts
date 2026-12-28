@@ -34,11 +34,14 @@ export type SharedNamespaceContainerSpec = {
   [key: string]: unknown;
 };
 
-type SharedNamespaceDockerApi = {
-  listContainers: (options: { all: boolean }) => Promise<Array<{ Id: string; Names?: string[] }>>;
+type SharedNamespaceInspectApi<T> = {
   getContainer: (identifier: string) => {
-    inspect: () => Promise<SharedNamespaceContainerSpec>;
+    inspect: () => Promise<T>;
   };
+};
+
+type SharedNamespaceDockerApi = SharedNamespaceInspectApi<SharedNamespaceContainerSpec> & {
+  listContainers: (options: { all: boolean }) => Promise<Array<{ Id: string; Names?: string[] }>>;
 };
 
 type RecreateDependent = (
@@ -77,10 +80,10 @@ function isContainerGoneError(error: unknown): boolean {
  * removed since the list, so it cannot be a borrower any more. Any other error
  * leaves that unknown and is thrown.
  */
-async function inspectListedContainer(
-  dockerApi: SharedNamespaceDockerApi,
+async function inspectListedContainer<T>(
+  dockerApi: SharedNamespaceInspectApi<T>,
   id: string,
-): Promise<SharedNamespaceContainerSpec | undefined> {
+): Promise<T | undefined> {
   const inspect = async () =>
     readWithDeadline((await dockerApi.getContainer(id)).inspect(), 'inspect');
   try {
@@ -116,6 +119,36 @@ function getBorrowedReferences(hostConfig: HostConfigLike | undefined): string[]
     }
   }
   return references;
+}
+
+/** Explicit recreation must never restart a borrower outside its selection. */
+export async function assertNoSharedNamespaceDependents(
+  dockerApi: SharedNamespaceInspectApi<{ Id?: string; HostConfig?: HostConfigLike }> &
+    Partial<Pick<SharedNamespaceDockerApi, 'listContainers'>>,
+  owner: { Id: string; Name: string },
+): Promise<void> {
+  if (!dockerApi.listContainers) {
+    throw new Error('Unable to check whether another container depends on this one');
+  }
+  const listed = await readWithDeadline(
+    dockerApi.listContainers({ all: true }),
+    'container listing',
+  );
+  for (const { Id } of listed) {
+    if (Id === owner.Id) continue;
+    const spec = await inspectListedContainer(dockerApi, Id);
+    if (!spec) continue;
+    if (spec.Id !== Id || !spec.HostConfig) {
+      throw new Error('Unable to verify dependency information for another container');
+    }
+    if (
+      getBorrowedReferences(spec.HostConfig).some((reference) => matchesContainer(reference, owner))
+    ) {
+      throw new Error(
+        "Build recreation is unavailable while another container shares this container's namespace or volumes",
+      );
+    }
+  }
 }
 
 /**

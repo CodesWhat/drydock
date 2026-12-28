@@ -95,6 +95,32 @@ function createHelpers(overrides: Record<string, any> = {}) {
   };
 }
 
+test('discovers the configured tag of a locally built replacement even when the daemon records a manifest digest', async () => {
+  vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+  const imageId = `sha256:${'a'.repeat(64)}`;
+  const reference = 'ghcr.io/acme/service:1.2.3';
+  const { watcher, inspectContainer, inspectImage } = createWatcher();
+  inspectContainer.mockResolvedValue({ Config: { Image: imageId } });
+  inspectImage.mockResolvedValue({
+    Id: imageId,
+    RepoTags: ['unrelated/alias:current'],
+    RepoDigests: ['ghcr.io/acme/service@sha256:digest'],
+    Config: { Labels: {} },
+  });
+  const resolveImageName = vi.fn(parseImageName);
+  await addImageDetailsToContainerOrchestration(
+    watcher as any,
+    createDockerSummaryContainer({
+      Image: 'unrelated/alias:current',
+      ImageID: imageId,
+      Labels: { 'dd.runtime.build.image': `${imageId} ${reference}` },
+    }),
+    {},
+    createHelpers({ resolveImageName }) as any,
+  );
+  expect(resolveImageName.mock.calls[0]?.[0]).toBe(reference);
+});
+
 describe('tag-only rollback discovery', () => {
   test.each([
     'current container',

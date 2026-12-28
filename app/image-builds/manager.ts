@@ -825,11 +825,19 @@ export class BuildManager {
     return build;
   }
 
-  async validateRecreate(id: string, containerIds: readonly string[]): Promise<BuildRecreatePlan> {
+  async validateRecreate(
+    id: string,
+    containerIds: readonly string[],
+    expectedDockerApi?: object,
+  ): Promise<BuildRecreatePlan> {
     this.requireEnabled();
     this.requireOpen();
     const build = this.getBuild(id);
-    return validateBuildRecreate(build, this.getHost(build.hostId), containerIds, getContainer);
+    const host = this.getHost(build.hostId);
+    if (expectedDockerApi !== undefined && host.dockerApi !== expectedDockerApi) {
+      throw conflict('The build host has changed');
+    }
+    return validateBuildRecreate(build, host, containerIds, getContainer);
   }
 
   cancel(id: string): void {
