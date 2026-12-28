@@ -119,6 +119,29 @@ const builds = [
 ];
 const missing = () => HttpResponse.json({ error: 'Build not found' }, { status: 404 });
 
+/** Most demo containers have short IDs, so those pass where the server wants a full one. */
+function isContainerId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (/^[a-f0-9]{64}$/.test(value) || containers.some((container) => container.id === value))
+  );
+}
+
+/** The server's body rules: exactly an image ID and 1 to 100 different container IDs. */
+function readRecreateBody(body: Record<string, unknown> | null | undefined) {
+  const { imageId, containers: ids, ...extra } = body ?? {};
+  const valid =
+    Object.keys(extra).length === 0 &&
+    typeof imageId === 'string' &&
+    /^sha256:[a-f0-9]{64}$/.test(imageId) &&
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= 100 &&
+    ids.every(isContainerId) &&
+    new Set(ids).size === ids.length;
+  return valid ? { imageId, containers: ids as string[] } : undefined;
+}
+
 function logs(build: Build): BuildLogLine[] {
   return build.steps.map((step, index) => ({
     seq: index + 1,
@@ -233,22 +256,27 @@ export const buildHandlers = [
     return build ? start(build.tag, build.id, build.dockerfile) : missing();
   }),
   http.post(`${root}/:id/recreate`, async ({ params, request }) => {
+    // The server reads the body before it looks the build up.
+    const body = readRecreateBody(await readJsonRecord(request));
+    if (!body) return HttpResponse.json({ error: 'Invalid recreate request' }, { status: 400 });
     const build = builds.find((item) => item.id === params.id);
     if (!build) return missing();
-    const body = await readJsonRecord(request);
-    if (!build.actions.recreate.allowed || body?.imageId !== build.imageId)
+    if (!build.actions.recreate.allowed || body.imageId !== build.imageId)
       return HttpResponse.json({ error: 'The built image is not available' }, { status: 409 });
-    const requested = body.containers;
-    if (!Array.isArray(requested) || !requested.length)
-      return HttpResponse.json({ error: 'Choose a container' }, { status: 400 });
-    const data = requested.map((containerId: string) => {
-      const container = containers.find((candidate) => candidate.id === containerId);
-      if (!container) return { containerId, name: containerId, error: 'Container not found' };
-      const { name } = container;
+    const selected = body.containers.flatMap(
+      (containerId) => containers.find((candidate) => candidate.id === containerId) ?? [],
+    );
+    if (selected.length !== body.containers.length)
+      return HttpResponse.json({ error: 'Selected container not found' }, { status: 404 });
+    const data = selected.map((container) => {
+      const { id: containerId, name } = container;
       const rejection = updateRejection(container, true);
       if (rejection) return { containerId, name, error: rejection.message };
       return { containerId, name, operationId: startOperation(container, true, build.imageId) };
     });
+    const refusals = data.flatMap((result) => result.error ?? []);
+    if (refusals.length === data.length)
+      return HttpResponse.json({ error: refusals[0] }, { status: 409 });
     return HttpResponse.json({ data }, { status: 202 });
   }),
   http.post(`${root}/:id/cancel`, ({ params }) => {

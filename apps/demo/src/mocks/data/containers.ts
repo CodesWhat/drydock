@@ -459,7 +459,8 @@ export const containers = [
     volumes: ['gluetun:/gluetun'],
   }),
   c({
-    id: 'a9b0c1d2e3f4',
+    // A full ID, as the recreate request requires.
+    id: 'a9b0c1d2e3f4'.padEnd(64, '0'),
     name: 'searxng',
     displayName: 'SearXNG',
     displayIcon: 'sh-searxng',
