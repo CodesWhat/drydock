@@ -74,6 +74,7 @@ export type ResyncRequiredPayload = {
 export type UpdateAppliedPayload = {
   operationId: string;
   containerId: string;
+  newContainerId?: string;
   containerName: string;
   imageName?: string;
   previousDigest?: string | null;

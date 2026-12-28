@@ -929,3 +929,22 @@ describe('getActiveBatchProgress', () => {
     ]);
   });
 });
+
+describe('replacement container IDs', () => {
+  const changed = { operationId: 'op-1', containerId: 'c1', containerName: 'web' };
+  beforeEach(() => setActivePinia(createPinia()));
+
+  it('keeps a known replacement ID when a later event omits it', () => {
+    const store = useOperationStore();
+    store.applyOperationChanged({ ...changed, status: 'in-progress', newContainerId: 'c2' });
+    store.applyOperationChanged({ ...changed, status: 'succeeded' });
+    expect(store.byId['op-1'].newContainerId).toBe('c2');
+  });
+
+  it('records the replacement ID from an update-applied event', () => {
+    const store = useOperationStore();
+    store.start();
+    useEventStreamStore().publish('update-applied', { ...changed, newContainerId: 'c2' });
+    expect(store.byId['op-1'].newContainerId).toBe('c2');
+  });
+});

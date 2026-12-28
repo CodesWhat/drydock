@@ -40,4 +40,13 @@ describe('build users', () => {
     ]);
     expect(users.other.map((user) => user.tag)).toEqual(['2', 'latest']);
   });
+
+  it('marks only running containers the server would accept as selectable', () => {
+    const users = buildUsers(build, [
+      container('ok', '3', { status: 'running', labels: null }),
+      container('stopped', '3', { status: 'stopped' }),
+      container('app-old-1700000000000', '3', { status: 'running' }),
+    ] as never);
+    expect(users.same.map((user) => user.selectable)).toEqual([true, false, false]);
+  });
 });

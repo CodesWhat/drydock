@@ -8,6 +8,8 @@ export interface BuildUser {
   tag: string;
   /** True when the container runs exactly the image this build made. */
   current: boolean;
+  /** False when the server is known to refuse recreating it. */
+  selectable: boolean;
 }
 
 interface RawContainer {
@@ -15,6 +17,8 @@ interface RawContainer {
   name?: string;
   watcher?: string;
   agent?: string;
+  status?: string;
+  labels?: Record<string, unknown> | null;
   image?: {
     id?: string;
     name?: string;
@@ -29,6 +33,29 @@ function repositoryOf(image: NonNullable<RawContainer['image']>): string {
   const host = (image.registry?.url ?? '').replace(/^https?:\/\//, '').split('/')[0];
   const prefix = host && !HUB_HOSTS.has(host) ? `${host}/` : '';
   return imageParts(`${prefix}${image.name}:x`).repository;
+}
+
+const ROLLBACK_NAME = /-old-\d{10,}$/;
+const MANAGED_LABELS = [
+  'com.docker.compose.project',
+  'com.docker.compose.service',
+  'com.docker.swarm.service.name',
+];
+
+/** Drydock itself or one of its agents, as app/image-builds/recreate.ts decides it. */
+function isOwnImage(name: string) {
+  return name === 'drydock' || name.endsWith('/drydock') || name === 'codeswhat/portwing';
+}
+
+/** The server's refusals that the container list can show. One refusal fails the whole batch. */
+function recreatable({ name, status, labels, image }: RawContainer) {
+  return (
+    status === 'running' &&
+    !ROLLBACK_NAME.test(String(name)) &&
+    !isOwnImage(String(image?.name)) &&
+    labels?.['dd.update.mode'] !== 'infrastructure' &&
+    !MANAGED_LABELS.some((label) => labels?.[label])
+  );
 }
 
 /** Containers on the build's host that run the built repository, split by tag. */
@@ -49,6 +76,7 @@ export function buildUsers(build: Build, containers: readonly ApiContainerInput[
       name: String(container.name),
       tag: image.tag?.value ?? 'latest',
       current: image.id === build.imageId,
+      selectable: recreatable(container),
     };
     (user.tag === wanted.tag ? same : other).push(user);
   }

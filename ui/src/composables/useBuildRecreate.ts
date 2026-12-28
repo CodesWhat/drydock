@@ -1,8 +1,8 @@
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { type Build, recreateBuildContainers } from '../services/builds';
 import { getUpdateOperationById } from '../services/container';
-import { useOperationStore } from '../stores/operations';
+import { type UiUpdateOperation, useOperationStore } from '../stores/operations';
 import type { ContainerUpdateOperationStatus } from '../types/update-operation';
 import type { BuildUser } from '../utils/build-users';
 import { errorMessage } from '../utils/error';
@@ -19,8 +19,13 @@ const STATES = {
 } as const satisfies Record<ContainerUpdateOperationStatus, string>;
 
 interface Outcome {
+  buildId: string;
+  containerId: string;
+  name: string;
   operationId?: string;
   error?: string;
+  /** Last state the operation store held, kept after the store prunes it. */
+  operation?: UiUpdateOperation;
 }
 
 /** Choosing containers on an older image and recreating them from the built one. */
@@ -36,30 +41,66 @@ export function useBuildRecreate(options: {
   const selected = ref<string[]>([]);
   const busy = ref(false);
   const error = ref('');
-  // Keyed by name: a recreated container comes back under a new ID.
+  // Keyed by the submitted container ID; a name can pass to an unrelated container.
   const outcomes = ref(new Map<string, Outcome>());
 
-  function outcome(name: string) {
-    const known = outcomes.value.get(name);
+  const liveOperation = (known: Outcome) =>
+    known.operationId ? operations.byId[known.operationId] : undefined;
+  const operationOf = (known: Outcome) => liveOperation(known) ?? known.operation;
+
+  watchEffect(() => {
+    for (const known of outcomes.value.values()) {
+      const live = liveOperation(known);
+      if (live) known.operation = live;
+    }
+  });
+
+  /** This build's requests, with the ID each replacement came back under. */
+  const submitted = computed(() =>
+    [...outcomes.value.values()]
+      .filter((known) => known.buildId === options.build().id)
+      .map(({ containerId, name, ...known }) => ({
+        containerId,
+        name,
+        newContainerId: operationOf({ containerId, name, ...known })?.newContainerId,
+      })),
+  );
+
+  /** The submitted ID whose result belongs to a listed container. */
+  function submittedId(containerId: string) {
+    const found =
+      submitted.value.find((request) => request.containerId === containerId) ??
+      submitted.value.find((request) => request.newContainerId === containerId);
+    return found?.containerId;
+  }
+
+  function outcome(containerId: string) {
+    const known = outcomes.value.get(containerId);
     if (!known) return undefined;
     if (known.error) return { state: 'failed' as const, error: known.error };
-    const operation = known.operationId ? operations.byId[known.operationId] : undefined;
+    const operation = operationOf(known);
     if (!operation) return { state: 'started' as const, error: undefined };
     if (operation.status === 'succeeded' && operation.phase === 'dryrun') {
-      return { state: 'dryRun' as const, error: undefined };
+      return { state: 'dryRun' as const, error: operation.error };
     }
     return { state: STATES[operation.status], error: operation.error };
   }
 
-  function pending(name: string) {
-    const state = outcome(name)?.state;
-    return !!outcomes.value.get(name)?.operationId && (state === 'started' || state === 'running');
+  function pending(containerId: string) {
+    const state = outcome(containerId)?.state;
+    return (
+      !!outcomes.value.get(containerId)?.operationId && (state === 'started' || state === 'running')
+    );
   }
 
   const eligible = computed(() => {
     const build = options.build();
     if (!options.canAct() || !build.actions.recreate.allowed || !build.imageId) return [];
-    return options.users().filter((user) => !user.current && !pending(user.name));
+    return options
+      .users()
+      .filter(
+        (user) => user.selectable && !user.current && !pending(submittedId(user.id) ?? user.id),
+      );
   });
   const eligibleIds = computed(() => new Set(eligible.value.map((user) => user.id)));
   const chosen = computed(() => eligible.value.filter((user) => selected.value.includes(user.id)));
@@ -72,19 +113,20 @@ export function useBuildRecreate(options: {
   async function reconcile() {
     const waiting = [...outcomes.value.keys()].filter(pending);
     await Promise.all(
-      waiting.map(async (name) => {
-        const operationId = outcomes.value.get(name)?.operationId as string;
+      waiting.map(async (containerId) => {
+        const operationId = outcomes.value.get(containerId)?.operationId as string;
         // A failed lookup leaves the row waiting for the next refresh.
         const found = await getUpdateOperationById(operationId).catch(() => undefined);
-        if (found === null) outcomes.value.delete(name);
+        if (found === null) outcomes.value.delete(containerId);
         if (!found) return;
-        const { status, phase, lastError, completedAt } = found;
+        const { status, phase, lastError, completedAt, newContainerId } = found;
         operations.upsertOperation({
           operationId,
           status,
           ...(phase ? { phase } : {}),
           ...(lastError ? { error: lastError } : {}),
           ...(completedAt ? { completedAt } : {}),
+          ...(newContainerId ? { newContainerId } : {}),
         });
       }),
     );
@@ -97,8 +139,10 @@ export function useBuildRecreate(options: {
     error.value = '';
     try {
       for (const result of await recreateBuildContainers(id, { imageId, containers })) {
-        outcomes.value.set(result.name, result);
+        outcomes.value.set(result.containerId, { buildId: id, ...result });
       }
+      // The terminal event or a resync can land before the IDs are known here.
+      void reconcile();
       selected.value = [];
       options.sent();
     } catch (failure: unknown) {
@@ -131,5 +175,16 @@ export function useBuildRecreate(options: {
     });
   }
 
-  return { selected, chosen, eligibleIds, busy, error, outcome, ask, reconcile };
+  return {
+    selected,
+    chosen,
+    eligibleIds,
+    busy,
+    error,
+    submitted,
+    submittedId,
+    outcome,
+    ask,
+    reconcile,
+  };
 }

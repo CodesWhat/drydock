@@ -23,6 +23,7 @@ const container = (name: string, tag: string, imageId: string, id = `id-${name}`
   name,
   id,
   watcher: 'local',
+  status: 'running',
   image: { id: imageId, name: 'homelab/backup', tag: { value: tag } },
 });
 const older = [container('web', '3', 'old'), container('worker', '3', 'old')];
@@ -62,7 +63,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   useConfirmDialog().dismiss();
   vi.mocked(getAllContainers).mockResolvedValue([...older, newer, container('legacy', '2', 'old')]);
-  vi.mocked(getUpdateOperationById).mockResolvedValue(operationState('in-progress', 'pulling'));
+  vi.mocked(getUpdateOperationById).mockRejectedValue(new Error('offline'));
   vi.mocked(recreateBuildContainers).mockResolvedValue([
     { containerId: 'id-web', name: 'web', operationId: 'op-web' },
     { containerId: 'id-worker', name: 'worker', error: 'locked' },
@@ -178,6 +179,7 @@ describe('recreate from a finished build', () => {
     await flushPromises();
     expect(row(wrapper, 'web').text()).toContain('Done');
     expect(row(wrapper, 'web').text()).toContain('Running an older build');
+    store.applyOperationChanged({ ...operation, status: 'succeeded', newContainerId: 'id-web-2' });
     vi.mocked(getAllContainers).mockResolvedValue([container('web', '3', 'new', 'id-web-2')]);
     await emit('dd:sse-container-added');
     expect(row(wrapper, 'web').text()).toContain('Running this build');
@@ -185,22 +187,53 @@ describe('recreate from a finished build', () => {
   });
 
   it.each([
-    ['in-progress', undefined, 'Recreating'],
-    ['failed', 'no space', 'Failed: no space'],
-    ['failed', undefined, 'Failed'],
-    ['expired', undefined, 'Failed'],
-    ['rolled-back', 'unhealthy', 'Rolled back: unhealthy'],
-    ['rolled-back', undefined, 'Rolled back'],
-    ['skipped-dependency', undefined, 'Skipped'],
-  ] as const)('reports a %s operation (%s)', async (status, error, text) => {
-    const wrapper = await result();
-    await boxes(wrapper)[0].setValue(true);
-    await recreate(wrapper);
+    ['queued', undefined, 'Recreating', ''],
+    ['queued', 'boom', 'Recreating', 'boom'],
+    ['in-progress', undefined, 'Recreating', ''],
+    ['in-progress', 'boom', 'Recreating', 'boom'],
+    ['succeeded', undefined, 'Done', ''],
+    ['succeeded', 'boom', 'Done', 'boom'],
+    ['failed', undefined, 'Failed', ''],
+    ['failed', 'no space', 'Failed: no space', ''],
+    ['expired', undefined, 'Failed', ''],
+    ['expired', 'too old', 'Failed: too old', ''],
+    ['rolled-back', undefined, 'Rolled back', ''],
+    ['rolled-back', 'unhealthy', 'Rolled back: unhealthy', ''],
+    ['skipped-dependency', undefined, 'Skipped', ''],
+    ['skipped-dependency', 'db failed', 'Skipped', 'db failed'],
+  ] as const)('reports a %s operation (%s)', async (status, error, label, detail) => {
+    const wrapper = await requested();
     useOperationStore().byId = {
       'op-web': { operationId: 'op-web', status, error, lastSeenAt: 0 },
     };
     await flushPromises();
-    expect(row(wrapper, 'web').get('[data-test=recreate-state]').text()).toBe(text);
+    const region = row(wrapper, 'web').get('[data-test=recreate-state]');
+    expect(region.get('[data-test=recreate-label]').text()).toBe(label);
+    const shown = region.find('[data-test=recreate-error]');
+    expect(shown.exists() ? shown.text() : '').toBe(detail);
+  });
+
+  it.each([
+    [undefined, ''],
+    ['boom', 'boom'],
+  ])('keeps the error of a dry run apart from its message (%s)', async (error, detail) => {
+    const wrapper = await requested();
+    useOperationStore().byId = {
+      'op-web': {
+        operationId: 'op-web',
+        status: 'succeeded',
+        phase: 'dryrun',
+        error,
+        lastSeenAt: 0,
+      },
+    };
+    await flushPromises();
+    const region = row(wrapper, 'web').get('[data-test=recreate-state]');
+    expect(region.get('[data-test=recreate-label]').text()).toBe(
+      'Dry run finished: web was not replaced',
+    );
+    const shown = region.find('[data-test=recreate-error]');
+    expect(shown.exists() ? shown.text() : '').toBe(detail);
   });
 
   it('keeps the selection after a refused request so it can be retried', async () => {
@@ -279,6 +312,13 @@ describe('announcing results', () => {
   it('keeps one status region per row through the new container ID', async () => {
     const wrapper = await requested();
     const region = row(wrapper, 'web').get('[role=status]').element;
+    useOperationStore().applyOperationChanged({
+      operationId: 'op-web',
+      containerId: 'id-web',
+      containerName: 'web',
+      status: 'succeeded',
+      newContainerId: 'id-web-2',
+    });
     vi.mocked(getAllContainers).mockResolvedValue([container('web', '3', 'new', 'id-web-2')]);
     await emit('dd:sse-container-added');
     expect(row(wrapper, 'web').get('[role=status]').element).toBe(region);
@@ -308,6 +348,7 @@ describe('recovering missed operation events', () => {
     async (type) => {
       const wrapper = await requested();
       expect(state(wrapper)).toBe('Recreate requested');
+      vi.mocked(getUpdateOperationById).mockResolvedValue(operationState('in-progress', 'pulling'));
       await emit(type);
       expect(getUpdateOperationById).toHaveBeenCalledWith('op-web');
       expect(state(wrapper)).toBe('Recreating');
@@ -328,14 +369,22 @@ describe('recovering missed operation events', () => {
   it('recovers a dry run and a finished operation without a phase', async () => {
     vi.mocked(getUpdateOperationById).mockResolvedValue(operationState('succeeded', 'dryrun'));
     const dry = await requested();
-    await emit('dd:sse-connected');
     expect(state(dry)).toContain('Dry run finished');
     dry.unmount();
     setActivePinia(createPinia());
     vi.mocked(getUpdateOperationById).mockResolvedValue(operationState('succeeded'));
     const done = await requested();
-    await emit('dd:sse-connected');
     expect(state(done)).toBe('Done');
+  });
+
+  it('asks about the returned operations as soon as the request is answered', async () => {
+    vi.mocked(getUpdateOperationById).mockResolvedValue(
+      operationState('succeeded', 'succeeded', { newContainerId: 'id-web-2' }),
+    );
+    const wrapper = await requested();
+    expect(getUpdateOperationById).toHaveBeenCalledWith('op-web');
+    expect(state(wrapper)).toBe('Done');
+    expect(useOperationStore().byId['op-web'].newContainerId).toBe('id-web-2');
   });
 
   it('frees a row whose operation the server no longer knows', async () => {
@@ -348,10 +397,131 @@ describe('recovering missed operation events', () => {
 
   it('keeps the row pending when the server cannot be asked, and retries', async () => {
     const wrapper = await requested();
-    vi.mocked(getUpdateOperationById).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(getUpdateOperationById)
+      .mockResolvedValue(operationState('in-progress', 'pulling'))
+      .mockRejectedValueOnce(new Error('offline'));
     await emit('dd:sse-connected');
     expect(state(wrapper)).toBe('Recreate requested');
     await emit('dd:sse-connected');
     expect(state(wrapper)).toBe('Recreating');
+  });
+});
+
+describe('containers the server would refuse', () => {
+  const refused = [
+    { ...container('stopped', '3', 'old'), status: 'stopped' },
+    { ...container('paused', '3', 'old'), status: 'paused' },
+    container('web-old-1700000000000', '3', 'old'),
+    { ...container('infra', '3', 'old'), labels: { 'dd.update.mode': 'infrastructure' } },
+    { ...container('composed', '3', 'old'), labels: { 'com.docker.compose.project': 'media' } },
+    { ...container('serviced', '3', 'old'), labels: { 'com.docker.compose.service': 'web' } },
+    { ...container('swarmed', '3', 'old'), labels: { 'com.docker.swarm.service.name': 'web' } },
+  ];
+
+  it('lists them without a checkbox', async () => {
+    vi.mocked(getAllContainers).mockResolvedValue([
+      ...refused,
+      { ...container('plain', '3', 'old'), labels: { 'dd.watch': 'true' } },
+    ]);
+    const wrapper = await result();
+    expect(boxes(wrapper).map((box) => box.attributes('aria-label'))).toEqual(['Select plain']);
+    for (const { name } of refused) {
+      expect(row(wrapper, name).text()).toContain('Running an older build');
+    }
+  });
+
+  it.each(['drydock', 'codeswhat/drydock', 'codeswhat/portwing'])(
+    'never offers a %s container',
+    async (name) => {
+      const own = container('own', '3', 'old');
+      vi.mocked(getAllContainers).mockResolvedValue([{ ...own, image: { ...own.image, name } }]);
+      const wrapper = await result(imageBuild({ tag: `${name}:3` }));
+      expect(row(wrapper, 'own').exists()).toBe(true);
+      expect(boxes(wrapper)).toHaveLength(0);
+    },
+  );
+});
+
+describe('results follow the submitted container', () => {
+  const changed = (
+    status: 'in-progress' | 'succeeded' | 'rolled-back',
+    newContainerId?: string,
+  ) => ({
+    operationId: 'op-web',
+    containerId: 'id-web',
+    containerName: 'web',
+    status,
+    ...(newContainerId ? { newContainerId } : {}),
+  });
+  async function listed(...list: ReturnType<typeof container>[]) {
+    vi.mocked(getAllContainers).mockResolvedValue(list);
+    await emit('dd:sse-container-updated');
+  }
+
+  it('keeps a removed container and its result, without controls', async () => {
+    const wrapper = await requested();
+    useOperationStore().applyOperationChanged(changed('rolled-back'));
+    await listed(older[1]);
+    expect(state(wrapper)).toBe('Rolled back');
+    expect(row(wrapper, 'web').find('input').exists()).toBe(false);
+    expect(row(wrapper, 'web').text()).not.toContain('Running');
+  });
+
+  it('keeps a refused container that was removed', async () => {
+    const wrapper = await result();
+    await boxes(wrapper)[0].setValue(true);
+    await boxes(wrapper)[1].setValue(true);
+    await recreate(wrapper);
+    await listed();
+    expect(row(wrapper, 'worker').text()).toContain('Failed: locked');
+    expect(wrapper.findAll('[data-test=used-by] li')).toHaveLength(2);
+  });
+
+  it('gives nothing to an unrelated container that reuses the name', async () => {
+    vi.mocked(recreateBuildContainers).mockResolvedValue([
+      { containerId: 'id-web', name: 'web', operationId: 'op-web' },
+    ]);
+    const wrapper = await requested();
+    useOperationStore().applyOperationChanged(changed('succeeded', 'id-web-2'));
+    await listed(container('web', '3', 'old', 'id-other'));
+    const rows = wrapper.findAll('[data-test=used-by] li');
+    expect(rows).toHaveLength(2);
+    const stranger = rows.find((entry) => entry.find('input').exists())!;
+    expect(stranger.get('[data-test=recreate-state]').text()).toBe('');
+    expect(rows.find((entry) => entry !== stranger)!.text()).toContain('Done');
+  });
+
+  it('moves the result to the replacement, not the renamed original', async () => {
+    vi.mocked(recreateBuildContainers).mockResolvedValue([
+      { containerId: 'id-web', name: 'web', operationId: 'op-web' },
+    ]);
+    const wrapper = await requested();
+    useOperationStore().applyOperationChanged(changed('in-progress', 'id-web-2'));
+    await listed(
+      container('web-old-1700000000000', '3', 'old', 'id-web'),
+      container('web', '3', 'new', 'id-web-2'),
+    );
+    const rows = wrapper.findAll('[data-test=used-by] li');
+    expect(rows.map((entry) => entry.get('[data-test=recreate-state]').text())).toEqual([
+      '',
+      'Recreating',
+    ]);
+  });
+
+  it('keeps the result after the store forgets the operation', async () => {
+    const wrapper = await requested();
+    const store = useOperationStore();
+    store.applyOperationChanged(changed('succeeded', 'id-web-2'));
+    await flushPromises();
+    store.byId = {};
+    await flushPromises();
+    expect(state(wrapper)).toBe('Done');
+  });
+
+  it('shows one build nothing about another build', async () => {
+    const wrapper = await requested();
+    await listed();
+    await wrapper.setProps({ build: imageBuild({ id: 'b2' }) });
+    expect(wrapper.findAll('[data-test=used-by] li')).toHaveLength(0);
   });
 });

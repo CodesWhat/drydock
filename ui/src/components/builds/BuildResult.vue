@@ -65,6 +65,8 @@ const {
   eligibleIds,
   busy: recreating,
   error: recreateError,
+  submitted,
+  submittedId,
   outcome,
   ask,
   reconcile,
@@ -74,16 +76,48 @@ const {
   canAct: () => props.canAct,
   sent: () => void nextTick().then(() => usedByHeading.value?.focus()),
 });
-const rows = computed(() =>
-  users.value.same.map((user) => ({ ...user, outcome: outcome(user.name) })),
-);
-function outcomeLabel(user: (typeof rows.value)[number]) {
-  if (!user.outcome) return '';
-  const { state, error } = user.outcome;
-  if (state === 'dryRun') return t('buildsView.recreate.dryRun', { name: user.name });
-  return error
+/** Listed containers, then submitted ones that have left the list. */
+const rows = computed(() => {
+  const listed = users.value.same;
+  // A result shows once: on the replacement when it's listed, else on the submitted container.
+  const holders = new Map(
+    submitted.value.map(({ containerId, newContainerId }) => [
+      containerId,
+      listed.some((user) => user.id === newContainerId) ? newContainerId : containerId,
+    ]),
+  );
+  const present = listed.map((user) => {
+    const request = submittedId(user.id);
+    if (request && holders.get(request) === user.id) {
+      return { ...user, key: request, listed: true, outcome: outcome(request) };
+    }
+    const key = holders.has(user.id) ? `${user.id}:original` : user.id;
+    return { ...user, key, listed: true, outcome: undefined };
+  });
+  const gone = submitted.value
+    .filter(({ containerId }) => !present.some((row) => row.key === containerId))
+    .map(({ containerId, name }) => ({
+      key: containerId,
+      id: containerId,
+      name,
+      current: false,
+      listed: false,
+      outcome: outcome(containerId),
+    }));
+  return [...present, ...gone];
+});
+// Only these states have a message that carries the error inside it.
+const hasErrorMessage = (state: string): state is 'failed' | 'rolledBack' =>
+  state === 'failed' || state === 'rolledBack';
+type Result = NonNullable<ReturnType<typeof outcome>>;
+function outcomeLabel(name: string, { state, error }: Result) {
+  if (state === 'dryRun') return t('buildsView.recreate.dryRun', { name });
+  return error && hasErrorMessage(state)
     ? t(`buildsView.recreate.${state}With`, { error })
     : t(`buildsView.recreate.${state}`);
+}
+function outcomeError({ outcome }: (typeof rows.value)[number]) {
+  return outcome && !hasErrorMessage(outcome.state) ? outcome.error : undefined;
 }
 const recreateReason = computed(() => {
   const { allowed, reason } = props.build.actions.recreate;
@@ -108,18 +142,19 @@ const link = (name: string) => ({ path: ROUTES.CONTAINERS, query: { q: name } })
         {{ users.same.length ? t('buildsView.result.usedBy', { count: users.same.length }) : t('buildsView.result.usedByNone', { tag: build.tag }) }}
       </h2>
       <ul>
-        <li v-for="user in rows" :key="user.name" class="flex flex-wrap items-center justify-between gap-2 px-4 min-h-12 border-b dd-border text-xs">
+        <li v-for="user in rows" :key="user.key" class="flex flex-wrap items-center justify-between gap-2 px-4 min-h-12 border-b dd-border text-xs">
           <span class="flex min-w-0 items-center gap-1">
             <label v-if="eligibleIds.has(user.id)" class="inline-flex shrink-0 min-h-11 min-w-11 md:min-h-8 md:min-w-8 items-center justify-center cursor-pointer">
               <input v-model="selected" type="checkbox" class="size-4" :value="user.id" :disabled="recreating"
                      :aria-label="t('buildsView.recreate.select', { name: user.name })" data-test="recreate-select" />
             </label>
-            <RouterLink class="min-w-0 break-all font-semibold dd-text-info" :to="link(user.name)">{{ user.name }}</RouterLink>
+            <RouterLink v-if="user.listed" class="min-w-0 break-all font-semibold dd-text-info" :to="link(user.name)">{{ user.name }}</RouterLink>
+            <span v-else class="min-w-0 break-all font-semibold dd-text">{{ user.name }}</span>
           </span>
           <span class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <span class="min-w-0 break-words font-semibold empty:-me-3" role="status" data-test="recreate-state"
-                  :class="{ 'dd-text-danger': user.outcome?.state === 'failed' || user.outcome?.state === 'rolledBack', 'dd-text-info': user.outcome?.state === 'running' }">{{ outcomeLabel(user) }}</span>
-            <span class="font-semibold" :class="user.current ? 'dd-text-success' : 'dd-text-warning'">
+                  :class="{ 'dd-text-danger': user.outcome?.state === 'failed' || user.outcome?.state === 'rolledBack', 'dd-text-info': user.outcome?.state === 'running' }"><span v-if="user.outcome" data-test="recreate-label">{{ outcomeLabel(user.name, user.outcome) }}</span><span v-if="outcomeError(user)" class="block font-normal dd-text-muted" data-test="recreate-error">{{ outcomeError(user) }}</span></span>
+            <span v-if="user.listed" class="font-semibold" :class="user.current ? 'dd-text-success' : 'dd-text-warning'">
               {{ t(user.current ? 'buildsView.result.current' : 'buildsView.result.older') }}
             </span>
           </span>
