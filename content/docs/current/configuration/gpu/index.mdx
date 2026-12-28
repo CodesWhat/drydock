@@ -1,0 +1,237 @@
+---
+title: "GPU monitoring"
+description: "Read GPU utilization, memory, temperature and power from a Prometheus exporter on each host, and get alerts."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Drydock can show what each NVIDIA or AMD GPU is doing and which containers were given it. You run a GPU exporter on each host and point Drydock at it. Drydock reads the exporter's `/metrics` page, and Docker inspect data says which GPUs each container has.
+
+Drydock doesn't run `nvidia-smi`, doesn't exec into your containers and needs no extra Docker permission.
+
+The controller does all the scraping. Agents need no GPU settings, but the controller has to be able to reach each exporter over the network.
+
+## What you get
+
+For each GPU:
+
+- utilization and encoder and decoder use, in percent
+- memory used and total
+- temperature
+- power draw, and the power limit when the exporter reports it
+- the containers on it
+- the last 24 hours, and the 24 hour peak
+
+A value an exporter doesn't report is left out. Numbers belong to a GPU, not to a container: two containers on one GPU see the same utilization and temperature. The one exception is GPU memory held by a container, which only one exporter can report. See [Memory held per container](#memory-held-per-container).
+
+Read it all from [`GET /api/v1/gpus`](/docs/api#gpu-monitoring), and set [alerts](#alerts) on it.
+
+## Pick an exporter
+
+| Exporter | Use it for | Port | Memory per container | Power limit | Encoder and decoder |
+| --- | --- | --- | :---: | :---: | :---: |
+| [nvidia_gpu_exporter](https://github.com/utkuozdemir/nvidia_gpu_exporter) 2.2.0 | NVIDIA, including GeForce and Quadro | 9835 | Yes | Yes | Yes |
+| [dcgm-exporter](https://github.com/NVIDIA/dcgm-exporter) 4.x | NVIDIA data center GPUs | 9400 | No | Only if you add the counter | Yes |
+| [AMD Device Metrics Exporter](https://github.com/ROCm/device-metrics-exporter) 1.5.4 | AMD Instinct | 5000 | No | No | No |
+
+The snippets below put the exporter next to Drydock on one Compose network, so no port needs publishing. Merge the `drydock` part into the service you already have. For a GPU on another host, publish the port and use that host's address.
+
+<Callout type="warn">These exporters have no password by default. Don't publish their ports on a network you don't trust.</Callout>
+
+### nvidia_gpu_exporter
+
+The best choice for consumer and workstation cards. It's a community project.
+
+```yaml
+services:
+  gpu-exporter:
+    image: utkuozdemir/nvidia_gpu_exporter:2.2.0
+    restart: unless-stopped
+    pid: host
+    command:
+      - --collect.compute-apps
+      - --collect.compute-apps-identity
+    environment:
+      - NVIDIA_DRIVER_CAPABILITIES=utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  drydock:
+    image: codeswhat/drydock
+    environment:
+      - DD_GPU_NAS_URL=http://gpu-exporter:9835/metrics
+```
+
+`pid: host` and the two `--collect` flags are what report memory per container. Leave all three out if you don't want the exporter to see the host's processes.
+
+If the container stops with `CPU ISA level is lower than required`, your CPU is too old for the published image. The same [release](https://github.com/utkuozdemir/nvidia_gpu_exporter/releases/tag/v2.2.0) has a `nvidia_gpu_exporter-static` binary that runs on older CPUs.
+
+### dcgm-exporter
+
+NVIDIA's own exporter, for data center GPUs. NVIDIA says GeForce and Quadro cards get [limited DCGM functionality](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html).
+
+```yaml
+services:
+  dcgm-exporter:
+    image: nvcr.io/nvidia/k8s/dcgm-exporter:4.10.0
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  drydock:
+    image: codeswhat/drydock
+    environment:
+      - DD_GPU_NAS_URL=http://dcgm-exporter:9400/metrics
+```
+
+`SYS_ADMIN` is for DCGM's profiling fields. Drydock doesn't read those.
+
+Its default counter list reports power draw but leaves the power limit commented out. Turn on `DCGM_FI_DEV_BOARD_POWER_LIMIT_ENFORCED_WATTS` (`DCGM_FI_DEV_ENFORCED_POWER_LIMIT` before 4.9.0) in a [custom counter file](https://docs.nvidia.com/datacenter/dcgm/latest/reference/command-line-reference/dcgm-exporter.html) to see it. Both the old and new metric names work.
+
+### AMD Device Metrics Exporter
+
+```yaml
+services:
+  amd-exporter:
+    image: rocm/device-metrics-exporter:v1.5.4
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/dri
+      - /dev/kfd
+    volumes:
+      - /sys:/sys:ro
+
+  drydock:
+    image: codeswhat/drydock
+    environment:
+      - DD_GPU_NAS_URL=http://amd-exporter:5000/metrics
+```
+
+AMD needs ROCm 6.2.0 or later. Its release notes list MI2xx, MI3xx, MI350P and "Radeon AI" GPUs. Consumer Radeon RX cards and APUs aren't listed, so they may report nothing. Metric names with or without the `amd_` prefix work.
+
+The temperature is the junction sensor when the card has one (MI3xx and Radeon), and the edge sensor otherwise (MI2xx). The API names the sensor in `temperatureSensor`.
+
+## Configure sources
+
+One source is one exporter. `{name}` is yours to pick, using letters, digits and hyphens. `interval` is taken.
+
+| Env var | Required | Description | Supported values | Default value when missing |
+| --- | :---: | --- | --- | --- |
+| `DD_GPU_{name}_URL` | 🔴 | The exporter's metrics page | `http://` or `https://` URL without a user name or password | |
+| `DD_GPU_{name}_WATCHER` | ⚪ | The watcher whose containers run on this host | watcher name | `local` |
+| `DD_GPU_{name}_AGENT` | ⚪ | The agent this host belongs to | agent name | unset (the controller's own host) |
+| `DD_GPU_{name}_USER` | ⚪ | Basic auth user. Needs `_PASSWORD` | string | |
+| `DD_GPU_{name}_PASSWORD` | ⚪ | Basic auth password | string | |
+| `DD_GPU_{name}_BEARER` | ⚪ | Bearer credential, instead of basic auth | string | |
+| `DD_GPU_{name}_CAFILE` | ⚪ | CA certificate for an HTTPS exporter | file path | |
+| `DD_GPU_{name}_ALERT_UTILIZATION` | ⚪ | Utilization limit in percent. `0` is off | `0` to `100` | off |
+| `DD_GPU_{name}_ALERT_MEMORY` | ⚪ | Memory limit in percent of the GPU's memory. `0` is off | `0` to `100` | `95` |
+| `DD_GPU_{name}_ALERT_TEMPERATURE` | ⚪ | Temperature limit in °C. `0` is off | `0` to `200` | `84` for NVIDIA, off for AMD |
+| `DD_GPU_{name}_ALERT_FOR` | ⚪ | Seconds a value has to stay past a limit | whole number | `300` |
+| `DD_GPU_INTERVAL` | ⚪ | Seconds between scrapes, for every source | at least `5` | `15` |
+
+Secrets can come from files with the [`__FILE` suffix](/docs/configuration), such as `DD_GPU_NAS_PASSWORD__FILE`. The same settings work under `gpu:` in [`drydock.yml`](/docs/configuration/config-file). Changing them needs a restart. A wrong setting stops startup and names the setting without printing its value.
+
+A host can have two sources, for example one for its NVIDIA cards and one for its AMD cards.
+
+```yaml
+environment:
+  # the controller's own host
+  - DD_GPU_NAS_URL=http://gpu-exporter:9835/metrics
+  # a host watched by the agent "edge"
+  - DD_GPU_EDGE_URL=https://edge.example.com:9835/metrics
+  - DD_GPU_EDGE_AGENT=edge
+  - DD_GPU_EDGE_USER=drydock
+  - DD_GPU_EDGE_PASSWORD__FILE=/run/secrets/gpu-password
+```
+
+Each scrape has 5 seconds, reads at most 5 MiB and follows no redirects. Credentials only go to the URL you set. Scrapes use your outbound proxy settings, so list local exporters in `NO_PROXY` if you have one.
+
+## Which containers are on a GPU
+
+Drydock reads what Docker was told when the container was created:
+
+- `--gpus` and Compose `deploy.resources.reservations.devices`
+- CDI device names such as `nvidia.com/gpu=0` and `amd.com/gpu=0`
+- `NVIDIA_VISIBLE_DEVICES` or `AMD_VISIBLE_DEVICES`, only when the container runs under that vendor's runtime, set on the container or as the daemon's default
+- device nodes such as `/dev/nvidia0` or `/dev/kfd`, which say which vendor but not which GPU
+
+If that doesn't name a particular GPU, the container is matched only when its host has exactly one GPU of that vendor. A container that maps only `/dev/dri` isn't matched, since every GPU vendor uses it. For AMD, `--gpus` needs Docker 29.3.0 or later.
+
+A GPU listed with three containers is shared by three containers. It doesn't say which of them is busy. Stopped containers aren't listed.
+
+The API puts GPU containers it couldn't place in `unmatched`, with a reason:
+
+| Reason | What it means | What to check |
+| --- | --- | --- |
+| `no-source` | Nothing scrapes the container's host | Add a source with the right `_WATCHER` and `_AGENT` |
+| `unidentified` | The container's settings don't name a GPU, and the host has several | Give the container a GPU index or UUID |
+| `not-reported` | The named GPU isn't in the exporter's output | Check the exporter sees that GPU. AMD UUIDs in Docker and in the exporter may not be written the same way, so use an index |
+
+Each entry in `sources` also has `gpuCount` and `containerCount`.
+
+## Memory held per container
+
+With nvidia_gpu_exporter, `pid: host` and both `--collect.compute-apps` flags, each GPU's container list says how much of its memory each container holds, biggest first. Drydock adds up a container's processes and matches them by container ID on the same host. It keeps no process names, paths or arguments.
+
+The other exporters can't do this. dcgm-exporter can label a sample with a container name, but the value is the whole GPU's, not the container's. AMD's exporter has per-process figures that don't say which container a process is in.
+
+## Stale and missing GPUs
+
+After three failed scrapes in a row a GPU is marked `stale` and keeps its last values. When the exporter answers without a GPU it used to report, the GPU is marked `missing` after three scrapes and stays listed for 24 hours. History has a gap for that time.
+
+## History
+
+Drydock keeps a one-minute average and peak of utilization, memory, temperature and power for 24 hours. `GET /api/v1/gpus` returns the last hour in one-minute points, and `?range=24h` returns the day in five-minute points. A point with no reading is empty. If SQLite cannot write, Drydock retries once a minute and keeps up to an hour of unwritten readings.
+
+## Alerts
+
+GPU alerts are sent by the [`gpu-threshold` notification rule](/docs/configuration/triggers#gpu-alerts). It's **off by default**: turn it on in Notifications and pick your triggers.
+
+| Alert | Fires when | Recovers when |
+| --- | --- | --- |
+| Utilization | at or over the limit for `_ALERT_FOR` seconds | 5 points under it for as long, or 0% if the limit is below 5% |
+| Memory | at or over the limit for `_ALERT_FOR` seconds | 5 points under it for as long, or 0% if the limit is below 5% |
+| Temperature | at or over the limit for `_ALERT_FOR` seconds | 3 °C under it for as long |
+| Source failing | a source has failed for 10 minutes | it answers again |
+| GPU missing | a GPU has been gone for 10 minutes while its source answers | it's back |
+
+You get one alert per GPU and metric, and one recovery. A restart doesn't repeat an alert that's still firing. Old values from a stale GPU don't recover an alert.
+
+Each alert and recovery is also written to the [audit log](/docs/api#audit-trail), whether or not the rule is on. An alert that started while the rule was off isn't sent again when you turn it on.
+
+## Polling and idle GPUs
+
+Reading a GPU can stop it from dropping into its low power state. If a GPU that's doing nothing won't idle:
+
+- use nvidia_gpu_exporter's NVML backend, the default in its Linux image, and not `--collect.backend=exec`
+- raise `DD_GPU_INTERVAL`, for example to `60`. If you set the exporter's own `--collect.interval`, raise that too, because then it decides how often the GPU is read
+
+## Try it without a GPU
+
+nvidia_gpu_exporter can serve made-up readings for two GPUs:
+
+```yaml
+services:
+  gpu-exporter:
+    image: utkuozdemir/nvidia_gpu_exporter:2.2.0
+    command:
+      - --collect.backend=demo
+      - --collect.compute-apps
+      - --collect.compute-apps-identity
+```
+
+The containers it reports memory for don't exist on your host, so no memory is shown per container.

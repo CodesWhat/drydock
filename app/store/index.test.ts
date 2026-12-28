@@ -226,6 +226,8 @@ const {
     vi.doMock('./backup', createCollectionsMock);
     vi.doMock('./channel-digest-history', createCollectionsMock);
     vi.doMock('./container', () => createContainerMock(overrides.container));
+    vi.doMock('./gpu-alert-state', createCollectionsMock);
+    vi.doMock('./gpu-history', createCollectionsMock);
     vi.doMock('./group-policy', createCollectionsMock);
     vi.doMock('./label-override', createCollectionsMock);
     vi.doMock('./mqtt-hass', createCollectionsMock);
@@ -282,6 +284,8 @@ vi.mock('./audit', createCollectionsMock);
 vi.mock('./backup', createCollectionsMock);
 vi.mock('./channel-digest-history', createCollectionsMock);
 vi.mock('./container', createContainerMock);
+vi.mock('./gpu-alert-state', createCollectionsMock);
+vi.mock('./gpu-history', createCollectionsMock);
 vi.mock('./group-policy', createCollectionsMock);
 vi.mock('./label-override', createCollectionsMock);
 vi.mock('./mqtt-hass', createCollectionsMock);

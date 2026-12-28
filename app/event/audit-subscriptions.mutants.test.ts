@@ -17,6 +17,7 @@ import type {
   ContainerLifecycleEventPayload,
   ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
+  GpuThresholdEventPayload,
   MaturityGateClearedEventPayload,
   SecurityAlertEventPayload,
 } from './index.js';
@@ -47,6 +48,7 @@ const orderedRegistrars = [
   'registerMaturityGateCleared',
   'registerContainerStateAlert',
   'registerAgentDisconnected',
+  'registerGpuThreshold',
 ] as const;
 
 function setup() {
@@ -85,6 +87,7 @@ function setup() {
     stateAlert:
       handlers.registerContainerStateAlert as AsyncHandler<ContainerStateAlertEventPayload>,
     agent: handlers.registerAgentDisconnected as AsyncHandler<AgentDisconnectedEventPayload>,
+    gpu: handlers.registerGpuThreshold as AsyncHandler<GpuThresholdEventPayload>,
     added: handlers.registerContainerAdded as (p: ContainerLifecycleEventPayload) => void,
     updated: handlers.registerContainerUpdated as (p: ContainerLifecycleEventPayload) => void,
     removed: handlers.registerContainerRemoved as (p: ContainerLifecycleEventPayload) => void,

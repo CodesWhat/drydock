@@ -20,7 +20,7 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 | `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITY` | ⚪ | The Ntfy message priority | Integer between `0` and `5` [see here](https://docs.ntfy.sh/publish/#message-priority) | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITIES_{event}` | ⚪ | Per-event priority override. Falls back to `PRIORITY` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`; value is an integer between `0` and `5` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_TOPIC` | ⚪ | The Ntfy topic name | | |
-| `DD_NOTIFICATION_NTFY_{trigger_name}_TOPICS_{event}` | ⚪ | Per-event topic override. Falls back to `TOPIC` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_TOPICS_{event}` | ⚪ | Per-event topic override. Falls back to `TOPIC` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_ACTION` | ⚪ | Action button type for slot `n` (`0`-`2`, up to 3 actions) | `view`, `http` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_LABEL` | ⚪ | Action button label for slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_URL` | ⚪ | Action button URL for slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
@@ -124,7 +124,7 @@ docker run \
 </Tab>
 </Tabs>
 
-An update that succeeds still publishes to `xxxxyyyyzzzz`; only `update-failed` events publish to `xxxxyyyyzzzz-alerts`. Every other event kind (`update-available`, `security-alert`, `container-unhealthy`, `maturity-cleared`, `agent-disconnect`, `agent-reconnect`) falls back to `TOPIC` the same way.
+An update that succeeds still publishes to `xxxxyyyyzzzz`; only `update-failed` events publish to `xxxxyyyyzzzz-alerts`. Every other event kind (`update-available`, `security-alert`, `container-unhealthy`, `maturity-cleared`, `agent-disconnect`, `agent-reconnect`, `gpu-threshold`) falls back to `TOPIC` the same way.
 
 ### Raise the priority of a security alert
 

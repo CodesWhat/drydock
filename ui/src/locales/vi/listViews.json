@@ -54,6 +54,7 @@
       "info": "Thông tin"
     },
     "actions": {
+      "gpu-threshold": "Ngưỡng GPU",
       "webhook-watch": "Kiểm tra qua webhook",
       "webhook-watch-container": "Kiểm tra container qua webhook",
       "webhook-update": "Cập nhật qua webhook",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "Container lặp khởi động lại",
         "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
+      },
+      "gpu-threshold": {
+        "name": "Ngưỡng GPU",
+        "description": "Khi GPU vượt giới hạn trong một thời gian, quá trình giám sát dừng hoặc khi trạng thái trở lại bình thường"
       },
       "auth-abuse": {
         "name": "Đăng nhập thất bại lặp lại",

@@ -758,3 +758,42 @@ UPDATE api_keys
      SELECT 1 FROM users WHERE users.username_key = lower(substr(api_keys.created_by, 6))
    );
 `;
+
+/**
+ * GPU monitoring. `gpu_alert_state`: a row is a firing alert. `gpu_history`: one
+ * minute of one GPU, kept for 24 hours. `gpu_devices`: the GPUs seen in that time.
+ */
+export const GPU_MONITORING_SQL = `
+CREATE TABLE gpu_alert_state (
+  gpu_id   TEXT NOT NULL,
+  metric   TEXT NOT NULL
+             CHECK (metric IN ('utilization', 'memory', 'temperature', 'source', 'missing')),
+  fired_at TEXT NOT NULL,
+  PRIMARY KEY (gpu_id, metric)
+) STRICT;
+
+CREATE TABLE gpu_history (
+  gpu_id           TEXT NOT NULL,
+  minute           INTEGER NOT NULL,
+  utilization_avg  REAL,
+  utilization_peak REAL,
+  memory_avg       REAL,
+  memory_peak      REAL,
+  temperature_avg  REAL,
+  temperature_peak REAL,
+  power_avg        REAL,
+  power_peak       REAL,
+  PRIMARY KEY (gpu_id, minute)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE gpu_devices (
+  gpu_id     TEXT PRIMARY KEY,
+  source     TEXT NOT NULL,
+  device_key TEXT NOT NULL,
+  vendor     TEXT NOT NULL,
+  gpu_index  INTEGER,
+  uuid       TEXT,
+  model      TEXT,
+  last_seen  INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+`;

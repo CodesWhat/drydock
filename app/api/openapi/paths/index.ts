@@ -18,6 +18,7 @@ import { componentReadPaths } from './component-read.js';
 import { configPaths } from './config.js';
 import { containerPaths } from './containers.js';
 import { dependencyGroupPaths } from './dependency-groups.js';
+import { gpuPaths } from './gpus.js';
 import { groupPolicyPaths } from './group-policies.js';
 import { imagePaths } from './images.js';
 import { labelOverridePaths } from './label-overrides.js';
@@ -497,6 +498,7 @@ export const openApiPaths = {
   },
   ...containerPaths,
   ...statsPaths,
+  ...gpuPaths,
   ...imagePaths,
   ...cleanupPaths,
   ...volumePaths,

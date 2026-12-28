@@ -8,6 +8,7 @@ import type {
   ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
   ContainerUpdateFailedEventPayload,
+  GpuThresholdEventPayload,
   MaturityGateClearedEventPayload,
   SecurityAlertEventPayload,
 } from './index.js';
@@ -41,6 +42,7 @@ export interface AuditSubscriptionRegistrars {
   registerMaturityGateCleared: OrderedEventRegistrarFn<MaturityGateClearedEventPayload>;
   registerContainerStateAlert: OrderedEventRegistrarFn<ContainerStateAlertEventPayload>;
   registerAgentDisconnected: OrderedEventRegistrarFn<AgentDisconnectedEventPayload>;
+  registerGpuThreshold: OrderedEventRegistrarFn<GpuThresholdEventPayload>;
   registerContainerAdded: EventRegistrarFn<ContainerLifecycleEventPayload>;
   registerContainerUpdated: EventRegistrarFn<ContainerLifecycleEventPayload>;
   registerContainerRemoved: EventRegistrarFn<ContainerLifecycleEventPayload>;
@@ -251,6 +253,27 @@ function isDuplicateAuditEvent(
   return false;
 }
 
+function describeGpuAlertAudit({ metric, value, limit, state }: GpuThresholdEventPayload): string {
+  if (metric === 'source' || metric === 'missing') {
+    const problem = metric === 'source' ? 'source not answering' : 'GPU missing';
+    return `${problem}, ${state}`;
+  }
+  const unit = metric === 'temperature' ? ' °C' : '%';
+  return `${metric} ${value}${unit}, limit ${limit}${unit}, ${state}`;
+}
+
+async function recordGpuAlertAudit(payload: GpuThresholdEventPayload): Promise<void> {
+  auditStore.insertAudit({
+    id: '',
+    timestamp: new Date().toISOString(),
+    action: 'gpu-threshold',
+    containerName: `${payload.gpuName} (${payload.host})`,
+    status: payload.state === 'firing' ? 'error' : 'info',
+    details: describeGpuAlertAudit(payload),
+  });
+  getAuditCounter()?.inc({ action: 'gpu-threshold' });
+}
+
 export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegistrars): void {
   registrars.registerContainerReport(async (containerReport) => {
     const updateAvailableAudit = shouldRecordUpdateAvailableAudit(containerReport);
@@ -447,6 +470,8 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
     });
     getAuditCounter()?.inc({ action: 'agent-disconnect' });
   }, AUDIT_HANDLER_OPTIONS);
+
+  registrars.registerGpuThreshold(recordGpuAlertAudit, AUDIT_HANDLER_OPTIONS);
 
   registrars.registerContainerAdded((containerAdded) => {
     const containerIdentityKey = getContainerLifecycleAuditIdentity(containerAdded);

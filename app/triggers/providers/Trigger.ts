@@ -138,6 +138,7 @@ type NotificationRuleId =
   | 'container-oom-killed'
   | 'container-restart-loop'
   | 'auth-abuse'
+  | 'gpu-threshold'
   | 'agent-version-mismatch'
   | 'maturity-cleared'
   | 'update-pending-approval'
@@ -157,6 +158,7 @@ const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'container-oom-killed',
   'container-restart-loop',
   'auth-abuse',
+  'gpu-threshold',
   'agent-version-mismatch',
   'maturity-cleared',
   'update-pending-approval',
@@ -272,6 +274,19 @@ interface AuthAbuseNotificationEvent {
   lockoutSeconds: number;
 }
 
+interface GpuThresholdNotificationEvent {
+  kind: 'gpu-threshold';
+  state: 'firing' | 'recovered';
+  metric: string;
+  gpuName: string;
+  model?: string;
+  host: string;
+  title: string;
+  summary: string;
+  /** Containers given the GPU, comma separated; absent when none is matched. */
+  containerList?: string;
+}
+
 interface AgentVersionMismatchNotificationEvent {
   kind: 'agent-version-mismatch';
   agentName: string;
@@ -328,6 +343,7 @@ type TriggerNotificationEvent =
   | ContainerUnhealthyNotificationEvent
   | ContainerStateNotificationEvent
   | AuthAbuseNotificationEvent
+  | GpuThresholdNotificationEvent
   | AgentVersionMismatchNotificationEvent
   | MaturityGateClearedNotificationEvent
   | UpdatePendingApprovalNotificationEvent
@@ -546,6 +562,8 @@ const CONTAINER_ROLLED_BACK_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpre
 const CONTAINER_ROLLED_BACK_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} failed its health check after updating to ${buildLiteralTemplateExpression('event.toVersion')} and ${buildLiteralTemplateExpression('event.failed ? "the rollback did not complete: " + event.reason : "was rolled back to " + event.fromVersion')}`;
 const AUTH_ABUSE_SIMPLE_TITLE_TEMPLATE = `Repeated failed logins${buildLiteralTemplateExpression('event.source ? " from " + event.source : ""')}`;
 const AUTH_ABUSE_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('event.source ? "Source " + event.source : "Account " + event.username')} was locked out after ${buildLiteralTemplateExpression('event.failedAttempts')} failed login attempts in ${buildLiteralTemplateExpression('event.windowSeconds')} seconds. The lockout lasts ${buildLiteralTemplateExpression('event.lockoutSeconds')} seconds.`;
+const GPU_THRESHOLD_SIMPLE_TITLE_TEMPLATE = buildLiteralTemplateExpression('event.title');
+const GPU_THRESHOLD_SIMPLE_BODY_TEMPLATE = buildLiteralTemplateExpression('event.summary');
 const AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE = `Agent ${buildLiteralTemplateExpression('event.agentName')} version mismatch`;
 const AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE = `Agent ${buildLiteralTemplateExpression('event.agentName')} runs ${buildLiteralTemplateExpression('event.agentVersion')} but the controller runs ${buildLiteralTemplateExpression('event.controllerVersion')} (${buildLiteralTemplateExpression('event.difference')} difference)`;
 const MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Update ready for container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')}`;
@@ -554,6 +572,14 @@ const UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExp
 const UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')} has an update awaiting approval${buildLiteralTemplateExpression('event.fromRef && event.toRef ? ": " + event.fromRef + " to " + event.toRef : ""')}${buildLiteralTemplateExpression('event.approvalUrl ? "\\n" + event.approvalUrl : ""')}`;
 const AUTOHEAL_GAVE_UP_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Auto-heal gave up on ${buildLiteralTemplateExpression('container.name')}`;
 const AUTOHEAL_GAVE_UP_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} is still unhealthy after ${buildLiteralTemplateExpression('event.attempts')} restarts`;
+const UNBATCHED_NOTIFICATION_KINDS = new Set<TriggerNotificationEvent['kind']>([
+  'agent-disconnect',
+  'agent-reconnect',
+  'auth-abuse',
+  'gpu-threshold',
+  'agent-version-mismatch',
+]);
+
 const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
 > = {
@@ -568,6 +594,7 @@ const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   'container-oom-killed': CONTAINER_OOM_KILLED_SIMPLE_TITLE_TEMPLATE,
   'container-restart-loop': CONTAINER_RESTART_LOOP_SIMPLE_TITLE_TEMPLATE,
   'auth-abuse': AUTH_ABUSE_SIMPLE_TITLE_TEMPLATE,
+  'gpu-threshold': GPU_THRESHOLD_SIMPLE_TITLE_TEMPLATE,
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE,
@@ -588,6 +615,7 @@ const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   'container-oom-killed': CONTAINER_OOM_KILLED_SIMPLE_BODY_TEMPLATE,
   'container-restart-loop': CONTAINER_RESTART_LOOP_SIMPLE_BODY_TEMPLATE,
   'auth-abuse': AUTH_ABUSE_SIMPLE_BODY_TEMPLATE,
+  'gpu-threshold': GPU_THRESHOLD_SIMPLE_BODY_TEMPLATE,
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE,
@@ -784,6 +812,83 @@ function buildAuthAbuseContainer(
   };
 }
 
+const GPU_ALERT_LISTED_CONTAINERS = 20;
+
+function listGpuContainers(names: string[]): string | undefined {
+  const listed = names.slice(0, GPU_ALERT_LISTED_CONTAINERS).join(', ');
+  const rest = names.length - GPU_ALERT_LISTED_CONTAINERS;
+  return rest > 0 ? `${listed} and ${rest} more` : listed || undefined;
+}
+
+function describeGpuSourceAlert(
+  { value, reason, state }: event.GpuThresholdEventPayload,
+  where: string,
+) {
+  const firing = state === 'firing';
+  const details = reason ? ` ${reason}` : '';
+  return {
+    title: `${where}: ${firing ? 'not answering' : 'answering again'}`,
+    summary: firing
+      ? `${where} has not answered for ${value} minutes.${details}`
+      : `${where} is answering again.`,
+  };
+}
+
+function describeGpuAlert(payload: event.GpuThresholdEventPayload, containerList?: string) {
+  const firing = payload.state === 'firing';
+  const where = `${payload.gpuName} on ${payload.host}`;
+  const subject = payload.model
+    ? `${payload.gpuName} (${payload.model}) on ${payload.host}`
+    : where;
+  if (payload.metric === 'source') {
+    return describeGpuSourceAlert(payload, where);
+  }
+  const given = containerList
+    ? `Containers given this GPU: ${containerList}.`
+    : 'No container is matched to this GPU.';
+  if (payload.metric === 'missing') {
+    return {
+      title: `${where}: ${firing ? 'missing' : 'back'}`,
+      summary: firing
+        ? `${subject} has been missing from the exporter for ${payload.value} minutes. ${given}`
+        : `${subject} is back. ${given}`,
+    };
+  }
+  const unit = payload.metric === 'temperature' ? ' °C' : '%';
+  const limit = `${payload.limit}${unit} limit`;
+  return {
+    title: `${where}: ${payload.metric} ${firing ? 'over its limit' : 'back to normal'}`,
+    summary: `${subject}: ${payload.metric} ${payload.value}${unit}, ${firing ? `at or above the ${limit} for ${payload.forSeconds} seconds` : `back below the ${limit}`}. ${given}`,
+  };
+}
+
+function buildGpuThresholdContainer(
+  payload: event.GpuThresholdEventPayload,
+): TriggerNotificationContainer {
+  const containerList = listGpuContainers(payload.containers);
+  return {
+    ...buildAgentContainer(
+      `gpu-${payload.gpuId}-${payload.metric}`,
+      'disconnected',
+      'agent-disconnect',
+    ),
+    name: `${payload.gpuName} (${payload.host})`,
+    displayName: `${payload.gpuName} (${payload.host})`,
+    displayIcon: 'mdi:expansion-card',
+    watcher: 'gpu',
+    notificationEvent: {
+      kind: 'gpu-threshold',
+      state: payload.state,
+      metric: payload.metric,
+      gpuName: payload.gpuName,
+      model: payload.model,
+      host: payload.host,
+      ...describeGpuAlert(payload, containerList),
+      containerList,
+    },
+  };
+}
+
 function withNotificationEvent(
   container: Container,
   notificationEvent: TriggerNotificationEvent,
@@ -927,6 +1032,22 @@ function getAuthAbuseNotificationEvent(notificationEvent: unknown): AuthAbuseNot
   };
 }
 
+function getGpuThresholdNotificationEvent(
+  notificationEvent: unknown,
+): GpuThresholdNotificationEvent {
+  return {
+    kind: 'gpu-threshold',
+    state: safeGet(notificationEvent, 'state') === 'recovered' ? 'recovered' : 'firing',
+    metric: getNonEmptyString(notificationEvent, 'metric') ?? 'unknown',
+    gpuName: getNonEmptyString(notificationEvent, 'gpuName') ?? 'GPU',
+    model: getNonEmptyString(notificationEvent, 'model'),
+    host: getNonEmptyString(notificationEvent, 'host') ?? 'unknown',
+    title: getNonEmptyString(notificationEvent, 'title') ?? 'GPU alert',
+    summary: getNonEmptyString(notificationEvent, 'summary') ?? 'GPU alert',
+    containerList: getNonEmptyString(notificationEvent, 'containerList'),
+  };
+}
+
 function getAgentVersionMismatchNotificationEvent(
   notificationEvent: unknown,
 ): AgentVersionMismatchNotificationEvent | undefined {
@@ -1045,6 +1166,10 @@ export function getNotificationEvent(
     return getAuthAbuseNotificationEvent(notificationEvent);
   }
 
+  if (kind === 'gpu-threshold') {
+    return getGpuThresholdNotificationEvent(notificationEvent);
+  }
+
   if (kind === 'agent-version-mismatch') {
     return getAgentVersionMismatchNotificationEvent(notificationEvent);
   }
@@ -1149,6 +1274,7 @@ class Trigger<
   private unregisterContainerRolledBack?: () => void;
   private unregisterContainerRollbackFailed?: () => void;
   private unregisterAuthAbuse?: () => void;
+  private unregisterGpuThreshold?: () => void;
   private unregisterAgentVersionMismatch?: () => void;
   private unregisterAutohealGaveUp?: () => void;
   private unregisterMaturityGateCleared?: () => void;
@@ -1654,10 +1780,7 @@ class Trigger<
     notificationEvent: TriggerNotificationEvent | undefined,
   ) {
     return (
-      notificationEvent?.kind !== 'agent-disconnect' &&
-      notificationEvent?.kind !== 'agent-reconnect' &&
-      notificationEvent?.kind !== 'auth-abuse' &&
-      notificationEvent?.kind !== 'agent-version-mismatch'
+      notificationEvent === undefined || !UNBATCHED_NOTIFICATION_KINDS.has(notificationEvent.kind)
     );
   }
 
@@ -2121,6 +2244,14 @@ class Trigger<
 
   async handleAuthAbuseEvent(payload: event.AuthAbuseEventPayload) {
     await this.dispatchContainerForEvent('auth-abuse', buildAuthAbuseContainer(payload), {
+      allowAllWhenNoTriggers: true,
+      defaultWhenRuleMissing: true,
+      skipThreshold: true,
+    });
+  }
+
+  async handleGpuThresholdEvent(payload: event.GpuThresholdEventPayload) {
+    await this.dispatchContainerForEvent('gpu-threshold', buildGpuThresholdContainer(payload), {
       allowAllWhenNoTriggers: true,
       defaultWhenRuleMissing: true,
       skipThreshold: true,
@@ -4506,6 +4637,14 @@ class Trigger<
       },
     );
 
+    this.unregisterGpuThreshold = event.registerGpuThreshold(
+      async (payload) => this.handleGpuThresholdEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+
     this.unregisterAgentVersionMismatch = event.registerAgentVersionMismatch(
       async (payload) => this.handleAgentVersionMismatchEvent(payload),
       {
@@ -4583,6 +4722,9 @@ class Trigger<
 
     this.unregisterAuthAbuse?.();
     this.unregisterAuthAbuse = undefined;
+
+    this.unregisterGpuThreshold?.();
+    this.unregisterGpuThreshold = undefined;
 
     this.unregisterAgentVersionMismatch?.();
     this.unregisterAgentVersionMismatch = undefined;
@@ -5274,41 +5416,54 @@ class Trigger<
                               windowSeconds: 900,
                               lockoutSeconds: 900,
                             }
-                          : ruleId === 'agent-version-mismatch'
+                          : ruleId === 'gpu-threshold'
                             ? {
                                 kind: ruleId,
-                                agentName: 'preview-agent',
-                                agentVersion: '1.8.0',
-                                controllerVersion: '1.9.0',
-                                difference: 'minor',
+                                state: 'firing',
+                                metric: 'temperature',
+                                gpuName: 'GPU 0',
+                                model: 'NVIDIA L4',
+                                host: 'local',
+                                title: 'GPU 0 on local: temperature over its limit',
+                                summary:
+                                  'GPU 0 (NVIDIA L4) on local: temperature 91 °C, at or above the 84 °C limit for 300 seconds. Containers given this GPU: frigate.',
+                                containerList: 'frigate',
                               }
-                            : ruleId === 'maturity-cleared'
+                            : ruleId === 'agent-version-mismatch'
                               ? {
                                   kind: ruleId,
-                                  pendingSince: '2026-01-01T00:00:00.000Z',
-                                  minAgeDays: 7,
+                                  agentName: 'preview-agent',
+                                  agentVersion: '1.8.0',
+                                  controllerVersion: '1.9.0',
+                                  difference: 'minor',
                                 }
-                              : ruleId === 'update-pending-approval'
+                              : ruleId === 'maturity-cleared'
                                 ? {
                                     kind: ruleId,
-                                    approvalId: 'preview-approval',
-                                    approvalUrl:
-                                      'https://drydock.example.com/approvals?id=preview-approval',
-                                    fromRef: '1.0.0',
-                                    toRef: '1.1.0',
+                                    pendingSince: '2026-01-01T00:00:00.000Z',
+                                    minAgeDays: 7,
                                   }
-                                : ruleId === 'autoheal-gave-up'
-                                  ? { kind: ruleId, attempts: 3, lastStatus: 'unhealthy' }
-                                  : ruleId === 'container-rolled-back'
-                                    ? {
-                                        kind: ruleId,
-                                        failed: false,
-                                        trigger: 'health-window',
-                                        reason: 'the health check reported unhealthy',
-                                        fromVersion: '1.0.0',
-                                        toVersion: '1.1.0',
-                                      }
-                                    : { kind: ruleId };
+                                : ruleId === 'update-pending-approval'
+                                  ? {
+                                      kind: ruleId,
+                                      approvalId: 'preview-approval',
+                                      approvalUrl:
+                                        'https://drydock.example.com/approvals?id=preview-approval',
+                                      fromRef: '1.0.0',
+                                      toRef: '1.1.0',
+                                    }
+                                  : ruleId === 'autoheal-gave-up'
+                                    ? { kind: ruleId, attempts: 3, lastStatus: 'unhealthy' }
+                                    : ruleId === 'container-rolled-back'
+                                      ? {
+                                          kind: ruleId,
+                                          failed: false,
+                                          trigger: 'health-window',
+                                          reason: 'the health check reported unhealthy',
+                                          fromVersion: '1.0.0',
+                                          toVersion: '1.1.0',
+                                        }
+                                      : { kind: ruleId };
 
     return {
       id: 'drydock-preview',

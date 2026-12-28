@@ -109,6 +109,12 @@ vi.mock('./auth', () => ({
   getSessionMiddleware: mockGetSessionMiddleware,
 }));
 
+// Real `./api` imports below would otherwise pull the exporter client, whose proxy
+// agent extends the `node:https` this file mocks.
+vi.mock('./gpu', () => ({
+  init: vi.fn(() => ({})),
+}));
+
 vi.mock('./api', () => ({
   init: vi.fn(() => 'api-router'),
 }));

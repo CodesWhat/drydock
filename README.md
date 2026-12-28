@@ -92,6 +92,7 @@ The [quick start guide](https://getdrydock.com/docs/quickstart) also covers `doc
 - **Rolls back.** It keeps a backup of the old image. Set `dd.rollback.auto=true` and it restores that backup when the health check fails.
 - **Blocks unsafe images.** [Set up a scanner](https://getdrydock.com/docs/configuration/security) and Grype or Trivy checks the new image first. It can also check cosign signatures and export an SBOM.
 - **Follows your rules.** Filter tags by regex, wait until a release is a few days old, or keep automatic updates to a maintenance window.
+- **Watches your GPUs.** It reads NVIDIA and AMD GPU exporters for utilization, memory, temperature and power, and can alert you when a GPU runs hot or full.
 - **Covers remote hosts.** Agents report to one dashboard, and [Portwing](https://github.com/CodesWhat/portwing) can dial out so no inbound port is needed.
 - **Fits your setup.** REST API, webhooks, Prometheus metrics, Home Assistant over MQTT, OIDC, two-factor sign-in, and a UI in 17 languages.
 

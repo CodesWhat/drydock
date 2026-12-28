@@ -10,6 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- GPU monitoring for NVIDIA and AMD. Point `DD_GPU_{name}_URL` at a GPU exporter on each host (nvidia_gpu_exporter, dcgm-exporter or AMD Device Metrics Exporter) and the controller reads utilization, memory, temperature, power and encoder and decoder use for every GPU, with 24 hours of history. Docker inspect data says which containers have each GPU, and nvidia_gpu_exporter can also say how much GPU memory each container holds. Read it from `GET /api/v1/gpus` or the `/api/v1/gpus/stream` events. The new `gpu-threshold` notification rule, off by default, alerts on limits, on a failing source and on a missing GPU. See [GPU monitoring](https://github.com/CodesWhat/drydock/blob/main/content/docs/current/configuration/gpu/index.mdx).
 - Containers can show a network graph for filtered rows, grouped by agent and watcher. Container details show GPU vendors inferred from Docker requests and device mappings.
 - Images can edit and download a Dockerfile or a local Compose template. Both editors run in the browser. They do not build, push or deploy.
 - `node dist/index.js kubernetes-images` converts a Kubernetes workload list on stdin into file watcher YAML.

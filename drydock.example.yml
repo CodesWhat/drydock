@@ -20,6 +20,12 @@ server:
     key:
       _file: /run/secrets/drydock-tls-key
 
+gpu:
+  nas:
+    url: http://gpu-exporter:9835/metrics
+    alert:
+      utilization: 95
+
 watcher:
   local:
     socket: /var/run/docker.sock

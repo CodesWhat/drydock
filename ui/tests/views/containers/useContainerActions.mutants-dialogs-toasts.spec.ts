@@ -82,6 +82,16 @@ describe('useContainerActions mutants: confirmation dialogs', () => {
     });
   }
 
+  it.each(['confirmUpdate', 'confirmForceUpdate'] as const)(
+    'passes the selected GPU container to %s',
+    async (action) => {
+      const gpu = makeContainer({ ...web, details: { ...web.details, gpuVendors: ['NVIDIA'] } });
+      const { composable } = await mountWeb({ containers: [gpu], selectedContainer: gpu });
+      composable[action]('web');
+      expect(lastDialog()).toMatchObject({ gpuContainerId: web.id });
+    },
+  );
+
   it('asks for confirmation before force updating, with the real labels', async () => {
     const { composable } = await mountWeb();
 

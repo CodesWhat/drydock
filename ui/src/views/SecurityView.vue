@@ -1110,6 +1110,7 @@ onUnmounted(() => {
   <ContainerUpdateDialog
     v-model:containerId="updateDialogContainerId"
     :container-name="updateDialogContainerName"
+    :gpu-assigned="Boolean(updateDialogContainerId && getContainerById(updateDialogContainerId)?.details?.gpuVendors?.length)"
     :current-tag="updateDialogCurrentTag"
     :new-tag="updateDialogNewTag"
     :update-kind="updateDialogUpdateKind"

@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "Відеокарти",
+    "utilization": "Завантаження",
+    "memory": "Відеопам’ять",
+    "temperature": "Температура",
+    "junction": "Температура переходу",
+    "edge": "Температура краю",
+    "power": "Потужність",
+    "encoder": "Кодувальник",
+    "decoder": "Декодувальник",
+    "notReported": "Даних немає",
+    "overLimit": "Ліміт перевищено",
+    "overCount": "{count} із {total} перевищують ліміт",
+    "withinLimits": "Усі показники в межах норми",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "Спільно з іншими контейнерами ({count})",
+    "holding": "Зайнято {memory} пам’яті GPU",
+    "restartFreesMemory": "Перезапуск або оновлення звільняє цю пам’ять.",
+    "peak": "Пік за 24 год {value}, {time}",
+    "lastReading": "Останній вимір {time}",
+    "missing": "Відеокарти немає в даних експортера",
+    "historyRange": "Період історії GPU",
+    "thisContainer": "Цей контейнер",
+    "other": "Інше",
+    "free": "Вільно",
+    "setupGuide": "Посібник із налаштування GPU",
+    "loadFailed": "Не вдалося завантажити показники GPU",
+    "sources": "Експортери метрик GPU",
+    "sourceError": "Експортер недоступний",
+    "checkSource": "Перевірити джерело",
+    "sourceHelp": "Перевірте експортер і його з’єднання з Drydock.",
+    "noDevices": "У даних експортера не знайдено відеокарт",
+    "found": "Знайдено GPU: {count}",
+    "matched": "Зіставлено контейнерів: {count}",
+    "notMatched": "Не зіставлено: {count}",
+    "updated": "Оновлено {time}",
+    "unmatched": {
+      "no-source": "Для цього хоста не налаштовано експортер GPU",
+      "unidentified": "Призначення GPU не визначає пристрій",
+      "not-reported": "Експортер не відобразив призначену відеокарту"
+    },
+    "range": {
+      "1h": "1 год",
+      "24h": "24 год"
+    }
+  }
+}

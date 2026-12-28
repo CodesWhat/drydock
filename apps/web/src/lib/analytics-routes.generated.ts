@@ -568,6 +568,7 @@ const routes = [
   "/docs/v1.9/configuration/config-file",
   "/docs/v1.9/configuration/dashboard",
   "/docs/v1.9/configuration/dns",
+  "/docs/v1.9/configuration/gpu",
   "/docs/v1.9/configuration/groups",
   "/docs/v1.9/configuration/hooks",
   "/docs/v1.9/configuration/logs",

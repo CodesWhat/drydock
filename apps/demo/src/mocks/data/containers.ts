@@ -36,6 +36,7 @@ function c(opts: {
   updateScanSummary?: Record<string, number>;
   updateDetectedAt?: string;
   group: string;
+  gpuIndices?: number[];
   agent?: string;
   ports?: string[];
   volumes?: string[];
@@ -80,6 +81,14 @@ function c(opts: {
       ports: opts.ports ?? [],
       volumes: opts.volumes ?? [],
       env: opts.env ?? [],
+      ...(opts.gpuIndices && {
+        gpuVendors: ['NVIDIA'],
+        gpus: opts.gpuIndices.map((index) => ({
+          vendor: 'NVIDIA',
+          by: 'index',
+          value: String(index),
+        })),
+      }),
     },
   };
 }
@@ -199,6 +208,7 @@ export const containers = [
   c({
     id: 'f6a7b8c9d0e1',
     name: 'jellyfin',
+    gpuIndices: [0],
     displayName: 'Jellyfin',
     displayIcon: 'sh-jellyfin',
     image: 'jellyfin/jellyfin',
@@ -218,6 +228,18 @@ export const containers = [
       '/media/tv:/media/tv:ro',
     ],
     env: [{ key: 'JELLYFIN_PublishedServerUrl', value: 'https://jellyfin.local' }],
+  }),
+  c({
+    id: '70b1c2d3e4f5',
+    name: 'immich-machine-learning',
+    displayName: 'Immich Machine Learning',
+    displayIcon: 'sh-immich',
+    image: 'immich-app/immich-machine-learning',
+    tag: 'v2.0.0-cuda',
+    registryType: 'ghcr',
+    registryUrl: 'https://ghcr.io',
+    group: 'media',
+    gpuIndices: [0, 1],
   }),
   lscrMediaContainer({
     id: 'a7b8c9d0e1f2',

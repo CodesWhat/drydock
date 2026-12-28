@@ -3,6 +3,7 @@
  * gets the events it expects without a real backend.
  */
 
+import { buildGpuView } from './data/gpus';
 import { subscribeDemoEvents } from './events';
 
 type EventSourceListener = (event: MessageEvent) => void;
@@ -42,6 +43,13 @@ export class FakeEventSource {
         'dd:connected',
         JSON.stringify({ clientId: 'demo-client', clientToken: 'demo-token' }),
       );
+
+      if (this.url.endsWith('/gpus/stream')) {
+        const publish = () => this.dispatch('dd:gpus', JSON.stringify(buildGpuView()));
+        publish();
+        this.timer = setInterval(publish, 15_000);
+        return;
+      }
 
       // Forward what the mock state publishes (update progress and results)
       if (this.url.includes('/events/ui')) {

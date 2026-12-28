@@ -9,6 +9,7 @@ import * as cleanupScheduler from './cleanup/scheduler.js';
 import { startConfigFileWatch } from './configuration/file/watch.js';
 import { getDnsMode, validateStartupConfiguration } from './configuration/index.js';
 import { runConfigMigrateCommandIfRequested } from './configuration/migrate-cli.js';
+import { initGpuMonitoring } from './gpu/service.js';
 import log from './log/index.js';
 import * as maturityScheduler from './maturity/scheduler.js';
 import type { NotificationOutboxEntry } from './model/notification-outbox.js';
@@ -26,6 +27,7 @@ import {
   recoverInProgressOperationsOnStartup,
   recoverQueuedOperationsOnStartup,
 } from './updates/recovery.js';
+import { getErrorMessage } from './util/error.js';
 
 // Configure DNS result ordering (DD_DNS_MODE, default: ipv4first).
 // Defaults to IPv4-first to work around musl libc (Alpine) resolver issues
@@ -115,6 +117,15 @@ if (commandExitCode !== null) {
     // Docker-mutating operations must be reconciled only after triggers,
     // watchers, and remote-agent identities are available.
     await recoverInProgressOperationsOnStartup();
+
+    // Start scraping the configured GPU exporters (DD_GPU_*); nothing without one. A wrong
+    // setting stops startup here with its name, never its value.
+    try {
+      initGpuMonitoring();
+    } catch (error: unknown) {
+      log.error(getErrorMessage(error));
+      process.exit(1);
+    }
 
     // Init api
     await api.init();

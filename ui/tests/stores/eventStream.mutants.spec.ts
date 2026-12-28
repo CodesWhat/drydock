@@ -46,6 +46,7 @@ const WIRE_EVENTS: Array<[string, string[]]> = [
   ['dd:container-removed', ['container-removed', 'container-changed']],
   ['dd:container-unhealthy', ['container-unhealthy']],
   ['dd:container-state-alert', ['container-state-alert']],
+  ['dd:gpu-alert', ['gpu-alert']],
   ['dd:update-operation-changed', ['update-operation-changed']],
   ['dd:agent-connected', ['agent-status-changed']],
   ['dd:agent-disconnected', ['agent-status-changed']],

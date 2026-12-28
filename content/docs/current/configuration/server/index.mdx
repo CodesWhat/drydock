@@ -49,6 +49,8 @@ For log output configuration (`DD_LOG_LEVEL`, `DD_LOG_FORMAT`), see [Logs config
 
 <Callout type="warn">`DD_SERVER_RATELIMIT_MAX` applies per rate-limit key. Raising it weakens the outer API's abuse protection; keep the 1,000-request default in production unless measured legitimate traffic requires more capacity. Endpoint-specific authentication, webhook, icon, action, SSE, and WebSocket limits are separate and remain enforced.</Callout>
 
+GPU exporters are a controller setting too: `DD_GPU_{name}_*` and `DD_GPU_INTERVAL`, described in [GPU monitoring](/docs/configuration/gpu#configure-sources).
+
 ## CORS Security Guidance
 
 `DD_SERVER_CORS_ORIGIN` is **required** when `DD_SERVER_CORS_ENABLED=true`. Drydock will abort at startup if CORS is enabled without an explicit origin. To intentionally allow all origins (local testing only), set `DD_SERVER_CORS_ORIGIN=*` explicitly.

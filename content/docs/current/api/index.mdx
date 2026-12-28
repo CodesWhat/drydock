@@ -97,6 +97,7 @@ If the header is missing or does not match the expected token, the API responds 
 | Category | Endpoints | Description |
 | --- | --- | --- |
 | [App](/docs/api/app) | `GET /api/v1/app`, `GET /api/v1/server` | Application info, server configuration, security runtime |
+| [GPU monitoring](#gpu-monitoring) | `GET /api/v1/gpus`, `GET /api/v1/gpus/stream` | Per-GPU readings, the containers on each GPU and 24 hour history |
 | [Config file](/docs/configuration/config-file#api) | `GET /api/v1/config`, `GET /:section`, `POST /validate`, `POST /reload`, `PUT /:section`; `GET` / `PATCH /editor/watchers`, `/editor/triggers`, `/editor/actions` | v1.9.0 file configuration and source-aware editors; reads require a session, writes require admin |
 | [Containers](/docs/api/container) | `GET /api/v1/containers`, `POST`, `PATCH`, `DELETE` | Container state, actions, update policy, security |
 | [Agents](/docs/api/agent) | `GET /api/v1/agents`, `GET /api/v1/agents/roster` | Remote agent status, roster and logs |
@@ -408,6 +409,97 @@ curl -X DELETE http://drydock:3000/api/v1/notifications/silences/silence-id
 
 Returns 204 on success or 404 if the silence does not exist or has already expired. Recorded in the audit trail as `notification-silence-cleared`.
 
+## GPU monitoring
+
+Readings from your [GPU sources](/docs/configuration/gpu). Both routes need the `read` scope. Without a source, `data` and `sources` are empty.
+
+### Get GPUs
+
+```bash
+curl http://drydock:3000/api/v1/gpus?range=1h
+```
+
+`range` is `1h` (the default, 60 one-minute history points) or `24h` (288 five-minute points). Anything else returns 400. The response below is shortened to one history point.
+
+```json
+{
+  "data": [
+    {
+      "id": "nas:11111111-2222-3333-4444-555555555555",
+      "host": { "watcher": "local", "agent": null },
+      "vendor": "NVIDIA",
+      "index": 0,
+      "uuid": "11111111-2222-3333-4444-555555555555",
+      "model": "NVIDIA GeForce RTX 4090",
+      "utilizationPercent": 42,
+      "memoryUsedBytes": 9880000000,
+      "memoryTotalBytes": 25757220864,
+      "temperatureCelsius": 61,
+      "temperatureSensor": null,
+      "powerWatts": 210.5,
+      "powerLimitWatts": 450,
+      "encoderPercent": 0,
+      "decoderPercent": 0,
+      "sampledAt": "2026-12-28T14:31:53.665Z",
+      "stale": false,
+      "missing": false,
+      "limits": { "utilizationPercent": null, "memoryPercent": 95, "temperatureCelsius": 84 },
+      "peak24h": {
+        "utilizationPercent": 98,
+        "utilizationAt": "2026-12-28T02:14:00.000Z",
+        "memoryUsedBytes": 21400000000,
+        "memoryUsedAt": "2026-12-28T02:14:00.000Z",
+        "temperatureCelsius": 74,
+        "temperatureAt": "2026-12-28T02:16:00.000Z",
+        "powerWatts": 431,
+        "powerAt": "2026-12-28T02:14:00.000Z"
+      },
+      "over": [],
+      "memoryAttributed": true,
+      "containers": [{ "id": "4f0c...", "name": "ollama", "memoryBytes": 9660000000 }],
+      "history": [
+        {
+          "at": "2026-12-28T14:30:00.000Z",
+          "utilizationPercent": 40,
+          "utilizationPeakPercent": 88,
+          "memoryUsedBytes": 9870000000,
+          "memoryUsedPeakBytes": 9880000000,
+          "temperatureCelsius": 60,
+          "temperaturePeakCelsius": 62,
+          "powerWatts": 205,
+          "powerPeakWatts": 260
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "name": "nas",
+      "watcher": "local",
+      "agent": null,
+      "status": "ok",
+      "errorCode": null,
+      "error": null,
+      "lastSuccessAt": "2026-12-28T14:31:53.665Z",
+      "gpuCount": 1,
+      "containerCount": 1
+    }
+  ],
+  "unmatched": [],
+  "historyVersion": 1798468200000
+}
+```
+
+Source URLs and credentials are never returned. `limits` has `null` where no limit applies. `over` lists the values at or over a limit now, as `{ "metric", "since", "alertedAt" }`; `alertedAt` is `null` until the alert is raised, and while the `gpu-threshold` rule is off. `unmatched` lists GPU containers on no GPU, with a [reason](/docs/configuration/gpu#which-containers-are-on-a-gpu).
+
+### Stream GPUs
+
+```bash
+curl -N http://drydock:3000/api/v1/gpus/stream
+```
+
+Sends a `dd:gpus` event after each scrape, in the same shape without `history`. Fetch the history again when `historyVersion` changes.
+
 ## Audit trail
 
 Returns paginated audit log entries for container lifecycle events, updates, rollbacks, webhooks, and more.
@@ -489,7 +581,7 @@ Entries older than 30 days are pruned by default. Set `DD_AUDIT_RETENTION_DAYS` 
 
 ### Action types
 
-`update-available`, `update-applied`, `update-applied-dryrun`, `update-staged`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `container-unhealthy`, `autoheal-restart`, `autoheal-gave-up`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
+`update-available`, `update-applied`, `update-applied-dryrun`, `update-staged`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `gpu-threshold`, `container-unhealthy`, `autoheal-restart`, `autoheal-gave-up`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
 
 ## Server-Sent Events (SSE)
 
@@ -530,6 +622,7 @@ The replay buffer is an in-memory 5-minute ring buffer. If the requested event i
 | `dd:approval-created` | `{ "id": "...", "containerId": "...", "containerName": "...", "decision": "pending", "pendingCount": int }` | A container update entered the pending-approval queue |
 | `dd:approval-decided` | `{ "id": "...", "containerId": "...", "containerName": "...", "decision": "...", "pendingCount": int }` | An operator approved, rejected, or deferred a queued update; `decision` is `approved`, `rejected`, or `deferred` |
 | `dd:approval-resolved` | `{ "id": "...", "containerId": "...", "containerName": "...", "decision": "...", "pendingCount": int }` | A queued row left the queue without an operator decision, for example its candidate was superseded or the container was removed |
+| `dd:gpu-alert` | `{ "state": "firing", "metric": "memory", "gpuId": "...", "gpuName": "GPU 0", "model": "...", "host": "...", "source": "...", "value": 97.1, "limit": 95, "forSeconds": 300, "containers": ["..."] }` | A [GPU alert](/docs/configuration/gpu#alerts) fired or recovered. `metric` is `utilization`, `memory`, `temperature`, `source` or `missing`; `model` and `reason` are optional |
 | `dd:agent-connected` | Agent payload | A remote agent connected to the controller |
 | `dd:agent-disconnected` | Agent payload | A remote agent disconnected |
 | `dd:agent-stats-changed` | `{ "agentName": "..." }` | A remote agent's stats changed and should be refetched |

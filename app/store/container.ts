@@ -2514,6 +2514,27 @@ export function getContainersForStats(
   return containerListSorted.map(projectContainerForStats);
 }
 
+export interface ContainerGpuProjection {
+  id: string;
+  name: string;
+  watcher: string;
+  agent?: string;
+  status: string;
+  gpus?: container.ContainerGpuAssignment[];
+}
+
+/** Every container with what GPU matching needs, without cloning the records. */
+export function getContainersForGpu(): ContainerGpuProjection[] {
+  return getCachedOrComputedContainersByQuery({}).map((c) => ({
+    id: c.id,
+    name: c.name,
+    watcher: c.watcher,
+    agent: c.agent,
+    status: c.status,
+    gpus: c.details?.gpus,
+  }));
+}
+
 /**
  * Get the total number of (filtered) containers.
  * Uses cached query results when available and avoids cloning.

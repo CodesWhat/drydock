@@ -14,6 +14,8 @@ import { errorMessage } from '../../utils/error';
 import type { UpdateEligibility } from '../../types/container';
 import { getPrimaryHardBlocker } from '../../utils/update-eligibility';
 
+import GpuUpdateWarning from './GpuUpdateWarning.vue';
+
 const { t } = useI18n();
 const toast = useToast();
 const { updateMode } = useUpdateMode();
@@ -21,6 +23,7 @@ const { updateMode } = useUpdateMode();
 const props = defineProps<{
   containerId: string | null;
   containerName?: string;
+  gpuAssigned?: boolean;
   currentTag?: string;
   newTag?: string;
   updateKind?: 'major' | 'minor' | 'patch' | 'digest' | null;
@@ -157,6 +160,7 @@ function handleKeydown(e: KeyboardEvent) {
           </div>
           <div id="container-update-dialog-desc" class="px-5 py-4.5 text-xs leading-relaxed dd-text-secondary">
             {{ confirmMessage }}
+            <GpuUpdateWarning v-if="gpuAssigned && containerId" :key="containerId" :container-id="containerId" />
           </div>
           <div
             v-if="hardBlocker"

@@ -117,6 +117,15 @@ export const iconMap: Record<string, Record<IconLibrary, string>> = {
     heroicons: 'heroicons:server',
     iconoir: 'iconoir:server',
   },
+  gpu: {
+    'fa6-solid': 'fa6-solid:microchip',
+    ph: 'ph:cpu',
+    'ph-duotone': 'ph:cpu-duotone',
+    lucide: 'lucide:cpu',
+    tabler: 'tabler:cpu',
+    heroicons: 'heroicons:cpu-chip',
+    iconoir: 'iconoir:cpu',
+  },
   home: {
     'fa6-solid': 'fa6-solid:house',
     ph: 'ph:house',

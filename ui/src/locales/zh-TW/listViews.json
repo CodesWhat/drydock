@@ -54,6 +54,7 @@
       "info": "資訊"
     },
     "actions": {
+      "gpu-threshold": "GPU 門檻",
       "webhook-watch": "Webhook 檢查",
       "webhook-watch-container": "Webhook 容器檢查",
       "webhook-update": "Webhook 更新",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "容器重新啟動迴圈",
         "description": "受監控的容器反覆當機並重新啟動時"
+      },
+      "gpu-threshold": {
+        "name": "GPU 門檻",
+        "description": "GPU 持續超出限制、停止監控或恢復正常時"
       },
       "auth-abuse": {
         "name": "重複登入失敗",

@@ -68,6 +68,7 @@ export const WIDGET_CONSTRAINTS: Record<DashboardWidgetId, WidgetLayoutConstrain
   'stat-registries': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'stat-approvals': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'recent-updates': { minW: 4, minH: 3, maxW: 12, maxH: 16, defaultW: 8, defaultH: 10 },
+  gpu: { minW: 4, minH: 6, maxW: 12, maxH: 20, defaultW: 8, defaultH: 12 },
   'security-overview': { minW: 3, minH: 3, maxW: 6, maxH: 16, defaultW: 4, defaultH: 10 },
   // The widget shows only whole CPU/Memory rows, so short sizes collapse to the totals.
   'resource-usage': { minW: 3, minH: 7, maxW: 12, maxH: 20, defaultW: 4, defaultH: 14 },
@@ -93,9 +94,10 @@ const DEFAULT_LAYOUT: WidgetLayoutItem[] = [
   { i: 'stat-registries', x: 4, y: 21, w: 4, h: 4 },
   { i: 'stat-images', x: 8, y: 22, w: 4, h: 3 },
   { i: 'operations-history', x: 0, y: 25, w: 12, h: 8 },
-  { i: 'stat-triggers', x: 0, y: 33, w: 3, h: 3 },
-  { i: 'stat-watchers', x: 3, y: 33, w: 3, h: 3 },
-  { i: 'recent-activity', x: 0, y: 36, w: 12, h: 10 },
+  { i: 'stat-triggers', x: 0, y: 45, w: 3, h: 3 },
+  { i: 'stat-watchers', x: 3, y: 45, w: 3, h: 3 },
+  { i: 'gpu', x: 0, y: 33, w: 8, h: 12 },
+  { i: 'recent-activity', x: 0, y: 48, w: 12, h: 10 },
 ];
 
 const DEFAULT_LAYOUT_BY_ID = new Map(DEFAULT_LAYOUT.map((item) => [item.i, item] as const));

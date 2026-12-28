@@ -75,6 +75,7 @@ vi.mock('./registry', mockInit);
 vi.mock('./authentication', mockInit);
 vi.mock('./icons', mockInit);
 vi.mock('./group', mockInit);
+vi.mock('./gpu', mockInit);
 vi.mock('./log', mockInit);
 vi.mock('./notification', mockInit);
 vi.mock('./settings', mockInit);

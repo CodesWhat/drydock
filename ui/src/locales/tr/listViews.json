@@ -54,6 +54,7 @@
       "info": "Bilgi"
     },
     "actions": {
+      "gpu-threshold": "GPU eşiği",
       "webhook-watch": "Webhook ile kontrol",
       "webhook-watch-container": "Webhook ile konteyner kontrolü",
       "webhook-update": "Webhook ile güncelleme",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "Konteyner yeniden başlatma döngüsünde",
         "description": "İzlenen bir konteyner sürekli çöküp yeniden başladığında"
+      },
+      "gpu-threshold": {
+        "name": "GPU eşiği",
+        "description": "GPU bir sınırın üzerinde kaldığında, izleme durduğunda veya durum normale döndüğünde"
       },
       "auth-abuse": {
         "name": "Tekrarlanan başarısız girişler",

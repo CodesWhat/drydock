@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU",
+    "utilization": "Mức sử dụng",
+    "memory": "VRAM",
+    "temperature": "Nhiệt độ",
+    "junction": "Nhiệt độ mối nối",
+    "edge": "Nhiệt độ cạnh",
+    "power": "Công suất",
+    "encoder": "Bộ mã hóa",
+    "decoder": "Bộ giải mã",
+    "notReported": "Không có dữ liệu",
+    "overLimit": "Vượt giới hạn",
+    "overCount": "{count}/{total} GPU vượt giới hạn",
+    "withinLimits": "Tất cả trong giới hạn",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "Dùng chung với {count} container khác",
+    "holding": "Đang giữ {memory} bộ nhớ GPU",
+    "restartFreesMemory": "Khởi động lại hoặc cập nhật sẽ giải phóng bộ nhớ này.",
+    "peak": "Đỉnh trong 24 giờ {value}, {time}",
+    "lastReading": "Lần đo cuối {time}",
+    "missing": "Thiếu GPU trong dữ liệu xuất",
+    "historyRange": "Khoảng thời gian lịch sử GPU",
+    "thisContainer": "Container này",
+    "other": "Khác",
+    "free": "Còn trống",
+    "setupGuide": "Hướng dẫn thiết lập GPU",
+    "loadFailed": "Không thể tải số liệu GPU",
+    "sources": "Trình xuất số liệu GPU",
+    "sourceError": "Không thể kết nối trình xuất",
+    "checkSource": "Kiểm tra nguồn",
+    "sourceHelp": "Kiểm tra trình xuất và kết nối với Drydock.",
+    "noDevices": "Không tìm thấy GPU trong dữ liệu xuất",
+    "found": "Đã tìm thấy {count} GPU",
+    "matched": "Đã ghép {count} container",
+    "notMatched": "Chưa ghép {count}",
+    "updated": "Cập nhật {time}",
+    "unmatched": {
+      "no-source": "Chưa cấu hình trình xuất số liệu GPU cho máy chủ này",
+      "unidentified": "Thông tin gán GPU không xác định thiết bị",
+      "not-reported": "Trình xuất không báo cáo GPU được gán"
+    },
+    "range": {
+      "1h": "1 giờ",
+      "24h": "24 giờ"
+    }
+  }
+}

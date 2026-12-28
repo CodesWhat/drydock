@@ -94,6 +94,8 @@ const EXPECTED_ROUTE_SCOPES = [
   'GET /api/v1/containers/summary → read',
   'GET /api/v1/debug/dump → session-only',
   'GET /api/v1/events/ui → read',
+  'GET /api/v1/gpus → read',
+  'GET /api/v1/gpus/stream → read',
   'GET /api/v1/group-policies → read',
   'GET /api/v1/group-policies/:id → read',
   'GET /api/v1/icons/:provider/:slug → read',

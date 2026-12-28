@@ -54,6 +54,7 @@
       "info": "Info"
     },
     "actions": {
+      "gpu-threshold": "Límite de GPU",
       "webhook-watch": "Comprobación por webhook",
       "webhook-watch-container": "Comprobación de contenedor por webhook",
       "webhook-update": "Actualización por webhook",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "Contenedor en bucle de reinicio",
         "description": "Cuando un contenedor vigilado falla y se reinicia repetidamente"
+      },
+      "gpu-threshold": {
+        "name": "Límite de GPU",
+        "description": "Cuando una GPU supera un límite de forma sostenida, deja de supervisarse o vuelve a la normalidad"
       },
       "auth-abuse": {
         "name": "Inicios de sesión fallidos repetidos",

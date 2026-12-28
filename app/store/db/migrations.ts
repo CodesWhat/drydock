@@ -17,6 +17,7 @@ import {
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
   CHANNEL_DIGEST_HISTORY_SQL,
+  GPU_MONITORING_SQL,
   INITIAL_SCHEMA_SQL,
   OIDC_IDENTITIES_SQL,
   OIDC_KEY_OWNERS_SQL,
@@ -95,6 +96,12 @@ export const OIDC_IDENTITIES_MIGRATION_VERSION = 24;
 
 /** API keys owned by an OIDC identity, and the audit actor's identity id (OIDC-SUBJECT-KEY). */
 export const OIDC_KEY_OWNERS_MIGRATION_VERSION = 25;
+
+/**
+ * GPU monitoring. 26 belongs to image builds, which lands alongside this; the
+ * runner applies whatever a database is missing, so either order works.
+ */
+export const GPU_MONITORING_MIGRATION_VERSION = 27;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -339,6 +346,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: OIDC_KEY_OWNERS_MIGRATION_VERSION,
     note: 'own API keys and attribute audit rows by OIDC identity (OIDC-SUBJECT-KEY)',
     sql: OIDC_KEY_OWNERS_SQL,
+  },
+  {
+    version: GPU_MONITORING_MIGRATION_VERSION,
+    note: 'add GPU alert state, 24 hour history and known devices (GPU monitoring)',
+    sql: GPU_MONITORING_SQL,
   },
 ];
 

@@ -54,6 +54,7 @@
       "info": "Informacja"
     },
     "actions": {
+      "gpu-threshold": "Próg GPU",
       "webhook-watch": "Sprawdzenie przez webhook",
       "webhook-watch-container": "Sprawdzenie kontenera przez webhook",
       "webhook-update": "Aktualizacja przez webhook",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
+      },
+      "gpu-threshold": {
+        "name": "Próg GPU",
+        "description": "Gdy GPU przekracza limit przez dłuższy czas, monitorowanie zostaje przerwane lub sytuacja wraca do normy"
       },
       "auth-abuse": {
         "name": "Powtarzające się nieudane logowania",

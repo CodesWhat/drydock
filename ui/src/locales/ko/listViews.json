@@ -54,6 +54,7 @@
       "info": "정보"
     },
     "actions": {
+      "gpu-threshold": "GPU 임계값",
       "webhook-watch": "웹훅 감시",
       "webhook-watch-container": "웹훅 컨테이너 감시",
       "webhook-update": "웹훅 업데이트",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
+      },
+      "gpu-threshold": {
+        "name": "GPU 임계값",
+        "description": "GPU가 일정 시간 한도를 넘거나 모니터링이 중단되거나 정상 상태로 돌아왔을 때"
       },
       "auth-abuse": {
         "name": "반복된 로그인 실패",

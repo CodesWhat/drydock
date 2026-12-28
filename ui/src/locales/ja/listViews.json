@@ -54,6 +54,7 @@
       "info": "情報"
     },
     "actions": {
+      "gpu-threshold": "GPU しきい値",
       "webhook-watch": "Webhookによる確認",
       "webhook-watch-container": "Webhookによるコンテナ確認",
       "webhook-update": "Webhookによる更新",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "コンテナの再起動ループ",
         "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
+      },
+      "gpu-threshold": {
+        "name": "GPU しきい値",
+        "description": "GPU の上限超過が続く場合、監視が停止した場合、または復旧した場合"
       },
       "auth-abuse": {
         "name": "ログイン失敗の繰り返し",

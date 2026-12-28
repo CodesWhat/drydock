@@ -64,6 +64,8 @@ vi.mock('./audit', createCollectionsMock);
 vi.mock('./backup', createCollectionsMock);
 vi.mock('./channel-digest-history', createCollectionsMock);
 vi.mock('./credential-fingerprint', createCollectionsMock);
+vi.mock('./gpu-alert-state', createCollectionsMock);
+vi.mock('./gpu-history', createCollectionsMock);
 vi.mock('./group-policy', createCollectionsMock);
 vi.mock('./label-override', createCollectionsMock);
 vi.mock('./mqtt-hass', createCollectionsMock);

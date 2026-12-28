@@ -54,6 +54,7 @@
       "info": "معلومات"
     },
     "actions": {
+      "gpu-threshold": "حد وحدة معالجة الرسومات",
       "webhook-watch": "مراقبة عبر Webhook",
       "webhook-watch-container": "مراقبة حاوية عبر Webhook",
       "webhook-update": "تحديث عبر Webhook",
@@ -209,6 +210,10 @@
       "container-restart-loop": {
         "name": "الحاوية في حلقة إعادة تشغيل",
         "description": "عندما تتعطل حاوية مراقبة وتعيد التشغيل باستمرار"
+      },
+      "gpu-threshold": {
+        "name": "حد وحدة معالجة الرسومات",
+        "description": "عند استمرار تجاوز الحد أو توقف المراقبة أو عودة الوضع إلى طبيعته"
       },
       "auth-abuse": {
         "name": "محاولات تسجيل دخول فاشلة متكررة",

@@ -8,6 +8,7 @@ export const DASHBOARD_WIDGET_IDS = [
   'stat-registries',
   'stat-approvals',
   'recent-updates',
+  'gpu',
   'security-overview',
   'resource-usage',
   'host-status',
@@ -78,6 +79,13 @@ export const DASHBOARD_WIDGET_META: DashboardWidgetMeta[] = [
   {
     id: 'recent-updates',
     labelKey: 'dashboardView.recentUpdates.title',
+    category: 'widget',
+    canStretch: true,
+    defaultSpan: 2,
+  },
+  {
+    id: 'gpu',
+    labelKey: 'gpuView.title',
     category: 'widget',
     canStretch: true,
     defaultSpan: 2,
