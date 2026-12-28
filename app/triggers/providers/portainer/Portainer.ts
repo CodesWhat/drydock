@@ -1408,6 +1408,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
 
     if (this.configuration.dryrun) {
       logContainer.info('Skip Portainer stack redeploy and verification in dry-run mode');
+      this.markRequestedOperationDryRun(container, runtimeContext);
       return false;
     }
 

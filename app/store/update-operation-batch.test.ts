@@ -540,4 +540,56 @@ describe('update-operation batch completion', () => {
     expect(payload.durationMs).toBeGreaterThanOrEqual(0);
     expect(Number.isFinite(payload.durationMs)).toBe(true);
   });
+
+  test.each([
+    ['staged', 'staged'],
+    ['dryrun', 'dryRun'],
+  ])('counts a %s operation apart from the containers that were replaced', (phase, countKey) => {
+    const batchId = `batch-${phase}`;
+    const applied = updateOperation.insertOperation({
+      containerName: 'nginx',
+      containerId: 'c-1',
+      status: 'in-progress',
+      phase: 'prepare',
+      batchId,
+      queuePosition: 1,
+      queueTotal: 2,
+    });
+    const notReplaced = updateOperation.insertOperation({
+      containerName: 'redis',
+      containerId: 'c-2',
+      status: 'in-progress',
+      phase: 'prepare',
+      batchId,
+      queuePosition: 2,
+      queueTotal: 2,
+    });
+
+    updateOperation.markOperationTerminal(applied.id, { status: 'succeeded' });
+    updateOperation.markOperationTerminal(notReplaced.id, {
+      status: 'succeeded',
+      phase: phase as 'staged' | 'dryrun',
+    });
+
+    const [payload] = mockEmitBatchUpdateCompleted.mock.calls[0];
+    expect(payload).toMatchObject({ total: 2, succeeded: 2, failed: 0, [countKey]: 1 });
+    expect(payload.items).toEqual([
+      {
+        operationId: applied.id,
+        containerId: 'c-1',
+        containerName: 'nginx',
+        status: 'succeeded',
+      },
+      {
+        operationId: notReplaced.id,
+        containerId: 'c-2',
+        containerName: 'redis',
+        status: 'succeeded',
+        phase,
+      },
+    ]);
+    expect(Object.keys(payload).filter((key) => key === 'staged' || key === 'dryRun')).toEqual([
+      countKey,
+    ]);
+  });
 });

@@ -2515,8 +2515,8 @@ class Docker<
     markSelfUpdateOperationFailedFromStore(operationId, lastError);
   }
 
-  async markSelfUpdateOperationSkipped(operationId: string, lastError: string): Promise<void> {
-    markSelfUpdateOperationSkippedFromStore(operationId, lastError);
+  async markSelfUpdateOperationSkipped(operationId: string): Promise<void> {
+    markSelfUpdateOperationSkippedFromStore(operationId);
   }
 
   async finalizeObservedHelperOperation(
@@ -3124,6 +3124,21 @@ class Docker<
       });
     }
     return updated;
+  }
+
+  /**
+   * Close a dry run's operation from the provider. A provider that replaced
+   * nothing resolves the lifecycle the same way a completed update does, so the
+   * lifecycle wrapper would otherwise record it as applied.
+   */
+  protected markRequestedOperationDryRun(container, runtimeContext?: unknown): void {
+    const operationId = getRequestedOperationId(container, runtimeContext);
+    if (operationId) {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'succeeded',
+        phase: 'dryrun',
+      });
+    }
   }
 
   getRollbackConfig(container) {

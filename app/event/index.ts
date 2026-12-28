@@ -191,14 +191,20 @@ export type ContainerUpdateAppliedEvent = string | ContainerUpdateAppliedEventPa
 export interface BatchUpdateCompletedEventPayload {
   batchId: string;
   total: number;
+  /** Includes the `staged` and `dryRun` operations, which replaced no container. */
   succeeded: number;
   failed: number;
+  /** Absent when none were staged, and from agents that don't report it. */
+  staged?: number;
+  /** Absent when none were dry runs, and from agents that don't report it. */
+  dryRun?: number;
   durationMs: number;
   items: Array<{
     operationId: string;
     containerId: string;
     containerName: string;
     status: 'succeeded' | 'failed';
+    phase?: 'staged' | 'dryrun';
   }>;
   timestamp: string;
 }

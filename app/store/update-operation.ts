@@ -1488,6 +1488,7 @@ export function markOperationTerminal(
           containerId: string;
           containerName: string;
           status: BatchCompletionItemStatus;
+          phase?: 'staged' | 'dryrun';
         }> = [];
 
         for (const memberId of memberIds) {
@@ -1515,11 +1516,14 @@ export function markOperationTerminal(
             containerId: typeof op.containerId === 'string' ? op.containerId : '',
             containerName: op.containerName,
             status: opStatus,
+            ...(op.phase === 'staged' || op.phase === 'dryrun' ? { phase: op.phase } : {}),
           });
         }
 
         const succeededCount = items.filter((i) => i.status === 'succeeded').length;
         const failedCount = items.filter((i) => i.status === 'failed').length;
+        const stagedCount = items.filter((i) => i.phase === 'staged').length;
+        const dryRunCount = items.filter((i) => i.phase === 'dryrun').length;
 
         if (items.length > 0) {
           void emitBatchUpdateCompleted({
@@ -1527,6 +1531,8 @@ export function markOperationTerminal(
             total: items.length,
             succeeded: succeededCount,
             failed: failedCount,
+            ...(stagedCount > 0 ? { staged: stagedCount } : {}),
+            ...(dryRunCount > 0 ? { dryRun: dryRunCount } : {}),
             durationMs: totalDurationMs,
             items,
             timestamp: new Date().toISOString(),

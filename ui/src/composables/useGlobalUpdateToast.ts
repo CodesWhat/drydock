@@ -1,6 +1,7 @@
 import { onScopeDispose } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useEventStreamStore } from '../stores/eventStream';
+import { useOperationStore } from '../stores/operations';
 import {
   OPERATOR_CANCELLED_ERROR_MESSAGE,
   OPERATOR_CANCELLED_ROLLBACK_REASON,
@@ -87,6 +88,7 @@ export function useGlobalUpdateToast() {
   const { t } = useI18n();
   const starNudge = useStarNudge();
   const eventStream = useEventStreamStore();
+  const operationStore = useOperationStore();
 
   // Dedup operationIds across SSE replay and across multiple SSE listeners.
   // Keyed by `${kind}:${operationId}` so an `applied` event does not block
@@ -244,6 +246,11 @@ export function useGlobalUpdateToast() {
       recordCompleted('applied', operationId);
     }
     const name = getDetailString(detail.containerName) ?? 'container';
+    if (detail.phase === 'dryrun') {
+      // No container is replaced, so there is no container-state event to wait for.
+      toast.info(t('containersView.toast.dryRunFinished', { name }));
+      return;
+    }
     queuePending({
       kind: 'applied',
       operationId,
@@ -337,16 +344,39 @@ export function useGlobalUpdateToast() {
     const total = typeof detail.total === 'number' ? detail.total : 0;
     const succeeded = typeof detail.succeeded === 'number' ? detail.succeeded : 0;
     const failed = typeof detail.failed === 'number' ? detail.failed : 0;
+    // An older agent's summary has no counts or phases, so fall back to the
+    // records built from its per-operation events.
+    const items: Array<Record<string, unknown>> = Array.isArray(detail.items) ? detail.items : [];
+    const countRecorded = (phase: 'staged' | 'dryrun') =>
+      items.filter(
+        (item) =>
+          item.status === 'succeeded' &&
+          operationStore.byId[String(item.operationId)]?.phase === phase,
+      ).length;
+    const staged = typeof detail.staged === 'number' ? detail.staged : countRecorded('staged');
+    const dryRun = typeof detail.dryRun === 'number' ? detail.dryRun : countRecorded('dryrun');
+    // Staged and dry-run operations succeed without replacing a container.
+    const updated = succeeded - staged - dryRun;
+    if (staged > 0) {
+      toast.info(t('containersView.toast.batchStagedNoGroup', { count: staged }));
+    }
+    if (dryRun > 0) {
+      toast.info(t('containersView.toast.batchDryRunNoGroup', { count: dryRun }));
+    }
     if (failed === 0) {
-      toast.success(t('containersView.toast.batchUpdatedNoGroup', { count: succeeded }));
-      if (succeeded > 0) starNudge.showAfterUpdateSuccess();
+      if (updated > 0 || staged + dryRun === 0) {
+        toast.success(t('containersView.toast.batchUpdatedNoGroup', { count: updated }));
+      }
+      if (updated > 0) starNudge.showAfterUpdateSuccess();
       return;
     }
-    if (succeeded === 0) {
+    if (updated === 0) {
       toast.error(t('containersView.toast.batchFailedNoGroup', { count: failed }));
       return;
     }
-    toast.warning(t('containersView.toast.batchPartialNoGroup', { succeeded, total, failed }));
+    toast.warning(
+      t('containersView.toast.batchPartialNoGroup', { succeeded: updated, total, failed }),
+    );
   }
 
   const unsubscribeEventStream = [

@@ -388,10 +388,7 @@ describe('UpdateLifecycleExecutor', () => {
 
     const result = await harness.executor.run(createContainer());
 
-    expect(harness.markSelfUpdateOperationSkipped).toHaveBeenCalledWith(
-      'op-self-update-dryrun',
-      'Self-update transition skipped because dry-run mode is enabled',
-    );
+    expect(harness.markSelfUpdateOperationSkipped).toHaveBeenCalledWith('op-self-update-dryrun');
     expect(harness.markSelfUpdateOperationFailed).not.toHaveBeenCalled();
     expect(harness.runPreRuntimeUpdateLifecycle).not.toHaveBeenCalled();
     expect(harness.emitContainerUpdateApplied).not.toHaveBeenCalled();

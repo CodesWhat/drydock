@@ -3285,6 +3285,9 @@ export class AgentClient {
         containerId: toOptionalString(itemPayload.containerId) ?? '',
         containerName,
         status: itemPayload.status,
+        ...(itemPayload.phase === 'staged' || itemPayload.phase === 'dryrun'
+          ? { phase: itemPayload.phase }
+          : {}),
       });
     }
 
@@ -3293,6 +3296,8 @@ export class AgentClient {
       total: Number(payload.total),
       succeeded: Number(payload.succeeded),
       failed: Number(payload.failed),
+      ...(Number.isFinite(payload.staged) ? { staged: Number(payload.staged) } : {}),
+      ...(Number.isFinite(payload.dryRun) ? { dryRun: Number(payload.dryRun) } : {}),
       durationMs: Number(payload.durationMs),
       items,
       timestamp: toNonEmptyString(payload.timestamp) ?? new Date().toISOString(),

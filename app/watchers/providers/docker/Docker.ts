@@ -1117,7 +1117,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     payload: import('../../../event/index.js').ContainerUpdateAppliedEvent,
   ): Promise<void> {
     const containerName = event.getContainerUpdateAppliedEventContainerName(payload);
-    if (!containerName) {
+    if (!containerName || (typeof payload === 'object' && payload.phase === 'dryrun')) {
       return;
     }
     const containers = storeContainer.getContainers({ watcher: this.name });

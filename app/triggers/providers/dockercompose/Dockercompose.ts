@@ -8,6 +8,7 @@ import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   type Container,
   type ContainerImage,
+  hasRawUpdate,
   isLocalBuildContainer,
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../../../model/container.js';
@@ -2442,6 +2443,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       requiredComposeCtx.serviceDefinition,
     );
 
+    if (this.configuration.dryrun) {
+      this.markRequestedOperationDryRun(container, runtimeContext);
+    }
     return !this.configuration.dryrun;
   }
 
@@ -2566,12 +2570,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         ? await this.triggerBatch([container])
         : await this.triggerBatch([container], runtimeContext);
     const hasRuntimeUpdates = triggerBatchResults.some((result) => result === true);
-    /* v8 ignore next -- V8 mis-maps the false branch of this dryrun guard despite direct coverage */
-    if (this.configuration.dryrun === true) {
-      return;
-    }
-
-    if (container?.updateAvailable !== true) {
+    // A manual request may override a snooze, maturity or skip hold, which keeps
+    // updateAvailable false while there is still an update to apply.
+    if (!container || (container.updateAvailable !== true && !hasRawUpdate(container))) {
       return;
     }
 
@@ -2588,18 +2589,33 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // An operator cancelled this update while it waited for the update
     // semaphore. That is not an upstream failure, so dependents must not be
     // skipped by a thrown error.
-    if (
-      updateOperationStore.isOperationCancelRequested(
-        getRequestedOperationId(container, sanitizeComposeCallerRuntimeContext(runtimeContext)),
-      )
-    ) {
+    const operationId = getRequestedOperationId(
+      container,
+      sanitizeComposeCallerRuntimeContext(runtimeContext),
+    );
+    if (updateOperationStore.isOperationCancelRequested(operationId)) {
       return;
     }
 
-    throw new Error(
-      // Stryker disable next-line OptionalChaining: equivalent, an undefined container already returned at the updateAvailable check above
-      `No compose updates were applied for container ${container?.name || 'unknown'}`,
-    );
+    const status = operationId
+      ? updateOperationStore.getOperationById(operationId)?.status
+      : undefined;
+    // A dry run applies nothing, and each preview closes its own operation. One
+    // still open here was never previewed.
+    if (this.configuration.dryrun === true && status !== 'queued' && status !== 'in-progress') {
+      return;
+    }
+
+    const message = `No compose updates were applied for container ${container.name || 'unknown'}`;
+    // The dispatcher closes a row that is still queued, but not one already in progress.
+    if (operationId && status === 'in-progress') {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: message,
+      });
+    }
+    throw new Error(message);
   }
 
   isContainerEligibleForComposeFileGrouping(container: ComposeContainerReference): boolean {
@@ -3310,6 +3326,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const mappingsNeedingRuntimeUpdate = versionMappings.filter(
       ({ container, currentNormalized, updateNormalized }) =>
         container.updateAvailable === true ||
+        hasRawUpdate(container) ||
         container.updateKind?.kind === 'digest' ||
         currentNormalized !== updateNormalized,
     );

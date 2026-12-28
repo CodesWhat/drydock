@@ -9,6 +9,7 @@ import {
 } from '@/composables/useGlobalUpdateToast';
 import { useToast } from '@/composables/useToast';
 import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
+import { useOperationStore } from '@/stores/operations';
 import { useToastStore } from '@/stores/toast';
 
 function mountGlobalToast() {
@@ -1277,6 +1278,106 @@ describe('useGlobalUpdateToast', () => {
       expect(addSpy).toHaveBeenCalledTimes(51);
 
       wrapper.unmount();
+    });
+  });
+
+  describe('operations that replaced no container', () => {
+    const batch = (counts: Record<string, number>) => ({
+      batchId: `batch-${JSON.stringify(counts)}`,
+      total: 3,
+      succeeded: 3,
+      failed: 0,
+      ...counts,
+    });
+    const toastsFor = async (event: string, detail: Record<string, unknown>) => {
+      const { wrapper, toast } = mountGlobalToast();
+      const before = toast.toasts.value.length;
+      dispatch(event, detail);
+      await nextTick();
+      const shown = toast.toasts.value.slice(before).map(({ tone, title }) => ({ tone, title }));
+      wrapper.unmount();
+      return shown;
+    };
+    const t = (key: string, values: Record<string, unknown>) =>
+      i18n.global.t(`containersView.toast.${key}`, values);
+
+    it('says a dry run replaced nothing, without waiting for a container event', async () => {
+      expect(
+        await toastsFor('update-applied', {
+          containerName: 'nginx',
+          operationId: 'op-dry',
+          phase: 'dryrun',
+        }),
+      ).toEqual([{ tone: 'info', title: t('dryRunFinished', { name: 'nginx' }) }]);
+    });
+
+    it('counts only replaced containers as updated', async () => {
+      expect(await toastsFor('batch-update-completed', batch({ staged: 1, dryRun: 1 }))).toEqual([
+        { tone: 'info', title: t('batchStagedNoGroup', { count: 1 }) },
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 1 }) },
+        { tone: 'success', title: t('batchUpdatedNoGroup', { count: 1 }) },
+      ]);
+    });
+
+    it('claims no update when every operation was staged', async () => {
+      expect(await toastsFor('batch-update-completed', batch({ staged: 3 }))).toEqual([
+        { tone: 'info', title: t('batchStagedNoGroup', { count: 3 }) },
+      ]);
+    });
+
+    it('reports a partial failure without the unreplaced containers', async () => {
+      expect(
+        await toastsFor('batch-update-completed', batch({ succeeded: 2, failed: 1, dryRun: 1 })),
+      ).toEqual([
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 1 }) },
+        {
+          tone: 'warning',
+          title: t('batchPartialNoGroup', { succeeded: 1, total: 3, failed: 1 }),
+        },
+      ]);
+    });
+
+    it('takes the phases from the operation records when the summary has no counts', async () => {
+      const operations = useOperationStore();
+      for (const [operationId, phase] of [
+        ['op-dry', 'dryrun'],
+        ['op-staged', 'staged'],
+        ['op-done', 'succeeded'],
+      ] as const) {
+        operations.applyOperationChanged({
+          operationId,
+          containerName: operationId,
+          status: 'succeeded',
+          phase,
+        });
+      }
+      const item = (operationId: string, status = 'succeeded') => ({ operationId, status });
+
+      expect(
+        await toastsFor('batch-update-completed', {
+          batchId: 'batch-legacy',
+          total: 4,
+          succeeded: 3,
+          failed: 1,
+          items: [item('op-dry'), item('op-staged'), item('op-done'), item('op-bad', 'failed')],
+        }),
+      ).toEqual([
+        { tone: 'info', title: t('batchStagedNoGroup', { count: 1 }) },
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 1 }) },
+        {
+          tone: 'warning',
+          title: t('batchPartialNoGroup', { succeeded: 1, total: 4, failed: 1 }),
+        },
+      ]);
+    });
+
+    it('reports only the failure when nothing else was replaced', async () => {
+      expect(
+        await toastsFor('batch-update-completed', batch({ succeeded: 2, failed: 1, dryRun: 2 })),
+      ).toEqual([
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 2 }) },
+        { tone: 'error', title: t('batchFailedNoGroup', { count: 1 }) },
+      ]);
     });
   });
 });

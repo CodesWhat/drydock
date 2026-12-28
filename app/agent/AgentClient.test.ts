@@ -4974,6 +4974,47 @@ describe('AgentClient', () => {
       });
     });
 
+    test('keeps the counts and phases for operations that replaced nothing', async () => {
+      const item = (operationId: string, phase?: string) => ({
+        operationId,
+        containerName: 'local_nginx',
+        status: 'succeeded',
+        ...(phase ? { phase } : {}),
+      });
+
+      await client.handleEvent('dd:batch-update-completed', {
+        batchId: 'remote-batch-phases',
+        total: 3,
+        succeeded: 3,
+        failed: 0,
+        staged: 1,
+        dryRun: 1,
+        durationMs: 10,
+        items: [item('op-staged', 'staged'), item('op-dry', 'dryrun'), item('op-new', 'other')],
+      });
+
+      const emitted = vi.mocked(event.emitBatchUpdateCompleted).mock.calls[0][0];
+      expect(emitted).toMatchObject({ staged: 1, dryRun: 1 });
+      expect(emitted.items.map((entry) => entry.phase)).toEqual(['staged', 'dryrun', undefined]);
+      expect(emitted.items[2]).not.toHaveProperty('phase');
+    });
+
+    test('adds no counts that an older agent did not send', async () => {
+      await client.handleEvent('dd:batch-update-completed', {
+        batchId: 'remote-batch-old',
+        total: 0,
+        succeeded: 0,
+        failed: 0,
+        staged: 'many',
+        durationMs: 10,
+        items: [],
+      });
+
+      const emitted = vi.mocked(event.emitBatchUpdateCompleted).mock.calls[0][0];
+      expect(emitted).not.toHaveProperty('staged');
+      expect(emitted).not.toHaveProperty('dryRun');
+    });
+
     test('should ignore malformed agent batch completion summaries', async () => {
       await client.handleEvent('dd:batch-update-completed', null);
       await client.handleEvent('dd:batch-update-completed', {

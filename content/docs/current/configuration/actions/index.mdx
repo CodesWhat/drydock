@@ -71,7 +71,11 @@ Set `DD_ACTION_DOCKER_<name>_DRYRUN=true` (or the equivalent Docker Compose acti
 - the container Update Status panel names the effective dry-run trigger;
 - **Update now** is relabeled **Preview only** with an explanation of the remaining pull side effect;
 - each prevented replacement is logged at `WARN`; and
-- History records `update-applied-dryrun`, distinct from a completed replacement.
+- History records `update-applied-dryrun`, distinct from a completed replacement;
+- the UI reports that the dry run finished instead of reporting an update; and
+- no `update-applied` notification is sent, and the update stays pending.
+
+Docker, Docker Compose and Portainer actions report dry runs this way, including a preview of Drydock's own container or of an update labeled `dd.update.mode=infrastructure`. After a dry run, the action waits an hour before it previews the same update automatically again, in digest mode too. In a batch, dry runs are not counted as updated containers. A Docker Compose preview that finds nothing to preview, for example because the Compose file is missing, fails with an error.
 
 <Callout type="warn">Dry-run still pulls the candidate image. It does not stop or replace the running container. Set the action trigger's `DRYRUN=false` and recreate Drydock before expecting updates to be applied.</Callout>
 
