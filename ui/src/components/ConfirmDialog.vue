@@ -3,44 +3,13 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useFocusTrap } from '../composables/useFocusTrap';
+import { isFromControl } from '../utils/interactive-target';
 
 const { t } = useI18n();
 
 const { visible, current, accept, reject, dismiss } = useConfirmDialog();
 const dialogTitleId = 'confirm-dialog-title';
 const dialogDescriptionId = 'confirm-dialog-description';
-
-function isTextEntryTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  const tag = target.tagName.toLowerCase();
-  if (tag === 'textarea') {
-    return true;
-  }
-  if (tag !== 'input') {
-    return false;
-  }
-  const input = target as HTMLInputElement;
-  return input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'button';
-}
-
-const CONTROL_SELECTOR = [
-  'a[href]',
-  'button',
-  'select',
-  'summary',
-  'input[type="button"]',
-  'input[type="submit"]',
-  'input[type="reset"]',
-  'input[type="image"]',
-  '[role="button"]',
-  '[role="link"]',
-].join(',');
-
-function isControlTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(CONTROL_SELECTOR) !== null;
-}
 
 const dialogRef = ref<HTMLElement | null>(null);
 const isOpen = computed(() => visible.value && !!current.value);
@@ -85,8 +54,7 @@ function handleEnter(e: KeyboardEvent) {
     e.ctrlKey ||
     e.altKey ||
     e.shiftKey ||
-    isTextEntryTarget(e.target) ||
-    isControlTarget(e.target)
+    isFromControl(e.target)
   ) {
     return;
   }

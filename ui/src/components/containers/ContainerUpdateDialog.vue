@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isFromControl } from '../../utils/interactive-target';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useToast } from '../../composables/useToast';
@@ -124,6 +125,14 @@ function handleKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Escape') {
     close();
+    return;
+  }
+  // A held key must neither confirm nor re-click a focused button.
+  if (e.key === 'Enter' && e.repeat) {
+    e.preventDefault();
+    return;
+  }
+  if (isFromControl(e.target)) {
     return;
   }
   if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
