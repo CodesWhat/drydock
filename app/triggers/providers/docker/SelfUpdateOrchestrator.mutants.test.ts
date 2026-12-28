@@ -151,7 +151,9 @@ describe('SelfUpdateOrchestrator short and full id matching', () => {
   test.each([
     ['candidate', `${SHORT_ID}zz${SHORT_ID}`, SHORT_ID],
     ['self', SHORT_ID, `${SHORT_ID}zz${SHORT_ID}`],
-  ])('a %s id that only ends like a container id is not matched by prefix', (_side, id, selfId) => {
+    ['longer candidate', `ffffffffffff${SHORT_ID}`, SHORT_ID],
+    ['longer self', SHORT_ID, `ffffffffffff${SHORT_ID}`],
+  ])('a %s id that only ends like the other id is not a match', (_side, id, selfId) => {
     expect(classify({ id, name: 'other' }, { id: selfId, name: 'drydock' })).toBe('peer');
   });
 
