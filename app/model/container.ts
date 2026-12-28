@@ -288,6 +288,8 @@ export interface ContainerRuntimeDetails {
   volumes: string[];
   env: ContainerRuntimeEnv[];
   networks?: string[];
+  /** Id or name of the container whose network this one uses (`container:<ref>`). */
+  networkParent?: string;
   gpuVendors?: string[];
   /** Which GPUs the container was given, as its inspect data says. */
   gpus?: ContainerGpuAssignment[];
@@ -901,6 +903,7 @@ const schema = joi.object({
       )
       .required(),
     networks: joi.array().items(joi.string()).optional(),
+    networkParent: joi.string().optional(),
     gpuVendors: joi.array().items(joi.string()).optional(),
     gpus: joi.array().max(MAX_GPU_ASSIGNMENTS).items(gpuAssignmentSchema).optional(),
     startedAt: joi.string().isoDate().optional(),

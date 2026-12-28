@@ -422,6 +422,8 @@
       "serverField": "ホスト",
       "endpointField": "レジストリのエンドポイント",
       "pinnedField": "ピン留めしたコンテナ",
+      "stackField": "スタック",
+      "networkField": "ネットワーク",
       "fieldValue": "{field}：{value}",
       "allStatuses": "全ステータス",
       "running": "稼働中",

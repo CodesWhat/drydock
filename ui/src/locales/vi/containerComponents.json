@@ -422,6 +422,8 @@
       "serverField": "Máy chủ",
       "endpointField": "Điểm cuối của registry",
       "pinnedField": "Container đã ghim",
+      "stackField": "Ngăn xếp",
+      "networkField": "Mạng",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Tất cả trạng thái",
       "running": "Đang chạy",

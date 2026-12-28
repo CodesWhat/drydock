@@ -422,6 +422,8 @@
       "serverField": "Ana makine",
       "endpointField": "Kayıt defteri uç noktası",
       "pinnedField": "Sabitlenmiş konteynerler",
+      "stackField": "Yığın",
+      "networkField": "Ağ",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Tüm Durumlar",
       "running": "Çalışıyor",

@@ -422,6 +422,8 @@
       "serverField": "Host",
       "endpointField": "Registry-eindpunt",
       "pinnedField": "Vastgezette containers",
+      "stackField": "Stack",
+      "networkField": "Netwerk",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Alle statussen",
       "running": "Actief",

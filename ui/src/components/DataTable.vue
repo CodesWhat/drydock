@@ -47,6 +47,7 @@ import { preferences } from '../preferences/store';
 import type { TableDensity } from '../preferences/schema';
 import {
   ACTIONS_COLUMN_KEY,
+  CARD_MODE_MAX_WIDTH,
   clampColumnSize,
   normalizeTableColumnSizing,
   parsePixelSize,
@@ -463,7 +464,6 @@ const hasHorizontalOverflow = computed(
 // renders first, then self-corrects once onMounted's syncTableViewportWidth() measures it.
 // `preferCards` (desktop table/cards toggle) only ever forces cards ON at >=640px — the
 // automatic <640px reflow always wins regardless of the toggle's value.
-const CARD_MODE_MAX_WIDTH = 640;
 const isCardMode = computed(
   () => viewportWidth.value > 0 && (viewportWidth.value < CARD_MODE_MAX_WIDTH || props.preferCards),
 );

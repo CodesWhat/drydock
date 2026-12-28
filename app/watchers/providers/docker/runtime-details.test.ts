@@ -561,3 +561,31 @@ test('preserves inspected volumes on hosts without environment data', () => {
     preferred,
   );
 });
+
+test('stores the container whose network a container uses, from inspect and summary', () => {
+  const payload = {
+    HostConfig: { NetworkMode: 'container:abc123' },
+    NetworkSettings: { Networks: {} },
+  };
+  const inspect = getRuntimeDetailsFromInspect(payload);
+  const summary = getRuntimeDetailsFromContainerSummary(payload);
+  expect(inspect.networkParent).toBe('abc123');
+  expect(summary.networkParent).toBe('abc123');
+  expect(normalizeRuntimeDetails(inspect).networkParent).toBe('abc123');
+  expect(mergeRuntimeDetails(normalizeRuntimeDetails({}), inspect).networkParent).toBe('abc123');
+  expect(mergeRuntimeDetails(inspect, normalizeRuntimeDetails({})).networkParent).toBe('abc123');
+});
+
+test('leaves the network parent off a container with its own network', () => {
+  const own = getRuntimeDetailsFromInspect({ HostConfig: { NetworkMode: 'bridge' } });
+  expect('networkParent' in own).toBe(false);
+  expect('networkParent' in getRuntimeDetailsFromContainerSummary({})).toBe(false);
+  expect('networkParent' in normalizeRuntimeDetails({ networkParent: ' ' })).toBe(false);
+  expect('networkParent' in mergeRuntimeDetails(own, own)).toBe(false);
+});
+
+test('treats a new network parent as a change and accepts details from old agents', () => {
+  const old = normalizeRuntimeDetails({ networks: [] });
+  expect(areRuntimeDetailsEqual(old, { ...old, networkParent: 'abc123' })).toBe(false);
+  expect(areRuntimeDetailsEqual(old, { ...old })).toBe(true);
+});

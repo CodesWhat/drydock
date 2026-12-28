@@ -2722,3 +2722,19 @@ it('maps network names and preserves an explicit disconnect', () => {
     );
   }
 });
+
+it('maps the container whose network is used', () => {
+  expect(
+    mapApiContainer(makeApiContainer({ details: { networkParent: 'abc123' } })).details
+      .networkParent,
+  ).toBe('abc123');
+  expect(mapApiContainer(makeApiContainer({ details: {} })).details.networkParent).toBeUndefined();
+});
+
+it('maps the healthcheck state and drops anything else', () => {
+  for (const health of ['starting', 'healthy', 'unhealthy']) {
+    expect(mapApiContainer(makeApiContainer({ health })).health).toBe(health);
+  }
+  expect(mapApiContainer(makeApiContainer({ health: 'sideways' })).health).toBeUndefined();
+  expect(mapApiContainer(makeApiContainer()).health).toBeUndefined();
+});

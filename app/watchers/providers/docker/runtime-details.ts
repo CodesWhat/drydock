@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { redactRuntimeDetailsForStorage } from '../../../api/container/shared.js';
+import { getNetworkNamespaceReference } from '../../../docker/network-namespace.js';
 import {
   type ContainerGpuAssignment,
   type ContainerRuntimeDetails,
@@ -122,6 +123,9 @@ export function normalizeRuntimeDetails(details: unknown): ContainerRuntimeDetai
     ...(gpus.length > 0 ? { gpus } : {}),
     ...(Array.isArray(runtimeDetails.networks)
       ? { networks: normalizeRuntimeStringList(runtimeDetails.networks).sort() }
+      : {}),
+    ...(isNonEmptyString(runtimeDetails.networkParent)
+      ? { networkParent: runtimeDetails.networkParent.trim() }
       : {}),
     ports: normalizeRuntimeStringList(runtimeDetails.ports),
     volumes: normalizeRuntimeStringList(runtimeDetails.volumes),
@@ -279,6 +283,11 @@ function networkMembership(settings: unknown) {
   const networks = asUnknownRecord(settings)?.Networks;
   if (!asUnknownRecord(networks) || Array.isArray(networks)) return {};
   return { networks: normalizeRuntimeStringList(Object.keys(networks as UnknownRecord)).sort() };
+}
+
+function namespaceMembership(hostConfig: unknown) {
+  const reference = getNetworkNamespaceReference(asUnknownRecord(hostConfig)?.NetworkMode);
+  return reference ? { networkParent: reference } : {};
 }
 
 const gpuDrivers = new Map([
@@ -469,6 +478,7 @@ export function getRuntimeDetailsFromInspect(containerInspect: unknown): Contain
 
   return {
     ...networkMembership(networkSettings),
+    ...namespaceMembership(inspect?.HostConfig),
     ports: formatContainerPortsFromInspect(networkSettings?.Ports),
     volumes: formatContainerVolumes(inspect?.Mounts),
     env,
@@ -482,6 +492,7 @@ export function getRuntimeDetailsFromContainerSummary(container: unknown): Conta
   const containerSummary = asUnknownRecord(container);
   return {
     ...networkMembership(containerSummary?.NetworkSettings),
+    ...namespaceMembership(containerSummary?.HostConfig),
     ports: formatContainerPortsFromSummary(containerSummary?.Ports),
     volumes: formatContainerVolumes(containerSummary?.Mounts),
     env: [],
@@ -496,8 +507,11 @@ export function mergeRuntimeDetails(
   const networks = preferredDetails.networks ?? fallbackDetails.networks;
   const gpuVendors = preferredDetails.gpuVendors ?? fallbackDetails.gpuVendors;
   const gpus = preferredDetails.gpus ?? fallbackDetails.gpus;
+  // A container keeps its network mode for life, so the cached value can't go stale.
+  const networkParent = preferredDetails.networkParent ?? fallbackDetails.networkParent;
   return {
     ...(networks !== undefined ? { networks } : {}),
+    ...(networkParent !== undefined ? { networkParent } : {}),
     ports: preferredDetails.ports.length > 0 ? preferredDetails.ports : fallbackDetails.ports,
     volumes:
       preferredDetails.volumes.length > 0 ? preferredDetails.volumes : fallbackDetails.volumes,

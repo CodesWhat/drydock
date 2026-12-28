@@ -422,6 +422,8 @@
       "serverField": "Host",
       "endpointField": "Registry endpoint",
       "pinnedField": "Pinned containers",
+      "stackField": "Stack",
+      "networkField": "Network",
       "fieldValue": "{field}: {value}",
       "allStatuses": "All Statuses",
       "running": "Running",
