@@ -7,6 +7,7 @@
 import http from 'node:http';
 import express, { type Application } from 'express';
 import rateLimit from 'express-rate-limit';
+import { getEntries } from '../log/buffer.js';
 import type { Container } from '../model/container.js';
 import { applyDeclarativeUpdatePolicy } from '../model/update-policy.js';
 import * as auditStore from '../store/audit.js';
@@ -120,6 +121,12 @@ function watched(id: string, overrides: Record<string, unknown> = {}) {
 }
 
 /** Audit rows for an action in insertion order, as the store maps them. */
+function lastLogMessages(count: number) {
+  return getEntries({ component: 'api.group-policy' })
+    .slice(-count)
+    .map((entry) => entry.msg);
+}
+
 function auditRows(action: string) {
   return db
     .prepare('SELECT container_name, status, details FROM audit WHERE action = ? ORDER BY rowid')
@@ -585,6 +592,19 @@ describe('action rules (spec 7.3 slice 2a)', () => {
     ]);
   });
 
+  test('an exclude entry with a space before its threshold still matches its trigger', async () => {
+    mockRegistryTriggers.current = { 'docker.local': trigger('docker.local', 'docker') };
+    storeContainer.insertContainer(watched('member'));
+
+    const result = await call('POST', '', {
+      group: 'payments',
+      actions: { exclude: ['local :major'] },
+    });
+
+    expect(result.status).toBe(201);
+    expect(result.body.warnings).toEqual([]);
+  });
+
   test('a replace warns about unmatched references too, and a policy without exclusions warns about none', async () => {
     const created = await call('POST', '', {
       group: 'payments',
@@ -632,6 +652,18 @@ describe('GET /group-policies', () => {
     expect(result.body.data[0].members).toEqual({ count: 0, agents: [] });
     expect(result.body.data[1]).toMatchObject({ id: payments.id, revision: 1 });
     expect(result.body.data[1].members).toEqual({ count: 4, agents: [null, 'edge1', 'edge2'] });
+  });
+
+  test('lists agents by name, whatever order their containers come in', async () => {
+    await createPolicy('payments');
+    vi.mocked(storeContainer.getContainers).mockReturnValueOnce([
+      watched('edge-z', { agent: 'zeta' }),
+      watched('edge-a', { agent: 'alpha' }),
+    ]);
+
+    const result = await call('GET', '');
+
+    expect(result.body.data[0].members).toEqual({ count: 2, agents: ['alpha', 'zeta'] });
   });
 
   test('returns an empty list when there are no policies', async () => {
@@ -970,6 +1002,9 @@ describe('failure handling', () => {
       'The policy was saved, but updating current members failed. They pick it up on their next write or at restart.',
     );
     expect(groupPolicyStore.getGroupPolicies()).toHaveLength(1);
+    expect(lastLogMessages(1)).toEqual([
+      expect.stringMatching(/^Re-resolving members of group payments failed \(.+\)$/),
+    ]);
   });
 
   test('a member that fails to re-resolve is counted in a warning and the rest still apply', async () => {
@@ -991,6 +1026,11 @@ describe('failure handling', () => {
     expect(result.body.warnings).toContain(
       'The policy was saved, but updating 2 current members failed. They pick it up on their next write or at restart.',
     );
+    // The response only counts them, so the log has to say which and why.
+    expect(lastLogMessages(2)).toEqual([
+      'Re-resolving member a of group payments failed (boom)',
+      'Re-resolving member b of group payments failed (boom)',
+    ]);
   });
 
   test('a single failed member is named in the singular', async () => {
