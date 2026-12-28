@@ -366,3 +366,142 @@ describe('useFocusTrap', () => {
     scope.stop();
   });
 });
+
+describe('useFocusTrap return to a disabled opener', () => {
+  let opener: HTMLButtonElement;
+  let active: ReturnType<typeof ref<boolean>>;
+  let scope: ReturnType<typeof effectScope>;
+  let container: HTMLElement;
+  let setTimeoutSpy: ReturnType<typeof vi.spyOn>;
+  let clearTimeoutSpy: ReturnType<typeof vi.spyOn>;
+
+  function pendingWaits() {
+    const cleared = new Set(clearTimeoutSpy.mock.calls.map(([id]) => id));
+    return setTimeoutSpy.mock.calls.filter(
+      ([, delay], index) =>
+        delay === 30_000 && !cleared.has(setTimeoutSpy.mock.results[index].value),
+    ).length;
+  }
+
+  async function openThenCloseWhileDisabled() {
+    active.value = true;
+    await nextTick();
+    opener.disabled = true;
+    active.value = false;
+    await nextTick();
+    container.remove();
+  }
+
+  async function enable() {
+    opener.disabled = false;
+    await Promise.resolve();
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    opener = document.body.appendChild(document.createElement('button'));
+    opener.focus();
+    container = createContainer('<button>One</button>');
+    active = ref(false);
+    scope = effectScope();
+    scope.run(() => useFocusTrap(ref(container), active as never));
+  });
+
+  afterEach(() => {
+    scope.stop();
+    setTimeoutSpy.mockRestore();
+    clearTimeoutSpy.mockRestore();
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it('returns focus once the opener is enabled again', async () => {
+    await openThenCloseWhileDisabled();
+    expect(document.activeElement).toBe(document.body);
+    await enable();
+    expect(document.activeElement).toBe(opener);
+    expect(pendingWaits()).toBe(0);
+  });
+
+  it('returns focus when the closing dialog still holds it', async () => {
+    active.value = true;
+    await nextTick();
+    opener.disabled = true;
+    active.value = false;
+    await nextTick();
+    expect(document.activeElement).toBe(container);
+    await enable();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('keeps waiting through an unrelated disabled change', async () => {
+    await openThenCloseWhileDisabled();
+    opener.setAttribute('disabled', 'disabled');
+    await Promise.resolve();
+    expect(pendingWaits()).toBe(1);
+    await enable();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it.each(['focusin', 'pointerdown'])('gives up after a %s elsewhere', async (type) => {
+    await openThenCloseWhileDisabled();
+    document.body.dispatchEvent(new Event(type, { bubbles: true }));
+    await enable();
+    expect(document.activeElement).toBe(document.body);
+    expect(pendingWaits()).toBe(0);
+  });
+
+  it('never takes focus from where it was moved', async () => {
+    const elsewhere = document.body.appendChild(document.createElement('button'));
+    await openThenCloseWhileDisabled();
+    elsewhere.focus();
+    await enable();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('checks where focus is even when no focus event reported the move', async () => {
+    const elsewhere = document.body.appendChild(document.createElement('button'));
+    await openThenCloseWhileDisabled();
+    const focus = vi.spyOn(opener, 'focus');
+    Object.defineProperty(document, 'activeElement', {
+      configurable: true,
+      get: () => elsewhere,
+    });
+    await enable();
+    Reflect.deleteProperty(document, 'activeElement');
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting after 30 seconds', async () => {
+    await openThenCloseWhileDisabled();
+    vi.advanceTimersByTime(30_000);
+    await enable();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('gives up quietly when the opener is gone', async () => {
+    await openThenCloseWhileDisabled();
+    opener.remove();
+    await enable();
+    expect(document.activeElement).toBe(document.body);
+    expect(pendingWaits()).toBe(0);
+  });
+
+  it('leaves nothing running when disposed while waiting', async () => {
+    await openThenCloseWhileDisabled();
+    scope.stop();
+    expect(pendingWaits()).toBe(0);
+    await enable();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('does not start waiting when disposed while open', async () => {
+    active.value = true;
+    await nextTick();
+    opener.disabled = true;
+    scope.stop();
+    expect(pendingWaits()).toBe(0);
+  });
+});

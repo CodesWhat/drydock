@@ -422,3 +422,102 @@ describe('ContainerUpdateDialog', () => {
     });
   });
 });
+
+describe('ContainerUpdateDialog focus', () => {
+  let opener: HTMLButtonElement;
+  let wrapper: ReturnType<typeof factory> | undefined;
+
+  const dialog = () => document.body.querySelector('[role="dialog"]') as HTMLElement;
+  const buttons = () => Array.from(dialog().querySelectorAll('button'));
+
+  function press(key: string, init: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+    return event;
+  }
+
+  async function open() {
+    wrapper = factory({ containerName: 'nginx' });
+    await wrapper.setProps({ containerId: 'abc123' });
+    await flushPromises();
+  }
+
+  async function closed() {
+    await wrapper?.setProps({ containerId: null });
+    await flushPromises();
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUpdateMode.value = 'manual';
+    mockUpdateContainer.mockResolvedValue(undefined);
+    document.body.innerHTML = '';
+    opener = document.body.appendChild(document.createElement('button'));
+    opener.focus();
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+  });
+
+  it('focuses the dialog itself on open, without a ring', async () => {
+    await open();
+    expect(dialog().getAttribute('tabindex')).toBe('-1');
+    expect(dialog().classList.contains('outline-none')).toBe(true);
+    expect(document.activeElement).toBe(dialog());
+  });
+
+  it('keeps Tab and Shift+Tab inside the dialog', async () => {
+    await open();
+    expect(press('Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(buttons()[1]);
+    press('Tab');
+    expect(document.activeElement).toBe(buttons()[0]);
+  });
+
+  it('closes on Escape without reaching listeners underneath, and returns focus', async () => {
+    const below = vi.fn();
+    globalThis.addEventListener('keydown', below);
+    await open();
+    const event = press('Escape');
+    globalThis.removeEventListener('keydown', below);
+    expect(event.defaultPrevented).toBe(true);
+    expect(below).not.toHaveBeenCalled();
+    expect(wrapper?.emitted('update:containerId')).toEqual([[null]]);
+    await closed();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('confirms on Enter from the dialog but not on a held Enter', async () => {
+    await open();
+    press('Enter', { repeat: true });
+    expect(mockUpdateContainer).not.toHaveBeenCalled();
+    press('Enter');
+    await flushPromises();
+    expect(mockUpdateContainer).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps focus in the dialog while the update runs', async () => {
+    mockUpdateContainer.mockReturnValue(new Promise(() => {}));
+    await open();
+    buttons()[1].focus();
+    buttons()[1].click();
+    expect(document.activeElement).toBe(dialog());
+  });
+
+  it('cancels the backdrop press so it cannot take focus back from the opener', async () => {
+    await open();
+    const event = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    (dialog().parentElement as HTMLElement).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper?.emitted('update:containerId')).toEqual([[null]]);
+  });
+
+  it('does not focus an opener that is gone', async () => {
+    await open();
+    opener.remove();
+    await closed();
+    expect(document.activeElement).not.toBe(opener);
+  });
+});

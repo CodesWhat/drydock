@@ -1263,3 +1263,84 @@ describe('ApprovalsView', () => {
     });
   });
 });
+
+describe('ApprovalsView keys while a dialog is open', () => {
+  let wrapper: Awaited<ReturnType<typeof mountWithRow>> | undefined;
+
+  async function mountWithRow() {
+    mockListApprovals.mockResolvedValue(
+      makeListResponse([makeApproval(), makeApproval({ id: 'approval-2' })]),
+    );
+    mockGetApprovalSummary.mockResolvedValue(makeSummary());
+    mockGetApproval.mockResolvedValue(makeDetail());
+    mockGetContainerReleaseNotes.mockResolvedValue(makeReleaseNotes());
+    const mounted = mountWithPlugins(ApprovalsView, { attachTo: document.body });
+    await flushPromises();
+    press('j');
+    return mounted;
+  }
+
+  function press(key: string, target: EventTarget = document.body) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  function addDialog(attribute: string, value: string) {
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute(attribute, value);
+    return dialog;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRoute.query = {};
+    mockRoute.path = '/approvals';
+    mockUpdateMode.value = 'manual';
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    document.body.innerHTML = '';
+  });
+
+  it.each(['a', 'r', 'd', 'j', 'k', 'Enter'])(
+    'ignores %s while a modal is open and focus is outside it',
+    async (key) => {
+      wrapper = await mountWithRow();
+      const dialog = addDialog('aria-modal', 'true');
+      expect(press(key).defaultPrevented).toBe(false);
+      await flushPromises();
+      dialog.remove();
+      expect(mockConfirmRequire).not.toHaveBeenCalled();
+      expect(mockGetApproval).not.toHaveBeenCalled();
+      press('r');
+      expect(mockConfirmRequire).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['a', 'r', 'd', 'j', 'k', 'Enter'])(
+    'ignores %s from a dialog that an earlier listener already closed',
+    async (key) => {
+      const dialog = addDialog('role', 'dialog');
+      const close = () => dialog.remove();
+      dialog.addEventListener('keydown', close);
+      wrapper = await mountWithRow();
+      const event = press(key, dialog);
+      await flushPromises();
+      expect(event.defaultPrevented).toBe(false);
+      expect(mockConfirmRequire).not.toHaveBeenCalled();
+      expect(mockGetApproval).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still toggles on an Enter a focused table row already prevented', async () => {
+    wrapper = await mountWithRow();
+    const row = document.body.querySelector('.dd-data-table-row, .data-table-row') as HTMLElement;
+    row.focus();
+    press('Enter', row);
+    await flushPromises();
+    expect(mockGetApproval).toHaveBeenCalledWith('approval-1');
+  });
+});

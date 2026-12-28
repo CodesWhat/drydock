@@ -601,8 +601,14 @@ function focusedRow(): ApprovalRecord | undefined {
   return approvals.value.find((row) => row.id === focusedId.value);
 }
 
+// The target check covers a dialog whose own handler already closed it on this keypress.
+function isDialogKey(target: EventTarget | null): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  return target instanceof Element && !!target.closest('[role="dialog"], [aria-modal="true"]');
+}
+
 function handleKeydown(event: KeyboardEvent) {
-  if (isTextEntryTarget(event.target)) return;
+  if (isTextEntryTarget(event.target) || isDialogKey(event.target)) return;
   if (route.path !== '/approvals') return;
   if (event.key === 'j') {
     event.preventDefault();
