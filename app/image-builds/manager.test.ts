@@ -12,6 +12,7 @@ import {
   MESSAGES,
 } from './manager.js';
 import { encodeBytesField, encodeVarintField } from './protobuf.js';
+import { validateBuildRecreate } from './recreate.js';
 import type { RegistryComponent } from './registry-access.js';
 import type { BuildRequest, RebuildRequest } from './request.js';
 import { openBuildSession, type SessionServices } from './session.js';
@@ -36,6 +37,7 @@ vi.mock('./docker-api.js', () => ({
   tagImage: vi.fn(),
 }));
 vi.mock('./session.js', () => ({ openBuildSession: vi.fn() }));
+vi.mock('./recreate.js', () => ({ validateBuildRecreate: vi.fn() }));
 
 const IMAGE = `sha256:${'a'.repeat(64)}`;
 const OTHER = `sha256:${'b'.repeat(64)}`;
@@ -139,6 +141,29 @@ async function build(overrides: Partial<BuildRequest> = {}): Promise<BuildRecord
 }
 
 const logText = (id: string) => manager.logText(id);
+
+test('recreate preflight resolves the persisted build and its configured host', async () => {
+  const record = await build();
+  const ids = ['a'.repeat(64)];
+  const plan = {
+    buildId: record.id,
+    hostId: record.hostId,
+    tag: record.tag,
+    imageId: IMAGE,
+    targets: [],
+  };
+  vi.mocked(validateBuildRecreate).mockResolvedValue(plan);
+  await expect(manager.validateRecreate(record.id, ids)).resolves.toEqual(plan);
+  expect(validateBuildRecreate).toHaveBeenCalledWith(
+    record,
+    watchers['docker.local'],
+    ids,
+    expect.any(Function),
+  );
+
+  delete watchers['docker.local'];
+  await expect(manager.validateRecreate(record.id, ids)).rejects.toMatchObject({ status: 404 });
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -9,6 +9,7 @@ import { API_ERROR_CODES } from '../api/error-codes.js';
 import { readPullStream } from '../docker/pull-stream.js';
 import logger from '../log/index.js';
 import type { AuditEntry } from '../model/audit.js';
+import { getContainer } from '../store/container.js';
 import * as store from '../store/image-build.js';
 import { getErrorMessage } from '../util/error.js';
 import { checkBase, collectBases, type Platform } from './bases.js';
@@ -37,6 +38,7 @@ import {
   listHostWatchers,
 } from './hosts.js';
 import { BuildJournal } from './journal.js';
+import { type BuildRecreatePlan, validateBuildRecreate } from './recreate.js';
 import { canonicalName, parseAuthority } from './reference.js';
 import {
   findCredentialOwner,
@@ -821,6 +823,13 @@ export class BuildManager {
       throw notFound('Build');
     }
     return build;
+  }
+
+  async validateRecreate(id: string, containerIds: readonly string[]): Promise<BuildRecreatePlan> {
+    this.requireEnabled();
+    this.requireOpen();
+    const build = this.getBuild(id);
+    return validateBuildRecreate(build, this.getHost(build.hostId), containerIds, getContainer);
   }
 
   cancel(id: string): void {

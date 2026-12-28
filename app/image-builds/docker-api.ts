@@ -299,6 +299,29 @@ export interface ImageUser {
   running: boolean;
 }
 
+export async function inspectBuildContainer(
+  docker: Dockerode,
+  id: string,
+  signal?: AbortSignal,
+): Promise<Dockerode.ContainerInspectInfo | undefined> {
+  try {
+    return (await boundedDial(
+      docker,
+      {
+        path: `/containers/${encodeURIComponent(id)}/json`,
+        method: 'GET',
+        statusCodes: { 200: true, 404: 'no such container' },
+      },
+      signal,
+    )) as Dockerode.ContainerInspectInfo;
+  } catch (error: unknown) {
+    if ((error as { statusCode?: number }).statusCode === 404) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /** Every container, running or not, configured to run the image called `reference`. */
 export async function listImageUsers(
   docker: Dockerode,
@@ -321,18 +344,7 @@ export async function listImageUsers(
     let image = container.Image;
     // A container whose tag has since moved is listed by image ID, not by name.
     if (image.startsWith('sha256:')) {
-      const details = (await boundedDial(
-        docker,
-        {
-          path: `/containers/${encodeURIComponent(container.Id)}/json`,
-          method: 'GET',
-          statusCodes: { 200: true, 404: 'no such container' },
-        },
-        signal,
-      ).catch((error: { statusCode?: number }) => {
-        if (error.statusCode !== 404) throw error;
-        return undefined;
-      })) as Dockerode.ContainerInspectInfo | undefined;
+      const details = await inspectBuildContainer(docker, container.Id, signal);
       if (!details) continue;
       image = details.Config.Image;
     }
