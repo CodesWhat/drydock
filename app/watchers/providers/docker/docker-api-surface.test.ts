@@ -14,6 +14,7 @@ import { parse } from 'yaml';
 
 import {
   DOCKER_API_OPERATIONS,
+  DOCKER_BUILD_OPERATIONS,
   type DockerApiEndpoint as Endpoint,
   type DockerApiTier as Tier,
 } from '../../../docker/api-surface.js';
@@ -55,7 +56,7 @@ const CLIENT_CALL = new RegExp(
   'g',
 );
 const HANDLE_VERBS =
-  'inspect|stats|logs|attach|putArchive|getArchive|start|stop|restart|kill|rename|wait|remove|exec|connect';
+  'inspect|stats|logs|attach|putArchive|getArchive|start|stop|restart|kill|rename|wait|remove|exec|connect|tag';
 // A verb called on a named handle: `container.stop(`, `oldContainer.rename(`.
 const HANDLE_CALL = new RegExp(`\\b([A-Za-z_]\\w*)[?!]*\\s*\\.(${HANDLE_VERBS})\\(`, 'g');
 // A verb chained straight off a getter: `api.getImage(id).remove(`.
@@ -63,6 +64,18 @@ const CHAINED_CALL = new RegExp(
   `\\.get(Container|Image|Network|Volume|Exec)\\((?:[^()]|\\([^()]*\\))*\\)[?!]*\\s*\\.(${HANDLE_VERBS})\\(`,
   'g',
 );
+
+// Image builds call some endpoints through `modem.dial`, by path.
+const DIAL_PATH = /\bpath: ['`](\/[^'`?]*)\??['`]/g;
+const DIAL_OPERATIONS: Record<string, string> = {
+  '/_ping': 'api.ping',
+  '/build': 'api.build',
+  '/build/cancel': 'api.cancelBuild',
+  '/session': 'api.session',
+  '/images/${repository}/push': 'image.push',
+  '/containers/${encodeURIComponent(containerId)}/logs': 'container.logs',
+};
+const ALL_OPERATIONS = { ...DOCKER_API_OPERATIONS, ...DOCKER_BUILD_OPERATIONS };
 
 function handleKind(receiver: string): string | undefined {
   if (NON_DOCKER_RECEIVER.test(receiver)) {
@@ -107,6 +120,11 @@ function scanOperations(): Map<string, Set<string>> {
     }
     for (const match of source.matchAll(CHAINED_CALL)) {
       record(`${match[1].toLowerCase()}.${match[2]}`, file);
+    }
+    if (source.includes('modem.dial') || source.includes('.dial(')) {
+      for (const match of source.matchAll(DIAL_PATH)) {
+        record(DIAL_OPERATIONS[match[1]] ?? `dial.${match[1]}`, file);
+      }
     }
   }
   return found;
@@ -163,7 +181,7 @@ describe('Docker API surface', () => {
   const found = scanOperations();
 
   test('every Docker API call in app/ is mapped to an endpoint', () => {
-    const unmapped = [...found.keys()].filter((operation) => !(operation in DOCKER_API_OPERATIONS));
+    const unmapped = [...found.keys()].filter((operation) => !(operation in ALL_OPERATIONS));
     expect(
       unmapped,
       `New Docker API call(s) without a mapped endpoint: ${unmapped
@@ -175,7 +193,7 @@ describe('Docker API surface', () => {
   });
 
   test('every mapped operation is still called somewhere', () => {
-    const stale = Object.keys(DOCKER_API_OPERATIONS).filter((operation) => !found.has(operation));
+    const stale = Object.keys(ALL_OPERATIONS).filter((operation) => !found.has(operation));
     expect(stale, `Remove from DOCKER_API_OPERATIONS and the docs: ${stale.join(', ')}`).toEqual(
       [],
     );
@@ -203,6 +221,38 @@ describe('Docker API surface', () => {
         expect(decide(rules, endpoint)).toBe('deny');
       },
     );
+
+    const buildEndpoints = Object.entries(DOCKER_BUILD_OPERATIONS).flatMap(
+      ([operationName, operation]) =>
+        operation.endpoints.map((endpoint) => ({ operationName, endpoint })),
+    );
+    // `/_ping` is health metadata the base preset already allows.
+    const buildOnly = buildEndpoints.filter(({ endpoint }) => endpoint.path !== '/_ping');
+
+    test.each(buildOnly)(
+      'keeps $endpoint.method $endpoint.path ($operationName) denied in the base preset',
+      ({ endpoint }) => {
+        expect(decide(rules, endpoint)).toBe('deny');
+      },
+    );
+
+    describe('image build add-on', () => {
+      const withBuild = [...loadPresetRules('sockguard-build.yaml'), ...rules];
+
+      test.each(buildEndpoints)(
+        'allows $endpoint.method $endpoint.path ($operationName)',
+        ({ endpoint }) => {
+          expect(decide(withBuild, endpoint)).toBe('allow');
+        },
+      );
+
+      test.each(endpointsFor('cleanup', 'exec', 'scanner'))(
+        'still denies $endpoint.method $endpoint.path ($operationName)',
+        ({ endpoint }) => {
+          expect(decide(withBuild, endpoint)).toBe('deny');
+        },
+      );
+    });
 
     describe('cleanup add-on', () => {
       // The add-on rules go above the base preset, ahead of its final deny.
@@ -244,7 +294,7 @@ describe('Docker API surface', () => {
   describe('docs page', () => {
     const page = fs.readFileSync(DOCS_PAGE, 'utf8');
 
-    test.each(Object.entries(DOCKER_API_OPERATIONS))('lists the endpoint for %s', (_name, op) => {
+    test.each(Object.entries(ALL_OPERATIONS))('lists the endpoint for %s', (_name, op) => {
       for (const endpoint of op.endpoints) {
         expect(page).toContain(`${endpoint.method} ${endpoint.path}`);
       }

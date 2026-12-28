@@ -227,6 +227,7 @@ const {
     vi.doMock('./channel-digest-history', createCollectionsMock);
     vi.doMock('./container', () => createContainerMock(overrides.container));
     vi.doMock('./group-policy', createCollectionsMock);
+    vi.doMock('./image-build', createCollectionsMock);
     vi.doMock('./label-override', createCollectionsMock);
     vi.doMock('./mqtt-hass', createCollectionsMock);
     vi.doMock('./credential-fingerprint', createCollectionsMock);
@@ -283,6 +284,7 @@ vi.mock('./backup', createCollectionsMock);
 vi.mock('./channel-digest-history', createCollectionsMock);
 vi.mock('./container', createContainerMock);
 vi.mock('./group-policy', createCollectionsMock);
+vi.mock('./image-build', createCollectionsMock);
 vi.mock('./label-override', createCollectionsMock);
 vi.mock('./mqtt-hass', createCollectionsMock);
 vi.mock('./credential-fingerprint', createCollectionsMock);
