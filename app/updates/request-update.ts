@@ -69,7 +69,7 @@ interface UpdateQueueBatchMetadata {
 
 type UpdateTriggerType = 'docker' | 'dockercompose' | 'portainer';
 
-export type UpdateTriggerLike = {
+type UpdateTriggerLike = {
   type: string;
   trigger: (container: Container, runtimeContext?: unknown) => Promise<unknown>;
 };
