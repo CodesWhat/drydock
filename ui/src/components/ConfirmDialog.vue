@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useFocusTrap } from '../composables/useFocusTrap';
 
 const { t } = useI18n();
 
@@ -24,29 +25,83 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
   return input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'button';
 }
 
-function handleKeydown(e: KeyboardEvent) {
-  if (!visible.value || !current.value) {
+const CONTROL_SELECTOR = [
+  'a[href]',
+  'button',
+  'select',
+  'summary',
+  'input[type="button"]',
+  'input[type="submit"]',
+  'input[type="reset"]',
+  'input[type="image"]',
+  '[role="button"]',
+  '[role="link"]',
+].join(',');
+
+function isControlTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(CONTROL_SELECTOR) !== null;
+}
+
+const dialogRef = ref<HTMLElement | null>(null);
+const isOpen = computed(() => visible.value && !!current.value);
+
+useFocusTrap(dialogRef, isOpen);
+
+// A second confirm can replace the first while the trap stays engaged.
+watch(
+  current,
+  (next, previous) => {
+    if (next && previous) {
+      dialogRef.value?.focus();
+    }
+  },
+  { flush: 'post' },
+);
+
+// Capture phase, so an open panel underneath never sees the same Escape.
+function handleEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !isOpen.value) {
     return;
   }
-  if (e.key === 'Escape') {
-    dismiss();
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  dismiss();
+}
+
+function handleEnter(e: KeyboardEvent) {
+  if (e.key !== 'Enter' || !isOpen.value) {
+    return;
+  }
+  // A held key must neither accept nor re-click a focused button.
+  if (e.repeat) {
+    e.preventDefault();
     return;
   }
   if (
-    e.key === 'Enter' &&
-    !e.metaKey &&
-    !e.ctrlKey &&
-    !e.altKey &&
-    !e.shiftKey &&
-    !isTextEntryTarget(e.target)
+    // Not rendered yet: this is the keypress that opened the dialog.
+    !dialogRef.value ||
+    e.defaultPrevented ||
+    e.metaKey ||
+    e.ctrlKey ||
+    e.altKey ||
+    e.shiftKey ||
+    isTextEntryTarget(e.target) ||
+    isControlTarget(e.target)
   ) {
-    e.preventDefault();
-    void accept();
+    return;
   }
+  e.preventDefault();
+  void accept();
 }
 
-onMounted(() => globalThis.addEventListener('keydown', handleKeydown));
-onUnmounted(() => globalThis.removeEventListener('keydown', handleKeydown));
+onMounted(() => {
+  globalThis.addEventListener('keydown', handleEscape, true);
+  globalThis.addEventListener('keydown', handleEnter);
+});
+onUnmounted(() => {
+  globalThis.removeEventListener('keydown', handleEscape, true);
+  globalThis.removeEventListener('keydown', handleEnter);
+});
 </script>
 
 <template>
@@ -54,9 +109,11 @@ onUnmounted(() => globalThis.removeEventListener('keydown', handleKeydown));
     <Transition name="confirm-fade">
       <div v-if="visible && current"
            class="fixed inset-0 z-overlay bg-black/50 backdrop-blur-sm flex items-start justify-center pt-[20vh]"
-           @pointerdown.self="dismiss">
-        <div class="relative w-full max-w-[var(--dd-layout-dialog-max-width)] min-w-[var(--dd-layout-dialog-min-width)] mx-4 dd-rounded-lg overflow-hidden"
+           @pointerdown.self.prevent="dismiss">
+        <div ref="dialogRef"
+             class="relative w-full max-w-[var(--dd-layout-dialog-max-width)] min-w-[var(--dd-layout-dialog-min-width)] mx-4 dd-rounded-lg overflow-hidden outline-none"
              role="dialog"
+             tabindex="-1"
              aria-modal="true"
              :aria-labelledby="dialogTitleId"
              :aria-describedby="dialogDescriptionId"
