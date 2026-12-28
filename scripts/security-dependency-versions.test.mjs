@@ -129,7 +129,10 @@ test('Artillery uses csv-parse with the duplicate-column prototype fix', () => {
     resolvedVersion(lockfile, 'artillery/node_modules/csv-parse') ??
     resolvedVersion(lockfile, 'csv-parse');
   assert.equal(artilleryCsv, '7.0.3');
-  assert.equal(manifest.scripts.postinstall, 'node ../scripts/patch-artillery-csv.mjs');
+  assert.equal(
+    manifest.scripts.postinstall,
+    'node ../scripts/patch-artillery-csv.mjs && node ../scripts/patch-artillery-dom.mjs',
+  );
 });
 
 // Only the 4.x line is vetted now: 4.1.3 carries the August 2026 host-confusion
@@ -264,7 +267,8 @@ test('the rc.3 changelog records the security dependency refresh', () => {
 
 const septemberSecurityFloors = {
   dompurify: { 3: '3.4.16' },
-  axios: { 1: '1.20.0' },
+  axios: { 1: '1.22.0' },
+  domutils: { 4: '4.1.0' },
   'brace-expansion': { 5: '5.0.12' },
   next: { 16: '16.3.8' },
   nodemailer: { 10: '10.1.4' },

@@ -63,33 +63,33 @@ The socket proxy can use infrastructure self-update because its own container mo
 </Tab>
 <Tab value="sockguard">
 
-[sockguard](https://github.com/CodesWhat/sockguard) is a default-deny Docker socket filter from the same CodesWhat ecosystem as Drydock and portwing. Instead of an allowlist of environment flags, it ships a YAML preset built for this exact use case — see [`examples/compose/portwing/`](https://github.com/CodesWhat/sockguard/tree/dev/v1.5/examples/compose/portwing) for a runnable compose stack and the [`portwing.yaml`](https://github.com/CodesWhat/sockguard/blob/dev/v1.5/app/configs/portwing.yaml) preset it's built from.
+[sockguard](https://github.com/CodesWhat/sockguard) is a default-deny Docker socket filter from the same CodesWhat ecosystem as Drydock and portwing. Instead of an allowlist of environment flags, it ships a YAML preset built for this exact use case.
 
 ```yaml
 services:
   sockguard:
     image: codeswhat/sockguard
+    group_add:
+      - "${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./sockguard.yaml:/etc/sockguard/config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./sockguard.yaml:/etc/sockguard/sockguard.yaml:ro
     environment:
-      - SOCKGUARD_CONFIG_FILE=/etc/sockguard/config.yaml
-    healthcheck:
-      test: wget --spider http://localhost:2375/version || exit 1
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
+      - SOCKGUARD_LISTEN_ADDRESS=:2375
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true
+      - SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true
+    restart: unless-stopped
 
   drydock:
     image: codeswhat/drydock
     depends_on:
-      sockguard:
-        condition: service_healthy
+      - sockguard
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
 ```
+
+Set `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docker.sock)`, save sockguard's [`drydock.yaml` preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) as `./sockguard.yaml`, and don't publish port `2375`.
 
 The preset's allow-rules are the security boundary, in the same spirit as the proxy's environment flags — everything not explicitly allowed is denied.
 
