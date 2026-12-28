@@ -90,8 +90,8 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 - **Dokunmadan önce haber verir.** Her güncelleme major, minor, patch veya digest olarak işaretlenir ve siz izin vermeden hiçbir şey değişmez.
 - **Konteynerleri ve Compose yığınlarını günceller.** Elle, otomatik olarak veya onay kuyruğu üzerinden, bağımlılık sırasına göre.
 - **Geri alır.** Eski imajın yedeğini tutar. `dd.rollback.auto=true` ayarlıysa, sağlık kontrolü başarısız olduğunda bu yedeği geri yükler.
-- **Güvensiz imajları engeller.** `DD_SECURITY_SCANNER` ayarlandığında Grype veya Trivy yeni imajı önce tarar. Drydock cosign imzalarını da doğrulayabilir ve SBOM dışa aktarabilir.
-- **Kurallarınıza uyar.** Etiketleri regex ile filtreleyin, bir sürümün üzerinden birkaç gün geçmesini bekleyin veya yalnızca bakım penceresinde güncelleyin.
+- **Güvensiz imajları engeller.** [Bir tarayıcı kurduğunuzda](https://getdrydock.com/docs/configuration/security) Grype veya Trivy yeni imajı önce tarar. Drydock cosign imzalarını da doğrulayabilir ve SBOM dışa aktarabilir.
+- **Kurallarınıza uyar.** Etiketleri regex ile filtreleyin, bir sürümün üzerinden birkaç gün geçmesini bekleyin veya otomatik güncellemeleri bir bakım penceresiyle sınırlayın.
 - **Uzak ana makineleri kapsar.** Ajanlar tek bir panoya rapor verir. [Portwing](https://github.com/CodesWhat/portwing) bağlantıyı dışarıya doğru kurabildiği için gelen bağlantı portu gerekmez.
 - **Ortamınıza uyar.** REST API, webhook'lar, Prometheus metrikleri, MQTT üzerinden Home Assistant, OIDC, iki faktörlü oturum açma ve 17 dilde arayüz.
 

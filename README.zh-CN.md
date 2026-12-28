@@ -90,8 +90,8 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 - **动手之前先告诉你**。每个更新都会标记为 major、minor、patch 或 digest，在你允许之前不会做任何改动。
 - **更新容器和 Compose 堆栈**。可以手动、自动或通过审批队列执行，并按依赖顺序进行。
 - **支持回滚**。它会保留旧镜像的备份。设置 `dd.rollback.auto=true` 后，健康检查失败时会恢复该备份。
-- **拦截不安全的镜像**。设置 `DD_SECURITY_SCANNER` 后，Grype 或 Trivy 会先扫描新镜像。它还可以验证 cosign 签名并导出 SBOM。
-- **遵循你的规则**。用正则表达式过滤标签，等版本发布几天后再更新，或只在维护窗口内更新。
+- **拦截不安全的镜像**。[配置扫描器](https://getdrydock.com/docs/configuration/security)后，Grype 或 Trivy 会先扫描新镜像。它还可以验证 cosign 签名并导出 SBOM。
+- **遵循你的规则**。用正则表达式过滤标签，等版本发布几天后再更新，或将自动更新限制在维护窗口内。
 - **覆盖远程主机**。各个 Agent 向同一个仪表板上报，[Portwing](https://github.com/CodesWhat/portwing) 可以主动向外连接，因此无需开放入站端口。
 - **适配你的环境**。REST API、webhook、Prometheus 指标、基于 MQTT 的 Home Assistant、OIDC、双因素登录，以及支持 17 种语言的界面。
 

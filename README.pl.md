@@ -90,8 +90,8 @@ Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się j
 - **Informuje, zanim czegokolwiek dotknie.** Każda aktualizacja jest oznaczona jako major, minor, patch lub digest i nic się nie zmienia, dopóki na to nie pozwolisz.
 - **Aktualizuje kontenery i stosy Compose.** Ręcznie, automatycznie lub przez kolejkę zatwierdzania, w kolejności zależności.
 - **Wycofuje zmiany.** Zachowuje kopię starego obrazu. Z `dd.rollback.auto=true` przywraca ją, gdy kontrola stanu się nie powiedzie.
-- **Blokuje niebezpieczne obrazy.** Ustaw `DD_SECURITY_SCANNER`, a Grype lub Trivy najpierw przeskanuje nowy obraz. Drydock może też sprawdzać podpisy cosign i eksportować SBOM.
-- **Działa według Twoich reguł.** Filtruj tagi wyrażeniami regularnymi, odczekaj, aż wydanie będzie miało kilka dni, albo aktualizuj tylko w oknie serwisowym.
+- **Blokuje niebezpieczne obrazy.** [Skonfiguruj skaner](https://getdrydock.com/docs/configuration/security), a Grype lub Trivy najpierw przeskanuje nowy obraz. Drydock może też sprawdzać podpisy cosign i eksportować SBOM.
+- **Działa według Twoich reguł.** Filtruj tagi wyrażeniami regularnymi, odczekaj, aż wydanie będzie miało kilka dni, albo ogranicz automatyczne aktualizacje do okna serwisowego.
 - **Obsługuje zdalne hosty.** Agenci raportują do jednego panelu, a [Portwing](https://github.com/CodesWhat/portwing) może sam nawiązać połączenie, więc nie trzeba otwierać portu przychodzącego.
 - **Pasuje do Twojego środowiska.** REST API, webhooki, metryki Prometheus, Home Assistant przez MQTT, OIDC, logowanie dwuskładnikowe i interfejs w 17 językach.
 

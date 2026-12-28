@@ -90,8 +90,8 @@ Le [guide de démarrage rapide](https://getdrydock.com/docs/quickstart) couvre a
 - **Vous prévient avant de toucher à quoi que ce soit.** Chaque mise à jour est classée major, minor, patch ou digest, et rien ne change sans votre accord.
 - **Met à jour les conteneurs et les stacks Compose.** À la main, automatiquement ou via une file d'approbation, dans l'ordre des dépendances.
 - **Revient en arrière.** Drydock garde une sauvegarde de l'ancienne image. Avec `dd.rollback.auto=true`, il la restaure si le contrôle de santé échoue.
-- **Bloque les images dangereuses.** Définissez `DD_SECURITY_SCANNER` et Grype ou Trivy analyse d'abord la nouvelle image. Drydock peut aussi vérifier les signatures cosign et exporter un SBOM.
-- **Suit vos règles.** Filtrez les tags par regex, attendez qu'une version ait quelques jours ou ne mettez à jour que pendant une fenêtre de maintenance.
+- **Bloque les images dangereuses.** [Configurez un scanner](https://getdrydock.com/docs/configuration/security) et Grype ou Trivy analyse d'abord la nouvelle image. Drydock peut aussi vérifier les signatures cosign et exporter un SBOM.
+- **Suit vos règles.** Filtrez les tags par regex, attendez qu'une version ait quelques jours ou limitez les mises à jour automatiques à une fenêtre de maintenance.
 - **Couvre les hôtes distants.** Les agents remontent vers un seul tableau de bord, et [Portwing](https://github.com/CodesWhat/portwing) peut initier lui-même la connexion, sans aucun port entrant à ouvrir.
 - **S'adapte à votre installation.** API REST, webhooks, métriques Prometheus, Home Assistant via MQTT, OIDC, connexion à deux facteurs et une interface en 17 langues.
 

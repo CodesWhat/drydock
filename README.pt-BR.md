@@ -90,8 +90,8 @@ O [guia de início rápido](https://getdrydock.com/docs/quickstart) também cobr
 - **Avisa antes de mexer em qualquer coisa.** Cada atualização é marcada como major, minor, patch ou digest, e nada muda até você permitir.
 - **Atualiza contêineres e stacks do Compose.** Manualmente, automaticamente ou por uma fila de aprovação, na ordem das dependências.
 - **Faz rollback.** O Drydock guarda um backup da imagem antiga. Com `dd.rollback.auto=true`, ele restaura esse backup quando a verificação de integridade falha.
-- **Bloqueia imagens inseguras.** Defina `DD_SECURITY_SCANNER` e o Grype ou o Trivy analisa a nova imagem primeiro. O Drydock também pode verificar assinaturas do cosign e exportar um SBOM.
-- **Segue as suas regras.** Filtre tags por regex, espere até a versão ter alguns dias ou atualize somente em uma janela de manutenção.
+- **Bloqueia imagens inseguras.** [Configure um scanner](https://getdrydock.com/docs/configuration/security) e o Grype ou o Trivy analisa a nova imagem primeiro. O Drydock também pode verificar assinaturas do cosign e exportar um SBOM.
+- **Segue as suas regras.** Filtre tags por regex, espere até a versão ter alguns dias ou limite as atualizações automáticas a uma janela de manutenção.
 - **Cobre hosts remotos.** Os agentes reportam a um único painel, e o [Portwing](https://github.com/CodesWhat/portwing) pode iniciar a conexão de saída, sem precisar de porta de entrada.
 - **Encaixa no seu ambiente.** API REST, webhooks, métricas do Prometheus, Home Assistant via MQTT, OIDC, login em duas etapas e uma interface em 17 idiomas.
 
