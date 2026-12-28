@@ -151,16 +151,16 @@ describe('DashboardResourceUsageWidget', () => {
     const wrapper = mountWidget();
     const html = wrapper.html();
     expect(html).toContain('nginx');
-    expect(html).toContain('30.0%');
+    expect(html).toContain('30%');
     expect(html).toContain('redis');
-    expect(html).toContain('10.0%');
+    expect(html).toContain('10%');
   });
 
   it('renders top memory container rows', () => {
     const wrapper = mountWidget();
     const html = wrapper.html();
     expect(html).toContain('postgres');
-    expect(html).toContain('42.4%');
+    expect(html).toContain('42%');
   });
 
   it('shows empty-state for topCpu when topCpu is empty and topListLimit > 0', async () => {
@@ -181,15 +181,13 @@ describe('DashboardResourceUsageWidget', () => {
     expect(wrapper.html()).toContain('0');
   });
 
-  it('hides header and shows compact drag handle when height < 200', async () => {
+  it('keeps the header and totals at short heights', async () => {
     const wrapper = mountWidget();
     triggerResize(150);
     await nextTick();
-    // Header should be hidden
-    expect(
-      wrapper.find('[data-test="header"]').exists() ||
-        !wrapper.html().includes('dd-text-heading-section'),
-    ).toBe(true);
+    expect(wrapper.get('[data-test="widget-header"]').text()).toContain('Resource usage');
+    expect(wrapper.find('[data-test="resource-usage-totals"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="resource-list-cpu"]').exists()).toBe(false);
   });
 
   it('progressively reduces topListLimit based on container height', async () => {
@@ -240,24 +238,18 @@ describe('DashboardResourceUsageWidget', () => {
     expect(wrapper.html()).toContain('drag-handle');
   });
 
-  it('shows compact drag handle when editMode is true and height < 200', async () => {
+  it('shows the header drag handle when editMode is true and height < 200', async () => {
     const wrapper = mountWidget(makeSummary(), true);
     triggerResize(150);
     await nextTick();
     expect(wrapper.html()).toContain('drag-handle');
   });
 
-  it('does not show compact drag handle when editMode is false and height < 200', async () => {
+  it('does not show a drag handle when editMode is false and height < 200', async () => {
     const wrapper = mountWidget(makeSummary(), false);
     triggerResize(150);
     await nextTick();
-    // Header is hidden, editMode false — compact drag handle should not be shown
-    const html = wrapper.html();
-    // The compact drag handle is inside v-if="!showHeader && editMode"
-    // Since editMode is false, the conditional drag handle is absent from template data
-    // But the header drag handle is also absent (header hidden). Check no drag-handle class at all.
-    // Actually the compact handle only shows when !showHeader AND editMode, so with editMode=false it should be absent
-    expect(html).not.toContain('ph:dots-six"');
+    expect(wrapper.find('.drag-handle').exists()).toBe(false);
   });
 
   it('disconnects ResizeObserver on unmount', () => {
@@ -266,16 +258,6 @@ describe('DashboardResourceUsageWidget', () => {
     wrapper.unmount();
     // After removal from mountedWrappers-splice loop, the beforeUnmount fires
     expect(disconnectSpy).toHaveBeenCalled();
-  });
-
-  it('handles rootEl null gracefully when onMounted fires without a DOM element', async () => {
-    // Mount the component — ResizeObserver is instantiated when rootEl.value is present.
-    // This test verifies no crash occurs when observer is null on unmount.
-    const wrapper = mountWidget();
-    // If we get here without error the null-guard branch is exercised by the mock
-    // (ResizeObserver mock's observe is a no-op and disconnect is safe to call).
-    wrapper.unmount();
-    expect(true).toBe(true);
   });
 
   describe('rows fit the measured space', () => {
@@ -309,15 +291,14 @@ describe('DashboardResourceUsageWidget', () => {
     });
 
     it.each([
-      [258, 0],
-      [320, 0],
-      [321, 1],
-      [448, 2],
-      [480, 2],
-      [481, 3],
-      [561, 4],
-      [640, 4],
-      [641, 5],
+      [250, 0],
+      [300, 0],
+      [301, 1],
+      [352, 1],
+      [353, 2],
+      [405, 3],
+      [457, 4],
+      [509, 5],
       [1200, 5],
     ])('shows only whole rows at %ipx (%i per list)', async (height, expected) => {
       const wrapper = mountWidget(fiveEntries());
@@ -327,19 +308,34 @@ describe('DashboardResourceUsageWidget', () => {
       expect(rows(wrapper)).toBe(expected);
     });
 
-    it('stops counting the header once it has collapsed', async () => {
+    it('keeps long names on one line and exposes their complete names', async () => {
+      const summary = fiveEntries();
+      const name = 'this-is-a-very-long-container-name-that-cannot-fit-in-a-narrow-column';
+      summary.topMemory[0]!.name = name;
+      const wrapper = mountWidget(summary);
+      triggerResize(353);
+      await nextTick();
+      await nextTick();
+
+      expect(rows(wrapper)).toBe(2);
+      const label = wrapper.get(`[data-test="top-memory-row"] [title="${name}"]`);
+      expect(label.text()).toBe(name);
+      expect(label.classes()).toContain('truncate');
+    });
+
+    it('fits no detailed rows when only the header and totals fit', async () => {
       const wrapper = mountWidget(fiveEntries());
       triggerResize(190);
       await nextTick();
       triggerResize(190);
       await nextTick();
-      expect(wrapper.find('[data-test="resource-usage-header"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="widget-header"]').exists()).toBe(true);
       expect(rows(wrapper)).toBe(0);
     });
 
     it('does not read the widget height from a totals block resize', async () => {
       const wrapper = mountWidget(fiveEntries());
-      triggerResize(481);
+      triggerResize(423);
       resizeObserverCallback?.(
         [
           {
@@ -356,10 +352,10 @@ describe('DashboardResourceUsageWidget', () => {
     it('scales the row budget with the root font size', async () => {
       document.documentElement.style.fontSize = '20.8px';
       const wrapper = mountWidget(fiveEntries());
-      triggerResize(481);
+      triggerResize(423);
       await nextTick();
       await nextTick();
-      // 47 + 94 measured, then (100 + 80n) * 1.3 must fit in 481
+      // 47 + 94 measured, then (108 + 52n) * 1.3 must fit in 423
       expect(rows(wrapper)).toBe(2);
     });
   });

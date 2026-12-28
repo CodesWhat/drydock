@@ -1,30 +1,9 @@
 import type { VueWrapper } from '@vue/test-utils';
-import { nextTick } from 'vue';
 import DashboardHostStatusWidget from '@/views/dashboard/components/DashboardHostStatusWidget.vue';
 import type { DashboardServerRow } from '@/views/dashboard/dashboardTypes';
 import { mountWithPlugins } from '../../helpers/mount';
 
-let resizeObserverCallback: ResizeObserverCallback | undefined;
-const originalResizeObserver = globalThis.ResizeObserver;
 const mountedWrappers: VueWrapper[] = [];
-
-class ResizeObserverTestMock {
-  constructor(callback: ResizeObserverCallback) {
-    resizeObserverCallback = callback;
-  }
-
-  observe() {
-    // No-op for tests.
-  }
-
-  unobserve() {
-    // No-op for tests.
-  }
-
-  disconnect() {
-    // No-op for tests.
-  }
-}
 
 function makeServer(overrides: Partial<DashboardServerRow> = {}): DashboardServerRow {
   return {
@@ -35,31 +14,6 @@ function makeServer(overrides: Partial<DashboardServerRow> = {}): DashboardServe
     containers: { running: 14, total: 15 },
     ...overrides,
   };
-}
-
-function triggerResize(height: number) {
-  if (!resizeObserverCallback) {
-    throw new Error('ResizeObserver callback was not registered');
-  }
-
-  resizeObserverCallback(
-    [
-      {
-        contentRect: {
-          x: 0,
-          y: 0,
-          width: 320,
-          height,
-          top: 0,
-          right: 320,
-          bottom: height,
-          left: 0,
-          toJSON: () => ({}),
-        },
-      } as ResizeObserverEntry,
-    ],
-    {} as ResizeObserver,
-  );
 }
 
 function mountWidget(
@@ -94,89 +48,37 @@ function makeServers(count: number): DashboardServerRow[] {
 }
 
 describe('DashboardHostStatusWidget', () => {
-  beforeEach(() => {
-    resizeObserverCallback = undefined;
-    Object.defineProperty(globalThis, 'ResizeObserver', {
-      value: ResizeObserverTestMock,
-      configurable: true,
-      writable: true,
-    });
-  });
-
   afterEach(() => {
-    vi.restoreAllMocks();
-    for (const wrapper of mountedWrappers.splice(0)) {
-      wrapper.unmount();
-    }
-    Object.defineProperty(globalThis, 'ResizeObserver', {
-      value: originalResizeObserver,
-      configurable: true,
-      writable: true,
-    });
+    for (const wrapper of mountedWrappers.splice(0)) wrapper.unmount();
   });
 
-  it('top-aligns full-mode host rows so partially clipped rows keep their status badges anchored', async () => {
-    const wrapper = mountWidget();
-
-    triggerResize(320);
-    await nextTick();
-
-    const fullModeRows = wrapper.findAll('[data-host-row]');
-    expect(fullModeRows.length).toBeGreaterThan(0);
-    expect(fullModeRows[0].classes()).toContain('items-start');
-    expect(fullModeRows[0].classes()).not.toContain('items-center');
+  it('shows every host as a scrollable row with its counts and status', () => {
+    const wrapper = mountWidget({ servers: makeServers(8) });
+    expect(wrapper.get('.dd-scroll-stable').classes()).not.toContain('snap-y');
+    const rows = wrapper.findAll('[data-host-row]');
+    expect(rows).toHaveLength(8);
+    expect(rows[0].text()).toContain('1 of 1 running');
+    expect(rows[7].text()).toContain('8 of 8 running');
+    expect(rows[0].classes()).toContain('min-h-11');
+    expect(rows[0].get('[data-test="host-address"]').text()).toBe('/var/run/docker.sock');
   });
 
-  it('does not scroll-snap full-mode host rows so host-list changes cannot force an auto-scroll', async () => {
-    const wrapper = mountWidget();
-
-    triggerResize(320);
-    await nextTick();
-
-    const scrollViewport = wrapper.find('.dd-scroll-stable');
-    expect(scrollViewport.classes()).not.toContain('snap-y');
-    expect(scrollViewport.classes()).not.toContain('snap-mandatory');
-
-    const fullModeRows = wrapper.findAll('[data-host-row]');
-    expect(fullModeRows.length).toBeGreaterThan(0);
-    expect(fullModeRows[0].classes()).not.toContain('snap-start');
-    expect(wrapper.find('[data-test="host-status-tail-spacer"]').exists()).toBe(false);
+  it('keeps the title and edit handle visible', () => {
+    const wrapper = mountWidget({ editMode: true });
+    const header = wrapper.get('[data-test="widget-header"]');
+    expect(header.text()).toContain('Hosts');
+    expect(header.find('.drag-handle').exists()).toBe(true);
   });
 
-  it('keeps two hosts in full mode at the default widget height', async () => {
+  it('names a disconnected host without an address and opens Servers from the row and header', async () => {
     const wrapper = mountWidget({
-      servers: makeServers(2),
+      servers: [makeServer({ status: 'disconnected', statusLabel: '', host: '' })],
     });
-
-    triggerResize(260);
-    await nextTick();
-
-    expect(wrapper.find('.dd-scroll-stable').exists()).toBe(true);
-    expect(wrapper.findAll('[data-host-row]')).toHaveLength(2);
-  });
-
-  it('switches to compact mode when three hosts cannot fully fit at the default widget height', async () => {
-    const wrapper = mountWidget({
-      servers: makeServers(3),
-    });
-
-    triggerResize(260);
-    await nextTick();
-
-    expect(wrapper.find('.dd-scroll-stable').exists()).toBe(false);
-    expect(wrapper.findAll('[data-host-row]')).toHaveLength(0);
-    expect(wrapper.find('h2').exists()).toBe(false);
-  });
-
-  it('returns to full mode when three hosts fit at a taller widget height', async () => {
-    const wrapper = mountWidget({
-      servers: makeServers(3),
-    });
-
-    triggerResize(400);
-    await nextTick();
-
-    expect(wrapper.find('.dd-scroll-stable').exists()).toBe(true);
-    expect(wrapper.findAll('[data-host-row]')).toHaveLength(3);
+    const row = wrapper.get('[data-host-row]');
+    expect(row.text()).toContain('Disconnected');
+    expect(row.find('[data-test="host-address"]').exists()).toBe(false);
+    await row.trigger('click');
+    await wrapper.get('[aria-label="View all"]').trigger('click');
+    expect(wrapper.emitted('viewAll')).toHaveLength(2);
   });
 });

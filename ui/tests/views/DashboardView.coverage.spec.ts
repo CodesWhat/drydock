@@ -243,9 +243,9 @@ describe('DashboardView coverage', () => {
 
   describe('responsive grid and customize panel', () => {
     it.each([
-      { mobile: true, narrow: true, margin: [8, 8] },
-      { mobile: false, narrow: true, margin: [8, 8] },
-      { mobile: false, narrow: false, margin: [8, 8] },
+      { mobile: true, narrow: true, margin: [14, 14] },
+      { mobile: false, narrow: true, margin: [14, 14] },
+      { mobile: false, narrow: false, margin: [14, 14] },
     ])('passes the $margin grid margin at mobile=$mobile narrow=$narrow', async (c) => {
       ui.isMobile.value = c.mobile;
       ui.windowNarrow.value = c.narrow;
@@ -433,7 +433,7 @@ describe('DashboardView coverage', () => {
       await flushPromises();
       const checkbox = wrapper
         .findAll('aside label')
-        .find((label) => label.text().includes('Recent Activity'))
+        .find((label) => label.text().includes('Recent activity'))
         ?.get('input');
       await checkbox?.setValue(true);
       await flushPromises();

@@ -4,7 +4,7 @@
     "loadFailed": "無法載入儀表板",
     "dragToReorder": "拖動以重新排序",
     "resizeWidget": "調整儀表板小工具大小",
-    "viewAll": "檢視全部 →",
+    "viewAll": "檢視全部",
     "editToggle": {
       "showWidgetPanel": "顯示小工具面板",
       "doneCustomizing": "完成自訂",
@@ -64,7 +64,7 @@
       "title": "主機狀態",
       "connected": "已連接",
       "disconnected": "已斷開",
-      "containerCount": "{running}/{total} 個容器"
+      "containerCount": "{total} 個中有 {running} 個正在執行"
     },
     "resourceUsage": {
       "title": "資源使用",
@@ -74,7 +74,10 @@
       "topCpu": "CPU 最高",
       "topMemory": "記憶體最高",
       "noCpuData": "無即時 CPU 資料",
-      "noMemoryData": "無即時記憶體資料"
+      "noMemoryData": "無即時記憶體資料",
+      "high": "使用率高",
+      "veryHigh": "使用率很高",
+      "memoryOf": "{used}，上限 {limit}"
     },
     "securityOverview": {
       "title": "安全概覽",
@@ -88,7 +91,8 @@
       "medium": "{count} 個中危",
       "low": "{count} 個低危",
       "topVulnerabilities": "主要漏洞",
-      "noVulnerabilities": "未報告任何漏洞"
+      "noVulnerabilities": "未報告任何漏洞",
+      "headline": "{total} 個映像中有 {issues} 個存在問題"
     },
     "updateBreakdown": {
       "title": "更新分佈",
@@ -99,7 +103,7 @@
       "containers": "容器",
       "containerDetail": "{running} 執行中 · {stopped} 已停止",
       "updatesAvailable": "可用更新",
-      "updateDetail": "{fresh} 新 · {mature} 穩定",
+      "updateDetail": "近 7 天新增 {fresh} 項 · 其他 {mature} 項",
       "securityIssues": "安全風險",
       "registries": "倉庫",
       "approvals": "審批",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} 個動作 · {notifications} 個通知",
       "watchers": "監看器",
       "watcherDetailHealthy": "全部已連線",
-      "watcherDetailDisconnected": "{healthy} 個已連線 · {disconnected} 個已中斷"
+      "watcherDetailDisconnected": "{healthy} 個已連線 · {disconnected} 個已中斷",
+      "approvalsShort": "核准",
+      "oldestApproval": "最早的請求：{age}",
+      "updatesShort": "更新"
     },
     "updateKind": {
       "major": "主要",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "最近活動",
-      "viewAudit": "檢視稽核日誌 →",
+      "viewAudit": "檢視稽核日誌",
       "loading": "正在載入活動...",
       "loadFailed": "無法載入最近活動",
       "empty": "尚無最近活動",
@@ -157,7 +164,9 @@
       "empty": "此期間沒有更新",
       "summary": "最近 {days} 天的更新結果：已套用 {applied}，失敗 {failed}，已回復 {rolledBack}。",
       "dayTitle": "{date}：已套用 {applied}，失敗 {failed}，已回復 {rolledBack}",
-      "date": "日期"
+      "date": "日期",
+      "today": "今天",
+      "updates": "{count} 項更新"
     }
   }
 }

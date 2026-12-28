@@ -38,6 +38,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
+- Dashboard widgets have colored headers, clearer summaries, and more room for updates, resource meters, and history. Summary cards fit two across on phones. Dashboard layouts remain customizable.
+
 - Containers now suggests fields and values as you type. Combine filters with free text and remove individual chips without clearing the rest ([#1999](https://github.com/CodesWhat/drydock/issues/1999)).
 - Inventory, Fleet, Automation and Activity now group related pages in the sidebar. The header keeps page tabs and shortcuts together. Settings tabs follow your role.
 - New dashboards put approvals first and show images and update history. Saved boards keep their positions. Preview a preset or close empty rows, then save or cancel.
