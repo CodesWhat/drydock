@@ -10,6 +10,7 @@ import Hub from '../../../registries/providers/hub/Hub.js';
 import * as registryStore from '../../../registry';
 import * as backupStore from '../../../store/backup';
 import { createMockRequest, createMockResponse } from '../../../test/helpers.js';
+import { createPullStream, openPullStream } from '../../../test/pull-stream.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import Docker from './Docker.js';
 
@@ -223,7 +224,7 @@ vi.mock('../../../registry', () => ({
         },
         pull: (image) => {
           if (image === 'test/test:1.2.3' || image === 'my-registry/test/test:4.5.6') {
-            return Promise.resolve();
+            return Promise.resolve(createPullStream());
           }
           return Promise.reject(new Error('Error when pulling image'));
         },
@@ -246,9 +247,6 @@ vi.mock('../../../registry', () => ({
               ],
             }),
         }),
-        modem: {
-          followProgress: (pullStream, res) => res(),
-        },
       },
     };
     return {
@@ -844,19 +842,14 @@ test('pull should throw error when error occurs', async () => {
   ).rejects.toThrowError('Error when pulling image');
 });
 
-test('pull should emit progress logs from followProgress events', async () => {
+test('pull should emit progress logs from pull progress events', async () => {
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((pullStream, done, onProgress) => {
-        onProgress({
-          id: 'layer-1',
-          status: 'Downloading',
-          progressDetail: { current: 50, total: 100 },
-        });
-        done(null, [{ id: 'layer-1', status: 'Download complete' }]);
-      }),
-    },
+    pull: vi.fn(async () =>
+      createPullStream(
+        { id: 'layer-1', status: 'Downloading', progressDetail: { current: 50, total: 100 } },
+        { id: 'layer-1', status: 'Download complete' },
+      ),
+    ),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
@@ -868,14 +861,13 @@ test('pull should emit progress logs from followProgress events', async () => {
   expect(logContainer.info).toHaveBeenCalledWith('Image test/test:1.2.3 pulled with success');
 });
 
-test('pull should throw error when followProgress reports an error', async () => {
+test('pull should throw error when the pull stream fails', async () => {
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((pullStream, done) => {
-        done(new Error('Pull progress failed'));
-      }),
-    },
+    pull: vi.fn(async () => {
+      const stream = openPullStream();
+      setImmediate(() => stream.destroy(new Error('Pull progress failed')));
+      return stream;
+    }),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
@@ -5249,8 +5241,7 @@ describe('executeSelfUpdate', () => {
     const dockerApi = {
       createContainer: vi.fn().mockResolvedValue(mockHelperContainer),
       getContainer: vi.fn(),
-      pull: vi.fn().mockResolvedValue(undefined),
-      modem: { followProgress: (_s, res) => res() },
+      pull: vi.fn(async () => createPullStream()),
     };
 
     const currentContainer = {

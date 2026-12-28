@@ -1,4 +1,5 @@
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
+import { createPullStream, openPullStream, pullResponseCases } from '../../../test/pull-stream.js';
 import {
   configurationValid,
   createMockLog,
@@ -19,74 +20,63 @@ afterEach(() => {
   docker.configuration = { ...configurationValid };
 });
 
-async function createStreamingDockerApi(events: unknown[]) {
-  const { default: Dockerode } = await vi.importActual<typeof import('dockerode')>('dockerode');
-  const { modem } = new Dockerode({ socketPath: '/var/run/docker.sock' });
-  const stream = Readable.from(events.map((event) => `${JSON.stringify(event)}\r\n`));
-  return { pull: vi.fn().mockResolvedValue(stream), modem };
+function createStreamingDockerApi(stream: Readable) {
+  return { pull: vi.fn().mockResolvedValue(stream) };
 }
 
-function expectPullFailed(logContainer, message: string) {
-  expect(logContainer.warn).toHaveBeenCalledWith(`Error when pulling image a/b:1 (${message})`);
-  expect(logContainer.info).not.toHaveBeenCalledWith('Image a/b:1 pulled with success');
-}
-
-test('a terminal error in a real progress stream rejects the pull', async () => {
-  const dockerApi = await createStreamingDockerApi([
-    { status: 'Pulling from a/b', id: '1' },
-    { errorDetail: { message: 'manifest unknown' }, error: 'manifest unknown' },
-  ]);
+test.each(pullResponseCases())('a pull handles $name', async ({ open, error }) => {
+  const stream = open();
   const logContainer = createMockLog('info', 'warn', 'debug');
+  const pull = docker.pullImage(createStreamingDockerApi(stream), undefined, 'a/b:1', logContainer);
 
-  await expect(docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer)).rejects.toThrow(
-    'manifest unknown',
-  );
-  expectPullFailed(logContainer, 'manifest unknown');
-  expect(getPullPacingState('docker.io')).toMatchObject({ active: 0, blockedUntil: undefined });
+  if (error) {
+    await expect(pull).rejects.toThrow(error);
+    expect(stream.destroyed).toBe(true);
+    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining(error));
+    expect(logContainer.info).not.toHaveBeenCalledWith('Image a/b:1 pulled with success');
+  } else {
+    await expect(pull).resolves.toBeUndefined();
+    expect(logContainer.info).toHaveBeenCalledWith('Image a/b:1 pulled with success');
+    expect(logContainer.debug).toHaveBeenCalledWith('Pull progress for a/b:1: Pull complete');
+  }
+  expect(getPullPacingState('docker.io').active).toBe(0);
 });
 
-test('a progress event error rejects without waiting for the stream to end', async () => {
-  const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((_stream, _done, onProgress) => {
-        onProgress({ error: 'unexpected EOF' });
-        onProgress({ status: 'late' });
-      }),
-    },
+test('a split GHCR rate limit message waits 1ms, not the fallback backoff', async () => {
+  vi.useFakeTimers();
+  try {
+    const { open } = pullResponseCases().find(({ name }) => name.startsWith('a multibyte')) as {
+      open: () => Readable;
+    };
+    const logContainer = createMockLog('info', 'warn', 'debug');
+
+    await expect(
+      docker.pullImage(createStreamingDockerApi(open()), undefined, 'a/b:1', logContainer),
+    ).rejects.toThrow('toomanyrequests');
+
+    expect(getPullPacingState('docker.io').blockedUntil).toBe(Date.now() + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('the failed stream is destroyed before the next pull gets the slot', async () => {
+  docker.configuration = { ...configurationValid, pullconcurrency: 1 };
+  const first = openPullStream('{"error":"denied"}\n');
+  let firstDestroyedAtSecondPull: boolean | undefined;
+  const second = {
+    pull: vi.fn(async () => {
+      firstDestroyedAtSecondPull = first.destroyed;
+      return createPullStream();
+    }),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
-  await expect(docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer)).rejects.toThrow(
-    'unexpected EOF',
-  );
-  expectPullFailed(logContainer, 'unexpected EOF');
-});
+  const failed = expect(
+    docker.pullImage(createStreamingDockerApi(first), undefined, 'a/b:1', logContainer),
+  ).rejects.toThrow('denied');
+  await docker.pullImage(second, undefined, 'a/c:1', logContainer);
 
-test('an error found only in the pull output rejects the pull', async () => {
-  const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((_stream, done) => done(null, [{ error: 'no space left on device' }])),
-    },
-  };
-  const logContainer = createMockLog('info', 'warn', 'debug');
-
-  await expect(docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer)).rejects.toThrow(
-    'no space left on device',
-  );
-  expectPullFailed(logContainer, 'no space left on device');
-});
-
-test('a toomanyrequests stream error backs off the registry', async () => {
-  const dockerApi = await createStreamingDockerApi([
-    { error: 'toomanyrequests: retry-after: 30s, allowed: 44000/minute' },
-  ]);
-  const logContainer = createMockLog('info', 'warn', 'debug');
-
-  await expect(docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer)).rejects.toThrow(
-    'toomanyrequests',
-  );
-  expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('throttled image pulls'));
-  expect(getPullPacingState('docker.io').blockedUntil).toBeGreaterThan(Date.now());
+  await failed;
+  expect(firstDestroyedAtSecondPull).toBe(true);
 });

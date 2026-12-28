@@ -1,3 +1,4 @@
+import { openPullStream } from '../../../test/pull-stream.js';
 import {
   configurationValid,
   createMockLog,
@@ -88,19 +89,14 @@ describe('pull completion', () => {
   });
 
   test('a finished pull that reports no output at all still completes', async () => {
-    const callbacks: { done?: (error: unknown, output?: unknown) => void } = {};
+    const stream = openPullStream();
     const dockerApi = {
-      pull: vi.fn().mockResolvedValue({ destroy: vi.fn() }),
-      modem: {
-        followProgress: vi.fn((_stream, done) => {
-          callbacks.done = done;
-        }),
-      },
+      pull: vi.fn().mockResolvedValue(stream),
     };
     const logContainer = logs();
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer);
     await vi.advanceTimersByTimeAsync(0);
-    expect(() => callbacks.done?.(null, undefined)).not.toThrow();
+    stream.end();
     await expect(pull).resolves.toBeUndefined();
     expect(logContainer.debug).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith('Image a/b:1 pulled with success');
@@ -115,12 +111,11 @@ describe('pull concurrency default', () => {
     docker.configuration = { ...configurationValid, pullconcurrency: undefined } as never;
     const finish: Array<() => void> = [];
     const dockerApi = {
-      pull: vi.fn().mockResolvedValue({ destroy: vi.fn() }),
-      modem: {
-        followProgress: vi.fn((_stream, done) => {
-          finish.push(() => done(null, []));
-        }),
-      },
+      pull: vi.fn(async () => {
+        const stream = openPullStream();
+        finish.push(() => stream.end());
+        return stream;
+      }),
     };
     const logContainer = logs();
     const waitMessage = 'Pull image a/b:3 is waiting for a docker.io pull slot';

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { createPullStream } from '../../../test/pull-stream.js';
 import { attachCreatedContainerCandidate } from './created-container-candidate.js';
+import Docker from './Docker.js';
 
 const {
   mockGetInProgressOperationByContainerIdentity,
@@ -1089,22 +1091,35 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
-  test('execute leaves the container untouched when the pull fails', async () => {
+  test('execute leaves the container untouched when the real pull reports an error', async () => {
+    const docker = new Docker();
+    docker.configuration = { pullconcurrency: 1, pulltimeout: 1000 } as never;
     const stopContainer = vi.fn();
     const removeContainer = vi.fn();
     const createReplacement = vi.fn();
     const executor = createExecutor({
-      pullImage: vi.fn().mockRejectedValue(new Error('manifest unknown')),
+      pullImage: docker.pullImage.bind(docker),
       stopContainer,
       removeContainer,
       createContainer: createReplacement,
     });
     const context = createContext();
+    Object.assign(context.dockerApi, {
+      pull: vi.fn(async () => createPullStream({ errorDetail: { message: 'manifest unknown' } })),
+    });
 
     await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
       'manifest unknown',
     );
 
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'op-1',
+      expect.objectContaining({
+        status: 'failed',
+        phase: 'pull-failed',
+        lastError: 'manifest unknown',
+      }),
+    );
     expect(context.currentContainer.rename).not.toHaveBeenCalled();
     expect(stopContainer).not.toHaveBeenCalled();
     expect(removeContainer).not.toHaveBeenCalled();

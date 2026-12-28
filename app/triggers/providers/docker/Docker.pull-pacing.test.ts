@@ -1,3 +1,4 @@
+import { openPullStream } from '../../../test/pull-stream.js';
 import {
   configurationValid,
   createMockLog,
@@ -9,16 +10,11 @@ import { getPullPacingState, resetPullPacing } from './pull-pacing.js';
 registerCommonDockerBeforeEach();
 
 function deferredPull() {
-  let finish: (error?: Error) => void = () => undefined;
+  const stream = openPullStream();
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((_stream, done) => {
-        finish = (error) => done(error ?? null, []);
-      }),
-    },
+    pull: vi.fn().mockResolvedValue(stream),
   };
-  return { dockerApi, finish: (error?: Error) => finish(error) };
+  return { dockerApi, finish: () => stream.end() };
 }
 
 beforeEach(() => {
@@ -81,7 +77,6 @@ test('a 429 pull error defers the next pull on that registry', async () => {
         headers: { 'retry-after': '20' },
       }),
     ),
-    modem: { followProgress: vi.fn() },
   };
   await expect(docker.pullImage(failing, undefined, 'a/b:1', logContainer)).rejects.toThrow(
     'toomanyrequests',
@@ -120,7 +115,6 @@ test('a non-throttle failure does not back off the registry', async () => {
   const logContainer = createMockLog('info', 'warn', 'debug');
   const failing = {
     pull: vi.fn().mockRejectedValue(new Error('manifest unknown')),
-    modem: { followProgress: vi.fn() },
   };
   await expect(docker.pullImage(failing, undefined, 'a/b:1', logContainer)).rejects.toThrow(
     'manifest unknown',

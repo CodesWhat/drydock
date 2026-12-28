@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
-import { findPullStreamError } from '../../docker/pull-stream-error.js';
+import { destroyPullStream, type PullStream, readPullStream } from '../../docker/pull-stream.js';
 import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
@@ -172,10 +172,6 @@ interface DockerScannerClient {
   };
   modem: {
     demuxStream: (stream: DockerScannerStream, stdout: Writable, stderr: Writable) => void;
-    followProgress: (
-      stream: unknown,
-      callback: (error: Error | null, output?: unknown) => void,
-    ) => void;
   };
   pull: (
     image: string,
@@ -715,6 +711,8 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       return existingPull;
     }
 
+    let pullStream: PullStream | undefined;
+    let timedOut = false;
     const rawPull = new Promise<void>((resolve, reject) => {
       options.client.pull(
         image,
@@ -728,26 +726,27 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
             reject(new Error('Docker image pull returned no progress stream'));
             return;
           }
-          try {
-            options.client.modem.followProgress(stream, (progressError, output) => {
-              const pullError = progressError ?? findPullStreamError(output);
-              if (pullError) {
-                reject(pullError);
-                return;
-              }
-              resolve();
-            });
-          } catch (followError: unknown) {
-            reject(followError);
+          pullStream = stream as PullStream;
+          if (timedOut) {
+            destroyPullStream(pullStream);
+            return;
           }
+          readPullStream(pullStream).then(resolve, reject);
         },
       );
     });
     const timeout = waitForTimeout(timeoutMs);
-    const pullPromise = Promise.race([rawPull, timeout.promise]).finally(() => {
-      timeout.clear();
-      pullsInFlight.delete(image);
-    });
+    const pullPromise = Promise.race([rawPull, timeout.promise])
+      .catch((error: unknown) => {
+        // The reader destroys its own failures, so this is for the timeout.
+        timedOut = true;
+        destroyPullStream(pullStream);
+        throw error;
+      })
+      .finally(() => {
+        timeout.clear();
+        pullsInFlight.delete(image);
+      });
     pullsInFlight.set(image, pullPromise);
     return pullPromise;
   }
