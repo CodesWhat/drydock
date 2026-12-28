@@ -4,7 +4,7 @@
     "loadFailed": "대시보드를 불러오지 못했습니다",
     "dragToReorder": "드래그하여 순서 변경",
     "resizeWidget": "대시보드 위젯 크기 조절",
-    "viewAll": "모두 보기 →",
+    "viewAll": "모두 보기",
     "editToggle": {
       "showWidgetPanel": "위젯 패널 표시",
       "doneCustomizing": "사용자 지정 완료",
@@ -64,7 +64,7 @@
       "title": "호스트 상태",
       "connected": "연결됨",
       "disconnected": "연결 해제됨",
-      "containerCount": "{running}/{total}개 컨테이너"
+      "containerCount": "{total}개 중 {running}개 실행 중"
     },
     "resourceUsage": {
       "title": "리소스 사용량",
@@ -74,7 +74,10 @@
       "topCpu": "CPU 상위",
       "topMemory": "메모리 상위",
       "noCpuData": "실시간 CPU 데이터 없음",
-      "noMemoryData": "실시간 메모리 데이터 없음"
+      "noMemoryData": "실시간 메모리 데이터 없음",
+      "high": "높은 사용률",
+      "veryHigh": "매우 높은 사용률",
+      "memoryOf": "{limit} 중 {used}"
     },
     "securityOverview": {
       "title": "보안 개요",
@@ -88,7 +91,8 @@
       "medium": "{count}개 중간",
       "low": "{count}개 낮음",
       "topVulnerabilities": "주요 취약점",
-      "noVulnerabilities": "취약점 없음"
+      "noVulnerabilities": "취약점 없음",
+      "headline": "이미지 {total}개 중 {issues}개에 문제 있음"
     },
     "updateBreakdown": {
       "title": "업데이트 분류",
@@ -99,7 +103,7 @@
       "containers": "컨테이너",
       "containerDetail": "{running} 실행 중 · {stopped} 중지됨",
       "updatesAvailable": "사용 가능한 업데이트",
-      "updateDetail": "{fresh} 신규 · {mature} 기존",
+      "updateDetail": "최근 7일 신규 {fresh}개 · 기타 {mature}개",
       "securityIssues": "보안 문제",
       "registries": "레지스트리",
       "approvals": "승인",
@@ -109,7 +113,10 @@
       "triggerDetail": "액션 {actions}개 · 알림 {notifications}개",
       "watchers": "워처",
       "watcherDetailHealthy": "모두 연결됨",
-      "watcherDetailDisconnected": "{healthy}개 연결됨 · {disconnected}개 연결 끊김"
+      "watcherDetailDisconnected": "{healthy}개 연결됨 · {disconnected}개 연결 끊김",
+      "approvalsShort": "승인",
+      "oldestApproval": "가장 오래된 요청: {age}",
+      "updatesShort": "업데이트"
     },
     "updateKind": {
       "major": "메이저",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "최근 활동",
-      "viewAudit": "감사 로그 보기 →",
+      "viewAudit": "감사 로그 보기",
       "loading": "활동 불러오는 중...",
       "loadFailed": "최근 활동을 불러오지 못했습니다",
       "empty": "최근 활동이 없습니다",
@@ -157,7 +164,9 @@
       "empty": "이 기간에 업데이트가 없습니다",
       "summary": "최근 {days}일 업데이트 결과: 적용 {applied}건, 실패 {failed}건, 롤백 {rolledBack}건.",
       "dayTitle": "{date}: 적용 {applied}건, 실패 {failed}건, 롤백 {rolledBack}건",
-      "date": "날짜"
+      "date": "날짜",
+      "today": "오늘",
+      "updates": "업데이트 {count}건"
     }
   }
 }

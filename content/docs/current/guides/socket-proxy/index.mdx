@@ -228,6 +228,45 @@ rules:
     action: allow
 ```
 
+**Image builds.** [Image builds](/docs/api/builds) are off by default. When you turn them on, a watcher behind a proxy needs these calls:
+
+| Call | Used for |
+| --- | --- |
+| `GET /_ping` | Read which builder the daemon has (the config above already allows it) |
+| `POST /build` | Run the build |
+| `POST /build/cancel` | Stop a running build |
+| `POST /session` | Hand BuildKit registry logins and build secrets while it builds |
+| `POST /images/{name}/tag` | Give the built image its name |
+| `POST /images/{name}/push` | Push the built image to a registry |
+
+Put these above the final deny rule, and add the settings with them. A build runs whatever its Dockerfile says, so this is a much wider grant than the update rules.
+
+```yaml title="sockguard-build.yaml"
+# The BuildKit session is a tunnel sockguard can't inspect.
+insecure_accept_opaque_buildkit_tunnels: true
+# A push sends image contents off the host.
+insecure_allow_read_exfiltration: true
+request_body:
+  build:
+    # Dockerfiles with RUN lines.
+    allow_run_instructions: true
+    # Git sources. Leave it false to build inline Dockerfiles only.
+    allow_remote_context: true
+rules:
+  - match: { method: POST, path: "/build" }
+    action: allow
+  - match: { method: POST, path: "/build/cancel" }
+    action: allow
+  - match: { method: POST, path: "/session" }
+    action: allow
+  - match: { method: POST, path: "/images/**/tag" }
+    action: allow
+  - match: { method: POST, path: "/images/**/push" }
+    action: allow
+```
+
+Without the `/session` rule, builds still run but pull private base images anonymously, and builds with secrets or a Git login fail. To limit where a push can go, set `request_body.image_push.allowed_registries`.
+
 **Self-update and post-start hooks.** Updating Drydock itself, and running a Compose `post_start` hook, create an exec inside a container. Drydock uses these calls:
 
 | Call | Used for |

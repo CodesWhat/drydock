@@ -32,6 +32,8 @@ const { mockContainerActionsEnabled, mockConfirmRequire, mockToast } = vi.hoiste
 vi.mock('@/composables/useServerFeatures', () => ({
   useServerFeatures: () => ({
     containerActionsEnabled: computed(() => mockContainerActionsEnabled.value),
+    featureFlags: { value: { imagebuilds: false } },
+    isFeatureEnabled: () => false,
   }),
 }));
 
@@ -193,6 +195,7 @@ describe('ImagesView', () => {
     expect(downloadTextFile).not.toHaveBeenCalled();
 
     await editor.setValue('FROM scratch\n# é');
+    expect(wrapper.text()).toContain(i18n.global.t('dockerTools.preview', { lines: 2, bytes: 17 }));
     await download.trigger('click');
     const error = wrapper.get('[data-test="editor-error"]');
     expect(error.attributes('role')).toBe('alert');
@@ -209,6 +212,26 @@ describe('ImagesView', () => {
     expect(downloadTextFile).toHaveBeenNthCalledWith(2, 'Dockerfile', 'FROM scratch\n# édité');
     expect(downloadTextFile).toHaveBeenNthCalledWith(3, 'Dockerfile', 'FROM scratch\n# édité');
     wrapper.unmount();
+  });
+
+  it('lets a viewer download a local draft when server-side builds are off and inventory is unavailable', async () => {
+    actAs('viewer');
+    mockGetImages.mockRejectedValueOnce(new Error('Inventory offline'));
+    vi.mocked(downloadTextFile).mockReturnValue(true);
+    const wrapper = await mountImagesView();
+    try {
+      expect(wrapper.text()).toContain('Inventory offline');
+      await wrapper.get('[data-test="editor-open"]').trigger('click');
+      await wrapper.get('#image-dockerfile').setValue('FROM scratch');
+      await wrapper.get('[data-test="editor-download"]').trigger('click');
+      expect(downloadTextFile).toHaveBeenCalledExactlyOnceWith('Dockerfile', 'FROM scratch');
+      expect(getImages).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(pruneImages).not.toHaveBeenCalled();
+    } finally {
+      resetAuthority();
+      wrapper.unmount();
+    }
   });
 
   beforeEach(() => {

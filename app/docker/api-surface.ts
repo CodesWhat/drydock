@@ -65,6 +65,18 @@ export const DOCKER_API_OPERATIONS: Record<string, DockerApiOperation> = {
   'network.connect': { tier: 'update', endpoints: [ep('POST', '/networks/{id}/connect')] },
 };
 
+// What image builds call. Part of the surface, but kept out of the bridge
+// allowlist above: builds run on hosts Drydock reaches directly, so an agent
+// bridge must refuse these.
+export const DOCKER_BUILD_OPERATIONS: Record<string, { endpoints: DockerApiEndpoint[] }> = {
+  'api.ping': { endpoints: [ep('GET', '/_ping')] },
+  'api.build': { endpoints: [ep('POST', '/build')] },
+  'api.cancelBuild': { endpoints: [ep('POST', '/build/cancel')] },
+  'api.session': { endpoints: [ep('POST', '/session')] },
+  'image.tag': { endpoints: [ep('POST', '/images/{name}/tag')] },
+  'image.push': { endpoints: [ep('POST', '/images/{name}/push')] },
+};
+
 const API_VERSION_PREFIX = /^\/v\d+\.\d+(?=\/)/;
 // Anything that is not a plain, printable, unambiguous path character: control,
 // format (including bidi) and whitespace characters of any script, backslashes,

@@ -122,7 +122,7 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 | --- | --- | --- |
 | **v1.8** | 稳定版 | SQLite 存储、审批队列、`drydock.yml`、分组策略、API 密钥、双因素登录 |
 | **v1.9** | 稳定版 | 用户账户与角色、状态告警、静默时段、WUD 和 Watchtower 迁移工具、更多提供程序 |
-| **v1.10** | 开发中 | 卷浏览器、网络拓扑图、[跨主机依赖](https://github.com/CodesWhat/drydock/discussions/219)、[env 文件中的 Compose 标签](https://github.com/CodesWhat/drydock/discussions/1831)、[容器搜索过滤器](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | 开发中 | [构建镜像](https://github.com/CodesWhat/drydock/discussions/1460)、卷浏览器、网络拓扑图、[跨主机依赖](https://github.com/CodesWhat/drydock/discussions/219)、[env 文件中的 Compose 标签](https://github.com/CodesWhat/drydock/discussions/1831)、[容器搜索过滤器](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | 规划中 | Swarm 和 Kubernetes 监视器、Web 终端、LDAP/AD |
 
 本路线图涵盖未来一年，至 2027 年 10 月。所有版本记录见 [`CHANGELOG.md`](CHANGELOG.md) 和[发布页面](https://github.com/CodesWhat/drydock/releases)。

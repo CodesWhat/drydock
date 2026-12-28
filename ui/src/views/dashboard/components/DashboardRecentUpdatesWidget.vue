@@ -1,102 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppIconButton from '@/components/AppIconButton.vue';
 import AppStatusIndicator from '@/components/AppStatusIndicator.vue';
 import ContainerLinkActions from '@/components/containers/ContainerLinkActions.vue';
-import { useBreakpoints } from '@/composables/useBreakpoints';
+import { registryLookup } from '@/components/containers/registry-link';
 import { useNow } from '@/composables/useNow';
 import { formatLiftCountdown } from '@/composables/useUpdateStatus';
 import { findMaturityLiftableAt } from '@/utils/update-eligibility';
-import type { DashboardUpdateSequenceEntry, RecentUpdateRow, UpdateKind } from '../dashboardTypes';
+import {
+  type DashboardUpdateSequenceEntry,
+  type RecentUpdateRow,
+  UPDATE_KIND_TEXT_COLORS,
+  type UpdateKind,
+} from '../dashboardTypes';
+import DashboardWidgetHeader from './DashboardWidgetHeader.vue';
 
 const { t } = useI18n();
-const { isMobile } = useBreakpoints();
-const containerWidth = ref(Infinity);
-const narrow = computed(() => isMobile.value || containerWidth.value < 680);
-
-const tableColumns = computed(() =>
-  narrow.value
-    ? [
-        {
-          key: 'container',
-          label: t('dashboardView.recentUpdates.columns.container'),
-          sortable: false,
-          size: 180,
-          minSize: 116,
-          maxSize: 420,
-          flex: 1,
-        },
-        {
-          key: 'type',
-          label: t('dashboardView.recentUpdates.columns.type'),
-          sortable: false,
-          size: 130,
-          minSize: 42,
-          maxSize: 150,
-        },
-        {
-          key: 'actions',
-          label: t('dashboardView.recentUpdates.columns.actions'),
-          sortable: false,
-          align: 'text-center',
-          size: 120,
-          minSize: 96,
-          maxSize: 160,
-        },
-      ]
-    : [
-        {
-          key: 'icon',
-          label: '',
-          icon: true,
-          // 52 = 28px ContainerIcon (rendered in the `cell-icon` slot below via
-          // <ContainerIcon :icon="row.icon" :size="28" />) + 20px pl-5 padding DataTable
-          // hardcodes for icon columns + 4px breathing room. Was 42 until the icon cell gained
-          // `overflow-hidden` (commit 9b017a99): a 42-20=22px content box clipped the 28px icon
-          // ~6px. Same formula as the Containers icon column fix in useColumnVisibility.ts
-          // (56 = 32px icon + 20px + 4px) — this icon is 28px, not 32px, so the total is smaller.
-          size: 52,
-          minSize: 52,
-          maxSize: 52,
-        },
-        {
-          key: 'container',
-          label: t('dashboardView.recentUpdates.columns.container'),
-          sortable: false,
-          size: 260,
-          minSize: 180,
-          maxSize: 460,
-          flex: 1,
-        },
-        {
-          key: 'version',
-          label: t('dashboardView.recentUpdates.columns.version'),
-          sortable: false,
-          align: 'text-center',
-          size: 180,
-          minSize: 140,
-          maxSize: 260,
-        },
-        {
-          key: 'type',
-          label: t('dashboardView.recentUpdates.columns.type'),
-          sortable: false,
-          size: 110,
-          minSize: 90,
-          maxSize: 150,
-        },
-        {
-          key: 'actions',
-          label: t('dashboardView.recentUpdates.columns.actions'),
-          sortable: false,
-          align: 'text-center',
-          size: 220,
-          minSize: 180,
-          maxSize: 260,
-        },
-      ],
-);
 
 interface Props {
   dashboardUpdateAllInProgress: boolean;
@@ -105,22 +25,16 @@ interface Props {
   dashboardUpdatingById: Map<string, true>;
   dashboardUpdateSequence: Map<string, DashboardUpdateSequenceEntry>;
   editMode: boolean;
-  getUpdateKindColor: (kind: UpdateKind | null) => string;
-  getUpdateKindIcon: (kind: UpdateKind | null) => string;
-  getUpdateKindMutedColor: (kind: UpdateKind | null) => string;
   pendingUpdatesCount: number;
   recentUpdates: RecentUpdateRow[];
   updatesAllowed: boolean;
 }
 
 const props = defineProps<Props>();
+const displayRows = computed(() => props.recentUpdates.filter(getDashboardRecentUpdateRowKey));
 
-function getUpdateKindTone(kind: UpdateKind | null) {
-  if (kind === 'major') return 'danger';
-  if (kind === 'minor') return 'warning';
-  if (kind === 'patch') return 'primary';
-  if (kind === 'digest') return 'neutral';
-  return 'neutral';
+function getUpdateKindTextColor(kind: UpdateKind | null): string {
+  return (kind && UPDATE_KIND_TEXT_COLORS[kind]) || 'var(--dd-text-muted)';
 }
 
 const dashboardUpdateSequenceHeadPosition = computed<number | null>(() => {
@@ -137,13 +51,11 @@ const nowMs = useNow(60_000, () =>
   props.recentUpdates.some((row) => getRowMaturityLiftableAt(row)),
 );
 
-function getRowMaturityLiftableAt(row: object): string | undefined {
-  return (row as { status?: unknown }).status === 'maturity-blocked'
-    ? findMaturityLiftableAt(row as Record<string, unknown>)
-    : undefined;
+function getRowMaturityLiftableAt(row: RecentUpdateRow): string | undefined {
+  return row.status === 'maturity-blocked' ? findMaturityLiftableAt({ ...row }) : undefined;
 }
 
-function getRowMaturityCountdown(row: object): string | undefined {
+function getRowMaturityCountdown(row: RecentUpdateRow): string | undefined {
   const liftableAt = getRowMaturityLiftableAt(row);
   if (!liftableAt) {
     return undefined;
@@ -162,18 +74,16 @@ const isDashboardBulkUpdateLocked = computed(
     props.recentUpdates.some((row) => row.status === 'queued' || row.status === 'updating'),
 );
 
-function getDashboardRecentUpdateRowKey(row: Record<string, unknown>) {
-  const id = row.id as string | undefined;
-  const name = row.name as string | undefined;
-  return id || name;
+function getDashboardRecentUpdateRowKey(row: RecentUpdateRow) {
+  return row.id || row.name;
 }
 
-function getRowSequence(row: Record<string, unknown>) {
+function getRowSequence(row: RecentUpdateRow) {
   const key = getDashboardRecentUpdateRowKey(row);
   return key ? props.dashboardUpdateSequence.get(key) : undefined;
 }
 
-function getRowUpdateState(row: Record<string, unknown>): 'queued' | 'updating' | null {
+function getRowUpdateState(row: RecentUpdateRow): 'queued' | 'updating' | null {
   const localSequence = getRowSequence(row);
   if (localSequence) {
     return dashboardUpdateSequenceHeadPosition.value === localSequence.position
@@ -181,40 +91,35 @@ function getRowUpdateState(row: Record<string, unknown>): 'queued' | 'updating' 
       : 'queued';
   }
 
-  const status = row.status as string | undefined;
+  const { id, status } = row;
   if (status === 'queued' || status === 'updating') {
     return status;
   }
 
-  const id = row.id as string;
-  if (
-    status === 'updating' ||
-    props.dashboardUpdateInProgress === id ||
-    props.dashboardUpdatingById.has(id)
-  ) {
+  if (props.dashboardUpdateInProgress === id || props.dashboardUpdatingById.has(id)) {
     return 'updating';
   }
 
   return null;
 }
 
-function isRowUpdating(row: Record<string, unknown>): boolean {
+function isRowUpdating(row: RecentUpdateRow): boolean {
   return getRowUpdateState(row) === 'updating';
 }
 
-function isRowQueued(row: Record<string, unknown>): boolean {
+function isRowQueued(row: RecentUpdateRow): boolean {
   return getRowUpdateState(row) === 'queued';
 }
 
-function getRowUpdateLabel(row: Record<string, unknown>): string {
+function getRowUpdateLabel(row: RecentUpdateRow): string {
   return isRowQueued(row)
     ? t('dashboardView.recentUpdates.status.queued')
     : t('dashboardView.recentUpdates.status.updating');
 }
 
-function getRowClass(row: Record<string, unknown>): string {
+function getRowClass(row: RecentUpdateRow): string {
   if (isRowUpdating(row) || isRowQueued(row)) {
-    return 'dd-row-updating pointer-events-none transition-opacity duration-300';
+    return 'dd-row-updating pointer-events-none opacity-60 transition-opacity duration-300';
   }
   return '';
 }
@@ -242,296 +147,207 @@ function handleRowClick(row: RecentUpdateRow) {
   emit('openContainer', row);
 }
 
-const rootEl = ref<HTMLElement | null>(null);
-const containerHeight = ref(999);
+// Rows whose source, release note and registry links are open.
+const openLinkRows = ref(new Set<string>());
 
-let observer: ResizeObserver | null = null;
+function toggleLinks(id: string) {
+  const next = new Set(openLinkRows.value);
+  if (!next.delete(id)) next.add(id);
+  openLinkRows.value = next;
+}
 
-onMounted(() => {
-  if (!rootEl.value) return;
-  observer = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      containerHeight.value = entry.contentRect.height;
-      containerWidth.value = entry.contentRect.width;
-    }
-  });
-  observer.observe(rootEl.value);
-});
+function hasLinks(row: RecentUpdateRow): boolean {
+  return Boolean(
+    row.releaseNotes ||
+      row.currentReleaseNotes ||
+      row.releaseLink ||
+      row.sourceRepo ||
+      registryLookup(row.registry, row.registryName, row.registryUrl),
+  );
+}
 
-onBeforeUnmount(() => {
-  observer?.disconnect();
-});
+function policyStatus(status: RecentUpdateRow['status']): string {
+  switch (status) {
+    case 'snoozed':
+      return t('containerComponents.updateStatus.conditions.snoozed');
+    case 'skipped':
+      return t('containerComponents.groupedViews.skippedLabel');
+    case 'maturity-blocked':
+      return t('containerComponents.updateStatus.conditions.maturity-not-reached');
+    default:
+      return '';
+  }
+}
 
-// Progressive collapse thresholds
-const showHeader = ref(true);
-
-watchEffect(() => {
-  const h = containerHeight.value;
-  showHeader.value = h >= 200;
-});
-
-function updateKindLabel(kind?: string): string {
-  if (!kind) return t('common.unknown');
+function updateKindLabel(kind: UpdateKind | null): string {
+  if (!kind || !Object.hasOwn(UPDATE_KIND_TEXT_COLORS, kind)) return t('common.unknown');
   return t(`dashboardView.updateKind.${kind}`);
 }
 </script>
 
 <template>
   <div
-    ref="rootEl"
     :aria-label="t('dashboardView.recentUpdates.widgetAria')"
-    class="dashboard-widget xl:col-span-2 dd-rounded overflow-hidden min-w-0 flex flex-col"
+    class="dashboard-widget dd-rounded overflow-hidden min-w-0 flex flex-col"
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
+    <DashboardWidgetHeader
+      :title="t('dashboardView.recentUpdates.title')"
+      icon="recent-updates"
+      :edit-mode="editMode"
+      :view-all-label="t('dashboardView.viewAll')"
+      @view-all="handleViewAll">
+      <AppButton
+        v-can="'containers:update'"
+        v-if="updatesAllowed && pendingUpdatesCount > 0"
+        data-test="dashboard-update-all-btn"
+        size="compact"
+        variant="plain"
+        weight="semibold"
+        class="inline-flex items-center justify-center gap-1.5 min-h-11 min-w-11 md:min-h-7 md:min-w-7 whitespace-nowrap dd-text"
+        :style="{ backgroundColor: 'var(--dd-bg-card)' }"
+        :disabled="isDashboardBulkUpdateLocked"
+        :aria-label="t('dashboardView.recentUpdates.updateAll', { count: pendingUpdatesCount })"
+        @click="handleConfirmUpdateAll">
+        <AppIcon v-if="dashboardUpdateAllInProgress" name="spinner" :size="12" class="dd-spin" />
+        <AppIcon v-else name="cloud-download" :size="14" class="hidden @max-[20rem]/widget:block" />
+        <span class="@max-[20rem]/widget:hidden">{{ t('dashboardView.recentUpdates.updateAll', { count: pendingUpdatesCount }) }}</span>
+      </AppButton>
+    </DashboardWidgetHeader>
 
-    <!-- Header — hides when compact -->
-    <div v-if="showHeader" class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
-      <div class="flex items-center gap-2">
-        <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
-        <AppIcon name="recent-updates" :size="14" class="text-drydock-secondary" />
-        <h2 class="dd-text-heading-section dd-text">
-          {{ t('dashboardView.recentUpdates.title') }}
-        </h2>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <AppButton
-          v-can="'containers:update'"
-          v-if="updatesAllowed && pendingUpdatesCount > 0"
-          data-test="dashboard-update-all-btn"
-          size="compact"
-          :variant="isDashboardBulkUpdateLocked ? 'muted-subtle' : 'success'"
-          weight="semibold"
-          type="button"
-          class="inline-flex items-center justify-center"
-          :class="isDashboardBulkUpdateLocked ? 'cursor-not-allowed' : ''"
-          :disabled="isDashboardBulkUpdateLocked"
-          @click="handleConfirmUpdateAll">
-          <AppIcon
-            :name="dashboardUpdateAllInProgress ? 'spinner' : 'cloud-download'"
-            :size="11"
-            class="mr-1"
-            :class="dashboardUpdateAllInProgress ? 'dd-spin' : ''" />
-          {{ t('dashboardView.recentUpdates.updateAll') }}
-        </AppButton>
-        <AppButton
-          size="compact"
-          variant="link-secondary"
-          weight="medium"
-          type="button"
-          class="text-2xs-plus font-medium text-drydock-secondary hover:underline"
-          @click="handleViewAll">
-          {{ t('dashboardView.viewAll') }}
-        </AppButton>
-      </div>
+    <div
+      v-if="dashboardUpdateError"
+      data-test="dashboard-update-error"
+      class="mx-3.5 mt-2 px-3 py-2 text-2xs-plus dd-rounded"
+      :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
+      {{ dashboardUpdateError }}
     </div>
 
-    <!-- Full view: error banner + data table -->
-    <template v-if="showHeader">
-      <div
-        v-if="dashboardUpdateError"
-        data-test="dashboard-update-error"
-        class="mx-3 sm:mx-5 mt-3 px-3 py-2 text-2xs-plus dd-rounded"
-        :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-        {{ dashboardUpdateError }}
+    <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable dd-touch-scroll px-3.5 py-1.5">
+      <div v-if="displayRows.length === 0" class="py-4 text-center text-2xs-plus dd-text-muted">
+        {{ t('dashboardView.recentUpdates.noUpdates') }}
       </div>
-
-      <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable" :class="{ 'mobile-updates-table': narrow }">
-        <DataTable
-          :columns="tableColumns"
-          storage-key="dashboard-recent-updates"
-          :rows="recentUpdates"
-          row-key="id"
-          :row-class="getRowClass"
-          fixed-layout
-          compact
-          @row-click="handleRowClick">
-          <template #cell-icon="{ row }">
+      <ul v-else>
+        <li
+          v-for="row in displayRows"
+          :key="getDashboardRecentUpdateRowKey(row)"
+          data-test="dashboard-update-row"
+          class="cursor-pointer"
+          :class="getRowClass(row)"
+          @click="handleRowClick(row)">
+          <div class="flex items-center gap-1.5 @min-[20rem]/widget:gap-2.5 min-h-[3.25rem] py-0.5">
+            <ContainerIcon :icon="row.icon" :size="28" class="shrink-0 @max-[18rem]/widget:hidden" />
+            <div class="relative isolate flex-1 min-w-0 min-h-11 md:min-h-0">
+              <AppButton
+                size="xs"
+                variant="plain"
+                weight="semibold"
+                data-test="dashboard-update-name"
+                class="absolute inset-0"
+                :title="`${row.name} (${row.image})`"
+                @click.stop="handleRowClick(row)">
+                <span class="sr-only">{{ row.name }}</span>
+              </AppButton>
+              <span aria-hidden="true" class="block max-w-full truncate text-start text-xs font-semibold dd-text">{{ row.name }}</span>
+              <div data-test="dashboard-update-version" class="flex flex-wrap items-center gap-x-1 min-w-0 text-2xs-plus">
+                <CopyableTag :tag="row.oldVer" class="relative z-10 min-w-0 max-w-full break-all dd-text-secondary">{{ row.oldVer }}</CopyableTag>
+                <span class="shrink-0 dd-text-muted">{{ '→' }}</span>
+                <CopyableTag :tag="row.newVer" class="relative z-10 min-w-0 max-w-full break-all font-semibold" :style="{ color: getUpdateKindTextColor(row.updateKind) }">{{ row.newVer }}</CopyableTag>
+              </div>
+              <div class="hidden @max-[24rem]/widget:flex">
+                <AppStatusIndicator
+                  marker="none"
+                  size="sm"
+                  wrap
+                  :label="updateKindLabel(row.updateKind)"
+                  :style="{ color: getUpdateKindTextColor(row.updateKind) }" />
+              </div>
+              <div v-if="policyStatus(row.status)" data-test="dashboard-update-policy" class="text-2xs dd-text-muted">
+                {{ policyStatus(row.status) }}
+              </div>
+              <div
+                v-if="getRowMaturityCountdown(row)"
+                class="relative z-10 text-2xs truncate"
+                style="color: var(--dd-primary-badge);"
+                data-test="dashboard-maturity-countdown"
+                v-tooltip.top="getRowMaturityCountdown(row)">
+                {{ getRowMaturityCountdown(row) }}
+              </div>
+              <div v-if="row.registryError" class="text-2xs truncate" style="color: var(--dd-danger-badge);">
+                {{ row.registryError }}
+              </div>
+            </div>
             <div
-              v-if="isRowUpdating(row) || isRowQueued(row)"
-              class="dd-row-overlay absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-              <div
-                class="flex items-center gap-2 px-4 py-1.5 dd-rounded text-2xs-plus font-bold uppercase tracking-wider shadow-lg"
-                :style="{
-                  backgroundColor: 'var(--dd-bg-elevated)',
-                  border: '1px solid var(--dd-border)',
-                  color: 'var(--dd-text)',
-                }">
-                <AppIcon
-                  :name="isRowQueued(row) ? 'clock' : 'spinner'"
-                  :size="14"
-                  :class="isRowQueued(row) ? '' : 'dd-spin'" />
-                <span>{{ getRowUpdateLabel(row) }}</span>
-              </div>
+              data-test="dashboard-update-kind"
+              class="shrink-0 min-w-14 @max-[24rem]/widget:hidden">
+              <AppStatusIndicator
+                marker="none"
+                size="md"
+                :label="updateKindLabel(row.updateKind)"
+                :style="{ color: getUpdateKindTextColor(row.updateKind) }" />
             </div>
-            <ContainerIcon :icon="row.icon" :size="28" />
-          </template>
-
-          <template #cell-container="{ row }">
-            <div class="flex items-start gap-2">
-              <div v-if="narrow" class="shrink-0 mt-0.5">
-                <AppIcon v-if="isRowUpdating(row)" name="spinner" :size="16" class="dd-spin dd-text-muted" />
-                <AppIcon v-else-if="isRowQueued(row)" name="clock" :size="16" class="dd-text-muted" />
-                <ContainerIcon v-else :icon="row.icon" :size="20" />
-              </div>
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <div class="font-medium dd-text leading-tight truncate">{{ row.name }}</div>
-                </div>
-                <div v-if="narrow" data-test="inline-version" class="flex flex-wrap items-center gap-1 min-w-0">
-                  <CopyableTag :tag="row.oldVer" class="text-3xs dd-text-secondary truncate max-w-full leading-tight" :idle-tooltip="row.oldVer">
-                    {{ row.oldVer }}
-                  </CopyableTag>
-                  <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
-                  <CopyableTag
-                    :tag="row.newVer"
-                    class="text-3xs font-semibold truncate max-w-full leading-tight"
-                    :style="{ color: getUpdateKindColor(row.updateKind) }"
-                    :idle-tooltip="row.newVer">
-                    {{ row.newVer }}
-                  </CopyableTag>
-                </div>
-                <div v-else class="text-2xs dd-text-muted mt-0.5 truncate">{{ row.image }}</div>
-                <div v-if="getRowMaturityCountdown(row)"
-                     class="text-2xs mt-0.5 truncate"
-                     style="color: var(--dd-primary);"
-                     data-test="dashboard-maturity-countdown"
-                     v-tooltip.top="getRowMaturityCountdown(row)">
-                  {{ getRowMaturityCountdown(row) }}
-                </div>
-                <div v-if="row.registryError" class="text-2xs mt-0.5 truncate" style="color: var(--dd-danger);">
-                  {{ row.registryError }}
-                </div>
-              </div>
+            <div class="shrink-0 flex items-center justify-end" data-test="dashboard-lifecycle-actions">
+              <span
+                v-if="isRowUpdating(row) || isRowQueued(row)"
+                class="inline-flex items-center gap-1.5 text-2xs-plus font-semibold dd-text">
+                <AppIcon :name="isRowQueued(row) ? 'clock' : 'spinner'" :size="12" :class="isRowQueued(row) ? '' : 'dd-spin'" />
+                {{ getRowUpdateLabel(row) }}
+              </span>
+              <span
+                v-else-if="row.blocked"
+                class="inline-flex items-center gap-1.5 text-2xs-plus font-semibold dd-text-muted cursor-not-allowed"
+                v-tooltip.top="t('dashboardView.recentUpdates.securityBlocked')">
+                <AppIcon name="lock" :size="12" />
+                {{ t('containerComponents.updateStatus.actionPolicyBadge.blocked') }}
+              </span>
+              <AppButton
+                v-can="'containers:update'"
+                v-else-if="updatesAllowed && (row.status === 'pending' || row.status === 'maturity-blocked')"
+                size="sm"
+                variant="plain"
+                weight="semibold"
+                data-test="dashboard-update-btn"
+                class="inline-flex items-center justify-center gap-1.5 min-w-[4.5rem] dd-bg-elevated border dd-border-strong"
+                :class="row.status === 'maturity-blocked' ? 'dd-text-warning' : 'dd-text'"
+                :disabled="dashboardUpdateInProgress === row.id"
+                :aria-label="`${t('dashboardView.recentUpdates.updateContainer')}: ${row.name}`"
+                @click.stop="handleConfirmUpdate(row)">
+                <AppIcon v-if="row.status === 'maturity-blocked'" name="clock" :size="12" />
+                {{ t('dashboardView.confirm.updateContainer.accept') }}
+              </AppButton>
             </div>
-          </template>
-
-          <template #cell-version="{ row }">
-            <div class="hidden sm:flex items-center justify-center gap-1.5 min-w-0">
-              <CopyableTag :tag="row.oldVer" class="text-2xs-plus dd-text-secondary truncate max-w-[100px]">
-                {{ row.oldVer }}
-              </CopyableTag>
-              <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
-              <CopyableTag
-                :tag="row.newVer"
-                class="text-2xs-plus font-semibold truncate max-w-[120px]"
-                :style="{ color: getUpdateKindColor(row.updateKind) }">
-                {{ row.newVer }}
-              </CopyableTag>
-            </div>
-          </template>
-
-          <template #cell-type="{ row }">
-            <AppStatusIndicator
-              v-tooltip.top="updateKindLabel(row.updateKind)"
-              marker="icon"
-              :icon="getUpdateKindIcon(row.updateKind)"
-              :tone="getUpdateKindTone(row.updateKind)"
-              :label="updateKindLabel(row.updateKind)"
-              :size="narrow ? 'xs' : 'sm'"
-              :wrap="narrow" />
-          </template>
-
-          <template #cell-actions="{ row }">
-            <div class="flex flex-wrap items-center justify-center gap-2">
-              <div
-                v-if="row.releaseNotes || row.currentReleaseNotes || row.releaseLink || row.sourceRepo || row.registry || row.registryName || row.registryUrl"
-                class="shrink-0"
-                data-test="dashboard-resource-actions">
-                <ContainerLinkActions
-                  :source-repo="row.sourceRepo"
-                  :release-notes="row.releaseNotes"
-                  :current-release-notes="row.currentReleaseNotes"
-                  :release-link="row.releaseLink"
-                  :container-id="row.id"
-                  :from-tag="row.oldVer"
-                  :to-tag="row.newVer"
-                  :registry="row.registry"
-                  :registry-name="row.registryName"
-                  :registry-url="row.registryUrl"
-                  icon-size="sm" />
-              </div>
-              <div class="flex items-center justify-center shrink-0" data-test="dashboard-lifecycle-actions">
-                <span
-                  v-if="isRowUpdating(row)"
-                  class="w-7 h-7 dd-rounded-sm flex items-center justify-center dd-text-muted"
-                  v-tooltip.top="getRowUpdateLabel(row)">
-                  <AppIcon name="spinner" :size="14" class="dd-spin" />
-                </span>
-                <span
-                  v-else-if="isRowQueued(row)"
-                  class="w-7 h-7 dd-rounded-sm flex items-center justify-center dd-text-muted"
-                  v-tooltip.top="getRowUpdateLabel(row)">
-                  <AppIcon name="clock" :size="14" />
-                </span>
-                <span
-                  v-else-if="row.blocked"
-                  class="w-7 h-7 dd-rounded-sm flex items-center justify-center dd-text-muted opacity-60 cursor-not-allowed"
-                  v-tooltip.top="t('dashboardView.recentUpdates.securityBlocked')">
-                  <AppIcon name="lock" :size="14" />
-                </span>
-                <AppIconButton
-                  v-can="'containers:update'"
-                  v-else-if="updatesAllowed && (row.status === 'pending' || row.status === 'maturity-blocked')"
-                  icon="cloud-download"
-                  size="toolbar"
-                  :variant="row.status === 'maturity-blocked' ? 'warning' : 'plain'"
-                  data-test="dashboard-update-btn"
-                  class="dd-rounded-sm transition-colors"
-                  :class="
-                    dashboardUpdateInProgress === row.id
-                      ? 'dd-text-muted opacity-50 cursor-not-allowed'
-                      : row.status === 'maturity-blocked'
-                        ? 'dd-text-warning hover:dd-bg-elevated'
-                        : 'dd-text-muted hover:dd-text-success hover:dd-bg-elevated'
-                  "
-                  :disabled="dashboardUpdateInProgress === row.id"
-                  :loading="dashboardUpdateInProgress === row.id"
-                  :tooltip="t('dashboardView.recentUpdates.updateContainer')"
-                  :aria-label="t('dashboardView.recentUpdates.updateContainer')"
-                  @click.stop="handleConfirmUpdate(row)" />
-              </div>
-            </div>
-          </template>
-
-          <template #empty>
-            <div class="px-4 py-6 text-center text-2xs-plus dd-text-muted">
-              {{ t('dashboardView.recentUpdates.noUpdates') }}
-            </div>
-          </template>
-        </DataTable>
-      </div>
-    </template>
-
-    <!-- Compact: inline summary -->
-    <div v-else class="flex-1 min-h-0 flex flex-col items-center justify-center p-4">
-      <div v-if="editMode" class="drag-handle dd-drag-handle mb-2" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six" :size="14" /></div>
-      <div class="flex items-center gap-2 cursor-pointer" @click="handleViewAll">
-        <AppIcon name="recent-updates" :size="16" class="text-drydock-secondary" />
-        <span class="text-xs font-semibold dd-text">{{ pendingUpdatesCount === 1 ? t('dashboardView.recentUpdates.compactSingle', { count: pendingUpdatesCount }) : t('dashboardView.recentUpdates.compactPlural', { count: pendingUpdatesCount }) }}</span>
-        <AppStatusIndicator
-          v-if="pendingUpdatesCount > 0"
-          marker="none"
-          tone="warning"
-          size="xs"
-          :label="pendingUpdatesCount" />
-      </div>
+            <AppIconButton
+              v-if="hasLinks(row)"
+              icon="more"
+              size="toolbar"
+              variant="muted"
+              data-test="dashboard-row-menu"
+              class="shrink-0 min-w-11 min-h-11 md:min-w-0 md:min-h-0"
+              :aria-label="`${t('dashboardView.recentUpdates.columns.actions')}: ${row.name}`"
+              :aria-expanded="openLinkRows.has(getDashboardRecentUpdateRowKey(row))"
+              @click.stop="toggleLinks(getDashboardRecentUpdateRowKey(row))"
+              @keydown.enter.stop
+              @keydown.space.stop />
+          </div>
+          <div
+            v-if="hasLinks(row) && openLinkRows.has(getDashboardRecentUpdateRowKey(row))"
+            class="flex justify-end pb-1.5"
+            data-test="dashboard-resource-actions"
+            @click.stop>
+            <ContainerLinkActions
+              :source-repo="row.sourceRepo"
+              :release-notes="row.releaseNotes"
+              :current-release-notes="row.currentReleaseNotes"
+              :release-link="row.releaseLink"
+              :container-id="row.id"
+              :from-tag="row.oldVer"
+              :to-tag="row.newVer"
+              :registry="row.registry"
+              :registry-name="row.registryName"
+              :registry-url="row.registryUrl"
+              icon-size="sm" />
+          </div>
+        </li>
+      </ul>
     </div>
   </div>
 </template>
-
-<style scoped>
-.mobile-updates-table :deep(.dd-data-table-card) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  padding: 0.5rem;
-  gap: 0.5rem;
-}
-.mobile-updates-table :deep(.dd-data-table-card dl) {
-  grid-column: 1 / -1;
-}
-.mobile-updates-table :deep(td),
-.mobile-updates-table :deep(th) {
-  padding-left: 0.5rem !important;
-  padding-right: 0.5rem !important;
-}
-</style>

@@ -82,6 +82,19 @@ describe('router auth guard', () => {
     expect(mocks.clearStaleChunkReloadGuard).not.toHaveBeenCalled();
   });
 
+  it.each(['builds', 'build-new', 'build-detail'])('requires an admin for %s', async (name) => {
+    mocks.getUser.mockResolvedValue({
+      username: 'viewer',
+      role: 'viewer',
+      scopes: ['container:read'],
+    });
+    const route = { name, path: '/images/builds', query: {} };
+    expect(await mocks.getGuard()?.(route)).toEqual({ path: '/images' });
+
+    mocks.getUser.mockResolvedValue({ username: 'admin', role: 'admin', scopes: ['admin'] });
+    expect(await mocks.getGuard()?.(route)).toBe(true);
+  });
+
   it('registers a beforeEach guard', () => {
     expect(router).toBeDefined();
     expect(mocks.createRouter).toHaveBeenCalledTimes(1);
@@ -100,7 +113,7 @@ describe('router auth guard', () => {
       .map((route) => route.component as () => Promise<unknown>);
     const loaders = [...topLevelLoaders, ...childLoaders];
 
-    expect(loaders).toHaveLength(20);
+    expect(loaders).toHaveLength(23);
     await Promise.all(loaders.map((loader) => loader()));
   });
 

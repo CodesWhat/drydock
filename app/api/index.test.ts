@@ -224,6 +224,7 @@ function mockActualApiRouterStatsLifecycle() {
     './audit.js',
     './authentication.js',
     './backup.js',
+    './builds.js',
     './cleanup.js',
     './config.js',
     './container.js',

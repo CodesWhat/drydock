@@ -12,6 +12,7 @@ import {
 import { apiKeyPaths } from './api-keys.js';
 import { approvalPaths } from './approvals.js';
 import { authPaths } from './auth.js';
+import { buildPaths } from './builds.js';
 import { categoryTriggerPaths } from './category-triggers.js';
 import { cleanupPaths } from './cleanup.js';
 import { componentReadPaths } from './component-read.js';
@@ -498,6 +499,7 @@ export const openApiPaths = {
   ...containerPaths,
   ...statsPaths,
   ...imagePaths,
+  ...buildPaths,
   ...cleanupPaths,
   ...volumePaths,
   ...dependencyGroupPaths,

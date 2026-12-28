@@ -4,7 +4,7 @@
     "loadFailed": "Failed to load dashboard",
     "dragToReorder": "Drag to reorder",
     "resizeWidget": "Resize dashboard widget",
-    "viewAll": "View all →",
+    "viewAll": "View all",
     "editToggle": {
       "showWidgetPanel": "Show widget panel",
       "doneCustomizing": "Done customizing",
@@ -40,7 +40,7 @@
       "updateAllError": "Failed to update all containers"
     },
     "recentUpdates": {
-      "title": "Updates Available",
+      "title": "Updates available",
       "widgetAria": "Updates Available widget",
       "updateAll": "Update all",
       "noUpdates": "No updates available",
@@ -61,23 +61,26 @@
       }
     },
     "hostStatus": {
-      "title": "Host Status",
+      "title": "Hosts",
       "connected": "Connected",
       "disconnected": "Disconnected",
-      "containerCount": "{running}/{total} containers"
+      "containerCount": "{running} of {total} running"
     },
     "resourceUsage": {
-      "title": "Resource Usage",
+      "title": "Resource usage",
       "totalUsage": "Total Usage ({watched} watched)",
-      "cpu": "Avg CPU",
+      "cpu": "Average CPU",
       "memory": "Memory",
       "topCpu": "Top CPU",
       "topMemory": "Top Memory",
       "noCpuData": "No live CPU data",
-      "noMemoryData": "No live memory data"
+      "noMemoryData": "No live memory data",
+      "high": "High usage",
+      "veryHigh": "Very high usage",
+      "memoryOf": "{used} of {limit}"
     },
     "securityOverview": {
-      "title": "Security Overview",
+      "title": "Security overview",
       "images": "images",
       "clean": "Clean",
       "issues": "Issues",
@@ -88,28 +91,32 @@
       "medium": "{count} Medium",
       "low": "{count} Low",
       "topVulnerabilities": "Top Vulnerabilities",
-      "noVulnerabilities": "No vulnerabilities reported"
+      "noVulnerabilities": "No vulnerabilities reported",
+      "headline": "{issues} of {total} images have issues"
     },
     "updateBreakdown": {
-      "title": "Update Breakdown",
+      "title": "Updates by size",
       "noUpdates": "No updates to categorize",
       "digestHint": "Same tag, new image digest"
     },
     "stats": {
       "containers": "Containers",
       "containerDetail": "{running} running · {stopped} stopped",
-      "updatesAvailable": "Updates Available",
-      "updateDetail": "{fresh} new · {mature} mature",
-      "securityIssues": "Security Issues",
+      "updatesAvailable": "Updates available",
+      "updateDetail": "New in 7 days: {fresh} · Other: {mature}",
+      "securityIssues": "Security issues",
       "registries": "Registries",
-      "approvals": "Approvals",
+      "approvals": "Waiting for approval",
       "images": "Images",
       "imageDetail": "{count} with updates",
       "triggers": "Triggers",
       "triggerDetail": "{actions} actions · {notifications} notifications",
       "watchers": "Watchers",
       "watcherDetailHealthy": "All connected",
-      "watcherDetailDisconnected": "{healthy} connected · {disconnected} disconnected"
+      "watcherDetailDisconnected": "{healthy} connected · {disconnected} disconnected",
+      "approvalsShort": "Approvals",
+      "oldestApproval": "Oldest request: {age}",
+      "updatesShort": "Updates"
     },
     "updateKind": {
       "major": "Major",
@@ -136,15 +143,15 @@
       "statApprovals": "Approvals"
     },
     "recentActivity": {
-      "title": "Recent Activity",
-      "viewAudit": "View audit log →",
+      "title": "Recent activity",
+      "viewAudit": "View audit log",
       "loading": "Loading activity...",
       "loadFailed": "Failed to load recent activity",
       "empty": "No recent activity",
       "system": "System"
     },
     "operationsHistory": {
-      "title": "Update History",
+      "title": "Update history",
       "rangeLabel": "Time range",
       "range7d": "7 days",
       "range30d": "30 days",
@@ -157,7 +164,9 @@
       "empty": "No updates in this period",
       "summary": "Update outcomes for the last {days} days: {applied} applied, {failed} failed, {rolledBack} rolled back.",
       "dayTitle": "{date}: {applied} applied, {failed} failed, {rolledBack} rolled back",
-      "date": "Date"
+      "date": "Date",
+      "today": "Today",
+      "updates": "{count} update | {count} updates"
     }
   }
 }

@@ -8,7 +8,9 @@ export function downloadTextFile(filename: string, text: string): boolean {
   if (typeof createObjectUrl !== 'function') {
     return false;
   }
-  const objectUrl = createObjectUrl(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  // Chrome appends .txt to extensionless text/plain downloads such as Dockerfile.
+  const type = filename.includes('.') ? 'text/plain;charset=utf-8' : 'application/octet-stream';
+  const objectUrl = createObjectUrl(new Blob([text], { type }));
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = filename;
