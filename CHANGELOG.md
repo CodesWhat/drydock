@@ -68,6 +68,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A pull that failed partway was reported as a success and the container was recreated from the old image. It now fails as `pull-failed` before the container is touched, and a pull response that is cut short no longer counts as a success. This also covers scanner image pulls and containers on Portwing Edge agents. Rate limit waits in GHCR's format are read correctly. ([#2005](https://github.com/CodesWhat/drydock/issues/2005))
 - An update no longer counts as successful when the new container is crash-looping under a restart policy. This covers Docker, Docker Compose, Portainer and Drydock's own update, and the old container is put back. A container that restarts once and then stays up still passes, and a rollback counts as failed when the restored container doesn't stay up.
+- When Drydock finishes an update that was interrupted, it no longer removes the old container unless the new one checks out. If the new one never started, stopped or is unhealthy, the old container is put back. If only the new one is left, it must be running and healthy to count as a success.
+- If Docker can't be read or doesn't answer during recovery or a rollback, Drydock tries again instead of guessing, and refuses a new update of that container until it knows. It leaves containers alone when it can't tell that the update created them.
+- A rollback is only reported as done once the old container is running again.
+- Recovery now also recreates containers that share the updated container's network or volumes, and can no longer act on a newer update of the same container.
+- History says a lifecycle hook was not run when hooks are disabled, reports containers whose shared network or volumes couldn't be checked, and names the SBOM format that failed when only some were generated.
 - Docker Compose restores use the old image even when the update moved the same tag, and reconnect containers that share the service's network or volumes. `post_start` hooks still run right after start.
 - Portainer redeploy checks no longer roll back on one failed container listing or hang on a Docker call that never answers.
 - Updates of infrastructure containers run their helper from the same image as the running Drydock, even if its tag has moved.
