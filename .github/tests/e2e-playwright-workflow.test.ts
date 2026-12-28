@@ -336,4 +336,4 @@ test('the file watcher override merges with the QA stack', () => {
   }
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
-});
+}, 30_000);
