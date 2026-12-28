@@ -511,8 +511,10 @@ describe('the recheck under the update lock', () => {
     await settle();
     const { operationId } = outcome as { operationId: string };
     const { recheck } = trigger.recreateFromBuild.mock.calls[0][1];
+    // The recheck runs while the operation is still open.
+    operations.set(operationId, { ...operations.get(operationId), status: 'queued' });
     mocks.getActiveOperationByContainerId.mockReturnValue({ id: operationId, status: 'queued' });
-    return { containers, recheck: recheck as () => Promise<boolean> };
+    return { containers, operationId, recheck: recheck as () => Promise<boolean> };
   }
 
   test('passes while nothing changed, its own active row aside', async () => {
@@ -574,6 +576,39 @@ describe('the recheck under the update lock', () => {
       await expect(recheck()).resolves.toBe(required);
     },
   );
+
+  test('still requires the scan admission asked for once the scan result is gone', async () => {
+    const { containers, recheck } = await accept({ security: SCAN_BLOCKED });
+    Object.assign(containers[0], {
+      security: { updateScan: { status: 'error' }, scan: { status: 'error' } },
+    });
+
+    await expect(recheck()).resolves.toBe(true);
+  });
+
+  test('still refuses what is now held, whatever admission asked for', async () => {
+    const { recheck } = await accept({ security: SCAN_BLOCKED });
+    mocks.getUpdateMode.mockReturnValue('notify');
+
+    await expect(recheck()).rejects.toThrow('notify');
+  });
+
+  test.each(['failed', 'expired', 'succeeded'])(
+    'refuses once its own operation is %s',
+    async (status) => {
+      const { operationId, recheck } = await accept();
+      operations.set(operationId, { ...operations.get(operationId), status });
+
+      await expect(recheck()).rejects.toThrow('This recreation was already closed');
+    },
+  );
+
+  test('passes once the operation is in progress', async () => {
+    const { operationId, recheck } = await accept();
+    operations.set(operationId, { ...operations.get(operationId), status: 'in-progress' });
+
+    await expect(recheck()).resolves.toBe(false);
+  });
 
   test('reads the scan setting again', async () => {
     const { containers, recheck } = await accept();
@@ -637,6 +672,44 @@ describe('the operations a dispatcher holds', () => {
     await settle();
 
     expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]]]);
+  });
+
+  /** The first recreation fails and cannot be recorded, which rejects the dispatch early. */
+  function failWithoutRecord(rest: () => Promise<void>) {
+    trigger.recreateFromBuild.mockImplementation((container) =>
+      container.id === 'c1' ? Promise.reject(new Error('engine unreachable')) : rest(),
+    );
+    mocks.markOperationTerminal.mockImplementation(() => {
+      throw new Error('store closed');
+    });
+  }
+
+  test('keep a recreation that is still running when the dispatch rejects', async () => {
+    setup([createContainer('c1'), createContainer('c2')]);
+    let finish: () => void = () => {};
+    failWithoutRecord(() => new Promise<void>((resolve) => (finish = resolve)));
+
+    await request(['c1', 'c2']);
+    await settle();
+
+    expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('store closed'));
+    expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]]]);
+
+    finish();
+    await settle();
+
+    expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]], [ids()[1]]]);
+  });
+
+  test('are released for a recreation that will never be dispatched', async () => {
+    setup([createContainer('c1'), createContainer('c2', { dependsOn: ['web-c1'] })]);
+    failWithoutRecord(() => Promise.resolve());
+
+    await request(['c1', 'c2']);
+    await settle();
+
+    expect(trigger.recreateFromBuild).toHaveBeenCalledOnce();
+    expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]], [ids()[1]]]);
   });
 
   test('are released when abandoned, even if they cannot be closed', async () => {

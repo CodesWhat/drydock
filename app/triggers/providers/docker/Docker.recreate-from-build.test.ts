@@ -68,6 +68,7 @@ function createHarness() {
     .mockImplementation(async (_dockerApi, _container, _log, request) => {
       await request.recheck();
       await request.verifyAndPrepare('op-1', IMAGE);
+      await request.recheck();
       calls.push('replace');
       await request.afterReplace('replacement-id');
       calls.push('unlock');
@@ -197,15 +198,43 @@ describe('recreateFromBuild', () => {
     async (scanRequired) => {
       const harness = createHarness();
       harness.recheck.mockResolvedValue(scanRequired);
+      harness.scan.mockImplementation(async (_context, _container, _log, options) => {
+        options.builtImage.onScanPassed();
+      });
 
       await harness.run();
 
       expect(harness.scan.mock.calls[0][3]).toStrictEqual({
         setPhase: expect.any(Function),
-        builtImage: { scanRequired },
+        builtImage: { scanRequired, onScanPassed: expect.any(Function) },
       });
     },
   );
+
+  test('refuses when the late recheck newly requires a scan that did not run', async () => {
+    const harness = createHarness();
+    harness.recheck.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    await expect(harness.run()).rejects.toThrow(
+      'The built image has to be scanned now, and it has not passed a scan',
+    );
+    expect(harness.calls).not.toContain('replace');
+  });
+
+  test.each([
+    ['newly requires a scan that already passed', false, true],
+    ['no longer requires the scan that ran', true, false],
+  ])('goes on when the late recheck %s', async (_name, first, late) => {
+    const harness = createHarness();
+    harness.recheck.mockResolvedValueOnce(first).mockResolvedValueOnce(late);
+    harness.scan.mockImplementation(async (_context, _container, _log, options) => {
+      options.builtImage.onScanPassed();
+    });
+
+    await harness.run();
+
+    expect(harness.calls).toContain('replace');
+  });
 
   test('stays successful when rollback monitoring cannot be started', async () => {
     const harness = createHarness();

@@ -314,7 +314,10 @@ export interface BuiltImageUpdateRequest {
   /** Verify and scan the pinned image on the target daemon, then prepare the update.
    * Refuse if the configured policy requires evidence this local image cannot supply. */
   verifyAndPrepare: (operationId: string, imageId: string) => Promise<void>;
-  /** Refuse, under the update lock, what policy no longer allows since the request was accepted. */
+  /**
+   * Refuse, under the update lock, what policy no longer allows since the request was
+   * accepted. Asked before anything is touched and again right before the rename.
+   */
   recheck: () => Promise<void>;
   /** Follow-up work for the replacement, run before the update lock is given up. */
   afterReplace: (replacementId: string) => Promise<void>;
@@ -1619,6 +1622,8 @@ class ContainerUpdateExecutor {
         validate: async () => {
           await assertNoSharedNamespaceDependents(dockerApi, currentContainerSpec);
           await validate();
+          // Policy can have been saved during the preflight, the scan or the hooks.
+          await request.recheck();
         },
       };
       const updated = await this.executeUpdate(

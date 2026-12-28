@@ -862,7 +862,7 @@ class SecurityGate {
     options: {
       setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
       /** A recreation from a build. `scanRequired` means a blocker was set aside for it. */
-      builtImage?: { scanRequired: boolean };
+      builtImage?: { scanRequired: boolean; onScanPassed?: () => void };
     } = {},
   ): Promise<void> {
     const securityConfiguration = this.securityConfig.getSecurityConfiguration();
@@ -949,6 +949,7 @@ class SecurityGate {
         return;
       }
       await this.evaluateScanOutcome(container, scanResult);
+      options.builtImage?.onScanPassed?.();
     } catch (error: unknown) {
       if (TriggerPipelineError.isTriggerPipelineError(error)) {
         const pipelineError = error as TriggerPipelineError;

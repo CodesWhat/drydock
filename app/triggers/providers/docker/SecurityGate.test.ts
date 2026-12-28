@@ -183,6 +183,38 @@ describe('a built image whose scan is required', () => {
   });
 });
 
+describe('a built image reports whether it passed a scan', () => {
+  const unavailable = {
+    status: 'error',
+    error: 'scanner down',
+    summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+  };
+
+  async function scan(configuration: Record<string, unknown>, result?: object) {
+    const harness = createGateHarness({ securityConfiguration: configuration });
+    if (result) {
+      harness.scanImageForVulnerabilities.mockResolvedValue(result);
+    }
+    const onScanPassed = vi.fn();
+    await harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), {
+      builtImage: { scanRequired: false, onScanPassed },
+    });
+    return onScanPassed;
+  }
+
+  test('once the verdict passes', async () => {
+    await expect(scan({})).resolves.toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ['scanning is off', { enabled: false }, undefined],
+    ['the gate is off', { gate: { mode: 'off' } }, undefined],
+    ['the scanner is down and allowed to be', { availabilityPolicy: 'warn' }, unavailable],
+  ])('not when %s', async (_name, configuration, result) => {
+    await expect(scan(configuration, result)).resolves.not.toHaveBeenCalled();
+  });
+});
+
 describe('a label inspection that never answers', () => {
   const stalled = () => vi.fn(() => new Promise<never>(() => {}));
   const container = () => createContainer({ labels: { 'dd.security.gate': 'off' } });

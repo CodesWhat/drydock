@@ -3646,10 +3646,16 @@ class Docker<
     // registry copy gets none; the in-place rollback still covers this update.
     const keepsBackup = hasRegistryCopy(container);
     let hookConfig: Awaited<ReturnType<Docker['buildHookConfig']>>;
-    // What the recheck decides under the update lock holds for the scan that follows.
+    // What a recheck under the update lock requires of the scan only ever tightens.
     let scanRequired = false;
+    // Unset until the scan step, then whether the built image passed it.
+    let scanPassed: boolean | undefined;
     const recheck = async () => {
-      scanRequired = await recreate.recheck();
+      const required = await recreate.recheck();
+      scanRequired ||= required;
+      if (scanRequired && scanPassed === false) {
+        throw new Error('The built image has to be scanned now, and it has not passed a scan');
+      }
     };
     const verifyAndPrepare = async (operationId: string) => {
       hookConfig = await this.buildHookConfig(change, { dockerApi });
@@ -3661,11 +3667,17 @@ class Docker<
         localImage: { imageId, exportImage: () => dockerApi.getImage(imageId).get() },
       };
       await this.verifySignaturePreUpdate(securityContext, container, logContainer);
+      scanPassed = false;
       await this.scanAndGatePostPull(securityContext, container, logContainer, {
         setPhase: (phase: 'scanning' | 'sbom-generating') => {
           updateOperationStore.updateOperation(operationId, { phase });
         },
-        builtImage: { scanRequired },
+        builtImage: {
+          scanRequired,
+          onScanPassed: () => {
+            scanPassed = true;
+          },
+        },
       });
       await this.runPreUpdateHook(change, hookConfig, logContainer);
       if (keepsBackup) {

@@ -537,6 +537,44 @@ describe('ContainerUpdateExecutor', () => {
       expect(context.currentContainer.rename).not.toHaveBeenCalled();
     });
 
+    test('rechecks policy again after the gates, right before the old container is renamed', async () => {
+      const { execute, request, context } = builtImageFixture();
+      const calls: string[] = [];
+      request.recheck.mockImplementation(async () => {
+        calls.push('recheck');
+      });
+      request.verifyAndPrepare.mockImplementation(async () => {
+        calls.push('gates');
+      });
+      context.currentContainer.rename.mockImplementation(async () => {
+        calls.push('rename');
+      });
+
+      await execute();
+
+      expect(calls).toStrictEqual(['recheck', 'gates', 'recheck', 'rename']);
+    });
+
+    test('leaves the old container alone when policy changed while the image was gated', async () => {
+      const { execute, request, context, executor } = builtImageFixture();
+      request.recheck
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('Updates are set to notify only'));
+
+      await expect(execute()).rejects.toThrow('notify only');
+
+      expect(context.currentContainer.rename).not.toHaveBeenCalled();
+      expect(executor.stopContainer).not.toHaveBeenCalled();
+      expect(executor.createContainer).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({
+          status: 'failed',
+          lastError: 'Updates are set to notify only',
+        }),
+      );
+    });
+
     test('requires live inventory and does not cascade to other containers', async () => {
       const cascade = vi.fn();
       const { executor, execute, context, container } = builtImageFixture(

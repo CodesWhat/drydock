@@ -141,6 +141,11 @@ async function recheckBuildRecreate(
   captured: RecreateTrigger,
 ): Promise<boolean> {
   const scanned = await isBuiltImageScanned(containerId);
+  // The executor would reopen a closed row and run it.
+  const status = updateOperationStore.getOperationById(operationId)?.status;
+  if (status !== 'queued' && status !== 'in-progress') {
+    throw new Error('This recreation was already closed');
+  }
   try {
     const { trigger, scanRequired } = prepareBuildRecreate(plan, containerId, scanned, operationId);
     // A reload keeps the ID and replaces the instance, and the old one would run.
@@ -161,10 +166,10 @@ function checkTarget(
   scanned: boolean,
 ) {
   try {
-    const { container, trigger } = prepareBuildRecreate(plan, target.id, scanned);
+    const { container, trigger, scanRequired } = prepareBuildRecreate(plan, target.id, scanned);
     const { buildId, imageId, tag } = plan;
     const marked = { ...container, buildRecreate: { buildId, imageId, tag, actor } };
-    return { target, prepared: { container: marked, trigger } };
+    return { target, prepared: { container: marked, trigger, scanRequired } };
   } catch (error: unknown) {
     if (!(error instanceof UpdateRequestError)) {
       throw error;
@@ -242,6 +247,8 @@ export async function requestBuildRecreate({
   const queueTotal = checked.filter((entry) => 'prepared' in entry).length;
   const batchId = queueTotal > 1 ? crypto.randomUUID() : undefined;
   const accepted: AcceptedContainerUpdateRequest[] = [];
+  // Held operations whose turn has not come yet.
+  const undispatched = new Set<string>();
 
   const admit = (entry: (typeof checked)[number]): BuildRecreateOutcome => {
     const identity = { containerId: entry.target.id, name: entry.target.name };
@@ -255,8 +262,11 @@ export async function requestBuildRecreate({
     );
     const { operationId } = request;
     updateOperationStore.holdRecreation(operationId);
-    const recheck = () =>
-      recheckBuildRecreate(plan, entry.target.id, operationId, prepared.trigger);
+    undispatched.add(operationId);
+    // What admission required of the scan stays required, whatever the recheck finds now.
+    const recheck = async () =>
+      (await recheckBuildRecreate(plan, entry.target.id, operationId, prepared.trigger)) ||
+      prepared.scanRequired;
     accepted.push({
       ...request,
       alwaysRecreate: true,
@@ -264,12 +274,18 @@ export async function requestBuildRecreate({
         type: 'docker',
         // The marker names the admin, so it stays on the operation row and out of the
         // container copy that hooks, alerts and notifications see.
-        trigger: ({ buildRecreate: _marker, ...container }, runtimeContext) =>
-          prepared.trigger.recreateFromBuild(
-            container,
-            { plan, validate, recheck },
-            runtimeContext,
-          ),
+        trigger: async ({ buildRecreate: _marker, ...container }, runtimeContext) => {
+          undispatched.delete(operationId);
+          try {
+            await prepared.trigger.recreateFromBuild(
+              container,
+              { plan, validate, recheck },
+              runtimeContext,
+            );
+          } finally {
+            updateOperationStore.releaseRecreation(operationId);
+          }
+        },
       },
     });
     auditBuildRecreate(request.container, operationId, 'accepted');
@@ -291,7 +307,9 @@ export async function requestBuildRecreate({
       );
     })
     .finally(() => {
-      for (const { operationId } of accepted) {
+      // A rejection starts no later wave, and each entry of the current one was dispatched
+      // as it began, so whatever has not had its turn never will.
+      for (const operationId of undispatched) {
         updateOperationStore.releaseRecreation(operationId);
       }
     });
