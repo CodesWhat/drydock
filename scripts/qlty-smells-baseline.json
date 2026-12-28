@@ -1,11 +1,11 @@
 {
-  "total": 400,
+  "total": 399,
   "categories": {
     "qlty:function-complexity": 224,
     "qlty:boolean-logic": 92,
     "qlty:similar-code": 36,
     "qlty:function-parameters": 26,
-    "qlty:nested-control-flow": 16,
+    "qlty:nested-control-flow": 15,
     "qlty:identical-code": 6
   }
 }
