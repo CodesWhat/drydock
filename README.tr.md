@@ -122,7 +122,7 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 | --- | --- | --- |
 | **v1.8** | Kararlı | SQLite veri deposu, onay kuyruğu, `drydock.yml`, grup politikaları, API anahtarları, iki faktörlü oturum açma |
 | **v1.9** | Kararlı | Kullanıcı hesapları ve roller, durum uyarıları, sessiz saatler, WUD ve Watchtower geçiş araçları, daha fazla sağlayıcı |
-| **v1.10** | Geliştirme aşamasında | Birim tarayıcısı, ağ grafiği, [ana makineler arası bağımlılıklar](https://github.com/CodesWhat/drydock/discussions/219), [env dosyalarındaki Compose etiketleri](https://github.com/CodesWhat/drydock/discussions/1831), [konteyner arama filtreleri](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Geliştirme aşamasında | [İmaj oluşturma](https://github.com/CodesWhat/drydock/discussions/1460), Birim tarayıcısı, ağ grafiği, [ana makineler arası bağımlılıklar](https://github.com/CodesWhat/drydock/discussions/219), [env dosyalarındaki Compose etiketleri](https://github.com/CodesWhat/drydock/discussions/1831), [konteyner arama filtreleri](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planlanıyor | Swarm ve Kubernetes izleyicileri, web terminali, LDAP/AD |
 
 Bu yol haritası Ekim 2027'ye kadar olan önümüzdeki bir yılı kapsar. Tüm sürümler [`CHANGELOG.md`](CHANGELOG.md) dosyasında ve [sürümler sayfasında](https://github.com/CodesWhat/drydock/releases) yer alır.

@@ -122,7 +122,7 @@ O [guia de início rápido](https://getdrydock.com/docs/quickstart) também cobr
 | --- | --- | --- |
 | **v1.8** | Estável | Armazenamento SQLite, fila de aprovação, `drydock.yml`, políticas de grupo, chaves de API, login em duas etapas |
 | **v1.9** | Estável | Contas de usuário e funções, alertas de estado, horário de silêncio, ferramentas de migração do WUD e do Watchtower, mais provedores |
-| **v1.10** | Em desenvolvimento | Navegador de volumes, grafo de rede, [dependências entre hosts](https://github.com/CodesWhat/drydock/discussions/219), [tags do Compose em arquivos env](https://github.com/CodesWhat/drydock/discussions/1831), [filtros de busca de contêineres](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Em desenvolvimento | [Criação de imagens](https://github.com/CodesWhat/drydock/discussions/1460), Navegador de volumes, grafo de rede, [dependências entre hosts](https://github.com/CodesWhat/drydock/discussions/219), [tags do Compose em arquivos env](https://github.com/CodesWhat/drydock/discussions/1831), [filtros de busca de contêineres](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planejado | Watchers para Swarm e Kubernetes, terminal web, LDAP/AD |
 
 Este roadmap cobre o próximo ano, até outubro de 2027. Todas as versões estão no [`CHANGELOG.md`](CHANGELOG.md) e na [página de releases](https://github.com/CodesWhat/drydock/releases).

@@ -1043,11 +1043,19 @@ export function getServerConfiguration() {
       .object({
         delete: joi.boolean().default(true),
         containeractions: joi.boolean().default(true),
+        imagebuilds: joi.boolean().default(false),
       })
       .default({
         delete: true,
         containeractions: true,
+        imagebuilds: false,
       }),
+    imagebuilds: joi
+      .object({
+        timeout: joi.number().integer().min(1).max(1440).default(60),
+        history: joi.number().integer().min(1).max(1000).default(100),
+      })
+      .default({ timeout: 60, history: 100 }),
     cookie: joi
       .object({
         samesite: joi

@@ -760,6 +760,92 @@ UPDATE api_keys
 `;
 
 /**
+ * Migration 26: image builds, their log and their pushes.
+ *
+ * `image_builds.arg_values` is only set when the request asked for it, and secret
+ * values are never written anywhere: `secret_names` is what a rebuild needs to
+ * ask for again. `image_build_log` holds log lines, step changes and status
+ * changes under one per-build sequence, which is what a stream resumes from.
+ * `trimmed_seq` is the newest sequence whose row was dropped by a cap, so a
+ * reader further back than that has missed something.
+ */
+export const IMAGE_BUILDS_SQL = `
+CREATE TABLE image_builds (
+  id TEXT PRIMARY KEY,
+  host_id TEXT NOT NULL,
+  host_name TEXT NOT NULL,
+  builder TEXT NOT NULL CHECK (builder IN ('buildkit', 'classic')),
+  source_type TEXT NOT NULL CHECK (source_type IN ('dockerfile', 'git')),
+  dockerfile TEXT,
+  files TEXT NOT NULL DEFAULT '[]',
+  git_url TEXT,
+  git_ref TEXT,
+  git_subdir TEXT,
+  dockerfile_path TEXT,
+  git_commit TEXT,
+  tag TEXT NOT NULL,
+  target TEXT,
+  no_cache INTEGER NOT NULL DEFAULT 0,
+  pull INTEGER NOT NULL DEFAULT 0,
+  arg_names TEXT NOT NULL DEFAULT '[]',
+  arg_values TEXT,
+  remember_args INTEGER NOT NULL DEFAULT 0,
+  secret_names TEXT NOT NULL DEFAULT '[]',
+  git_auth INTEGER NOT NULL DEFAULT 0,
+  parent_id TEXT,
+  replace_image_id TEXT,
+  status TEXT NOT NULL CHECK (status IN
+    ('queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+  error TEXT,
+  error_lines TEXT,
+  image_id TEXT,
+  image_size INTEGER,
+  tag_state TEXT CHECK (tag_state IN ('tagged', 'conflict')),
+  tag_current_image_id TEXT,
+  steps TEXT NOT NULL DEFAULT '[]',
+  bases TEXT NOT NULL DEFAULT '[]',
+  actor TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  trimmed_seq INTEGER NOT NULL DEFAULT 0,
+  log_bytes INTEGER NOT NULL DEFAULT 0,
+  log_lines INTEGER NOT NULL DEFAULT 0,
+  log_truncated INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE INDEX image_builds_started_at ON image_builds(started_at);
+
+CREATE TABLE image_build_log (
+  build_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('log', 'step', 'status')),
+  step TEXT,
+  stream TEXT CHECK (stream IN ('stdout', 'stderr', 'system')),
+  text TEXT,
+  data TEXT,
+  PRIMARY KEY (build_id, seq)
+) STRICT;
+
+CREATE TABLE image_build_pushes (
+  id TEXT PRIMARY KEY,
+  build_id TEXT NOT NULL,
+  registry_id TEXT NOT NULL,
+  destination TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN
+    ('queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+  digest TEXT,
+  error TEXT,
+  actor TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+) STRICT;
+
+CREATE INDEX image_build_pushes_build ON image_build_pushes(build_id);
+`;
+
+/**
  * GPU monitoring. `gpu_alert_state`: a row is a firing alert. `gpu_history`: one
  * minute of one GPU, kept for 24 hours. `gpu_devices`: the GPUs seen in that time.
  */

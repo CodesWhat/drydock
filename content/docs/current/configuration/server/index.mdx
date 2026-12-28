@@ -29,6 +29,9 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_SERVER_COMPRESSION_THRESHOLD` | ⚪ | Minimum response size in bytes before compression is applied | integer (`>=0`) | `1024` |
 | `DD_SERVER_FEATURE_CONTAINERACTIONS` | ⚪ | Enable start, stop, restart, and update actions via API and UI | `true`, `false` | `true` |
 | `DD_SERVER_FEATURE_DELETE` | ⚪ | If deleting operations are enabled through API & UI | `true`, `false` | `true` |
+| `DD_SERVER_FEATURE_IMAGEBUILDS` | ⚪ | Enable [image builds](/docs/api/builds). A build runs any command its Dockerfile names on the Docker host, so leave it off unless you want that | `true`, `false` | `false` |
+| `DD_SERVER_IMAGEBUILDS_HISTORY` | ⚪ | How many finished builds to keep. The newest successful build of each tag is kept beyond this | from `1` to `1000` | `100` |
+| `DD_SERVER_IMAGEBUILDS_TIMEOUT` | ⚪ | Minutes a build or push may run before it is stopped | from `1` to `1440` | `60` |
 | `DD_SERVER_METRICS_AUTH` | ⚪ | Require authentication on `/metrics` endpoint | `true`, `false` | `true` |
 | `DD_SERVER_METRICS_TOKEN` | ⚪ | Bearer token for `/metrics` Prometheus scraping (takes priority over session auth when set) | String (minimum 16 characters) | |
 | `DD_SESSION_SECRET` | ⚪ | Override the auto-generated, persisted session secret used for cookie signing | Any non-empty string (whitespace-only values are ignored) | auto-generated and persisted to `/store` on first boot |

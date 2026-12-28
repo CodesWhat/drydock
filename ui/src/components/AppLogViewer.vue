@@ -30,6 +30,14 @@ const props = withDefaults(
     paused?: boolean;
     autoScrollPinned?: boolean;
     lineCount?: number;
+    /** Hide the built-in toolbar, copy button and footer: the caller brings its own. */
+    bare?: boolean;
+    showTimestamps?: boolean;
+    wrap?: boolean;
+    /** Line ids to mark as search matches, and the current one. */
+    highlightedIds?: ReadonlySet<number>;
+    currentId?: number | null;
+    entryClass?: (entry: AppLogEntry) => string;
   }>(),
   {
     newestFirst: false,
@@ -39,6 +47,12 @@ const props = withDefaults(
     paused: false,
     autoScrollPinned: true,
     lineCount: undefined,
+    bare: false,
+    showTimestamps: true,
+    wrap: true,
+    highlightedIds: undefined,
+    currentId: null,
+    entryClass: undefined,
   },
 );
 
@@ -588,6 +602,8 @@ async function copyLogs(): Promise<void> {
   }, 2000);
 }
 
+defineExpose({ scrollToEntry });
+
 function toggleSortOrder(): void {
   emit('update:newestFirst', !props.newestFirst);
 }
@@ -600,6 +616,7 @@ function toggleSortOrder(): void {
     data-test="app-log-viewer"
   >
     <div
+      v-if="!props.bare"
       class="log-controls px-3 py-2.5 flex flex-col gap-2 shrink-0"
       :style="{ borderBottom: '1px solid var(--dd-log-divider)' }"
     >
@@ -709,6 +726,7 @@ function toggleSortOrder(): void {
         role="status"
       >{{ displayEntries.length }} {{ t('appShell.logViewer.footer.lines') }}</span>
       <AppIconButton
+        v-if="!props.bare"
         :icon="copyFailed ? 'xmark' : copySuccess ? 'check' : 'copy'"
         size="xs"
         data-test="container-log-copy"
@@ -720,8 +738,9 @@ function toggleSortOrder(): void {
     <div
       ref="logViewport"
       data-test="app-log-viewport"
-      class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden font-mono"
-      :class="props.compact ? 'text-2xs' : 'text-2xs-plus'"
+      class="flex-1 min-h-0 overflow-y-auto font-mono"
+      :class="[props.compact ? 'text-2xs' : 'text-2xs-plus', props.wrap ? 'overflow-x-hidden' : 'overflow-x-auto']"
+      :tabindex="props.bare ? 0 : undefined"
       @scroll="handleLogScroll"
     >
       <div v-if="displayEntries.length === 0" class="px-3 py-5 text-center text-2xs-plus dd-text-muted">
@@ -743,8 +762,9 @@ function toggleSortOrder(): void {
         data-test="container-log-row"
         class="px-3 py-1.5 transition-colors"
         :class="[
-          isMatchedEntry(entry.id) ? 'ring-1 ring-drydock-secondary/50' : '',
-          isCurrentMatch(entry.id) ? 'bg-drydock-secondary/10' : '',
+          isMatchedEntry(entry.id) || props.highlightedIds?.has(entry.id) ? 'ring-1 ring-drydock-secondary/50' : '',
+          isCurrentMatch(entry.id) || props.currentId === entry.id ? 'bg-drydock-secondary/10' : '',
+          props.entryClass?.(entry),
         ]"
       >
         <div class="flex items-start gap-2">
@@ -753,7 +773,7 @@ function toggleSortOrder(): void {
             data-test="container-log-line-number"
             class="shrink-0 w-8 text-right whitespace-nowrap tabular-nums dd-text-muted"
           >{{ absoluteRowIndex(index) + 1 }}</span>
-          <span class="shrink-0 whitespace-nowrap tabular-nums" style="color: var(--dd-log-text-muted)">{{ entry.timestamp || '-' }}</span>
+          <span v-if="props.showTimestamps" class="shrink-0 whitespace-nowrap tabular-nums" style="color: var(--dd-log-text-muted)">{{ entry.timestamp || '-' }}</span>
 
           <slot name="entry-prefix" :entry="entry" />
 
@@ -762,7 +782,7 @@ function toggleSortOrder(): void {
             class="min-w-0 flex-1 whitespace-pre-wrap break-words"
             style="color: var(--dd-log-text)"
           ><span v-for="(token, tokenIndex) in tokenizeJson(entry.json.pretty)" :key="`${entry.id}-${tokenIndex}`" :class="tokenClassName(token)">{{ token.text }}</span></pre>
-          <span v-else class="min-w-0 flex-1 whitespace-pre-wrap break-words" style="color: var(--dd-log-text)">
+          <span v-else class="min-w-0 flex-1" :class="props.wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'" style="color: var(--dd-log-text)">
             <span
               v-for="(segment, segmentIndex) in entry.ansiSegments"
               :key="`${entry.id}-${segmentIndex}`"
@@ -782,6 +802,7 @@ function toggleSortOrder(): void {
     </div>
 
     <div
+      v-if="!props.bare"
       class="px-3 py-1.5 flex items-center justify-between text-2xs gap-2"
       :style="{ borderTop: '1px solid var(--dd-log-divider)', backgroundColor: 'var(--dd-log-footer-bg)' }"
     >

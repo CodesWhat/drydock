@@ -107,8 +107,8 @@ describe('dashboardWidgetLayout', () => {
         maxH: 16,
       });
       expect(getWidgetBoundsForBreakpoint('recent-activity', 'xs')).toMatchObject({
-        minW: 1,
-        maxW: 1,
+        minW: 2,
+        maxW: 2,
       });
     });
 
@@ -158,9 +158,9 @@ describe('dashboardWidgetLayout', () => {
       }
     });
 
-    test('smallest breakpoint uses 1 column for stacking', () => {
+    test('smallest breakpoint uses two columns for summary cards', () => {
       const smallest = Object.entries(GRID_BREAKPOINTS).sort(([, a], [, b]) => a - b)[0][0];
-      expect(GRID_COLS[smallest]).toBe(1);
+      expect(GRID_COLS[smallest]).toBe(2);
     });
 
     test('desktop breakpoint (lg) uses 12 columns matching colNum', () => {
@@ -190,10 +190,18 @@ describe('dashboardWidgetLayout', () => {
       expect(result[0].h).toBe(c.minH);
     });
 
-    test('preserves valid single-column mobile layouts', () => {
+    test('gives stat cards a three-column minimum at medium widths', () => {
+      expect(getWidgetBoundsForBreakpoint('stat-containers', 'md').minW).toBe(3);
+      expect(getWidgetBoundsForBreakpoint('stat-containers', 'lg').minW).toBe(2);
+      expect(getWidgetBoundsForBreakpoint('resource-usage', 'md').minW).toBe(3);
+      const [card] = applyConstraints([{ i: 'stat-containers', x: 10, y: 4, w: 2, h: 3 }], 'md');
+      expect(card).toMatchObject({ x: 9, y: 4, w: 3, h: 3 });
+    });
+
+    test('makes detail widgets full width on mobile', () => {
       const result = applyConstraints([{ i: 'resource-usage', x: 0, y: 4, w: 1, h: 8 }], 'sm');
 
-      expect(result[0]).toMatchObject({ x: 0, y: 4, w: 1, h: 8, minW: 1, maxW: 1 });
+      expect(result[0]).toMatchObject({ x: 0, y: 4, w: 2, h: 8, minW: 2, maxW: 2 });
     });
 
     test('returns generic bounds for unknown widgets', () => {
@@ -218,12 +226,17 @@ describe('dashboardWidgetLayout', () => {
   });
 
   describe('createDefaultLayoutForBreakpoint', () => {
-    test('stacks all widgets full-width on single-column breakpoints', () => {
+    test('pairs summary cards and stacks detail widgets full-width on mobile', () => {
       const layout = createDefaultLayoutForBreakpoint(DASHBOARD_WIDGET_IDS, 'sm');
 
       expect(layout).toHaveLength(DASHBOARD_WIDGET_IDS.length);
-      expect(layout.every((item) => item.x === 0)).toBe(true);
-      expect(layout.every((item) => item.w === 1)).toBe(true);
+      const cards = layout.filter(({ i }) => i.startsWith('stat-'));
+      expect(cards.every(({ w }) => w === 1)).toBe(true);
+      expect(cards[0]).toMatchObject({ x: 0, y: 0 });
+      expect(cards[1]).toMatchObject({ x: 1, y: 0 });
+      expect(
+        layout.filter(({ i }) => !i.startsWith('stat-')).every(({ x, w }) => x === 0 && w === 2),
+      ).toBe(true);
     });
 
     test('ignores unknown widget ids on multi-column breakpoints', () => {
@@ -236,7 +249,7 @@ describe('dashboardWidgetLayout', () => {
       expect(layout.map((item) => item.i)).toEqual(DASHBOARD_WIDGET_IDS);
     });
 
-    test('ignores unknown widget ids on single-column breakpoints', () => {
+    test('ignores unknown widget ids on mobile', () => {
       const layout = createDefaultLayoutForBreakpoint(
         ['stat-containers', 'unknown-widget' as any, 'recent-updates'],
         'sm',
@@ -245,7 +258,7 @@ describe('dashboardWidgetLayout', () => {
       expect(layout.map((item) => item.i)).toEqual(['stat-containers', 'recent-updates']);
       expect(layout.map((item) => item.y)).toEqual([0, 3]);
       expect(layout.every((item) => item.x === 0)).toBe(true);
-      expect(layout.every((item) => item.w === 1)).toBe(true);
+      expect(layout.map(({ w }) => w)).toEqual([1, 2]);
     });
   });
 });

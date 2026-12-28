@@ -958,10 +958,10 @@ describe('DashboardView', () => {
         makeContainer({ id: 'c2', name: 'redis' }),
       ];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.text()).toContain('Updates Available');
+      expect(wrapper.text()).toContain('Updates available');
       // One container with updateKind
       const statCards = wrapper.findAll('.stat-card');
-      const updatesCard = statCards.find((c) => c.text().includes('Updates Available'));
+      const updatesCard = statCards.find((c) => c.text().includes('Updates available'));
       expect(updatesCard?.text()).toContain('1');
     });
 
@@ -994,7 +994,7 @@ describe('DashboardView', () => {
       ]);
 
       const statCards = wrapper.findAll('.stat-card');
-      const updatesCard = statCards.find((c) => c.text().includes('Updates Available'));
+      const updatesCard = statCards.find((c) => c.text().includes('Updates available'));
       expect(updatesCard?.text()).toContain('1');
 
       const recentUpdatesWidget = wrapper.find('[data-widget-id="recent-updates"]');
@@ -1013,7 +1013,7 @@ describe('DashboardView', () => {
       ];
       const wrapper = await mountDashboard(containers);
       const statCards = wrapper.findAll('.stat-card');
-      const securityCard = statCards.find((c) => c.text().includes('Security Issues'));
+      const securityCard = statCards.find((c) => c.text().includes('Security issues'));
       expect(securityCard?.text()).toContain('2');
     });
 
@@ -1024,7 +1024,7 @@ describe('DashboardView', () => {
       ];
       const wrapper = await mountDashboard(containers);
       const statCards = wrapper.findAll('.stat-card');
-      const securityCard = statCards.find((c) => c.text().includes('Security Issues'));
+      const securityCard = statCards.find((c) => c.text().includes('Security issues'));
       expect(securityCard?.text()).toContain('1');
     });
 
@@ -1068,25 +1068,16 @@ describe('DashboardView', () => {
       );
       const wrapper = await mountDashboard(containers);
       const widget = wrapper.find('[data-widget-id="recent-updates"]');
-      const rows = widget.findAll('tbody tr').filter((r) => !r.attributes('aria-hidden'));
+      const rows = widget.findAll('[data-test="dashboard-update-row"]');
       expect(rows.length).toBe(12);
     });
 
-    it('renders the recent updates table with a fixed layout to keep columns stable while scrolling', async () => {
-      const containers = Array.from({ length: 12 }, (_, i) =>
-        makeContainer({
-          id: `c${i}`,
-          name: `container-${i}`,
-          newTag: `${i + 1}.0.0`,
-        }),
-      );
-      const wrapper = await mountDashboard(containers);
-      const tableStyle = wrapper
-        .find('[data-widget-id="recent-updates"]')
-        .find('table')
-        .attributes('style');
-
-      expect(tableStyle).toContain('table-layout: fixed');
+    it('keeps update actions in each scrollable list row', async () => {
+      const wrapper = await mountDashboard([makeContainer({ newTag: '2.0.0' })]);
+      const widget = wrapper.get('[data-widget-id="recent-updates"]');
+      const row = widget.get('[data-test="dashboard-update-row"]');
+      expect(widget.get('.dd-scroll-stable').classes()).toContain('overflow-y-auto');
+      expect(row.find('[data-test="dashboard-update-btn"]').exists()).toBe(true);
     });
 
     it('orders recent updates by newest detected update first', async () => {
@@ -1107,8 +1098,8 @@ describe('DashboardView', () => {
 
       const wrapper = await mountDashboard(containers);
       const widget = wrapper.find('[data-widget-id="recent-updates"]');
-      const rows = widget.findAll('tbody tr').filter((r) => !r.attributes('aria-hidden'));
-      const names = rows.map((row) => row.find('.font-medium').text());
+      const rows = widget.findAll('[data-test="dashboard-update-row"]');
+      const names = rows.map((row) => row.get('[data-test="dashboard-update-name"]').text());
 
       expect(names).toEqual(['beta', 'alpha', 'gamma']);
     });
@@ -1120,7 +1111,7 @@ describe('DashboardView', () => {
       ];
       const wrapper = await mountDashboard(containers);
       const widget = wrapper.find('[data-widget-id="recent-updates"]');
-      const rows = widget.findAll('tbody tr').filter((r) => !r.attributes('aria-hidden'));
+      const rows = widget.findAll('[data-test="dashboard-update-row"]');
       expect(rows.length).toBe(1);
       expect(rows[0].text()).toContain('has-update');
     });
@@ -1161,7 +1152,7 @@ describe('DashboardView', () => {
 
       const wrapper = await mountDashboard(containers);
       const widget = wrapper.find('[data-widget-id="recent-updates"]');
-      const rows = widget.findAll('tbody tr').filter((r) => !r.attributes('aria-hidden'));
+      const rows = widget.findAll('[data-test="dashboard-update-row"]');
       expect(rows.length).toBe(3);
       const rowTexts = rows.map((row) => row.text().toLowerCase());
       expect(
@@ -1172,7 +1163,8 @@ describe('DashboardView', () => {
       ).toBe(true);
       expect(
         rowTexts.some(
-          (text) => text.includes('maturity-blocked-postgres') && text.includes('maturity-blocked'),
+          (text) =>
+            text.includes('maturity-blocked-postgres') && text.includes('maturity policy waiting'),
         ),
       ).toBe(true);
     });
@@ -1199,7 +1191,7 @@ describe('DashboardView', () => {
       );
 
       const widget = wrapper.find('[data-widget-id="recent-updates"]');
-      const rows = widget.findAll('tbody tr').filter((r) => !r.attributes('aria-hidden'));
+      const rows = widget.findAll('[data-test="dashboard-update-row"]');
       expect(rows.length).toBe(1);
       expect(rows[0].text()).toContain('redis');
     });
@@ -1222,7 +1214,7 @@ describe('DashboardView', () => {
       ];
       const wrapper = await mountDashboard(containers);
       const widget = wrapper.find('[data-widget-id="recent-updates"]');
-      const rows = widget.findAll('tbody tr').filter((r) => !r.attributes('aria-hidden'));
+      const rows = widget.findAll('[data-test="dashboard-update-row"]');
       const errorRow = rows.find((r) => r.text().includes('registry-fail'));
       const pendingRow = rows.find((r) => r.text().includes('has-update'));
 
@@ -1241,12 +1233,10 @@ describe('DashboardView', () => {
       ];
 
       const wrapper = await mountDashboard(containers);
-      // Widget now renders ReleaseNotesLink in icon-only mode; the trigger is an icon button,
-      // not a direct <a> link. The actual link lives inside a popover (Teleported, closed by
-      // default). Verify the icon button trigger is present instead.
-      const releaseBtn = wrapper
-        .find('[data-widget-id="recent-updates"]')
-        .find('[data-test="release-link"]');
+      const widget = wrapper.get('[data-widget-id="recent-updates"]');
+      expect(widget.find('[data-test="release-link"]').exists()).toBe(false);
+      await widget.get('[data-test="dashboard-row-menu"]').trigger('click');
+      const releaseBtn = widget.find('[data-test="release-link"]');
 
       expect(releaseBtn.exists()).toBe(true);
     });
@@ -1264,7 +1254,7 @@ describe('DashboardView', () => {
     });
   });
 
-  describe('security coverage bars', () => {
+  describe('security summary', () => {
     it('shows total image count above the bars', async () => {
       const containers = [
         makeContainer({ bouncer: 'safe', image: 'nginx' }),
@@ -1282,12 +1272,9 @@ describe('DashboardView', () => {
         makeContainer({ id: 'c3', name: 'postgres', image: 'postgres', bouncer: 'blocked' }),
       ];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
-        'Clean2',
-      );
-      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
-        'Issues1',
-      );
+      const headline = wrapper.get('[data-test="security-headline"]').text();
+      expect(headline).toContain('1 of 3');
+      expect(headline).toContain('2 Clean');
     });
 
     it('shows a severity breakdown when scan summaries are available', async () => {
@@ -1318,21 +1305,22 @@ describe('DashboardView', () => {
       const severityBreakdown = wrapper.find('[data-test="security-severity-breakdown"]');
 
       expect(severityBreakdown.exists()).toBe(true);
-      expect(severityBreakdown.text()).toContain('1 Critical');
-      expect(severityBreakdown.text()).toContain('2 High');
-      expect(severityBreakdown.text()).toContain('3 Medium');
-      expect(severityBreakdown.text()).toContain('1 Low');
+      expect(severityBreakdown.findAll('[data-test="severity-row"]')[0].text()).toMatch(
+        /Critical\s*1/,
+      );
+      expect(severityBreakdown.findAll('[data-test="severity-row"]')[1].text()).toMatch(/High\s*2/);
+      expect(severityBreakdown.findAll('[data-test="severity-row"]')[2].text()).toMatch(
+        /Medium\s*3/,
+      );
+      expect(severityBreakdown.findAll('[data-test="severity-row"]')[3].text()).toMatch(/Low\s*1/);
     });
 
     it('keeps the issue row at zero when no issues exist', async () => {
       const containers = [makeContainer({ bouncer: 'safe' })];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
-        'Clean1',
-      );
-      expect(wrapper.get('[data-test="coverage-row"] .h-full').attributes('style')).toContain(
-        'width: 0%',
-      );
+      const headline = wrapper.get('[data-test="security-headline"]').text();
+      expect(headline).toContain('0 of 1');
+      expect(headline).toContain('1 Clean');
     });
 
     it('shows not scanned containers separately from clean in the coverage rows', async () => {
@@ -1348,24 +1336,17 @@ describe('DashboardView', () => {
         },
       ] as Container[];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
-        'Clean1',
-      );
-      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
-        'Issues1',
-      );
-      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
-        'Not Scanned1',
-      );
+      const headline = wrapper.get('[data-test="security-headline"]').text();
+      expect(headline).toContain('1 of 3');
+      expect(headline).toContain('1 Clean');
+      expect(headline).toContain('1 Not Scanned');
     });
 
     it('shows the zero-image security state when no images are available', async () => {
       const wrapper = await mountDashboard([]);
       const securityWidget = wrapper.find('[data-widget-id="security-overview"]');
 
-      expect(securityWidget.text()).toContain('0');
-      expect(securityWidget.text()).toContain('images');
-      expect(securityWidget.text()).toContain('No vulnerabilities reported');
+      expect(securityWidget.get('[data-test="security-empty"]').text()).toBe('No images');
     });
   });
 
@@ -1413,8 +1394,8 @@ describe('DashboardView', () => {
         makeContainer({ id: 'c2', name: 'redis', server: 'Local' }),
       ];
       const wrapper = await mountDashboard(containers, [], {}, { watchers: [{ name: 'local' }] });
-      // "2/2 containers" for Local (both running)
-      expect(wrapper.text()).toContain('2/2 containers');
+      // "2 of 2 running" for Local (both running)
+      expect(wrapper.text()).toContain('2 of 2 running');
     });
 
     it('shows agent host and port in host status rows', async () => {
@@ -1461,7 +1442,7 @@ describe('DashboardView', () => {
       );
       const wrapper = await mountDashboard(containers);
       // Top Vulnerabilities section lists at most 5
-      const vulnItems = wrapper.findAll('.space-y-2\\.5 > div');
+      const vulnItems = wrapper.findAll('[data-test="vulnerability-row"]');
       expect(vulnItems.length).toBe(5);
     });
 
@@ -1615,13 +1596,13 @@ describe('DashboardView', () => {
       );
 
       const resourceWidget = wrapper.find('[data-widget-id="resource-usage"]');
-      expect(resourceWidget.text()).toContain('Resource Usage');
+      expect(resourceWidget.text()).toContain('Resource usage');
       expect(resourceWidget.text()).toContain('Top CPU');
       expect(resourceWidget.text()).toContain('Top Memory');
       expect(resourceWidget.text()).toContain('db');
       expect(resourceWidget.text()).toContain('web');
       expect(resourceWidget.text()).toContain('55.0%');
-      expect(resourceWidget.text()).toContain('800 B / 1.6 KB');
+      expect(resourceWidget.text()).toContain('800 B of 1.6 KB (50.0%)');
     });
 
     it('renders widget with EMPTY_SUMMARY when summary is null on first render', async () => {
@@ -1754,14 +1735,14 @@ describe('DashboardView', () => {
       await containersCard?.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith('/containers');
 
-      const updatesCard = statCards.find((c) => c.text().includes('Updates Available'));
+      const updatesCard = statCards.find((c) => c.text().includes('Updates available'));
       await updatesCard?.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith({
         path: '/containers',
         query: { filterKind: 'any' },
       });
 
-      const securityCard = statCards.find((c) => c.text().includes('Security Issues'));
+      const securityCard = statCards.find((c) => c.text().includes('Security issues'));
       await securityCard?.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith('/security');
 
@@ -1770,7 +1751,7 @@ describe('DashboardView', () => {
       expect(mockRouterPush).toHaveBeenCalledWith('/registries');
     });
 
-    it('ships Triggers and Watchers cards and Recent Activity hidden', async () => {
+    it('ships Triggers and Watchers cards and Recent activity hidden', async () => {
       const wrapper = await mountDashboard([makeContainer()]);
 
       for (const id of ['stat-triggers', 'stat-watchers', 'recent-activity']) {
@@ -1784,7 +1765,7 @@ describe('DashboardView', () => {
       expect(mockGetAuditLog).not.toHaveBeenCalled();
     });
 
-    it('shows the opt-in cards and Recent Activity from the customize panel and deep-links them', async () => {
+    it('shows the opt-in cards and Recent activity from the customize panel and deep-links them', async () => {
       const wrapper = await mountDashboard(
         [makeContainer({ updateKind: 'minor', newTag: '1.1.0' })],
         [],
@@ -1814,7 +1795,7 @@ describe('DashboardView', () => {
 
       const panelLabels = wrapper.findAll('aside label');
       expect(panelLabels.length).toBeGreaterThan(0);
-      for (const text of ['Triggers', 'Watchers', 'Recent Activity']) {
+      for (const text of ['Triggers', 'Watchers', 'Recent activity']) {
         const label = panelLabels.find((candidate) => candidate.text().includes(text));
         expect(label, `${text} listed in the customize panel`).toBeTruthy();
         const checkbox = label!.get('input');

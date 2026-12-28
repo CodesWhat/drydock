@@ -28,6 +28,7 @@ import * as credentialFingerprint from './credential-fingerprint.js';
 import * as gpuAlertState from './gpu-alert-state.js';
 import * as gpuHistory from './gpu-history.js';
 import * as groupPolicy from './group-policy.js';
+import * as imageBuild from './image-build.js';
 import * as labelOverride from './label-override.js';
 import * as mqttHass from './mqtt-hass.js';
 import * as nameBindings from './name-bindings.js';
@@ -284,6 +285,7 @@ function createCollections(): void {
   // roadmap 7-STORE slice 10 — MQTT identity cut one-shot marker.
   mqttHass.createCollections(sqliteDb as Database);
   credentialFingerprint.createCollections(sqliteDb as Database);
+  imageBuild.createCollections(sqliteDb as Database);
   app.completeStartupInitialization();
   // Spec 7.3: after every collection and any first-start import, heal group-policy
   // snapshots a crash or a downgrade left stale. A no-op with zero policies.

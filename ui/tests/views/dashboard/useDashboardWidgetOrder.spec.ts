@@ -193,24 +193,27 @@ describe('useDashboardWidgetOrder', () => {
     expect(state.layout.value.map((item) => item.i)).toEqual(DASHBOARD_WIDGET_IDS);
   });
 
-  it('preserves valid single-column layouts for the mobile breakpoint', async () => {
-    const mobileLayout = DASHBOARD_WIDGET_IDS.map((id, index) => ({
-      i: id,
-      x: 0,
-      y: index,
-      w: 1,
-      h: 1,
-    }));
-    preferences.dashboard.gridLayouts.sm = mobileLayout;
+  it('preserves saved positions for full-width and half-width mobile widgets', async () => {
+    preferences.dashboard.gridLayouts.sm = [
+      { i: 'stat-approvals', x: 1, y: 0, w: 1, h: 3 },
+      { i: 'recent-updates', x: 0, y: 4, w: 2, h: 10 },
+    ];
 
     const { state } = await mountWidgetOrderComposable();
-    state.onBreakpointChanged('sm', mobileLayout as any);
-    state.layout.value = mobileLayout as any;
+    state.onBreakpointChanged('sm');
     await nextTick();
 
     expect(state.currentBreakpoint.value).toBe('sm');
-    expect(state.layout.value.every((item) => item.x === 0)).toBe(true);
-    expect(state.layout.value.every((item) => item.w === 1)).toBe(true);
+    expect(state.layout.value.find(({ i }) => i === 'stat-approvals')).toMatchObject({
+      x: 1,
+      y: 0,
+      w: 1,
+    });
+    expect(state.layout.value.find(({ i }) => i === 'recent-updates')).toMatchObject({
+      x: 0,
+      y: 4,
+      w: 2,
+    });
   });
 
   it('re-syncs the active layout when crossing between mobile and desktop breakpoints', async () => {
@@ -220,8 +223,8 @@ describe('useDashboardWidgetOrder', () => {
     await nextTick();
 
     expect(state.currentBreakpoint.value).toBe('sm');
-    expect(state.layout.value.every((item) => item.x === 0)).toBe(true);
-    expect(state.layout.value.every((item) => item.w === 1)).toBe(true);
+    expect(state.layout.value.some((item) => item.x === 1 && item.w === 1)).toBe(true);
+    expect(state.layout.value.every((item) => item.x + item.w <= 2)).toBe(true);
 
     state.onBreakpointChanged('lg');
     await nextTick();
@@ -242,9 +245,10 @@ describe('useDashboardWidgetOrder', () => {
 
     const { state, wrapper } = await mountResponsiveLayoutsComposable();
 
-    expect(state.responsiveLayouts.value.sm?.every((item) => item.x === 0 && item.w === 1)).toBe(
+    expect(state.responsiveLayouts.value.sm?.some((item) => item.x === 1 && item.w === 1)).toBe(
       true,
     );
+    expect(state.responsiveLayouts.value.sm?.every((item) => item.x + item.w <= 2)).toBe(true);
     expect(state.responsiveLayouts.value.sm?.map((item) => item.i)).toEqual(DASHBOARD_WIDGET_IDS);
 
     wrapper.unmount();
@@ -521,7 +525,7 @@ describe('useDashboardWidgetOrder', () => {
     await nextTick();
 
     expect(state.currentBreakpoint.value).toBe('sm');
-    expect(state.responsiveLayouts.value.sm?.every((item) => item.w === 1)).toBe(true);
+    expect(state.responsiveLayouts.value.sm?.every((item) => item.x + item.w <= 2)).toBe(true);
   });
 
   it('resetAll populates all breakpoints so the grid cannot derive stale layouts (#280)', async () => {
@@ -963,10 +967,8 @@ describe('useDashboardWidgetOrder', () => {
       await nextTick();
 
       expect(visibleOverlap(state)).toBe(false);
-      const ys = state.layout.value
-        .filter((item) => state.isWidgetVisible(item.i))
-        .map((item) => item.y);
-      expect(new Set(ys).size).toBe(ys.length);
+      const visible = state.layout.value.filter((item) => state.isWidgetVisible(item.i));
+      expect(visible.every((item) => item.x + item.w <= 2)).toBe(true);
     });
 
     it('closes the band at lg after a hide at md', async () => {

@@ -69,6 +69,10 @@ const ALLOWED_TEXT = new Set([
 // Legitimate non-prose static attribute values
 const ALLOWED_ATTR = new Set([
   'Drydock', // brand name in alt text
+  'Dockerfile', // canonical Docker build file name
+  'scripts/setup.sh', // example relative build-context path
+  'https://example.com/project.git', // example Git source URL
+  'homelab/backup:3', // example image reference with an explicit tag
 ]);
 
 interface Violation {

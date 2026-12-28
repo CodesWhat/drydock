@@ -5,6 +5,7 @@ import { approvalHandlers } from './handlers/approvals';
 import { auditHandlers } from './handlers/audit';
 import { authHandlers } from './handlers/auth';
 import { authenticationHandlers } from './handlers/authentications';
+import { buildHandlers } from './handlers/builds';
 import { configEditorHandlers } from './handlers/configEditor';
 import { containerOpsHandlers } from './handlers/containerOps';
 import { containerHandlers } from './handlers/containers';
@@ -45,6 +46,7 @@ export const handlers = [
   ...registryHandlers,
   ...watcherHandlers,
   ...triggerHandlers,
+  ...buildHandlers,
   ...agentHandlers,
   ...auditHandlers,
   ...notificationHandlers,

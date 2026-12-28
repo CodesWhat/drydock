@@ -102,9 +102,11 @@ const KEYPATH_PROP = /\bkeypath="([A-Za-z0-9_.-]+)"/g;
 
 // View files with no translate call by design, with the reason.
 const VIEWS_WITHOUT_COPY = new Map<string, string>([
+  ['views/BuildsView.vue', 'route shell: BuildAccess and BuildList own the copy'],
+  ['views/BuildDetailView.vue', 'route shell: BuildDetail owns the copy'],
   [
     'views/dashboard/components/DashboardMeter.vue',
-    'renders a meter and receives its accessible label',
+    'Displays a numeric meter and accepts a translated accessible label from its caller.',
   ],
   [
     'views/dashboard/components/DashboardGrid.vue',

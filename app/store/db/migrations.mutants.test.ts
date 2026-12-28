@@ -88,13 +88,9 @@ describe('store/db/migrations mutation pins', () => {
 
   describe('shipped list', () => {
     test('versions are unique, strictly increasing and gapless from 1', () => {
-      // 26 is held for image builds, which lands alongside; drop this once both are in.
-      const reserved = [26];
-      const expected = Array.from(
-        { length: MIGRATIONS.length + reserved.length },
-        (_unused, index) => index + 1,
-      ).filter((version) => !reserved.includes(version));
-      expect(MIGRATIONS.map((migration) => migration.version)).toEqual(expected);
+      expect(MIGRATIONS.map((migration) => migration.version)).toEqual(
+        MIGRATIONS.map((_migration, index) => index + 1),
+      );
     });
 
     test('every migration carries a note and SQL, and records exactly that note', () => {

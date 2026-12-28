@@ -110,7 +110,7 @@ async function submitPassword(page: Page): Promise<void> {
 
 async function expectSignedIn(page: Page): Promise<void> {
   await expect(page).toHaveURL('/', { timeout: 20_000 });
-  await expect(page.locator('main')).toContainText('Updates Available');
+  await expect(page.locator('main')).toContainText('Updates available');
 }
 
 async function loginWithPasswordOnly(page: Page): Promise<void> {

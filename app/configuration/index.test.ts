@@ -593,8 +593,10 @@ test('getServerConfiguration should return configured api (new vars)', async () 
     feature: {
       delete: true,
       containeractions: true,
+      imagebuilds: false,
     },
     frameancestors: [],
+    imagebuilds: { timeout: 60, history: 100 },
     metrics: {},
     port: 4000,
     session: {},
@@ -616,8 +618,10 @@ test('getServerConfiguration should allow disabling metrics auth', async () => {
     feature: {
       delete: true,
       containeractions: true,
+      imagebuilds: false,
     },
     frameancestors: [],
+    imagebuilds: { timeout: 60, history: 100 },
     metrics: {
       auth: false,
       token: '',
@@ -2536,6 +2540,20 @@ describe('getServerConfiguration – schema boundary values', () => {
     expect(config.feature.delete).toBe(true);
   });
 
+  test('should read the image build settings', () => {
+    configuration.ddEnvVars.DD_SERVER_FEATURE_IMAGEBUILDS = 'true';
+    configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_TIMEOUT = '5';
+    configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_HISTORY = '7';
+
+    const config = configuration.getServerConfiguration();
+
+    expect(config.feature.imagebuilds).toBe(true);
+    expect(config.imagebuilds).toStrictEqual({ timeout: 5, history: 7 });
+    delete configuration.ddEnvVars.DD_SERVER_FEATURE_IMAGEBUILDS;
+    delete configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_TIMEOUT;
+    delete configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_HISTORY;
+  });
+
   test('should default feature.containeractions to true', () => {
     // Kills 408:49 [BooleanLiteral]
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_CONTAINERACTIONS;
@@ -2723,7 +2741,11 @@ describe('getServerConfiguration – schema boundary values', () => {
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_DELETE;
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_CONTAINERACTIONS;
     const config = configuration.getServerConfiguration();
-    expect(config.feature).toStrictEqual({ delete: true, containeractions: true });
+    expect(config.feature).toStrictEqual({
+      delete: true,
+      containeractions: true,
+      imagebuilds: false,
+    });
   });
 });
 

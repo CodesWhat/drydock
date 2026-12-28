@@ -34,6 +34,7 @@ const dragging = ref<DashboardWidgetId | null>(null);
 const dropTarget = ref<DashboardWidgetId | null>(null);
 const activeBreakpoint = ref(props.currentBreakpoint);
 let resizeObserver: ResizeObserver | undefined;
+let breakpointFrame: number | undefined;
 
 const gridStyle = computed(() => ({
   display: 'grid',
@@ -251,13 +252,19 @@ watch(
 onMounted(() => {
   if (typeof ResizeObserver === 'undefined') return;
   resizeObserver = new ResizeObserver(([entry]) => {
-    if (entry) updateBreakpoint(entry.contentRect.width);
+    if (!entry) return;
+    if (breakpointFrame !== undefined) cancelAnimationFrame(breakpointFrame);
+    breakpointFrame = requestAnimationFrame(() => {
+      breakpointFrame = undefined;
+      updateBreakpoint(entry.contentRect.width);
+    });
   });
   resizeObserver.observe(gridEl.value);
 });
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
+  if (breakpointFrame !== undefined) cancelAnimationFrame(breakpointFrame);
   stopTouchDrag();
   stopResize();
 });

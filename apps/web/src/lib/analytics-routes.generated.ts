@@ -540,6 +540,7 @@ const routes = [
   "/docs/v1.9/api/app",
   "/docs/v1.9/api/approvals",
   "/docs/v1.9/api/authentication",
+  "/docs/v1.9/api/builds",
   "/docs/v1.9/api/container",
   "/docs/v1.9/api/log",
   "/docs/v1.9/api/notification-trigger",

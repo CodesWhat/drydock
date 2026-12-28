@@ -11,6 +11,7 @@ import { bindAuditActor } from './audit-actor.js';
 import { requireAuthentication } from './auth.js';
 import * as authenticationRouter from './authentication.js';
 import * as backupRouter from './backup.js';
+import * as buildsRouter from './builds.js';
 import * as cleanupRouter from './cleanup.js';
 import * as configRouter from './config.js';
 import * as containerRouter from './container.js';
@@ -113,7 +114,8 @@ export function init(): express.Router {
   });
   router.use(requireJsonContentTypeForMutations);
   router.use((req, res, next) => {
-    if (shouldParseJsonBody(req.method)) {
+    // The builds router takes larger bodies and parses them after authentication.
+    if (shouldParseJsonBody(req.method) && !/^\/builds(?:\/|$)/i.test(req.path)) {
       return mutationJsonBodyParser(req, res, next);
     }
     return next();
@@ -222,6 +224,9 @@ export function init(): express.Router {
 
   // Mount server router
   mountRouter(router, '/server', serverRouter.init());
+
+  // Mount image build router (admin session only)
+  mountRouter(router, '/builds', buildsRouter.init());
 
   // Mount container groups router BEFORE container router (/:id would shadow /groups)
   mountRouter(router, '/containers', groupRouter.init());

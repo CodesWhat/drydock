@@ -33,6 +33,7 @@ export const openApiDocument = {
     { name: 'Users', description: 'Local user administration. Session only, admin role.' },
     { name: 'Containers', description: 'Container inventory and container-scoped operations' },
     { name: 'Images', description: 'Image inventory and prune operations across image hosts' },
+    { name: 'Builds', description: 'Image builds on a Docker host, for signed-in admins' },
     {
       name: 'Volumes',
       description:

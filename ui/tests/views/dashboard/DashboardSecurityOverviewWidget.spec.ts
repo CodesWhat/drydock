@@ -23,11 +23,8 @@ function mountWidget(overrides: Record<string, unknown> = {}) {
   return mountWithPlugins(DashboardSecurityOverviewWidget, {
     props: {
       editMode: false,
-      securityCleanPercent: 67,
       securityCleanCount: 4,
-      securityIssuePercent: 20,
       securityIssueCount: 2,
-      securityNotScannedPercent: 0,
       securityNotScannedCount: 0,
       securitySeverityTotals: { critical: 1, high: 1, medium: 0, low: 0 },
       securityTotalCount: 6,

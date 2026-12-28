@@ -146,6 +146,8 @@ describe('store/db/schema mutation pins', () => {
         'containers.containers_update_available',
         'containers.containers_watcher_agent',
         'containers.containers_watcher_status',
+        'image_build_pushes.image_build_pushes_build',
+        'image_builds.image_builds_started_at',
         'name_bindings.name_bindings_key_id',
         'notification_history.notification_history_identity_key',
         'notification_history.notification_history_trigger_id',
