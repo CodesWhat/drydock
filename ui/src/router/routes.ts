@@ -40,4 +40,5 @@ export const ROUTES = {
   AUDIT: '/audit',
   LOGS: '/logs',
   APPROVALS: '/approvals',
+  API_EXPLORER: '/api-explorer',
 } as const;

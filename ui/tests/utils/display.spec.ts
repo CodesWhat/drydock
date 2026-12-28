@@ -156,10 +156,10 @@ describe('display utilities', () => {
       });
     });
 
-    it('returns neutral for digest', () => {
+    it('returns caution for digest so an image update reads as an update (#1811)', () => {
       expect(updateKindColor('digest')).toEqual({
-        bg: 'var(--dd-neutral-muted)',
-        text: 'var(--dd-neutral)',
+        bg: 'var(--dd-caution-muted)',
+        text: 'var(--dd-caution)',
       });
     });
 

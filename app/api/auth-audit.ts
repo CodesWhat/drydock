@@ -1,4 +1,5 @@
 import { sanitizeLogParam } from '../log/sanitize.js';
+import { getAuditActorIdentityIdForRequest } from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
 import type { AuthRequest } from './auth-types.js';
 import { getIdentityUsername } from './principal.js';
@@ -17,6 +18,7 @@ export function recordLoginAuditEvent(
     typeof loginIdentity === 'string' && loginIdentity.trim() !== ''
       ? loginIdentity
       : getAuditUsername(req);
+  const actorIdentityId = status === 'success' ? getAuditActorIdentityIdForRequest(req) : undefined;
   recordAuditEvent({
     action: 'auth-login',
     status,
@@ -25,5 +27,6 @@ export function recordLoginAuditEvent(
     // Only a verified login names an actor. A failed attempt carries a name the
     // caller typed, which is evidence for the details line but not an identity.
     ...(status === 'success' ? { actor: auditUser } : {}),
+    ...(actorIdentityId !== undefined ? { actorIdentityId } : {}),
   });
 }

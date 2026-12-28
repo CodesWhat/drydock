@@ -6,6 +6,7 @@ import {
   parseUpdateLifecycleSsePayload,
   parseUpdateOperationSsePayload,
 } from '../../composables/useOperationDisplayHold';
+import { useEventStreamStore } from '../../stores/eventStream';
 import { useOperationStore } from '../../stores/operations';
 import type { Container } from '../../types/container';
 import { OPERATOR_CANCELLED_ROLLBACK_REASON } from '../../types/update-operation';
@@ -13,6 +14,25 @@ import { mapApiContainer } from '../../utils/container-mapper';
 import { resolveUpdateFailureReason } from '../../utils/update-error-summary';
 
 type ContainerPatchKind = 'added' | 'updated' | 'removed';
+
+function resolveLookupUiName(raw: Record<string, unknown>): string {
+  return typeof raw.displayName === 'string' && raw.displayName.trim().length > 0
+    ? raw.displayName
+    : typeof raw.name === 'string'
+      ? raw.name
+      : '';
+}
+
+function addNameAliases(aliases: Set<string>, raw: Record<string, unknown> | undefined) {
+  if (!raw) {
+    return;
+  }
+  for (const value of [raw.name, raw.displayName]) {
+    if (typeof value === 'string') {
+      aliases.add(value);
+    }
+  }
+}
 
 interface UseContainerSsePatchPipelineInput {
   containers: Ref<Container[]>;
@@ -31,6 +51,7 @@ interface UseContainerSsePatchPipelineInput {
 export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipelineInput) {
   const { t } = useI18n();
   const operationStore = useOperationStore();
+  const eventStream = useEventStreamStore();
 
   const containerIndexById = new Map<string, number>();
   const containerIdByIndex = new Map<number, string>();
@@ -44,18 +65,13 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
   }
 
   function setContainerIndex(container: Container, index: number) {
-    const previousIdAtIndex = containerIdByIndex.get(index);
-    if (previousIdAtIndex && previousIdAtIndex !== container.id) {
-      containerIndexById.delete(previousIdAtIndex);
-    }
     if (!container.id) {
       containerIdByIndex.delete(index);
       return;
     }
-    const previousIndexForId = containerIndexById.get(container.id);
-    if (previousIndexForId !== undefined && previousIndexForId !== index) {
-      containerIdByIndex.delete(previousIndexForId);
-    }
+    // Drop the slot this id used to occupy. When it is the same slot it is
+    // registered again below.
+    containerIdByIndex.delete(containerIndexById.get(container.id) ?? -1);
     containerIndexById.set(container.id, index);
     containerIdByIndex.set(index, container.id);
   }
@@ -70,17 +86,19 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
       if (shiftedId) {
         containerIdByIndex.set(index, shiftedId);
         containerIndexById.set(shiftedId, index);
-      } else {
-        containerIdByIndex.delete(index);
       }
+      // Slot `index` was already emptied (by the removal or by the previous
+      // iteration's delete below), so a blank source row needs no delete here.
       containerIdByIndex.delete(index + 1);
     }
   }
 
-  function resolveContainerLookupId(id: unknown, name: unknown): string | undefined {
-    const idKey = typeof id === 'string' && id.length > 0 ? id : undefined;
-    if (idKey) {
-      return input.containerIdMap.value[idKey] ?? idKey;
+  function resolveContainerLookupId(
+    id: string | undefined,
+    name: string | undefined,
+  ): string | undefined {
+    if (id) {
+      return input.containerIdMap.value[id] ?? id;
     }
     // applyContainerPatch rejects payloads that carry neither an id nor a name.
     return input.containerIdMap.value[name as string];
@@ -107,7 +125,7 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     }
   }
 
-  function findContainerIndexByIdOrName(id: unknown, name: unknown): number {
+  function findContainerIndexByIdOrName(id: string | undefined, name: string | undefined): number {
     const containerId = resolveContainerLookupId(id, name);
     return containerId ? (containerIndexById.get(containerId) ?? -1) : -1;
   }
@@ -119,42 +137,62 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     if (!containerId) {
       return;
     }
-    const uiName =
-      typeof raw.displayName === 'string' && raw.displayName.trim().length > 0
-        ? raw.displayName
-        : typeof raw.name === 'string'
-          ? raw.name
-          : '';
+    const uiName = resolveLookupUiName(raw);
 
-    const nextId = { ...input.containerIdMap.value, [containerId]: containerId };
-    const nextMeta = { ...input.containerMetaMap.value, [containerId]: raw };
-    if (uiName) {
-      nextId[uiName] = containerId;
-      nextMeta[uiName] = raw;
+    // Mutate the reactive maps in place. Copying them with object spread on
+    // every event made a burst O(events x containers) through the reactive
+    // proxy (1000 events against 1000 containers took ~1.8 s). The refs are
+    // deep, so a keyed write only notifies readers of that key, plus key
+    // iterators when the key is new.
+    const idMap = input.containerIdMap.value;
+    const metaMap = input.containerMetaMap.value;
+    // A rename leaves the previous alias pointing at this container. Drop it
+    // before the new one is written, unless another container owns it now.
+    const previousMeta = metaMap[containerId] as Record<string, unknown> | undefined;
+    if (previousMeta) {
+      const previousUiName = resolveLookupUiName(previousMeta);
+      if (previousUiName !== uiName && idMap[previousUiName] === containerId) {
+        delete idMap[previousUiName];
+        delete metaMap[previousUiName];
+      }
     }
-    input.containerIdMap.value = nextId;
-    input.containerMetaMap.value = nextMeta;
+    idMap[containerId] = containerId;
+    metaMap[containerId] = raw;
+    if (uiName) {
+      idMap[uiName] = containerId;
+      metaMap[uiName] = raw;
+    }
   }
 
-  function removeLookupMapsForContainer(id: string, name: string | undefined) {
-    const current = input.containerIdMap.value;
-    const hasId = !!id && current[id] !== undefined;
-    const hasName = !!name && current[name] !== undefined;
-    if (!hasId && !hasName) {
+  function removeLookupMapsForContainer(
+    id: string,
+    name: string | undefined,
+    raw: Record<string, unknown>,
+  ) {
+    const idMap = input.containerIdMap.value;
+    const metaMap = input.containerMetaMap.value;
+    // applyContainerPatch only gets here with an id or a name.
+    const ownerId = id || idMap[name as string];
+    if (!ownerId) {
       return;
     }
-    const nextId = { ...input.containerIdMap.value };
-    const nextMeta = { ...input.containerMetaMap.value };
-    if (hasId) {
-      delete nextId[id];
-      delete nextMeta[id];
+    // The alias keys this container registered: the payload's names and the
+    // names from the last upsert it was stored with (the display name may have
+    // changed since). Another container may have taken an alias in the
+    // meantime, so only drop the ones that still point at this container.
+    const aliases = new Set<string>();
+    addNameAliases(aliases, raw);
+    addNameAliases(aliases, metaMap[ownerId] as Record<string, unknown> | undefined);
+    if (id && idMap[id] !== undefined) {
+      delete idMap[id];
+      delete metaMap[ownerId];
     }
-    if (hasName) {
-      delete nextId[name!];
-      delete nextMeta[name!];
+    for (const alias of aliases) {
+      if (idMap[alias] === ownerId) {
+        delete idMap[alias];
+        delete metaMap[alias];
+      }
     }
-    input.containerIdMap.value = nextId;
-    input.containerMetaMap.value = nextMeta;
   }
 
   // Apply a single-container SSE payload in place instead of falling back to a
@@ -184,7 +222,7 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
         input.containers.value.splice(idx, 1);
         removeContainerIndexAt(idx);
       }
-      removeLookupMapsForContainer(id ?? '', name);
+      removeLookupMapsForContainer(id ?? '', name, raw);
       input.refreshServerNames?.();
       input.reconcileHoldsAgainstContainers(input.containers.value);
       return;
@@ -210,9 +248,8 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
       const previousId = existing.id;
       const previousServer = existing.server;
       Object.assign(existing, mapped);
-      if (previousId !== existing.id) {
-        containerIndexById.delete(previousId);
-      }
+      // Drop the old id's entry; setContainerIndex registers the current id again.
+      containerIndexById.delete(previousId);
       setContainerIndex(existing, idx);
       if (existing.server !== previousServer) {
         input.refreshServerNames?.();
@@ -230,14 +267,11 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     // Hot path for dd:update-operation-changed: prefer the O(1) Map index built
     // by setContainerIndex / rebuildContainerIndexById so we don't re-scan
     // containers.value (which can be 100s of rows) on every operation event.
-    if (typeof target.containerId === 'string') {
-      const idx = containerIndexById.get(target.containerId);
-      if (idx !== undefined) return input.containers.value[idx];
-    }
-    if (typeof target.newContainerId === 'string') {
-      const idx = containerIndexById.get(target.newContainerId);
-      if (idx !== undefined) return input.containers.value[idx];
-    }
+    // An absent id looks up as undefined, which is never a key, so it falls through.
+    const idxByContainerId = containerIndexById.get(target.containerId!);
+    if (idxByContainerId !== undefined) return input.containers.value[idxByContainerId];
+    const idxByNewContainerId = containerIndexById.get(target.newContainerId!);
+    if (idxByNewContainerId !== undefined) return input.containers.value[idxByNewContainerId];
     // Name lookup falls back to a linear scan because the composable does not
     // maintain a name -> index map; the parent view holds containerIdMap for
     // that purpose, but it is not in scope here. Name-only targets are rare
@@ -288,46 +322,35 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     });
   }
 
-  function applyOperationPatch(event: Event) {
-    const parsed = parseUpdateOperationSsePayload((event as CustomEvent)?.detail);
+  function applyOperationPatch(payload: unknown) {
+    const parsed = parseUpdateOperationSsePayload(payload);
     if (!parsed) {
       return;
     }
     applyParsedOperationPatch(parsed);
   }
 
-  function handleSseUpdateApplied(event: Event) {
-    const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-    if (!detail) {
-      return;
-    }
-    const parsed = parseUpdateLifecycleSsePayload(detail, 'succeeded');
+  function handleSseUpdateApplied(payload: unknown) {
+    const parsed = parseUpdateLifecycleSsePayload(payload, 'succeeded');
     if (!parsed) {
       return;
     }
     applyParsedOperationPatch(parsed);
   }
 
-  function handleSseUpdateFailed(event: Event) {
-    const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-    if (!detail) {
-      return;
-    }
-    const parsed = parseUpdateLifecycleSsePayload(detail, 'failed');
+  function handleSseUpdateFailed(payload: unknown) {
+    const parsed = parseUpdateLifecycleSsePayload(payload, 'failed');
     if (!parsed) {
       return;
     }
     applyParsedOperationPatch(parsed);
   }
+
+  let unsubscribeEventStream: Array<() => void> = [];
 
   const sseScanCompletedListener = handleSseScanCompleted as EventListener;
-  const sseUpdateAppliedListener = handleSseUpdateApplied as EventListener;
-  const sseUpdateFailedListener = handleSseUpdateFailed as EventListener;
   const sseConnectedListener = handleSseContainerChanged as EventListener;
   const sseResyncRequiredListener = handleSseContainerChanged as EventListener;
-  const sseUpdateOperationChangedListener = ((event: Event) => {
-    applyOperationPatch(event);
-  }) as EventListener;
   const sseContainerAddedListener = ((event: Event) => {
     applyContainerPatch(event, 'added');
   }) as EventListener;
@@ -343,14 +366,15 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     globalThis.addEventListener('dd:sse-container-added', sseContainerAddedListener);
     globalThis.addEventListener('dd:sse-container-updated', sseContainerUpdatedListener);
     globalThis.addEventListener('dd:sse-container-removed', sseContainerRemovedListener);
-    globalThis.addEventListener(
-      'dd:sse-update-operation-changed',
-      sseUpdateOperationChangedListener,
-    );
     globalThis.addEventListener('dd:sse-connected', sseConnectedListener);
     globalThis.addEventListener('dd:sse-resync-required', sseResyncRequiredListener);
-    globalThis.addEventListener('dd:sse-update-applied', sseUpdateAppliedListener);
-    globalThis.addEventListener('dd:sse-update-failed', sseUpdateFailedListener);
+    // The operations store applies these events after this subscriber, so
+    // resolvePreviousOperation still sees the operation as it was before the event.
+    unsubscribeEventStream = [
+      eventStream.subscribe('update-operation-changed', applyOperationPatch),
+      eventStream.subscribe('update-applied', handleSseUpdateApplied),
+      eventStream.subscribe('update-failed', handleSseUpdateFailed),
+    ];
   });
 
   onUnmounted(() => {
@@ -358,14 +382,12 @@ export function useContainerSsePatchPipeline(input: UseContainerSsePatchPipeline
     globalThis.removeEventListener('dd:sse-container-added', sseContainerAddedListener);
     globalThis.removeEventListener('dd:sse-container-updated', sseContainerUpdatedListener);
     globalThis.removeEventListener('dd:sse-container-removed', sseContainerRemovedListener);
-    globalThis.removeEventListener(
-      'dd:sse-update-operation-changed',
-      sseUpdateOperationChangedListener,
-    );
     globalThis.removeEventListener('dd:sse-connected', sseConnectedListener);
     globalThis.removeEventListener('dd:sse-resync-required', sseResyncRequiredListener);
-    globalThis.removeEventListener('dd:sse-update-applied', sseUpdateAppliedListener);
-    globalThis.removeEventListener('dd:sse-update-failed', sseUpdateFailedListener);
+    for (const unsubscribe of unsubscribeEventStream) {
+      unsubscribe();
+    }
+    unsubscribeEventStream = [];
   });
 
   return {

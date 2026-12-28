@@ -6,6 +6,8 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import DataTable from '@/components/DataTable.vue';
 import { useToast } from '@/composables/useToast';
+import { useEventStreamStore } from '@/stores/eventStream';
+import { useOperationStore } from '@/stores/operations';
 import type { Container } from '@/types/container';
 import DashboardView from '@/views/DashboardView.vue';
 import {
@@ -328,7 +330,7 @@ describe('DashboardView', () => {
         editToggle.click();
         await flushPromises();
         const checkboxes = wrapper.findAll('aside input[type="checkbox"]');
-        expect(checkboxes).toHaveLength(14);
+        expect(checkboxes).toHaveLength(15);
         await checkboxes[0].setValue(false);
         expect((checkboxes[0].element as HTMLInputElement).checked).toBe(false);
         const requests = mockGetAllContainers.mock.calls.length;
@@ -350,6 +352,7 @@ describe('DashboardView', () => {
           'Triggers',
           'Watchers',
           'Activité récente',
+          'Historique des mises à jour',
         ]);
         expect(
           (wrapper.find('aside input[type="checkbox"]').element as HTMLInputElement).checked,
@@ -419,6 +422,7 @@ describe('DashboardView', () => {
         ['S'],
         ['S'],
         ['S'],
+        ['M', 'L'],
         ['M', 'L'],
       ]);
     });
@@ -1179,29 +1183,30 @@ describe('DashboardView', () => {
     });
   });
 
-  describe('security donut chart', () => {
-    it('shows total image count in the donut center', async () => {
+  describe('security coverage bars', () => {
+    it('shows total image count above the bars', async () => {
       const containers = [
         makeContainer({ bouncer: 'safe', image: 'nginx' }),
         makeContainer({ id: 'c2', name: 'redis', image: 'redis', bouncer: 'unsafe' }),
         makeContainer({ id: 'c3', name: 'postgres', image: 'postgres', bouncer: 'blocked' }),
       ];
       const wrapper = await mountDashboard(containers);
-      // The donut center shows total count
-      const donutCenter = wrapper.find('.absolute.inset-0');
-      expect(donutCenter.text()).toContain('3');
-      expect(donutCenter.text()).toContain('images');
+      expect(wrapper.get('[data-widget-id="security-overview"]').text()).toContain('3 images');
     });
 
-    it('shows clean and issue counts in the legend', async () => {
+    it('shows clean and issue counts in the coverage rows', async () => {
       const containers = [
         makeContainer({ bouncer: 'safe', image: 'nginx' }),
         makeContainer({ id: 'c2', name: 'redis', image: 'redis', bouncer: 'safe' }),
         makeContainer({ id: 'c3', name: 'postgres', image: 'postgres', bouncer: 'blocked' }),
       ];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.text()).toContain('2 Clean');
-      expect(wrapper.text()).toContain('1 Issues');
+      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
+        'Clean2',
+      );
+      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
+        'Issues1',
+      );
     });
 
     it('shows a severity breakdown when scan summaries are available', async () => {
@@ -1238,16 +1243,18 @@ describe('DashboardView', () => {
       expect(severityBreakdown.text()).toContain('1 Low');
     });
 
-    it('hides issues legend when no issues exist', async () => {
+    it('keeps the issue row at zero when no issues exist', async () => {
       const containers = [makeContainer({ bouncer: 'safe' })];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.text()).toContain('1 Clean');
-      // The danger donut ring should not render (v-if="securityIssueCount > 0")
-      const dangerCircles = wrapper.findAll('circle[stroke="var(--dd-danger)"]');
-      expect(dangerCircles.length).toBe(0);
+      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
+        'Clean1',
+      );
+      expect(wrapper.get('[data-test="coverage-row"] .h-full').attributes('style')).toContain(
+        'width: 0%',
+      );
     });
 
-    it('shows not scanned containers separately from clean in the legend', async () => {
+    it('shows not scanned containers separately from clean in the coverage rows', async () => {
       const containers = [
         { ...makeContainer({ bouncer: 'safe', image: 'nginx' }), securityScanState: 'scanned' },
         {
@@ -1260,9 +1267,15 @@ describe('DashboardView', () => {
         },
       ] as Container[];
       const wrapper = await mountDashboard(containers);
-      expect(wrapper.text()).toContain('1 Clean');
-      expect(wrapper.text()).toContain('1 Issues');
-      expect(wrapper.text()).toContain('1 Not Scanned');
+      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
+        'Clean1',
+      );
+      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
+        'Issues1',
+      );
+      expect(wrapper.findAll('[data-test="coverage-row"]').map((row) => row.text())).toContain(
+        'Not Scanned1',
+      );
     });
 
     it('shows the zero-image security state when no images are available', async () => {
@@ -1601,29 +1614,17 @@ describe('DashboardView', () => {
 
       expect(
         wrapper.find('[data-widget-id="update-breakdown"]').attributes('data-widget-order'),
-      ).toBe('8');
+      ).toBe('4');
       expect(
         wrapper.find('[data-widget-id="recent-updates"]').attributes('data-widget-order'),
-      ).toBe('9');
+      ).toBe('6');
+      (document.querySelector('[data-test="dashboard-edit-toggle"]') as HTMLButtonElement).click();
+      await flushPromises();
       const { flushPreferences } = await import('@/preferences/store');
       flushPreferences();
       const prefs = JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY) || '{}');
-      expect(prefs.dashboard.widgetOrder).toEqual([
-        'stat-containers',
-        'stat-security',
-        'stat-registries',
-        'stat-updates',
-        'stat-approvals',
-        'resource-usage',
-        'security-overview',
-        'host-status',
-        'update-breakdown',
-        'recent-updates',
-        'stat-images',
-        'stat-triggers',
-        'stat-watchers',
-        'recent-activity',
-      ]);
+      expect(prefs.dashboard.widgetOrder[4]).toBe('update-breakdown');
+      expect(prefs.dashboard.widgetOrder[6]).toBe('recent-updates');
     });
 
     it('reorders stat cards on drop', async () => {
@@ -1648,10 +1649,10 @@ describe('DashboardView', () => {
 
       expect(
         wrapper.find('[data-widget-id="stat-registries"]').attributes('data-widget-order'),
-      ).toBe('0');
+      ).toBe('2');
       expect(
         wrapper.find('[data-widget-id="stat-containers"]').attributes('data-widget-order'),
-      ).toBe('2');
+      ).toBe('3');
     });
   });
 
@@ -1688,10 +1689,10 @@ describe('DashboardView', () => {
       expect(mockRouterPush).toHaveBeenCalledWith('/registries');
     });
 
-    it('ships the Images, Triggers and Watchers cards and Recent Activity hidden', async () => {
+    it('ships Triggers and Watchers cards and Recent Activity hidden', async () => {
       const wrapper = await mountDashboard([makeContainer()]);
 
-      for (const id of ['stat-images', 'stat-triggers', 'stat-watchers', 'recent-activity']) {
+      for (const id of ['stat-triggers', 'stat-watchers', 'recent-activity']) {
         expect(wrapper.get(`[data-widget-id="${id}"]`).attributes('style')).toContain(
           'display: none',
         );
@@ -1732,7 +1733,7 @@ describe('DashboardView', () => {
 
       const panelLabels = wrapper.findAll('aside label');
       expect(panelLabels.length).toBeGreaterThan(0);
-      for (const text of ['Images', 'Triggers', 'Watchers', 'Recent Activity']) {
+      for (const text of ['Triggers', 'Watchers', 'Recent Activity']) {
         const label = panelLabels.find((candidate) => candidate.text().includes(text));
         expect(label, `${text} listed in the customize panel`).toBeTruthy();
         const checkbox = label!.get('input');
@@ -1744,7 +1745,7 @@ describe('DashboardView', () => {
       await flushPromises();
 
       expect(mockGetAuditLog).toHaveBeenCalledWith({ limit: 10 });
-      for (const id of ['stat-images', 'stat-triggers', 'stat-watchers', 'recent-activity']) {
+      for (const id of ['stat-triggers', 'stat-watchers', 'recent-activity']) {
         expect(wrapper.get(`[data-widget-id="${id}"]`).attributes('style')).not.toContain(
           'display: none',
         );
@@ -1754,7 +1755,7 @@ describe('DashboardView', () => {
       const clickCard = async (label: string) =>
         statCards.find((card) => card.text().includes(label))?.trigger('click');
       await clickCard('Images');
-      expect(mockRouterPush).toHaveBeenCalledWith('/containers');
+      expect(mockRouterPush).toHaveBeenCalledWith('/images');
       await clickCard('Triggers');
       expect(mockRouterPush).toHaveBeenCalledWith('/triggers');
       await clickCard('Watchers');
@@ -2989,16 +2990,12 @@ describe('DashboardView', () => {
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
         // Fire a terminal SSE event for this container — succeeded phase
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: pendingContainer.id,
-              containerName: pendingContainer.name,
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: pendingContainer.id,
+          containerName: pendingContainer.name,
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
         await nextTick();
 
         // Ghost should be pruned immediately without waiting for watcher rediscovery
@@ -3040,16 +3037,12 @@ describe('DashboardView', () => {
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
         // Fire a non-terminal in-progress phase
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: pendingContainer.id,
-              containerName: pendingContainer.name,
-              status: 'in-progress',
-              phase: 'old-stopped',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: pendingContainer.id,
+          containerName: pendingContainer.name,
+          status: 'in-progress',
+          phase: 'old-stopped',
+        });
         await nextTick();
 
         // Ghost should still be visible
@@ -3089,17 +3082,13 @@ describe('DashboardView', () => {
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
         // Terminal SSE with newContainerId (the recreated container's id)
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: 'old-id',
-              newContainerId: pendingContainer.identityKey,
-              containerName: pendingContainer.name,
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: 'old-id',
+          newContainerId: pendingContainer.identityKey,
+          containerName: pendingContainer.name,
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
         await nextTick();
 
         expect(wrapper.find('[data-widget-id="recent-updates"]').text()).not.toContain('Updating');
@@ -3138,16 +3127,12 @@ describe('DashboardView', () => {
 
         // Fire terminal SSE for a completely different container — toast should NOT fire,
         // but the ghost pruning for our container should still remain (unrelated id won't match)
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              containerId: 'completely-unrelated-id',
-              containerName: 'completely-unrelated-name',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          containerId: 'completely-unrelated-id',
+          containerName: 'completely-unrelated-name',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
         await nextTick();
 
         // No toast for untracked operation
@@ -3250,17 +3235,13 @@ describe('DashboardView', () => {
       const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
       const { heldOperations } = useOperationDisplayHold();
 
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: {
-            operationId: 'op-retry',
-            containerId: 'c1',
-            containerName: 'nginx',
-            status: 'in-progress',
-            phase: 'pulling',
-          },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-retry',
+        containerId: 'c1',
+        containerName: 'nginx',
+        status: 'in-progress',
+        phase: 'pulling',
+      });
       await flushPromises();
 
       const hold = heldOperations.value.get('op-retry');
@@ -3276,7 +3257,7 @@ describe('DashboardView', () => {
 
       const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
       const { heldOperations } = useOperationDisplayHold();
-      const detail = {
+      const payload = {
         operationId: 'op-same',
         containerId: 'c1',
         containerName: 'nginx',
@@ -3286,19 +3267,63 @@ describe('DashboardView', () => {
         queuePosition: 1,
         queueTotal: 2,
       };
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-operation-changed', { detail }));
+      useEventStreamStore().publish('update-operation-changed', payload);
       await flushPromises();
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: { operationId: 'op-same', containerId: 'c1', status: 'in-progress' },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-same',
+        containerId: 'c1',
+        status: 'in-progress',
+      });
       await flushPromises();
 
       const hold = heldOperations.value.get('op-same');
       expect(hold!.operation.status).toBe('in-progress');
       expect(hold!.operation.batchId).toBe('batch-1');
       expect(hold!.operation.queuePosition).toBe(1);
+    });
+
+    // The store merges an event over the stored operation, so an event without
+    // phase/batch fields wipes them. The hold has to read the stored operation
+    // before that happens, even though main.ts starts the store before any view
+    // mounts and subscribes.
+    it('hands the hold the pre-event operation although the operations store subscribed first', async () => {
+      const container = makeContainer({ id: 'c1', name: 'nginx', identityKey: '::local::nginx' });
+      const store = useOperationStore();
+      store.start();
+      try {
+        await mountDashboard([container]);
+        store.applyOperationChanged({
+          operationId: 'op-order',
+          containerId: 'c1',
+          containerName: 'nginx',
+          batchId: 'batch-9',
+          queuePosition: 2,
+          queueTotal: 4,
+          status: 'in-progress',
+          phase: 'health-gate',
+        });
+
+        useEventStreamStore().publish('update-operation-changed', {
+          operationId: 'op-order',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+        });
+        await flushPromises();
+
+        const { useOperationDisplayHold } = await import('@/composables/useOperationDisplayHold');
+        const hold = useOperationDisplayHold().heldOperations.value.get('op-order');
+        expect(hold!.operation).toMatchObject({
+          phase: 'health-gate',
+          batchId: 'batch-9',
+          queuePosition: 2,
+          queueTotal: 4,
+        });
+        // ...and the store still applied the event afterwards.
+        expect(store.byId['op-order']).toMatchObject({ status: 'in-progress', phase: undefined });
+      } finally {
+        store.stop();
+      }
     });
 
     it('folds a stale hold when the next fetch reports no active operation for the container', async () => {
@@ -3312,17 +3337,13 @@ describe('DashboardView', () => {
 
         // Active-status SSE creates a ~10-minute hold (OPERATION_ACTIVE_HOLD_MS)
         // via DashboardView's own applyDashboardOperationSse handler.
-        globalThis.dispatchEvent(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        useEventStreamStore().publish('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
         await flushPromises();
 
         const holdAfterCreate = heldOperations.value.get('op-1');

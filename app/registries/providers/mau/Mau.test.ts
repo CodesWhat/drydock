@@ -1,6 +1,9 @@
 import axios from 'axios';
 import { expect, test, vi } from 'vitest';
+import { getVersion } from '../../../configuration/index.js';
 import Mau from './Mau.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 const TEST_TOKEN = 'abcdef';
 
@@ -160,6 +163,7 @@ test('authenticate should omit basic auth when token is not configured', async (
     expect.objectContaining({
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
       },
     }),
   );

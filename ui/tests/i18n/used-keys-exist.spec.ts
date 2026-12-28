@@ -11,6 +11,11 @@
  *     The static prefix must resolve to an object in en. If text follows the hole
  *     (`...options.${id}.label`), every child of the prefix object must have that suffix.
  *
+ *   - a string passed straight to t()/te()/$t() or a keypath="..." prop, whatever its root, so a
+ *     key under a namespace that does not exist fails instead of matching nothing.
+ *   - every file under views/ must call t() or useI18n() (or be listed in VIEWS_WITHOUT_COPY with
+ *     a reason).
+ *
  * Allowlist mechanism:
  *   - IGNORED_KEYS: exact strings that look like keys but are not (each with a reason).
  *   - DYNAMIC_PREFIX_ALLOWLIST: dynamic prefixes whose children are not uniformly shaped; the
@@ -89,6 +94,20 @@ const STATIC = new RegExp(`(['"])((?:${nsAlt})(?:\\.[A-Za-z0-9_-]+)+)\\1`, 'g');
 // `ns.a.${x}.b` (template literal with at least one hole)
 const TEMPLATE = new RegExp(`\`((?:${nsAlt})\\.[^\`]*\\$\\{[^\`]*)\``, 'g');
 
+// A static key passed straight to t()/te()/$t()/i18n.global.t(), or to <i18n-t keypath="...">,
+// whatever its root. STATIC above only sees keys whose root is a known namespace, so a typo'd
+// root (t('contaners.title')) would match nothing and pass silently.
+const TRANSLATE_CALL = /(?<![\w$])\$?te?\(\s*(['"])([A-Za-z0-9_.-]+)\1/g;
+const KEYPATH_PROP = /\bkeypath="([A-Za-z0-9_.-]+)"/g;
+
+// View files with no translate call by design, with the reason.
+const VIEWS_WITHOUT_COPY = new Map<string, string>([
+  [
+    'views/dashboard/components/DashboardGrid.vue',
+    'drag-and-drop grid shell: renders only slotted widgets, owns no text',
+  ],
+]);
+
 interface Ref {
   file: string;
   line: number;
@@ -101,12 +120,21 @@ function lineOf(text: string, index: number): number {
   return n;
 }
 
-function collect(): { statics: Ref[]; dynamics: Ref[] } {
+function collect(): { statics: Ref[]; dynamics: Ref[]; calls: Ref[]; files: string[] } {
   const statics: Ref[] = [];
   const dynamics: Ref[] = [];
+  const calls: Ref[] = [];
+  const files: string[] = [];
   for (const file of walk(srcDir)) {
     const text = readFileSync(file, 'utf-8');
     const rel = relative(srcDir, file);
+    files.push(rel);
+    for (const m of text.matchAll(TRANSLATE_CALL)) {
+      calls.push({ file: rel, line: lineOf(text, m.index ?? 0), key: m[2] });
+    }
+    for (const m of text.matchAll(KEYPATH_PROP)) {
+      calls.push({ file: rel, line: lineOf(text, m.index ?? 0), key: m[1] });
+    }
     for (const m of text.matchAll(STATIC)) {
       statics.push({ file: rel, line: lineOf(text, m.index ?? 0), key: m[2] });
     }
@@ -114,15 +142,47 @@ function collect(): { statics: Ref[]; dynamics: Ref[] } {
       dynamics.push({ file: rel, line: lineOf(text, m.index ?? 0), key: m[1] });
     }
   }
-  return { statics, dynamics };
+  return { statics, dynamics, calls, files };
 }
 
 describe('used i18n keys exist in en', () => {
-  const { statics, dynamics } = collect();
+  const { statics, dynamics, calls, files } = collect();
 
   test('scanner finds references (guards against a silently empty scan)', () => {
     expect(statics.length).toBeGreaterThan(200);
     expect(dynamics.length).toBeGreaterThan(5);
+    expect(calls.length).toBeGreaterThan(1000);
+  });
+
+  test('every key passed straight to t()/te()/keypath resolves in en, whatever its root', () => {
+    const missing = calls
+      .filter((r) => !IGNORED_KEYS.has(r.key))
+      .filter((r) => typeof resolvePath(en, r.key) !== 'string')
+      .map((r) => `  ${r.file}:${r.line} >> ${r.key}`);
+    expect(
+      missing,
+      `t()/te()/keypath keys that resolve to nothing in src/locales/en (unknown namespace or typo):\n${missing.join('\n')}`,
+    ).toHaveLength(0);
+  });
+
+  test('every view file translates something, or is listed as having no copy', () => {
+    const views = files.filter((f) => /^views\/.+\.vue$/.test(f));
+    expect(views.length).toBeGreaterThan(20);
+    const untranslated = views
+      .filter((f) => !VIEWS_WITHOUT_COPY.has(f))
+      .filter(
+        (f) =>
+          !/(?<![\w$])\$?te?\(|\bkeypath=|\bi18n-t\b|\buseI18n\b/.test(
+            readFileSync(join(srcDir, f), 'utf-8'),
+          ),
+      )
+      .map((f) => `  ${f}`);
+    expect(
+      untranslated,
+      `View files with no t()/keypath call (add the keys, or list the file in VIEWS_WITHOUT_COPY with a reason):\n${untranslated.join('\n')}`,
+    ).toHaveLength(0);
+    const stale = [...VIEWS_WITHOUT_COPY.keys()].filter((f) => !views.includes(f));
+    expect(stale, `Stale VIEWS_WITHOUT_COPY entries:\n${stale.join('\n')}`).toHaveLength(0);
   });
 
   test('every static key resolves to a string in en', () => {

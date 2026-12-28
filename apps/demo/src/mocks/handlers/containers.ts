@@ -2,6 +2,8 @@ import { HttpResponse, http } from 'msw';
 import { containers } from '../data/containers';
 import { backupsFor, updateOperationsFor } from '../data/history';
 import { containerLogLines } from '../data/logs';
+import { startOperation, updateRejection } from '../data/operations';
+import { errorResponse } from './errors';
 
 type MockContainer = (typeof containers)[number] & Record<string, unknown>;
 type ContainerStatsSnapshot = {
@@ -172,11 +174,13 @@ export const containerHandlers = [
   http.post('/api/v1/containers/:id/update', ({ params }) => {
     const container = getContainerById(params.id);
     if (!container) return new HttpResponse(null, { status: 404 });
+    const rejection = updateRejection(container);
+    if (rejection) return errorResponse(rejection.statusCode, rejection.message);
     return HttpResponse.json({
       success: true,
       action: 'update',
       id: container.id,
-      operationId: `demo-update-${container.id}`,
+      operationId: startOperation(container),
     });
   }),
 

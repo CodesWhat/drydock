@@ -1,19 +1,11 @@
 import type { Container } from '../model/container.js';
-import { getDockerWatcherRegistryId } from '../watchers/providers/docker/container-init.js';
+import { findWatcherDockerApi } from '../watchers/providers/docker/watcher-docker-api.js';
 import { getLocalImageId } from './digest.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
 
 type ImageExportDockerApi = {
   getImage: (name: string) => { get: () => Promise<NodeJS.ReadableStream> };
 };
-
-function hasImageExportDockerApi(watcher: unknown): watcher is { dockerApi: ImageExportDockerApi } {
-  if (!watcher || typeof watcher !== 'object') {
-    return false;
-  }
-  const dockerApi = (watcher as { dockerApi?: Partial<ImageExportDockerApi> }).dockerApi;
-  return !!dockerApi && typeof dockerApi.getImage === 'function';
-}
 
 function unsupportedSource(imageId: string, message: string): LocalImageSource {
   return {
@@ -46,14 +38,18 @@ export function createLocalImageSourceResolver(dependencies: {
       );
     }
     const watcherName = container.watcher;
-    const watcher = dependencies.getWatchers()[getDockerWatcherRegistryId(watcherName)];
-    if (!hasImageExportDockerApi(watcher)) {
+    const dockerApi = findWatcherDockerApi<ImageExportDockerApi>(
+      dependencies.getWatchers(),
+      watcherName,
+      undefined,
+      ['getImage'],
+    );
+    if (!dockerApi) {
       return unsupportedSource(
         imageId,
         `Container ${container.name} runs a locally built image with no registry copy, but Docker watcher "${watcherName}" has no engine connection to export it from.`,
       );
     }
-    const { dockerApi } = watcher;
     return {
       imageId,
       exportImage: () => dockerApi.getImage(imageId).get(),

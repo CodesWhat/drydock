@@ -475,3 +475,73 @@ describe('container stats projection', () => {
     ]);
   });
 });
+
+describe('query cache invalidation against a hand-built reverse index', () => {
+  /** One cached query under `k`, reachable from `path` when a container's value there serialises to `valueKey`. */
+  function indexQuery(path: string, valueKey: string, parsedEntries: unknown[] = []) {
+    container._getContainersQueryCacheForTests().set('k', []);
+    container
+      ._getContainersQueryCacheParsedEntriesForTests()
+      .set('k', parsedEntries as [string, unknown][]);
+    container
+      ._getContainersQueryCacheReverseIndexForTests()
+      .set(path, new Map([[valueKey, new Set(['k'])]]));
+  }
+
+  const isCached = () => container._getContainersQueryCacheForTests().has('k');
+
+  test('a container without the indexed path matches the undefined sentinel', () => {
+    indexQuery('ghost', '__undefined__');
+
+    container._invalidateContainersCacheForMutationForTests(undefined, { id: 'a' });
+
+    expect(isCached()).toBe(false);
+  });
+
+  test('a value that cannot be serialised is keyed by its string form', () => {
+    indexQuery('ghost', '__nonjson__:1');
+
+    container._invalidateContainersCacheForMutationForTests(undefined, { id: 'a', ghost: 1n });
+
+    expect(isCached()).toBe(false);
+  });
+
+  test('a value that serialises is keyed by its JSON, not by the sentinel', () => {
+    indexQuery('ghost', '__undefined__');
+
+    container._invalidateContainersCacheForMutationForTests(undefined, { id: 'a', ghost: 'x' });
+
+    expect(isCached()).toBe(true);
+  });
+
+  test.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a number', 5],
+    ['a string', 'text'],
+  ])('%s as the container before or after the write is never indexed', (_label, nonObject) => {
+    indexQuery('ghost', '__undefined__');
+
+    container._invalidateContainersCacheForMutationForTests(nonObject, { id: 'a', ghost: 'x' });
+    container._invalidateContainersCacheForMutationForTests({ id: 'a', ghost: 'x' }, nonObject);
+
+    expect(isCached()).toBe(true);
+  });
+
+  test.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a number', 5],
+  ])('%s never matches a cached query', (_label, nonObject) => {
+    // Reached through `other`, so only the match check can keep it cached.
+    indexQuery('other', '"v"', [['ghost', undefined]]);
+
+    container._invalidateContainersCacheForMutationForTests(nonObject, {
+      id: 'a',
+      other: 'v',
+      ghost: 'x',
+    });
+
+    expect(isCached()).toBe(true);
+  });
+});

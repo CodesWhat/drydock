@@ -25,6 +25,7 @@ import * as storeContainer from '../store/container.js';
 import * as labelOverrideStore from '../store/label-override.js';
 import { recordAuditEvent } from './audit-events.js';
 import { getPathParamValue } from './container/request-helpers.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
 import {
@@ -106,11 +107,17 @@ function snapshotOf(context: ScopeContext) {
 }
 
 function sendInvalid(res: Response, errors: FieldError[]) {
-  res.status(400).json({ error: INVALID_REQUEST_MESSAGE, errors });
+  res
+    .status(400)
+    .json({ error: INVALID_REQUEST_MESSAGE, code: API_ERROR_CODES.BAD_REQUEST, errors });
 }
 
 function sendStale(res: Response, context: ScopeContext) {
-  res.status(409).json({ error: STALE_REVISION_MESSAGE, snapshot: snapshotOf(context) });
+  res.status(409).json({
+    error: STALE_REVISION_MESSAGE,
+    code: API_ERROR_CODES.STALE_REVISION,
+    snapshot: snapshotOf(context),
+  });
 }
 
 /** The container this request names, or a response already sent. */
@@ -136,7 +143,11 @@ function resolveWritableContext(req: Request, res: Response): ScopeContext | und
   }
   const context = loadScopeContext(target);
   if (context.readOnlyReason !== null) {
-    res.status(409).json({ error: ROLLBACK_MESSAGE, readOnlyReason: context.readOnlyReason });
+    res.status(409).json({
+      error: ROLLBACK_MESSAGE,
+      code: API_ERROR_CODES.CONFLICT,
+      readOnlyReason: context.readOnlyReason,
+    });
     return undefined;
   }
   return context;
@@ -300,7 +311,9 @@ function patchContainerLabelOverrides(req: Request, res: Response) {
       return;
     }
     if (checked.cycle) {
-      res.status(422).json({ error: CYCLE_MESSAGE, cycle: checked.cycle });
+      res
+        .status(422)
+        .json({ error: CYCLE_MESSAGE, code: API_ERROR_CODES.UNPROCESSABLE, cycle: checked.cycle });
       return;
     }
     const before = context.record?.fields ?? {};
@@ -453,9 +466,11 @@ function deleteLabelOverrideRow(req: Request, res: Response) {
     const matched = matchedContainers().get(record.scopeKey);
     const matchedIds = idsOf(matched);
     if (record.revision !== revision) {
-      res
-        .status(409)
-        .json({ error: STALE_REVISION_MESSAGE, current: buildRow(record, matchedIds) });
+      res.status(409).json({
+        error: STALE_REVISION_MESSAGE,
+        code: API_ERROR_CODES.STALE_REVISION,
+        current: buildRow(record, matchedIds),
+      });
       return;
     }
     const applied = matched?.[0];
@@ -485,6 +500,7 @@ function deleteLabelOverrideRow(req: Request, res: Response) {
       const current = labelOverrideStore.getLabelOverrideById(record.id);
       res.status(409).json({
         error: STALE_REVISION_MESSAGE,
+        code: API_ERROR_CODES.STALE_REVISION,
         ...(current ? { current: buildRow(current, matchedIds) } : {}),
       });
       return;

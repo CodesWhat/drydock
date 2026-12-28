@@ -70,6 +70,8 @@
       "container-exited": "コンテナ終了",
       "container-oom-killed": "コンテナがメモリ不足で強制終了",
       "container-restart-loop": "コンテナの再起動ループ",
+      "autoheal-restart": "自動修復による再起動",
+      "autoheal-gave-up": "自動修復を断念",
       "env-reveal": "環境変数を表示",
       "debug-dump": "デバッグデータをダウンロード",
       "config-read": "設定を読み取り",
@@ -113,6 +115,7 @@
       "update-available": "更新利用可能",
       "update-applied": "更新適用済み",
       "update-applied-dryrun": "更新プレビュー済み（ドライラン）",
+      "update-staged": "更新をステージ済み",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新ブロック",
       "security-fast-lane": "セキュリティ優先レーン",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "エージェント登録コードを作成",
       "agent-enroll-code-revoked": "エージェント登録コードを無効化",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "更新が承認待ち",
         "description": "手動モードの更新が承認キューに入ったとき"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復を断念",
+        "description": "自動修復が、まだ異常なコンテナの再起動を打ち切ったとき"
+      },
+      "container-rolled-back": {
+        "name": "コンテナをロールバック",
+        "description": "ヘルスチェックの失敗によりコンテナが以前のバージョンにロールバックされたとき"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} 件修正",
       "new": "{count} 件新規",
       "both": "{fixed} 件修正、{new} 件新規"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "更新により {count} 件の脆弱性が修正されます",

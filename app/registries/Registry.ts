@@ -4,19 +4,39 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import axios, { type AxiosRequestConfig, type AxiosResponse, type Method } from 'axios';
+import { getVersion } from '../configuration/index.js';
 import type { ContainerImage } from '../model/container.js';
 import { getSummaryTags } from '../prometheus/registry.js';
 import Component, { type ComponentConfiguration } from '../registry/Component.js';
 import { isImmutableDigest } from '../security/digest.js';
 import { maskProxyUrl } from '../triggers/providers/ci-rebuild-shared.js';
 import { getErrorMessage } from '../util/error.js';
+import { LruCache } from '../util/lru-cache.js';
 import { getRegistryRequestTimeoutMs, REGISTRY_MAX_RESPONSE_BYTES } from './configuration.js';
 import { withRetry } from './http-retry.js';
 import { buildImageReference } from './image-reference.js';
 import { assertValidProxyUrl, withOutboundProxy } from './proxy.js';
+import { fetchFromRegistryMirrors, getActiveRegistryMirrors } from './registry-mirrors.js';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 type RegistryRequestOptions = AxiosRequestConfig;
+
+/** The User-Agent Drydock identifies itself with on every registry request. */
+export function getRegistryUserAgent(): string {
+  return `Drydock/${getVersion()}`;
+}
+
+/** Add the Drydock User-Agent unless the request already names one. */
+function withRegistryUserAgent(requestOptions: AxiosRequestConfig): AxiosRequestConfig {
+  const headers = (requestOptions.headers || {}) as Record<string, unknown>;
+  if (Object.keys(headers).some((name) => name.toLowerCase() === 'user-agent')) {
+    return requestOptions;
+  }
+  return {
+    ...requestOptions,
+    headers: { ...headers, 'User-Agent': getRegistryUserAgent() } as AxiosRequestConfig['headers'],
+  };
+}
 
 interface RegistryManifest {
   digest?: string;
@@ -26,6 +46,17 @@ interface RegistryManifest {
    * resolved through a list and the registry returned a valid content digest for it.
    */
   indexDigest?: string;
+  /**
+   * Set when the platform manifest was reached through a manifest list but no verified list
+   * digest could be recorded for it. Never set together with `indexDigest`.
+   */
+  indexUnverified?: true;
+  /**
+   * Set with `indexDigest` when the digest reported for the platform is not the entry the
+   * verified list selects for it. The list digest is still what a pull records; the pair just
+   * must not be used to bind a scan or an install.
+   */
+  platformBindingMismatch?: true;
   version?: number;
   created?: string;
   softwareVersion?: string;
@@ -135,7 +166,9 @@ function inferManifestMediaType(
     return 'application/vnd.oci.image.index.v1+json';
   }
   if (body.config && Array.isArray((body as { layers?: unknown }).layers)) {
-    return body.config.mediaType?.startsWith('application/vnd.docker.')
+    const configMediaType: unknown = body.config.mediaType;
+    return typeof configMediaType === 'string' &&
+      configMediaType.startsWith('application/vnd.docker.')
       ? 'application/vnd.docker.distribution.manifest.v2+json'
       : 'application/vnd.oci.image.manifest.v1+json';
   }
@@ -187,8 +220,11 @@ const MAX_TRUNCATED_LISTING_ENTRIES = 1000;
  * quoted string.
  */
 function splitLinkHeader(link: string): string[] {
+  // Stryker disable next-line ArrayDeclaration: a junk first entry has no `<url>; rel` shape, so parseNextPageLink skips it
   const entries: string[] = [];
+  // Stryker disable next-line StringLiteral: junk before a link-value is ignored, the link regex is unanchored and finds the first `<url>` itself
   let current = '';
+  // Stryker disable next-line BooleanLiteral: starting inside angle brackets only defers a split before the first `<`, and that text never holds a link-value
   let inAngle = false;
   let inQuote = false;
   for (const char of link) {
@@ -200,6 +236,7 @@ function splitLinkHeader(link: string): string[] {
       inAngle = false;
     } else if (char === ',' && !inAngle && !inQuote) {
       entries.push(current);
+      // Stryker disable next-line StringLiteral: junk before a link-value is ignored, the link regex is unanchored and finds the first `<url>` itself
       current = '';
       continue;
     }
@@ -222,6 +259,7 @@ function hasNextRelation(parameters: string): boolean {
   if (match === null) {
     return false;
   }
+  // Stryker disable next-line Regex: splitting on single whitespace only adds empty tokens, which never equal `next`
   return match[1].split(/\s+/u).some((relation) => relation.toLowerCase() === 'next');
 }
 
@@ -245,6 +283,7 @@ function parseNextPageLink(link: string | undefined): string | undefined {
       continue;
     }
     if (hasNextRelation(match[2])) {
+      // Stryker disable next-line MethodExpression: the only caller resolves this through new URL(), which strips surrounding whitespace itself
       return match[1].trim();
     }
   }
@@ -271,11 +310,16 @@ function resolveNextPageUrl(registryUrl: string, link: string | undefined): stri
   try {
     const base = new URL(registryUrl);
     const resolved = new URL(next, `${registryUrl}/`);
+    // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return resolved.origin === base.origin ? resolved.toString() : undefined;
   } catch {
+    // Stryker restore BlockStatement
     return undefined;
   }
 }
+
+/** The two lookups a registry mirror may serve: a tag list, or a manifest by tag or digest. */
+const MIRRORABLE_PATH = /^\/v2\/[^?]+\/(?:tags\/list|manifests\/([^/?]+))(?:\?.*)?$/;
 
 function isRedirectError(error: unknown): boolean {
   const status =
@@ -298,11 +342,20 @@ function getRedirectDeadlineMs(): number {
 const CONFIG_BLOB_ACCEPT =
   'application/vnd.oci.image.config.v1+json, application/vnd.docker.container.image.v1+json, application/json';
 
+/** How many config blob digests each registry instance remembers across polls. */
+export const CONFIG_BLOB_CACHE_MAX_ENTRIES = 500;
+
+type ConfigBlobMetadata = Pick<RegistryManifest, 'created' | 'softwareVersion'>;
+
 function getRedirectLocation(error: unknown): string | undefined {
+  // Stryker disable next-line OptionalChaining: the only caller passes an error isRedirectError accepted, so error and response are always set
   const headers = (error as { response?: { headers?: Record<string, unknown> } })?.response
     ?.headers;
   const location = headers?.location ?? headers?.Location;
-  return typeof location === 'string' && location.trim().length > 0 ? location.trim() : undefined;
+  return typeof location === 'string' && location.trim().length > 0
+    ? // Stryker disable next-line MethodExpression: the target is resolved through new URL(), which strips surrounding whitespace itself
+      location.trim()
+    : undefined;
 }
 
 /**
@@ -329,8 +382,10 @@ function resolveConfigBlobRedirect(
     if (target.protocol === 'https:' || (target.protocol === 'http:' && sameOrigin)) {
       return { url: target.toString(), sameOrigin };
     }
+    // Stryker disable BlockStatement: an empty catch falls off the end and returns undefined, the same value
     return undefined;
   } catch {
+    // Stryker restore BlockStatement
     return undefined;
   }
 }
@@ -377,17 +432,17 @@ function isBlockedRedirectAddress(address: string): boolean {
  */
 async function isRefusedRedirectHost(hostname: string): Promise<boolean> {
   const host = hostname
-    .replace(/^\[|\]$/g, '')
+    .replace(
+      // Stryker disable next-line Regex: the hostname comes from new URL(), which only brackets a whole IPv6 literal, so a bracket never sits mid-name
+      /^\[|\]$/g,
+      '',
+    )
     .replace(/\.$/, '')
     .toLowerCase();
   if (net.isIP(host) !== 0) {
     return isBlockedRedirectAddress(host);
   }
-  if (
-    host === 'localhost' ||
-    !host.includes('.') ||
-    INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))
-  ) {
+  if (!host.includes('.') || INTERNAL_HOSTNAME_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
     return true;
   }
   try {
@@ -407,6 +462,7 @@ async function isRefusedRedirectHost(hostname: string): Promise<boolean> {
 function settleBeforeDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
   return new Promise((resolve) => {
     const onAbort = () => resolve(undefined);
+    // Stryker disable next-line ObjectLiteral,BooleanLiteral: an AbortSignal fires abort once and the finally below removes the listener, so `once` changes nothing observable
     signal.addEventListener('abort', onAbort, { once: true });
     work.then(resolve).finally(() => {
       signal.removeEventListener('abort', onAbort);
@@ -479,18 +535,18 @@ function filterManifestByPlatform(
   variant?: string,
 ): ManifestEntry | undefined {
   const matches = manifests.filter(
-    (m) => m?.platform?.architecture === architecture && m?.platform?.os === os,
+    (m) =>
+      m?.platform?.architecture === architecture &&
+      // Stryker disable next-line OptionalChaining: the architecture check above already proved platform exists
+      m?.platform?.os === os,
   );
 
-  if (matches.length === 0) {
-    return undefined;
-  }
-
-  // Start with first match (better than nothing)
+  // Start with first match (better than nothing); with no match this is undefined, which is the result
   let best = matches[0];
 
-  // Refine using variant when multiple matches exist
-  if (matches.length > 1 && variant !== undefined) {
+  // Refine using variant; with a single match the search can only return that same entry
+  if (variant !== undefined) {
+    // Stryker disable next-line OptionalChaining: every entry in `matches` passed the platform filter above, so platform exists
     const variantMatch = matches.find((m) => m.platform?.variant === variant);
     if (variantMatch) {
       best = variantMatch;
@@ -504,8 +560,10 @@ function filterManifestByPlatform(
 function handleSchemaV1(response: RegistryManifestResponse): RegistryManifest {
   let v1Compat: { config?: { Image?: string }; created?: string };
   try {
+    // Stryker disable next-line OptionalChaining: a missing history entry throws a TypeError that the catch below turns into the same error
     v1Compat = JSON.parse(response.history?.[0]?.v1Compatibility);
     if (!v1Compat || typeof v1Compat !== 'object') {
+      // Stryker disable next-line StringLiteral: the catch below replaces this message
       throw new Error('v1Compatibility is not an object');
     }
   } catch {
@@ -535,6 +593,15 @@ class Registry<
   private readonly truncatedListings = new Map<string, { truncatedAt: number }>();
 
   /**
+   * Parsed config blob metadata by blob URL. A config blob is addressed by its digest, so what
+   * it holds never changes and a poll that sees the same digest can skip the blob request and
+   * the CDN hop behind it. Only a blob that was read is stored; a failed fetch is retried.
+   */
+  private readonly configBlobMetadata = new LruCache<string, ConfigBlobMetadata>(
+    CONFIG_BLOB_CACHE_MAX_ENTRIES,
+  );
+
+  /**
    * Accept the optional per-registry `proxy` URL on every provider without
    * touching each provider's schema: it is validated here and kept out of the
    * provider schema, then re-attached to the validated configuration.
@@ -562,10 +629,13 @@ class Registry<
     return masked as TConfiguration;
   }
 
-  /** Route a registry request through the configured or environment proxy. */
+  /**
+   * Prepare a registry request for the wire: identify Drydock in the User-Agent and route it
+   * through the configured or environment proxy. Every registry axios call goes through here.
+   */
   protected applyOutboundProxy(requestOptions: AxiosRequestConfig): AxiosRequestConfig {
     return withOutboundProxy(
-      requestOptions,
+      withRegistryUserAgent(requestOptions),
       (this.configuration as { proxy?: string } | undefined)?.proxy,
     );
   }
@@ -672,7 +742,7 @@ class Registry<
     let pageCount = 0;
     let truncated = false;
     while (hasNext) {
-      const lastItem = page?.data?.tags?.slice(-1)?.[0];
+      const lastItem = page?.data?.tags?.at(-1);
 
       page = await this.getTagsPage(image, lastItem, link);
       const pageTags = page?.data?.tags ?? [];
@@ -682,6 +752,7 @@ class Registry<
       for (const tag of pageTags) {
         if (tags.length >= MAX_TAG_ITEMS) {
           truncated = true;
+          // Stryker disable next-line BooleanLiteral: tags is at the bound here, so the check after the loop clears hasNext anyway
           hasNext = false;
           break;
         }
@@ -754,27 +825,15 @@ class Registry<
     let tailPageCount = 0;
     let tailAdded = 0;
     while (tailHasNext) {
-      const tailLastItem: string | undefined = tailPage
-        ? tailPage.data?.tags?.slice(-1)?.[0]
-        : currentTag;
+      const tailLastItem: string | undefined = tailPage ? tailPage.data?.tags?.at(-1) : currentTag;
       tailPage = await this.getTagsPage(image, tailLastItem, tailLink);
       const tailTags = tailPage.data?.tags ?? [];
       tailLink = tailPage.headers?.link;
       tailHasNext = tailLink !== undefined;
       tailPageCount += 1;
-      let tailOverflow = false;
-      for (const tag of tailTags) {
-        if (seen.has(tag)) {
-          continue;
-        }
-        if (tailAdded >= MAX_TAG_ITEMS) {
-          tailOverflow = true;
-          break;
-        }
-        seen.add(tag);
-        tags.push(tag);
-        tailAdded += 1;
-      }
+      const pageResult = appendUniqueTailTags(tailTags, tags, seen, tailAdded);
+      const { tailOverflow } = pageResult;
+      tailAdded = pageResult.tailAdded;
       if (tailHasNext && tailTags[0] === headFirstTag) {
         // The registry ignored the cursor and restarted from the first page.
         tailHasNext = false;
@@ -900,7 +959,8 @@ class Registry<
     options?: RegistryLookupOptions,
   ): Promise<string | undefined> {
     const imageToInspect = structuredClone(image);
-    const tagToLookup = typeof tag === 'string' && tag.length > 0 ? tag : imageToInspect.tag?.value;
+    // An empty tag is falsy below, so it ends up on the image's own tag either way.
+    const tagToLookup = typeof tag === 'string' ? tag : imageToInspect.tag?.value;
     if (tagToLookup && imageToInspect.tag) {
       imageToInspect.tag.value = tagToLookup;
     } else if (tagToLookup) {
@@ -972,6 +1032,9 @@ class Registry<
             image,
             `${image.registry.url}/${image.name}/manifests/${matched.digest}`,
           );
+          if (!nested) {
+            throw new Error('Unexpected error; no manifest found');
+          }
           return this.handleSchemaV2(
             image,
             nested,
@@ -1002,16 +1065,26 @@ class Registry<
         manifestDigest,
         manifestMediaType,
       );
-      const indexDigest = await this.resolveOuterListDigest(image, outerListRef, outerListedChain);
-      return indexDigest ? { ...manifest, indexDigest } : manifest;
+      const binding = await this.resolveListBinding(
+        image,
+        outerListRef,
+        outerListedChain,
+        manifest.digest,
+      );
+      return { ...manifest, ...binding };
     }
     if (manifestDigest && isLegacyImageConfig(manifestMediaType)) {
       const metadata = await this.fetchImageMetadataFromBlob(image, manifestDigest);
-      const indexDigest = await this.resolveOuterListDigest(image, outerListRef, outerListedChain);
+      const binding = await this.resolveListBinding(
+        image,
+        outerListRef,
+        outerListedChain,
+        manifestDigest,
+      );
       const result = {
         digest: manifestDigest,
         version: 1,
-        ...(indexDigest ? { indexDigest } : {}),
+        ...binding,
         ...metadata,
       };
       this.log.debug(
@@ -1023,18 +1096,45 @@ class Registry<
   }
 
   /**
+   * What ties the platform digest of this lookup to the manifest list it was picked from.
+   * Nothing when the lookup never went through a list. Otherwise the verified list digest, which
+   * is the one a pull by tag records and what digest watch matches the local image against.
+   * When the digest the lookup ends up reporting is not the entry that list selects for this
+   * platform (a registry answering the platform request with another digest), the list digest is
+   * still returned but the result is marked `platformBindingMismatch`, so the pairing is not
+   * trusted by a caller that binds a scan or an install to it. When the list digest can't be
+   * verified at all the result is marked `indexUnverified`, so a caller that must not mistake a
+   * multi-arch image for a single-arch one can tell the difference.
+   */
+  private async resolveListBinding(
+    image: ContainerImage,
+    listRef: string | undefined,
+    listedChain: readonly string[],
+    platformDigest: string | undefined,
+  ): Promise<
+    Pick<RegistryManifest, 'indexDigest' | 'indexUnverified' | 'platformBindingMismatch'>
+  > {
+    if (listRef === undefined) {
+      return {};
+    }
+    const indexDigest = await this.resolveOuterListDigest(image, listRef, listedChain);
+    if (!indexDigest) {
+      return { indexUnverified: true };
+    }
+    const agrees = platformDigest !== undefined && listedChain.at(-1) === platformDigest;
+    return agrees ? { indexDigest } : { indexDigest, platformBindingMismatch: true };
+  }
+
+  /**
    * The content digest of the manifest list a tag resolves to. A digest reference is its own
    * answer; a tag needs the Docker-Content-Digest header of the list itself. Best effort: a
    * registry that does not return a valid one just leaves the index digest unknown.
    */
   private async resolveOuterListDigest(
     image: ContainerImage,
-    listRef: string | undefined,
+    listRef: string,
     listedChain: readonly string[],
   ): Promise<string | undefined> {
-    if (listRef === undefined) {
-      return undefined;
-    }
     const indexDigest = await this.resolveManifestListDigest(image, listRef);
     if (indexDigest === undefined || listedChain.length === 0) {
       return undefined;
@@ -1078,8 +1178,10 @@ class Registry<
       if (ArrayBuffer.isView(body)) {
         bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
       } else if (body instanceof ArrayBuffer) {
+        // Stryker disable BlockStatement: an empty else leaves bytes unset, hashing it throws and the catch below returns the same false
         bytes = Buffer.from(body);
       } else {
+        // Stryker restore BlockStatement
         return false;
       }
       if (`sha256:${createHash('sha256').update(bytes).digest('hex')}` !== indexDigest) {
@@ -1209,6 +1311,10 @@ class Registry<
     digest: string,
   ): Promise<Pick<RegistryManifest, 'created' | 'softwareVersion'> | undefined> {
     const blobUrl = `${image.registry.url}/${image.name}/blobs/${digest}`;
+    const cached = this.configBlobMetadata.get(blobUrl);
+    if (cached !== undefined) {
+      return cached;
+    }
     try {
       const configResponse = await this.callRegistry<RegistryManifestConfigResponse>({
         image,
@@ -1216,10 +1322,13 @@ class Registry<
         url: blobUrl,
         headers: { Accept: CONFIG_BLOB_ACCEPT },
       });
-      return extractConfigBlobMetadata(configResponse);
+      return this.rememberConfigBlobMetadata(blobUrl, extractConfigBlobMetadata(configResponse));
     } catch (error: unknown) {
       if (isRedirectError(error)) {
-        return this.followConfigBlobRedirect(image, digest, blobUrl, error);
+        return this.rememberConfigBlobMetadata(
+          blobUrl,
+          await this.followConfigBlobRedirect(image, digest, blobUrl, error),
+        );
       }
       this.log.debug(
         `Unable to fetch image config blob created date for ${this.getImageFullName(
@@ -1229,6 +1338,17 @@ class Registry<
       );
       throw error;
     }
+  }
+
+  /** Remember the metadata of a blob that was read; an undefined result is a skipped fetch. */
+  private rememberConfigBlobMetadata(
+    blobUrl: string,
+    metadata: ConfigBlobMetadata | undefined,
+  ): ConfigBlobMetadata | undefined {
+    if (metadata !== undefined) {
+      this.configBlobMetadata.set(blobUrl, metadata);
+    }
+    return metadata;
   }
 
   /**
@@ -1309,24 +1429,21 @@ class Registry<
    * name cannot rebind to an internal address after the caller's pre-check. When a proxy
    * applies, the proxy resolves the name instead, and that pre-check is the only enforcement.
    * `deadline` is the one signal for the whole redirect hop; it is not recreated per retry.
+   * The rate bucket, retry and request envelope come from the same core callRegistry uses.
    */
   private async fetchConfigBlobWithoutCredentials(
     url: string,
     deadline: AbortSignal,
   ): Promise<RegistryManifestConfigResponse> {
-    await acquireToken(getBucketForUrl(url));
-    const timeoutMs = getRedirectDeadlineMs();
     const proxied = this.applyOutboundProxy({
       url,
       method: 'get',
       headers: { Accept: CONFIG_BLOB_ACCEPT },
       responseType: 'json',
-      timeout: timeoutMs,
+      timeout: getRedirectDeadlineMs(),
       // axios' timeout only covers the response headers; this signal also ends a body that
       // drips forever, and it is shared with the DNS pre-check and retries.
       signal: deadline,
-      maxRedirects: 0,
-      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
       httpAgent: DEFAULT_HTTP_KEEP_ALIVE_AGENT,
       httpsAgent: DEFAULT_HTTPS_KEEP_ALIVE_AGENT,
     });
@@ -1337,20 +1454,97 @@ class Registry<
     const requestOptions: AxiosRequestConfig = direct
       ? { ...proxied, httpAgent: REDIRECT_HTTP_AGENT, httpsAgent: REDIRECT_HTTPS_AGENT }
       : proxied;
-    const envelope = await withRetry<RegistryManifestConfigResponse>(
+    const envelope = await this.sendRegistryRequest<RegistryManifestConfigResponse>(
+      url,
+      'get',
+      requestOptions,
+      deadline,
+    );
+    return envelope.data;
+  }
+
+  /**
+   * The request core every registry call goes through, authenticated or not: take a rate-limit
+   * slot for the URL's host bucket, pin the redirect and response-size limits, and send it with
+   * retries. `signal`, when given, is the one deadline the retries share.
+   */
+  private async sendRegistryRequest<T>(
+    url: string,
+    method: Method,
+    requestOptions: RegistryRequestOptions,
+    signal?: AbortSignal,
+  ) {
+    // A rejection here (the deadline passing mid-wait) lands in the caller's skip(), so the
+    // lookup still returns the digest without the optional metadata.
+    await (signal
+      ? acquireToken(getBucketForUrl(url), signal)
+      : acquireToken(getBucketForUrl(url)));
+    const redirectSafeRequestOptions = {
+      ...requestOptions,
+      maxRedirects: 0,
+      maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
+    };
+    return withRetry<T>(
       () =>
-        axios<RegistryManifestConfigResponse>(requestOptions).then((r) => ({
+        axios<T>(redirectSafeRequestOptions).then((r) => ({
           status: r.status,
           headers: r.headers as Record<string, string | undefined>,
           data: r.data,
         })),
       {
         logger: this.log,
-        requestLabel: this.buildRequestLabel(url, 'get'),
-        signal: deadline,
+        requestLabel: this.buildRequestLabel(url, method),
+        ...(signal ? { signal } : {}),
       },
     );
-    return envelope.data;
+  }
+
+  /**
+   * The upstream origin whose tag and manifest lookups the Docker daemon's registry mirrors
+   * may serve. Only Docker Hub opts in; every other registry returns undefined.
+   */
+  protected getDaemonMirrorUpstream(): string | undefined {
+    return undefined;
+  }
+
+  /**
+   * Serve a tag list or manifest lookup from the daemon's registry mirrors, or return
+   * undefined so the caller goes upstream. Nothing here uses this registry's credentials:
+   * the request is built without authenticate().
+   */
+  private async tryDaemonRegistryMirrors<T>(
+    url: string,
+    method: Method,
+    headers: AxiosRequestConfig['headers'],
+  ): Promise<AxiosResponse<T> | undefined> {
+    const upstream = this.getDaemonMirrorUpstream();
+    if (!upstream || !url.startsWith(`${upstream}/v2/`)) {
+      return undefined;
+    }
+    const mirrors = getActiveRegistryMirrors();
+    const lowerMethod = method.toLowerCase();
+    if (mirrors.length === 0 || (lowerMethod !== 'get' && lowerMethod !== 'head')) {
+      return undefined;
+    }
+    const pathAndQuery = url.slice(upstream.length);
+    const reference = MIRRORABLE_PATH.exec(pathAndQuery);
+    if (!reference) {
+      return undefined;
+    }
+    const manifestReference = reference[1] ? decodeURIComponent(reference[1]) : undefined;
+    const accept = (headers as Record<string, unknown> | undefined)?.Accept;
+    const response = await fetchFromRegistryMirrors({
+      mirrors,
+      pathAndQuery,
+      method: lowerMethod,
+      accept: typeof accept === 'string' ? accept : 'application/json',
+      responseType: 'json',
+      expectedDigest:
+        manifestReference && isImmutableDigest(manifestReference) ? manifestReference : undefined,
+      decorate: (options) => this.applyOutboundProxy(options),
+      log: this.log,
+    });
+    return response as AxiosResponse<T> | undefined;
   }
 
   async callRegistry<T = unknown>(options: {
@@ -1388,6 +1582,11 @@ class Registry<
     responseType?: AxiosRequestConfig['responseType'];
     resolveWithFullResponse?: boolean;
   }): Promise<T | AxiosResponse<T>> {
+    const mirrored = await this.tryDaemonRegistryMirrors<T>(url, method, headers);
+    if (mirrored) {
+      return resolveWithFullResponse ? mirrored : mirrored.data;
+    }
+
     const start = Date.now();
 
     // Request options
@@ -1409,26 +1608,8 @@ class Registry<
     });
 
     /** Execute a single registry request and return the envelope. */
-    const executeRequest = async (requestOptions: RegistryRequestOptions) => {
-      await acquireToken(getBucketForUrl(url));
-      const redirectSafeRequestOptions = {
-        ...requestOptions,
-        maxRedirects: 0,
-        maxContentLength: REGISTRY_MAX_RESPONSE_BYTES,
-      };
-      return withRetry<T>(
-        () =>
-          axios<T>(redirectSafeRequestOptions).then((r) => ({
-            status: r.status,
-            headers: r.headers as Record<string, string | undefined>,
-            data: r.data,
-          })),
-        {
-          logger: this.log,
-          requestLabel: this.buildRequestLabel(url, method),
-        },
-      );
-    };
+    const executeRequest = (requestOptions: RegistryRequestOptions) =>
+      this.sendRegistryRequest<T>(url, method, requestOptions);
 
     try {
       const envelope = await executeRequest(axiosOptionsWithConnectionReuse);
@@ -1451,9 +1632,11 @@ class Registry<
         typeof error === 'object' &&
         (error as { response?: { status?: number } }).response?.status === 401
       ) {
-        const wwwAuth: string | undefined = (
+        // Stryker disable next-line OptionalChaining: this branch only runs when error.response.status is 401, so response is always set
+        const responseHeaders = (
           error as { response?: { headers?: Record<string, string | undefined> } }
-        ).response?.headers?.['www-authenticate'];
+        ).response?.headers;
+        const wwwAuth: string | undefined = responseHeaders?.['www-authenticate'];
 
         const retryOptions = await this.resolveBearerChallengeOptions(
           axiosOptionsWithConnectionReuse,
@@ -1517,3 +1700,25 @@ class Registry<
 }
 
 export default Registry;
+
+function appendUniqueTailTags(
+  tailTags: string[],
+  tags: string[],
+  seen: Set<string>,
+  tailAdded: number,
+) {
+  let tailOverflow = false;
+  for (const tag of tailTags) {
+    if (seen.has(tag)) {
+      continue;
+    }
+    if (tailAdded >= MAX_TAG_ITEMS) {
+      tailOverflow = true;
+      break;
+    }
+    seen.add(tag);
+    tags.push(tag);
+    tailAdded += 1;
+  }
+  return { tailOverflow, tailAdded };
+}

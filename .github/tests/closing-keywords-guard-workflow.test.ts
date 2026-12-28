@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,16 @@ test('closing keywords guard also scans the commit messages that build the squas
 });
 
 describe('closing keywords guard commit range', () => {
+  const tempDirs: string[] = [];
+  afterAll(() => {
+    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  });
+  const makeTempDir = (prefix: string) => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  };
+
   const steps = loadWorkflow(workflowPath).jobs?.['closing-keywords']?.steps ?? [];
   const guard = steps.find((step) => step.run?.includes('scripts/closing-keywords.mjs'));
   const commitScript = (guard?.run ?? '').split(
@@ -70,7 +80,7 @@ describe('closing keywords guard commit range', () => {
     }).trim();
 
   const runStep = (cwd: string, baseSha: string, headSha: string, head: { repo?: string } = {}) => {
-    const runnerTemp = mkdtempSync(join(tmpdir(), 'ckg-run-'));
+    const runnerTemp = makeTempDir('ckg-run-');
     execFileSync('bash', ['-eo', 'pipefail', '-c', commitScript], {
       cwd,
       env: {
@@ -88,7 +98,7 @@ describe('closing keywords guard commit range', () => {
   };
 
   const makeRepo = () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ckg-repo-'));
+    const dir = makeTempDir('ckg-repo-');
     const id = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
     git(dir, ['init', '-q', '-b', 'main']);
     const commit = (msg: string) => {
@@ -190,7 +200,7 @@ describe('closing keywords guard commit range', () => {
         ...cleanEnv(),
         // realpath: the checker only runs as an entrypoint when argv[1] matches
         // its own URL, which macOS's /var -> /private/var symlink would defeat.
-        RUNNER_TEMP: realpathSync(mkdtempSync(join(tmpdir(), 'ckg-full-'))),
+        RUNNER_TEMP: realpathSync(makeTempDir('ckg-full-')),
         PR_TITLE: 'fix: neuter the checker',
         PR_BODY: 'body',
         BASE_SHA: base,

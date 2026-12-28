@@ -45,6 +45,18 @@ describe('AppTabBar', () => {
     expect(buttons[1].classes()).not.toContain('dd-text');
   });
 
+  it.each([true, false])(
+    'exposes only the selected button as pressed with iconOnly=%s',
+    async (iconOnly) => {
+      const wrapper = factory({ iconOnly });
+      const pressed = () =>
+        wrapper.findAll('button').map((button) => button.attributes('aria-pressed'));
+      expect(pressed()).toEqual(['true', 'false', 'false', 'false']);
+      await wrapper.setProps({ modelValue: 'logs' });
+      expect(pressed()).toEqual(['false', 'false', 'true', 'false']);
+    },
+  );
+
   it('clicking a tab emits update:modelValue', async () => {
     const wrapper = factory({ modelValue: 'overview' });
     const buttons = wrapper.findAll('button');

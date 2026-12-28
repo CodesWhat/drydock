@@ -23,7 +23,11 @@ import {
   runOutsideAuditActor,
   runWithAuditRequestScope,
 } from '../store/audit-actor.js';
-import { getAuditActorForRequest, getAuditRoleForRequest } from './audit-actor.js';
+import {
+  getAuditActorForRequest,
+  getAuditActorIdentityIdForRequest,
+  getAuditRoleForRequest,
+} from './audit-actor.js';
 import { recordAuditEvent } from './audit-events.js';
 import { shouldAuditWithinWindow, trackThrottleRoute } from './audit-throttle.js';
 
@@ -44,6 +48,7 @@ function recordFailedRequest(req: Request, statusCode: number, routeKey: string)
     return;
   }
   const role = getAuditRoleForRequest(req);
+  const actorIdentityId = getAuditActorIdentityIdForRequest(req);
   try {
     // The response is finishing outside the request's async context, so the
     // actor is named explicitly and nothing is inherited from whatever context
@@ -56,6 +61,7 @@ function recordFailedRequest(req: Request, statusCode: number, routeKey: string)
         details: `${target}; status=${statusCode}`,
         ...(actor !== undefined ? { actor } : {}),
         ...(role !== undefined ? { actorRole: role } : {}),
+        ...(actorIdentityId !== undefined ? { actorIdentityId } : {}),
       }),
     );
   } catch (error) {

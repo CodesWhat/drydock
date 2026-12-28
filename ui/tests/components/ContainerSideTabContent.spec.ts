@@ -5,6 +5,7 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import type AppButton from '@/components/AppButton.vue';
 import ContainerSideTabContent from '@/components/containers/ContainerSideTabContent.vue';
+import type { ContainerComposeEnvTagPreview } from '@/services/preview';
 import type { ApiContainerUpdateOperation } from '@/types/api';
 import type { Container } from '@/types/container';
 import { expectContainerQuickLinks } from '../helpers/containerQuickLinks';
@@ -60,6 +61,7 @@ const detailComposePreview = ref<{
   writableFile?: string;
   willWrite?: boolean;
   patch?: string;
+  envTag?: ContainerComposeEnvTagPreview;
 } | null>(null);
 const selectedRuntimeDriftWarnings = ref<string[]>([]);
 const selectedLifecycleHooks = ref({
@@ -108,6 +110,8 @@ const previewLoading = ref(false);
 const previewError = ref<string | null>(null);
 const runContainerPreview = vi.fn();
 const actionInProgress = ref(new Map<string, 'update' | 'scan' | 'lifecycle' | 'delete'>());
+const isContainerUpdateInProgress = vi.fn(() => false);
+const isContainerUpdateQueued = vi.fn(() => false);
 const mockSkipCurrentForSelected = vi.fn();
 const mockSnoozeSelected = vi.fn();
 const mockSnoozeSelectedUntilDate = vi.fn();
@@ -208,6 +212,8 @@ vi.mock('@/components/containers/containersViewTemplateContext', () => ({
     previewLoading,
     runContainerPreview,
     actionInProgress,
+    isContainerUpdateInProgress,
+    isContainerUpdateQueued,
     policyInProgress,
     skipCurrentForSelected: mockSkipCurrentForSelected,
     snoozeSelected: mockSnoozeSelected,
@@ -317,6 +323,51 @@ function findButtonByText(wrapper: ReturnType<typeof mountComponent>, text: stri
 let pinia: ReturnType<typeof createPinia>;
 
 describe('ContainerSideTabContent - Environment Variables', () => {
+  it('shows only the selected container’s documentation link in overview', async () => {
+    activeDetailTab.value = 'overview';
+    const documentationUrl = 'https://docs.example.com/nginx';
+    selectedContainer.value = { ...createSelectedContainer(), links: { doc: documentationUrl } };
+    const wrapper = mountComponent();
+
+    expect(wrapper.get('a[data-test="doc-link"]').attributes('href')).toBe(documentationUrl);
+
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      id: 'container-2',
+      identityKey: 'container-2',
+    };
+    await nextTick();
+
+    expect(wrapper.find('[data-test="doc-link"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('shows assigned GPU vendors without counts in overview', () => {
+    activeDetailTab.value = 'overview';
+    const container = createSelectedContainer();
+    selectedContainer.value = {
+      ...container,
+      details: { ...container.details, gpuVendors: ['AMD', 'NVIDIA'] },
+    };
+    const wrapper = mountComponent();
+    const section = wrapper.get('[data-test="gpu-requests"]');
+    expect(section.text()).toContain('AMD, NVIDIA');
+    expect(section.text()).not.toMatch(/\d/);
+    wrapper.unmount();
+  });
+
+  it.each([{ gpuVendors: undefined }, { gpuVendors: [] }])(
+    'hides GPU requests when vendors are absent: %j',
+    ({ gpuVendors }) => {
+      activeDetailTab.value = 'overview';
+      const container = createSelectedContainer();
+      selectedContainer.value = { ...container, details: { ...container.details, gpuVendors } };
+      const wrapper = mountComponent();
+      expect(wrapper.find('[data-test="gpu-requests"]').exists()).toBe(false);
+      wrapper.unmount();
+    },
+  );
+
   beforeEach(() => {
     pinia = createPinia();
     setActivePinia(pinia);
@@ -405,6 +456,8 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     previewLoading.value = false;
     previewError.value = null;
     actionInProgress.value = new Map();
+    isContainerUpdateInProgress.mockReturnValue(false);
+    isContainerUpdateQueued.mockReturnValue(false);
     policyInProgress.value = null;
     snoozeDateInput.value = '';
     selectedSnoozeUntil.value = null;
@@ -816,6 +869,37 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     expect(wrapper.text()).toContain('Running: yes');
     expect(wrapper.text()).toContain('Patch preview:');
     expect(wrapper.text()).toContain('@@ -1,3 +1,3 @@');
+  });
+
+  it('renders the env-file tag change and its refusal in the compose preview', async () => {
+    activeDetailTab.value = 'actions';
+    detailPreview.value = { currentImage: 'app:1.0.0', newImage: 'app:1.1.0', isRunning: true };
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: {
+        ok: true,
+        summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+        variable: 'TAG',
+        envFile: '/stack/.env',
+        currentValue: '1.0.0',
+        nextValue: '1.1.0',
+        services: ['app', 'migrate'],
+      },
+    };
+
+    const wrapper = mountComponent();
+    expect(wrapper.get('[data-test="compose-env-tag-summary"]').text()).toBe(
+      'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+    );
+    expect(wrapper.get('[data-test="compose-env-tag-services"]').text()).toBe('app, migrate');
+    wrapper.unmount();
+
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: { ok: false, code: 'env-file-drifted', reason: 'TAG changed.' },
+    };
+    const refused = mountComponent();
+    expect(refused.get('[data-test="compose-env-tag-refusal"]').text()).toBe('TAG changed.');
   });
 
   it('wires maturity policy action controls in actions tab', async () => {
@@ -1367,6 +1451,35 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     expect(wrapper.text()).toContain('Pinned image digest has no newer tag');
   });
 
+  it('shows the rebuild-needed indicator only when baseImageUpdate is set', () => {
+    activeDetailTab.value = 'overview';
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    };
+    const flagged = mountComponent();
+    expect(flagged.get('[data-test="base-image-update-badge"]').text()).toContain(
+      'Base image update, rebuild needed',
+    );
+
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: false,
+    };
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+
+    selectedContainer.value = {
+      ...createSelectedContainer(),
+      newTag: '1.2.3',
+      updateKind: 'minor',
+    };
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+  });
+
   it('lists the per-type update candidates under the version row', () => {
     activeDetailTab.value = 'overview';
     selectedContainer.value = {
@@ -1658,5 +1771,35 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     expect(recheckButton).toBeDefined();
     expect(recheckButton!.attributes('disabled')).toBeDefined();
     expect(recheckButton!.text()).toContain('Rechecking');
+  });
+});
+
+describe('update buttons during a tracked update operation', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    activeDetailTab.value = 'actions';
+    selectedContainer.value = { ...createSelectedContainer(), newTag: '1.2.3' };
+    actionInProgress.value = new Map();
+    updateMode.value = 'manual';
+  });
+
+  afterEach(() => {
+    isContainerUpdateInProgress.mockReturnValue(false);
+    isContainerUpdateQueued.mockReturnValue(false);
+  });
+
+  it.each([
+    ['in progress', isContainerUpdateInProgress],
+    ['queued', isContainerUpdateQueued],
+  ])('disables Update Now while the update is %s', async (_state, predicate) => {
+    const updateNow = () => findButtonByText(wrapper, 'Update Now');
+    const wrapper = mountComponent();
+    expect(updateNow()!.attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
+
+    predicate.mockReturnValue(true);
+    const busy = mountComponent();
+    expect(findButtonByText(busy, 'Update Now')!.attributes('disabled')).toBeDefined();
+    busy.unmount();
   });
 });

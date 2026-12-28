@@ -236,6 +236,24 @@ describe('icons/svg url references', () => {
     expect(sanitizeRect(`${name}="${value}"`)).toBe(STRIPPED_RECT);
   });
 
+  test.each([
+    ['tab', '&amp;am&amp;tab;p;#92;'],
+    ['newline', '&amp;am&amp;newline;p;#92;'],
+  ])(
+    'does not glue an entity back together across a decoded %s and then treat it as an escape',
+    (_label, value) => {
+      expect(sanitizeRect(`class="${value}"`)).toBe(
+        `<svg ${SVG_NS}><rect class="${value}"/></svg>`,
+      );
+    },
+  );
+
+  test('judges a url reference whose whitespace sits after a leading control character', () => {
+    expect(sanitizeRect('fill="url(&amp;#1;#a x)"')).toBe(STRIPPED_RECT);
+    expect(sanitizeRect('fill="url(&amp;#1;#a&amp;#9;x)"')).toBe(STRIPPED_RECT);
+    expect(sanitizeRect('fill="url(&apos;&amp;#1;#a x&apos;)"')).toBe(STRIPPED_RECT);
+  });
+
   test('keeps an ordinary value without a url reference', () => {
     expect(sanitizeRect('color="red" class="plain"')).toBe(
       `<svg ${SVG_NS}><rect color="red" class="plain"/></svg>`,
@@ -282,6 +300,27 @@ describe('icons/svg text and parser options', () => {
     );
   });
 
+  test('drops an xml-stylesheet processing instruction so no external stylesheet survives', () => {
+    const output = sanitize(
+      `<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet href="http://evil.example/x.css" type="text/css"?><svg ${SVG_NS}><?xml-stylesheet href="http://evil.example/y.css"?><?g x?><rect/></svg>`,
+    );
+
+    expect(output).toBe(`<svg ${SVG_NS}><rect/></svg>`);
+    expect(output).not.toContain('evil.example');
+    expect(output).not.toContain('<?');
+  });
+
+  test('drops comments and the markup written inside them', () => {
+    const output = sanitize(
+      `<svg ${SVG_NS}><!-- <script>alert(1)</script> --><title>a<!-- <rect onload="x"/> -->b</title><rect/><!----></svg>`,
+    );
+
+    expect(output).toBe(`<svg ${SVG_NS}><title>ab</title><rect/></svg>`);
+    expect(output).not.toContain('<!--');
+    expect(output).not.toContain('script');
+    expect(output).not.toContain('onload');
+  });
+
   test('builds compact output without indentation', () => {
     expect(sanitize(`<svg ${SVG_NS}><g><rect/><g><circle/></g></g></svg>`)).toBe(
       `<svg ${SVG_NS}><g><rect/><g><circle/></g></g></svg>`,
@@ -311,6 +350,18 @@ describe('icons/svg text and parser options', () => {
     expect(() => sanitize(`<svg ${SVG_NS}><rect hidden/></svg>`)).toThrow(
       'Invalid icon payload: expected valid svg xml',
     );
+  });
+
+  test.each([
+    ['a bare event handler on the root', `<svg ${SVG_NS} onload><rect/></svg>`],
+    ['a bare event handler on a child', `<svg ${SVG_NS}><rect onclick/></svg>`],
+    ['a bare attribute next to a valued one', `<svg ${SVG_NS}><rect fill="red" hidden/></svg>`],
+    [
+      'a bare attribute on an element that has children',
+      `<svg ${SVG_NS}><g hidden><rect/></g></svg>`,
+    ],
+  ])('rejects %s before the parser can read it as an attribute', (_label, svg) => {
+    expect(() => sanitize(svg)).toThrow('Invalid icon payload: expected valid svg xml');
   });
 
   test('rejects a doctype in any case', () => {

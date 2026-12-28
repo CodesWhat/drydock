@@ -4,6 +4,7 @@ import https from 'node:https';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { API_ERROR_CODES } from '../../api/error-codes.js';
 import { sendErrorResponse } from '../../api/error-response.js';
 import { getServerConfiguration } from '../../configuration/index.js';
 import { getEntries } from '../../log/buffer.js';
@@ -15,6 +16,7 @@ import { hashToken } from '../../util/crypto.js';
 import { parseLogQueryInteger } from '../../util/parse.js';
 import * as containerApi from './container.js';
 import * as eventApi from './event.js';
+import * as operationApi from './operation.js';
 import * as triggerApi from './trigger.js';
 import * as watcherApi from './watcher.js';
 import { refreshWatcherInventory } from './watcher-inventory.js';
@@ -168,7 +170,11 @@ export async function init() {
   // to an agent that watches nothing.  Mirrors the main API's health gate pattern.
   app.get('/health', (_req, res) => {
     if (Object.keys(getState().watcher).length === 0) {
-      res.status(503).json({ status: 'unhealthy', reason: 'no watchers registered' });
+      res.status(503).json({
+        status: 'unhealthy',
+        code: API_ERROR_CODES.SERVICE_UNAVAILABLE,
+        reason: 'no watchers registered',
+      });
       return;
     }
     res.status(200).json({ uptime: process.uptime() });
@@ -222,6 +228,7 @@ export async function init() {
   app.get('/api/watchers', watcherApi.getWatchers);
   app.get('/api/watchers/:type/:name', watcherApi.getWatcher);
   app.get('/api/triggers', triggerApi.getTriggers);
+  app.get('/api/operations/:id', operationApi.getOperation);
   app.get('/api/events', (req: Request, res: Response) => {
     if (!eventApi.subscribeEvents(req, res)) {
       sendErrorResponse(res, 429, 'Too many SSE connections');

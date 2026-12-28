@@ -38,6 +38,7 @@ export const CONTAINER_UPDATE_OPERATION_PHASES = [
   'pull-failed',
   'prepare',
   'dryrun',
+  'staged',
   'renamed',
   'new-created',
   'old-stopped',
@@ -92,8 +93,13 @@ export type ActiveContainerUpdateOperationPhase =
   | QueuedContainerUpdateOperationPhase
   | InProgressContainerUpdateOperationPhase;
 
+// `staged` is a succeeded operation that changed no container: the compose
+// trigger wrote the new image tag into the opt-in env file and stopped, so the
+// update applies at the next `docker compose up`. It emits no update-applied
+// event (see dispatchTerminalLifecycleEvent in app/store/update-operation.ts).
 const SUCCEEDED_CONTAINER_UPDATE_OPERATION_PHASES = [
   'dryrun',
+  'staged',
   'succeeded',
   'recovered-cleanup-temp',
   'recovered-active',
@@ -248,6 +254,7 @@ function isSucceededContainerUpdateOperationPhase(
   value: unknown,
 ): value is SucceededContainerUpdateOperationPhase {
   return (
+    // Stryker disable next-line ConditionalExpression: `includes` is false for any non-string, so the typeof guard only narrows the type.
     typeof value === 'string' &&
     (SUCCEEDED_CONTAINER_UPDATE_OPERATION_PHASES as readonly string[]).includes(value)
   );
@@ -257,6 +264,7 @@ function isRolledBackContainerUpdateOperationPhase(
   value: unknown,
 ): value is RolledBackContainerUpdateOperationPhase {
   return (
+    // Stryker disable next-line ConditionalExpression: `includes` is false for any non-string, so the typeof guard only narrows the type.
     typeof value === 'string' &&
     (ROLLED_BACK_CONTAINER_UPDATE_OPERATION_PHASES as readonly string[]).includes(value)
   );

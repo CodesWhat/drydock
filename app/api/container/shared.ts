@@ -1,5 +1,5 @@
 import type { Container, ContainerImage } from '../../model/container.js';
-import { buildImageReference } from '../../registries/image-reference.js';
+import { buildImageReference, cleanRegistryUrl } from '../../registries/image-reference.js';
 import {
   referenceTargetsRegistry,
   registryComponentServesImage,
@@ -297,18 +297,95 @@ export function resolveCurrentImageScanTarget(
       pinnedDigest: localImageId,
     };
   }
+  const pinnedDigest = findRegistryPinnedDigest(container);
+  const scanImage = pinnedDigest ? getImageFullName(container, pinnedDigest) : displayImage;
+  return { displayImage, scanImage, pinnedDigest };
+}
+
+/**
+ * Repository names a `repo@digest` entry may use for this image: the image name alone, the
+ * name under its registry host, and, for a Docker Hub official image, the name without the
+ * `library/` prefix the engine drops.
+ */
+function getImageRepositoryNames(container: Container): Set<string> {
+  const name = container.image.name.toLowerCase();
+  const names = new Set([name]);
+  if (name.startsWith('library/')) {
+    names.add(name.slice('library/'.length));
+  }
+  const host = cleanRegistryUrl(container.image.registry.url).toLowerCase();
+  [...names].forEach((repository) => names.add(`${host}/${repository}`));
+  return names;
+}
+
+/**
+ * Reference to verify the running image's cosign signature against. A multi-arch image is
+ * signed on its index digest, which the stored repo digests carry, while `digest.value` is the
+ * platform manifest the scanner needs. Returns the index-digest reference, or undefined when
+ * none of the repo digests belongs to this image's repository (or the image is a local build,
+ * which has no registry copy), in which case the scan reference is the one to verify.
+ */
+export function resolveCurrentImageSignatureReference(
+  container: Container,
+  getImageFullName: (container: Container, tagOverride?: string) => string,
+): string | undefined {
+  if (getLocalImageId(container)) {
+    return undefined;
+  }
+  const repoDigests = container.image?.digest?.repoDigests ?? [];
+  if (repoDigests.length === 0) {
+    return undefined;
+  }
+  const repositoryNames = getImageRepositoryNames(container);
+  for (const entry of repoDigests) {
+    const separatorIndex = entry.indexOf('@');
+    const digest = separatorIndex === -1 ? entry : entry.slice(separatorIndex + 1);
+    if (!SHA256_DIGEST_PATTERN.test(digest)) {
+      continue;
+    }
+    // A bare digest was already filtered to this image's repository when it was stored.
+    if (
+      separatorIndex !== -1 &&
+      !repositoryNames.has(entry.slice(0, separatorIndex).toLowerCase())
+    ) {
+      continue;
+    }
+    return getImageFullName(container, digest);
+  }
+  return undefined;
+}
+
+function findRegistryPinnedDigest(container: Container): string | undefined {
   // A registry that omits Docker-Content-Digest leaves the tag in digest.value. The
   // running image's own repo digests still identify it, so pin to one of those.
   const candidates = [
     container.image?.digest?.value,
     ...(container.image?.digest?.repoDigests ?? []),
   ];
-  const pinnedDigest = candidates.find(
+  return candidates.find(
     (candidate): candidate is string =>
       typeof candidate === 'string' && SHA256_DIGEST_PATTERN.test(candidate),
   );
-  const scanImage = pinnedDigest ? getImageFullName(container, pinnedDigest) : displayImage;
-  return { displayImage, scanImage, pinnedDigest };
+}
+
+/** Skip reason for a scan of a container whose running image cannot be identified by digest. */
+export const IMAGE_NOT_PINNED_SKIP_REASON = 'image-not-pinned';
+
+/** Human message for the unpinned-scan skip, shared by the API responses and logs. */
+export const IMAGE_NOT_PINNED_SKIP_MESSAGE =
+  'Security scan skipped: the running image is not pinned by digest, so a scan of its mutable tag could describe a different image';
+
+/**
+ * A scan of a mutable tag cannot be verified against the running image, so its result would
+ * be discarded after the full scan ran. Returns the skip reason when the container has no
+ * pinned digest and is not a local image (a local image is pinned by its image id), so
+ * callers can skip before scanning. Undefined when the container can be scanned.
+ */
+export function getUnpinnedScanSkipReason(container: Container): string | undefined {
+  if (getLocalImageId(container) || findRegistryPinnedDigest(container)) {
+    return undefined;
+  }
+  return IMAGE_NOT_PINNED_SKIP_REASON;
 }
 
 export async function resolveContainerRegistryAuth(

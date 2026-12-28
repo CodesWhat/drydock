@@ -1,8 +1,10 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as configuration from '../../configuration/index.js';
+import { setKevCatalog } from '../../security/kev-catalog.js';
 import { SharedLocalImage } from '../../security/scan.js';
 import {
   _resetContainerScanStateForTesting,
@@ -10,7 +12,11 @@ import {
   isContainerScanning,
 } from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
-import { createDefaultCosignPolicyResolver, createSecurityHandlers } from './security.js';
+import {
+  createDefaultCosignPolicyResolver,
+  createSecurityHandlers,
+  ON_DEMAND_SLOT_WAIT_TIMEOUT_MS,
+} from './security.js';
 
 vi.mock('../../configuration/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../configuration/index.js')>();
@@ -176,8 +182,19 @@ function apiKeyPrincipal(scopes: string[]) {
   return { kind: 'api-key', keyId: 'k1', scopes };
 }
 
+/** A mock response that can emit 'close' like a real socket-backed response. */
+function createClientResponse() {
+  const emitter = new EventEmitter();
+  return Object.assign(createMockResponse(), {
+    once: emitter.once.bind(emitter),
+    off: emitter.off.bind(emitter),
+    emit: emitter.emit.bind(emitter),
+    listenerCount: emitter.listenerCount.bind(emitter),
+  });
+}
+
 async function callScanContainer(handlers: ReturnType<typeof createSecurityHandlers>) {
-  const res = createMockResponse();
+  const res = createClientResponse();
   await handlers.scanContainer({ params: { id: 'c1' } } as any, res as any);
   return res;
 }
@@ -199,7 +216,7 @@ async function callGetContainerSbom(
     principal?: unknown;
   } = {},
 ) {
-  const res = createMockResponse();
+  const res = createClientResponse();
   await handlers.getContainerSbom(
     {
       params: { id: options.id ?? 'c1' },
@@ -238,7 +255,7 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.getContainer).toHaveBeenCalledWith('c1');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns an empty vulnerability payload when no scan exists', () => {
@@ -281,6 +298,35 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith(scan);
     });
+
+    test('flags the findings in the CISA KEV catalog and reports kevCount', () => {
+      const scan = createScanResult({
+        status: 'blocked',
+        blockingCount: 1,
+        vulnerabilities: [
+          { id: 'CVE-2021-44228', severity: 'HIGH' },
+          { id: 'CVE-2026-0002', severity: 'LOW' },
+        ],
+      });
+      const harness = createHarness({
+        container: createContainer({ security: { scan } }),
+      });
+      setKevCatalog(['CVE-2021-44228']);
+
+      try {
+        const res = callGetContainerVulnerabilities(harness.handlers);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        const body = JSON.parse(JSON.stringify(res.json.mock.calls[0][0]));
+        expect(body.kevCount).toBe(1);
+        expect(body.vulnerabilities).toEqual([
+          { id: 'CVE-2021-44228', severity: 'HIGH', kev: true },
+          { id: 'CVE-2026-0002', severity: 'LOW' },
+        ]);
+      } finally {
+        setKevCatalog(undefined);
+      }
+    });
   });
 
   describe('getContainerSbom', () => {
@@ -292,6 +338,7 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unsupported SBOM format. Supported values: spdx-json, cyclonedx-json',
+        code: 'bad-request',
       });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
@@ -304,7 +351,7 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.getContainer).toHaveBeenCalledWith('c1');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
 
@@ -321,7 +368,10 @@ describe('api/container/security', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(res.status).toHaveBeenCalledWith(503);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'service-unavailable',
+      });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
 
@@ -338,7 +388,10 @@ describe('api/container/security', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(res.status).toHaveBeenCalledWith(503);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'service-unavailable',
+      });
       expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
     });
 
@@ -487,23 +540,85 @@ describe('api/container/security', () => {
                 releaseFirst = () => resolve(createSbomResult(CURRENT_IMAGE));
               }),
           )
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE))
           .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
 
         const first = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
         await vi.waitFor(() => expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1));
-        const second = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        const second = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await Promise.resolve();
+        await Promise.resolve();
 
-        expect(second.status).toHaveBeenCalledWith(429);
-        expect(second.json).toHaveBeenCalledWith({
-          error: 'Too many concurrent security scans in progress',
-        });
+        // The second request queues behind the first instead of failing.
         expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
 
         releaseFirst?.();
         expect((await first).status).toHaveBeenCalledWith(200);
+        expect((await second).status).toHaveBeenCalledWith(200);
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(2);
 
         const third = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
         expect(third.status).toHaveBeenCalledWith(200);
+      });
+
+      test('a queued SBOM request whose client disconnects never runs and the next waiter gets the slot', async () => {
+        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        let releaseFirst: (() => void) | undefined;
+        harness.deps.generateImageSbom
+          .mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                releaseFirst = () => resolve(createSbomResult(CURRENT_IMAGE));
+              }),
+          )
+          .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
+
+        const first = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await vi.waitFor(() => expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1));
+
+        const dropped = createClientResponse();
+        const droppedDone = harness.handlers.getContainerSbom(
+          { params: { id: 'c1' }, query: { format: 'spdx-json' } } as any,
+          dropped as any,
+        );
+        const third = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(dropped.listenerCount('close')).toBe(1);
+
+        dropped.emit('close');
+        await droppedDone;
+        expect(dropped.listenerCount('close')).toBe(0);
+        expect(dropped.status).not.toHaveBeenCalled();
+
+        releaseFirst?.();
+        expect((await first).status).toHaveBeenCalledWith(200);
+        expect((await third).status).toHaveBeenCalledWith(200);
+        expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(2);
+      });
+
+      test('returns 429 once a queued SBOM request waits past the slot timeout', async () => {
+        vi.useFakeTimers();
+        try {
+          const harness = createHarness({ container: createContainer({ security: undefined }) });
+          harness.deps.generateImageSbom.mockImplementationOnce(() => new Promise(() => {}));
+
+          void callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+          await vi.advanceTimersByTimeAsync(0);
+          const second = callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
+          await vi.advanceTimersByTimeAsync(ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+          const res = await second;
+
+          expect(res.status).toHaveBeenCalledWith(429);
+          expect(res.listenerCount('close')).toBe(0);
+          expect(res.json).toHaveBeenCalledWith({
+            error: 'Another scan or SBOM generation is still running. Try again in a moment.',
+            code: 'rate-limited',
+          });
+          expect(harness.deps.generateImageSbom).toHaveBeenCalledTimes(1);
+        } finally {
+          vi.useRealTimers();
+        }
       });
 
       test('a failed generation releases the budget', async () => {
@@ -747,6 +862,7 @@ describe('api/container/security', () => {
         expect(res.status).toHaveBeenCalledWith(500);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Error generating SBOM',
+          code: 'internal-error',
         });
       },
     );
@@ -761,6 +877,7 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error generating SBOM',
+        code: 'internal-error',
       });
     });
   });
@@ -813,6 +930,188 @@ describe('api/container/security', () => {
         RUNNING_DIGEST,
         expect.objectContaining({ image: CURRENT_IMAGE }),
         expect.any(String),
+      );
+    });
+  });
+
+  describe('scanContainer signature reference', () => {
+    const INDEX_DIGEST = `sha256:${'d'.repeat(64)}`;
+    const indexImage = `my-registry/test/app@${INDEX_DIGEST}`;
+    const platformImage = `my-registry/test/app@${RUNNING_DIGEST}`;
+
+    function createMultiArchHarness(repoDigests: string[]) {
+      return createHarness({
+        container: createContainer({
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/app',
+            tag: { value: '1.2.3' },
+            digest: { value: RUNNING_DIGEST, repoDigests },
+          },
+          updateAvailable: false,
+        }),
+        securityConfiguration: {
+          enabled: true,
+          scanner: 'trivy',
+          signature: { verify: true },
+          sbom: { enabled: false, formats: [] },
+        },
+      });
+    }
+
+    test('verifies the index digest while the scan stays on the platform digest', async () => {
+      const harness = createMultiArchHarness([INDEX_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(createSignatureResult(indexImage));
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
+        image: platformImage,
+        auth: AUTH,
+      });
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith({
+        image: indexImage,
+        auth: AUTH,
+        cosign: expect.any(Object),
+      });
+    });
+
+    test('falls back to the platform digest when the index has no signatures', async () => {
+      const harness = createMultiArchHarness([INDEX_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      const platformSignature = createSignatureResult(platformImage);
+      harness.deps.verifyImageSignature
+        .mockResolvedValueOnce(
+          createSignatureResult(indexImage, { status: 'unverified', signatures: 0 }),
+        )
+        .mockResolvedValueOnce(platformSignature);
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(1, {
+        image: indexImage,
+        auth: AUTH,
+        cosign: expect.any(Object),
+      });
+      expect(harness.deps.verifyImageSignature).toHaveBeenNthCalledWith(2, {
+        image: platformImage,
+        auth: AUTH,
+        cosign: expect.any(Object),
+      });
+      expect(harness.storeContainer.updateContainer.mock.calls[0][0].security.signature).toBe(
+        platformSignature,
+      );
+    });
+
+    test('does not retry the platform digest after an error on the index', async () => {
+      const harness = createMultiArchHarness([INDEX_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(
+        createSignatureResult(indexImage, { status: 'error', signatures: 0 }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+    });
+
+    test('verifies once when the repo digest is the scanned digest', async () => {
+      const harness = createMultiArchHarness([RUNNING_DIGEST]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(
+        createSignatureResult(platformImage, { status: 'unverified', signatures: 0 }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ image: platformImage }),
+      );
+    });
+
+    test('ignores a repo digest from another repository', async () => {
+      const harness = createMultiArchHarness([`other.io/x/y@${INDEX_DIGEST}`]);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ image: platformImage }),
+      );
+      harness.deps.verifyImageSignature.mockResolvedValueOnce(createSignatureResult(platformImage));
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledTimes(1);
+      expect(harness.deps.verifyImageSignature).toHaveBeenCalledWith(
+        expect.objectContaining({ image: platformImage }),
+      );
+    });
+  });
+
+  describe('scanContainer digest sharing', () => {
+    function createSharedScanHarness() {
+      const harness = createHarness({
+        container: createContainer({
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/app',
+            tag: { value: '1.2.3' },
+            digest: { value: RUNNING_DIGEST },
+          },
+          updateAvailable: false,
+        }),
+      });
+      const scanImageWithDedup = vi.fn(async () => ({
+        scanResult: createScanResult({ image: `my-registry/test/app@${RUNNING_DIGEST}` }),
+        fromCache: false,
+      }));
+      const handlers = createSecurityHandlers({ ...harness.deps, scanImageWithDedup } as any);
+      return { harness, scanImageWithDedup, handlers };
+    }
+
+    test('joins an in-flight scan of the digest but never accepts a cached result', async () => {
+      const { harness, scanImageWithDedup, handlers } = createSharedScanHarness();
+
+      await callScanContainer(handlers);
+
+      expect(scanImageWithDedup).toHaveBeenCalledTimes(1);
+      expect(scanImageWithDedup).toHaveBeenCalledWith(
+        {
+          image: `my-registry/test/app@${RUNNING_DIGEST}`,
+          auth: AUTH,
+          digest: RUNNING_DIGEST,
+          trivyDbUpdatedAt: '2026-03-04T11:55:00.000Z',
+          reuseCachedResult: false,
+        },
+        0,
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      // the shared scan writes the digest cache itself
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
+      expect(persisted.security.scan).toMatchObject({
+        image: CURRENT_IMAGE,
+        imageDigest: RUNNING_DIGEST,
+      });
+    });
+
+    test('still broadcasts progress and completes the cycle for the container', async () => {
+      const { harness, handlers } = createSharedScanHarness();
+
+      await callScanContainer(handlers);
+
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledWith('c1');
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: 'on-demand-single', scannedCount: 1 }),
       );
     });
   });
@@ -883,7 +1182,7 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
@@ -901,7 +1200,10 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
       expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
@@ -919,12 +1221,15 @@ describe('api/container/security', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
       expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
-    test('returns 429 when another on-demand scan is already running', async () => {
+    test('queues a scan behind another running on-demand scan instead of rejecting it', async () => {
       const harness = createHarness({
         container: createContainer({
           updateAvailable: false,
@@ -944,25 +1249,98 @@ describe('api/container/security', () => {
               releaseFirstScan = () => resolve(firstScanResult);
             }),
         )
+        .mockResolvedValueOnce(thirdScanResult)
         .mockResolvedValueOnce(thirdScanResult);
 
       const firstResponsePromise = callScanContainer(harness.handlers);
-      const secondResponse = await callScanContainer(harness.handlers);
+      const secondResponsePromise = callScanContainer(harness.handlers);
+      await Promise.resolve();
+      await Promise.resolve();
 
-      expect(secondResponse.status).toHaveBeenCalledWith(429);
-      expect(secondResponse.json).toHaveBeenCalledWith({
-        error: 'Too many concurrent security scans in progress',
-      });
+      // The second scan queues behind the first instead of failing.
       expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(1);
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
 
       releaseFirstScan?.();
       const firstResponse = await firstResponsePromise;
       expect(firstResponse.status).toHaveBeenCalledWith(200);
+      const secondResponse = await secondResponsePromise;
+      expect(secondResponse.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
 
       const thirdResponse = await callScanContainer(harness.handlers);
       expect(thirdResponse.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(3);
+    });
+
+    test('a queued scan whose client disconnects never runs and the next waiter gets the slot', async () => {
+      const harness = createHarness({
+        container: createContainer({ updateAvailable: false, result: undefined }),
+      });
+      let releaseFirstScan: (() => void) | undefined;
+      harness.deps.scanImageForVulnerabilities
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseFirstScan = () => resolve(createScanResult());
+            }),
+        )
+        .mockResolvedValueOnce(createScanResult());
+
+      const first = callScanContainer(harness.handlers);
+      await vi.waitFor(() =>
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1),
+      );
+
+      const dropped = createClientResponse();
+      const droppedDone = harness.handlers.scanContainer(
+        { params: { id: 'c1' } } as any,
+        dropped as any,
+      );
+      const third = callScanContainer(harness.handlers);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(dropped.listenerCount('close')).toBe(1);
+
+      dropped.emit('close');
+      await droppedDone;
+      expect(dropped.listenerCount('close')).toBe(0);
+      expect(dropped.status).not.toHaveBeenCalled();
+
+      releaseFirstScan?.();
+      expect((await first).status).toHaveBeenCalledWith(200);
+      expect((await third).status).toHaveBeenCalledWith(200);
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(2);
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(2);
+    });
+
+    test('returns 429 once a queued scan waits past the slot timeout', async () => {
+      vi.useFakeTimers();
+      try {
+        const harness = createHarness({
+          container: createContainer({ updateAvailable: false, result: undefined }),
+        });
+        harness.deps.scanImageForVulnerabilities.mockImplementationOnce(
+          () => new Promise(() => {}),
+        );
+
+        void callScanContainer(harness.handlers);
+        await vi.advanceTimersByTimeAsync(0);
+        const second = callScanContainer(harness.handlers);
+        await vi.advanceTimersByTimeAsync(ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+        const res = await second;
+
+        expect(res.status).toHaveBeenCalledWith(429);
+        expect(res.listenerCount('close')).toBe(0);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Another scan or SBOM generation is still running. Try again in a moment.',
+          code: 'rate-limited',
+        });
+        expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(1);
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     test('runs only current-image scan and clears stale update fields when no update is available', async () => {
@@ -1034,6 +1412,7 @@ describe('api/container/security', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Security scan failed',
+        code: 'internal-error',
       });
     });
 
@@ -1073,6 +1452,136 @@ describe('api/container/security', () => {
   });
 
   describe('scanContainer update-image path', () => {
+    describe('relative gate verdict', () => {
+      const BLOCKING = { unknown: 0, low: 0, medium: 0, high: 1, critical: 1 };
+      const relativeConfiguration = (allowNoWorse: boolean | undefined) => ({
+        enabled: true,
+        scanner: 'trivy',
+        signature: { verify: false },
+        sbom: { enabled: false, formats: [] },
+        ...(allowNoWorse === undefined ? {} : { gate: { mode: 'on', allowNoWorse } }),
+      });
+      const blockedScan = (image: string, summary = BLOCKING) =>
+        createScanResult({
+          image,
+          status: 'blocked',
+          blockSeverities: ['CRITICAL', 'HIGH'],
+          blockingCount: summary.critical + summary.high,
+          summary,
+        });
+
+      test('stores a passed relative verdict when the candidate is no worse than the running image', async () => {
+        const harness = createHarness({ securityConfiguration: relativeConfiguration(true) });
+        const currentScan = blockedScan(CURRENT_IMAGE);
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(currentScan)
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE));
+
+        await callScanContainer(harness.handlers);
+
+        expect(harness.storeContainer.updateContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            security: expect.objectContaining({
+              updateScan: expect.objectContaining({
+                status: 'passed',
+                relativeGate: {
+                  decision: 'passed',
+                  reason: 'no-worse-than-current',
+                  currentSummary: BLOCKING,
+                },
+              }),
+            }),
+          }),
+        );
+      });
+
+      test('stores a blocked relative verdict when the candidate is worse', async () => {
+        const harness = createHarness({ securityConfiguration: relativeConfiguration(true) });
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(blockedScan(CURRENT_IMAGE))
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE, { ...BLOCKING, critical: 3 }));
+
+        await callScanContainer(harness.handlers);
+
+        expect(harness.storeContainer.updateContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            security: expect.objectContaining({
+              updateScan: expect.objectContaining({
+                status: 'blocked',
+                relativeGate: expect.objectContaining({
+                  decision: 'blocked',
+                  reason: 'candidate-worse',
+                }),
+              }),
+            }),
+          }),
+        );
+      });
+
+      test('never compares against the pre-scan snapshot when the image was replaced mid-scan', async () => {
+        const scannedId = ['sha256', '2'.repeat(64)].join(':');
+        const replacedId = ['sha256', '1'.repeat(64)].join(':');
+        const baseline = createContainer();
+        const container = createContainer({
+          image: { ...baseline.image, id: scannedId },
+          security: { scan: blockedScan(CURRENT_IMAGE) },
+        });
+        const harness = createHarness({
+          container,
+          securityConfiguration: relativeConfiguration(true),
+        });
+        harness.storeContainer.getContainerRaw.mockReturnValue({
+          ...container,
+          image: { ...container.image, id: replacedId },
+        } as never);
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(blockedScan(CURRENT_IMAGE))
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE));
+
+        await callScanContainer(harness.handlers);
+
+        const stored = harness.storeContainer.updateContainer.mock.calls[0][0];
+        expect(stored.security.updateScan).toMatchObject({
+          status: 'blocked',
+          relativeGate: { decision: 'blocked', reason: 'current-scan-unavailable' },
+        });
+      });
+
+      test('blocks with current-scan-unavailable when the run produced no usable running scan', async () => {
+        const harness = createHarness({ securityConfiguration: relativeConfiguration(true) });
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(createScanResult({ image: CURRENT_IMAGE, status: 'error' }))
+          .mockResolvedValueOnce(blockedScan(UPDATE_IMAGE));
+
+        await callScanContainer(harness.handlers);
+
+        const stored = harness.storeContainer.updateContainer.mock.calls[0][0];
+        expect(stored.security.updateScan.relativeGate).toStrictEqual({
+          decision: 'blocked',
+          reason: 'current-scan-unavailable',
+        });
+      });
+
+      test.each([
+        ['the relative gate is off', false],
+        ['the gate config is absent', undefined],
+      ])('stores the candidate scan untouched when %s', async (_label, allowNoWorse) => {
+        const harness = createHarness({
+          securityConfiguration: relativeConfiguration(allowNoWorse),
+        });
+        const updateScan = blockedScan(UPDATE_IMAGE);
+        harness.deps.scanImageForVulnerabilities
+          .mockResolvedValueOnce(blockedScan(CURRENT_IMAGE))
+          .mockResolvedValueOnce(updateScan);
+
+        await callScanContainer(harness.handlers);
+
+        const stored = harness.storeContainer.updateContainer.mock.calls[0][0];
+        expect(stored.security.updateScan).toStrictEqual(updateScan);
+        expect(stored.security.updateScan.relativeGate).toBeUndefined();
+      });
+    });
+
     test('runs signature verification for both current and update images when configured', async () => {
       const harness = createHarness({
         securityConfiguration: {
@@ -1587,7 +2096,7 @@ describe('api/container/security', () => {
       expect(persisted.security.scan).toBeDefined();
     });
 
-    test('discards a tag-resolved current-image scan that cannot be bound to the running image', async () => {
+    test('refuses a tag-resolved current-image scan that cannot be bound to the running image before scanning', async () => {
       const initialContainer = createContainer({
         image: {
           id: 'img-same',
@@ -1599,59 +2108,20 @@ describe('api/container/security', () => {
       });
       const harness = createHarness({ container: initialContainer });
       harness.storeContainer.getContainerRaw.mockReturnValue({ ...initialContainer });
-      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
-        createScanResult({
-          status: 'blocked',
-          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 3 },
-          imageDigest: undefined,
-        }),
-      );
 
-      await callScanContainer(harness.handlers);
+      const res = await callScanContainer(harness.handlers);
 
-      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith({
-        image: CURRENT_IMAGE,
-        auth: AUTH,
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('not pinned by digest'),
+        code: 'image-not-pinned',
+        details: { reason: 'image-not-pinned' },
       });
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
       expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
       expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
-      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.security.scan).toBeUndefined();
-    });
-
-    test('discards the current-image scan when a first digest appears mid-scan, since a tag scan may describe a newer image', async () => {
-      const initialContainer = createContainer({
-        image: {
-          id: 'img-same',
-          registry: { name: 'hub', url: 'my-registry' },
-          name: 'test/app',
-          tag: { value: '1.2.3' },
-          digest: { watch: true },
-        },
-      });
-      const harness = createHarness({ container: initialContainer });
-      harness.deps.scanImageForVulnerabilities.mockImplementationOnce(async () => {
-        harness.storeContainer.getContainerRaw.mockReturnValue({
-          ...initialContainer,
-          image: {
-            ...initialContainer.image,
-            digest: {
-              watch: true,
-              value: 'sha256:a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e',
-            },
-          },
-        });
-        return createScanResult({
-          status: 'blocked',
-          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 3 },
-        });
-      });
-
-      await callScanContainer(harness.handlers);
-
-      expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
-      const persisted = harness.storeContainer.updateContainer.mock.calls[0][0];
-      expect(persisted.security.scan).toBeUndefined();
+      expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
     });
 
     test('keeps the stored current-image state when the container moves during SBOM generation', async () => {
@@ -1926,7 +2396,7 @@ describe('api/container/security', () => {
 
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
   });
 });
@@ -2234,9 +2704,13 @@ describe('api/container/security locally built images', () => {
     };
     const archivePaths: string[] = [];
     const useSharedExport = async (options: { image: string; localImage: SharedLocalImage }) => {
-      const archive = await options.localImage.prepare(options.image, undefined);
-      archivePaths.push(archive.hostPath);
-      expect(fs.readFileSync(archive.hostPath, 'utf8')).toBe('docker-save-bytes');
+      // The scan wrapper passes the staging its providers need: a host file for local commands.
+      const archive = await options.localImage.prepare(options.image, undefined, {
+        hostFile: true,
+      });
+      const hostPath = archive.hostPath as string;
+      archivePaths.push(hostPath);
+      expect(fs.readFileSync(hostPath, 'utf8')).toBe('docker-save-bytes');
     };
     harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
       await useSharedExport(options);
@@ -2271,7 +2745,8 @@ describe('api/container/security locally built images', () => {
     let archivePath = '';
     harness.deps.scanImageForVulnerabilities.mockImplementation(async (options: never) => {
       const { localImage, image } = options as { localImage: SharedLocalImage; image: string };
-      archivePath = (await localImage.prepare(image, undefined)).hostPath;
+      archivePath = (await localImage.prepare(image, undefined, { hostFile: true }))
+        .hostPath as string;
       harness.storeContainer.getContainerRaw.mockReturnValue(
         createLocalContainer({
           image: {
@@ -2600,11 +3075,14 @@ describe('api/container/security mutation guards', () => {
       const res = await callScanContainer(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scan failed' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scan failed',
+        code: 'internal-error',
+      });
       expect(harness.deps.log.info).toHaveBeenCalledWith('Security scan failed (scanner offline)');
     });
 
-    test('discards and reports a result that is not bound to a running digest', async () => {
+    test('skips and reports a container that is not bound to a running digest', async () => {
       const harness = createHarness({
         container: createContainer({ image: imageWithoutDigest }),
       });
@@ -2615,8 +3093,9 @@ describe('api/container/security mutation guards', () => {
       await callScanContainer(harness.handlers);
 
       expect(harness.deps.log.info).toHaveBeenCalledWith(
-        'Security scan result for container c1 discarded (scan not bound to the running image)',
+        'Security scan skipped for container c1 (image-not-pinned)',
       );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
       expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
     });
 
@@ -2806,7 +3285,10 @@ describe('api/container/security mutation guards', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error generating SBOM' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error generating SBOM',
+        code: 'internal-error',
+      });
       expect(harness.deps.log.info).toHaveBeenCalledWith(
         `SBOM generation failed for ${CURRENT_IMAGE} (${reason})`,
       );

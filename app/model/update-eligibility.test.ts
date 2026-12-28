@@ -276,6 +276,7 @@ describe('computeUpdateEligibility', () => {
     test('relative pass overrides the otherwise-blocking current scan', () => {
       const summary = { unknown: 0, low: 0, medium: 0, high: 1, critical: 1 };
       const container = makeContainerWithTagUpdate({
+        result: { tag: '1.1.0', digest: 'sha256:bbb' },
         security: {
           scan: {
             scanner: 'trivy',
@@ -290,6 +291,7 @@ describe('computeUpdateEligibility', () => {
           updateScan: {
             scanner: 'trivy',
             image: 'nginx:1.1.0',
+            imageDigest: 'sha256:bbb',
             scannedAt: new Date().toISOString(),
             status: 'passed',
             blockSeverities: ['CRITICAL', 'HIGH'],

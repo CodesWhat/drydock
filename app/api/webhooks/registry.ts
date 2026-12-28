@@ -105,12 +105,16 @@ async function processRegistryWebhook(req: Request, res: Response, expectedProvi
     markContainerFresh: markContainerFreshForScheduledPollSkip,
   });
 
+  // One Distribution credential covers every self-hosted registry, so the
+  // response says nothing about which containers an envelope matched.
+  const result =
+    parseResult.provider === 'distribution'
+      ? { provider: parseResult.provider, referencesMatched: dispatchResult.referencesMatched }
+      : { provider: parseResult.provider, ...dispatchResult };
+
   res.status(202).json({
     message: 'Registry webhook processed',
-    result: {
-      provider: parseResult.provider,
-      ...dispatchResult,
-    },
+    result,
   });
 }
 

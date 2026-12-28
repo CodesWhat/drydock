@@ -18,13 +18,12 @@ class CapturingResizeObserver {
 function mountWidget(overrides: Record<string, unknown> = {}) {
   return mountWithPlugins(DashboardSecurityOverviewWidget, {
     props: {
-      donutCircumference: 301.6,
       editMode: false,
-      securityCleanArcLength: 200,
+      securityCleanPercent: 67,
       securityCleanCount: 4,
-      securityIssueArcLength: 60,
+      securityIssuePercent: 20,
       securityIssueCount: 2,
-      securityNotScannedArcLength: 40,
+      securityNotScannedPercent: 13,
       securityNotScannedCount: 3,
       securitySeverityTotals: { critical: 1, high: 1, medium: 0, low: 0 },
       securityTotalCount: 9,
@@ -59,7 +58,8 @@ describe('DashboardSecurityOverviewWidget coverage', () => {
     await resizeTo(500);
     expect(wrapper.find('h2').exists()).toBe(true);
     expect(wrapper.findAll('.drag-handle')).toHaveLength(1);
-    expect(wrapper.findAll('circle')).toHaveLength(4);
+    expect(wrapper.findAll('[data-test="coverage-row"]')).toHaveLength(3);
+    expect(wrapper.get('[data-test="coverage-row"] .h-full').attributes('style')).toContain('20%');
     expect(wrapper.find('[data-test="security-severity-breakdown"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('CVE-1');
     expect(wrapper.text()).toContain('CVE-2');
@@ -68,14 +68,19 @@ describe('DashboardSecurityOverviewWidget coverage', () => {
     wrapper.unmount();
   });
 
-  it('shows the empty vulnerability message and hides issue and not-scanned arcs at zero', async () => {
+  it('shows the empty vulnerability message and keeps zero counts aligned', async () => {
     const wrapper = mountWidget({
       securityIssueCount: 0,
       securityNotScannedCount: 0,
       vulnerabilities: [],
     });
     await resizeTo(500);
-    expect(wrapper.findAll('circle')).toHaveLength(2);
+    expect(
+      wrapper
+        .findAll('[data-test="coverage-row"]')
+        .slice(0, 2)
+        .map((row) => row.get('.text-end').text()),
+    ).toEqual(['0', '0']);
     expect(wrapper.text()).toContain('No');
     expect(wrapper.text()).not.toContain('CVE-1');
     wrapper.unmount();
@@ -93,8 +98,7 @@ describe('DashboardSecurityOverviewWidget coverage', () => {
     const wrapper = mountWidget();
     await resizeTo(250);
     expect(wrapper.find('[data-test="security-severity-breakdown"]').exists()).toBe(false);
-    expect(wrapper.find('.justify-center.gap-5').exists()).toBe(true);
-    expect(wrapper.find('.justify-center.gap-5').classes()).not.toContain('mb-5');
+    expect(wrapper.findAll('[data-test="coverage-row"]')).toHaveLength(3);
     wrapper.unmount();
   });
 
@@ -105,12 +109,11 @@ describe('DashboardSecurityOverviewWidget coverage', () => {
     wrapper.unmount();
   });
 
-  it('shrinks the donut and moves the drag handle when the header and legend are hidden', async () => {
+  it('keeps three bars and moves the drag handle when the header and legend are hidden', async () => {
     const wrapper = mountWidget({ editMode: true });
     await resizeTo(100);
     expect(wrapper.find('h2').exists()).toBe(false);
-    expect(wrapper.find('.justify-center.gap-5').exists()).toBe(false);
-    expect(wrapper.find('.relative[style*="100px"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-test="coverage-row"]')).toHaveLength(3);
     expect(wrapper.find('.drag-handle').classes()).toContain('absolute');
     wrapper.unmount();
   });

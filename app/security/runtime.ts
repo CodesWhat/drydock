@@ -297,6 +297,35 @@ async function withDatabaseStatusCache(
   }
 }
 
+const TRIVY_VERSION_ARGS = ['version', '--format', 'json'];
+
+/**
+ * `trivy version --format json` (the version and the DB build), through the local command or
+ * the worker. Run once per database state by the scan provenance cache, never once per scan.
+ * Rejects when Trivy can't report it.
+ */
+export async function loadTrivyVersionPayload(): Promise<unknown> {
+  const configuration = getSecurityConfiguration();
+  if (resolveProviderExecution('trivy', configuration) === 'worker') {
+    const output = await getDefaultScannerRuntime().run({
+      provider: 'trivy',
+      args: TRIVY_VERSION_ARGS,
+      timeoutMs: TRIVY_DB_STATUS_TIMEOUT_MS,
+      maxOutputBytes: TRIVY_DB_STATUS_MAX_BUFFER,
+    });
+    return JSON.parse(output);
+  }
+  const command = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
+  if (!hasValidCommandPath(command)) {
+    throw new Error(`Trivy command "${command}" is invalid`);
+  }
+  const payload = await runDatabaseStatusCommand(command, TRIVY_VERSION_ARGS);
+  if (payload === undefined) {
+    throw new Error('Trivy did not report its version');
+  }
+  return payload;
+}
+
 export async function getTrivyDatabaseStatus(): Promise<TrivyDatabaseStatus | undefined> {
   const now = Date.now();
   if (trivyDbStatusCache && trivyDbStatusCache.expiresAt > now) {

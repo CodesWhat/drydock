@@ -11,6 +11,8 @@
       "customize": "Kontrol panelini özelleştirin"
     },
     "widgetPanel": {
+      "reorder": "Yeniden sırala",
+      "compact": "Boş satırları kaldır",
       "title": "Widget'lar",
       "closePanel": "Paneli kapat",
       "resetToDefault": "Varsayılana Sıfırla"
@@ -140,6 +142,22 @@
       "loadFailed": "Son etkinlik yüklenemedi",
       "empty": "Yakın zamanda etkinlik yok",
       "system": "Sistem"
+    },
+    "operationsHistory": {
+      "title": "Güncelleme Geçmişi",
+      "rangeLabel": "Zaman aralığı",
+      "range7d": "7 gün",
+      "range30d": "30 gün",
+      "range90d": "90 gün",
+      "applied": "Uygulandı",
+      "failed": "Başarısız",
+      "rolledBack": "Geri alındı",
+      "loading": "Güncelleme geçmişi yükleniyor...",
+      "loadFailed": "Güncelleme geçmişi yüklenemedi",
+      "empty": "Bu dönemde güncelleme yok",
+      "summary": "Son {days} günün güncelleme sonuçları: {applied} uygulandı, {failed} başarısız, {rolledBack} geri alındı.",
+      "dayTitle": "{date}: {applied} uygulandı, {failed} başarısız, {rolledBack} geri alındı",
+      "date": "Tarih"
     }
   }
 }

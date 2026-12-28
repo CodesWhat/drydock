@@ -56,6 +56,8 @@ Currently, the following strategies are supported:
 - [**Basic**](/docs/configuration/authentications/basic)
 - [**Openid Connect**](/docs/configuration/authentications/oidc)
 
+Drydock has no native LDAP login. To sign in with an LDAP or Active Directory directory, put it behind an OIDC provider; see [LDAP and Active Directory](/docs/configuration/authentications/ldap).
+
 ## Anonymous access
 
 On previous versions of drydock (and upstream WUD), the dashboard was accessible without any login. Starting with v1.4.0, anonymous access must be explicitly opted into on fresh installs.

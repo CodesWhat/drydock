@@ -7,6 +7,7 @@ import { sanitizeLogParam } from '../log/sanitize.js';
 import { getLegacyInputSummary } from '../prometheus/compatibility.js';
 import { getScannerAssetManager, getSecurityRuntimeStatus } from '../security/runtime.js';
 import { getErrorMessage } from '../util/error.js';
+import { sendErrorResponse } from './error-response.js';
 import { scoped } from './route-scopes.js';
 
 const router = express.Router();
@@ -83,9 +84,7 @@ async function getSecurityRuntime(req, res) {
     res.status(200).json(runtimeStatus);
   } catch (e: unknown) {
     log.warn(`Error loading security runtime status (${sanitizeLogParam(getErrorMessage(e))})`);
-    res.status(500).json({
-      error: 'Error loading security runtime status',
-    });
+    sendErrorResponse(res, 500, 'Error loading security runtime status');
   }
 }
 
@@ -96,7 +95,7 @@ async function manageSecurityAsset(req, res) {
     !['trivy', 'grype', 'syft', 'cosign'].includes(provider) ||
     !['pull', 'warm'].includes(operation)
   ) {
-    res.status(400).json({ error: 'Unsupported scanner asset operation' });
+    sendErrorResponse(res, 400, 'Unsupported scanner asset operation');
     return;
   }
   try {
@@ -118,7 +117,7 @@ async function manageSecurityAsset(req, res) {
   } catch (error: unknown) {
     const details = sanitizeLogParam(getErrorMessage(error));
     log.warn(`Scanner asset ${operation} failed (${details})`);
-    res.status(503).json({ error: 'Scanner asset operation failed' });
+    sendErrorResponse(res, 503, 'Scanner asset operation failed');
   }
 }
 

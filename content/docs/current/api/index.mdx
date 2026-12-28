@@ -24,14 +24,47 @@ All error responses (HTTP 4xx/5xx) return a consistent JSON structure:
 
 ```json
 {
-  "error": "Container not found"
+  "error": "Container not found",
+  "code": "not-found"
 }
 ```
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `error` | string | Human-readable error message (derived from the HTTP status when not explicitly set) |
+| `code` | string | Machine-readable error code from the table below. Switch on this, not on the message text |
 | `details` | object | Optional contextual metadata (present only when additional context is available) |
+
+### Error codes
+
+Every error response carries a `code`. It defaults from the HTTP status, and a few responses carry a more specific one so a client can tell cases apart. A status with no row of its own (a forwarded upstream status) gets `bad-request` for 4xx and `internal-error` otherwise.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `bad-request` | 400 | The request is malformed or fails validation |
+| `unauthorized` | 401 | Authentication is missing or invalid |
+| `forbidden` | 403 | The caller is authenticated but not allowed |
+| `not-found` | 404 | The resource doesn't exist |
+| `conflict` | 409 | The request conflicts with the current state |
+| `gone` | 410 | The endpoint was removed |
+| `payload-too-large` | 413 | The request body is too large |
+| `unsupported-media-type` | 415 | The `Content-Type` isn't accepted |
+| `unprocessable` | 422 | The request is well-formed but can't be processed |
+| `locked` | 423 | The account is locked after repeated failed logins |
+| `precondition-required` | 428 | A destructive action is missing its confirmation header |
+| `rate-limited` | 429 | Too many requests or concurrent operations |
+| `internal-error` | 500 | Unexpected server error |
+| `not-implemented` | 501 | The operation isn't supported here |
+| `bad-gateway` | 502 | An upstream (agent, registry, runtime) answered badly or was unreachable |
+| `service-unavailable` | 503 | The service can't take the request right now |
+| `gateway-timeout` | 504 | An upstream didn't answer in time |
+| `stale-revision` | 409 | A group policy write used a `revision` that is no longer current. Re-fetch and retry |
+| `dependency-chain-changed` | 409 | The dependency chain changed since it was previewed. Preview again |
+| `image-not-pinned` | 409 | A security scan was skipped because the running image has no digest to pin it to |
+
+The update preview endpoint answers with its own body of `{ "code", "message", "details", "action" }`, using these codes: `container-not-found` (404), `container-runtime-not-found` (404), `no-trigger-configured` (404), `registry-auth-failed` (401/403), `registry-not-found` (422), `manifest-fetch-failed` (422), `registry-network-error` (503) and `preview-runtime-error` (500).
+
+A few routes keep their own error body and add `code` beside the fields they already had: the label override and preferences endpoints (a stale save carries `stale-revision`), the configuration editors, the `/health` 503 and the metrics and OIDC login errors. Rate-limit replies are plain text and carry no `code`.
 
 ## Authentication
 
@@ -106,6 +139,7 @@ If the header is missing or does not match the expected token, the API responds 
 | `/api/v1/stats/summary/stream` | `GET` | SSE feed of fleet-aggregate stats — consumed by the dashboard Resource Usage widget (see [Container API](/docs/api/container#stream-fleet-stats-summary-sse)) |
 | `/api/v1/update-operations/:id` | `GET` | Single update/rollback operation by ID — SSE-miss fallback (see [Container API](/docs/api/container#get-a-single-update-operation)) |
 | `/api/v1/self-update/:operationId/status` | `GET` | Self-update operation status — unauthenticated; polled by the UI overlay during a self-update (operation UUID acts as the access capability; returns `{ operationId, status, phase, completedAt? }`, 404 when unknown) |
+| `/api/v1/operations/summary` | `GET` | Update outcomes (applied, failed, rolled back) per UTC day over 7, 30 or 90 days (see [Container API](/docs/api/container#summarize-update-outcomes)) |
 | `/api/v1/operations/:id/cancel` | `POST` | Cancel a queued or in-progress update operation (see [Container API](/docs/api/container#cancel-an-update-operation)) |
 | `/api/v1/containers/:id/release-notes` | `GET` | Structured release notes for a container's current update target (see [Container API](/docs/api/container#get-container-release-notes)) |
 | `/api/v1/containers/:id/intermediate-release-notes` | `GET` | Semver-only release notes between two tags, with `from` required and `to` defaulting to the pending update target (see [Container API](/docs/api/container#get-intermediate-release-notes)) |
@@ -455,7 +489,7 @@ Entries older than 30 days are pruned by default. Set `DD_AUDIT_RETENTION_DAYS` 
 
 ### Action types
 
-`update-available`, `update-applied`, `update-applied-dryrun`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `container-unhealthy`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
+`update-available`, `update-applied`, `update-applied-dryrun`, `update-staged`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `container-unhealthy`, `autoheal-restart`, `autoheal-gave-up`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
 
 ## Server-Sent Events (SSE)
 
@@ -563,7 +597,7 @@ Returns 200 with the updated settings, or 400 if the body is invalid. `PUT /api/
 
 ## Preferences
 
-Cross-device sync of UI preferences (theme, layout, dashboard, language, and more) for signed-in users. Opt-in via the **Sync across devices** toggle in **Config > Appearance** — see [UI Customization](/docs/configuration/ui#sync-across-devices) for the feature overview. Requires a real, non-anonymous user identity, so an API key never qualifies, whatever its name or scope; there is no `PUT` alias for this endpoint. The examples below assume an authenticated, non-anonymous session (see [Authentication](#authentication)); anonymous sessions and API keys receive `403`.
+Cross-device sync of UI preferences (theme, layout, dashboard, language, and more) for signed-in users. Opt-in via the **Sync across devices** toggle in **Settings > General > Appearance** — see [UI Customization](/docs/configuration/ui#sync-across-devices) for the feature overview. Requires a real, non-anonymous user identity, so an API key never qualifies, whatever its name or scope; there is no `PUT` alias for this endpoint. The examples below assume an authenticated, non-anonymous session (see [Authentication](#authentication)); anonymous sessions and API keys receive `403`.
 
 ### Get preferences
 
@@ -806,3 +840,34 @@ curl http://drydock:3000/api/v1/openapi.json
 ```
 
 The spec covers HTTP API endpoints with request/response schemas. You can import the URL into tools like Swagger UI, Redoc, or Postman for interactive exploration.
+
+### API explorer
+
+Drydock also has an explorer built into the UI, at **API Explorer** in the Settings group of the sidebar (`/api-explorer`). It reads the same OpenAPI document, so it always matches the version you're running, and any signed-in role can open it, including read-only users.
+
+- Operations are grouped by tag. The search box filters on path, summary or operation ID.
+- An operation shows its parameters, request body and responses. Schemas expand as a tree, and the `code` values of an error response are listed.
+- Each operation has a copyable `curl` example against the address you're browsing from. The key in it is a placeholder (`ddk_<your-api-key>`), so swap in a real one.
+- GET operations have a **Try it** form that fills the path and query parameters and sends the request with your current session. Operations that change anything have no Try it button. Use `curl` or your own client for those.
+
+The explorer doesn't load anything from outside your Drydock, so it works behind a strict content security policy.
+
+### Generating a typed client
+
+The OpenAPI document is complete enough to generate TypeScript types from. [openapi-typescript](https://openapi-ts.dev/) turns it into a single `.d.ts` file, and it adds nothing to your runtime.
+
+```bash
+npx openapi-typescript https://<host>/api/v1/openapi.json -o drydock.d.ts
+```
+
+The generated `paths` type describes every operation, and `components` holds the schemas. The `code` of an `ErrorResponse` comes out as a union of the literal values listed under [Error codes](#error-codes), so a `switch` over it narrows.
+
+```ts
+import type { components, paths } from './drydock';
+
+type ContainerList =
+  paths['/api/v1/containers']['get']['responses'][200]['content']['application/json'];
+type ErrorResponse = components['schemas']['ErrorResponse'];
+```
+
+Drydock's CI generates this client and compiles a small sample against it on changes to the API, so a schema change that breaks a generated client fails before it ships.

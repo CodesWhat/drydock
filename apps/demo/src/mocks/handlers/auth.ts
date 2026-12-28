@@ -1,4 +1,6 @@
 import { HttpResponse, http } from 'msw';
+import type { UserView } from '@/services/users';
+import { hasDemoFactor } from './totp';
 
 const demoUser = { username: 'demo', displayName: 'Demo User' };
 
@@ -25,6 +27,20 @@ export const authHandlers = [
       providers: [{ type: 'basic', name: 'basic' }],
       errors: [],
     });
+  }),
+
+  http.get('/api/v1/users', () => {
+    const row: UserView = {
+      id: 'basic',
+      username: demoUser.username,
+      role: 'admin',
+      disabled: false,
+      source: 'environment',
+      createdAt: null,
+      updatedAt: null,
+      twoFactor: hasDemoFactor(),
+    };
+    return HttpResponse.json({ data: [row] });
   }),
 
   http.get('/auth/user', () => {

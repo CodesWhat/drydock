@@ -4,6 +4,14 @@ import {
   needsFastLaneCandidateScan,
   SECURITY_FAST_LANE_LABEL,
 } from './fast-lane.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
+
+beforeEach(() => {
+  resetScannerProvenance();
+  recordScannerProvenance(PROVENANCE);
+});
 
 const RUN = `sha256:${'a'.repeat(64)}`;
 const NEW = `sha256:${'b'.repeat(64)}`;
@@ -13,6 +21,7 @@ type Scan = NonNullable<Container['security']>['scan'];
 function scan(critical: string[], high: string[], overrides: Record<string, unknown> = {}): Scan {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     image: `repo/app@${RUN}`,
     scannedRef: `repo/app@${RUN}`,
     imageDigest: RUN,
@@ -115,5 +124,21 @@ describe('fast lane fixed ids', () => {
       critical: ['CVE-9', 'CVE-1'],
       high: ['GHSA-z', 'GHSA-a'],
     });
+  });
+});
+
+describe('fast lane scanner match', () => {
+  test("a candidate scanned by another scanner is not compared, even when both scanners' provenance is current", () => {
+    const grype = { scanner: 'grype', version: '0.80.0', dbBuild: '2026-12-01#abc' } as const;
+    recordScannerProvenance(grype);
+    const subject = container({
+      security: {
+        scan: scan(['CVE-1'], []),
+        updateScan: { ...candidate([], []), scanner: 'grype', provenance: [grype] },
+      },
+    });
+
+    expect(evaluateSecurityFastLane(subject)).toBeUndefined();
+    expect(needsFastLaneCandidateScan(subject)).toBe(true);
   });
 });

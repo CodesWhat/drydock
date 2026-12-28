@@ -3,9 +3,20 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 const scriptPath = path.join(process.cwd(), 'scripts', 'aggregate-stryker-score.mjs');
+
+const tempDirs = [];
+after(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 function createMutationReport(rootDir, artifactName, mutantStatuses) {
   const reportDir = path.join(rootDir, artifactName, 'mutation');
@@ -78,7 +89,7 @@ function aggregateArgs(tmpDir, inputDir, extra = []) {
 }
 
 test('ignore_static marker excludes static survivors from the score and counts them separately', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-static-'));
+  const tmpDir = makeTempDir('aggregate-stryker-static-');
   const inputDir = path.join(tmpDir, 'mutation');
   createStaticReport(
     inputDir,
@@ -112,7 +123,7 @@ test('ignore_static marker excludes static survivors from the score and counts t
 });
 
 test('static survivors still count on shards that did not ignore static mutants', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-nostatic-'));
+  const tmpDir = makeTempDir('aggregate-stryker-nostatic-');
   const inputDir = path.join(tmpDir, 'mutation');
   createStaticReport(inputDir, 'app-ops-store-container', [
     ['Killed', false],
@@ -129,7 +140,7 @@ test('static survivors still count on shards that did not ignore static mutants'
 });
 
 test('--ignore-static-shards applies to reports that predate the marker', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-flag-'));
+  const tmpDir = makeTempDir('aggregate-stryker-flag-');
   const inputDir = path.join(tmpDir, 'mutation');
   createStaticReport(inputDir, 'ui-composables-go', [
     ['Killed', false],
@@ -154,7 +165,7 @@ test('--ignore-static-shards applies to reports that predate the marker', () => 
 });
 
 test('per-shard table ranks shards by non-static survivors', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-rank-'));
+  const tmpDir = makeTempDir('aggregate-stryker-rank-');
   const inputDir = path.join(tmpDir, 'mutation');
   createStaticReport(
     inputDir,
@@ -220,7 +231,7 @@ function createMultiFileReport(rootDir, shard, filesByPath) {
 }
 
 test('files outside the mutate globs are dropped from the score and counted as stale', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-stale-'));
+  const tmpDir = makeTempDir('aggregate-stryker-stale-');
   const inputDir = path.join(tmpDir, 'mutation');
   createMultiFileReport(inputDir, 'app-orch-trigger-docker', [
     ['triggers/providers/docker/Docker.ts', ['Killed', 'Survived']],
@@ -257,7 +268,7 @@ test('files outside the mutate globs are dropped from the score and counted as s
 });
 
 test('real source files that merely contain test in the name still count', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-keep-'));
+  const tmpDir = makeTempDir('aggregate-stryker-keep-');
   const inputDir = path.join(tmpDir, 'mutation');
   createMultiFileReport(inputDir, 'keep', [
     ['api/contest.ts', ['Survived']],
@@ -274,7 +285,7 @@ test('real source files that merely contain test in the name still count', () =>
 });
 
 test('allows partial aggregation when missing reports stay within --max-missing', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-score-'));
+  const tmpDir = makeTempDir('aggregate-stryker-score-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
   const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
@@ -310,7 +321,7 @@ test('allows partial aggregation when missing reports stay within --max-missing'
 });
 
 test('markdown summary calls out partial aggregates', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-summary-'));
+  const tmpDir = makeTempDir('aggregate-stryker-summary-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
   const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
@@ -341,7 +352,7 @@ test('markdown summary calls out partial aggregates', () => {
 });
 
 test('fails but still writes a summary when no reports are available', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-empty-'));
+  const tmpDir = makeTempDir('aggregate-stryker-empty-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
   const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
@@ -376,7 +387,7 @@ test('fails but still writes a summary when no reports are available', () => {
 });
 
 test('fails when more shards are missing than --max-missing allows', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-toomany-'));
+  const tmpDir = makeTempDir('aggregate-stryker-toomany-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
   const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
@@ -410,7 +421,7 @@ test('fails when more shards are missing than --max-missing allows', () => {
 });
 
 test('exactly --max-missing missing shards is still accepted', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-edge-'));
+  const tmpDir = makeTempDir('aggregate-stryker-edge-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   const summaryOut = path.join(tmpDir, 'artifacts', 'aggregate', 'summary.json');
   const scoreOut = path.join(tmpDir, 'artifacts', 'aggregate', 'mutation-score.json');
@@ -436,7 +447,7 @@ test('exactly --max-missing missing shards is still accepted', () => {
 });
 
 test('fails by default when any expected report is missing', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-strict-'));
+  const tmpDir = makeTempDir('aggregate-stryker-strict-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
 
   createMutationReport(inputDir, 'mutation-report-a', ['Killed']);
@@ -456,7 +467,7 @@ test('fails by default when any expected report is missing', () => {
 });
 
 test('rejects --max-missing without --expected-count', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregate-stryker-noexp-'));
+  const tmpDir = makeTempDir('aggregate-stryker-noexp-');
   const inputDir = path.join(tmpDir, 'artifacts', 'mutation');
   createMutationReport(inputDir, 'mutation-report-a', ['Killed']);
 

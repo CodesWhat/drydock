@@ -193,7 +193,12 @@ describe('executeSelfUpdate', () => {
     expect(helperCall[0].Labels).toMatchObject({
       'dd.self-update.helper': 'true',
     });
-    expect(helperCall[0].HostConfig.AutoRemove).toBe(true);
+    // A bounded restart policy replaces AutoRemove so a killed helper is resumed by Docker.
+    expect(helperCall[0].HostConfig.AutoRemove).toBeUndefined();
+    expect(helperCall[0].HostConfig.RestartPolicy).toEqual({
+      Name: 'on-failure',
+      MaximumRetryCount: 3,
+    });
     expect(context._mockHelperContainer.start).toHaveBeenCalled();
   });
 

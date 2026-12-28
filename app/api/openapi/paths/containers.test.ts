@@ -210,7 +210,7 @@ describe('containerPaths', () => {
         operationId: 'listContainers',
         parameters: containerListQueryParams,
         responses: {
-          200: jsonResponse('Containers', { $ref: '#/components/schemas/PaginatedResult' }),
+          200: jsonResponse('Containers', { $ref: '#/components/schemas/ContainerPage' }),
           401: errorResponse('Authentication required'),
         },
       },
@@ -480,7 +480,12 @@ describe('containerPaths', () => {
           400: errorResponse('Security scanner is not configured'),
           401: errorResponse('Authentication required'),
           404: errorResponse('Container not found'),
-          429: errorResponse('Too many concurrent scans'),
+          409: errorResponse(
+            'Scan skipped (code image-not-pinned): the running image is not pinned by digest',
+          ),
+          429: errorResponse(
+            'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
+          ),
           500: errorResponse('Security scan failed'),
         },
       },

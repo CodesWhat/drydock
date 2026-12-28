@@ -164,21 +164,20 @@ export function getPrimarySoftBlocker(
 export function findBackendMaturityBlocked(
   container: { updateEligibility?: unknown } | Record<string, unknown>,
 ): boolean | undefined {
-  const eligibility = (container as { updateEligibility?: unknown }).updateEligibility;
-  if (!eligibility || typeof eligibility !== 'object') {
-    return undefined;
-  }
+  return eligibilityBlockers(container)?.some(isMaturityBlocker);
+}
+
+function eligibilityBlockers(container: { updateEligibility?: unknown }): unknown[] | undefined {
+  const eligibility = container.updateEligibility;
+  if (!eligibility || typeof eligibility !== 'object') return undefined;
   const blockers = (eligibility as { blockers?: unknown }).blockers;
-  if (!Array.isArray(blockers)) {
-    return undefined;
-  }
-  return blockers.some(
-    (blocker) =>
-      !!blocker &&
-      typeof blocker === 'object' &&
-      ((blocker as { reason?: unknown }).reason === 'maturity-not-reached' ||
-        (blocker as { reason?: unknown }).reason === 'maturity-releases-not-reached'),
-  );
+  return Array.isArray(blockers) ? blockers : undefined;
+}
+
+function isMaturityBlocker(blocker: unknown): blocker is { liftableAt?: unknown } {
+  if (!blocker || typeof blocker !== 'object') return false;
+  const { reason } = blocker as { reason?: unknown };
+  return reason === 'maturity-not-reached' || reason === 'maturity-releases-not-reached';
 }
 
 /**
@@ -188,15 +187,10 @@ export function findBackendMaturityBlocked(
 export function findMaturityLiftableAt(
   container: { updateEligibility?: unknown } | Record<string, unknown>,
 ): string | undefined {
-  const eligibility = (container as { updateEligibility?: unknown }).updateEligibility;
-  if (!eligibility || typeof eligibility !== 'object') return undefined;
-  const blockers = (eligibility as { blockers?: unknown }).blockers;
-  if (!Array.isArray(blockers)) return undefined;
   let earliest: { raw: string; ms: number } | undefined;
-  for (const blocker of blockers) {
-    if (!blocker || typeof blocker !== 'object') continue;
-    const { reason, liftableAt } = blocker as { reason?: unknown; liftableAt?: unknown };
-    if (reason !== 'maturity-not-reached' && reason !== 'maturity-releases-not-reached') continue;
+  for (const blocker of eligibilityBlockers(container) ?? []) {
+    if (!isMaturityBlocker(blocker)) continue;
+    const { liftableAt } = blocker;
     if (typeof liftableAt !== 'string') continue;
     const ms = Date.parse(liftableAt);
     if (!Number.isFinite(ms)) continue;

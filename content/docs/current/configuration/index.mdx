@@ -20,6 +20,7 @@ Please find below the documentation for each of them:
 
 - [**Agents**](/docs/configuration/agents) — distributed multi-host architecture
 - [**Authentication**](/docs/configuration/authentications)
+- [**Auto-heal**](/docs/configuration/autoheal) — restart containers that stay unhealthy
 - [**Config file**](/docs/configuration/config-file) — `drydock.yml` beneath the environment, plus its Config API
 - [**Backup & Rollback**](/docs/configuration/rollback) — automatic image backup and one-click restore
 - [**Container Actions**](/docs/configuration/actions) — start, stop, restart, update, and delete from the UI/API
@@ -40,7 +41,7 @@ Please find below the documentation for each of them:
 
 ## Diagnostics
 
-Drydock includes a one-click diagnostic debug dump available in **Config > Diagnostics** or via the API at `GET /api/v1/debug/dump`. The dump collects a time-windowed snapshot of recent events, redacts values whose key names match the credential rules documented on the [app API page](/docs/api/app), and downloads as a JSON attachment. Downloads are audited and rate-limited to 5 per minute. Use the `?minutes=N` query parameter to control how many minutes of event history to include (default 30).
+Drydock includes a one-click diagnostic debug dump available in **Settings > General > Diagnostics** or via the API at `GET /api/v1/debug/dump`. The dump collects a time-windowed snapshot of recent events, redacts values whose key names match the credential rules documented on the [app API page](/docs/api/app), and downloads as a JSON attachment. Downloads are audited and rate-limited to 5 per minute. Use the `?minutes=N` query parameter to control how many minutes of event history to include (default 30).
 
 See [Diagnostic debug dump](/docs/api/app#download-diagnostic-debug-dump) for the full API reference.
 
@@ -98,9 +99,10 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /opt/drydock/store:/store
     # The image includes a built-in HEALTHCHECK — no override needed.
-    # If you need custom intervals, use the built-in binary:
+    # If you need custom intervals, use the built-in binary. It reads the
+    # port and enabled env vars itself, so no shell or argument is needed:
     healthcheck:
-      test: /bin/healthcheck $${DD_SERVER_PORT:-3000}
+      test: ["CMD", "/bin/healthcheck"]
       interval: 10s
       timeout: 10s
       retries: 3

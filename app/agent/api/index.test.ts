@@ -92,6 +92,9 @@ vi.mock('./trigger.js', () => ({
   runTrigger: vi.fn(),
   runTriggerBatch: vi.fn(),
 }));
+vi.mock('./operation.js', () => ({
+  getOperation: vi.fn(),
+}));
 vi.mock('./event.js', () => ({
   initEvents: vi.fn(),
   subscribeEvents: mockSubscribeEvents,
@@ -335,6 +338,13 @@ describe('Agent API index', () => {
       expect(getCalls.find(([path]) => path === '/api/containers/:id/env')).toBeDefined();
     });
 
+    test('should register the single operation state route', async () => {
+      process.env.DD_AGENT_SECRET = 'secret';
+      await init();
+      const getCalls = mockApp.get.mock.calls;
+      expect(getCalls.find(([path]) => path === '/api/operations/:id')).toBeDefined();
+    });
+
     test('should reject an excess authenticated event stream with the standard error response', async () => {
       process.env.DD_AGENT_SECRET = 'secret';
       mockSubscribeEvents.mockReturnValueOnce(false);
@@ -347,7 +357,10 @@ describe('Agent API index', () => {
 
       expect(mockSubscribeEvents).toHaveBeenCalledTimes(1);
       expect(res.status).toHaveBeenCalledWith(429);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Too many SSE connections' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Too many SSE connections',
+        code: 'rate-limited',
+      });
     });
 
     test('should leave an accepted authenticated event stream open', async () => {
@@ -414,6 +427,7 @@ describe('Agent API index', () => {
       expect(res.json).toHaveBeenCalledWith({
         status: 'unhealthy',
         reason: 'no watchers registered',
+        code: 'service-unavailable',
       });
     });
 
@@ -537,7 +551,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid level query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid level query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -549,7 +566,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid component query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid component query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -561,7 +581,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid tail query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -573,7 +596,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid since query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid since query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -586,7 +612,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid tail query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -599,7 +628,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid since query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid since query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -620,7 +652,7 @@ describe('Agent API index', () => {
           logEntriesHandler(req, res);
 
           expect(res.status).toHaveBeenCalledWith(400);
-          expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+          expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
           expect(getEntries).not.toHaveBeenCalled();
         },
       );
@@ -635,7 +667,10 @@ describe('Agent API index', () => {
         logEntriesHandler(req, res);
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid tail query parameter',
+          code: 'bad-request',
+        });
         expect(getEntries).not.toHaveBeenCalled();
       });
 
@@ -668,7 +703,7 @@ describe('Agent API index', () => {
           logEntriesHandler(req, res);
 
           expect(res.status).toHaveBeenCalledWith(400);
-          expect(res.json).toHaveBeenCalledWith({ error });
+          expect(res.json).toHaveBeenCalledWith({ error, code: 'bad-request' });
           expect(getEntries).not.toHaveBeenCalled();
         },
       );

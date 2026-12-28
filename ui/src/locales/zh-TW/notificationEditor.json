@@ -16,6 +16,26 @@
       "securitydigesttitle": "安全摘要標題",
       "securitydigestbody": "安全摘要內文"
     },
+    "thresholds": {
+      "all": "所有更新",
+      "major": "主版本及以下",
+      "minor": "次版本及以下",
+      "patch": "修補版本及以下",
+      "majorOnly": "僅主版本",
+      "minorOnly": "僅次版本",
+      "digest": "僅摘要變更",
+      "majorNoDigest": "主版本及以下，不含摘要",
+      "minorNoDigest": "次版本及以下，不含摘要",
+      "patchNoDigest": "修補版本及以下，不含摘要",
+      "majorOnlyNoDigest": "僅主版本，不含摘要",
+      "minorOnlyNoDigest": "僅次版本，不含摘要"
+    },
+    "modes": {
+      "simple": "簡單（每次更新一則）",
+      "batch": "批次（一份清單）",
+      "digest": "彙總（依排程傳送）",
+      "batchDigest": "批次與彙總"
+    },
     "templateHelp": "移除範本後，呈現時將使用內建預設值。範本不可為空。編輯範本不會變更安全傳遞模式。",
     "templateUnavailable": "此伺服器不提供此範本欄位。",
     "templateEmpty": "範本不可為空。請輸入文字或明確移除檔案中的值。",

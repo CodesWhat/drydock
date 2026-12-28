@@ -3,17 +3,22 @@
  */
 
 import path from 'node:path';
+import * as autohealExecutor from '../autoheal/executor.js';
 import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
+import { shutdownKevFeed } from '../security/kev-feed.js';
 import * as securityScheduler from '../security/scheduler.js';
+import { getKey } from '../store/agent-keys.js';
 import * as storeContainer from '../store/container.js';
 import * as store from '../store/index.js';
+import { listBindings } from '../store/name-bindings.js';
 
 const log = logger.child({ component: 'registry' });
 
 import Agent, { type AgentConfiguration } from '../agent/components/Agent.js';
 import type Authentication from '../authentications/providers/Authentication.js';
+import { isAuthenticationProviderEnvKey } from '../configuration/auth-env-key.js';
 import {
   ddEnvVars,
   getAgentConfigurations,
@@ -531,11 +536,24 @@ function pruneOrphanedLocalContainers(configuredLocalWatcherNames: Set<string>) 
   }
 }
 
-function pruneOrphanedAgentContainers() {
-  const registeredAgentNames = new Set(
+// Edge agents dial in, so at startup they are known only by the names bound to their keys.
+function getEdgeAgentNames(): string[] {
+  return listBindings()
+    .filter((binding) => getKey(binding.keyId) !== null)
+    .map((binding) => binding.agentName);
+}
+
+/**
+ * Delete container records whose agent is neither registered nor configured.
+ * A configured agent that failed to register (missing secret, unreadable CA
+ * file) keeps its records, for the same reason a failed watcher does above.
+ */
+function pruneOrphanedAgentContainers(configuredAgentNames: string[] = []) {
+  const knownAgentNames = new Set(
     Object.values(getState().agent)
       .map((agent) => agent.name)
       .filter((name): name is string => typeof name === 'string')
+      .concat(configuredAgentNames, getEdgeAgentNames())
       .map((name) => name.toLowerCase()),
   );
 
@@ -543,7 +561,7 @@ function pruneOrphanedAgentContainers() {
     if (typeof container.agent !== 'string' || container.agent === '') {
       return false;
     }
-    return !registeredAgentNames.has(container.agent.toLowerCase());
+    return !knownAgentNames.has(container.agent.toLowerCase());
   });
 
   orphanedAgentContainers.forEach((container) => {
@@ -752,11 +770,7 @@ async function registerAuthentications() {
     | ProviderConfigurationsByProvider
     | null
     | undefined;
-  // DD_AUTH_TOTP_* hold the TOTP key ring, not provider configuration.
-  const hasAuthEnvConfiguration = Object.keys(ddEnvVars).some((envKey) => {
-    const upperKey = envKey.toUpperCase();
-    return upperKey.startsWith('DD_AUTH_') && !upperKey.startsWith('DD_AUTH_TOTP_');
-  });
+  const hasAuthEnvConfiguration = Object.keys(ddEnvVars).some(isAuthenticationProviderEnvKey);
 
   if (!configurations || Object.keys(configurations).length === 0) {
     log.info('No authentication configured => Allow anonymous access');
@@ -868,10 +882,12 @@ async function registerAuthentications() {
 
 /**
  * Register agents.
+ * @returns the names of every configured agent, registered or not
  */
-async function registerAgents() {
+async function registerAgents(): Promise<string[]> {
   const configurations = getAgentConfigurations();
-  const promises = Object.keys(configurations).map(async (name) => {
+  const configuredAgentNames = Object.keys(configurations);
+  const promises = configuredAgentNames.map(async (name) => {
     try {
       const config = configurations[name];
       const agent = new Agent();
@@ -883,6 +899,7 @@ async function registerAgents() {
     }
   });
   await Promise.all(promises);
+  return configuredAgentNames;
 }
 
 /**
@@ -1231,7 +1248,9 @@ export async function deregisterObservationOnly() {
 async function shutdown() {
   try {
     securityScheduler.shutdown();
+    shutdownKevFeed();
     maturityScheduler.shutdown();
+    autohealExecutor.shutdown();
     await deregisterAll();
     await store.save();
     process.exit(0);
@@ -1264,9 +1283,9 @@ export async function init(options: RegistrationOptions = {}) {
     await registerAuthentications();
 
     // Register agents
-    await registerAgents();
+    const configuredAgentNames = await registerAgents();
     try {
-      pruneOrphanedAgentContainers();
+      pruneOrphanedAgentContainers(configuredAgentNames);
     } catch (e: unknown) {
       log.warn(`Unable to prune orphaned agent containers (${getErrorMessage(e)})`);
       log.debug(e);

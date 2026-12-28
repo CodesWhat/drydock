@@ -1,0 +1,78 @@
+---
+title: "Homepage Dashboard"
+description: "Show container, update and security counts from Drydock on a Homepage dashboard with Homepage's built-in customapi widget and a read-only API key."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+[Homepage](https://gethomepage.dev) has no native Drydock widget, but its `customapi` widget can read any JSON endpoint and show fields from it as numbers on a service card. Drydock's `GET /api/v1/containers/summary` returns exactly the counts a dashboard card wants, so one widget covers it.
+
+## Create a read-only API key
+
+Use a [scoped API key](/docs/configuration/authentications/api-keys) instead of your password. Open **Settings → API Keys**, create a key with only the `read` scope, and copy it. It starts with `ddk_` and is shown once.
+
+`read` is enough for the summary route. The key can't update, restart or change anything, and you can revoke it from the same page without touching any other key.
+
+## Add the widget
+
+Add a `customapi` widget to a service in Homepage's `services.yaml`:
+
+```yaml
+- Infrastructure:
+    - Drydock:
+        icon: drydock.png
+        href: https://drydock.example.com
+        description: Container updates
+        widget:
+          type: customapi
+          url: https://drydock.example.com/api/v1/containers/summary
+          method: GET
+          refreshInterval: 60000
+          headers:
+            Authorization: Bearer ddk_a1b2c3d4e5f6_<secret>
+          mappings:
+            - field: containers.total
+              label: Containers
+              format: number
+            - field: containers.running
+              label: Running
+              format: number
+            - field: containers.updatesAvailable
+              label: Updates
+              format: number
+            - field: security.issues
+              label: Security
+              format: number
+```
+
+Each `field` is a dot path into the response below. `refreshInterval` is in milliseconds and defaults to 10 seconds, so 60 seconds is plenty for counts that change when a scan or update finishes. The default `display` is `block`, which gives one tile per mapping. Set `display: list` for a stacked list instead. See the [Homepage customapi docs](https://gethomepage.dev/widgets/services/customapi/) for `format` options, `remap` and `additionalField`.
+
+If Homepage keeps its secrets in environment variables, put the key there and reference it, for example `Authorization: Bearer {{HOMEPAGE_VAR_DRYDOCK_KEY}}`, so it stays out of a config file you might share.
+
+<Callout type="info">Homepage makes this request from its own server, not from your browser. The key never reaches a visitor's browser, and there is no CORS or cookie setup on the Drydock side. Drydock just has to be reachable from the Homepage container.</Callout>
+
+## What the endpoint returns
+
+```json
+{
+  "containers": {
+    "total": 42,
+    "running": 38,
+    "stopped": 4,
+    "updatesAvailable": 5
+  },
+  "security": {
+    "issues": 2
+  },
+  "hotUpdates": 1,
+  "matureUpdates": 4
+}
+```
+
+`security.issues` counts containers whose last scan found critical or high vulnerabilities. `hotUpdates` and `matureUpdates` count the updates that are newly released and the ones that have been out a while. Map either of them the same way as the fields above if you want them on the card.
+
+The same route is in the [container API reference](/docs/api/container).
+
+## Basic auth instead of a key
+
+`customapi` can also send HTTP Basic credentials with its `username` and `password` options, and Drydock accepts them when [Basic authentication](/docs/configuration/authentications/basic) is enabled. Prefer a key. A Basic login carries the full permissions of that user, while a `read` key can't do anything but read.

@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mount } from '@vue/test-utils';
 import { defineComponent, effectScope, h, nextTick, ref } from 'vue';
+import { DEFAULTS } from '@/preferences/schema';
 import { preferences } from '@/preferences/store';
 import {
   DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
@@ -313,6 +314,7 @@ describe('useDashboardWidgetOrder', () => {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'operations-history',
     ]);
     expect(state.draggedWidgetId.value).toBeNull();
     expect(preferences.dashboard.widgetOrder).toEqual(state.widgetOrder.value);
@@ -430,7 +432,7 @@ describe('useDashboardWidgetOrder', () => {
     state.resetAll();
     await nextTick();
     expect(state.hiddenWidgets.value).toEqual([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS]);
-    expect(state.widgetOrder.value).toEqual(DASHBOARD_WIDGET_IDS);
+    expect(state.widgetOrder.value).toEqual(DEFAULTS.dashboard.widgetOrder);
     expect(state.editMode.value).toBe(true);
   });
 
@@ -455,6 +457,49 @@ describe('useDashboardWidgetOrder', () => {
 
     expect(state.currentBreakpoint.value).toBe('md');
     expect(state.responsiveLayouts.value.md?.map((item) => item.i)).toEqual(DASHBOARD_WIDGET_IDS);
+  });
+
+  it('preserves manual spacing through preview and cancel, and commits only on save', async () => {
+    preferences.dashboard.gridLayouts = {
+      lg: [{ i: 'operations-history', x: 0, y: 76, w: 12, h: 9 }],
+    };
+    preferences.dashboard.hiddenWidgets = [...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS];
+    const { state } = await mountWidgetOrderComposable();
+    const history = () => state.layout.value.find((item) => item.i === 'operations-history')!;
+    expect(history().y).toBe(76);
+    state.toggleEditMode();
+    state.compactLayout();
+    await nextTick();
+    expect(history().y).toBeLessThan(76);
+    state.choosePreset('security');
+    await nextTick();
+    expect(state.isWidgetVisible('operations-history')).toBe(false);
+    expect(preferences.dashboard.gridLayouts.lg?.[0]?.y).toBe(76);
+    expect(preferences.dashboard.hiddenWidgets).not.toContain('operations-history');
+    state.cancelEdit();
+    await nextTick();
+    expect(history()).toMatchObject({ y: 76, h: 9 });
+    state.toggleEditMode();
+    state.choosePreset('updates');
+    await nextTick();
+    state.toggleEditMode();
+    await nextTick();
+    expect(preferences.dashboard.hiddenWidgets).toContain('security-overview');
+    const again = await mountWidgetOrderComposable();
+    expect(again.state.isWidgetVisible('security-overview')).toBe(false);
+    expect(again.state.isWidgetVisible('operations-history')).toBe(true);
+  });
+
+  it('restores the default widgets and order when the default preset is chosen', async () => {
+    const { state } = await mountWidgetOrderComposable();
+    state.choosePreset('security');
+    await nextTick();
+
+    state.choosePreset('default');
+    await nextTick();
+
+    expect(state.widgetOrder.value).toEqual(DEFAULTS.dashboard.widgetOrder);
+    expect(state.hiddenWidgets.value).toEqual([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS]);
   });
 
   it('resetAll rebuilds the current non-desktop breakpoint layout', async () => {
@@ -502,7 +547,7 @@ describe('useDashboardWidgetOrder', () => {
     for (const bp of breakpoints) {
       expect(state.responsiveLayouts.value[bp]).toBeDefined();
       expect(state.responsiveLayouts.value[bp]!.map((item) => item.i)).toEqual(
-        DASHBOARD_WIDGET_IDS,
+        DEFAULTS.dashboard.widgetOrder,
       );
     }
   });
@@ -725,6 +770,7 @@ describe('useDashboardWidgetOrder', () => {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'operations-history',
     ]);
   });
 
@@ -769,7 +815,7 @@ describe('useDashboardWidgetOrder', () => {
     const afterHide = new Map(state.layout.value.map((item) => [item.i, item]));
     const recent = before.get('recent-updates')!;
     expect(afterHide.get('recent-updates')).toMatchObject({ x: recent.x, y: recent.y });
-    expect(afterHide.get('stat-containers')).toMatchObject({ x: 0, y: 0 });
+    expect(afterHide.get('stat-approvals')).toMatchObject({ x: 0, y: 0 });
     expect(below.length).toBeGreaterThan(0);
 
     state.toggleWidgetVisibility('recent-updates');
@@ -783,7 +829,7 @@ describe('useDashboardWidgetOrder', () => {
         ),
     );
     expect(overlaps).toBe(false);
-    expect(state.layout.value.find((item) => item.i === 'stat-containers')).toMatchObject({
+    expect(state.layout.value.find((item) => item.i === 'stat-approvals')).toMatchObject({
       x: 0,
       y: 0,
     });
@@ -817,13 +863,13 @@ describe('useDashboardWidgetOrder', () => {
       state.toggleWidgetVisibility('recent-activity');
       await nextTick();
       const recentActivityY = at(state, 'recent-activity').y;
-      const recentUpdates = at(state, 'recent-updates');
+      const recentUpdates = at(state, 'operations-history');
       expect(recentActivityY).toBeGreaterThanOrEqual(recentUpdates.y + recentUpdates.h);
       const above = state.layout.value
-        .filter((item) => item.i !== 'recent-updates' && item.y < recentUpdates.y)
+        .filter((item) => item.i !== 'operations-history' && item.y < recentUpdates.y)
         .map((item) => ({ ...item }));
 
-      state.toggleWidgetVisibility('recent-updates');
+      state.toggleWidgetVisibility('operations-history');
       await nextTick();
 
       expect(at(state, 'recent-activity').y).toBe(recentActivityY - recentUpdates.h);
@@ -888,19 +934,21 @@ describe('useDashboardWidgetOrder', () => {
 
     it('closes the band at lg after a hide at md', async () => {
       const { state } = await mountWidgetOrderComposable();
+      state.toggleWidgetVisibility('recent-activity');
+      await nextTick();
       const stackedBelow = (id: DashboardWidgetId) => at(state, id).y;
-      const approvalsY = stackedBelow('stat-approvals');
-      const resourceY = stackedBelow('resource-usage');
+      const approvalsY = stackedBelow('operations-history');
+      const resourceY = stackedBelow('recent-activity');
       expect(resourceY).toBeGreaterThan(approvalsY);
 
       state.onBreakpointChanged('md');
       await nextTick();
-      state.toggleWidgetVisibility('stat-approvals');
+      state.toggleWidgetVisibility('operations-history');
       await nextTick();
       state.onBreakpointChanged('lg');
       await nextTick();
 
-      expect(at(state, 'resource-usage').y).toBe(resourceY - at(state, 'stat-approvals').h);
+      expect(at(state, 'recent-activity').y).toBe(resourceY - at(state, 'operations-history').h);
       expect(visibleOverlap(state)).toBe(false);
     });
   });

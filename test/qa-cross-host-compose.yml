@@ -1,0 +1,122 @@
+# Two-agent stack for the cross-host dependency ordering end-to-end check.
+# Driven by scripts/qa-cross-host-e2e.sh, which loads the credentials, builds
+# the image, runs this stack under its own project name and tears it down.
+# By hand:
+#   eval "$(node scripts/qa-credentials.mjs)" && docker compose -p dd-crosshost-e2e -f test/qa-cross-host-compose.yml up -d
+#
+# One Docker daemon serves both agents, so each agent watches a disjoint set of
+# containers: watch-by-default is off and DD_WATCHER_LOCAL_LABELS_INCLUDE keeps
+# an agent to the containers labelled e2e.agent=<its agent name>. The
+# controller watches nothing itself.
+#
+# Two chains, each a parent on agent1 and a child on agent2:
+#   xh-ok-parent  -> xh-ok-child    the parent updates, the child follows
+#   xh-bad-parent -> xh-bad-child   the parent's new image fails its health
+#                                   check, so it rolls back and the child is
+#                                   skipped
+# The workloads are quay.io/curl/curl 8.23.0 with 8.24.0 as the only update
+# candidate (quay, not Docker Hub, so the run doesn't spend Hub's anonymous
+# pull allowance). The bad parent's health check passes only on 8.23.0, so the
+# update to 8.24.0 fails the health gate deterministically.
+x-agent-env: &agent-env
+  DD_RUN_AS_ROOT: "true"
+  DD_ALLOW_INSECURE_ROOT: "true"
+  DD_LOG_FORMAT: text
+  DD_LOG_LEVEL: debug
+  DD_WATCHER_LOCAL_WATCHBYDEFAULT: "false"
+  # The startup scan finds the updates, so the schedule is January 1st only.
+  DD_WATCHER_LOCAL_CRON: "0 0 1 1 *"
+  # An action trigger on the agent is what lets the controller update here.
+  DD_ACTION_DOCKER_LOCAL_AUTO: "false"
+  DD_AGENT_SECRET: "${DD_QA_AGENT_SECRET:?DD_QA_AGENT_SECRET is unset, load scripts/qa-credentials.mjs output first}"
+
+services:
+  controller:
+    image: ${DD_QA_IMAGE:-drydock:dev}
+    user: root
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      DD_RUN_AS_ROOT: "true"
+      DD_ALLOW_INSECURE_ROOT: "true"
+      DD_LOG_FORMAT: text
+      DD_LOG_LEVEL: debug
+      DD_LOCAL_WATCHER: "false"
+      DD_UPDATE_CROSS_HOST_ORDERING: "true"
+      DD_AUTH_BASIC_ADMIN_USER: admin
+      DD_AUTH_BASIC_ADMIN_HASH: "${DD_QA_ADMIN_HASH:?DD_QA_ADMIN_HASH is unset, load scripts/qa-credentials.mjs output first}"
+      DD_SESSION_SECRET: "${DD_QA_SESSION_SECRET:?DD_QA_SESSION_SECRET is unset, load scripts/qa-credentials.mjs output first}"
+      DD_AGENT_ALLOW_INSECURE_SECRET: "true"
+      DD_AGENT_AGENT1_HOST: agent1
+      DD_AGENT_AGENT1_PORT: "3000"
+      DD_AGENT_AGENT1_SECRET: "${DD_QA_AGENT_SECRET:?DD_QA_AGENT_SECRET is unset, load scripts/qa-credentials.mjs output first}"
+      DD_AGENT_AGENT2_HOST: agent2
+      DD_AGENT_AGENT2_PORT: "3000"
+      DD_AGENT_AGENT2_SECRET: "${DD_QA_AGENT_SECRET:?DD_QA_AGENT_SECRET is unset, load scripts/qa-credentials.mjs output first}"
+    depends_on:
+      agent1:
+        condition: service_started
+      agent2:
+        condition: service_started
+
+  agent1:
+    image: ${DD_QA_IMAGE:-drydock:dev}
+    user: root
+    command: --agent
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      <<: *agent-env
+      DD_WATCHER_LOCAL_LABELS_INCLUDE: e2e.agent=^agent1$$
+
+  agent2:
+    image: ${DD_QA_IMAGE:-drydock:dev}
+    user: root
+    command: --agent
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      <<: *agent-env
+      DD_WATCHER_LOCAL_LABELS_INCLUDE: e2e.agent=^agent2$$
+
+  # Chain that should update in order: parent first, child after it succeeds.
+  xh-ok-parent:
+    image: quay.io/curl/curl:8.23.0
+    container_name: xh-ok-parent
+    entrypoint: ["sleep", "3600"]
+    labels:
+      - e2e.agent=agent1
+      - dd.tag.include=^8\.24\.0$$
+
+  xh-ok-child:
+    image: quay.io/curl/curl:8.23.0
+    container_name: xh-ok-child
+    entrypoint: ["sleep", "3600"]
+    labels:
+      - e2e.agent=agent2
+      - dd.tag.include=^8\.24\.0$$
+      - dd.depends_on=agent1:xh-ok-parent
+
+  # Chain whose parent fails: 8.24.0 fails the health check, 8.23.0 passes.
+  xh-bad-parent:
+    image: quay.io/curl/curl:8.23.0
+    container_name: xh-bad-parent
+    entrypoint: ["sleep", "3600"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl --version | head -n 1 | grep -q 'curl 8.23.0 '"]
+      interval: 2s
+      timeout: 3s
+      retries: 1
+      start_period: 0s
+    labels:
+      - e2e.agent=agent1
+      - dd.tag.include=^8\.24\.0$$
+
+  xh-bad-child:
+    image: quay.io/curl/curl:8.23.0
+    container_name: xh-bad-child
+    entrypoint: ["sleep", "3600"]
+    labels:
+      - e2e.agent=agent2
+      - dd.tag.include=^8\.24\.0$$
+      - dd.depends_on=agent1:xh-bad-parent

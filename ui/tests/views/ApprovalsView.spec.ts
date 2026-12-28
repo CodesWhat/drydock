@@ -9,7 +9,7 @@ import { mountWithPlugins } from '../helpers/mount';
 // ── router mocks ─────────────────────────────────────────────────────────────
 const { mockRoute, mockRouter } = vi.hoisted(() => ({
   mockRoute: { query: {} as Record<string, unknown>, path: '/approvals' },
-  mockRouter: { replace: vi.fn() },
+  mockRouter: { replace: vi.fn(), push: vi.fn() },
 }));
 
 vi.mock('vue-router', async () => {
@@ -540,6 +540,11 @@ describe('ApprovalsView', () => {
       );
       const wrapper = await mountView();
       expect(wrapper.text()).toContain('radarr');
+      await wrapper.get('[data-testid="approval-container-name"]').trigger('click');
+      expect(mockRouter.push).toHaveBeenCalledWith({
+        path: '/containers',
+        query: { containerIds: 'container-1' },
+      });
     });
 
     it('shows an empty state when there are no approvals', async () => {
@@ -552,6 +557,11 @@ describe('ApprovalsView', () => {
       mockListApprovals.mockRejectedValue(new Error('Failed to load approvals: Bad Gateway'));
       const wrapper = await mountView();
       expect(wrapper.text()).toContain('Failed to load approvals: Bad Gateway');
+      expect(wrapper.find('.empty-state').exists()).toBe(false);
+      mockListApprovals.mockResolvedValue(makeListResponse([]));
+      await wrapper.get('[data-test="queue-retry"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.empty-state').exists()).toBe(true);
     });
 
     it('reads the status filter from the route query', async () => {
@@ -774,6 +784,29 @@ describe('ApprovalsView', () => {
 
       expect(mockRejectApproval).toHaveBeenCalledWith('approval-1');
       expect(mockToast.success).toHaveBeenCalledWith('Rejected update for app');
+    });
+
+    it('keeps the reject scope usable in a narrow approval card', async () => {
+      const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
+      try {
+        const wrapper = mountWithPlugins(ApprovalsView, {
+          global: { stubs: { ...stubs, DataTable: false } },
+        });
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+
+        const scope = wrapper.get('[data-testid="approval-reject-scope"]');
+        expect(scope.classes()).toContain('min-h-11');
+        expect(scope.element.parentElement?.classList.contains('flex-wrap')).toBe(true);
+        await scope.setValue('minor');
+        await findButtonByText(wrapper, 'Reject')!.trigger('click');
+        await flushPromises();
+
+        expect(mockConfirmRequire.mock.calls[0][0].message).toContain('1.1.x');
+        expect(mockRejectApproval).not.toHaveBeenCalled();
+      } finally {
+        width.mockRestore();
+      }
     });
 
     it('offers tag, minor and major scopes on a tag update, defaulting to tag', async () => {

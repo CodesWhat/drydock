@@ -151,6 +151,19 @@ describe('opening a store offline', () => {
     expect(fingerprintDirectory(directory)).toEqual(before);
   });
 
+  test('read-only, a rollback-journal store another process has locked is not read around the lock', () => {
+    db.exec('PRAGMA journal_mode = delete');
+    db.exec('BEGIN EXCLUSIVE');
+    try {
+      expectStoreError(
+        () => openOfflineStore(storePath(), { writable: false, busyTimeoutMs: 10 }),
+        'UNREADABLE',
+      );
+    } finally {
+      db.exec('ROLLBACK');
+    }
+  });
+
   test('refuses a path with no file, and creates none', () => {
     const missing = path.join(directory, 'nope.sqlite');
 
@@ -362,6 +375,18 @@ describe('describing the store', () => {
 
     expect(status.factors[0].recoveryCodesRemaining).toBe(9);
     expect(status.pendingOfflineOperations).toBe(1);
+  });
+});
+
+describe('the order keys are reported in', () => {
+  test('is by id, however the key ring lists them', () => {
+    const ring = keyringOf({ k9: NEW_KEY, k1: OLD_KEY, k5: NEW_KEY }, 'k9');
+
+    expect(describeStore(loaded(ring), []).keys.map((key) => key.keyId)).toEqual([
+      'k1',
+      'k5',
+      'k9',
+    ]);
   });
 });
 

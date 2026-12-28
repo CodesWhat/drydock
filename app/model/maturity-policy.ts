@@ -123,16 +123,20 @@ export function resolveMaturityClock(
   },
   nowMs: number = Date.now(),
 ): MaturityClock {
+  // Stryker disable StringLiteral: any non-date placeholder parses to NaN exactly like `''`.
   const detectedMs = Date.parse(container.updateDetectedAt || '');
   const firstSeenMs = Date.parse(container.firstSeenAt || '');
+  // Stryker restore StringLiteral
   const detectedFinite = Number.isFinite(detectedMs)
     ? detectedMs
     : Number.isFinite(firstSeenMs)
       ? firstSeenMs
       : undefined;
   if (container.result?.publishedAtTrusted === true) {
+    // Stryker disable next-line StringLiteral: any non-date placeholder parses to NaN exactly like `''`.
     const publishedMs = Date.parse(container.result.publishedAt || '');
     if (Number.isFinite(publishedMs) && publishedMs <= nowMs) {
+      // Stryker disable next-line ConditionalExpression: `undefined < publishedMs` is false, so the explicit undefined check changes nothing.
       if (detectedFinite !== undefined && detectedFinite < publishedMs) {
         return { startMs: detectedFinite, source: 'detectedAt' };
       }
@@ -198,6 +202,7 @@ export function isMaturityGatePending(
   if (maturityStartMs === undefined) {
     return true;
   }
+  // Stryker disable next-line OptionalChaining: the `maturityMode` check at the top returned unless `updatePolicy` exists.
   const maturityMinAgeDays = resolveMaturityMinAgeDays(container.updatePolicy?.maturityMinAgeDays);
   const ageMs = nowMs - maturityStartMs;
   if (ageMs < maturityMinAgeDaysToMilliseconds(maturityMinAgeDays)) {

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   buildLineSkipEntry,
   filterLineSkippedTags,
+  isLineSkipEntry,
   isRejectScope,
   isTagSkipped,
 } from './skip-scope.js';
@@ -14,6 +15,18 @@ describe('model/skip-scope', () => {
 
     test.each(['patch', '', 3, null, undefined])('refuses %j', (scope) => {
       expect(isRejectScope(scope)).toBe(false);
+    });
+  });
+
+  describe('isLineSkipEntry', () => {
+    test.each([
+      ['major:3', true],
+      ['minor:3.4', true],
+      ['major:3.4', false],
+      ['minor:3', false],
+      ['3.4.5', false],
+    ])('%s -> %s', (entry, expected) => {
+      expect(isLineSkipEntry(entry)).toBe(expected);
     });
   });
 

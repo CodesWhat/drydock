@@ -57,23 +57,52 @@ describe('container event update helpers', () => {
     });
   });
 
-  test('processDockerEvent triggers cron debounce for create/destroy events', async () => {
-    const watchCronDebounced = vi.fn().mockResolvedValue(undefined);
+  test.each([{}, { 'dd.scan-worker': 'true', 'dd.watch': 'true' }, { 'dd.watch': 'false' }])(
+    'processDockerEvent refreshes inventory for ordinary container events with %j',
+    async (attributes) => {
+      const watchCronDebounced = vi.fn().mockResolvedValue(undefined);
 
-    await processDockerEvent(
-      { Action: 'create', id: 'container123' },
-      {
-        watchCronDebounced,
-        ensureRemoteAuthHeaders: vi.fn(),
-        inspectContainer: vi.fn(),
-        getContainerFromStore: vi.fn(),
-        updateContainerFromInspect: vi.fn(),
-        debug: vi.fn(),
-      },
-    );
+      await processDockerEvent(
+        { Action: 'create', id: 'container123', Actor: { Attributes: attributes } },
+        {
+          watchCronDebounced,
+          ensureRemoteAuthHeaders: vi.fn(),
+          inspectContainer: vi.fn(),
+          getContainerFromStore: vi.fn(),
+          updateContainerFromInspect: vi.fn(),
+          debug: vi.fn(),
+        },
+      );
 
-    expect(watchCronDebounced).toHaveBeenCalledTimes(1);
-  });
+      expect(watchCronDebounced).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each(['create', 'start', 'die', 'destroy'])(
+    'ignores scanner worker %s events without refreshing inventory',
+    async (action) => {
+      const watchCronDebounced = vi.fn();
+      const inspectContainer = vi.fn();
+
+      await processDockerEvent(
+        {
+          Action: action,
+          Actor: { ID: 'scanner', Attributes: { 'dd.scan-worker': 'true', 'dd.watch': 'false' } },
+        },
+        {
+          watchCronDebounced,
+          ensureRemoteAuthHeaders: vi.fn(),
+          inspectContainer,
+          getContainerFromStore: vi.fn(),
+          updateContainerFromInspect: vi.fn(),
+          debug: vi.fn(),
+        },
+      );
+
+      expect(watchCronDebounced).not.toHaveBeenCalled();
+      expect(inspectContainer).not.toHaveBeenCalled();
+    },
+  );
 
   test('processDockerEvent inspects and applies updates for non-create/destroy actions', async () => {
     const ensureRemoteAuthHeaders = vi.fn().mockResolvedValue(undefined);
@@ -667,6 +696,31 @@ describe('container event update helpers', () => {
     expect(found.health).toBe(next);
     expect(updateContainer).toHaveBeenCalledWith(found.id, { health: next });
     expect(logInfo).toHaveBeenCalledWith(`Health changed from ${previous} to ${next}`);
+  });
+
+  test.each([
+    { streak: 3, expected: { health: 'unhealthy', healthFailingStreak: 3 } },
+    { streak: undefined, expected: { health: 'unhealthy' } },
+    { streak: -1, expected: { health: 'unhealthy' } },
+  ])('carries Docker failing streak $streak with a health change', ({ streak, expected }) => {
+    const found = createMockContainer({
+      name: 'same-name',
+      displayName: 'same-name',
+      status: 'running',
+      health: 'starting',
+    });
+    const updateContainer = vi.fn();
+
+    updateContainerFromInspect(
+      found as any,
+      {
+        Name: '/same-name',
+        State: { Status: 'running', Health: { Status: 'unhealthy', FailingStreak: streak } },
+      },
+      { getCustomDisplayNameFromLabels: () => undefined, updateContainer },
+    );
+
+    expect(updateContainer).toHaveBeenCalledWith(found.id, expected);
   });
 
   test('does not persist when unhealthy health is unchanged and nothing else changes', () => {

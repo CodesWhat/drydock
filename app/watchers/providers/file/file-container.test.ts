@@ -92,6 +92,25 @@ describe('buildFileContainer', () => {
     });
   });
 
+  test('renders the doc, changelog and upstream link labels', () => {
+    const container = buildFileContainer('staging', {
+      name: 'app',
+      image: 'ghcr.io/acme/app:1.4.0',
+      labels: {
+        'dd.link.doc': 'https://docs.example.com/${major}.${minor:2}',
+        'dd.link.changelog': 'https://example.com/changes/${original}',
+        'dd.link.upstream': 'javascript:alert(1)',
+      },
+    });
+
+    expect(container.linkDocTemplate).toBe('https://docs.example.com/${major}.${minor:2}');
+    expect(container.linkUpstreamTemplate).toBeUndefined();
+    expect(container.links).toEqual({
+      doc: 'https://docs.example.com/1.04',
+      changelog: 'https://example.com/changes/1.4.0',
+    });
+  });
+
   test('resolves dd labels the way discovered containers do', () => {
     const container = buildFileContainer('staging', {
       name: 'app',

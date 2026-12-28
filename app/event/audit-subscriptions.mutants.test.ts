@@ -202,6 +202,38 @@ describe('audit entry shape', () => {
   });
 
   test.each([
+    [
+      'kind',
+      { localValue: '1', remoteValue: '2' },
+      { kind: '', localValue: '1', remoteValue: '2' },
+    ],
+    [
+      'local value',
+      { kind: 'tag', remoteValue: '2' },
+      { kind: 'tag', localValue: '', remoteValue: '2' },
+    ],
+    [
+      'remote value',
+      { kind: 'tag', localValue: '1' },
+      { kind: 'tag', localValue: '1', remoteValue: '' },
+    ],
+  ])(
+    'update-available treats a missing %s the same as an empty one',
+    async (_label, missing, empty) => {
+      const { report } = setup();
+      const make = (updateKind: Record<string, unknown>) =>
+        ({
+          container: { name: 'api', watcher: 'docker', updateAvailable: true, updateKind },
+          changed: true,
+        }) as unknown as ContainerReport;
+
+      await report(make(missing));
+      await report(make(empty));
+      expect(mockInsertAudit).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each([
     ['a plain string name', 'web', 'update-applied', 'success'],
     ['an object payload', { containerName: 'web' }, 'update-applied', 'success'],
     [
@@ -723,6 +755,11 @@ describe('lifecycle signature', () => {
       { updateKind: { semverDiff: 'major' } },
     ],
     ['update available', {}, { updateAvailable: true }],
+    [
+      'update available from an explicit null',
+      { updateAvailable: null },
+      { updateAvailable: true },
+    ],
     [
       'effective maturity mode',
       policy({ maturityMode: 'all' }),

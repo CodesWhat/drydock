@@ -1,4 +1,7 @@
+import { getVersion } from '../../../configuration/index.js';
 import Dhi from './Dhi.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 // Test fixture credentials - not real secrets
 const TEST_TOKEN = 'mytoken';
@@ -78,6 +81,7 @@ describe('DHI Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic base64credentials',
       },
     });
@@ -103,6 +107,7 @@ describe('DHI Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
       },
     });
     expect(result.headers.Authorization).toBe('Bearer public-token');

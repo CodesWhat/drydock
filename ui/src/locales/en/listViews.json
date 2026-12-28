@@ -70,6 +70,8 @@
       "container-exited": "Container Exited",
       "container-oom-killed": "Container OOM Killed",
       "container-restart-loop": "Container Restart Loop",
+      "autoheal-restart": "Auto-heal Restart",
+      "autoheal-gave-up": "Auto-heal Gave Up",
       "env-reveal": "Environment Revealed",
       "debug-dump": "Debug Dump Downloaded",
       "config-read": "Configuration Read",
@@ -113,6 +115,7 @@
       "update-available": "Update Available",
       "update-applied": "Update Applied",
       "update-applied-dryrun": "Update Previewed (Dry Run)",
+      "update-staged": "Update Staged",
       "update-failed": "Update Failed",
       "auto-update-blocked": "Auto-Update Blocked",
       "security-fast-lane": "Security Fast Lane",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Agent Enrollment Code Created",
       "agent-enroll-code-revoked": "Agent Enrollment Code Revoked",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "Update Pending Approval",
         "description": "When a manual-mode update enters the approval queue"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-heal Gave Up",
+        "description": "When auto-heal stops restarting a container that is still unhealthy"
+      },
+      "container-rolled-back": {
+        "name": "Container Rolled Back",
+        "description": "When a failed health check rolls a container back to its previous version"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} fixed",
       "new": "{count} new",
       "both": "{fixed} fixed, {new} new"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "Update fixes {count} vulnerability",

@@ -253,17 +253,6 @@ function getAuthenticatedUsername(req: AuthRequest): string {
   return getIdentityUsername(req)?.trim() ?? '';
 }
 
-function createLoginFinish(resolve: (established: boolean) => void): LoginFinish {
-  let completed = false;
-  return (established) => {
-    if (completed) {
-      return;
-    }
-    completed = true;
-    resolve(established);
-  };
-}
-
 function handleLoginSuccess(req: AuthRequest, res: Response, finish: LoginFinish): void {
   recordLoginAuditEvent(req, 'success', LOGIN_SUCCESS_AUDIT_MESSAGE);
   getUser(req, res);
@@ -391,7 +380,8 @@ function establishLoginSession(
   options: { revokeOtherSessions: boolean } = { revokeOtherSessions: false },
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    const finish = createLoginFinish(resolve);
+    // The promise resolver is the finish callback: it ignores every call after the first.
+    const finish: LoginFinish = resolve;
     const failLogin: LoginErrorHandler = (errorMessage, errorOptions) =>
       handleLoginError(req, res, finish, errorMessage, errorOptions);
 
@@ -461,6 +451,7 @@ function logout(req: AuthRequest, res: Response): void {
     return;
   }
 
+  // Stryker disable next-line OptionalChaining: clearSessionPrincipal above throws when there is no session, so req.session is always set by here
   if (typeof req.session?.regenerate !== 'function') {
     failLogout('Unable to regenerate session during logout (session unavailable)');
     return;

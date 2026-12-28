@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "이미지",
+    "boundary": "이 파일 감시자가 읽는 이미지 목록입니다. 저장할 때마다 목록 파일에 기록되고 감시자가 즉시 다시 읽습니다. 주석과 변경하지 않은 항목은 그대로 유지됩니다.",
+    "open": "이미지 관리",
+    "path": "목록 파일: {path}",
+    "empty": "목록에 이미지가 없습니다.",
+    "listLabel": "목록의 이미지",
+    "edit": "편집",
+    "remove": "제거",
+    "confirmRemove": "목록에서 {name}을(를) 제거할까요?",
+    "add": "이미지 추가",
+    "reload": "변경 사항 버리고 다시 불러오기",
+    "conflict": "불러온 뒤 이미지 목록이 바뀌어 아무것도 저장되지 않았습니다. 다시 편집하기 전에 다시 불러와 현재 목록을 확인하세요.",
+    "saved": "저장했습니다. 감시자가 목록을 다시 불러왔습니다.",
+    "notApplied": "저장했지만 감시자가 목록을 제대로 다시 불러오지 못했습니다. 파일과 감시자 로그를 확인하세요.",
+    "entryProblem": "항목 {entry}: {message}",
+    "fields": {
+      "image": "이미지 참조",
+      "name": "이름(선택)",
+      "nameHelp": "이 이미지의 컨테이너 이름을 정합니다. 비워 두면 이미지에서 가져옵니다.",
+      "labels": "레이블(선택)",
+      "labelsHelp": "한 줄에 key=value 하나씩 입력합니다. 예: dd.watch=true"
+    },
+    "formErrors": {
+      "imageRequired": "이미지 참조를 입력하세요.",
+      "imageSpaces": "이미지 참조에는 공백을 넣을 수 없습니다.",
+      "labelFormat": "각 레이블을 한 줄에 하나씩 key=value 형식으로 입력하세요."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "목록 파일이 읽기 전용 파일 시스템에 있어 여기서 편집할 수 없습니다.",
+      "fileNotWritable": "Drydock이 목록 파일에 쓸 수 없어 여기서 편집할 수 없습니다.",
+      "directoryNotWritable": "Drydock이 목록 파일의 디렉터리에 파일을 만들 수 없어 여기서 편집할 수 없습니다.",
+      "fileNotReplaceable": "목록 파일이 사용 중이라 교체할 수 없어 여기서 편집할 수 없습니다.",
+      "fileMissing": "목록 파일이 아직 없습니다. 편집하기 전에 Drydock 밖에서 만드세요.",
+      "fileTooLarge": "목록 파일이 너무 커서 여기서 편집할 수 없습니다.",
+      "fileInvalid": "목록 파일이 올바르지 않아 여기서 편집할 수 없습니다. 아래 문제를 파일에서 수정하세요.",
+      "other": "이 목록 파일은 여기서 편집할 수 없습니다."
+    },
+    "errors": {
+      "notFound": "이 이름의 파일 감시자가 없습니다.",
+      "accessDenied": "현재 세션에는 이 목록을 편집할 권한이 없습니다.",
+      "recoveryAssurance": "복구 코드로 로그인했으므로 설정을 변경할 수 없습니다. 인증 앱의 코드로 로그인하세요.",
+      "apiUnavailable": "이 서버는 이미지 목록 편집기를 제공하지 않습니다.",
+      "rateLimited": "편집기 요청이 너무 많습니다. 1분 후 다시 불러오세요.",
+      "loadFailed": "이미지 목록을 불러오지 못했습니다. 전송된 변경 사항은 없습니다.",
+      "saveUncertain": "저장 결과를 확인하지 못했습니다. 다른 변경을 하기 전에 다시 불러오세요."
+    }
+  }
+}

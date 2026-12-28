@@ -19,6 +19,7 @@ import type { ApiContainerUpdateOperation } from '../types/api';
 import type {
   ActionPolicy,
   Container,
+  ContainerLinks,
   ContainerReleaseNotes,
   ContainerSecurityDelta,
   ContainerSecuritySummary,
@@ -97,6 +98,8 @@ interface ApiContainerUpdateKind {
   semverDiff?: unknown;
   remoteValue?: unknown;
   localValue?: unknown;
+  /** Set for locally built images whose base image has an update: rebuild, don't pull. */
+  baseImage?: unknown;
 }
 
 interface ApiContainerUpdatePolicy {
@@ -112,6 +115,8 @@ interface ApiContainerDetails {
   volumes?: unknown;
   env?: unknown;
   startedAt?: unknown;
+  networks?: unknown;
+  gpuVendors?: unknown;
 }
 
 interface ApiContainerSecuritySummary {
@@ -165,6 +170,7 @@ export interface ApiContainerInput {
   watcher?: unknown;
   agent?: unknown;
   portLabel?: unknown;
+  links?: unknown;
   image?: ApiContainerImage | null;
   result?: ApiContainerResult | null;
   updateAvailable?: unknown;
@@ -199,6 +205,8 @@ export interface ApiContainerInput {
   volumes?: unknown;
   env?: unknown;
   startedAt?: unknown;
+  networks?: unknown;
+  gpuVendors?: unknown;
   dependencyCount?: unknown;
   dependentCount?: unknown;
 }
@@ -271,7 +279,7 @@ function deriveLabelOwnedSources(
 }
 
 /** Derive a human-readable server/host name from watcher + agent fields. */
-function deriveServer(apiContainer: ApiContainerInput): string {
+export function deriveServer(apiContainer: ApiContainerInput): string {
   const agent = asNonEmptyString(apiContainer.agent);
   if (agent) {
     return agent;
@@ -517,6 +525,25 @@ function deriveReleaseLink(apiContainer: ApiContainerInput): string | undefined 
   return trimmed;
 }
 
+const CONTAINER_LINK_KEYS = ['doc', 'changelog', 'upstream'] as const;
+
+/**
+ * The doc, changelog and upstream links from the `dd.link.*` labels. The server
+ * only sends http(s) urls; each one is checked again here before it can reach an href.
+ */
+function deriveContainerLinks(apiContainer: ApiContainerInput): ContainerLinks | undefined {
+  const source = apiContainer.links;
+  if (!source || typeof source !== 'object') return undefined;
+  const links: ContainerLinks = {};
+  for (const key of CONTAINER_LINK_KEYS) {
+    const value = asNonEmptyString((source as Record<string, unknown>)[key]);
+    if (isHttpUrl(value)) {
+      links[key] = value;
+    }
+  }
+  return Object.keys(links).length > 0 ? links : undefined;
+}
+
 function deriveImageCreated(apiContainer: ApiContainerInput): string | undefined {
   const value = asNonEmptyString(apiContainer.image?.created);
   if (!value) return undefined;
@@ -692,6 +719,11 @@ function deriveNoUpdateReason(apiContainer: ApiContainerInput): string | undefin
   return asNonEmptyString(apiContainer.result?.noUpdateReason);
 }
 
+/** True when a locally built image's base image has an update, so it needs a rebuild. */
+function deriveBaseImageUpdate(apiContainer: ApiContainerInput): true | undefined {
+  return apiContainer.updateKind?.baseImage === true ? true : undefined;
+}
+
 const VALID_UPDATE_INSIGHT_KINDS = new Set(['major', 'minor', 'patch']);
 
 /**
@@ -814,6 +846,10 @@ function deriveRuntimeDetails(
     volumes: normalizeStringArray(detailsSource.volumes),
     env: normalizeEnv(detailsSource.env),
     startedAt: normalizeStartedAt(detailsSource.startedAt),
+    networks: Array.isArray(detailsSource.networks)
+      ? normalizeStringArray(detailsSource.networks)
+      : undefined,
+    gpuVendors: [...new Set(normalizeStringArray(detailsSource.gpuVendors))],
   };
 }
 
@@ -977,6 +1013,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     releaseNotes: deriveReleaseNotes(apiContainer),
     currentReleaseNotes: deriveCurrentReleaseNotes(apiContainer),
     releaseLink: deriveReleaseLink(apiContainer),
+    links: deriveContainerLinks(apiContainer),
     updateDetectedAt: detectedAt,
     updateMaturityTooltip: formatUpdateAge(updateAgeMs, !!apiContainer.updateAvailable, t),
     updateEligibility: deriveUpdateEligibility(apiContainer),
@@ -991,6 +1028,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     registryError: deriveRegistryError(apiContainer),
     registryErrorKind: deriveRegistryErrorKind(apiContainer),
     noUpdateReason: deriveNoUpdateReason(apiContainer),
+    baseImageUpdate: deriveBaseImageUpdate(apiContainer),
     updateInsight: deriveUpdateInsight(apiContainer),
     updateCandidates: deriveUpdateCandidates(apiContainer),
     bouncer: deriveBouncer(apiContainer),
@@ -1003,6 +1041,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     softwareVersion: asNonEmptyString(apiContainer.image?.softwareVersion),
     imageCreated: deriveImageCreated(apiContainer),
     server: deriveServer(apiContainer),
+    watcher: asNonEmptyString(apiContainer.watcher),
     agent: asNonEmptyString(apiContainer.agent),
     labels: { ...apiContainer.labels },
     portLabel: asNonEmptyString(apiContainer.portLabel),
@@ -1022,6 +1061,8 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
       env: runtimeDetails.env,
       labels: deriveLabels(apiContainer),
       startedAt: runtimeDetails.startedAt,
+      networks: runtimeDetails.networks,
+      gpuVendors: runtimeDetails.gpuVendors,
     },
   };
 }

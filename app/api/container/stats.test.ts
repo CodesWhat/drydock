@@ -178,7 +178,7 @@ describe('api/container/stats', () => {
     harness.handlers.getContainerStats(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
   });
 
   test('returns null stats when no latest snapshot is available yet', () => {
@@ -593,7 +593,7 @@ describe('api/container/stats', () => {
 
     expect(harness.watch).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
   });
 });
 

@@ -11,6 +11,8 @@ import { getErrorMessage } from '../../util/error.js';
 import * as sharedModule from './shared.js';
 import {
   getErrorStatusCode,
+  getUnpinnedScanSkipReason,
+  IMAGE_NOT_PINNED_SKIP_REASON,
   isSensitiveEnvEntry,
   isSensitiveKey,
   projectLabelOwnedForApi,
@@ -20,6 +22,7 @@ import {
   resolveContainerImageFullName,
   resolveContainerRegistryAuth,
   resolveCurrentImageScanTarget,
+  resolveCurrentImageSignatureReference,
   toApiContainer,
   toApiContainers,
 } from './shared.js';
@@ -641,6 +644,75 @@ describe('api/container/shared', () => {
     });
   });
 
+  describe('resolveCurrentImageSignatureReference', () => {
+    const getName = (c: any, tagOverride?: string) => {
+      const ref = tagOverride || c.image.tag.value;
+      return `reg.io/org/app${ref.includes(':') ? '@' : ':'}${ref}`;
+    };
+    const platform = `sha256:${'a'.repeat(64)}`;
+    const index = `sha256:${'b'.repeat(64)}`;
+    const other = `sha256:${'c'.repeat(64)}`;
+    const build = (repoDigests: unknown, extra: Record<string, unknown> = {}) =>
+      ({
+        image: {
+          registry: { url: 'https://reg.io/v2' },
+          name: 'org/app',
+          tag: { value: '1.0' },
+          digest: { value: platform, repoDigests },
+          ...extra,
+        },
+      }) as never;
+
+    test('returns the index digest reference from a bare repo digest', () => {
+      expect(resolveCurrentImageSignatureReference(build([index]), getName)).toBe(
+        `reg.io/org/app@${index}`,
+      );
+    });
+
+    test('picks the repo digest that belongs to the image repository', () => {
+      const container = build([`other.io/x/y@${other}`, `reg.io/org/app@${index}`]);
+      expect(resolveCurrentImageSignatureReference(container, getName)).toBe(
+        `reg.io/org/app@${index}`,
+      );
+    });
+
+    test('matches a Docker Hub style repo digest without the library prefix', () => {
+      const container = build([`nginx@${index}`], {
+        registry: { url: 'https://registry-1.docker.io/v2' },
+        name: 'library/nginx',
+      });
+      expect(resolveCurrentImageSignatureReference(container, getName)).toBe(
+        `reg.io/org/app@${index}`,
+      );
+    });
+
+    test('matches a repo digest that carries the bare image name', () => {
+      expect(resolveCurrentImageSignatureReference(build([`org/app@${index}`]), getName)).toBe(
+        `reg.io/org/app@${index}`,
+      );
+    });
+
+    test.each([
+      ['no repo digests', undefined],
+      ['an empty list', []],
+      ['only another repository', [`other.io/x/y@${other}`]],
+      ['only malformed entries', ['junk', 'reg.io/org/app@sha256:abc']],
+    ])('returns undefined with %s', (_label, repoDigests) => {
+      expect(resolveCurrentImageSignatureReference(build(repoDigests), getName)).toBeUndefined();
+    });
+
+    test('returns undefined when the container has no image digest block', () => {
+      expect(
+        resolveCurrentImageSignatureReference({ image: { tag: { value: '1' } } } as never, getName),
+      ).toBeUndefined();
+    });
+
+    test('returns undefined for a locally built image', () => {
+      const container = build([index], { id: `sha256:${'e'.repeat(64)}`, isLocalImage: true });
+      expect(resolveCurrentImageSignatureReference(container, getName)).toBeUndefined();
+    });
+  });
+
   describe('resolveCurrentImageScanTarget', () => {
     const getName = (c: any, tagOverride?: string) => {
       const ref = tagOverride || c.image.tag.value;
@@ -730,6 +802,41 @@ describe('api/container/shared', () => {
     test('falls back to the tag reference when the container has no digest record', () => {
       const container = { image: { tag: { value: 'latest' } } } as never;
       expect(resolveCurrentImageScanTarget(container, getName).scanImage).toBe('repo/app:latest');
+    });
+  });
+
+  describe('getUnpinnedScanSkipReason', () => {
+    test('returns image-not-pinned when the digest is a tag and nothing else pins the image', () => {
+      const container = {
+        image: { tag: { value: 'latest' }, digest: { value: 'latest' } },
+      } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBe(IMAGE_NOT_PINNED_SKIP_REASON);
+      expect(IMAGE_NOT_PINNED_SKIP_REASON).toBe('image-not-pinned');
+    });
+
+    test('returns image-not-pinned when the container has no digest record', () => {
+      expect(getUnpinnedScanSkipReason({ image: { tag: { value: 'latest' } } } as never)).toBe(
+        'image-not-pinned',
+      );
+    });
+
+    test('returns undefined for a sha256 digest', () => {
+      const container = { image: { digest: { value: `sha256:${'a'.repeat(64)}` } } } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBeUndefined();
+    });
+
+    test('returns undefined when a repo digest pins the image', () => {
+      const container = {
+        image: { digest: { value: 'latest', repoDigests: [`sha256:${'c'.repeat(64)}`] } },
+      } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBeUndefined();
+    });
+
+    test('returns undefined for a locally built image pinned by its image id', () => {
+      const container = {
+        image: { id: `sha256:${'e'.repeat(64)}`, isLocalImage: true, tag: { value: 'latest' } },
+      } as never;
+      expect(getUnpinnedScanSkipReason(container)).toBeUndefined();
     });
   });
 

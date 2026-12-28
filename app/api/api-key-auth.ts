@@ -27,7 +27,7 @@
  */
 
 import { ipKeyGenerator } from 'express-rate-limit';
-import { recordApiKeyUsage, verifyApiKey } from '../store/api-key.js';
+import { type ApiKeyRestrictions, recordApiKeyUsage, verifyApiKey } from '../store/api-key.js';
 import { recordApiKeyAuthFailureAuditEvent } from './api-key-audit.js';
 import { extractApiKeyCredential } from './api-key-credential.js';
 import type { AuthRequest } from './auth-types.js';
@@ -155,6 +155,7 @@ function toApiKeyPrincipal(record: {
   name: string;
   scopes: string[];
   parentKeyId: string | null;
+  restrictions?: ApiKeyRestrictions;
   rateLimitMax?: number;
 }): AuthenticatedPrincipal {
   return {
@@ -163,6 +164,13 @@ function toApiKeyPrincipal(record: {
     keyId: record.keyId,
     scopes: [...record.scopes],
     parentKeyId: record.parentKeyId,
+    ...(record.restrictions !== undefined
+      ? {
+          restrictions: Object.fromEntries(
+            Object.entries(record.restrictions).map(([field, values]) => [field, [...values]]),
+          ),
+        }
+      : {}),
     ...(record.rateLimitMax !== undefined ? { rateLimitMax: record.rateLimitMax } : {}),
   };
 }

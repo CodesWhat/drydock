@@ -75,6 +75,25 @@ describe('scanner runtime OpenAPI schemas', () => {
   });
 });
 
+describe('container list page OpenAPI schema', () => {
+  test('types each item as a ContainerResource so a generated client can read it', () => {
+    expect(openApiSchemas.ContainerPage.properties.data).toStrictEqual({
+      type: 'array',
+      items: { $ref: '#/components/schemas/ContainerResource' },
+    });
+  });
+
+  test('keeps the pagination envelope of PaginatedResult', () => {
+    const { data: _pageData, ...pageEnvelope } = openApiSchemas.ContainerPage.properties;
+    const { data: _resultData, ...resultEnvelope } = openApiSchemas.PaginatedResult.properties;
+
+    expect(pageEnvelope).toStrictEqual(resultEnvelope);
+    expect(openApiSchemas.ContainerPage.required).toStrictEqual(
+      openApiSchemas.PaginatedResult.required,
+    );
+  });
+});
+
 describe('per-type update candidates OpenAPI schema', () => {
   test('documents result.updateCandidates on ContainerResource', () => {
     const { result } = openApiSchemas.ContainerResource.properties;

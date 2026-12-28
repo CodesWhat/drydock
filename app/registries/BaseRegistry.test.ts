@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import { RE2JS } from 're2js';
+import { getVersion } from '../configuration/index.js';
 import * as registryPrometheus from '../prometheus/registry.js';
 import BaseRegistry from './BaseRegistry.js';
 import { REGISTRY_BEARER_TOKEN_CACHE_TTL_MS } from './configuration.js';
 import Registry from './Registry.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 vi.mock('axios', () => ({
   default: vi.fn(),
@@ -364,6 +367,7 @@ test('authenticateBearerFromAuthUrl should set bearer token using default extrac
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: 'Basic dXNlcjpwYXNz',
     },
   });
@@ -623,6 +627,7 @@ test('authenticateBearerFromAuthUrl should add basic auth header when credential
     expect.objectContaining({
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic dXNlcjpwYXNz',
       },
     }),
@@ -656,6 +661,7 @@ test('authenticateBearerFromAuthUrl should create headers object when token requ
       method: 'GET',
       url: 'https://auth.example.com/no-headers',
       headers: {
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic dXNlcjpwYXNz',
       },
     });
@@ -1349,6 +1355,53 @@ test('getImageManifestDigest keeps the manifest list digest through the poll-cyc
   const cached = await baseRegistry.getImageManifestDigest(image);
 
   expect(first.indexDigest).toBe(indexDigest);
+  expect(cached.indexDigest).toBe(indexDigest);
+});
+
+test('getImageManifestDigest keeps the unverified-index mark through the poll-cycle cache', async () => {
+  vi.spyOn(Registry.prototype, 'getImageManifestDigest').mockResolvedValue({
+    digest: 'sha256:manifest-123',
+    indexUnverified: true,
+    version: 2,
+  });
+  baseRegistry.startDigestCachePollCycle();
+  const image = {
+    name: 'library/postgres',
+    tag: { value: '16' },
+    architecture: 'amd64',
+    os: 'linux',
+    registry: { url: 'https://registry-1.docker.io/v2' },
+  };
+
+  const first = await baseRegistry.getImageManifestDigest(image);
+  const cached = await baseRegistry.getImageManifestDigest(image);
+
+  expect(first.indexUnverified).toBe(true);
+  expect(cached.indexUnverified).toBe(true);
+});
+
+test('getImageManifestDigest keeps the platform binding mark through the poll-cycle cache', async () => {
+  const indexDigest = `sha256:${'1'.repeat(64)}`;
+  vi.spyOn(Registry.prototype, 'getImageManifestDigest').mockResolvedValue({
+    digest: 'sha256:manifest-123',
+    indexDigest,
+    platformBindingMismatch: true,
+    version: 2,
+  });
+  baseRegistry.startDigestCachePollCycle();
+  const image = {
+    name: 'library/postgres',
+    tag: { value: '16' },
+    architecture: 'amd64',
+    os: 'linux',
+    registry: { url: 'https://registry-1.docker.io/v2' },
+  };
+
+  const first = await baseRegistry.getImageManifestDigest(image);
+  const cached = await baseRegistry.getImageManifestDigest(image);
+
+  expect(first.platformBindingMismatch).toBe(true);
+  expect(cached.platformBindingMismatch).toBe(true);
   expect(cached.indexDigest).toBe(indexDigest);
 });
 

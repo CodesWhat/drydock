@@ -277,4 +277,90 @@ describe('DashboardResourceUsageWidget', () => {
     wrapper.unmount();
     expect(true).toBe(true);
   });
+
+  describe('rows fit the measured space', () => {
+    const heights: Record<string, number> = {
+      'resource-usage-header': 47,
+      'resource-usage-totals': 94,
+    };
+    const rows = (wrapper: VueWrapper) => wrapper.findAll('[data-test="top-memory-row"]').length;
+    const fiveEntries = () => {
+      const entries = Array.from({ length: 5 }, (_, i) => ({
+        id: `c${i}`,
+        name: `container-${i}`,
+        cpuPercent: 10 - i,
+        memoryUsageBytes: 100_000_000,
+        memoryLimitBytes: 500_000_000,
+        memoryPercent: 20,
+      }));
+      return makeSummary({ topCpu: entries, topMemory: entries });
+    };
+
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return heights[this.dataset.test ?? ''] ?? 0;
+      });
+    });
+
+    afterEach(() => {
+      document.documentElement.style.fontSize = '';
+    });
+
+    it.each([
+      [258, 0],
+      [320, 0],
+      [321, 1],
+      [448, 2],
+      [480, 2],
+      [481, 3],
+      [561, 4],
+      [640, 4],
+      [641, 5],
+      [1200, 5],
+    ])('shows only whole rows at %ipx (%i per list)', async (height, expected) => {
+      const wrapper = mountWidget(fiveEntries());
+      triggerResize(height);
+      await nextTick();
+      await nextTick();
+      expect(rows(wrapper)).toBe(expected);
+    });
+
+    it('stops counting the header once it has collapsed', async () => {
+      const wrapper = mountWidget(fiveEntries());
+      triggerResize(190);
+      await nextTick();
+      triggerResize(190);
+      await nextTick();
+      expect(wrapper.find('[data-test="resource-usage-header"]').exists()).toBe(false);
+      expect(rows(wrapper)).toBe(0);
+    });
+
+    it('does not read the widget height from a totals block resize', async () => {
+      const wrapper = mountWidget(fiveEntries());
+      triggerResize(481);
+      resizeObserverCallback?.(
+        [
+          {
+            target: wrapper.get('[data-test="resource-usage-totals"]').element,
+            contentRect: { height: 94 },
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      );
+      await nextTick();
+      expect(rows(wrapper)).toBe(3);
+    });
+
+    it('scales the row budget with the root font size', async () => {
+      document.documentElement.style.fontSize = '20.8px';
+      const wrapper = mountWidget(fiveEntries());
+      triggerResize(481);
+      await nextTick();
+      await nextTick();
+      // 47 + 94 measured, then (100 + 80n) * 1.3 must fit in 481
+      expect(rows(wrapper)).toBe(2);
+    });
+  });
 });

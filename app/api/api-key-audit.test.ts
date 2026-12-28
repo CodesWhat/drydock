@@ -162,6 +162,19 @@ describe('authentication failures', () => {
     );
   });
 
+  test('reports no row for a new source once the window budget is spent', () => {
+    const start = new Date('2026-09-02T12:00:00.000Z');
+    for (let index = 0; index < API_KEY_AUTH_FAILURE_AUDIT_MAX_ROWS_PER_WINDOW; index += 1) {
+      const keyId = index.toString(16).padStart(12, '0');
+      expect(recordApiKeyAuthFailureAuditEvent(`ddk_${keyId}_${SECRET}`, start)).toBe(true);
+    }
+
+    expect(recordApiKeyAuthFailureAuditEvent(CREDENTIAL, start)).toBe(false);
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(
+      API_KEY_AUTH_FAILURE_AUDIT_MAX_ROWS_PER_WINDOW,
+    );
+  });
+
   test('an exhausted budget does not suppress the source it already recorded', () => {
     const start = new Date('2026-09-02T12:00:00.000Z');
     expect(recordApiKeyAuthFailureAuditEvent(CREDENTIAL, start)).toBe(true);
@@ -227,12 +240,33 @@ describe('lifecycle events', () => {
     });
   });
 
+  test('records the restrictions a key was minted with, as JSON, and nothing when it has none', () => {
+    recordApiKeyCreatedAuditEvent(KEY_ID, 'user:scott', ['read'], {
+      agents: ['edge-a', 'local'],
+      groups: ['media'],
+    });
+    expect(detailsOfLastAuditEvent()).toBe(
+      `Created API key ${KEY_ID}; by=user:scott; scopes=read; restrictions={"agents":["edge-a","local"],"groups":["media"]}`,
+    );
+
+    recordApiKeyCreatedAuditEvent(KEY_ID, 'user:scott', ['read']);
+    expect(detailsOfLastAuditEvent()).not.toContain('restrictions');
+  });
+
   test('records a revocation with the cascade count', () => {
     recordApiKeyRevokedAuditEvent(KEY_ID, 'user:scott', [KEY_ID, OTHER_KEY_ID]);
 
     expect(detailsOfLastAuditEvent()).toBe(`Revoked API key ${KEY_ID}; by=user:scott; cascade=2`);
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'api-key-revoked', status: 'success' }),
+    );
+  });
+
+  test('a replayed revocation says when the keys were actually revoked', () => {
+    recordApiKeyRevokedAuditEvent(KEY_ID, 'user:scott', [KEY_ID], '2026-12-14T10:00:00.000Z');
+
+    expect(detailsOfLastAuditEvent()).toBe(
+      `Revoked API key ${KEY_ID}; by=user:scott; cascade=1; revokedAt=2026-12-14T10:00:00.000Z`,
     );
   });
 

@@ -169,6 +169,7 @@ describe('preferences router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'PREFERENCES_REVISION_STALE',
       currentRevision: 5,
+      code: 'stale-revision',
     });
     expect(broadcast).not.toHaveBeenCalled();
   });
@@ -204,6 +205,7 @@ describe('preferences router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'PREFERENCES_API_VERSION_MISMATCH',
       supportedApiVersion: 1,
+      code: 'conflict',
     });
     expect(replaceStored).not.toHaveBeenCalled();
     expect(broadcast).not.toHaveBeenCalled();
@@ -216,7 +218,10 @@ describe('preferences router', () => {
       handler('patch')({ principal: { kind: 'basic', username: 'alice' }, body }, res);
       expect(res.status).toHaveBeenCalledWith(body?.apiVersion === undefined ? 409 : 400);
       if (body?.apiVersion !== undefined) {
-        expect(res.json).toHaveBeenCalledWith({ error: 'Invalid request parameters' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Invalid request parameters',
+          code: 'bad-request',
+        });
       }
       expect(replaceStored).not.toHaveBeenCalled();
     },
@@ -231,7 +236,10 @@ describe('preferences router', () => {
       const res = createMockResponse();
       handler('patch')({ principal: { kind: 'basic', username: 'alice' }, body: 0 }, res);
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid request parameters' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid request parameters',
+        code: 'bad-request',
+      });
     } finally {
       delete (Number.prototype as number & { apiVersion?: number }).apiVersion;
     }

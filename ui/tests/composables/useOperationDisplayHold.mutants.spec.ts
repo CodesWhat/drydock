@@ -52,6 +52,9 @@ const ROW = { id: 'c1', name: 'web' };
 
 async function loadModule() {
   vi.resetModules();
+  // The hold lives in a pinia store, so each fresh module graph gets a fresh pinia.
+  const { createPinia, setActivePinia } = await import('pinia');
+  setActivePinia(createPinia());
   const mod = await import('@/composables/useOperationDisplayHold');
   return { mod, hold: mod.useOperationDisplayHold() };
 }

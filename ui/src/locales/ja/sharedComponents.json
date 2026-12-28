@@ -35,6 +35,7 @@
       "sortDirectionDescending": "並び順：降順"
     },
     "detailPanel": {
+      "width": "幅",
       "openFullPage": "フルページ表示を開く",
       "closePanel": "詳細パネルを閉じる",
       "ariaLabel": "詳細パネル",

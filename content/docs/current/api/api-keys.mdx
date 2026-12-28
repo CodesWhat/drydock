@@ -7,7 +7,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 <Callout type="info">[What API keys are and how scopes work](/docs/configuration/authentications/api-keys)</Callout>
 
-Every route below is declared `api-keys:manage`. A logged-in session reaches them; an API key reaches them only if it holds that scope outright. `admin` does not imply it.
+Every route below is declared `api-keys:manage`. An API key reaches them only if it holds that scope outright, and `admin` does not imply it. A logged-in session reaches them by role: an `admin` or an `operator` can, a `viewer` can't (`403`). An operator is held to the limits described under each call.
 
 ## Create an API key
 
@@ -39,6 +39,7 @@ curl -X POST http://drydock:3000/api/v1/api-keys \
 | `name` | 🔴 | Human-readable name |
 | `scopes` | 🔴 | Array of scope names. An unknown name is rejected with `400` |
 | `expiresAt` | ⚪ | ISO-8601 expiry. Omit or send `null` for a key that never expires |
+| `restrictions` | ⚪ | Limits the key to some agents, watchers or groups: `{ "agents": [], "watchers": [], "groups": [] }`, each optional but never empty. The controller's own containers are the agent `@controller`. See [restrictions](/docs/configuration/authentications/api-keys#restricting-a-key-to-agents-watchers-or-groups). The key and list responses carry it too, and leave it out for an unrestricted key |
 | `rateLimitMax` | ⚪ | Per-key request ceiling per 15 minutes. Omit to use the server-wide limit |
 
 Responses:
@@ -46,10 +47,12 @@ Responses:
 | Status | Meaning |
 | --- | --- |
 | `201` | Created — the body carries the credential |
-| `400` | Unknown scope, missing name, or an invalid expiry |
-| `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope or expiry ceiling, the calling session signed in with a recovery code, or the caller is anonymous (`details.reason` is `anonymous-enrollment`) |
+| `400` | Unknown scope, missing name, an invalid expiry, or invalid restrictions (an empty list, an unknown dimension, or an entry over the limits) |
+| `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope, expiry or restriction ceiling (`details.restrictions` lists the dimensions that went wider), the request asks for a scope the calling session's role doesn't hold (`details.scopes` lists them), the calling session is a viewer, the calling session signed in with a recovery code, or the caller is anonymous (`details.reason` is `anonymous-enrollment`) |
 
-When the caller is itself a key, two ceilings apply. It can't grant a scope it doesn't hold, and it can't mint a key that outlives it. A session isn't subject to either.
+When the caller is itself a key, three ceilings apply. It can't grant a scope it doesn't hold, it can't mint a key that outlives it, and if it has restrictions, the new key must have them too, listing only values the caller lists.
+
+A session has no expiry ceiling, and its scope ceiling is its role. An operator can grant `read`, `containers:watch`, `containers:update`, `containers:control` and `triggers:test`, and nothing else. Asking for `admin`, `api-keys:manage` or any other scope the role doesn't hold gets a `403` listing the scopes that went over, and nothing is stored. An admin can grant any scope. Because an operator can't grant `api-keys:manage`, a key an operator minted can never mint keys of its own.
 
 One rule applies to sessions instead. A session that signed in with a two-factor recovery code can't create a key: the request gets a `403` whose `details.reason` is `recovery-assurance`. A key keeps working after the factor is reset, so creating one needs a sign-in with a code from the authenticator app. That session can still list and revoke keys.
 
@@ -84,6 +87,8 @@ curl http://drydock:3000/api/v1/api-keys
 
 Returns active, expired and revoked keys, newest first. Supports `limit` (1–200, default 50) and `cursor`.
 
+An operator sees only the keys they minted and the keys those keys minted, and `total` counts just those. An admin, and a key holding `api-keys:manage`, see every key.
+
 Paging is on a cursor, not an offset. Keys sort newest first, so one minted while you are walking the list inserts at the head and shifts every unread row down; an offset walk skips whatever that pushes past the page boundary and can finish reporting `hasMore: false` having never returned it. When there is another page the response carries `nextCursor`; pass it back as `cursor` and keep going until `hasMore` is false.
 
 ```bash
@@ -93,7 +98,7 @@ curl "http://drydock:3000/api/v1/api-keys?limit=50&cursor=MjAyNi0wOS0wMlQxMjowMD
 
 The cursor is opaque: build one only from a `nextCursor` the server handed you. It's matched byte for byte, so trailing characters, added padding and any other re-spelling of the same value are refused with a `400` rather than silently restarting the walk, which would loop a paging client forever.
 
-No response from this endpoint contains key material. `status` is derived at read time from `revokedAt` and `expiresAt`; `createdBy` reads `user:<username>` for a session-minted key and `api-key:<keyId>` for a child key.
+No response from this endpoint contains key material. `status` is derived at read time from `revokedAt` and `expiresAt`; `createdBy` reads `user:<username>` for a key a local user minted, `user:oidc:<identityId>` for one an OIDC user minted (with their username in `createdByName`) and `api-key:<keyId>` for a child key.
 
 ## Revoke an API key
 
@@ -110,11 +115,13 @@ curl -X DELETE http://drydock:3000/api/v1/api-keys/a1b2c3d4e5f6 \
 
 Revocation cascades: `revokedKeyIds` lists the named key followed by every key it minted, transitively, and `cascadeCount` is how many keys stopped working.
 
+An operator can revoke only the keys they own, the same set the list shows them. Any other key id gets the same `404` as one that doesn't exist, so the call can't be used to find out which ids are live.
+
 | Status | Meaning |
 | --- | --- |
 | `200` | Revoked, with the full cascade |
-| `403` | The calling key lacks `api-keys:manage`, or is trying to revoke itself or its parent |
-| `404` | No key with that id |
+| `403` | The calling key lacks `api-keys:manage` or is trying to revoke itself or its parent, or the calling session is a viewer |
+| `404` | No key with that id, or the caller is an operator and the key isn't one they own |
 | `428` | The `X-DD-Confirm-Action: api-key-revoke` header is missing |
 
 There is no rotate verb. Rotation is create-then-revoke: two keys can be valid at once, so you cut over and then revoke the old one.

@@ -1,6 +1,6 @@
 import cron, { type ScheduledTask } from 'node-cron';
 import { getAgents } from '../../agent/manager.js';
-import { getServerName } from '../../configuration/index.js';
+import { getCrossHostOrderingEnabled, getServerName } from '../../configuration/index.js';
 import {
   buildDependencyGraph,
   buildDependentsByDependency,
@@ -136,7 +136,9 @@ type NotificationRuleId =
   | 'auth-abuse'
   | 'agent-version-mismatch'
   | 'maturity-cleared'
-  | 'update-pending-approval';
+  | 'update-pending-approval'
+  | 'autoheal-gave-up'
+  | 'container-rolled-back';
 
 const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'update-available',
@@ -154,6 +156,8 @@ const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'agent-version-mismatch',
   'maturity-cleared',
   'update-pending-approval',
+  'autoheal-gave-up',
+  'container-rolled-back',
 ]);
 
 /**
@@ -213,10 +217,21 @@ interface UpdateAppliedNotificationEvent {
   selfUpdate?: true;
 }
 
+/** How a health-gate failure's rollback stands, set only for that failure. */
+type UpdateFailedRollbackOutcome = 'rolled-back' | 'pending' | 'failed';
+
+const UPDATE_FAILED_ROLLBACK_NOTES: Record<UpdateFailedRollbackOutcome, string> = {
+  'rolled-back': 'rolled back to the previous version',
+  pending: 'restoring the previous version is pending',
+  failed: 'restoring the previous version failed',
+};
+
 interface UpdateFailedNotificationEvent {
   kind: 'update-failed';
   error?: string;
   selfUpdate?: true;
+  rollbackOutcome?: UpdateFailedRollbackOutcome;
+  rollbackNote?: string;
 }
 
 interface SecurityAlertNotificationEvent {
@@ -284,6 +299,22 @@ interface UpdatePendingApprovalNotificationEvent {
   toRef?: string;
 }
 
+interface AutohealGaveUpNotificationEvent {
+  kind: 'autoheal-gave-up';
+  attempts: number;
+  lastStatus?: string;
+}
+
+/** One rule, two outcomes: `failed` tells a completed rollback from one that did not finish. */
+interface ContainerRolledBackNotificationEvent {
+  kind: 'container-rolled-back';
+  failed: boolean;
+  trigger: event.ContainerRollbackTrigger;
+  reason?: string;
+  fromVersion?: string;
+  toVersion?: string;
+}
+
 type TriggerNotificationEvent =
   | UpdateAppliedNotificationEvent
   | UpdateFailedNotificationEvent
@@ -295,7 +326,9 @@ type TriggerNotificationEvent =
   | AuthAbuseNotificationEvent
   | AgentVersionMismatchNotificationEvent
   | MaturityGateClearedNotificationEvent
-  | UpdatePendingApprovalNotificationEvent;
+  | UpdatePendingApprovalNotificationEvent
+  | AutohealGaveUpNotificationEvent
+  | ContainerRolledBackNotificationEvent;
 
 type TriggerContainer = Container & {
   notificationEvent?: TriggerNotificationEvent;
@@ -421,11 +454,17 @@ function getContainerUpdateAppliedEventContainerName(
     return payload || undefined;
   }
 
-  if (!payload || typeof payload !== 'object') {
+  if (
+    !payload ||
+    // Stryker disable next-line ConditionalExpression: a number, boolean, bigint or symbol payload falls through to the containerName read below, which is undefined on a primitive, so the result is the same
+    typeof payload !== 'object'
+  ) {
     return undefined;
   }
 
-  return typeof payload.containerName === 'string' && payload.containerName !== ''
+  return typeof payload.containerName === 'string' &&
+    // Stryker disable next-line ConditionalExpression,StringLiteral: an empty containerName returns '' instead of undefined, and every caller tests the result for falsiness
+    payload.containerName !== ''
     ? payload.containerName
     : undefined;
 }
@@ -442,6 +481,7 @@ function getContainerUpdateAppliedEventNotificationKey(
   }
 
   const payloadContainer =
+    // Stryker disable next-line StringLiteral: the only caller already tried getContainerNotificationKey(payload.container) and got a falsy key, so this lookup repeats that result
     'container' in payload ? (payload.container as Container | undefined) : undefined;
 
   return (
@@ -480,7 +520,7 @@ const AGENT_RECONNECT_SIMPLE_BODY_TEMPLATE = `Agent ${buildLiteralTemplateExpres
 const UPDATE_APPLIED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} updated successfully`;
 const UPDATE_APPLIED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} updated successfully`;
 const UPDATE_FAILED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} update failed`;
-const UPDATE_FAILED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} update failed${buildLiteralTemplateExpression('event.error ? ": " + event.error : ""')}`;
+const UPDATE_FAILED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} update failed${buildLiteralTemplateExpression('event.error ? ": " + event.error : ""')}${buildLiteralTemplateExpression('event.rollbackNote ? " (" + event.rollbackNote + ")" : ""')}`;
 const SECURITY_ALERT_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Security alert for container ${buildLiteralTemplateExpression('container.name')}`;
 const SECURITY_ALERT_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Security alert for container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('event.blockingCount ? " (" + event.blockingCount + " blocking vulnerabilities)" : ""')}${buildLiteralTemplateExpression('event.details ? "\\n" + event.details : ""')}`;
 const CONTAINER_UNHEALTHY_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} is unhealthy`;
@@ -493,6 +533,8 @@ const CONTAINER_OOM_KILLED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpres
 const CONTAINER_OOM_KILLED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} was killed for running out of memory${buildLiteralTemplateExpression('event.exitCode ? " (exit code " + event.exitCode + ")" : ""')}`;
 const CONTAINER_RESTART_LOOP_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} is in a restart loop`;
 const CONTAINER_RESTART_LOOP_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')} crashed ${buildLiteralTemplateExpression('event.restartCount')} times in ${buildLiteralTemplateExpression('event.windowSeconds')} seconds${buildLiteralTemplateExpression('event.exitCode ? " (last exit code " + event.exitCode + ")" : ""')}`;
+const CONTAINER_ROLLED_BACK_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('event.failed ? "Rollback failed for " + container.name : "Rolled back " + container.name + " to " + event.fromVersion')}`;
+const CONTAINER_ROLLED_BACK_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} failed its health check after updating to ${buildLiteralTemplateExpression('event.toVersion')} and ${buildLiteralTemplateExpression('event.failed ? "the rollback did not complete: " + event.reason : "was rolled back to " + event.fromVersion')}`;
 const AUTH_ABUSE_SIMPLE_TITLE_TEMPLATE = `Repeated failed logins${buildLiteralTemplateExpression('event.source ? " from " + event.source : ""')}`;
 const AUTH_ABUSE_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('event.source ? "Source " + event.source : "Account " + event.username')} was locked out after ${buildLiteralTemplateExpression('event.failedAttempts')} failed login attempts in ${buildLiteralTemplateExpression('event.windowSeconds')} seconds. The lockout lasts ${buildLiteralTemplateExpression('event.lockoutSeconds')} seconds.`;
 const AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE = `Agent ${buildLiteralTemplateExpression('event.agentName')} version mismatch`;
@@ -501,6 +543,8 @@ const MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpre
 const MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')} can now be updated to ${buildLiteralTemplateExpression('container.result.tag ? container.result.tag : container.result.digest')}: the maturity period has passed${buildLiteralTemplateExpression('event.minAgeDays ? " (" + event.minAgeDays + " day minimum)" : ""')}${buildLiteralTemplateExpression(SECURITY_FAST_LANE_SIMPLE_BODY_EXPRESSION)}`;
 const UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Update awaiting approval for container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')}`;
 const UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Container ${buildLiteralTemplateExpression('container.name')}${buildLiteralTemplateExpression('container.notificationWatcherSuffix')} has an update awaiting approval${buildLiteralTemplateExpression('event.fromRef && event.toRef ? ": " + event.fromRef + " to " + event.toRef : ""')}${buildLiteralTemplateExpression('event.approvalUrl ? "\\n" + event.approvalUrl : ""')}`;
+const AUTOHEAL_GAVE_UP_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}Auto-heal gave up on ${buildLiteralTemplateExpression('container.name')}`;
+const AUTOHEAL_GAVE_UP_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} is still unhealthy after ${buildLiteralTemplateExpression('event.attempts')} restarts`;
 const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
 > = {
@@ -518,6 +562,8 @@ const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_TITLE_TEMPLATE,
+  'autoheal-gave-up': AUTOHEAL_GAVE_UP_SIMPLE_TITLE_TEMPLATE,
+  'container-rolled-back': CONTAINER_ROLLED_BACK_SIMPLE_TITLE_TEMPLATE,
 };
 const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
@@ -536,6 +582,8 @@ const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE,
   'update-pending-approval': UPDATE_PENDING_APPROVAL_SIMPLE_BODY_TEMPLATE,
+  'autoheal-gave-up': AUTOHEAL_GAVE_UP_SIMPLE_BODY_TEMPLATE,
+  'container-rolled-back': CONTAINER_ROLLED_BACK_SIMPLE_BODY_TEMPLATE,
 };
 const NOTIFICATION_BATCH_TITLE_TEMPLATES: Partial<
   Record<TriggerNotificationEvent['kind'], string>
@@ -544,12 +592,14 @@ const NOTIFICATION_BATCH_TITLE_TEMPLATES: Partial<
   'update-failed': `${buildLiteralTemplateExpression('containers.length')} updates failed`,
   'security-alert': `${buildLiteralTemplateExpression('containers.length')} security alerts`,
   'container-unhealthy': `${buildLiteralTemplateExpression('containers.length')} containers became unhealthy`,
+  'autoheal-gave-up': `Auto-heal gave up on ${buildLiteralTemplateExpression('containers.length')} containers`,
   'container-stopped': `${buildLiteralTemplateExpression('containers.length')} containers stopped`,
   'container-exited': `${buildLiteralTemplateExpression('containers.length')} containers exited unexpectedly`,
   'container-oom-killed': `${buildLiteralTemplateExpression('containers.length')} containers were OOM killed`,
   'container-restart-loop': `${buildLiteralTemplateExpression('containers.length')} containers are in a restart loop`,
   'maturity-cleared': `${buildLiteralTemplateExpression('containers.length')} updates ready to apply`,
   'update-pending-approval': `${buildLiteralTemplateExpression('containers.length')} updates awaiting approval`,
+  'container-rolled-back': `${buildLiteralTemplateExpression('containers.length')} containers hit a health-check rollback`,
 };
 
 /** Per-container row used in the security digest body template. */
@@ -599,6 +649,11 @@ HIGH (\${scan.highCount}):
 \${scan.highList}
 
 Scan ran from \${scan.startedAt} to \${scan.completedAt}.`;
+
+const DEFAULT_NO_UPDATES_TITLE_TEMPLATE = 'Drydock: no updates (${watcher})';
+
+const DEFAULT_NO_UPDATES_BODY_TEMPLATE =
+  'Checked ${count} containers on ${watcher}, no updates found.';
 
 function truncateReleaseNotesBody(body: string, maxLength: number) {
   if (body.length <= maxLength) {
@@ -650,7 +705,7 @@ function buildAgentContainer(
     notificationEvent: {
       kind: eventKind,
       agentName,
-      reason: eventKind === 'agent-disconnect' ? reason : undefined,
+      reason,
     },
   };
 }
@@ -737,11 +792,48 @@ function getObjectProperty<T extends object>(target: unknown, property: string):
 function getUpdateFailedNotificationEvent(
   notificationEvent: unknown,
 ): UpdateFailedNotificationEvent {
+  const rollbackOutcome = safeGet(notificationEvent, 'rollbackOutcome');
+  const note =
+    typeof rollbackOutcome === 'string' &&
+    Object.hasOwn(UPDATE_FAILED_ROLLBACK_NOTES, rollbackOutcome)
+      ? {
+          rollbackOutcome: rollbackOutcome as UpdateFailedRollbackOutcome,
+          rollbackNote:
+            UPDATE_FAILED_ROLLBACK_NOTES[rollbackOutcome as UpdateFailedRollbackOutcome],
+        }
+      : {};
   return {
     kind: 'update-failed',
     error: getNonEmptyString(notificationEvent, 'error'),
     ...(safeGet(notificationEvent, 'selfUpdate') === true ? { selfUpdate: true as const } : {}),
+    ...note,
   };
+}
+
+/**
+ * Where a health-gate failure's rollback ended up, read off the terminal phase
+ * the operation store reports. Other failures say nothing about a rollback.
+ */
+function getHealthGateRollbackOutcome(
+  payload: ContainerUpdateFailedPayload,
+): UpdateFailedRollbackOutcome | undefined {
+  if (payload.rollbackReason !== 'health_gate_failed') {
+    return undefined;
+  }
+  switch (payload.phase) {
+    case 'rolled-back':
+    case 'recovered-rollback':
+      return 'rolled-back';
+    case 'rollback-deferred':
+      return 'pending';
+    case 'rollback-failed':
+    case 'recovery-failed':
+    case 'recovery-missing-containers':
+      return 'failed';
+    // Stryker disable next-line ConditionalExpression: dropping the default clause falls out of the switch, which also returns undefined
+    default:
+      return undefined;
+  }
 }
 
 function getSecurityAlertNotificationEvent(
@@ -762,6 +854,20 @@ function getContainerUnhealthyNotificationEvent(
   return {
     kind: 'container-unhealthy',
     previousHealth: getNonEmptyString(notificationEvent, 'previousHealth'),
+  };
+}
+
+function getContainerRolledBackNotificationEvent(
+  notificationEvent: unknown,
+): ContainerRolledBackNotificationEvent {
+  return {
+    kind: 'container-rolled-back',
+    failed: safeGet(notificationEvent, 'failed') === true,
+    trigger:
+      safeGet(notificationEvent, 'trigger') === 'health-gate' ? 'health-gate' : 'health-window',
+    reason: getNonEmptyString(notificationEvent, 'reason'),
+    fromVersion: getNonEmptyString(notificationEvent, 'fromVersion'),
+    toVersion: getNonEmptyString(notificationEvent, 'toVersion'),
   };
 }
 
@@ -837,6 +943,16 @@ function getUpdatePendingApprovalNotificationEvent(
   };
 }
 
+function getAutohealGaveUpNotificationEvent(
+  notificationEvent: unknown,
+): AutohealGaveUpNotificationEvent {
+  return {
+    kind: 'autoheal-gave-up',
+    attempts: getFiniteNumber(notificationEvent, 'attempts') ?? 0,
+    lastStatus: getNonEmptyString(notificationEvent, 'lastStatus'),
+  };
+}
+
 function getAgentNotificationEvent(
   kind: unknown,
   notificationEvent: unknown,
@@ -865,6 +981,7 @@ export function getNotificationEvent(
     container,
     'notificationEvent',
   );
+  // Stryker disable next-line ConditionalExpression,BlockStatement: a missing event reads as kind undefined, matches no branch below, and getAgentNotificationEvent returns undefined for it
   if (!notificationEvent) {
     return undefined;
   }
@@ -889,6 +1006,10 @@ export function getNotificationEvent(
     return getContainerUnhealthyNotificationEvent(notificationEvent);
   }
 
+  if (kind === 'container-rolled-back') {
+    return getContainerRolledBackNotificationEvent(notificationEvent);
+  }
+
   if (CONTAINER_STATE_ALERT_KINDS.has(kind)) {
     return getContainerStateNotificationEvent(
       kind as event.ContainerStateAlertKind,
@@ -910,6 +1031,10 @@ export function getNotificationEvent(
 
   if (kind === 'update-pending-approval') {
     return getUpdatePendingApprovalNotificationEvent(notificationEvent);
+  }
+
+  if (kind === 'autoheal-gave-up') {
+    return getAutohealGaveUpNotificationEvent(notificationEvent);
   }
 
   return getAgentNotificationEvent(kind, notificationEvent);
@@ -944,6 +1069,14 @@ export interface TriggerConfiguration extends ComponentConfiguration {
   securitymode?: string;
   securitydigesttitle?: string;
   securitydigestbody?: string;
+  /**
+   * Opt-in "nothing to update" heartbeat (notification triggers only; action
+   * triggers reject it). Sends one message per clean watcher cycle that left
+   * nothing this trigger would notify about.
+   */
+  noupdates?: boolean;
+  noupdatestitle?: string;
+  noupdatesbody?: string;
   /**
    * Per-action DD_ACTION_<TYPE>_<NAME>_CONCURRENCY override for how many
    * update operations this action instance runs at once. Only declared in
@@ -981,6 +1114,7 @@ class Trigger<
   private unregisterContainerReport?: () => void;
   private unregisterDigestContainerReport?: () => void;
   private unregisterContainerReports?: () => void;
+  private unregisterWatcherSnapshotForNoUpdates?: () => void;
   private unregisterContainerUpdateAppliedForAutoDispatch?: () => void;
   private unregisterContainerUpdateFailed?: () => void;
   private unregisterSecurityAlert?: () => void;
@@ -988,8 +1122,11 @@ class Trigger<
   private unregisterAgentDisconnected?: () => void;
   private unregisterContainerHealthTransition?: () => void;
   private unregisterContainerStateAlert?: () => void;
+  private unregisterContainerRolledBack?: () => void;
+  private unregisterContainerRollbackFailed?: () => void;
   private unregisterAuthAbuse?: () => void;
   private unregisterAgentVersionMismatch?: () => void;
+  private unregisterAutohealGaveUp?: () => void;
   private unregisterMaturityGateCleared?: () => void;
   private unregisterApprovalPendingNotification?: () => void;
   private unregisterContainerUpdateAppliedForResolution?: () => void;
@@ -1252,6 +1389,7 @@ class Trigger<
     if (error instanceof Error) {
       return error.message;
     }
+    // Stryker disable next-line ConditionalExpression: String(value) and a template literal both run ToString for every non-symbol, so only a symbol needs this branch
     if (typeof error === 'symbol') {
       return String(error);
     }
@@ -1318,6 +1456,13 @@ class Trigger<
     );
     this.warnIfDigestRoutingIsSuppressed(dispatchDecision);
     return dispatchDecision;
+  }
+
+  private findContainerById(containerId: string): Container | undefined {
+    const container = storeContainer
+      .getContainersRaw()
+      .find((candidate) => candidate.id === containerId);
+    return container ? storeContainer.cloneContainer(container) : undefined;
   }
 
   private findContainerByBusinessId(containerName: string): Container | undefined {
@@ -1714,10 +1859,12 @@ class Trigger<
     }
 
     const payloadContainer =
+      // Stryker disable next-line ConditionalExpression,LogicalOperator: a string payload reads .container as undefined, and a null payload never gets here because the name check above already returned
       typeof payload === 'object' && payload !== null
         ? (payload as event.ContainerUpdateAppliedEventPayload).container
         : undefined;
     const payloadSelfUpdate =
+      // Stryker disable next-line ConditionalExpression: a string payload reads .selfUpdate as undefined, and a null payload never gets here because the name check above already returned
       typeof payload === 'object' && payload !== null && payload.selfUpdate === true;
     const container = payloadContainer || this.findContainerByBusinessId(containerName);
     const notificationKey = getContainerNotificationKey(container) || containerName;
@@ -1727,6 +1874,7 @@ class Trigger<
     // The reported name is not agent-qualified, so it only reaches buffer
     // entries of the container's own agent. An agent container is filed under
     // its id, which the id delete above already covers.
+    // Stryker disable next-line OptionalChaining: without a container the notification key is the container name, so the name comparison short-circuits before .agent is read
     if (!evictedBufferedUpdate && containerName !== notificationKey && !container?.agent) {
       evictedBufferedUpdate = this.digestBufferStore.delete(containerName);
     }
@@ -1749,8 +1897,7 @@ class Trigger<
     // update has been applied so the next detected update (even at the same
     // hash by coincidence) should notify again. Clear both the simple/batch
     // channel and the digest channel so every subscriber can re-fire.
-    const containerIdForHistory =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerIdForHistory = typeof container?.id === 'string' ? container.id : undefined;
     if (containerIdForHistory) {
       clearNotificationSkip(this.getId(), containerIdForHistory);
       notificationHistoryStore.clearNotificationsForContainerAndEvent(
@@ -1817,11 +1964,15 @@ class Trigger<
     // exact moment update-failed arrives, dropping the notification silently
     // — see issue #355.
     const container = payload.container || this.findContainerByBusinessId(payload.containerName);
+    const rollbackOutcome = getHealthGateRollbackOutcome(payload);
     const notificationContainer = container
       ? withNotificationEvent(container, {
           kind: 'update-failed',
           error: payload.error,
           ...(payload.selfUpdate === true ? { selfUpdate: true as const } : {}),
+          ...(rollbackOutcome
+            ? { rollbackOutcome, rollbackNote: UPDATE_FAILED_ROLLBACK_NOTES[rollbackOutcome] }
+            : {}),
         })
       : undefined;
 
@@ -1962,6 +2113,71 @@ class Trigger<
       allowAllWhenNoTriggers: true,
       defaultWhenRuleMissing: true,
       skipThreshold: true,
+    });
+  }
+
+  /**
+   * Auto-heal gave up on a container. The executor emits this once per episode, so there is
+   * no dedup here. The payload carries no container snapshot, so look it up by id first.
+   */
+  async handleAutohealGaveUpEvent(payload: event.AutohealGaveUpEventPayload) {
+    const container =
+      this.findContainerById(payload.containerId) ||
+      this.findContainerByBusinessId(payload.containerName);
+    const notificationContainer = container
+      ? withNotificationEvent(container, {
+          kind: 'autoheal-gave-up',
+          attempts: payload.attempts,
+          lastStatus: payload.lastStatus,
+        })
+      : undefined;
+
+    await this.dispatchContainerForEvent('autoheal-gave-up', notificationContainer, {
+      allowAllWhenNoTriggers: true,
+      defaultWhenRuleMissing: true,
+      skipThreshold: true,
+      notificationTriggersOnly: true,
+    });
+  }
+
+  /** A health check rolled a container back and the previous version is running again. */
+  async handleContainerRolledBackEvent(payload: event.ContainerRolledBackEventPayload) {
+    await this.dispatchContainerRollbackEvent(payload, false);
+  }
+
+  /** A health-check rollback did not complete; the container may still run the new version. */
+  async handleContainerRollbackFailedEvent(payload: event.ContainerRollbackFailedEventPayload) {
+    await this.dispatchContainerRollbackEvent(payload, true);
+  }
+
+  /**
+   * Both rollback outcomes share the `container-rolled-back` rule. The payload carries no
+   * container snapshot, and a health-window rollback recreates the container under a new id,
+   * so look it up by id first and by watcher and name second.
+   */
+  private async dispatchContainerRollbackEvent(
+    payload: event.ContainerRollbackEventPayload,
+    failed: boolean,
+  ) {
+    const container =
+      this.findContainerById(payload.containerId) ||
+      this.findContainerByBusinessId(`${payload.watcher}_${payload.containerName}`);
+    const notificationContainer = container
+      ? withNotificationEvent(container, {
+          kind: 'container-rolled-back',
+          failed,
+          trigger: payload.trigger,
+          reason: payload.reason,
+          fromVersion: payload.fromVersion,
+          toVersion: payload.toVersion,
+        })
+      : undefined;
+
+    await this.dispatchContainerForEvent('container-rolled-back', notificationContainer, {
+      allowAllWhenNoTriggers: true,
+      defaultWhenRuleMissing: true,
+      skipThreshold: true,
+      notificationTriggersOnly: true,
     });
   }
 
@@ -2137,8 +2353,12 @@ class Trigger<
     container: Container,
     eventKind: notificationHistoryStore.NotificationEventKind,
   ): boolean {
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    // Older versions seeded pending updates on restart. A notification hash
+    // doesn't mean an update was enqueued. Keep the in-flight reservation.
+    if (eventKind === 'update-available' && this.isUpdateActionTrigger()) {
+      return false;
+    }
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       // No stable id — fall back to permissive "not notified" so we don't
       // silently swallow legitimate events on degenerate records.
@@ -2157,8 +2377,7 @@ class Trigger<
     container: Container,
     eventKind: notificationHistoryStore.NotificationEventKind,
   ) {
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       return;
     }
@@ -2218,8 +2437,7 @@ class Trigger<
       this.recordSkip(container, 'once-already-sent');
       return false;
     }
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       // No stable id to key a reservation on, same permissive fallback as
       // hasAlreadyNotifiedForResult; nothing to dedup against.
@@ -2274,8 +2492,7 @@ class Trigger<
     if (!this.configuration.once) {
       return;
     }
-    const containerId =
-      typeof container?.id === 'string' && container.id !== '' ? container.id : undefined;
+    const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
       return;
     }
@@ -2311,7 +2528,8 @@ class Trigger<
     // successful send; the first cron after startup therefore sends a
     // catch-up digest of everything in the buffer, which matches the
     // "periodic summary" semantics of digest mode.
-    const kindsToSeed: notificationHistoryStore.NotificationEventKind[] = ['update-available'];
+    const kindsToSeed: notificationHistoryStore.NotificationEventKind[] =
+      this.isUpdateActionTrigger() ? [] : ['update-available'];
     if (Trigger.isSecurityDigestCapableMode(this.configuration.securitymode)) {
       kindsToSeed.push('security-alert-digest');
     }
@@ -2321,8 +2539,7 @@ class Trigger<
       if (!container.updateAvailable) {
         continue;
       }
-      const containerId =
-        typeof container.id === 'string' && container.id !== '' ? container.id : undefined;
+      const containerId = typeof container.id === 'string' ? container.id : undefined;
       if (!containerId) {
         continue;
       }
@@ -2500,11 +2717,10 @@ class Trigger<
     const nameKey = getContainerNameKey(container);
 
     const hasIdKey = this.recentlyAppliedContainerKeys.has(key);
-    const hasNameKey = nameKey !== undefined && this.recentlyAppliedContainerKeys.has(nameKey);
+    const hasNameKey =
+      // Stryker disable next-line ConditionalExpression: Map.has(undefined) is false, the same answer the guard gives
+      nameKey !== undefined && this.recentlyAppliedContainerKeys.has(nameKey);
 
-    if (!hasIdKey && !hasNameKey) {
-      return;
-    }
     if (hasIdKey) {
       this.recentlyAppliedContainerKeys.delete(key);
       this.log.debug(`Cleared ${key} from recently-applied suppression set (${liftLogContext})`);
@@ -2689,7 +2905,11 @@ class Trigger<
     // triggers (`isUpdateActionTrigger()` is false for them — see
     // `UPDATE_ACTION_TRIGGER_TYPES`), so they fall through to the unchanged
     // plain include/exclude path below, preserving today's behavior exactly.
-    if (category === 'action' && this.isUpdateActionTrigger()) {
+    if (
+      // Stryker disable next-line ConditionalExpression: every update-action type is also an action type (UPDATE_ACTION_TRIGGER_TYPES is a subset of ACTION_TRIGGER_TYPES), so the second operand implies the first
+      category === 'action' &&
+      this.isUpdateActionTrigger()
+    ) {
       // A locally built image is never replaced by a pulled registry image. Command
       // triggers skip this branch, which is how a user wires a rebuild.
       if (isLocalBuildContainer(containerResult)) {
@@ -2983,6 +3203,79 @@ class Trigger<
       name: this.name,
       status,
     });
+  }
+
+  /**
+   * `noupdates` heartbeat. Runs on the watcher snapshot, which Docker.watch() emits once per
+   * full scan that enumerated every container cleanly (never for a partial or errored
+   * enumeration, never for a pending-discoveries slice).
+   *
+   * Sends one message when, among the containers this trigger would act on (include/exclude
+   * labels, agent, rollback rules), none has an error and none has an update that reaches the
+   * trigger threshold. A container with an error means the registry check did not complete, so
+   * "no updates" would be a false all-clear and nothing is sent. An update the trigger already
+   * notified about (`once`) still counts as an update, so the heartbeat stays quiet then too.
+   * This handler must never reject: emitOrderedHandlers awaits it ahead of later handlers.
+   */
+  private async handleNoUpdatesWatcherCycle(
+    payload: event.WatcherSnapshotEventPayload,
+  ): Promise<void> {
+    try {
+      if (!this.getUpdateAvailableAutoTriggerDispatchDecision().enabled) {
+        return;
+      }
+      const threshold = this.getSimpleModeThreshold();
+      const scoped = payload.containers
+        .map(
+          (container) =>
+            this.withSeparateUpdateType(
+              // Stryker disable next-line BooleanLiteral: only report.container is read downstream, `changed` is dropped by `.container`
+              Trigger.withCurrentGroupPolicy({ container, changed: false }),
+            ).container,
+        )
+        .filter((container) => this.getMustTriggerDecision(container).allowed);
+      if (scoped.some((container) => container.error)) {
+        this.log.debug(
+          // Stryker disable next-line StringLiteral: debug log text only
+          `Watcher ${payload.watcher.name} cycle had container errors => skip no-updates notification`,
+        );
+        return;
+      }
+      if (
+        scoped.some(
+          (container) =>
+            container.updateAvailable && Trigger.isThresholdReached(container, threshold),
+        )
+      ) {
+        return;
+      }
+      const vars = {
+        watcher: payload.watcher.name,
+        type: payload.watcher.type,
+        count: scoped.length,
+      };
+      let status: 'success' | 'error' = 'error';
+      try {
+        await this.triggerBatch(scoped, {
+          title: renderTemplate(
+            this.configuration.noupdatestitle ?? DEFAULT_NO_UPDATES_TITLE_TEMPLATE,
+            vars,
+          ),
+          body: renderTemplate(
+            this.configuration.noupdatesbody ?? DEFAULT_NO_UPDATES_BODY_TEMPLATE,
+            vars,
+          ),
+        });
+        status = 'success';
+      } finally {
+        this.incrementTriggerCounter(status);
+      }
+    } catch (e: unknown) {
+      this.log.warn(
+        `Failed to send the no-updates notification for ${payload.watcher.name} (${Trigger.getErrorMessage(e)})`,
+      );
+      this.log.debug(e);
+    }
   }
 
   /**
@@ -3608,6 +3901,7 @@ class Trigger<
     containers: Container[],
     deferredIds: Set<string>,
   ): void {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with nothing deferred the loop below skips every container, so this early return only saves the walk
     if (deferredIds.size === 0) {
       return;
     }
@@ -3800,7 +4094,9 @@ class Trigger<
       return this.flushUpdateDigestBuffer();
     }
     // security-alert-digest
+    // Stryker disable next-line OptionalChaining: a security-alert-digest eventKind can only come from a defined options object, since the default kind returned above
     const cycleId = options?.cycleId;
+    // Stryker disable next-line OptionalChaining: same as above, options is always defined by here
     const cyclePayload = options?.cyclePayload;
     if (!cycleId || !cyclePayload) {
       this.log.warn(
@@ -3828,6 +4124,7 @@ class Trigger<
   }
 
   isTriggerExcluded(containerResult: Container, triggerExclude: string | undefined) {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: matchesTriggerReferenceList returns false for an empty reference list, so the early return gives the same answer
     if (!triggerExclude) {
       return false;
     }
@@ -4007,6 +4304,18 @@ class Trigger<
         this.log.info(`Digest scheduled (${digestCronExpression})`);
       }
 
+      if (this.getCategory() === 'notification' && this.configuration.noupdates === true) {
+        // Emitted once per clean, full watcher cycle (see Docker.watch()), after the
+        // container reports above, so an update notification always goes out first.
+        this.unregisterWatcherSnapshotForNoUpdates = event.registerWatcherSnapshot(
+          async (payload) => this.handleNoUpdatesWatcherCycle(payload),
+          {
+            id: this.getId(),
+            order: this.configuration.order,
+          },
+        );
+      }
+
       this.unregisterMaturityGateCleared = event.registerMaturityGateCleared(
         async (payload) => this.handleMaturityGateClearedEvent(payload),
         {
@@ -4094,6 +4403,21 @@ class Trigger<
       },
     );
 
+    this.unregisterContainerRolledBack = event.registerContainerRolledBack(
+      async (payload) => this.handleContainerRolledBackEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+    this.unregisterContainerRollbackFailed = event.registerContainerRollbackFailed(
+      async (payload) => this.handleContainerRollbackFailedEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+
     this.unregisterAuthAbuse = event.registerAuthAbuse(
       async (payload) => this.handleAuthAbuseEvent(payload),
       {
@@ -4104,6 +4428,14 @@ class Trigger<
 
     this.unregisterAgentVersionMismatch = event.registerAgentVersionMismatch(
       async (payload) => this.handleAgentVersionMismatchEvent(payload),
+      {
+        id: this.getId(),
+        order: this.configuration.order,
+      },
+    );
+
+    this.unregisterAutohealGaveUp = event.registerAutohealGaveUp(
+      async (payload) => this.handleAutohealGaveUpEvent(payload),
       {
         id: this.getId(),
         order: this.configuration.order,
@@ -4136,6 +4468,9 @@ class Trigger<
     this.unregisterContainerReports?.();
     this.unregisterContainerReports = undefined;
 
+    this.unregisterWatcherSnapshotForNoUpdates?.();
+    this.unregisterWatcherSnapshotForNoUpdates = undefined;
+
     this.unregisterContainerUpdateAppliedForAutoDispatch?.();
     this.unregisterContainerUpdateAppliedForAutoDispatch = undefined;
 
@@ -4160,11 +4495,20 @@ class Trigger<
     this.unregisterContainerStateAlert?.();
     this.unregisterContainerStateAlert = undefined;
 
+    this.unregisterContainerRolledBack?.();
+    this.unregisterContainerRolledBack = undefined;
+
+    this.unregisterContainerRollbackFailed?.();
+    this.unregisterContainerRollbackFailed = undefined;
+
     this.unregisterAuthAbuse?.();
     this.unregisterAuthAbuse = undefined;
 
     this.unregisterAgentVersionMismatch?.();
     this.unregisterAgentVersionMismatch = undefined;
+
+    this.unregisterAutohealGaveUp?.();
+    this.unregisterAutohealGaveUp = undefined;
 
     this.unregisterMaturityGateCleared?.();
     this.unregisterMaturityGateCleared = undefined;
@@ -4240,6 +4584,7 @@ class Trigger<
         .default('0 8 * * *')
         .custom((value, helpers) => {
           if (!cron.validate(value)) {
+            // Stryker disable next-line ObjectLiteral: Joi adds the validated value to the error context itself, so passing it again changes nothing
             return helpers.error('string.pattern.base', { value });
           }
           return value;
@@ -4256,6 +4601,11 @@ class Trigger<
         .default('simple'),
       securitydigesttitle: this.joi.string().optional(),
       securitydigestbody: this.joi.string().optional(),
+      noupdates: this.getCategory() === 'notification' ? this.joi.boolean() : this.joi.forbidden(),
+      noupdatestitle:
+        this.getCategory() === 'notification' ? this.joi.string() : this.joi.forbidden(),
+      noupdatesbody:
+        this.getCategory() === 'notification' ? this.joi.string() : this.joi.forbidden(),
     });
     const schemaValidated = schemaWithDefaultOptions.validate(configuration);
     if (schemaValidated.error) {
@@ -4355,7 +4705,11 @@ class Trigger<
    * re-deriving the category/type guard themselves.
    */
   private isActionPolicyDispatchWinner(container: Container): boolean {
-    if (this.getCategory() !== 'action' || !this.isUpdateActionTrigger()) {
+    if (
+      // Stryker disable next-line ConditionalExpression: every update-action type is also an action type, so the second operand implies the first
+      this.getCategory() !== 'action' ||
+      !this.isUpdateActionTrigger()
+    ) {
       return true;
     }
     const winner = selectActionTrigger(this.getActionPolicyCandidateTriggers(), container, {
@@ -4476,8 +4830,11 @@ class Trigger<
     const dependencyDeferred: Container[] = [];
     const groupDeferred: Container[] = [];
     const upstreamBlocked = [...windowDeferred, ...groupHeld];
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: with nothing blocked the loop below has no iterations, so building the graph first changes nothing
     if (upstreamBlocked.length > 0) {
-      const { edges } = buildDependencyGraph([...containers, ...groupHeld]);
+      const { edges } = buildDependencyGraph([...containers, ...groupHeld], {
+        crossHostOrdering: getCrossHostOrderingEnabled(),
+      });
       const dependentsByDependency = buildDependentsByDependency(edges);
       const containerById = new Map(containers.map((container) => [container.id, container]));
       for (const blockedContainer of upstreamBlocked) {
@@ -4632,6 +4989,7 @@ class Trigger<
   async handleContainerUpdateApplied(payload: ContainerUpdateAppliedEventPayload) {
     const containerName = getContainerUpdateAppliedEventContainerName(payload);
     const payloadContainer =
+      // Stryker disable next-line ConditionalExpression: a string payload reads .container as undefined, so the object check is redundant
       typeof payload === 'object' && payload !== null
         ? (payload as event.ContainerUpdateAppliedEventPayload).container
         : undefined;
@@ -4641,6 +4999,7 @@ class Trigger<
         ? getContainerNotificationKey(this.findContainerByBusinessId(containerName))
         : undefined) ||
       getContainerUpdateAppliedEventNotificationKey(payload);
+    // Stryker disable next-line ConditionalExpression,BlockStatement: notificationResults has no undefined or empty key, so the lookup below returns early with the same result
     if (!containerId) {
       return;
     }
@@ -4855,7 +5214,18 @@ class Trigger<
                                     fromRef: '1.0.0',
                                     toRef: '1.1.0',
                                   }
-                                : { kind: ruleId };
+                                : ruleId === 'autoheal-gave-up'
+                                  ? { kind: ruleId, attempts: 3, lastStatus: 'unhealthy' }
+                                  : ruleId === 'container-rolled-back'
+                                    ? {
+                                        kind: ruleId,
+                                        failed: false,
+                                        trigger: 'health-window',
+                                        reason: 'the health check reported unhealthy',
+                                        fromVersion: '1.0.0',
+                                        toVersion: '1.1.0',
+                                      }
+                                    : { kind: ruleId };
 
     return {
       id: 'drydock-preview',
@@ -5021,6 +5391,7 @@ class Trigger<
       return overrideTitle;
     }
     const notificationEvent =
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: getNotificationEvent(undefined) returns undefined, the same as the empty-batch branch
       containers.length > 0 ? getNotificationEvent(containers[0]) : undefined;
     const defaultTemplate = resolveNotificationTemplate(
       notificationEvent,

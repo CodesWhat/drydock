@@ -1,6 +1,8 @@
 import { resolveComposeDependsOn as resolveComposeDependsOnDefault } from '../../../dependencies/compose-dependency-resolver.js';
+import { parseDependencyRef } from '../../../dependencies/dependency-graph.js';
 import log from '../../../log/index.js';
 import type { Container, TriggerCategory } from '../../../model/container.js';
+import { isHttpLinkTemplate } from '../../../model/link-template.js';
 import { recordLegacyInput } from '../../../prometheus/compatibility.js';
 import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
@@ -31,7 +33,10 @@ import {
   ddDisplayName,
   ddInspectTagPath,
   ddInspectTagVersionOnly,
+  ddLinkChangelog,
+  ddLinkDoc,
   ddLinkTemplate,
+  ddLinkUpstream,
   ddNotificationExclude,
   ddNotificationInclude,
   ddPortLabel,
@@ -87,6 +92,9 @@ interface ResolvedContainerLabelOverrides {
   inspectTagPath?: string;
   inspectTagVersionOnly?: string;
   linkTemplate?: string;
+  linkDocTemplate?: string;
+  linkChangelogTemplate?: string;
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   displayName?: string;
   displayIcon?: string;
@@ -229,6 +237,36 @@ const containerLabelOverrideMappings = [
   ddKey: string;
   overrideKey?: ContainerLabelOverrideKey;
 }>;
+
+/**
+ * The doc, changelog and upstream link labels. Not in the table above: each value is
+ * checked for an http(s) scheme before it is kept (see sanitizeLinkLabelTemplate).
+ */
+const linkLabelMappings = [
+  { key: 'linkDocTemplate', ddKey: ddLinkDoc },
+  { key: 'linkChangelogTemplate', ddKey: ddLinkChangelog },
+  { key: 'linkUpstreamTemplate', ddKey: ddLinkUpstream },
+] as const satisfies ReadonlyArray<{
+  key: keyof ResolvedContainerLabelOverrides;
+  ddKey: string;
+}>;
+
+/**
+ * Keep a link label only when its literal text opens with http:// or https://, so a
+ * `javascript:` or `data:` value never reaches the link actions. The value itself is
+ * left out of the log line; only the label name is named.
+ */
+function sanitizeLinkLabelTemplate(ddKey: string, value: string | undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!isHttpLinkTemplate(trimmed)) {
+    log.debug(`Ignoring label "${ddKey}": the value must start with http:// or https://`);
+    return undefined;
+  }
+  return trimmed;
+}
 
 /** Get a canonical Docker label value. */
 export function getLabel(labels: Record<string, string>, ddKey: string) {
@@ -541,11 +579,11 @@ export async function pruneOldContainers(
   );
   const deletedContainerIds = new Set<string>();
   for (const staleContainer of containersToNamePrune) {
-    const staleContainerName = canonicalizeContainerName(
-      typeof staleContainer.name === 'string' ? staleContainer.name : '',
-      staleContainer.id,
-    );
-    if (staleContainerName !== '' && newContainerNames.has(staleContainerName)) {
+    if (typeof staleContainer.name !== 'string') {
+      continue;
+    }
+    const staleContainerName = canonicalizeContainerName(staleContainer.name, staleContainer.id);
+    if (newContainerNames.has(staleContainerName)) {
       storeContainer.deleteContainer(staleContainer.id, {
         replacementExpected: true,
       });
@@ -556,19 +594,14 @@ export async function pruneOldContainers(
     if (deletedContainerIds.has(containerToRemove.id)) {
       continue;
     }
-    if (
-      typeof containerToRemove.id === 'string' &&
-      forceRemoveContainerIds.has(containerToRemove.id)
-    ) {
+    if (forceRemoveContainerIds.has(containerToRemove.id)) {
       storeContainer.deleteContainer(containerToRemove.id);
       continue;
     }
     try {
       const inspectResult = await dockerApi.getContainer(containerToRemove.id).inspect();
       const isStillInWatchScope =
-        !stillInWatchScopeContainerIds ||
-        (typeof containerToRemove.id === 'string' &&
-          stillInWatchScopeContainerIds.has(containerToRemove.id));
+        !stillInWatchScopeContainerIds || stillInWatchScopeContainerIds.has(containerToRemove.id);
       if (!isStillInWatchScope) {
         // Container still exists in Docker, but is no longer in watch scope
         // (e.g. watchbydefault disabled and dd.watch label absent, or the
@@ -599,8 +632,7 @@ function normalizeWatcherSourceStringValue(value: unknown): string | undefined {
   if (typeof value !== 'string') {
     return undefined;
   }
-  const normalized = value.trim();
-  return normalized === '' ? undefined : normalized;
+  return value.trim();
 }
 
 export function getDockerWatcherRegistryId(watcherName: string, agent?: string): string {
@@ -620,13 +652,10 @@ export function getDockerWatcherSourceKey(watcher: DockerWatcherSourceLike): str
   const normalizedHost = normalizeWatcherSourceStringValue(watcher.configuration?.host);
   if (normalizedHost) {
     const normalizedProtocol =
-      normalizeWatcherSourceStringValue(watcher.configuration?.protocol)?.toLowerCase() || 'http';
-    const normalizedPort =
-      typeof watcher.configuration?.port === 'number' &&
-      Number.isFinite(watcher.configuration.port) &&
-      watcher.configuration.port > 0
-        ? Math.trunc(watcher.configuration.port)
-        : 2375;
+      normalizeWatcherSourceStringValue(watcher.configuration.protocol)?.toLowerCase() || 'http';
+    const port = watcher.configuration.port;
+    // Number.isFinite does not coerce, so a non-number port falls through to the default.
+    const normalizedPort = Number.isFinite(port) && port > 0 ? Math.trunc(port) : 2375;
     return `agent:${normalizedAgent}|tcp:${normalizedProtocol}://${normalizedHost.toLowerCase()}:${normalizedPort}`;
   }
 
@@ -642,7 +671,7 @@ export function isDockerWatcher(
 }
 
 function getRecreatedContainerBaseName(container: { Id?: unknown; Names?: string[] }) {
-  const containerId = typeof container.Id === 'string' ? container.Id : '';
+  const containerId = getDockerContainerId(container);
 
   // Use raw name (not canonicalized) so the alias pattern is still detectable
   const containerName = getRawContainerName(container);
@@ -695,10 +724,8 @@ function isWithinRecreatedAliasTransientWindow(
   createdAtMs: number | undefined,
   nowMs: number,
 ): boolean {
-  if (createdAtMs === undefined) {
-    return false;
-  }
-  const ageMs = nowMs - createdAtMs;
+  // An undefined created time makes the age NaN, which fails both comparisons below.
+  const ageMs = nowMs - (createdAtMs ?? Number.NaN);
   if (ageMs < 0) {
     return false;
   }
@@ -717,8 +744,8 @@ function buildDockerContainerNameToIds<T extends DockerContainerSummaryLike>(con
     const normalizedContainerNames = Array.from(
       new Set(
         (Array.isArray(container.Names) ? container.Names : [])
-          .map((name) => (typeof name === 'string' ? name.replace(/^\//, '') : ''))
-          .filter((name) => name !== ''),
+          .filter((name) => typeof name === 'string')
+          .map((name) => name.replace(/^\//, '')),
       ),
     );
 
@@ -752,7 +779,7 @@ function hasSiblingDockerContainerWithName(
 }
 
 function hasCurrentContainerWithName(container: DockerContainerSummaryLike, containerName: string) {
-  if (!Array.isArray(container.Names) || container.Names.length === 0) {
+  if (!Array.isArray(container.Names)) {
     return false;
   }
 
@@ -765,11 +792,8 @@ export function filterRecreatedContainerAliases<T extends DockerContainerSummary
   containers: T[],
   containersFromTheStore: Container[],
 ): { containersToWatch: T[]; skippedContainerIds: Set<string>; decisions: AliasFilterDecision[] } {
-  const storeContainerNames = new Set(
-    containersFromTheStore
-      .filter((container) => typeof container.name === 'string' && container.name !== '')
-      .map((container) => container.name),
-  );
+  // Only queried with a recreated alias base name, which is never empty.
+  const storeContainerNames = new Set(containersFromTheStore.map((container) => container.name));
 
   const dockerContainerNameToIds = buildDockerContainerNameToIds(containers);
   const nowMs = Date.now();
@@ -912,11 +936,8 @@ export function filterPendingDiscoveries<T extends DockerContainerSummaryLike>(
   }
 
   const nowMs = options.nowMs ?? Date.now();
-  const storeContainerIds = new Set(
-    containersFromTheStore
-      .filter((container) => typeof container.id === 'string' && container.id !== '')
-      .map((container) => container.id),
-  );
+  // Only queried with a non-empty Docker id, so empty or missing store ids never match.
+  const storeContainerIds = new Set(containersFromTheStore.map((container) => container.id));
 
   const containersToWatch: T[] = [];
   const liveContainerIds = new Set<string>();
@@ -1038,16 +1059,14 @@ export function getPendingDiscoverySettleDelayMs(
   if (!(settleMs > 0)) {
     return undefined;
   }
-  let earliestFirstSeenAtMs: number | undefined;
-  for (const entry of watcher.pendingDiscoveries.values()) {
-    if (earliestFirstSeenAtMs === undefined || entry.firstSeenAtMs < earliestFirstSeenAtMs) {
-      earliestFirstSeenAtMs = entry.firstSeenAtMs;
-    }
-  }
-  if (earliestFirstSeenAtMs === undefined) {
+  const firstSeenAtMsValues = Array.from(
+    watcher.pendingDiscoveries.values(),
+    (entry) => entry.firstSeenAtMs,
+  );
+  if (firstSeenAtMsValues.length === 0) {
     return undefined;
   }
-  return Math.max(earliestFirstSeenAtMs + settleMs - nowMs, 0);
+  return Math.max(Math.min(...firstSeenAtMsValues) + settleMs - nowMs, 0);
 }
 
 /**
@@ -1082,6 +1101,10 @@ export function resolveLabelsFromContainer(
   for (const { key, ddKey, overrideKey } of containerLabelOverrideMappings) {
     const overrideValue = overrideKey ? overrides[overrideKey] : undefined;
     resolvedOverrides[key] = overrideValue || getLabel(containerLabels, ddKey);
+  }
+
+  for (const { key, ddKey } of linkLabelMappings) {
+    resolvedOverrides[key] = sanitizeLinkLabelTemplate(ddKey, getLabel(containerLabels, ddKey));
   }
 
   return resolvedOverrides;
@@ -1120,6 +1143,9 @@ export function applyDerivedLabelFieldsToContainer(
   container.tagCeiling = resolved.tagCeiling ?? tagPolicyFallbacks.tagCeiling;
   container.tagStops = resolved.tagStops ?? tagPolicyFallbacks.tagStops;
   container.linkTemplate = resolved.linkTemplate;
+  container.linkDocTemplate = resolved.linkDocTemplate;
+  container.linkChangelogTemplate = resolved.linkChangelogTemplate;
+  container.linkUpstreamTemplate = resolved.linkUpstreamTemplate;
   container.portLabel = resolved.portLabel;
   container.actionTriggerInclude = resolved.actionTriggerInclude;
   container.actionTriggerExclude = resolved.actionTriggerExclude;
@@ -1224,6 +1250,7 @@ export function applyEffectiveDockerConfigFromLabels(
 }
 
 const warnedDependsOnSelfReferences = new Set<string>();
+const warnedMalformedDependsOnReferences = new Set<string>();
 const warnedInvalidDependsOnActions = new Set<string>();
 
 export interface ResolvedDependsOn {
@@ -1240,6 +1267,7 @@ export interface ContainerDependsOnResolution {
 interface ResolveDependsOnOptions {
   warn?: (message: string) => void;
   warnedSelfReferences?: Set<string>;
+  warnedMalformedReferences?: Set<string>;
   warnedInvalidActions?: Set<string>;
 }
 
@@ -1282,6 +1310,8 @@ export function resolveDependsOnFromLabels(
 ): ResolvedDependsOn {
   const warn = options.warn || ((message: string) => log.warn(message));
   const warnedSelfReferences = options.warnedSelfReferences || warnedDependsOnSelfReferences;
+  const warnedMalformedReferences =
+    options.warnedMalformedReferences || warnedMalformedDependsOnReferences;
   const warnedInvalidActions = options.warnedInvalidActions || warnedInvalidDependsOnActions;
 
   const rawAction = getLabel(labels, ddDependsOnAction);
@@ -1307,6 +1337,20 @@ export function resolveDependsOnFromLabels(
   }
 
   const dependsOn = parseDependsOnNames(rawDependsOn).filter((name) => {
+    // `<agent>:<name>` entries are kept as written; the graph resolves them.
+    // A qualified entry can legitimately share this container's name (the
+    // target lives on another host), so only plain names count as self.
+    if (parseDependencyRef(name) === undefined) {
+      const warnKey = `${containerName}:${name}`;
+      if (!warnedMalformedReferences.has(warnKey)) {
+        warnedMalformedReferences.add(warnKey);
+        warn(
+          `Container "${containerName}" has a malformed "${ddDependsOn}" entry "${name}" (expected "<name>", "<agent>:<name>" or "@controller:<name>"); it will show as unresolved.`,
+        );
+      }
+      // Kept on purpose: the graph reports it as unresolved, so it stays visible.
+      return true;
+    }
     if (name !== containerName) {
       return true;
     }
@@ -1456,6 +1500,10 @@ export function mergeConfigWithImgset(
       labelOverrides.linkTemplate,
       matchingImgset?.linkTemplate,
     ),
+    // No imgset counterpart: the link labels are per-container only.
+    linkDocTemplate: labelOverrides.linkDocTemplate,
+    linkChangelogTemplate: labelOverrides.linkChangelogTemplate,
+    linkUpstreamTemplate: labelOverrides.linkUpstreamTemplate,
     displayName: getContainerConfigValue(labelOverrides.displayName, matchingImgset?.displayName),
     displayIcon: getContainerConfigValue(labelOverrides.displayIcon, matchingImgset?.displayIcon),
     // Imgset trigger.include/trigger.exclude are NOT category-split (by design — see
@@ -1511,12 +1559,10 @@ function getImgsetMatchCandidate(
   parsedImage: unknown,
 ): ImgsetMatchCandidate | undefined {
   const imagePattern = getFirstConfigString(imgsetConfiguration, ['image', 'match']);
-  if (!imagePattern) {
-    return undefined;
-  }
 
+  // A missing pattern yields no candidates, which `getImgsetSpecificity` reports as -1 (no match).
   const specificity = getImgsetSpecificity(imagePattern, parsedImage);
-  if (specificity < 0) {
+  if (specificity === -1) {
     return undefined;
   }
 
@@ -1527,8 +1573,11 @@ function getImgsetMatchCandidate(
 }
 
 function isBetterImgsetMatch(candidate: ImgsetMatchCandidate, currentBest: ImgsetMatchCandidate) {
-  if (candidate.specificity !== currentBest.specificity) {
-    return candidate.specificity > currentBest.specificity;
+  if (candidate.specificity > currentBest.specificity) {
+    return true;
+  }
+  if (candidate.specificity < currentBest.specificity) {
+    return false;
   }
 
   return candidate.imgset.name.localeCompare(currentBest.imgset.name) < 0;
@@ -1538,7 +1587,7 @@ export function getMatchingImgsetConfiguration(
   parsedImage: unknown,
   configuredImgsets: DockerImgsetConfigurations | undefined,
 ): ResolvedImgset | undefined {
-  if (!configuredImgsets || typeof configuredImgsets !== 'object') {
+  if (!configuredImgsets) {
     return undefined;
   }
 

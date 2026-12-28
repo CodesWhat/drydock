@@ -8,6 +8,7 @@ import {
   getStoreConfiguration,
 } from '../../../configuration/index.js';
 import {
+  type ContainerRollbackTrigger,
   emitContainerUpdateApplied,
   emitContainerUpdateFailed,
   emitSecurityAlert,
@@ -60,11 +61,13 @@ import ContainerRuntimeConfigManager, {
 } from './ContainerRuntimeConfigManager.js';
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
+import { type InlineConfigSnapshot, restoreInlineConfigs } from './compose-inline-configs.js';
 import {
   attachCreatedContainerCandidate,
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
+import { assertDispatchedDigest } from './dispatched-digest.js';
 import { assertAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
@@ -83,6 +86,7 @@ import {
 } from './pull-pacing.js';
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
+import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
@@ -229,11 +233,13 @@ function hasRepoTags(image) {
 
 function getComposeRollbackTerminalPatch(error: unknown): ComposeRollbackTerminalPatch | undefined {
   /* v8 ignore next 3 -- compose rollback errors are object errors; primitive input is defensive. */
+  // Stryker disable next-line ConditionalExpression: a primitive error has no composeRollbackOutcome, so the next guard returns the same undefined.
   if (!error || typeof error !== 'object') {
     return undefined;
   }
 
   const outcome = (error as Record<string, unknown>).composeRollbackOutcome;
+  // Stryker disable next-line ConditionalExpression: a primitive outcome has no status, so the status checks below return the same undefined.
   if (!outcome || typeof outcome !== 'object') {
     return undefined;
   }
@@ -420,6 +426,8 @@ type RollbackTelemetryPayload = {
   details: string;
   fromVersion?: string;
   toVersion?: string;
+  /** Set when a health check forced the rollback, so the outcome reaches notifications. */
+  notify?: { trigger: ContainerRollbackTrigger; reason: string };
 };
 
 type PulledImageIdentityOutcome = {
@@ -855,6 +863,7 @@ class Docker<
         },
         pruneImage: async (image, dockerApi) => {
           try {
+            // Stryker disable next-line OptionalChaining: a missing dockerApi throws a TypeError that the catch below swallows, same as the skipped call.
             await dockerApi?.getImage(image).remove();
           } catch {
             /* swallow */
@@ -879,6 +888,7 @@ class Docker<
         await this.getCurrentContainer(dockerApi, container),
         this.log,
       );
+      // Stryker disable next-line OptionalChaining: an undefined spec throws a TypeError that the catch below turns into the same undefined return.
       const imageId = spec?.Image;
       if (!imageId) {
         return undefined;
@@ -888,16 +898,19 @@ class Docker<
         imageId,
         this.log,
       );
+      // Stryker disable next-line ConditionalExpression,BlockStatement: reading Labels off a missing config throws a TypeError that the catch below turns into the same undefined return.
       if (!imageConfig) {
         return undefined;
       }
       return imageConfig.Labels ?? {};
+      // Stryker disable next-line BlockStatement: an empty catch falls off the end and returns the same undefined.
     } catch {
       return undefined;
     }
   }
 
   isContainerNotFoundError(error: unknown) {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: the field readers below return undefined for a falsy error, so the final check still answers false.
     if (!error) {
       return false;
     }
@@ -908,6 +921,7 @@ class Docker<
       return true;
     }
 
+    // Stryker disable next-line StringLiteral: the fallbacks are only joined into a haystack searched for "no such container", which any replacement text lacks.
     const errorMessage = `${getErrorStringField(error, 'message') ?? ''} ${getErrorStringField(error, 'reason') ?? ''} ${getErrorJsonMessage(error) ?? ''}`;
     return errorMessage.toLowerCase().includes('no such container');
   }
@@ -971,6 +985,7 @@ class Docker<
       : `docker.${container.watcher}`;
     const watcher = getState().watcher[watcherId];
     if (!watcher) {
+      // Stryker disable next-line OptionalChaining: container.watcher was already read above, so a null container never reaches this line.
       const containerIdOrName = container?.id || container?.name || 'unknown';
       throw new Error(`No watcher found for container ${containerIdOrName} (${watcherId})`);
     }
@@ -1150,6 +1165,7 @@ class Docker<
       await new Promise<void>((resolve, reject) => {
         let settled = false;
         const settle = (error?: unknown) => {
+          // Stryker disable next-line ConditionalExpression,BlockStatement: a second settle only repeats clearTimeout and resolve/reject on an already settled promise, which are no-ops.
           if (settled) {
             return;
           }
@@ -1162,6 +1178,7 @@ class Docker<
           }
         };
         const destroyPullStream = (stream) => {
+          // Stryker disable next-line ConditionalExpression,BlockStatement: calling a missing destroy throws a TypeError that the try below swallows, same as the early return.
           if (typeof stream?.destroy !== 'function') {
             return;
           }
@@ -1197,6 +1214,7 @@ class Docker<
                     if (settled) {
                       return;
                     }
+                    // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty output hands onDone undefined, which logs nothing.
                     if (Array.isArray(output) && output.length > 0) {
                       pullProgressLogger.onDone(output.at(-1));
                     }
@@ -1659,8 +1677,10 @@ class Docker<
         return undefined;
       }
       const normalized = path.posix.normalize(destination);
+      // Stryker disable next-line ConditionalExpression,EqualityOperator,Regex: posix.normalize leaves at most one trailing slash, and every comparison runs through this same normalizer, so a bare "/" and "" collide only with themselves.
       return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
     };
+    // Stryker disable next-line ArrayDeclaration: a non-array Mounts falls back to a junk entry that the Type === 'volume' filter below drops.
     const inspectedMounts = Array.isArray(currentContainer.Mounts) ? currentContainer.Mounts : [];
     const volumeMounts = inspectedMounts.filter(
       (mount) =>
@@ -1669,6 +1689,7 @@ class Docker<
         mount.Name !== '' &&
         normalize(mount.Destination) !== undefined,
     );
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with no volume mounts nothing below can add a bind or find a volume to pin, so the full path returns the same empty result.
     if (volumeMounts.length === 0) {
       return { binds: [], mounts: undefined };
     }
@@ -1677,6 +1698,7 @@ class Docker<
     );
     const hostConfig = currentContainer.HostConfig ?? {};
     const explicitDestinations = new Set<string | undefined>();
+    // Stryker disable next-line ArrayDeclaration: a junk non-bind entry adds only an undefined destination, which no volume mount can have (the filter above requires one).
     for (const bind of Array.isArray(hostConfig.Binds) ? hostConfig.Binds : []) {
       if (typeof bind === 'string') {
         explicitDestinations.add(normalize(bind.split(':')[1]));
@@ -1754,6 +1776,7 @@ class Docker<
     if (tag) {
       try {
         const tagged = await dockerApi.getImage(tag).inspect();
+        // Stryker disable next-line OptionalChaining: an undefined inspect result throws a TypeError that the catch below treats like an unresolvable tag.
         if (tagged?.Id === dependentSpec.Image) {
           return tag;
         }
@@ -1838,6 +1861,7 @@ class Docker<
   async getPullAuthForReference(registry, container, reference: string, logContainer) {
     return getPullAuthForReference(registry, container.image, reference, () =>
       logContainer.warn(
+        // Stryker disable next-line OptionalChaining: the callback only runs after image.registry was read on the same container.image, so image is never null here.
         `Registry "${sanitizeLogParam(container.image?.registry?.name)}" does not serve the host of ${sanitizeLogParam(reference)}; pulling without registry credentials`,
       ),
     );
@@ -1939,6 +1963,7 @@ class Docker<
     logContainer,
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
+    inlineConfigs?: InlineConfigSnapshot,
   ) {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
@@ -1980,6 +2005,10 @@ class Docker<
       logContainer,
     );
 
+    // Compose inline `configs:` files live in the writable layer, so the
+    // caller hands over what it read out of the old container.
+    await restoreInlineConfigs({ newContainer, snapshot: inlineConfigs, log: logContainer });
+
     if (currentContainerSpec.State.Running) {
       try {
         await this.startContainer(newContainer, container.name, logContainer);
@@ -2011,6 +2040,7 @@ class Docker<
     const retainedDigests = new Set(
       retainedBackups
         .map((b) => b.imageDigest)
+        // Stryker disable next-line ConditionalExpression,StringLiteral: an empty digest only adds "" to retainedDigests, which is looked up solely by a non-empty digest.repo.
         .filter((d): d is string => typeof d === 'string' && d !== '')
         .map((d) => d.substring(d.indexOf('@') + 1)),
     );
@@ -2126,10 +2156,13 @@ class Docker<
     details,
     fromVersion,
     toVersion,
+    notify,
   }: RollbackTelemetryPayload) {
+    // Stryker disable next-line StringLiteral: an empty fallback reaches the reasonLabel || 'unspecified' default below.
     const reasonLabel = String(reason || 'unspecified')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
+      // Stryker disable next-line Regex: the replace above collapses every run of separators to one underscore, so at most one sits at each end and the single-underscore forms trim the same.
       .replace(/^_+|_+$/g, '')
       .slice(0, 63);
 
@@ -2142,6 +2175,18 @@ class Docker<
 
     const auditStatus = outcome === 'error' ? 'error' : outcome === 'success' ? 'success' : 'info';
     this.recordRollbackAudit(container, auditStatus, details, fromVersion, toVersion);
+
+    if (notify && outcome !== 'info') {
+      // Rollback audit rows run from the failing version to the restored one;
+      // the event names the restored version first, like the update events.
+      announceRollbackOutcome(outcome === 'success' ? 'rolled-back' : 'failed', {
+        container: container as RollbackEventContainer,
+        trigger: notify.trigger,
+        restoredVersion: toVersion ?? '',
+        attemptedVersion: fromVersion ?? '',
+        reason: notify.reason,
+      });
+    }
   }
 
   hasHealthcheckConfigured(containerSpec) {
@@ -2158,6 +2203,7 @@ class Docker<
 
   async waitForContainerHealthy(containerToCheck, containerName, logContainer, timeoutMs?) {
     const healthGateTimeoutMs =
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: a zero or negative timeout loses the Math.max against the positive default, so the default applies either way.
       Number.isFinite(timeoutMs) && timeoutMs > 0
         ? Math.max(NON_SELF_UPDATE_HEALTH_TIMEOUT_MS, timeoutMs)
         : NON_SELF_UPDATE_HEALTH_TIMEOUT_MS;
@@ -2251,14 +2297,17 @@ class Docker<
     let candidateWatcher: unknown;
     try {
       candidateWatcher = this.getWatcher(container);
+      // Stryker disable next-line BlockStatement: candidateWatcher is still undefined when the try throws, so an empty catch behaves the same.
     } catch {
       candidateWatcher = undefined;
     }
     if (!candidateWatcher) {
       return this.selfUpdateOrchestrator.classifySelfUpdate(container, undefined, 'authoritative');
     }
+    // Stryker disable next-line OptionalChaining: a null container returned as a peer at the image-name check above.
     const candidateRegistryId = container?.agent
-      ? `${container.agent}.docker.${container.watcher}`
+      ? // Stryker disable next-line StringLiteral: an agent-prefixed id and an empty one both fail the docker. prefix check in the two watcher predicates.
+        `${container.agent}.docker.${container.watcher}`
       : `docker.${container.watcher}`;
     if (!isDirectLocalDockerWatcher(candidateRegistryId, candidateWatcher)) {
       if (isTcpDockerWatcher(candidateRegistryId, candidateWatcher)) {
@@ -2299,7 +2348,9 @@ class Docker<
       );
     let selfId = '';
     try {
+      // Stryker disable next-line OptionalChaining: a null runtime throws a TypeError that the catch below turns into the same empty selfId.
       selfId = (await this.resolveAuthoritativeLocalDockerRuntime())?.identity.id.trim() ?? '';
+      // Stryker disable next-line BlockStatement: selfId is already '' when the try throws, so an empty catch behaves the same.
     } catch {
       selfId = '';
     }
@@ -2327,6 +2378,7 @@ class Docker<
     let identity: { id: string; name: string } | null;
     try {
       identity = await this.selfUpdateOrchestrator.resolveSelfContainerIdentity(watcher.dockerApi);
+      // Stryker disable next-line BlockStatement: an unassigned identity is undefined, and the !identity?.id check below returns null for it just like null.
     } catch {
       identity = null;
     }
@@ -2582,6 +2634,9 @@ class Docker<
     assertAdmittedDigest(container, outcome.imageIdentity, options !== undefined);
     // An approval that named a digest holds the install to that digest, whatever the tag is now.
     assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
+    // An agent pulls by tag from its own record, so the digest that arrived must be the one
+    // the controller dispatched.
+    assertDispatchedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
   }
 
@@ -2618,8 +2673,10 @@ class Docker<
       const imageWithoutDigest = imageReference.split('@', 1)[0];
       const parsedImage = parse(imageWithoutDigest);
       const referenceCandidates = this.getPulledImageRepositoryCandidates(parsedImage);
+      // Stryker disable next-line ArrayDeclaration: a junk fallback entry has no "@", so the separator guard below drops it.
       const matchingRepoDigests = (imageInspect?.RepoDigests ?? []).filter((repoDigest) => {
         const separatorIndex = repoDigest.indexOf('@');
+        // Stryker disable next-line ConditionalExpression,LogicalOperator,EqualityOperator,ArithmeticOperator,BlockStatement: an entry with no repo or no digest part still fails the checks after it, because the candidate list never holds an empty repo and the digest pattern needs at least one hex character.
         if (separatorIndex <= 0 || separatorIndex === repoDigest.length - 1) {
           return false;
         }
@@ -2627,6 +2684,7 @@ class Docker<
         const digest = repoDigest.substring(separatorIndex + 1);
         return referenceCandidates.includes(repo) && /^sha256:[0-9a-f]+$/i.test(digest);
       });
+      // Stryker disable next-line MethodExpression: the reference grammar's tag is \w-based, so a parsed tag never carries whitespace to trim.
       const tag = parsedImage.tag?.trim();
       // Which digest breaks a tie is the caller's to say. The update path has
       // the candidate the watcher resolved for this container; a rollback has
@@ -2738,8 +2796,10 @@ class Docker<
         const registry = this.resolveRegistryManager(container, logContainer, {
           allowAnonymousFallback: true,
         });
+        // Stryker disable next-line ConditionalExpression,LogicalOperator: a missing registry or lookup method throws a TypeError that the catch below swallows, same as skipping the call.
         if (registry && typeof registry.getImageManifestDigest === 'function') {
           const manifest = await registry.getImageManifestDigest(lookupImage);
+          // Stryker disable next-line ConditionalExpression,OptionalChaining: a missing manifest or digest throws or matches nothing, and the catch below swallows it, same as skipping the lookup.
           if (typeof manifest?.digest === 'string') {
             const resolved = candidates.find(
               (candidate) => digestOf(candidate) === manifest.digest,
@@ -3251,6 +3311,7 @@ class Docker<
         bypassGlobalCap: exclusiveUpdate,
         exclusive: exclusiveUpdate,
         skipLifecycleGate: options?.lifecycleAlreadyAcquired === true,
+        // Stryker disable next-line ConditionalExpression: skipUpdateLocks is only read when skipLifecycleGate is true, which is the same condition.
         skipUpdateLocks: options?.lifecycleAlreadyAcquired === true,
         retainExclusiveOnResult: (result) =>
           selfUpdate && result === true && exclusiveUpdateOperationId

@@ -1,4 +1,4 @@
-import { FileImageListError, parseImageListFile } from './file-entries.js';
+import { FileImageListError, inspectImageListFile, parseImageListFile } from './file-entries.js';
 
 function errorsFor(content: string): string[] {
   try {
@@ -132,5 +132,32 @@ describe('parseImageListFile', () => {
     expect(errorsFor('- nginx:1.25\n- nginx:1.26\n- image: nginx:1.27\n  name: other')).toEqual([
       'entry 2: name "nginx" is already used, set a unique name',
     ]);
+  });
+});
+
+describe('inspectImageListFile', () => {
+  test('reports problems by zero-based entry position and keeps the raw entries', () => {
+    const result = inspectImageListFile('- nginx:1.25\n- colour: red\n- nginx:1.26\n');
+
+    expect(result.rawEntries).toEqual(['nginx:1.25', { colour: 'red' }, 'nginx:1.26']);
+    expect(result.problems).toEqual([
+      { index: 1, message: 'unknown field "colour"' },
+      { index: 1, message: 'image is required and must be a string' },
+      { index: 2, message: 'name "nginx" is already used, set a unique name' },
+    ]);
+  });
+
+  test('reports a file-level problem without a position or raw entries', () => {
+    expect(inspectImageListFile('images: []')).toEqual({
+      entries: [],
+      problems: [{ message: 'the file must contain a YAML list of images' }],
+    });
+  });
+
+  test('returns every entry when the file is valid', () => {
+    const result = inspectImageListFile('- redis:7');
+
+    expect(result.problems).toEqual([]);
+    expect(result.entries).toEqual([{ name: 'redis', image: 'redis:7', labels: {} }]);
   });
 });

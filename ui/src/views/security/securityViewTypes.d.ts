@@ -11,6 +11,8 @@ export interface Vulnerability {
   primaryUrl?: string;
   image: string;
   publishedDate: string;
+  /** Set when the CVE is in the CISA KEV catalog. */
+  kev?: boolean;
 }
 
 export interface SeveritySummaryCounts {

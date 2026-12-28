@@ -1,5 +1,6 @@
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, nextTick } from 'vue';
+import { DEFAULTS } from '@/preferences/schema';
 import { preferences } from '@/preferences/store';
 import {
   DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
@@ -690,11 +691,11 @@ describe('resetAll', () => {
     await settle();
 
     expect(state.gridInstanceKey.value).toBe(1);
-    expect(state.widgetOrder.value).toEqual([...DASHBOARD_WIDGET_IDS]);
+    expect(state.widgetOrder.value).toEqual(DEFAULTS.dashboard.widgetOrder);
     expect(state.hiddenWidgets.value).toEqual([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS]);
     expect(preferences.dashboard.hiddenWidgets).toEqual([...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS]);
-    expect(preferences.dashboard.widgetOrder).toEqual([...DASHBOARD_WIDGET_IDS]);
-    expect(state.layout.value.map((item) => item.i)).toEqual([...DASHBOARD_WIDGET_IDS]);
+    expect(preferences.dashboard.widgetOrder).toEqual(DEFAULTS.dashboard.widgetOrder);
+    expect(state.layout.value.map((item) => item.i)).toEqual(DEFAULTS.dashboard.widgetOrder);
   });
 
   it('keeps reacting to order changes afterwards', async () => {

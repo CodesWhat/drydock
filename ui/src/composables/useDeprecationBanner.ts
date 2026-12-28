@@ -20,6 +20,11 @@ export interface DeprecationBanner {
 export function useDeprecationBanner(storageKey: string): DeprecationBanner {
   const detected = ref(false);
   const hiddenForSession = ref(false);
+  try {
+    hiddenForSession.value = sessionStorage.getItem(storageKey) === 'true';
+  } catch {
+    // Storage may be blocked. The open view still supports dismissal.
+  }
   const hiddenPermanently = useStorageRef<boolean>(
     storageKey,
     false,
@@ -32,6 +37,11 @@ export function useDeprecationBanner(storageKey: string): DeprecationBanner {
 
   function dismissForSession() {
     hiddenForSession.value = true;
+    try {
+      sessionStorage.setItem(storageKey, 'true');
+    } catch {
+      // Keep the in-memory dismissal.
+    }
   }
 
   function dismissPermanently() {

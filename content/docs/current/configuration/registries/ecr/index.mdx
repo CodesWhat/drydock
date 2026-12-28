@@ -17,6 +17,13 @@ The `ecr` registry lets you configure [ECR](https://aws.amazon.com/ecr/) integra
 | `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCESSKEYID` | ⚪ | A valid AWS Access Key Id (required for private images) | [Standard AWS Credentials](https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html) | |
 | `DD_REGISTRY_ECR_{REGISTRY_NAME}_SECRETACCESSKEY` | ⚪ | A valid AWS Secret Access Key (required for private images) | [Standard AWS Credentials](https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html) | |
 | `DD_REGISTRY_ECR_{REGISTRY_NAME}_REGION` | ⚪ | A valid AWS Region Code (required for private images) | [AWS Region list](https://docs.aws.amazon.com/general/latest/gr/rande.html#regional-endpoints) | |
+| `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID` | ⚪ | AWS account ID that owns the registry, used to scope registry webhooks to it (needs `REGION`) | 12 digit AWS account ID | Any ECR host |
+
+### Webhook scoping
+
+A registry webhook for `ecr` can only refresh containers on the registries the configured `ecr` components cover. With `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID` set, a component covers exactly one registry host, `<account>.dkr.ecr.<region>.amazonaws.com`, built from the account and the configured region. Without it the component covers every ECR host, which is the previous behavior, and drydock logs a warning the first time an ECR webhook arrives. Once the component has authorized, the warning names the account AWS reported and the exact value to set, for example `DD_REGISTRY_ECR_PRIVATE_ACCOUNTID=123456789012`.
+
+drydock never pins on that reported account by itself. The IAM user's own account is not necessarily where your images live, because ECR allows pulling across accounts. If your containers pull from a different AWS account than the IAM user belongs to, set `ACCOUNTID` to the account that owns the images. Webhooks for those images keep working unchanged until you do.
 
 <Callout type="warn">The AmazonEC2ContainerRegistryReadOnly Policy (or higher) must be attached to the AWS IAM User.</Callout>
 

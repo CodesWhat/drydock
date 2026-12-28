@@ -1,6 +1,8 @@
 import axios from 'axios';
-import { ddEnvVars } from '../../../configuration/index.js';
+import { ddEnvVars, getVersion } from '../../../configuration/index.js';
 import Ghcr from './Ghcr.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 vi.mock('axios');
 vi.mock('../../token-bucket.js', () => ({
@@ -89,7 +91,10 @@ describe('Ghcr mutation pins', () => {
         { headers: {}, url: 'https://ghcr.io/v2/user/repo/manifests/latest' },
       );
       const [request] = axiosMock.mock.calls[0];
-      expect(request.headers).toStrictEqual({ Accept: 'application/json' });
+      expect(request.headers).toStrictEqual({
+        Accept: 'application/json',
+        'User-Agent': USER_AGENT,
+      });
     });
 
     test('Bearer challenge options expose the same credentials as authenticate', () => {
@@ -132,29 +137,20 @@ describe('Ghcr mutation pins', () => {
       expect(new URL(request.url).hostname).toBe('api.github.com');
       expect(request.headers).toStrictEqual({
         Accept: 'application/vnd.github+json',
+        'User-Agent': USER_AGENT,
         Authorization: `Bearer ${secret}`,
       });
     });
 
     test.each([
-      ['an empty token', { username: 'u'.repeat(10), token: '' }],
-      ['a non-string token', { username: 'u'.repeat(10), token: 12345 }],
-    ])('omits the Authorization header for %s', async (_label, config) => {
+      ['an empty token', { token: '' }],
+      ['blank credentials', { token: '  ' }],
+      ['a non-string token', { token: 12345 }],
+      ['no configuration', undefined],
+    ])('skips the package lookup for %s', async (_label, config) => {
       ghcr.configuration = config;
-      axiosMock.mockResolvedValueOnce({ data: [version(['1.0.0'], '2026-01-01T00:00:00.000Z')] });
-      await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0');
-      expect(axiosMock.mock.calls[0][0].headers).toStrictEqual({
-        Accept: 'application/vnd.github+json',
-      });
-    });
-
-    test('omits the Authorization header when no configuration is loaded', async () => {
-      ghcr.configuration = undefined;
-      axiosMock.mockResolvedValueOnce({ data: [version(['1.0.0'], '2026-01-01T00:00:00.000Z')] });
-      await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0');
-      expect(axiosMock.mock.calls[0][0].headers).toStrictEqual({
-        Accept: 'application/vnd.github+json',
-      });
+      expect(await ghcr.getImagePublishedAt({ name: 'acme/widgets' }, '1.0.0')).toBeUndefined();
+      expect(axiosMock).not.toHaveBeenCalled();
     });
 
     test('looks up the explicit tag rather than the image tag, and ignores an empty explicit tag', async () => {

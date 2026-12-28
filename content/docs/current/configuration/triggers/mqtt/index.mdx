@@ -57,7 +57,9 @@ container's display name, its model is the image name, and `via_device` points
 at the `drydock` device, so Home Assistant nests the containers under drydock on
 the integration page. The drydock-level entities stay where they were: global
 container counts, per-watcher counts, and watcher running status all remain on
-the `drydock` device.
+the `drydock` device. The counts and update status cover only the containers the
+trigger includes, so a container excluded by this trigger's include or exclude
+settings is left out of them.
 
 **Migration is automatic and keeps your history.** The discovery config topic and
 the `unique_id` are unchanged by this, so the retained payload drydock publishes

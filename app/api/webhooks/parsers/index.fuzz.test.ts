@@ -13,7 +13,7 @@ import { extractImageFromRepositoryUrl, splitSubjectImageAndTag } from './shared
 
 const prototypeKeysBefore = Object.getOwnPropertyNames(Object.prototype).sort();
 
-const PROVIDERS = ['dockerhub', 'ghcr', 'harbor', 'quay', 'acr', 'ecr'];
+const PROVIDERS = ['dockerhub', 'ghcr', 'harbor', 'quay', 'acr', 'ecr', 'distribution'];
 const parsers = {
   dockerhub: parseDockerHubWebhookPayload,
   ghcr: parseGhcrWebhookPayload,
@@ -111,8 +111,12 @@ describe('registry webhook parser fuzz tests', () => {
       const result = parseRegistryWebhookPayload(payload);
       if (result !== undefined) {
         expect(PROVIDERS).toContain(result.provider);
-        expect(result.references.length).toBeGreaterThan(0);
-        expectCleanReferences(result.references);
+        // A distribution envelope with no push is recognized with no references, and a
+        // digest-only push has an empty tag; distribution.fuzz.test.ts covers that shape.
+        if (result.provider !== 'distribution') {
+          expect(result.references.length).toBeGreaterThan(0);
+          expectCleanReferences(result.references);
+        }
       }
     },
   );

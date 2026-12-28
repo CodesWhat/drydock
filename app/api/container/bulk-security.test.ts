@@ -7,11 +7,14 @@ import {
   isContainerScanning,
 } from '../../security/scan-state.js';
 import { createMockResponse } from '../../test/helpers.js';
-import { createBulkSecurityHandlers, MAX_CONCURRENT_BULK_SCANS } from './bulk-security.js';
+import { createBulkSecurityHandlers } from './bulk-security.js';
 
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const BOUND_DIGEST = `sha256:${'b'.repeat(64)}`;
+
+// The DD_SECURITY_SCAN_CONCURRENCY default the harness configures.
+const MAX_CONCURRENT_BULK_SCANS = 4;
 
 function createContainer(overrides: Record<string, unknown> = {}) {
   return {
@@ -53,7 +56,9 @@ function createScanResult(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function createHarness(options: { containers?: Record<string, unknown>[] } = {}) {
+function createHarness(
+  options: { containers?: Record<string, unknown>[]; concurrency?: number } = {},
+) {
   const containers = (options.containers ?? [createContainer()]).map((c) => createContainer(c));
 
   const storeContainer = {
@@ -74,6 +79,7 @@ function createHarness(options: { containers?: Record<string, unknown>[] } = {})
     getSecurityConfiguration: vi.fn(() => ({
       enabled: true,
       scanner: 'trivy',
+      scan: { concurrency: options.concurrency ?? MAX_CONCURRENT_BULK_SCANS },
       signature: { verify: false },
       sbom: { enabled: false, formats: [] as ('spdx-json' | 'cyclonedx-json')[] },
     })),
@@ -233,6 +239,7 @@ describe('api/container/bulk-security', () => {
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith({
           error: 'requestId must be 32 lowercase hexadecimal characters',
+          code: 'bad-request',
         });
         expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
       },
@@ -243,6 +250,7 @@ describe('api/container/bulk-security', () => {
       harness.deps.getSecurityConfiguration.mockReturnValueOnce({
         enabled: false,
         scanner: 'trivy',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -250,7 +258,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
     });
 
     test('accepts a Grype scanner', async () => {
@@ -258,6 +269,7 @@ describe('api/container/bulk-security', () => {
       harness.deps.getSecurityConfiguration.mockReturnValueOnce({
         enabled: true,
         scanner: 'grype',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -272,7 +284,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers, []);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Request body must be a JSON object' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Request body must be a JSON object',
+        code: 'bad-request',
+      });
     });
 
     test('returns 400 for unknown request body keys', async () => {
@@ -282,6 +297,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unknown request properties: unknownKey',
+        code: 'bad-request',
       });
     });
 
@@ -290,7 +306,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers, { containerIds: 'c1' });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'containerIds must be an array of strings' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'containerIds must be an array of strings',
+        code: 'bad-request',
+      });
     });
 
     test('returns 400 when containerIds contains empty string', async () => {
@@ -300,6 +319,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
     });
 
@@ -310,6 +330,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'severity must be one of: critical, high, all',
+        code: 'bad-request',
       });
     });
 
@@ -320,7 +341,10 @@ describe('api/container/bulk-security', () => {
       const { res } = await callScanAll(harness.handlers, { containerIds: ['unknown-id'] });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unknown container id: unknown-id' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unknown container id: unknown-id',
+        code: 'bad-request',
+      });
     });
 
     test('returns 400 when containerIds exceeds 200 entries', async () => {
@@ -332,6 +356,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must contain at most 200 entries',
+        code: 'bad-request',
       });
     });
 
@@ -357,6 +382,7 @@ describe('api/container/bulk-security', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must contain at most 200 entries',
+        code: 'bad-request',
       });
     });
   });
@@ -922,9 +948,37 @@ describe('api/container/bulk-security', () => {
   });
 
   describe('concurrency', () => {
-    test('MAX_CONCURRENT_BULK_SCANS is exported and equals 4', () => {
-      expect(MAX_CONCURRENT_BULK_SCANS).toBe(4);
-    });
+    test.each([
+      { configured: 1, expectedMax: 1 },
+      { configured: 2, expectedMax: 2 },
+      { configured: 0, expectedMax: 1 },
+    ])(
+      'respects a configured scan concurrency of $configured (max in flight $expectedMax)',
+      async ({ configured, expectedMax }) => {
+        const totalContainers = 5;
+        const containers = Array.from({ length: totalContainers }, (_, i) => ({
+          id: `c${i + 1}`,
+          name: `container-${i + 1}`,
+        }));
+        const harness = createHarness({ containers, concurrency: configured });
+
+        let maxConcurrent = 0;
+        let currentConcurrent = 0;
+        harness.deps.scanImageForVulnerabilities.mockImplementation(async () => {
+          currentConcurrent += 1;
+          maxConcurrent = Math.max(maxConcurrent, currentConcurrent);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          currentConcurrent -= 1;
+          return createScanResult();
+        });
+
+        await callScanAll(harness.handlers);
+        await waitForCycleComplete(harness.deps);
+
+        expect(maxConcurrent).toBe(expectedMax);
+        expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(totalContainers);
+      },
+    );
 
     test('does not exceed MAX_CONCURRENT_BULK_SCANS simultaneous scans', async () => {
       const totalContainers = MAX_CONCURRENT_BULK_SCANS + 2; // 6 containers
@@ -1487,6 +1541,141 @@ describe('api/container/bulk-security', () => {
     });
   });
 
+  describe('digest dedupe', () => {
+    const SHARED_DIGEST = `sha256:${'d'.repeat(64)}`;
+
+    function sharedDigestContainers() {
+      return [
+        { id: 'c1', name: 'server', image: tagOnlyImage({ value: SHARED_DIGEST }) },
+        { id: 'c2', name: 'worker', image: tagOnlyImage({ value: SHARED_DIGEST }) },
+      ];
+    }
+
+    // Stands in for scan.ts scanImageWithDedup: one scanner run per digest key, shared by
+    // every caller, which is the contract the bulk handler relies on.
+    function addSharingDedupe(harness: ReturnType<typeof createHarness>) {
+      const runs = new Map<string, Promise<unknown>>();
+      const dedupe = vi.fn(async (options: any) => {
+        let run = runs.get(options.digest);
+        if (!run) {
+          run = harness.deps.scanImageForVulnerabilities({
+            image: options.image,
+            auth: options.auth,
+          });
+          runs.set(options.digest, run);
+        }
+        return { scanResult: await run, fromCache: false };
+      });
+      const getScanIntervalMs = vi.fn(() => 86_400_000);
+      const sharing = {
+        ...harness.deps,
+        scanImageWithDedup: dedupe,
+        getScanIntervalMs,
+      };
+      return { dedupe, getScanIntervalMs, handlers: createBulkSecurityHandlers(sharing as any) };
+    }
+
+    test('two containers on one digest run the scanner once and both get the result', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers() });
+      const { handlers } = addSharingDedupe(harness);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
+        }),
+      );
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+      const written = harness.storeContainer.updateContainer.mock.calls.map((call) => call[0]);
+      expect(written.map((c: any) => c.id).sort()).toEqual(['c1', 'c2']);
+      for (const container of written) {
+        expect(container.security.scan).toMatchObject({
+          status: 'blocked',
+          imageDigest: SHARED_DIGEST,
+          image: 'my-registry/test/app:1.2.3',
+        });
+      }
+    });
+
+    test('still fires progress, alerts and completion per container', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers() });
+      const { handlers } = addSharingDedupe(harness);
+      harness.deps.scanImageForVulnerabilities.mockResolvedValue(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+        }),
+      );
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.broadcastScanStarted).toHaveBeenCalledTimes(2);
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledTimes(2);
+      expect(harness.deps.emitSecurityAlert).toHaveBeenCalledTimes(2);
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 2, alertCount: 2 }),
+      );
+    });
+
+    test('reuses the cache under the scheduled interval and fingerprint rules', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers().slice(0, 1) });
+      const { dedupe, getScanIntervalMs, handlers } = addSharingDedupe(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(getScanIntervalMs).toHaveBeenCalled();
+      expect(dedupe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          digest: SHARED_DIGEST,
+          image: `my-registry/test/app@${SHARED_DIGEST}`,
+          trivyDbUpdatedAt: '2026-04-01T00:00:00.000Z',
+        }),
+        86_400_000,
+      );
+      const options = dedupe.mock.calls[0][0];
+      expect(options.reuseCachedResult).not.toBe(false);
+      // the dedupe writes the digest cache itself
+      expect(harness.deps.updateDigestScanCache).not.toHaveBeenCalled();
+    });
+
+    test('still scans when the scanner database status cannot be read, and never reuses the cache without an interval', async () => {
+      const harness = createHarness({ containers: sharedDigestContainers().slice(0, 1) });
+      harness.deps.getTrivyDatabaseStatus.mockRejectedValue(new Error('status unavailable'));
+      const { dedupe } = addSharingDedupe(harness);
+      const withoutInterval = createBulkSecurityHandlers({
+        ...harness.deps,
+        scanImageWithDedup: dedupe,
+      } as any);
+
+      await callScanAll(withoutInterval);
+      await waitForCycleComplete(harness.deps);
+
+      expect(dedupe).toHaveBeenCalledWith(
+        expect.objectContaining({ digest: SHARED_DIGEST, trivyDbUpdatedAt: undefined }),
+        0,
+      );
+      expect(harness.storeContainer.updateContainer).toHaveBeenCalledTimes(1);
+    });
+
+    test('skips a container without a pinned digest instead of scanning it', async () => {
+      const harness = createHarness({
+        containers: [{ id: 'c1', name: 'nginx', image: tagOnlyImage({ value: '1.2.3' }) }],
+      });
+      const { dedupe, handlers } = addSharingDedupe(harness);
+
+      await callScanAll(handlers);
+      await waitForCycleComplete(harness.deps);
+
+      expect(dedupe).not.toHaveBeenCalled();
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+    });
+  });
+
   describe('rate limiter wiring', () => {
     test('createBulkSecurityHandlers returns a scanAll handler function', () => {
       const harness = createHarness();
@@ -1749,7 +1938,10 @@ describe('api/container/bulk-security mutation guards', () => {
       const { res } = await callScanAll(harness.handlers, body);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Request body must be a JSON object' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Request body must be a JSON object',
+        code: 'bad-request',
+      });
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
@@ -1758,7 +1950,10 @@ describe('api/container/bulk-security mutation guards', () => {
       const { res } = await callScanAll(harness.handlers, { first: 1, second: 2, severity: 'all' });
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unknown request properties: first, second' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unknown request properties: first, second',
+        code: 'bad-request',
+      });
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
@@ -1774,6 +1969,7 @@ describe('api/container/bulk-security mutation guards', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
       expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
@@ -1869,7 +2065,7 @@ describe('api/container/bulk-security mutation guards', () => {
   });
 
   describe('discarded scan results', () => {
-    test('a scan that is not bound to a running digest is discarded and reported', async () => {
+    test('a container with no pinned digest is skipped with a reason before scanning', async () => {
       const harness = createHarness({ containers: [{ id: 'c1', image: tagOnlyImage() }] });
       harness.deps.scanImageForVulnerabilities.mockResolvedValue(
         createScanResult({
@@ -1881,10 +2077,36 @@ describe('api/container/bulk-security mutation guards', () => {
       await waitForCycleComplete(harness.deps);
 
       expect(harness.deps.log.info).toHaveBeenCalledWith(
-        'Bulk scan result for container c1 discarded (scan not bound to the running image)',
+        'Bulk scan skipped for container c1 (image-not-pinned)',
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanStarted).not.toHaveBeenCalled();
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith(
+        'c1',
+        'skipped',
+        expect.any(String),
+      );
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 0 }),
       );
       expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
       expect(harness.deps.emitSecurityAlert).not.toHaveBeenCalled();
+    });
+
+    test('a skipped container still counts toward the request progress', async () => {
+      const requestId = 'd'.repeat(32);
+      const harness = createHarness({ containers: [{ id: 'c1', image: tagOnlyImage() }] });
+
+      await callScanAll(harness.handlers, { requestId });
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith(
+        'c1',
+        'skipped',
+        expect.any(String),
+        { requestId, completedCount: 1, scheduledCount: 1 },
+      );
+      expect(harness.deps.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
     test('a scan whose image was replaced while it ran is discarded and reported', async () => {

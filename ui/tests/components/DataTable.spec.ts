@@ -1566,12 +1566,14 @@ describe('DataTable', () => {
 
       it('stays in table mode when viewport width is >= 640', async () => {
         const w = await mountAtWidth(800);
+        expect(w.classes()).toContain('dd-border');
         expect(w.find('table').exists()).toBe(true);
         expect(w.find('ul[role="list"]').exists()).toBe(false);
       });
 
       it('forces card rendering at wide widths when preferCards is true', async () => {
         const w = await mountAtWidth(800, { preferCards: true });
+        expect(w.classes()).not.toContain('dd-border');
         expect(w.find('table').exists()).toBe(false);
         expect(w.find('ul[role="list"]').exists()).toBe(true);
       });
@@ -2024,7 +2026,7 @@ describe('DataTable', () => {
         expect(list.classes()).toContain('grid');
         expect(list.classes()).not.toContain('flex');
         expect(list.attributes('style')).toContain('grid-template-columns');
-        expect(list.attributes('style')).toContain('minmax(18rem, 1fr)');
+        expect(list.attributes('style')).toContain('minmax(min(100%, 18rem), 1fr)');
         expect(list.attributes('style')).toContain('grid-auto-rows: 1fr');
         expect(w.findAll('[data-test="dd-card"]')[0].classes()).toContain('h-full');
       });

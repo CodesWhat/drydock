@@ -377,12 +377,12 @@ test.each([
   {
     displayIcon: 'sh:nextcloud',
     expectedPicture:
-      'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+      'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   },
   {
     displayIcon: 'hl:nextcloud',
     expectedPicture:
-      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@46b860c70e866212311aef2f98da3775c17f5068/png/nextcloud.png',
+      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@a3b1928ca23eb004d33577c7473474aeb0d58bef/png/nextcloud.png',
   },
   {
     displayIcon: 'si:nextcloud',
@@ -430,7 +430,7 @@ test('addContainerSensor should strip file extension from icon slug', async () =
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -447,7 +447,7 @@ test('addContainerSensor should ignore empty dd.display.picture', async () => {
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -464,7 +464,7 @@ test('addContainerSensor should ignore non-URL dd.display.picture', async () => 
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -496,7 +496,7 @@ test('addContainerSensor should ignore removed wud.display.picture', async () =>
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -514,7 +514,7 @@ test('addContainerSensor should not fall through to wud.display.picture for an e
   const discoveryCall = mqttClientMock.publish.mock.calls[0];
   const discoveryPayload = JSON.parse(discoveryCall[1]);
   expect(discoveryPayload.entity_picture).toBe(
-    'https://cdn.jsdelivr.net/gh/selfhst/icons@47eb6b11d006d7708fad53f4893048c0d515117a/png/nextcloud.png',
+    'https://cdn.jsdelivr.net/gh/selfhst/icons@16e26c975c6c7f7ef8ac225272d755de9cac0238/png/nextcloud.png',
   );
 });
 
@@ -830,9 +830,9 @@ test.each(containerData)(
   },
 );
 
-test('updateContainerSensors should use container count queries instead of full list cloning', async () => {
+test('updateContainerSensors should read the uncloned container view instead of full list cloning', async () => {
   const getContainersSpy = vi.spyOn(containerStore, 'getContainers');
-  const getContainerCountSpy = vi.spyOn(containerStore, 'getContainerCount');
+  const getContainersRawSpy = vi.spyOn(containerStore, 'getContainersRaw').mockReturnValue([]);
 
   await hass.updateContainerSensors({
     name: 'container-name',
@@ -840,13 +840,8 @@ test('updateContainerSensors should use container count queries instead of full 
     displayIcon: 'mdi:docker',
   });
 
-  expect(getContainerCountSpy).toHaveBeenCalledWith();
-  expect(getContainerCountSpy).toHaveBeenCalledWith({ updateAvailable: true });
-  expect(getContainerCountSpy).toHaveBeenCalledWith({ watcher: 'watcher-name' });
-  expect(getContainerCountSpy).toHaveBeenCalledWith({
-    watcher: 'watcher-name',
-    updateAvailable: true,
-  });
+  expect(getContainersRawSpy).toHaveBeenCalledWith();
+  expect(getContainersRawSpy).toHaveBeenCalledWith({ watcher: 'watcher-name' });
   expect(getContainersSpy).not.toHaveBeenCalled();
 });
 
@@ -873,7 +868,11 @@ test('updateContainerSensors serializes retained aggregate snapshots across cont
     retainedTotalCounts.push(Number(value));
   });
   let containerCount = 1;
-  vi.spyOn(containerStore, 'getContainerCount').mockImplementation(() => containerCount);
+  vi.spyOn(containerStore, 'getContainersRaw').mockImplementation((() =>
+    Array.from({ length: containerCount }, (_, index) => ({
+      id: `c${index}`,
+      watcher: 'local',
+    }))) as any);
 
   const firstUpdate = hass.updateContainerSensors({ name: 'first', watcher: 'local' });
   await firstPublishStarted;
@@ -2488,25 +2487,28 @@ describe('agenttopicsegment flag', () => {
 
   describe('watcher count scoping', () => {
     test('flag OFF — watcher counts sum across all agents (legacy behavior)', async () => {
-      const getContainerCountSpy = vi.spyOn(containerStore, 'getContainerCount').mockReturnValue(3);
+      const getContainersRawSpy = vi.spyOn(containerStore, 'getContainersRaw').mockReturnValue([
+        { id: 'c1', watcher: 'local', agent: 'ml', updateAvailable: false },
+        { id: 'c2', watcher: 'local', agent: 'edge', updateAvailable: true },
+        { id: 'c3', watcher: 'local', agent: undefined, updateAvailable: true },
+      ] as any);
       vi.spyOn(containerStore, 'getContainers');
       const hassOff = makeHass(false);
+      let watcherTotal: string | undefined;
+      let watcherUpdates: string | undefined;
+      mqttClientAgentMock.publish.mockImplementation((topic: string, value: string) => {
+        if (topic === 'topic/local/total_count') watcherTotal = value;
+        if (topic === 'topic/local/update_count') watcherUpdates = value;
+      });
       await hassOff.updateContainerSensors({
         name: 'nginx',
         watcher: 'local',
         agent: 'ml',
       });
-      // Should use getContainerCount, NOT getContainers for watcher scoping
-      expect(getContainerCountSpy).toHaveBeenCalledWith({ watcher: 'local' });
-      expect(getContainerCountSpy).toHaveBeenCalledWith({
-        watcher: 'local',
-        updateAvailable: true,
-      });
-      // In flag-off mode, counts come from getContainerCount only
-      const countCalls = getContainerCountSpy.mock.calls;
-      expect(
-        countCalls.some((c) => JSON.stringify(c[0]) === JSON.stringify({ watcher: 'local' })),
-      ).toBe(true);
+      // Uses the uncloned view, NOT getContainers, and does not scope by agent
+      expect(getContainersRawSpy).toHaveBeenCalledWith({ watcher: 'local' });
+      expect(watcherTotal).toBe('3');
+      expect(watcherUpdates).toBe('2');
     });
 
     test('flag ON — watcher counts are scoped to agent via the uncloned getContainersRaw view', async () => {
@@ -4181,5 +4183,297 @@ describe('devicepercontainer flag', () => {
     for (const device of devices) {
       expect(device).toStrictEqual(DRYDOCK_DEVICE);
     }
+  });
+});
+
+describe('hass aggregate update count follows container lifecycle events', () => {
+  type FakeContainer = {
+    id: string;
+    name: string;
+    watcher: string;
+    updateAvailable: boolean;
+    replacementExpected?: boolean;
+  };
+
+  let aggregateClient: { publish: ReturnType<typeof vi.fn> };
+  let fakeStore: Map<string, FakeContainer>;
+  let excludedNames: Set<string>;
+
+  function callbackOf(register: unknown) {
+    return (register as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0] as (
+      container: FakeContainer,
+    ) => Promise<void>;
+  }
+
+  function lastPublished(topic: string): string | undefined {
+    const calls = aggregateClient.publish.mock.calls.filter(([t]) => t === topic);
+    return calls.at(-1)?.[1];
+  }
+
+  function seed(...containers: FakeContainer[]) {
+    for (const container of containers) {
+      fakeStore.set(container.id, container);
+    }
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    fakeStore = new Map();
+    aggregateClient = { publish: vi.fn(() => {}) };
+    excludedNames = new Set();
+    vi.spyOn(containerStore, 'getContainersRaw').mockImplementation(((
+      query: { watcher?: string } = {},
+    ) =>
+      [...fakeStore.values()].filter(
+        (c) => query.watcher === undefined || c.watcher === query.watcher,
+      )) as any);
+    // The constructor registers the container event callbacks the tests fire.
+    new Hass({
+      client: aggregateClient,
+      configuration: { topic: 'topic', hass: { discovery: false, prefix: 'homeassistant' } },
+      log,
+      isContainerAllowed: (c: FakeContainer) => !excludedNames.has(c.name),
+    });
+  });
+
+  test('an excluded container with an update does not count', async () => {
+    const added = callbackOf(registerContainerAdded);
+    excludedNames.add('skipped');
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: false },
+      { id: 'b', name: 'skipped', watcher: 'local', updateAvailable: true },
+    );
+
+    await added(fakeStore.get('a')!);
+
+    expect(lastPublished('topic/total_count')).toBe('1');
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+    expect(lastPublished('topic/local/total_count')).toBe('1');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/local/update_status')).toBe('false');
+  });
+
+  test('a container flipping from allowed to excluded drops the counts', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    expect(lastPublished('topic/total_count')).toBe('2');
+    expect(lastPublished('topic/update_count')).toBe('2');
+
+    // The first event for the now-excluded container runs the one-time cleanup,
+    // which refreshes the aggregates without it.
+    excludedNames.add('db');
+    await updated(fakeStore.get('b')!);
+
+    expect(lastPublished('topic/total_count')).toBe('1');
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/local/total_count')).toBe('1');
+    expect(lastPublished('topic/local/update_count')).toBe('1');
+
+    // A later event for the same excluded container does not repeat the removal.
+    const publishesBefore = aggregateClient.publish.mock.calls.length;
+    await updated(fakeStore.get('b')!);
+    expect(aggregateClient.publish.mock.calls.length).toBe(publishesBefore);
+  });
+
+  test('per-watcher sensors leave out excluded containers while other watchers are unaffected', async () => {
+    const added = callbackOf(registerContainerAdded);
+    excludedNames.add('skipped');
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'skipped', watcher: 'local', updateAvailable: true },
+      { id: 'c', name: 'db', watcher: 'remote', updateAvailable: true },
+    );
+
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('c')!);
+
+    expect(lastPublished('topic/total_count')).toBe('2');
+    expect(lastPublished('topic/update_count')).toBe('2');
+    expect(lastPublished('topic/local/total_count')).toBe('1');
+    expect(lastPublished('topic/local/update_count')).toBe('1');
+    expect(lastPublished('topic/remote/total_count')).toBe('1');
+    expect(lastPublished('topic/remote/update_count')).toBe('1');
+  });
+
+  test('two containers with updates publish update_count 2 and status true, globally and per watcher', async () => {
+    const added = callbackOf(registerContainerAdded);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+
+    expect(lastPublished('topic/update_count')).toBe('2');
+    expect(lastPublished('topic/update_status')).toBe('true');
+    expect(lastPublished('topic/local/update_count')).toBe('2');
+    expect(lastPublished('topic/local/update_status')).toBe('true');
+  });
+
+  test('a watch result that clears one container update republishes the count as 1', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+
+    // The store row changes first, then the store emits containerUpdated.
+    const cleared = { ...fakeStore.get('a')!, updateAvailable: false };
+    fakeStore.set('a', cleared);
+    await updated(cleared);
+
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+    expect(lastPublished('topic/local/update_count')).toBe('1');
+    expect(lastPublished('topic/local/update_status')).toBe('true');
+  });
+
+  test('a new update appearing on a watched container republishes a higher count', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed({ id: 'a', name: 'web', watcher: 'local', updateAvailable: false });
+    await added(fakeStore.get('a')!);
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+
+    const flagged = { ...fakeStore.get('a')!, updateAvailable: true };
+    fakeStore.set('a', flagged);
+    await updated(flagged);
+
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+  });
+
+  test('a recreate after an update (old id removed, new id added clean) ends at 0 and false', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const removed = callbackOf(registerContainerRemoved);
+    seed({ id: 'old', name: 'web', watcher: 'local', updateAvailable: true });
+    await added(fakeStore.get('old')!);
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+
+    // deleteContainer: row gone, then containerRemoved with replacementExpected.
+    const oldContainer = { ...fakeStore.get('old')!, replacementExpected: true };
+    fakeStore.delete('old');
+    await removed(oldContainer);
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+
+    // The recreated container comes in with no update pending.
+    const fresh = { id: 'new', name: 'web', watcher: 'local', updateAvailable: false };
+    fakeStore.set('new', fresh);
+    await added(fresh);
+
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+    expect(lastPublished('topic/total_count')).toBe('1');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/local/update_status')).toBe('false');
+    expect(lastPublished('topic/local/total_count')).toBe('1');
+  });
+
+  test('removing a container with a pending update (agent prune) drops the count', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const removed = callbackOf(registerContainerRemoved);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+
+    const gone = fakeStore.get('a')!;
+    fakeStore.delete('a');
+    await removed(gone);
+
+    expect(lastPublished('topic/update_count')).toBe('1');
+    expect(lastPublished('topic/update_status')).toBe('true');
+  });
+
+  test('per-watcher sensors count only their own watcher while the global sensors count all', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'remote', updateAvailable: true },
+      { id: 'c', name: 'cache', watcher: 'remote', updateAvailable: true },
+    );
+    await added(fakeStore.get('a')!);
+    await added(fakeStore.get('b')!);
+    await added(fakeStore.get('c')!);
+    expect(lastPublished('topic/update_count')).toBe('3');
+    expect(lastPublished('topic/local/update_count')).toBe('1');
+    expect(lastPublished('topic/remote/update_count')).toBe('2');
+
+    const cleared = { ...fakeStore.get('a')!, updateAvailable: false };
+    fakeStore.set('a', cleared);
+    await updated(cleared);
+
+    expect(lastPublished('topic/update_count')).toBe('2');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/local/update_status')).toBe('false');
+    expect(lastPublished('topic/remote/update_count')).toBe('2');
+    expect(lastPublished('topic/remote/update_status')).toBe('true');
+  });
+
+  test('concurrent events serialise through aggregateSensorSync and the final value is not stale', async () => {
+    const added = callbackOf(registerContainerAdded);
+    const updated = callbackOf(registerContainerUpdated);
+    const removed = callbackOf(registerContainerRemoved);
+    seed(
+      { id: 'a', name: 'web', watcher: 'local', updateAvailable: true },
+      { id: 'b', name: 'db', watcher: 'local', updateAvailable: true },
+    );
+
+    // Hold the first publish open so the later events queue behind it.
+    let releaseFirstPublish!: () => void;
+    const firstPublishGate = new Promise<void>((resolve) => {
+      releaseFirstPublish = resolve;
+    });
+    aggregateClient.publish.mockImplementationOnce(() => firstPublishGate);
+
+    const first = added(fakeStore.get('a')!);
+    await flushMicrotasks();
+
+    // While the first sync is stuck, the store moves on to its final state.
+    const cleared = { ...fakeStore.get('a')!, updateAvailable: false };
+    fakeStore.set('a', cleared);
+    const gone = fakeStore.get('b')!;
+    fakeStore.delete('b');
+    const second = updated(cleared);
+    const third = removed(gone);
+    await flushMicrotasks();
+
+    // Nothing from the queued events has published past the held first publish.
+    expect(aggregateClient.publish).toHaveBeenCalledTimes(1);
+
+    releaseFirstPublish();
+    await Promise.all([first, second, third]);
+
+    // Three syncs, six sensors each, never interleaved.
+    const aggregateOrder = aggregateClient.publish.mock.calls.map(([topic]) => topic);
+    const sensorSequence = [
+      'topic/total_count',
+      'topic/update_count',
+      'topic/update_status',
+      'topic/local/total_count',
+      'topic/local/update_count',
+      'topic/local/update_status',
+    ];
+    expect(aggregateOrder).toStrictEqual([...sensorSequence, ...sensorSequence, ...sensorSequence]);
+    expect(lastPublished('topic/update_count')).toBe('0');
+    expect(lastPublished('topic/update_status')).toBe('false');
+    expect(lastPublished('topic/local/update_count')).toBe('0');
+    expect(lastPublished('topic/total_count')).toBe('1');
   });
 });

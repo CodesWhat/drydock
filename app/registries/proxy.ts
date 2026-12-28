@@ -61,13 +61,8 @@ function matchesCidr(host: string, cidr: string): boolean {
   const [address, prefixText, ...extra] = cidr.split('/');
   const hostFamily = net.isIP(host);
   const family = net.isIP(address);
-  if (
-    !hostFamily ||
-    !family ||
-    hostFamily !== family ||
-    extra.length > 0 ||
-    !/^\d+$/.test(prefixText)
-  ) {
+  if (!family || hostFamily !== family) return false;
+  if (extra.length > 0 || !/^\d+$/.test(prefixText)) {
     return false;
   }
   const prefix = Number(prefixText);
@@ -77,6 +72,15 @@ function matchesCidr(host: string, cidr: string): boolean {
   const list = new net.BlockList();
   list.addSubnet(address, prefix, family === 4 ? 'ipv4' : 'ipv6');
   return list.check(host, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+function matchesHostEntry(entry: string, targetHost: string, targetPort: string): boolean {
+  const portMatch = /^(.*):(\d+)$/.exec(entry);
+  const hostPattern = (portMatch ? portMatch[1] : entry)
+    .replace(/^\*?\./, '')
+    .replace(/^\[|\]$/g, '');
+  if (portMatch && portMatch[2] !== targetPort) return false;
+  return targetHost === hostPattern || targetHost.endsWith(`.${hostPattern}`);
 }
 
 /**
@@ -104,16 +108,7 @@ export function shouldBypassProxy(target: URL, noProxy: string | undefined): boo
       }
       continue;
     }
-    const portMatch = /^(.*):(\d+)$/.exec(entry);
-    const hostPattern = (portMatch ? portMatch[1] : entry)
-      .replace(/^\*?\./, '')
-      .replace(/^\[|\]$/g, '');
-    if (portMatch && portMatch[2] !== targetPort) {
-      continue;
-    }
-    if (targetHost === hostPattern || targetHost.endsWith(`.${hostPattern}`)) {
-      return true;
-    }
+    if (matchesHostEntry(entry, targetHost, targetPort)) return true;
   }
   return false;
 }

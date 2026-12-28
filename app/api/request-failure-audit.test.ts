@@ -75,6 +75,25 @@ describe('auditFailedMutations', () => {
     },
   );
 
+  test('adds the OIDC identity id beside the unchanged actor text', () => {
+    serve(
+      fakeRequest({
+        principal: { kind: 'oidc', username: 'otto', role: 'operator', identityId: 'id-otto' },
+      }),
+      fakeResponse(),
+      500,
+    );
+
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ actor: 'otto', actorIdentityId: 'id-otto' }),
+    );
+  });
+
+  test('names no identity id for a local user', () => {
+    serve(fakeRequest(), fakeResponse(), 500);
+    expect(mockRecordAuditEvent.mock.calls[0][0]).not.toHaveProperty('actorIdentityId');
+  });
+
   test('records the status the response actually ended with', () => {
     serve(fakeRequest(), fakeResponse(), 503);
     expect(mockRecordAuditEvent.mock.calls[0][0].details).toMatch(/status=503$/);

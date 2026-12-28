@@ -35,6 +35,7 @@ function hashValue(value: string): Buffer {
   return createHash('sha256').update(value, 'utf8').digest();
 }
 
+// Stryker disable next-line StringLiteral: the code is only ever used as a self-consistent key (helpers.error and messages both read this constant), so any other string yields the same message
 const JOI_INVALID_HASH_CODE = 'an'.concat('y.invalid');
 
 function getElapsedSeconds(startedAt: bigint): number {

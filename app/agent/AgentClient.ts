@@ -63,9 +63,10 @@ import type { SbomStorage } from '../security/sbom-storage.js';
 import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
+import { resolveDispatchedDigest } from '../triggers/providers/docker/dispatched-digest.js';
 import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import { getRequestedOperationId } from '../triggers/providers/docker/update-runtime-context.js';
-import { getErrorMessage } from '../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { findControllerLocalWatcherClaimingContainerId } from '../watchers/controller-local-container-ids.js';
 import { InventoryRefreshOperationError } from '../watchers/inventory-refresh.js';
@@ -85,13 +86,18 @@ import type { AgentAuthMode } from './components/Agent.js';
 import { usesControllerDockerTransport } from './controller-docker-transport.js';
 import type { EdgeAgentAdapter, EdgeRequestOptions } from './EdgeAgentAdapter.js';
 import { isValidAgentId, loadEd25519PrivateKey, signRequest } from './ed25519-signer.js';
+import { listInFlightRemoteOperationIds } from './inflight-operations.js';
 import {
   AudienceMismatchError,
   AudiencePinUnavailableError,
   getAudiencePinStore,
   parsePortwingInfo,
 } from './portwing-audience.js';
-import { PORTWING_CONTAINER_EVENT, PortwingStateAlerts } from './portwing-container-events.js';
+import {
+  CAPABILITY_EVENT_REPLAY,
+  PORTWING_CONTAINER_EVENT,
+  PortwingStateAlerts,
+} from './portwing-container-events.js';
 import { describePortwingReason, readPortwingReason } from './portwing-reason.js';
 import {
   CAPABILITY_REQUEST_TIMEOUT,
@@ -544,6 +550,11 @@ export class AgentClient {
    */
   public edgeAdapter?: EdgeAgentAdapter;
   /**
+   * Set by portwing-ws.ts for edge-mode connections: whether another agent name
+   * is one this agent used before a rename.
+   */
+  public isFormerName?: (name: string) => boolean;
+  /**
    * Capability strings a standard Portwing agent advertised in its `dd:ack`
    * event. Replaced on every ack; empty until the first one arrives.
    */
@@ -557,6 +568,18 @@ export class AgentClient {
     return (
       this.agentCapabilities.has(CAPABILITY_UPDATE_DIGEST) ||
       this.edgeAdapter?.supportsUpdateDigest === true
+    );
+  }
+
+  /**
+   * Whether the agent replays container events it missed across a reconnect (`event-replay`),
+   * so its events carry `timeNano` and `dedupeKey`. A standard agent advertises it in `dd:ack`;
+   * an edge agent in its hello, which only the adapter keeps.
+   */
+  get supportsEventReplay(): boolean {
+    return (
+      this.agentCapabilities.has(CAPABILITY_EVENT_REPLAY) ||
+      this.edgeAdapter?.supportsEventReplay === true
     );
   }
 
@@ -2081,6 +2104,48 @@ export class AgentClient {
         checkAgentVersion(this.name, this.info.version);
       }
     }
+    void this.resyncInFlightOperations();
+  }
+
+  /**
+   * After a (re)connect, read the state of every operation the controller is
+   * still waiting on for this agent (COMM-219 cross-host ordering), so a
+   * terminal `dd:update-operation-changed` event lost during the disconnect gap
+   * is applied through the same path as a live event. Does nothing, and makes no
+   * request, when nothing is being waited on (always the case with the flag off).
+   * An operation the agent no longer knows stays waiting; the wait deadline
+   * bounds it and the outcome is then reported as unconfirmed.
+   */
+  async resyncInFlightOperations(): Promise<void> {
+    for (const operationId of listInFlightRemoteOperationIds(this.name)) {
+      try {
+        const target = `/api/operations/${encodeURIComponent(operationId)}`;
+        const response = await axios.get<Record<string, unknown>>(
+          `${this.baseUrl}${target}`,
+          this.buildRequestConfig('GET', target),
+        );
+        const payload = this.parseAgentUpdateOperationChangedPayload(response.data);
+        if (payload && isTerminalContainerUpdateOperationStatus(payload.status)) {
+          this.markAgentOperationTerminal({
+            ...payload,
+            status: payload.status,
+            ...(toOptionalString(response.data.lastError) !== undefined
+              ? { lastError: toOptionalString(response.data.lastError) }
+              : {}),
+          });
+        }
+      } catch (error: unknown) {
+        if (getErrorStatusCode(error) === 404) {
+          this.log.warn(
+            `Agent ${sanitizeLogParam(this.name)} no longer knows operation ${sanitizeLogParam(operationId)}; its outcome stays unconfirmed`,
+          );
+        } else {
+          this.log.warn(
+            `Could not resync operation ${sanitizeLogParam(operationId)} from agent ${sanitizeLogParam(this.name)}: ${getErrorMessage(error)}`,
+          );
+        }
+      }
+    }
   }
 
   async processContainer(container: Container): Promise<ContainerReport> {
@@ -2976,11 +3041,21 @@ export class AgentClient {
       this.warnForeignOperation(operationId);
       return;
     }
-    const base = this.buildAgentOperationBase(payload);
 
     if (isActiveContainerUpdateOperationStatus(payload.status)) {
       if (existing) {
         if (isActiveContainerUpdateOperationStatus(existing.status)) {
+          if (
+            payload.container &&
+            !this.resolveReportedContainer('dd:update-operation-changed', payload.containerName, {
+              snapshot: payload.container,
+              operation: existing,
+              stored: this.getStoredContainerForAgentOperation(payload),
+            })
+          ) {
+            return;
+          }
+          const base = this.buildAgentOperationBase(payload);
           updateOperationStore.updateOperation(operationId, {
             containerName: payload.containerName,
             ...(this.qualifyAgentTriggerName(payload.triggerName, existing.triggerName) !==
@@ -3080,6 +3155,44 @@ export class AgentClient {
       ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
       ...(payload.container !== undefined ? { container: payload.container as never } : {}),
     });
+    if (payload.status === 'succeeded' && payload.phase === 'staged') {
+      this.auditAgentStagedOperation(payload);
+    }
+  }
+
+  /**
+   * A staged update (the agent wrote the new tag into an env file and replaced
+   * nothing) sends no update-applied event, and the update-staged audit entry
+   * the agent records stays in its own store. Record it here, once, when the
+   * operation reaches its terminal state, so the controller's audit trail shows
+   * the same outcome a local stage does.
+   */
+  private auditAgentStagedOperation(payload: {
+    operationId: string;
+    containerName: string;
+    containerId?: string;
+    fromVersion?: string;
+    toVersion?: string;
+    container?: Record<string, unknown>;
+  }): void {
+    const imageName =
+      toOptionalString(toOptionalRecord(payload.container?.image)?.name) ??
+      this.getStoredContainerForAgentOperation(payload)?.image?.name;
+    try {
+      auditStore.insertAudit({
+        id: '',
+        timestamp: new Date().toISOString(),
+        action: 'update-staged',
+        containerName: payload.containerName,
+        containerImage: imageName,
+        ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
+        ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
+        status: 'info',
+        details: `Staged on agent ${this.name}; run docker compose up there to apply`,
+      });
+    } catch (auditError: unknown) {
+      this.log.warn(`Could not audit staged update: ${getErrorMessage(auditError)}`);
+    }
   }
 
   private maybeMarkAgentOperationSucceededFromAppliedPayload(
@@ -3456,7 +3569,7 @@ export class AgentClient {
       case PORTWING_CONTAINER_EVENT:
         // Portwing sends this only when it advertises the dd:container-event capability.
         this.portwingStateAlerts ??= new PortwingStateAlerts(this.name, this.log);
-        this.portwingStateAlerts.observe(data);
+        this.portwingStateAlerts.observe(data, this.supportsEventReplay);
         return;
       case 'dd:security-scan-cycle-complete': {
         const payload = this.parseSecurityScanCycleCompleteEventPayload(data);
@@ -3529,6 +3642,7 @@ export class AgentClient {
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         const operationId = getRequestedOperationId(container, runtimeContext);
         const maturityAdmission = resolveMaturityAdmission(container);
+        const dispatchedDigest = resolveDispatchedDigest(container);
         // A digest-bound approval is only dispatched to an agent that holds the install to it.
         this.assertDigestBindable([container]);
         payload = {
@@ -3536,6 +3650,7 @@ export class AgentClient {
           name: container.name,
           ...(operationId !== undefined ? { operationId } : {}),
           ...(maturityAdmission ? { maturityAdmission } : {}),
+          ...(dispatchedDigest ? { dispatchedDigest } : {}),
           ...buildApprovedDigestPayload(container),
         };
       } else {
@@ -3587,14 +3702,16 @@ export class AgentClient {
       }
       const withMaturityAdmission = (declared: Container, source: Container): Container => {
         const maturityAdmission = resolveMaturityAdmission(source);
+        const dispatchedDigest = resolveDispatchedDigest(source);
         const { approvedDigest } = buildApprovedDigestPayload(source);
-        if (!maturityAdmission && !approvedDigest) {
+        if (!maturityAdmission && !approvedDigest && !dispatchedDigest) {
           return declared;
         }
         return {
           ...declared,
           ...(approvedDigest ? { approvedDigest } : {}),
           ...(maturityAdmission ? { maturityAdmission } : {}),
+          ...(dispatchedDigest ? { dispatchedDigest } : {}),
         };
       };
       let body: unknown;
@@ -3833,10 +3950,35 @@ export class AgentClient {
   }
 
   /**
+   * A renamed edge agent's records are still filed under its old name, which the
+   * ownership gate refuses. A container id is unique to a host, so a former name
+   * owning a reported id was this same host: delete all of its records, keeping
+   * each update policy under its id for the incoming report to inherit.
+   */
+  private releaseFormerNameContainers(containers: Container[]): void {
+    const formerNames = new Set<string>();
+    for (const { id } of containers) {
+      const owner = typeof id === 'string' ? storeContainer.getContainer(id)?.agent : undefined;
+      if (owner && owner !== this.name && this.isFormerName?.(owner)) {
+        formerNames.add(owner);
+      }
+    }
+    for (const formerName of formerNames) {
+      this.log.info(
+        `Taking over containers from former agent name ${sanitizeLogParam(formerName)}`,
+      );
+      for (const { id } of storeContainer.getContainers({ agent: formerName })) {
+        storeContainer.deleteContainer(id, { identityChangeExpected: true });
+      }
+    }
+  }
+
+  /**
    * Public shim: process an authoritative container list received from an edge
    * agent via dd:container_sync. Replaces handshake() for edge connections.
    */
   async handleContainerSync(containers: Container[]): Promise<void> {
+    this.releaseFormerNameContainers(containers);
     // Prune (and stash any same-identity replacement's update policy) before
     // processAuthoritativeContainers() inserts/updates below — insertContainer()
     // consumes the stash as its first action, so it must already exist. See the

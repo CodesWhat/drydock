@@ -441,3 +441,159 @@ test('trigger should render action templates against the enriched template conta
     }),
   );
 });
+
+describe('rich notification fields', () => {
+  const container = {
+    name: 'container1',
+    updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
+  };
+  const baseData = {
+    message: 'Container container1 running with tag 1.0.0 can be updated to tag 2.0.0',
+    priority: 2,
+    title: 'New tag found for container container1',
+    topic: 'xxx',
+  };
+
+  function useWarnLog() {
+    const warn = vi.fn();
+    (ntfy as any).log = { warn };
+    return warn;
+  }
+
+  test('validateConfiguration should accept markdown, tags, icon and click and split tags', () => {
+    const validated = ntfy.validateConfiguration({
+      ...configurationValid,
+      markdown: true,
+      tags: ' warning , whale ,tada',
+      icon: 'https://example.test/${container.name}.png',
+      click: 'https://example.test/${container.name}',
+    });
+    expect(validated).toStrictEqual({
+      ...configurationValid,
+      markdown: true,
+      tags: ['warning', 'whale', 'tada'],
+      icon: 'https://example.test/${container.name}.png',
+      click: 'https://example.test/${container.name}',
+    });
+  });
+
+  test.each([
+    ['an empty item', 'a,,b'],
+    ['a blank item', 'a, ,b'],
+    ['a trailing comma', 'a,'],
+    ['a control character', 'a,b\u0007c'],
+    ['a newline', 'a\nb'],
+    ['a DEL character', 'a\u007fb'],
+  ])('validateConfiguration should reject tags with %s', (_label, tags) => {
+    expect(() => ntfy.validateConfiguration({ ...configurationValid, tags })).toThrowError(
+      joi.ValidationError,
+    );
+  });
+
+  test('validateConfiguration should reject a non-boolean markdown value', () => {
+    expect(() =>
+      ntfy.validateConfiguration({ ...configurationValid, markdown: 'maybe' }),
+    ).toThrowError(joi.ValidationError);
+  });
+
+  test('trigger should send markdown, tags, icon and click', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      markdown: true,
+      tags: ['warning', 'tada'],
+      icon: 'https://example.test/icons/${container.name}.png',
+      click: 'https://example.test/containers/${container.name}',
+    };
+    axios.mockResolvedValue({ data: {} });
+    await ntfy.trigger(container);
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          ...baseData,
+          markdown: true,
+          tags: ['warning', 'tada'],
+          icon: 'https://example.test/icons/container1.png',
+          click: 'https://example.test/containers/container1',
+        },
+      }),
+    );
+  });
+
+  test('triggerBatch should send markdown, tags, icon and click', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      markdown: true,
+      tags: ['whale'],
+      icon: 'https://example.test/icons/${container.name}.png',
+      click: 'https://example.test/containers/${container.name}',
+    };
+    axios.mockResolvedValue({ data: {} });
+    await ntfy.triggerBatch([container, { ...container, name: 'container2' }]);
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          markdown: true,
+          tags: ['whale'],
+          icon: 'https://example.test/icons/container1.png',
+          click: 'https://example.test/containers/container1',
+        }),
+      }),
+    );
+  });
+
+  test('triggerBatch should still send markdown and tags for an empty batch and skip icon and click', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      markdown: true,
+      tags: ['whale'],
+      icon: 'https://example.test/icon.png',
+      click: 'https://example.test/click',
+    };
+    axios.mockResolvedValue({ data: {} });
+    await ntfy.triggerBatch([]);
+    const data = axios.mock.calls[0][0].data;
+    expect(data.markdown).toBe(true);
+    expect(data.tags).toEqual(['whale']);
+    expect(data).not.toHaveProperty('icon');
+    expect(data).not.toHaveProperty('click');
+  });
+
+  test('trigger should omit icon and click and warn when the rendered value is not an http(s) URL', async () => {
+    const warn = useWarnLog();
+    ntfy.configuration = {
+      ...configurationValid,
+      icon: 'ftp://example.test/${container.name}.png',
+      click: 'not a url ${container.name}',
+    };
+    axios.mockResolvedValue({ data: {} });
+    await ntfy.trigger(container);
+    const data = axios.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('icon');
+    expect(data).not.toHaveProperty('click');
+    expect(data.title).toBe('New tag found for container container1');
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('icon'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('click'));
+  });
+
+  test('trigger should keep the payload unchanged when no rich fields are set', async () => {
+    ntfy.configuration = configurationValid;
+    axios.mockResolvedValue({ data: {} });
+    await ntfy.trigger(container);
+    const data = axios.mock.calls[0][0].data;
+    expect(data).toEqual(baseData);
+    expect(Object.keys(data)).not.toEqual(
+      expect.arrayContaining(['markdown', 'tags', 'icon', 'click']),
+    );
+    for (const key of ['markdown', 'tags', 'icon', 'click']) {
+      expect(data).not.toHaveProperty(key);
+    }
+  });
+
+  test('trigger should not send markdown when it is false', async () => {
+    ntfy.configuration = { ...configurationValid, markdown: false };
+    axios.mockResolvedValue({ data: {} });
+    await ntfy.trigger(container);
+    expect(axios.mock.calls[0][0].data).not.toHaveProperty('markdown');
+  });
+});

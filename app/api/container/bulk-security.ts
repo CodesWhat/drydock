@@ -6,13 +6,12 @@ import { runningImageReplaced } from '../../security/digest.js';
 import type { LocalImageSource } from '../../security/local-image-source.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
+import { normalizeScanConcurrency } from '../../security/scan-concurrency.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
 import { sendErrorResponse } from '../error-response.js';
 import type { BulkScanProgress } from '../sse.js';
-import { resolveCurrentImageScanTarget } from './shared.js';
-
-export const MAX_CONCURRENT_BULK_SCANS = 4;
+import { getUnpinnedScanSkipReason, resolveCurrentImageScanTarget } from './shared.js';
 
 // Matches WATCH_CONTAINERS_MAX_IDS in handlers/actions.ts deliberately. The cap
 // matters even more here: each accepted id drives a vulnerability scan rather
@@ -70,6 +69,19 @@ interface BulkSecurityHandlerDependencies {
     trivyDbUpdatedAt: string,
   ) => void;
   getTrivyDatabaseStatus?: () => Promise<TrivyDatabaseStatus | undefined>;
+  /** Shared per-digest scan, the same one the scheduled scan uses. Without it each container scans alone. */
+  scanImageWithDedup?: (
+    options: {
+      image: string;
+      auth?: { username?: string; password?: string };
+      localImage?: LocalImageSource;
+      digest: string;
+      trivyDbUpdatedAt?: string;
+    },
+    scanIntervalMs: number,
+  ) => Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }>;
+  /** Scheduled-scan interval; a cached digest result is reusable while it is younger than this. */
+  getScanIntervalMs?: () => number;
   log: {
     info: (message: string) => void;
     error: (message: string) => void;
@@ -191,12 +203,24 @@ async function runConcurrently<T>(
   await Promise.all(workers);
 }
 
+async function readTrivyDatabaseUpdatedAt(
+  deps: BulkSecurityHandlerDependencies,
+): Promise<string | undefined> {
+  try {
+    return (await deps.getTrivyDatabaseStatus?.())?.updatedAt;
+  } catch {
+    return undefined;
+  }
+}
+
 interface BulkScanOptions {
   containers: Container[];
   cycleId: string;
   requestId?: string;
   startedAt: string;
   severity: SeverityFilter;
+  /** DD_SECURITY_SCAN_CONCURRENCY, the same cap scheduled scans use. */
+  concurrency: number;
   signal?: AbortSignal;
 }
 
@@ -204,9 +228,10 @@ async function runBulkScan(
   deps: BulkSecurityHandlerDependencies,
   options: BulkScanOptions,
 ): Promise<void> {
-  const { containers, cycleId, requestId, startedAt, severity, signal } = options;
+  const { containers, cycleId, requestId, startedAt, severity, concurrency, signal } = options;
   let alertCount = 0;
   let completedCount = 0;
+  let skippedCount = 0;
   // Replicas of one locally built image would each export it from the engine and scan it, so
   // one scan per watcher and image id serves them all. The promise is stored before it is
   // awaited, so containers in the same wave and in later waves reuse it.
@@ -215,38 +240,71 @@ async function runBulkScan(
   try {
     await runConcurrently(
       containers,
-      MAX_CONCURRENT_BULK_SCANS,
+      concurrency,
       async (container) => {
         const containerId = container.id;
+        // A scan of a mutable tag could not be tied to the running image and would be
+        // discarded, so skip the container before the scanner runs.
+        const skipReason = getUnpinnedScanSkipReason(container);
+        if (skipReason) {
+          deps.log.info(`Bulk scan skipped for container ${containerId} (${skipReason})`);
+          completedCount += 1;
+          skippedCount += 1;
+          if (requestId) {
+            deps.broadcastScanCompleted(containerId, 'skipped', cycleId, {
+              requestId,
+              completedCount,
+              scheduledCount: containers.length,
+            });
+          } else {
+            deps.broadcastScanCompleted(containerId, 'skipped', cycleId);
+          }
+          return;
+        }
         deps.broadcastScanStarted(containerId, cycleId);
         const releaseScanState = beginContainerScan(containerId);
         let status = 'error';
         let superseded = false;
         try {
-          const { displayImage, scanImage, pinnedDigest } = resolveCurrentImageScanTarget(
-            container,
-            deps.getContainerImageFullName,
-          );
+          const target = resolveCurrentImageScanTarget(container, deps.getContainerImageFullName);
+          const { displayImage, scanImage } = target;
+          // A container with no pinned digest was skipped above.
+          const pinnedDigest = target.pinnedDigest as string;
           const auth = await deps.getContainerRegistryAuth(container);
           const localImage = deps.resolveLocalImageSource?.(container);
           const scanOptions = { image: scanImage, auth, localImage };
-          let scanRequest: Promise<ContainerSecurityScan>;
-          if (localImage) {
-            const scanKey = JSON.stringify([
-              container.agent ?? '',
-              container.watcher,
-              localImage.imageId,
-            ]);
-            scanRequest =
-              localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
-            localImageScans.set(scanKey, scanRequest);
-          } else {
-            scanRequest = deps.scanImageForVulnerabilities(scanOptions);
+          // Bulk scans share one scanner run per image digest with the scheduled scan, so
+          // containers on the same image (and a fresh cached result, under the scheduled
+          // interval and scanner-fingerprint rules) are not scanned twice. Unlike a single
+          // manual scan, bulk may be served that cache.
+          const sharedScan = deps.scanImageWithDedup
+            ? await deps.scanImageWithDedup(
+                {
+                  ...scanOptions,
+                  digest: pinnedDigest,
+                  trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(deps),
+                },
+                deps.getScanIntervalMs?.() ?? 0,
+              )
+            : undefined;
+          let rawScanResult = sharedScan?.scanResult;
+          if (!rawScanResult) {
+            let scanRequest: Promise<ContainerSecurityScan>;
+            if (localImage) {
+              const scanKey = JSON.stringify([
+                container.agent ?? '',
+                container.watcher,
+                localImage.imageId,
+              ]);
+              scanRequest =
+                localImageScans.get(scanKey) ?? deps.scanImageForVulnerabilities(scanOptions);
+              localImageScans.set(scanKey, scanRequest);
+            } else {
+              scanRequest = deps.scanImageForVulnerabilities(scanOptions);
+            }
+            rawScanResult = await scanRequest;
           }
-          const rawScanResult = await scanRequest;
-          const scanResult = pinnedDigest
-            ? { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest }
-            : { ...rawScanResult, image: displayImage };
+          const scanResult = { ...rawScanResult, image: displayImage, imageDigest: pinnedDigest };
           status = scanResult.status;
 
           try {
@@ -260,14 +318,7 @@ async function runBulkScan(
             // (container removed or recreated under a new id) skip the write
             // rather than resurrecting a zombie record.
             const current = deps.storeContainer.getContainerRaw(containerId);
-            if (!pinnedDigest) {
-              // The scan resolved a mutable tag and the running image has no digest to
-              // verify it against, so its findings may describe a newer image.
-              superseded = true;
-              deps.log.info(
-                `Bulk scan result for container ${containerId} discarded (scan not bound to the running image)`,
-              );
-            } else if (current && runningImageReplaced(container, current)) {
+            if (current && runningImageReplaced(container, current)) {
               // The container moved to a newer image while the scan ran, so the
               // result describes a superseded image. Drop it from state and alerts.
               superseded = true;
@@ -290,9 +341,9 @@ async function runBulkScan(
           }
 
           if (
+            !sharedScan &&
             deps.updateDigestScanCache &&
             deps.getTrivyDatabaseStatus &&
-            pinnedDigest &&
             scanResult.status !== 'error'
           ) {
             try {
@@ -343,7 +394,7 @@ async function runBulkScan(
     const completedAt = new Date().toISOString();
     await deps.emitSecurityScanCycleComplete({
       cycleId,
-      scannedCount: completedCount,
+      scannedCount: completedCount - skippedCount,
       alertCount,
       scope: 'on-demand-bulk',
       startedAt,
@@ -409,6 +460,7 @@ export function createBulkSecurityHandlers(deps: BulkSecurityHandlerDependencies
         requestId,
         startedAt,
         severity,
+        concurrency: normalizeScanConcurrency(securityConfiguration.scan.concurrency),
         signal: abortController.signal,
       }).catch((err: unknown) => {
         deps.log.error(`Bulk scan cycle ${cycleId} failed: ${deps.getErrorMessage(err)}`);

@@ -110,6 +110,9 @@ vi.mock('../registry', () => ({
 
 vi.mock('../configuration', () => ({
   getVersion: vi.fn(() => '1.0.0'),
+  getCrossHostOrderingEnabled: vi.fn(() => false),
+  getCrossHostWaitTimeoutMs: vi.fn((defaultMs: number) => defaultMs),
+  getRollbackDefaults: vi.fn(() => ({ auto: false, window: 300000, interval: 10000 })),
   getCosignTrustPolicyConfiguration: vi.fn(() => ({
     identityRegexp: '',
     issuerRegexp: '',
@@ -140,8 +143,13 @@ vi.mock('../security/scan', () => ({
   clearDigestScanCache: vi.fn(),
   getDigestScanCacheSize: vi.fn().mockReturnValue(0),
   updateDigestScanCache: vi.fn(),
-  scanImageWithDedup: vi.fn(),
+  scanImageWithDedup: async (options: { image: string; auth?: unknown }) => ({
+    scanResult: await mockScanImageForVulnerabilities({ image: options.image, auth: options.auth }),
+    fromCache: false,
+  }),
 }));
+
+vi.mock('../security/scheduler', () => ({ getSchedulerScanIntervalMs: () => 86_400_000 }));
 
 vi.mock('../security/runtime', () => ({
   getTrivyDatabaseStatus: vi.fn(async () => ({ updatedAt: '2026-04-01T00:00:00.000Z' })),
@@ -218,7 +226,7 @@ async function callDeleteContainer(id = 'c1') {
 async function callDeleteRemoteContainer(agentSetup) {
   storeContainer.getContainer.mockReturnValue({ id: 'c1', agent: 'remote' });
   if (agentSetup) {
-    getAgent.mockReturnValue(agentSetup);
+    getAgent.mockReturnValue({ isConnected: true, ...agentSetup });
   } else {
     getAgent.mockReturnValue(undefined);
   }
@@ -370,6 +378,7 @@ describe('Container Router', () => {
           aggregate: '/api/v1/stats/summary',
           container: '/api/v1/containers/:id/stats',
         },
+        code: 'gone',
       });
     });
 
@@ -387,6 +396,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(428);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Confirmation required: X-DD-Confirm-Action=container-delete',
+        code: 'precondition-required',
       });
     });
 
@@ -1318,7 +1328,10 @@ describe('Container Router', () => {
       const res = createResponse();
       await handler({ params: { id: 'c1' }, query: {} }, res);
       expect(res.status).toHaveBeenCalledWith(503);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'service-unavailable',
+      });
     });
 
     test('should return 404 when container not found', async () => {
@@ -1337,6 +1350,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Unsupported SBOM format'),
+        code: 'bad-request',
       });
     });
 
@@ -1487,6 +1501,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error generating SBOM',
+        code: 'internal-error',
       });
     });
 
@@ -1569,6 +1584,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Error generating SBOM'),
+        code: 'internal-error',
       });
     });
 
@@ -1588,6 +1604,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error generating SBOM',
+        code: 'internal-error',
       });
     });
 
@@ -1607,6 +1624,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error generating SBOM',
+        code: 'internal-error',
       });
     });
   });
@@ -1738,6 +1756,7 @@ describe('Container Router', () => {
       getSecurityConfiguration.mockReturnValue({
         enabled: true,
         scanner: 'trivy',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -1762,6 +1781,7 @@ describe('Container Router', () => {
       getSecurityConfiguration.mockReturnValue({
         enabled: true,
         scanner: 'trivy',
+        scan: { concurrency: 4 },
         signature: { verify: false },
         sbom: { enabled: false, formats: [] },
       });
@@ -1844,7 +1864,41 @@ describe('Container Router', () => {
       });
       const res = await callScanContainer();
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
+    });
+
+    test('should return 409 image-not-pinned without scanning when the image has no pinned digest', async () => {
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        image: {
+          registry: { name: 'hub', url: 'my-registry' },
+          name: 'test/app',
+          tag: { value: '1.2.3' },
+          digest: { value: 'latest' },
+        },
+        security: {},
+      });
+      getSecurityConfiguration.mockReturnValue({
+        enabled: true,
+        scanner: 'trivy',
+        signature: { verify: false },
+        sbom: { enabled: false, formats: [] },
+      });
+
+      const res = await callScanContainer();
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          code: 'image-not-pinned',
+          details: { reason: 'image-not-pinned' },
+        }),
+      );
+      expect(mockScanImageForVulnerabilities).not.toHaveBeenCalled();
+      expect(mockBroadcastScanStarted).not.toHaveBeenCalled();
     });
 
     test('should return 400 when scanner provider is unsupported', async () => {
@@ -1857,7 +1911,10 @@ describe('Container Router', () => {
       });
       const res = await callScanContainer();
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Security scanner is not configured' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Security scanner is not configured',
+        code: 'bad-request',
+      });
     });
 
     test('should scan update candidate image when updateKind is present', async () => {
@@ -1953,6 +2010,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         details: {
           ports: [],
@@ -2059,6 +2117,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2072,7 +2131,7 @@ describe('Container Router', () => {
       const res = await callScanContainer();
 
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
-        expect.objectContaining({ image: 'my-registry/test/app:1.2.3' }),
+        expect.objectContaining({ image: `my-registry/test/app@${SCAN_DIGEST}` }),
       );
       expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -2207,6 +2266,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2221,7 +2281,7 @@ describe('Container Router', () => {
 
       expect(mockScanImageForVulnerabilities).toHaveBeenCalledWith(
         expect.objectContaining({
-          image: 'my-registry/test/app:1.2.3',
+          image: `my-registry/test/app@${SCAN_DIGEST}`,
           auth: undefined,
         }),
       );
@@ -2236,6 +2296,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2253,6 +2314,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Security scan failed',
+        code: 'internal-error',
       });
     });
 
@@ -2264,6 +2326,7 @@ describe('Container Router', () => {
           registry: { name: 'hub', url: 'my-registry' },
           name: 'test/app',
           tag: { value: '1.2.3' },
+          digest: { value: SCAN_DIGEST },
         },
         security: {},
       });
@@ -2281,6 +2344,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Security scan failed',
+        code: 'internal-error',
       });
     });
 
@@ -2480,13 +2544,11 @@ describe('Container Router', () => {
       expect(res.sendStatus).toHaveBeenCalledWith(204);
     });
 
-    test('should return 500 when agent not found for remote container', async () => {
+    test('should delete the stored record when the agent is not connected', async () => {
       getServerConfiguration.mockReturnValue({ feature: { delete: true } });
       const res = await callDeleteRemoteContainer(undefined);
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({
-        error: expect.stringContaining('Agent remote not found'),
-      });
+      expect(storeContainer.deleteContainer).toHaveBeenCalledWith('c1');
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
     });
 
     test('should delete remote container successfully', async () => {
@@ -2517,6 +2579,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Error deleting container on agent'),
+        code: 'internal-error',
       });
     });
 
@@ -2527,6 +2590,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('unknown error'),
+        code: 'internal-error',
       });
     });
 
@@ -2570,6 +2634,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('watch failed'),
+        code: 'internal-error',
       });
     });
   });
@@ -2670,7 +2735,7 @@ describe('Container Router', () => {
         triggerName: 'default',
       });
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test.each(['docker', 'dockercompose'])(
@@ -2687,7 +2752,7 @@ describe('Container Router', () => {
       registry.getState.mockReturnValue({ watcher: {}, trigger: {} });
       const res = await callRunTrigger({ id: 'c1', triggerType: 'slack', triggerName: 'default' });
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Trigger not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Trigger not found', code: 'not-found' });
     });
 
     test('should run trigger successfully', async () => {
@@ -2715,6 +2780,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'trigger error',
+        code: 'internal-error',
       });
     });
 
@@ -2787,6 +2853,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No provider found'),
+        code: 'internal-error',
       });
     });
 
@@ -2797,6 +2864,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('remote.docker.local'),
+        code: 'internal-error',
       });
     });
 
@@ -2839,6 +2907,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when watching container c1',
+        code: 'internal-error',
       });
     });
 
@@ -3160,6 +3229,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('Agent remote not found'),
+        code: 'internal-error',
       });
     });
 
@@ -3176,7 +3246,10 @@ describe('Container Router', () => {
       const res = await callGetContainerLogs('c1');
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to fetch container logs' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to fetch container logs',
+        code: 'internal-error',
+      });
     });
 
     test('should return 500 when watcher not found', async () => {
@@ -3192,6 +3265,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No watcher found'),
+        code: 'internal-error',
       });
     });
 
@@ -3210,7 +3284,10 @@ describe('Container Router', () => {
       const res = await callGetContainerLogs('c1');
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to fetch container logs' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to fetch container logs',
+        code: 'internal-error',
+      });
     });
 
     test('should use first id when logs route param id is an array', async () => {
@@ -3253,7 +3330,7 @@ describe('Container Router', () => {
     test('should return 400 when no action provided', () => {
       const res = callUpdatePolicy({ id: 'c1' }, {});
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Action is required' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Action is required', code: 'bad-request' });
     });
 
     test('should use first id when update-policy route param id is an array', () => {
@@ -3317,7 +3394,10 @@ describe('Container Router', () => {
     test('should return 400 for unknown action', () => {
       const res = callUpdatePolicy({ id: 'c1' }, { action: 'unknown-action' });
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('Unknown action') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('Unknown action'),
+        code: 'bad-request',
+      });
     });
 
     test('should skip current tag update', () => {
@@ -3392,6 +3472,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No current update available'),
+        code: 'bad-request',
       });
     });
 
@@ -3403,6 +3484,7 @@ describe('Container Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No update value available'),
+        code: 'bad-request',
       });
     });
 
@@ -3495,7 +3577,10 @@ describe('Container Router', () => {
     ])('should return 400 when remove-skip payload is invalid: %s', (_label, body) => {
       const res = callUpdatePolicy({ id: 'c1', updatePolicy: { skipTags: ['2.0.0'] } }, body);
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expect.stringContaining('remove-skip') });
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining('remove-skip'),
+        code: 'bad-request',
+      });
     });
 
     test('should snooze with default 7 days', () => {

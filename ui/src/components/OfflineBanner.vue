@@ -4,17 +4,6 @@ import { useI18n } from 'vue-i18n';
 import AnnouncementBanner from './AnnouncementBanner.vue';
 import { useConnectivity } from '@/composables/useConnectivity';
 
-// Overrides AnnouncementBanner's own `fixed` positioning so it stacks inside
-// AppLayout's shared banner rail with the other banners.
-const stackedBannerInlineStyle = {
-  position: 'static',
-  top: 'auto',
-  left: 'auto',
-  translate: 'none',
-  width: '100%',
-  maxWidth: 'none',
-};
-
 const { t, locale } = useI18n();
 const { status, lastKnownAt } = useConnectivity();
 
@@ -46,7 +35,6 @@ const lastUpdated = computed(() =>
     tone="warning"
     icon="warning"
     :title="offline ? t('appShell.offline.offlineTitle') : t('appShell.offline.unreachableTitle')"
-    :style="stackedBannerInlineStyle"
     @dismiss="dismissed = true">
     {{ offline ? t('appShell.offline.offlineBody') : t('appShell.offline.unreachableBody') }}
     <span v-if="lastUpdated" data-testid="offline-banner-last-updated">{{ lastUpdated }}</span>

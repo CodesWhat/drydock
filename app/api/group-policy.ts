@@ -28,6 +28,7 @@ import * as groupPolicyStore from '../store/group-policy.js';
 import { doesReferenceMatchId } from '../triggers/providers/trigger-reference-matching.js';
 import { getTriggerCategoryForType } from '../triggers/trigger-category.js';
 import { recordAuditEvent } from './audit-events.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
 import { toTriggerInfos } from './label-override/references.js';
@@ -368,7 +369,10 @@ function replaceGroupPolicy(req: Request, res: Response) {
       return replaced;
     });
     if (!policy) {
-      sendErrorResponse(res, 409, STALE_REVISION_MESSAGE);
+      sendErrorResponse(res, 409, {
+        message: STALE_REVISION_MESSAGE,
+        code: API_ERROR_CODES.STALE_REVISION,
+      });
       return;
     }
     const { applied, warnings } = applyToMembers(policy.group);
@@ -419,7 +423,10 @@ function deleteGroupPolicy(req: Request, res: Response) {
       return removed;
     });
     if (!deleted) {
-      sendErrorResponse(res, 409, STALE_REVISION_MESSAGE);
+      sendErrorResponse(res, 409, {
+        message: STALE_REVISION_MESSAGE,
+        code: API_ERROR_CODES.STALE_REVISION,
+      });
       return;
     }
     const { applied, warnings } = applyToMembers(deleted.group);

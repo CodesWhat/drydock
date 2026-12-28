@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+
+const tempDirs = [];
+after(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
 const scriptPath = fileURLToPath(new URL('start-drydock.sh', import.meta.url));
 const coreFixturesPath = fileURLToPath(
   new URL('../e2e/config/cucumber-core-fixtures.txt', import.meta.url),
@@ -46,6 +52,7 @@ async function runStartScript({
   skipBuild = false,
 } = {}) {
   const fixtureDir = await mkdtemp(join(tmpdir(), 'drydock-start-test-'));
+  tempDirs.push(fixtureDir);
   const dockerLog = join(fixtureDir, 'docker.log');
   const githubOutput = join(fixtureDir, 'github-output');
   const containersResponse = join(fixtureDir, 'containers.json');

@@ -5,6 +5,7 @@ import { getPreviewUpdateKind } from '../../services/preview';
 import AppBadge from '../AppBadge.vue';
 import AppButton from '../AppButton.vue';
 import AppIconButton from '../AppIconButton.vue';
+import ContainerComposeEnvTagPreview from './ContainerComposeEnvTagPreview.vue';
 import { hasTrackedContainerAction } from '../../utils/container-action-key';
 import type { UpdateEligibility } from '../../types/container';
 import { getPrimaryHardBlocker } from '../../utils/update-eligibility';
@@ -311,6 +312,7 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
                 <pre class="mt-1 p-2 dd-rounded whitespace-pre-wrap break-all text-2xs-plus dd-text font-mono"
                       :style="{ backgroundColor: 'var(--dd-bg-inset)' }">{{ detailComposePreview.patch }}</pre>
               </div>
+              <ContainerComposeEnvTagPreview v-if="detailComposePreview?.envTag" :env-tag="detailComposePreview.envTag" />
             </template>
           </div>
           <div v-else class="dd-text-muted italic">

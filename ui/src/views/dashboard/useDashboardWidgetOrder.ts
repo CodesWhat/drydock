@@ -1,4 +1,5 @@
 import { onScopeDispose, ref, watch } from 'vue';
+import { DEFAULTS } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
 import {
   DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
@@ -83,6 +84,7 @@ export function useDashboardWidgetOrder() {
   const widgetOrder = ref<DashboardWidgetId[]>(
     sanitizeWidgetOrder(preferences.dashboard.widgetOrder),
   );
+  const editMode = ref(false);
   const {
     currentBreakpoint,
     layout,
@@ -91,14 +93,15 @@ export function useDashboardWidgetOrder() {
     rebuildLayoutsForCurrentOrder,
     repackAllBreakpoints,
     resetLayoutsToDefaults,
+    restoreSavedLayouts,
     responsiveLayouts,
     syncCurrentLayoutFromResponsiveLayouts,
-  } = useDashboardResponsiveLayouts({ widgetOrder });
+  } = useDashboardResponsiveLayouts({ widgetOrder, editing: editMode });
   const gridInstanceKey = ref(0);
   const hiddenWidgets = ref<DashboardWidgetId[]>(
     sanitizeHiddenWidgets(preferences.dashboard.hiddenWidgets),
   );
-  const editMode = ref(false);
+
   const draggedWidgetId = ref<DashboardWidgetId | null>(null);
 
   let syncing = false;
@@ -108,6 +111,7 @@ export function useDashboardWidgetOrder() {
   }
 
   function persistHiddenWidgets() {
+    if (editMode.value) return;
     preferences.dashboard.hiddenWidgets = [...hiddenWidgets.value];
   }
 
@@ -296,7 +300,7 @@ export function useDashboardWidgetOrder() {
   function resetAll() {
     syncing = true;
     hiddenWidgets.value = [...DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS];
-    widgetOrder.value = [...DASHBOARD_WIDGET_IDS];
+    widgetOrder.value = sanitizeWidgetOrder(DEFAULTS.dashboard.widgetOrder);
     resetLayoutsToDefaults();
     persistHiddenWidgets();
     persistDashboardLayouts(layout.value);
@@ -307,10 +311,67 @@ export function useDashboardWidgetOrder() {
   }
 
   function toggleEditMode() {
+    flushPendingLayoutPersist();
     editMode.value = !editMode.value;
+    if (!editMode.value) {
+      persistHiddenWidgets();
+      persistDashboardLayouts();
+    }
+  }
+
+  function cancelEdit() {
+    flushPendingLayoutPersist();
+    syncing = true;
+    widgetOrder.value = sanitizeWidgetOrder(preferences.dashboard.widgetOrder);
+    hiddenWidgets.value = sanitizeHiddenWidgets(preferences.dashboard.hiddenWidgets);
+    restoreSavedLayouts();
+    refreshGridInstance();
+    editMode.value = false;
+    queueMicrotask(() => {
+      syncing = false;
+    });
+  }
+
+  function compactLayout() {
+    flushPendingLayoutPersist();
+    repackAllBreakpoints(hiddenWidgets.value);
+    refreshGridInstance();
+  }
+
+  function choosePreset(preset: 'default' | 'security' | 'updates') {
+    resetAll();
+    if (preset === 'default') return;
+    const visible: DashboardWidgetId[] =
+      preset === 'security'
+        ? [
+            'stat-security',
+            'stat-images',
+            'stat-containers',
+            'stat-updates',
+            'security-overview',
+            'recent-updates',
+            'host-status',
+            'recent-activity',
+          ]
+        : [
+            'stat-approvals',
+            'stat-updates',
+            'stat-containers',
+            'stat-images',
+            'recent-updates',
+            'update-breakdown',
+            'operations-history',
+          ];
+    hiddenWidgets.value = DASHBOARD_WIDGET_IDS.filter((id) => !visible.includes(id));
+    widgetOrder.value = [...visible, ...hiddenWidgets.value];
+    resetLayoutsToDefaults();
+    compactLayout();
   }
 
   return {
+    cancelEdit,
+    compactLayout,
+    choosePreset,
     currentBreakpoint,
     draggedWidgetId,
     editMode,

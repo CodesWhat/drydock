@@ -16,6 +16,26 @@
       "securitydigesttitle": "보안 요약 제목",
       "securitydigestbody": "보안 요약 본문"
     },
+    "thresholds": {
+      "all": "모든 업데이트",
+      "major": "메이저 이하",
+      "minor": "마이너 이하",
+      "patch": "패치 이하",
+      "majorOnly": "메이저만",
+      "minorOnly": "마이너만",
+      "digest": "다이제스트 변경만",
+      "majorNoDigest": "메이저 이하, 다이제스트 제외",
+      "minorNoDigest": "마이너 이하, 다이제스트 제외",
+      "patchNoDigest": "패치 이하, 다이제스트 제외",
+      "majorOnlyNoDigest": "메이저만, 다이제스트 제외",
+      "minorOnlyNoDigest": "마이너만, 다이제스트 제외"
+    },
+    "modes": {
+      "simple": "단순(업데이트마다 1건)",
+      "batch": "일괄(목록 1개)",
+      "digest": "요약(예약 발송)",
+      "batchDigest": "일괄 및 요약"
+    },
     "templateHelp": "템플릿을 제거하면 렌더링 시 기본 제공 기본값이 복원됩니다. 템플릿은 비워 둘 수 없습니다. 템플릿을 편집해도 보안 전송 모드는 변경되지 않습니다.",
     "templateUnavailable": "이 서버는 이 템플릿 필드를 제공하지 않습니다.",
     "templateEmpty": "템플릿은 비워 둘 수 없습니다. 텍스트를 입력하거나 파일 값을 명시적으로 제거하세요.",

@@ -13,7 +13,6 @@ export function StarHistory() {
     <section className="website-section website-section--centered">
       <div className="website-wrap">
         <SectionHeading
-          eyebrow="Community"
           title="Star history"
           subtitle={
             <>

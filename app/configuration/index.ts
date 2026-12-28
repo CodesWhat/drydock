@@ -4,9 +4,16 @@ import type { Request } from 'express';
 import joi from 'joi';
 import { RE2JS } from 're2js';
 import setValue from 'set-value';
+import {
+  AUTOHEAL_MAX_RETRIES_LIMIT,
+  type AutohealDefaults,
+  BUILT_IN_AUTOHEAL_DEFAULTS,
+  parseAutohealDuration,
+} from '../autoheal/policy.js';
 import { logWarn } from '../log/warn.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
-import { toPositiveInteger } from '../util/parse.js';
+import { parseEnvNonNegativeInteger, toPositiveInteger } from '../util/parse.js';
+import { isAuthenticationProviderEnvKey } from './auth-env-key.js';
 import { getConfigFileInterpolatedKeys, getConfigFileLayer } from './file/layer.js';
 import { type ConfigValueSource, mergeConfigLayers, toSettingKey } from './file/sources.js';
 
@@ -43,6 +50,9 @@ const DEFAULT_COSIGN_WORKER_IMAGE =
   'ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d';
 const DEFAULT_PORTWING_POLL_INTERVAL = 300;
 const DEFAULT_DIGEST_WATCH_SCHEMA = joi.boolean().label('DD_DEFAULTS_WATCH_DIGEST');
+const ROLLBACK_AUTO_SCHEMA = joi.boolean().label('DD_ROLLBACK_AUTO');
+export const DEFAULT_ROLLBACK_WINDOW_MS = 300_000;
+export const DEFAULT_ROLLBACK_INTERVAL_MS = 10_000;
 
 export type SecuritySeverity = (typeof SECURITY_SEVERITY_VALUES)[number];
 export type SecuritySbomFormat = (typeof SECURITY_SBOM_FORMAT_VALUES)[number];
@@ -227,6 +237,8 @@ export const configFileSecretPaths: Record<string, string> = Object.fromEntries(
 await replaceSecrets(ddEnvVars);
 
 getDefaultDigestWatch();
+getAutohealDefaults();
+getRollbackDefaults();
 
 /**
  * Validate the merged configuration against every component schema —
@@ -421,6 +433,96 @@ export function getDefaultDigestWatch(): boolean | undefined {
   return value;
 }
 
+function autohealDurationSchema(label: string, defaultMs: number) {
+  // Stryker disable next-line MethodExpression: equivalent, parseAutohealDuration trims its input itself
+  return joi
+    .string()
+    .trim()
+    .custom((value: string, helpers) => {
+      const ms = parseAutohealDuration(value);
+      return ms === undefined ? helpers.error('any.invalid') : ms;
+    }, 'auto-heal duration')
+    .default(defaultMs)
+    .label(label);
+}
+
+/**
+ * Global auto-heal defaults from `DD_AUTOHEAL_*`. Containers override each
+ * field with their `dd.autoheal*` labels (see `resolveAutohealPolicy`).
+ *
+ * - `DD_AUTOHEAL_ENABLED`: enable for every container (default false).
+ * - `DD_AUTOHEAL_DELAY`: wait before a restart (default 30s, max 24h).
+ * - `DD_AUTOHEAL_MAX_RETRIES`: restarts per unhealthy episode (default 3, 0-100).
+ * - `DD_AUTOHEAL_COOLDOWN`: minimum time between restarts (default 5m, max 24h).
+ *
+ * Durations take an integer plus an optional s/m/h unit; a bare integer is
+ * seconds. An invalid value throws, which fails startup.
+ */
+export function getAutohealDefaults(): AutohealDefaults {
+  const schema = joi.object().keys({
+    enabled: joi.boolean().default(BUILT_IN_AUTOHEAL_DEFAULTS.enabled).label('DD_AUTOHEAL_ENABLED'),
+    delayMs: autohealDurationSchema('DD_AUTOHEAL_DELAY', BUILT_IN_AUTOHEAL_DEFAULTS.delayMs),
+    maxRetries: joi
+      .number()
+      .integer()
+      .min(0)
+      .max(AUTOHEAL_MAX_RETRIES_LIMIT)
+      .default(BUILT_IN_AUTOHEAL_DEFAULTS.maxRetries)
+      .label('DD_AUTOHEAL_MAX_RETRIES'),
+    cooldownMs: autohealDurationSchema(
+      'DD_AUTOHEAL_COOLDOWN',
+      BUILT_IN_AUTOHEAL_DEFAULTS.cooldownMs,
+    ),
+  });
+  const { value, error } = schema.validate({
+    enabled: ddEnvVars.DD_AUTOHEAL_ENABLED,
+    delayMs: ddEnvVars.DD_AUTOHEAL_DELAY,
+    maxRetries: ddEnvVars.DD_AUTOHEAL_MAX_RETRIES,
+    cooldownMs: ddEnvVars.DD_AUTOHEAL_COOLDOWN,
+  });
+  if (error) {
+    throw error;
+  }
+  return value as AutohealDefaults;
+}
+
+export interface RollbackDefaults {
+  auto: boolean;
+  window: number;
+  interval: number;
+}
+
+// Same bounds the dd.rollback.window / dd.rollback.interval labels enforce: a
+// plain positive integer of milliseconds. The label falls back to its default
+// with a warning; an environment default fails startup instead.
+function getRollbackDurationDefault(
+  name: 'DD_ROLLBACK_WINDOW' | 'DD_ROLLBACK_INTERVAL',
+  fallback: number,
+): number {
+  const parsed = parseEnvNonNegativeInteger(ddEnvVars[name] ?? String(fallback), name);
+  if (parsed === undefined || parsed <= 0) {
+    throw new Error(`${name} must be a positive integer number of milliseconds`);
+  }
+  return parsed;
+}
+
+/**
+ * Process-wide defaults for the post-update auto-rollback labels
+ * (`dd.rollback.auto`, `dd.rollback.window`, `dd.rollback.interval`). A
+ * container label overrides each field on its own.
+ */
+export function getRollbackDefaults(): RollbackDefaults {
+  const { value, error } = ROLLBACK_AUTO_SCHEMA.validate(ddEnvVars.DD_ROLLBACK_AUTO);
+  if (error) {
+    throw error;
+  }
+  return {
+    auto: value ?? false,
+    window: getRollbackDurationDefault('DD_ROLLBACK_WINDOW', DEFAULT_ROLLBACK_WINDOW_MS),
+    interval: getRollbackDurationDefault('DD_ROLLBACK_INTERVAL', DEFAULT_ROLLBACK_INTERVAL_MS),
+  };
+}
+
 function envFlagEnabled(value: string | undefined) {
   return value?.trim().toLowerCase() === 'true';
 }
@@ -457,6 +559,36 @@ export function getPortwingAllowInsecureEdgeUrl(): boolean {
  */
 export function getWudCardCompatEnabled() {
   return envFlagEnabled(ddEnvVars.DD_COMPAT_WUDCARD);
+}
+
+/**
+ * `DD_UPDATE_CROSS_HOST_ORDERING` (experimental, default false): lets
+ * `dd.depends_on=<agent>:<name>` build dependency edges across hosts.
+ */
+export function getCrossHostOrderingEnabled(): boolean {
+  return envFlagEnabled(ddEnvVars.DD_UPDATE_CROSS_HOST_ORDERING);
+}
+
+/**
+ * `DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT` (ms): how long a wave waits for a remote
+ * upstream update to reach a terminal status before its dependents are skipped
+ * as `upstream-unconfirmed`. Defaults to `defaultMs` (the active-operation TTL,
+ * passed in because the store owns that value). An unset value uses the
+ * default silently; an invalid one warns and uses the default.
+ */
+export function getCrossHostWaitTimeoutMs(defaultMs: number): number {
+  const raw = ddEnvVars.DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT?.trim();
+  if (!raw) {
+    return defaultMs;
+  }
+  const parsed = toPositiveInteger(raw, 0);
+  if (parsed === 0) {
+    logWarn(
+      `Invalid DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT "${raw}": expected a positive integer in milliseconds. Falling back to ${defaultMs}.`,
+    );
+    return defaultMs;
+  }
+  return parsed;
 }
 
 /**
@@ -515,13 +647,7 @@ function normalizeWatcherMaintenanceEnvAliases(
   });
 
   Object.values(watcherConfigurations).forEach((watcherConfiguration) => {
-    if (
-      watcherConfiguration &&
-      typeof watcherConfiguration === 'object' &&
-      Object.hasOwn(watcherConfiguration, 'maintenance')
-    ) {
-      delete watcherConfiguration.maintenance;
-    }
+    delete watcherConfiguration.maintenance;
   });
 }
 
@@ -729,15 +855,15 @@ export function getRegistryConfigurations() {
 /**
  * Get authentication configurations.
  *
- * `DD_AUTH_TOTP_*` (the TOTP key ring and active key id, read directly by
- * `loadTotpKeyringFromEnv`) is not an authentication provider. Excluded here
- * so it isn't discovered as a provider literally named `totp`, the same reason
+ * Variables under the prefix that configure no provider are left out (see
+ * `isAuthenticationProviderEnvKey`), so `DD_AUTH_TOTP_*` isn't discovered as a
+ * provider literally named `totp`, the same reason
  * `getAgentConfigurations` excludes `DD_AGENT_ALLOW_INSECURE_SECRET`.
  * @returns {*}
  */
 export function getAuthenticationConfigurations() {
   const authEnvVars = Object.fromEntries(
-    Object.entries(ddEnvVars).filter(([key]) => !key.toUpperCase().startsWith('DD_AUTH_TOTP_')),
+    Object.entries(ddEnvVars).filter(([key]) => isAuthenticationProviderEnvKey(key)),
   );
   return get('dd.auth', authEnvVars);
 }
@@ -805,6 +931,41 @@ export function getStoreConfiguration() {
 
 const SERVER_BASE_PATH_PATTERN = /^\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/;
 
+// http(s)://host[:port], optional leading "*." wildcard label, or a bracketed IPv6 literal.
+// No path, query or fragment.
+const SERVER_FRAME_ANCESTOR_ORIGIN_PATTERN =
+  /^https?:\/\/(?:(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+
+/**
+ * Parse DD_SERVER_FRAMEANCESTORS: a comma-separated allowlist of origins.
+ * Returns the normalized (lowercased) origins, or an Error message naming the
+ * first bad entry. An empty value means "not set".
+ */
+export function parseServerFrameAncestors(
+  value: string,
+): { origins: string[] } | { error: string } {
+  if (value.trim() === '') {
+    return { origins: [] };
+  }
+  const origins: string[] = [];
+  for (const rawEntry of value.split(',')) {
+    const entry = rawEntry.trim();
+    if (entry === '') {
+      return { error: 'contains an empty entry' };
+    }
+    if (!SERVER_FRAME_ANCESTOR_ORIGIN_PATTERN.test(entry)) {
+      return {
+        error: `entry "${entry}" is not a valid origin (expected http(s)://host[:port] with no path, query or fragment)`,
+      };
+    }
+    const normalized = entry.toLowerCase();
+    if (!origins.includes(normalized)) {
+      origins.push(normalized);
+    }
+  }
+  return { origins };
+}
+
 /**
  * Normalize DD_SERVER_BASEPATH: '' and '/' mean "served at the root", anything
  * else gets one leading slash and no trailing slash. Returns undefined when the
@@ -831,7 +992,6 @@ export function getServerConfiguration() {
     enabled: joi.boolean().default(true),
     basepath: joi
       .string()
-      .trim()
       .allow('')
       .custom((value: string, helpers) => {
         const normalized = normalizeServerBasePath(value);
@@ -898,6 +1058,20 @@ export function getServerConfiguration() {
           .default('lax'),
       })
       .default({}),
+    frameancestors: joi
+      .string()
+      .allow('')
+      .custom((value: string, helpers) => {
+        const parsed = parseServerFrameAncestors(value);
+        if ('error' in parsed) {
+          return helpers.error('any.invalid', { message: parsed.error });
+        }
+        return parsed.origins;
+      }, 'frame ancestors parsing')
+      .messages({
+        'any.invalid': 'DD_SERVER_FRAMEANCESTORS {{#message}}',
+      })
+      .default([]),
     trustproxy: joi
       .alternatives()
       .try(joi.boolean(), joi.number().integer().min(0), joi.string())
@@ -923,7 +1097,6 @@ export function getServerConfiguration() {
 
   // Validate Configuration
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -955,6 +1128,7 @@ export const REGISTRY_WEBHOOK_PROVIDERS = [
   'quay',
   'acr',
   'ecr',
+  'distribution',
 ] as const;
 export type RegistryWebhookProvider = (typeof REGISTRY_WEBHOOK_PROVIDERS)[number];
 
@@ -1043,31 +1217,25 @@ export function getWebhookConfiguration() {
   const configuration = configurationToValidate.value;
   const hasAnyToken = [
     configuration.token,
-    configuration.tokens?.watchall,
-    configuration.tokens?.watch,
-    configuration.tokens?.update,
-  ].some((token) => typeof token === 'string' && token.length > 0);
+    configuration.tokens.watchall,
+    configuration.tokens.watch,
+    configuration.tokens.update,
+  ].some((token) => token.length > 0);
   const registryAuth = normalizeRegistryWebhookAuth(configuration);
   const hasStaticSecret =
     Boolean(configuration.staticsecret) ||
     REGISTRY_WEBHOOK_PROVIDERS.some((provider) =>
       Boolean(configuration.registries?.[provider]?.secret),
     );
-  const hasSecret =
-    (typeof configuration.secret === 'string' && configuration.secret.length > 0) ||
-    hasStaticSecret;
+  const hasSecret = configuration.secret.length > 0 || hasStaticSecret;
 
   const endpointTokens = [
-    configuration.tokens?.watchall,
-    configuration.tokens?.watch,
-    configuration.tokens?.update,
+    configuration.tokens.watchall,
+    configuration.tokens.watch,
+    configuration.tokens.update,
   ];
-  const hasAnyEndpointToken = endpointTokens.some(
-    (token) => typeof token === 'string' && token.length > 0,
-  );
-  const hasAllEndpointTokens = endpointTokens.every(
-    (token) => typeof token === 'string' && token.length > 0,
-  );
+  const hasAnyEndpointToken = endpointTokens.some((token) => token.length > 0);
+  const hasAllEndpointTokens = endpointTokens.every((token) => token.length > 0);
 
   if (configuration.enabled && hasAnyEndpointToken && !hasAllEndpointTokens) {
     throw new Error(
@@ -1104,8 +1272,8 @@ export function getRegistryWebhookAuthConfiguration() {
   return normalizeRegistryWebhookAuth(getWebhookConfiguration());
 }
 
-function parseSecuritySeverityList(rawValue: string | undefined): SecuritySeverity[] {
-  if (rawValue !== undefined && rawValue.trim().toUpperCase() === 'NONE') {
+function parseSecuritySeverityList(rawValue: string): SecuritySeverity[] {
+  if (rawValue.trim().toUpperCase() === 'NONE') {
     return [];
   }
   return parseDelimitedEnumList(
@@ -1127,7 +1295,7 @@ function parseSecuritySeverityList(rawValue: string | undefined): SecuritySeveri
   );
 }
 
-function parseSecuritySbomFormatList(rawValue: string | undefined): SecuritySbomFormat[] {
+function parseSecuritySbomFormatList(rawValue: string): SecuritySbomFormat[] {
   return parseDelimitedEnumList(
     rawValue,
     DEFAULT_SECURITY_SBOM_FORMATS,
@@ -1138,6 +1306,7 @@ function parseSecuritySbomFormatList(rawValue: string | undefined): SecuritySbom
       onInvalidValues: ({ invalidValues, parsedValues, defaultValues }) => {
         const warningBase = `Invalid DD_SECURITY_SBOM_FORMATS values: ${invalidValues.join(', ')}. Allowed values: ${SECURITY_SBOM_FORMAT_VALUES.join(', ')}.`;
         if (parsedValues.length === 0) {
+          // Stryker disable next-line StringLiteral: equivalent, the SBOM default list has one entry so the join separator never shows
           logWarn(`${warningBase} Falling back to defaults: ${defaultValues.join(', ')}.`);
         } else {
           logWarn(`${warningBase} Invalid values were ignored.`);
@@ -1156,9 +1325,11 @@ function parseSecurityExtraArgs(rawValue: string | undefined, envName: string): 
     if (
       !Array.isArray(parsed) ||
       parsed.some(
+        // Stryker disable next-line ConditionalExpression: equivalent, a non-string entry has no trim() so the TypeError lands in the same catch
         (value) => typeof value !== 'string' || value.trim() === '' || value.includes('\0'),
       )
     ) {
+      // Stryker disable next-line StringLiteral: equivalent, the catch below discards this message
       throw new Error('invalid');
     }
     return parsed.map((value) => value.trim());
@@ -1168,40 +1339,32 @@ function parseSecurityExtraArgs(rawValue: string | undefined, envName: string): 
 }
 
 function parseDelimitedEnumList<T extends string>(
-  rawValue: string | undefined,
+  rawValue: string,
   defaultRawValue: string,
   normalizeValue: (value: string) => string,
   isAllowedValue: (value: string) => value is T,
-  options?: {
-    onInvalidValues?: (context: {
+  options: {
+    onInvalidValues: (context: {
       defaultValues: T[];
       parsedValues: T[];
       invalidValues: string[];
     }) => void;
   },
 ): T[] {
-  const defaultValues = defaultRawValue
-    .split(',')
-    .map((value) => value.trim())
-    .filter((value) => value !== '')
-    .filter(isAllowedValue);
-  if (!rawValue) {
-    return defaultValues;
-  }
+  // The defaults are module constants with no padding or empty entries.
+  const defaultValues = defaultRawValue.split(',').filter(isAllowedValue);
 
+  // An unset or all-empty list leaves parsedValues empty below, which already returns the defaults.
   const configuredValues = rawValue
     .split(',')
     .map((value) => normalizeValue(value.trim()))
     .filter((value) => value !== '');
-  if (configuredValues.length === 0) {
-    return defaultValues;
-  }
 
   const deduplicatedValues = Array.from(new Set(configuredValues));
   const parsedValues = deduplicatedValues.filter(isAllowedValue);
   const invalidValues = deduplicatedValues.filter((value) => !isAllowedValue(value));
   if (invalidValues.length > 0) {
-    options?.onInvalidValues?.({
+    options.onInvalidValues({
       defaultValues,
       parsedValues,
       invalidValues,
@@ -1218,6 +1381,7 @@ function validateCosignKeyPath(rawKeyPath: string): string {
     return '';
   }
 
+  const message = 'DD_SECURITY_COSIGN_KEY must reference an existing regular file';
   const resolvedKeyPath = resolveConfiguredPath(rawKeyPath, {
     label: 'DD_SECURITY_COSIGN_KEY',
   });
@@ -1225,16 +1389,10 @@ function validateCosignKeyPath(rawKeyPath: string): string {
   try {
     const keyStats = fs.statSync(resolvedKeyPath);
     if (!keyStats.isFile()) {
-      throw new Error('DD_SECURITY_COSIGN_KEY must reference an existing regular file');
+      throw new Error(message);
     }
-  } catch (e: unknown) {
-    if (
-      e instanceof Error &&
-      e.message === 'DD_SECURITY_COSIGN_KEY must reference an existing regular file'
-    ) {
-      throw e;
-    }
-    throw new Error('DD_SECURITY_COSIGN_KEY must reference an existing regular file');
+  } catch {
+    throw new Error(message);
   }
 
   return resolvedKeyPath;
@@ -1243,12 +1401,12 @@ function validateCosignKeyPath(rawKeyPath: string): string {
 const COSIGN_NO_PATH_TRAVERSAL = /^(?!.*\.\.)/;
 
 type CosignTrustPolicyInput = {
-  identity?: string;
-  identityregexp?: string;
-  issuer?: string;
-  issuerregexp?: string;
-  unconfigured?: string;
-  keysdir?: string;
+  identity: string;
+  identityregexp: string;
+  issuer: string;
+  issuerregexp: string;
+  unconfigured: string;
+  keysdir: string;
 };
 
 export type CosignTrustPolicyConfiguration = {
@@ -1290,10 +1448,7 @@ function validateCosignKeysDir(rawKeysDir: string): string {
  * (DD_SECURITY_COSIGN_IDENTITYREGEXP, _ISSUERREGEXP, _UNCONFIGURED, _KEYSDIR).
  */
 function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPolicyConfiguration {
-  const identity = cosign.identity || '';
-  const identityRegexp = cosign.identityregexp || '';
-  const issuer = cosign.issuer || '';
-  const issuerRegexp = cosign.issuerregexp || '';
+  const { identity, identityregexp: identityRegexp, issuer, issuerregexp: issuerRegexp } = cosign;
   if (identity && identityRegexp) {
     throw new Error(
       'DD_SECURITY_COSIGN_IDENTITY and DD_SECURITY_COSIGN_IDENTITYREGEXP cannot both be set',
@@ -1304,17 +1459,14 @@ function resolveCosignTrustPolicy(cosign: CosignTrustPolicyInput): CosignTrustPo
       'DD_SECURITY_COSIGN_ISSUER and DD_SECURITY_COSIGN_ISSUERREGEXP cannot both be set',
     );
   }
-  if (identityRegexp) {
-    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
-  }
-  if (issuerRegexp) {
-    assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
-  }
+  // An unset regexp is '' and RE2 compiles the empty pattern, so no guard is needed.
+  assertCosignRegexpCompiles('DD_SECURITY_COSIGN_IDENTITYREGEXP', identityRegexp);
+  assertCosignRegexpCompiles('DD_SECURITY_COSIGN_ISSUERREGEXP', issuerRegexp);
   return {
     identityRegexp,
     issuerRegexp,
-    unconfigured: (cosign.unconfigured || 'verify').toLowerCase() as 'verify' | 'warn' | 'skip',
-    keysDir: validateCosignKeysDir(cosign.keysdir || ''),
+    unconfigured: cosign.unconfigured.toLowerCase() as 'verify' | 'warn' | 'skip',
+    keysDir: validateCosignKeysDir(cosign.keysdir),
   };
 }
 
@@ -1341,7 +1493,6 @@ export function getCosignTrustPolicyConfiguration(): CosignTrustPolicyConfigurat
     ...cosignTrustPolicySchemaKeys,
   });
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1370,6 +1521,74 @@ function parseSecurityWorkerMemory(value: string): number {
     );
   }
   return bytes;
+}
+
+/**
+ * Whether DD_SECURITY_GATE_RELATIVE is on. Read on its own so per-container callers (update
+ * eligibility) do not validate the whole security configuration for one flag.
+ */
+export function isRelativeSecurityGateEnabled(): boolean {
+  const gate = get('dd.security.gate', ddEnvVars) as { relative?: unknown };
+  const { value } = joi.boolean().default(false).validate(gate.relative);
+  return value === true;
+}
+
+const SECURITY_KEV_DEFAULT_URL =
+  'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
+const SECURITY_KEV_DEFAULT_REFRESH_MS = 24 * 60 * 60 * 1000;
+/** The catalog changes a few times a week, so refreshing faster than this only loads the host. */
+const SECURITY_KEV_MIN_REFRESH_MS = 60 * 1000;
+
+/**
+ * The CISA KEV feed settings (`DD_SECURITY_KEV_*`). Opt-in: with `enabled` false nothing is
+ * fetched. `refresh` takes the same duration format as the auto-heal options (an integer with an
+ * optional s, m or h unit, bare numbers are seconds) from 1m to 24h. Read on its own, like
+ * isRelativeSecurityGateEnabled, so the feed does not validate the whole security configuration.
+ */
+export function getSecurityKevConfiguration(): {
+  enabled: boolean;
+  url: string;
+  refreshMs: number;
+} {
+  const kev = get('dd.security.kev', ddEnvVars);
+  const schema = joi.object({
+    enabled: joi.boolean().default(false),
+    url: joi
+      .string()
+      .trim()
+      .uri({ scheme: ['http', 'https'] })
+      .empty('')
+      .default(SECURITY_KEV_DEFAULT_URL)
+      .label('DD_SECURITY_KEV_URL'),
+    refresh: joi
+      .string()
+      .trim()
+      .empty('')
+      .custom((value: string, helpers) => {
+        const ms = parseAutohealDuration(value);
+        return ms === undefined || ms < SECURITY_KEV_MIN_REFRESH_MS
+          ? helpers.error('any.invalid')
+          : ms;
+      }, 'KEV refresh duration')
+      .default(SECURITY_KEV_DEFAULT_REFRESH_MS)
+      .label('DD_SECURITY_KEV_REFRESH'),
+  });
+  const { value, error } = schema.validate(kev, { stripUnknown: true });
+  if (error) {
+    throw error;
+  }
+  return { enabled: value.enabled, url: value.url, refreshMs: value.refresh };
+}
+
+/**
+ * The severities DD_SECURITY_BLOCK_SEVERITY blocks on. Read on its own, like
+ * isRelativeSecurityGateEnabled, so per-container callers skip the full validation.
+ */
+export function getSecurityBlockSeverities(): SecuritySeverity[] {
+  const block = get('dd.security.block', ddEnvVars) as { severity?: unknown };
+  return parseSecuritySeverityList(
+    typeof block.severity === 'string' ? block.severity : DEFAULT_SECURITY_BLOCK_SEVERITY,
+  );
 }
 
 /**
@@ -1406,7 +1625,7 @@ export function getSecurityConfiguration() {
       .object({
         policy: joi.string().insensitive().valid('block', 'warn').default('block'),
       })
-      .default({}),
+      .default(),
     docker: joi
       .object({
         socket: joi.string().default('/var/run/docker.sock'),
@@ -1414,20 +1633,20 @@ export function getSecurityConfiguration() {
         port: joi.number().integer().min(1).max(65535).default(2375),
         protocol: joi.string().valid('http', 'https').default('http'),
         network: joi.string().default('bridge'),
-        cache: joi.object({ volume: joi.string().default('drydock-scanner-cache') }).default({}),
+        cache: joi.object({ volume: joi.string().default('drydock-scanner-cache') }).default(),
       })
-      .default({}),
+      .default(),
     worker: joi
       .object({
         memory: joi.string().allow('').default(''),
-        pids: joi.object({ limit: joi.string().allow('').default('') }).default({}),
+        pids: joi.object({ limit: joi.string().allow('').default('') }).default(),
       })
-      .default({}),
+      .default(),
     block: joi
       .object({
         severity: joi.string().allow('').default(DEFAULT_SECURITY_BLOCK_SEVERITY),
       })
-      .default({}),
+      .default(),
     trivy: joi
       .object({
         server: joi.string().allow('').default(''),
@@ -1439,19 +1658,19 @@ export function getSecurityConfiguration() {
           .min(MIN_TRIVY_MAX_OUTPUT_BYTES)
           .max(MAX_TRIVY_MAX_OUTPUT_BYTES)
           .default(DEFAULT_TRIVY_MAX_OUTPUT_BYTES),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         image: joi
           .object({
             src: joi.string().allow('').default(''),
           })
-          .default({}),
+          .default(),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_TRIVY_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     grype: joi
       .object({
         command: joi.string().default('grype'),
@@ -1462,19 +1681,19 @@ export function getSecurityConfiguration() {
           .min(MIN_GRYPE_MAX_OUTPUT_BYTES)
           .max(MAX_GRYPE_MAX_OUTPUT_BYTES)
           .default(DEFAULT_GRYPE_MAX_OUTPUT_BYTES),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_GRYPE_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     verify: joi
       .object({
         signatures: joi.boolean().default(false),
       })
-      .default({}),
+      .default(),
     cosign: joi
       .object({
         command: joi.string().default('cosign'),
@@ -1491,39 +1710,39 @@ export function getSecurityConfiguration() {
           .object({
             image: joi.string().default(DEFAULT_COSIGN_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     sbom: joi
       .object({
         enabled: joi.boolean().default(false),
         formats: joi.string().allow('').default(DEFAULT_SECURITY_SBOM_FORMATS),
         generator: joi.string().insensitive().valid('auto', 'trivy', 'syft').default('auto'),
       })
-      .default({}),
+      .default(),
     syft: joi
       .object({
         command: joi.string().default('syft'),
         timeout: joi.number().integer().min(1000).default(600000),
-        args: joi.string().allow('').default('[]'),
+        args: joi.string().allow(''),
         worker: joi
           .object({
             image: joi.string().default(DEFAULT_SYFT_WORKER_IMAGE),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
     gate: joi
       .object({
         mode: joi.string().insensitive().valid('on', 'off').default('on'),
         relative: joi.boolean().default(false),
       })
-      .default({}),
+      .default(),
     prune: joi
       .object({
         onblock: joi.boolean().default(true),
       })
-      .default({}),
+      .default(),
     scan: joi
       .object({
         cron: joi.string().allow('').default(''),
@@ -1534,13 +1753,12 @@ export function getSecurityConfiguration() {
           .object({
             timeout: joi.number().integer().min(0).default(1800000),
           })
-          .default({}),
+          .default(),
       })
-      .default({}),
+      .default(),
   });
 
   const configurationToValidate = configurationSchema.validate(configurationFromEnv, {
-    allowUnknown: true,
     stripUnknown: true,
   });
   if (configurationToValidate.error) {
@@ -1550,26 +1768,23 @@ export function getSecurityConfiguration() {
   const configuration = configurationToValidate.value;
   const scanner = configuration.scanner ? configuration.scanner.toLowerCase() : '';
   const backend = configuration.backend.toLowerCase() as 'auto' | 'command' | 'docker' | 'remote';
-  if (
-    backend === 'remote' &&
-    (scanner !== 'trivy' || !`${configuration.trivy?.server || ''}`.trim())
-  ) {
+  if (backend === 'remote' && (scanner !== 'trivy' || !configuration.trivy.server.trim())) {
     throw new Error(
       'DD_SECURITY_BACKEND=remote requires DD_SECURITY_SCANNER=trivy and DD_SECURITY_TRIVY_SERVER',
     );
   }
-  const blockSeverities = parseSecuritySeverityList(configuration.block?.severity);
-  const sbomFormats = parseSecuritySbomFormatList(configuration.sbom?.formats);
-  const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker?.memory ?? '');
-  const workerPidsLimit = parseSecurityWorkerPidsLimit(configuration.worker?.pids?.limit ?? '');
-  const cosignKey = validateCosignKeyPath(configuration.cosign?.key || '');
+  const blockSeverities = parseSecuritySeverityList(configuration.block.severity);
+  const sbomFormats = parseSecuritySbomFormatList(configuration.sbom.formats);
+  const workerMemoryBytes = parseSecurityWorkerMemory(configuration.worker.memory);
+  const cosignKey = validateCosignKeyPath(configuration.cosign.key);
+  const workerPidsLimit = parseSecurityWorkerPidsLimit(configuration.worker.pids.limit);
   resolveCosignTrustPolicy({
-    identity: configuration.cosign?.identity,
-    issuer: configuration.cosign?.issuer,
-    identityregexp: configuration.cosign?.identityregexp,
-    issuerregexp: configuration.cosign?.issuerregexp,
-    unconfigured: configuration.cosign?.unconfigured,
-    keysdir: configuration.cosign?.keysdir,
+    identity: configuration.cosign.identity,
+    issuer: configuration.cosign.issuer,
+    identityregexp: configuration.cosign.identityregexp,
+    issuerregexp: configuration.cosign.issuerregexp,
+    unconfigured: configuration.cosign.unconfigured,
+    keysdir: configuration.cosign.keysdir,
   });
   // `auto` backend treats an explicitly set DD_SECURITY_<PROVIDER>_COMMAND as a request for the
   // local command even when it does not resolve, so a typo fails loudly instead of silently
@@ -1588,78 +1803,73 @@ export function getSecurityConfiguration() {
     enabled: scanner !== '',
     scanner,
     backend,
-    availabilityPolicy: (configuration.availability?.policy || 'block').toLowerCase() as
-      | 'block'
-      | 'warn',
+    availabilityPolicy: configuration.availability.policy.toLowerCase() as 'block' | 'warn',
     docker: {
-      socket: configuration.docker?.socket || '/var/run/docker.sock',
-      host: configuration.docker?.host || '',
-      port: configuration.docker?.port || 2375,
-      protocol: (configuration.docker?.protocol || 'http') as 'http' | 'https',
-      network: configuration.docker?.network || 'bridge',
-      cacheVolumePrefix: configuration.docker?.cache?.volume || 'drydock-scanner-cache',
+      socket: configuration.docker.socket,
+      host: configuration.docker.host,
+      port: configuration.docker.port,
+      protocol: configuration.docker.protocol as 'http' | 'https',
+      network: configuration.docker.network,
+      cacheVolumePrefix: configuration.docker.cache.volume,
       workerMemoryBytes,
       workerPidsLimit,
     },
     blockSeverities,
     trivy: {
-      server: configuration.trivy?.server || '',
-      command: configuration.trivy?.command || 'trivy',
+      server: configuration.trivy.server,
+      command: configuration.trivy.command,
       commandExplicit: isCommandExplicit('trivy'),
-      timeout: configuration.trivy?.timeout || 600000,
-      maxOutputBytes: configuration.trivy?.maxoutputbytes || DEFAULT_TRIVY_MAX_OUTPUT_BYTES,
-      imageSrc: configuration.trivy?.image?.src || '',
-      extraArgs: parseSecurityExtraArgs(configuration.trivy?.args, 'DD_SECURITY_TRIVY_ARGS'),
-      workerImage: configuration.trivy?.worker?.image || DEFAULT_TRIVY_WORKER_IMAGE,
+      timeout: configuration.trivy.timeout,
+      maxOutputBytes: configuration.trivy.maxoutputbytes,
+      imageSrc: configuration.trivy.image.src,
+      extraArgs: parseSecurityExtraArgs(configuration.trivy.args, 'DD_SECURITY_TRIVY_ARGS'),
+      workerImage: configuration.trivy.worker.image,
     },
     grype: {
-      command: configuration.grype?.command || 'grype',
+      command: configuration.grype.command,
       commandExplicit: isCommandExplicit('grype'),
-      timeout: configuration.grype?.timeout || 600000,
-      maxOutputBytes: configuration.grype?.maxoutputbytes || DEFAULT_GRYPE_MAX_OUTPUT_BYTES,
-      extraArgs: parseSecurityExtraArgs(configuration.grype?.args, 'DD_SECURITY_GRYPE_ARGS'),
-      workerImage: configuration.grype?.worker?.image || DEFAULT_GRYPE_WORKER_IMAGE,
+      timeout: configuration.grype.timeout,
+      maxOutputBytes: configuration.grype.maxoutputbytes,
+      extraArgs: parseSecurityExtraArgs(configuration.grype.args, 'DD_SECURITY_GRYPE_ARGS'),
+      workerImage: configuration.grype.worker.image,
     },
     signature: {
-      verify: Boolean(configuration.verify?.signatures),
+      verify: Boolean(configuration.verify.signatures),
       cosign: {
-        command: configuration.cosign?.command || 'cosign',
-        timeout: configuration.cosign?.timeout || 60000,
+        command: configuration.cosign.command,
+        timeout: configuration.cosign.timeout,
         key: cosignKey,
-        identity: configuration.cosign?.identity || '',
-        issuer: configuration.cosign?.issuer || '',
+        identity: configuration.cosign.identity,
+        issuer: configuration.cosign.issuer,
         commandExplicit: isCommandExplicit('cosign'),
-        workerImage: configuration.cosign?.worker?.image || DEFAULT_COSIGN_WORKER_IMAGE,
+        workerImage: configuration.cosign.worker.image,
       },
     },
     sbom: {
-      enabled: Boolean(configuration.sbom?.enabled),
+      enabled: Boolean(configuration.sbom.enabled),
       formats: sbomFormats,
-      generator: (configuration.sbom?.generator || 'auto').toLowerCase() as
-        | 'auto'
-        | 'trivy'
-        | 'syft',
+      generator: configuration.sbom.generator.toLowerCase() as 'auto' | 'trivy' | 'syft',
     },
     syft: {
-      command: configuration.syft?.command || 'syft',
+      command: configuration.syft.command,
       commandExplicit: isCommandExplicit('syft'),
-      timeout: configuration.syft?.timeout || 600000,
-      extraArgs: parseSecurityExtraArgs(configuration.syft?.args, 'DD_SECURITY_SYFT_ARGS'),
-      workerImage: configuration.syft?.worker?.image || DEFAULT_SYFT_WORKER_IMAGE,
+      timeout: configuration.syft.timeout,
+      extraArgs: parseSecurityExtraArgs(configuration.syft.args, 'DD_SECURITY_SYFT_ARGS'),
+      workerImage: configuration.syft.worker.image,
     },
     gate: {
-      mode: (configuration.gate?.mode || 'on').toLowerCase() as 'on' | 'off',
-      allowNoWorse: Boolean(configuration.gate?.relative),
+      mode: configuration.gate.mode.toLowerCase() as 'on' | 'off',
+      allowNoWorse: Boolean(configuration.gate.relative),
     },
     prune: {
-      onBlock: configuration.prune?.onblock !== false,
+      onBlock: configuration.prune.onblock !== false,
     },
     scan: {
-      cron: configuration.scan?.cron || '',
-      jitter: configuration.scan?.jitter ?? 60000,
-      concurrency: configuration.scan?.concurrency ?? 4,
-      batchTimeout: configuration.scan?.batch?.timeout ?? 1800000,
-      notifications: Boolean(configuration.scan?.notifications),
+      cron: configuration.scan.cron,
+      jitter: configuration.scan.jitter,
+      concurrency: configuration.scan.concurrency,
+      batchTimeout: configuration.scan.batch.timeout,
+      notifications: Boolean(configuration.scan.notifications),
     },
   };
 }
@@ -1669,6 +1879,7 @@ export type SecurityConfiguration = Pick<
   'enabled' | 'scanner' | 'gate' | 'prune'
 > & {
   backend?: ReturnType<typeof getSecurityConfiguration>['backend'];
+  scan: Pick<ReturnType<typeof getSecurityConfiguration>['scan'], 'concurrency'>;
   availabilityPolicy?: ReturnType<typeof getSecurityConfiguration>['availabilityPolicy'];
   sbom: Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'enabled' | 'formats'> &
     Partial<Pick<ReturnType<typeof getSecurityConfiguration>['sbom'], 'generator'>>;
@@ -1751,11 +1962,12 @@ function parseSafePublicUrlCandidate(value: unknown): URL | undefined {
   const trimmedValue = value.trim();
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control char detection for input validation
   const controlCharacterPattern = /[\x00-\x1F\x7F]/;
-  if (trimmedValue.length === 0 || controlCharacterPattern.test(trimmedValue)) {
+  if (controlCharacterPattern.test(trimmedValue)) {
     return undefined;
   }
 
   let parsedUrl: URL;
+  // An empty string is not a valid URL, so it falls out through the catch below.
   try {
     parsedUrl = new URL(trimmedValue);
   } catch {
@@ -1791,7 +2003,11 @@ export function getPublicUrl(req: Request) {
   }
 
   // Try to infer from request, with strict validation to prevent host/header injection.
+  // Express leaves hostname undefined when the Host header is missing even though the type says
+  // string, so the fallbacks stay.
+  // Stryker disable next-line StringLiteral: equivalent, any non-URL fallback fails the same parse
   const protocol = typeof req.protocol === 'string' ? req.protocol : '';
+  // Stryker disable next-line StringLiteral: equivalent, any non-URL fallback fails the same parse
   const hostname = typeof req.hostname === 'string' ? req.hostname : '';
   const inferredPublicUrl = parseSafePublicUrlCandidate(`${protocol}://${hostname}`);
   if (!inferredPublicUrl) {

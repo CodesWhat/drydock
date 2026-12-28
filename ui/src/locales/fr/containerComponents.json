@@ -120,6 +120,10 @@
       "writableFileLabel": "Fichier inscriptible :",
       "writesComposeFileLabel": "Écrit le fichier compose :",
       "patchPreviewLabel": "Prévisualisation du patch :",
+      "envTagLabel": "Modification du fichier env :",
+      "envTagServicesLabel": "Services qui l'utilisent :",
+      "envTagStageOnlyHint": "Préparation uniquement : drydock modifie le fichier env et ne recrée pas les conteneurs. Exécutez docker compose up pour l'appliquer.",
+      "envTagRefusedLabel": "Mise à jour du fichier env refusée :",
       "previewEmptyState": "Lancez une prévisualisation pour inspecter les opérations de mise à jour prévues.",
       "associatedTriggers": "Triggers associés",
       "loadingTriggers": "Chargement des triggers...",
@@ -328,6 +332,50 @@
       "updateSingular": "mise à jour",
       "updatePlural": "mises à jour"
     },
+    "volumeBrowser": {
+      "browse": "Parcourir",
+      "browseTooltip": "Parcourir les fichiers du volume {name}",
+      "title": "Volume {name}",
+      "close": "Fermer",
+      "pathLabel": "Chemin dans le volume",
+      "root": "Racine",
+      "columnName": "Nom",
+      "columnType": "Type",
+      "columnSize": "Taille",
+      "columnModified": "Modifié",
+      "typeFile": "Fichier",
+      "typeDir": "Dossier",
+      "typeSymlink": "Lien symbolique",
+      "typeOther": "Spécial",
+      "symlinkTarget": "Lien symbolique vers {target}. Les liens symboliques sont affichés, mais jamais suivis.",
+      "unreadable": "Impossible de lire cette entrée",
+      "empty": "Ce dossier est vide.",
+      "loading": "Chargement des fichiers",
+      "truncated": "Seules les {count} premières entrées sont affichées.",
+      "downloadFile": "Télécharger {name}",
+      "downloadDir": "Télécharger {name} sous forme d'archive tar",
+      "upload": "Téléverser un fichier",
+      "uploadTooltip": "Téléverser un fichier dans ce dossier",
+      "uploading": "Téléversement du fichier",
+      "uploaded": "{name} téléversé",
+      "inUse": "Un conteneur en cours d'exécution utilise ce volume. Modifier ses fichiers peut casser ce conteneur.",
+      "overwriteTitle": "Écraser le fichier ?",
+      "overwriteMessage": "{name} existe déjà dans ce dossier. Le remplacer par le fichier choisi ?",
+      "overwrite": "Écraser",
+      "tooLarge": "Ce fichier dépasse la limite de téléversement de {limit}.",
+      "tooLargeUnknown": "Ce fichier dépasse la limite de téléversement.",
+      "notContainerized": "Parcourir un volume démarre un conteneur auxiliaire à partir de l'image propre de Drydock, donc Drydock doit tourner dans un conteneur sur cet hôte. Ce n'est pas le cas ici.",
+      "agentUnsupported": "Le parcours des volumes n'est pas encore disponible pour les hôtes gérés par un agent.",
+      "notReady": "La connexion Docker de cet hôte n'est pas encore prête. Réessayez dans un instant.",
+      "permissionDenied": "L'auxiliaire n'est pas autorisé à lire ni à écrire ce chemin.",
+      "forbidden": "Parcourir les volumes nécessite le rôle d'administrateur.",
+      "rateLimited": "Trop de requêtes sur les volumes. Attendez une minute et réessayez.",
+      "volumeNotFound": "Ce volume n'existe plus sur l'hôte.",
+      "pathNotFound": "Ce dossier n'existe plus.",
+      "failed": "Impossible de parcourir le volume : {message}",
+      "uploadFailed": "Échec du téléversement : {message}",
+      "retry": "Réessayer"
+    },
     "groupDialog": {
       "title": "Définir le groupe du conteneur",
       "description": "Choisissez comment {name} est groupé dans ce navigateur. Cela remplace son groupe serveur, Compose ou Swarm jusqu'à ce que vous l'effaciez.",
@@ -368,6 +416,13 @@
       "fleetUpdateProgressRunning": "En cours : {names}",
       "fleetUpdateProgressRunningMore": "En cours : {names} et {more} de plus",
       "searchPlaceholder": "Rechercher nom ou image...",
+      "searchMore": "Rechercher ou filtrer",
+      "kindField": "Type de mise à jour",
+      "bouncerField": "Bouncer",
+      "serverField": "Hôte",
+      "endpointField": "Point de terminaison du registre",
+      "pinnedField": "Conteneurs épinglés",
+      "fieldValue": "{field} : {value}",
       "allStatuses": "Tous les états",
       "running": "En cours",
       "stopped": "Arrêté",
@@ -404,6 +459,7 @@
       "filtersLabel": "Filtres",
       "filteredContainers": "Filtré à {count} conteneur | Filtré à {count} conteneurs",
       "clearContainerIdFilter": "Effacer le filtre par ID de conteneur",
+      "removeFilter": "Retirer le filtre : {value}",
       "groupByDependencyTooltip": "Grouper par dépendance"
     },
     "stats": {
@@ -434,6 +490,12 @@
       "badgeText": "tag flottant",
       "tooltip": "Ce tag peut être mis à jour en place par la registry. Activez dd.watch.digest=true ou utilisez un tag semver complet pour une détection complète des mises à jour."
     },
+    "labelLinks": {
+      "containerProvided": "{label} ({host}), lien fourni par le conteneur",
+      "doc": "Documentation",
+      "changelog": "Journal des modifications",
+      "upstream": "Projet amont"
+    },
     "projectLink": {
       "viewProject": "Voir le projet"
     },
@@ -453,6 +515,10 @@
       "badgeText": "Suggéré",
       "tooltip": "Meilleur tag semver stable disponible - envisagez de l'épingler",
       "tooltipWithTag": "Suggéré : {tag}\n{hint}"
+    },
+    "baseImageUpdate": {
+      "label": "Mise à jour de l'image de base, reconstruction nécessaire",
+      "tooltip": "Ce conteneur exécute une image construite localement. Une mise à jour de l'image de base est signalée uniquement; reconstruisez l'image pour l'appliquer."
     },
     "updateInsight": {
       "tooltip": "Nouvelle version disponible : {tag}. Ce Tag est épinglé, drydock ne le met pas à jour automatiquement."
@@ -609,6 +675,7 @@
         "waveList": "\n\nOrdre de mise à jour :\n{list}",
         "cycleWarning": "\n\nAvertissement : un cycle de dépendances a été détecté ({cycles}). Les conteneurs du cycle peuvent être mis à jour dans un ordre arbitraire.",
         "unresolvedWarning": "\n\nAvertissement : certains labels de dépendance référencent des conteneurs introuvables. Ceux-ci seront ignorés.",
+        "ambiguousWarning": "\n\nAvertissement : {targets} correspond à plusieurs conteneurs sur cet hôte, la dépendance est donc ignorée. Donnez des noms distincts aux conteneurs pour que la référence en désigne exactement un.",
         "acceptLabel": "Mettre à jour la chaîne",
         "previewFailedTitle": "Impossible de prévisualiser la chaîne de mise à jour",
         "previewFailedDetail": "Impossible de charger l'aperçu de la chaîne de dépendances pour {name}.",
@@ -639,6 +706,7 @@
       "scanTriggered": "Scan déclenché : {name}",
       "scanFailedTitle": "Scan échoué : {name}",
       "scanFailedDetail": "Scan échoué pour {name}",
+      "scanBusy": "Un autre scan ou la génération d'un SBOM est encore en cours. Réessayez dans un instant.",
       "actionFailedDetail": "Action échouée pour {name}",
       "updateFailedTitle": "Mise à jour échouée : {name}",
       "deleted": "Supprimé : {name}",
@@ -726,6 +794,7 @@
         "pull-failed": "Échec du téléchargement de l’image",
         "prepare": "Préparation de la mise à jour",
         "dryrun": "Simulation",
+        "staged": "Préparée dans le fichier env",
         "renamed": "Conteneur renommé",
         "new-created": "Nouveau conteneur créé",
         "old-stopped": "Ancien conteneur arrêté",
@@ -849,6 +918,8 @@
       "dependsOnCount": "Dépend de {count}",
       "requiredByCount": "Requis par {count}",
       "unresolved": "Dépendance manquante : {targets}",
+      "ambiguous": "Dépendance ambiguë : {targets} correspond à plusieurs conteneurs sur cet hôte et est ignorée. Donnez des noms distincts aux conteneurs pour qu'elle en désigne exactement un.",
+      "controllerHost": "contrôleur",
       "dependentsNote": "{dependents} dépend de {name} et n'est ni mis à jour ni redémarré avec lui. Utilisez Mettre à jour le groupe de dépendances pour mettre à jour toute la chaîne dans l'ordre. | {dependents} dépendent de {name} et ne sont ni mis à jour ni redémarrés avec lui. Utilisez Mettre à jour le groupe de dépendances pour mettre à jour toute la chaîne dans l'ordre."
     },
     "selection": {

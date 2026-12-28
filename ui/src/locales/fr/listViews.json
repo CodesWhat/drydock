@@ -70,6 +70,8 @@
       "container-exited": "Conteneur terminé",
       "container-oom-killed": "Conteneur tué par manque de mémoire",
       "container-restart-loop": "Conteneur en boucle de redémarrage",
+      "autoheal-restart": "Redémarrage par auto-réparation",
+      "autoheal-gave-up": "Auto-réparation abandonnée",
       "env-reveal": "Variables d’environnement affichées",
       "debug-dump": "Données de débogage téléchargées",
       "config-read": "Configuration lue",
@@ -113,6 +115,7 @@
       "update-available": "Mise à jour disponible",
       "update-applied": "Mise à jour appliquée",
       "update-applied-dryrun": "Mise à jour prévisualisée (Dry Run)",
+      "update-staged": "Mise à jour préparée",
       "update-failed": "Échec de la mise à jour",
       "auto-update-blocked": "Mise à jour automatique bloquée",
       "security-fast-lane": "Voie rapide de sécurité",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Code d'enregistrement d'agent créé",
       "agent-enroll-code-revoked": "Code d'enregistrement d'agent révoqué",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "Mise à jour en attente d'approbation",
         "description": "Quand une mise à jour en mode manuel entre dans la file d'approbation"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-réparation abandonnée",
+        "description": "Quand l'auto-réparation cesse de redémarrer un conteneur toujours défaillant"
+      },
+      "container-rolled-back": {
+        "name": "Rollback du conteneur",
+        "description": "Quand un contrôle de santé échoué ramène un conteneur à sa version précédente"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} corrigées",
       "new": "{count} nouvelles",
       "both": "{fixed} corrigées, {new} nouvelles"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "La mise à jour corrige {count} vulnérabilité",

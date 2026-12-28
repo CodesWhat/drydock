@@ -124,27 +124,35 @@ async function ensureSidebarExpanded(page: Page): Promise<void> {
 }
 
 async function dismissAnnouncementBanners(page: Page): Promise<void> {
-  const dismissButtons = page.locator('[data-testid$="-dismiss-session"]');
-  await dismissButtons
+  const controls = page.locator(
+    '[data-testid$="-deprecation-banner"] button[aria-expanded="false"], [data-testid$="-dismiss-session"]:visible',
+  );
+  await controls
     .first()
     .waitFor({ state: 'visible', timeout: 1_500 })
     .catch(() => {});
 
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const dismissButton = dismissButtons.first();
-    if (!(await dismissButton.isVisible().catch(() => false))) {
-      return;
-    }
-    await dismissButton.click();
-    await page.waitForTimeout(100);
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const control = controls.first();
+    if (!(await control.isVisible())) return;
+    await control.click();
   }
 }
 
 async function clickSidebarNavItem(page: Page, label: string): Promise<void> {
   await dismissAnnouncementBanners(page);
-  const item = page.locator('aside .nav-item').filter({ hasText: label }).first();
+  const groups: Record<string, string[]> = {
+    Inventory: ['Containers', 'Images', 'Registries'],
+    Fleet: ['Fleet Health', 'Hosts', 'Agents'],
+    Automation: ['Watchers', 'Triggers', 'Notifications'],
+    Activity: ['Audit', 'Outbox', 'System Logs'],
+  };
+  const group = Object.keys(groups).find((name) => groups[name].includes(label));
+  const item = page.locator('aside nav').getByRole('button', { name: group ?? label, exact: true });
   await expect(item).toBeVisible();
   await item.click();
+  if (group)
+    await page.locator('.workspace-tabs').getByRole('button', { name: label, exact: true }).click();
 }
 
 function escapeRegExp(value: string): string {

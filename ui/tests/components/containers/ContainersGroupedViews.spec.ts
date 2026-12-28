@@ -13,6 +13,8 @@ import {
 import { resetDependencyGraphState, useDependencyGraph } from '@/composables/useDependencyGraph';
 import { useToast } from '@/composables/useToast';
 import { useUpdateBatches } from '@/composables/useUpdateBatches';
+import { useEventStreamStore } from '@/stores/eventStream';
+import { useOperationStore } from '@/stores/operations';
 import type { Container, DependencyGraph } from '@/types/container';
 import {
   expectContainerQuickLinks,
@@ -755,6 +757,69 @@ describe('ContainersGroupedViews', () => {
 
     expect(pinnedCard.text()).toContain(shortDigest(currentDigest));
     expect(pinnedCard.text()).toContain(shortDigest(newDigest));
+  });
+
+  it('flags a base image update on the card only when baseImageUpdate is set', async () => {
+    const flagged = makeContainer({
+      id: 'c-base',
+      name: 'base-flagged',
+      currentTag: '1.0.0',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    });
+    const plain = makeContainer({
+      id: 'c-plain',
+      name: 'plain',
+      currentTag: '1.0.0',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+    });
+    const off = makeContainer({
+      id: 'c-off',
+      name: 'base-off',
+      currentTag: '1.0.0',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+      baseImageUpdate: false,
+    });
+
+    const { wrapper } = await mountCardsWithContainers([flagged, plain, off], 800);
+
+    expect(
+      cardByName(wrapper, 'base-flagged').find('[data-test="base-image-update-badge"]').exists(),
+    ).toBe(true);
+    expect(
+      cardByName(wrapper, 'plain').find('[data-test="base-image-update-badge"]').exists(),
+    ).toBe(false);
+    expect(
+      cardByName(wrapper, 'base-off').find('[data-test="base-image-update-badge"]').exists(),
+    ).toBe(false);
+  });
+
+  it('shows the short digest change inline on a digest-only card without a sha256: or arrow glyph in the version line (#1811)', async () => {
+    const currentDigest = 'sha256:111111111111aaaaaaaaaaaa';
+    const newDigest = 'sha256:222222222222bbbbbbbbbbbb';
+    const floatingDigest = makeContainer({
+      id: 'c-floating-delta',
+      name: 'floating',
+      currentTag: 'latest',
+      newTag: null,
+      updateKind: 'digest',
+      currentDigest,
+      newDigest,
+      isDigestPinned: false,
+    } as Partial<Container>);
+    const { wrapper } = await mountCardsWithContainers([floatingDigest], 800);
+    const card = cardByName(wrapper, 'floating');
+    const delta = card.find('[data-test="container-update-digest-delta"]');
+    expect(delta.exists()).toBe(true);
+    expect(delta.text()).toContain('1111111');
+    expect(delta.text()).toContain('2222222');
+    expect(delta.attributes('title')).toContain(currentDigest);
+    expect(delta.attributes('title')).toContain(newDigest);
+    expect(card.text()).not.toContain('sha256:');
+    expect(card.text()).not.toContain('→');
   });
 
   it('renders card update states for new tags, no-update reasons, and up-to-date containers', async () => {
@@ -1568,6 +1633,47 @@ describe('ContainersGroupedViews', () => {
     expect(reasonText).not.toContain('so no update detection is running');
   });
 
+  it('flags a base image update in the table version cell only when baseImageUpdate is set', () => {
+    const flagged = makeContainer({
+      id: 'c-row-base',
+      name: 'alpha',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    });
+    const plain = makeContainer({
+      id: 'c-row-plain',
+      name: 'beta',
+      newTag: '1.1.0',
+      updateKind: 'minor',
+    });
+
+    const { context, refs } = makeContext();
+    const containers = [flagged, plain];
+    refs.filteredContainers.value = containers;
+    refs.displayContainers.value = containers;
+    refs.renderGroups.value = [
+      {
+        key: '__flat__',
+        name: null,
+        containers,
+        containerCount: containers.length,
+        updatesAvailable: 0,
+        updatableCount: 0,
+      },
+    ];
+    mocked.context = context;
+
+    const wrapper = mountSubject();
+
+    expect(rowByName(wrapper, 'alpha').find('[data-test="base-image-update-badge"]').exists()).toBe(
+      true,
+    );
+    expect(rowByName(wrapper, 'beta').find('[data-test="base-image-update-badge"]').exists()).toBe(
+      false,
+    );
+  });
+
   it('labels version-skip policy as Skipped and shows the informational kind for a pinned tag (#498)', () => {
     const skipped = makeContainer({
       id: 'c-skip-label',
@@ -2000,6 +2106,22 @@ describe('ContainersGroupedViews', () => {
     await nextTick();
 
     expect(wrapper.find('[aria-label="Maturity-blocked updates"]').exists()).toBe(true);
+  });
+
+  it('checks countdown eligibility once for a burst of inventory changes', async () => {
+    const policy = vi.fn(() => ({ liftableAt: undefined }));
+    const { context, refs } = makeContext({ getContainerListPolicyState: policy });
+    mocked.context = context;
+    mountSubject();
+    await nextTick();
+    policy.mockClear();
+
+    for (let index = 0; index < 20; index++) {
+      refs.displayContainers.value.push(makeContainer({ id: String(index) }));
+    }
+    expect(policy).not.toHaveBeenCalled();
+    await nextTick();
+    expect(policy).toHaveBeenCalledTimes(20);
   });
 
   it('shows a live countdown label next to the maturity icon in list and card views', async () => {
@@ -2605,22 +2727,18 @@ describe('ContainersGroupedViews', () => {
     expect(wrapper.text()).toContain('Updating stack · 0 of 2 done');
 
     // First terminal event
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
     await nextTick();
     expect(wrapper.text()).toContain('Updating stack · 1 of 2 done');
 
     // Second terminal event
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-2' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-2' });
     await nextTick();
     expect(wrapper.text()).toContain('Updating stack · 2 of 2 done');
     wrapper.unmount();
   });
 
-  it('increments failed count on dd:sse-update-failed', async () => {
+  it('increments failed count on update-failed', async () => {
     const c1 = makeContainer({ id: 'c-1', name: 'alpha', newTag: '2.0.0', updateKind: 'major' });
     const c2 = makeContainer({ id: 'c-2', name: 'beta', newTag: '2.0.0', updateKind: 'major' });
 
@@ -2643,15 +2761,114 @@ describe('ContainersGroupedViews', () => {
 
     const wrapper = mountSubject();
 
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-failed', { detail: { containerId: 'c-1' } }),
-    );
+    useEventStreamStore().publish('update-failed', { containerId: 'c-1' });
     await nextTick();
     wrapper.unmount();
 
     const batch = useUpdateBatches().getBatch('stack-a');
     expect(batch?.failedCount).toBe(1);
     expect(batch?.succeededCount).toBe(0);
+  });
+
+  it('counts each container once when batch-update-completed arrives between the per-container events', async () => {
+    const c1 = makeContainer({ id: 'c-1', name: 'alpha', newTag: '2.0.0', updateKind: 'major' });
+    const c2 = makeContainer({ id: 'c-2', name: 'beta', newTag: '2.0.0', updateKind: 'major' });
+
+    const { context, refs } = makeContext();
+    refs.groupByStack.value = true;
+    refs.filteredContainers.value = [c1, c2];
+    refs.displayContainers.value = [c1, c2];
+    refs.renderGroups.value = [
+      {
+        key: 'stack-a',
+        name: 'stack-a',
+        containers: [c1, c2],
+        containerCount: 2,
+        updatesAvailable: 2,
+        updatableCount: 2,
+      },
+    ];
+    useUpdateBatches().captureBatch('stack-a', 2);
+    mocked.context = context;
+
+    // The real operations store applies batch-update-completed (batch summary
+    // plus per-item operations); the counters must not move because of it.
+    const operations = useOperationStore();
+    operations.start();
+    const wrapper = mountSubject();
+    try {
+      useEventStreamStore().publish('update-applied', { containerId: 'c-1', operationId: 'op-1' });
+      await nextTick();
+      expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+        succeededCount: 1,
+        failedCount: 0,
+      });
+
+      useEventStreamStore().publish('batch-update-completed', {
+        batchId: 'batch-1',
+        total: 2,
+        succeeded: 1,
+        failed: 1,
+        durationMs: 1000,
+        items: [
+          {
+            operationId: 'op-1',
+            containerId: 'c-1',
+            containerName: 'alpha',
+            status: 'succeeded',
+          },
+          { operationId: 'op-2', containerId: 'c-2', containerName: 'beta', status: 'failed' },
+        ],
+        timestamp: '2026-12-14T12:00:00.000Z',
+      });
+      await nextTick();
+      expect(operations.batchSummaries['batch-1']).toMatchObject({ succeeded: 1, failed: 1 });
+      expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+        succeededCount: 1,
+        failedCount: 0,
+      });
+
+      useEventStreamStore().publish('update-failed', { containerId: 'c-2', operationId: 'op-2' });
+      await nextTick();
+      expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+        succeededCount: 1,
+        failedCount: 1,
+      });
+    } finally {
+      wrapper.unmount();
+      operations.stop();
+    }
+  });
+
+  it('stops ticking the counters once unmounted', async () => {
+    const c1 = makeContainer({ id: 'c-1', name: 'alpha', newTag: '2.0.0', updateKind: 'major' });
+
+    const { context, refs } = makeContext();
+    refs.groupByStack.value = true;
+    refs.filteredContainers.value = [c1];
+    refs.displayContainers.value = [c1];
+    refs.renderGroups.value = [
+      {
+        key: 'stack-a',
+        name: 'stack-a',
+        containers: [c1],
+        containerCount: 1,
+        updatesAvailable: 1,
+        updatableCount: 1,
+      },
+    ];
+    useUpdateBatches().captureBatch('stack-a', 2);
+    mocked.context = context;
+
+    const wrapper = mountSubject();
+    wrapper.unmount();
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
+    useEventStreamStore().publish('update-failed', { containerId: 'c-1' });
+
+    expect(useUpdateBatches().getBatch('stack-a')).toMatchObject({
+      succeededCount: 0,
+      failedCount: 0,
+    });
   });
 
   it('renders the standardized source, release, and registry quick-link group in table rows (#295)', async () => {
@@ -2731,6 +2948,56 @@ describe('ContainersGroupedViews', () => {
       resources.get('[data-test="container-quick-links"]'),
       'registry.example.com',
     );
+  });
+
+  it('renders the doc, changelog and upstream label links in table rows and in More when the Resources column is hidden', async () => {
+    const container = makeContainer({
+      id: 'c-label-links',
+      name: 'grafana',
+      links: {
+        doc: 'https://docs.example.test',
+        changelog: 'https://example.test/changes',
+        upstream: 'https://github.com/upstream/project',
+      },
+    });
+    const { context, refs } = makeContext();
+    refs.filteredContainers.value = [container];
+    refs.displayContainers.value = [container];
+    refs.renderGroups.value = [
+      {
+        key: '__flat__',
+        name: null,
+        containers: [container],
+        containerCount: 1,
+        updatesAvailable: 0,
+        updatableCount: 0,
+      },
+    ];
+    mocked.context = context;
+
+    const wrapper = mountSubject();
+    await nextTick();
+
+    const labelLinkIds = (group: {
+      findAll: (selector: string) => Array<{ attributes: (name: string) => string | undefined }>;
+    }) =>
+      group
+        .findAll(
+          '[data-test="doc-link"], [data-test="changelog-link"], [data-test="upstream-link"]',
+        )
+        .map((action) => action.attributes('data-test'));
+    expect(labelLinkIds(wrapper.get('.links-cell-stub'))).toEqual([
+      'doc-link',
+      'changelog-link',
+      'upstream-link',
+    ]);
+
+    context.hiddenColumnKeys.value = ['links'];
+    refs.openActionsMenu.value = container.id;
+    await nextTick();
+
+    const resources = wrapper.get('[data-test="actions-menu-resource-actions"]');
+    expect(labelLinkIds(resources)).toEqual(['doc-link', 'changelog-link', 'upstream-link']);
   });
 
   it('does not duplicate resource shortcuts in More while the Resources column is visible', async () => {
@@ -2944,9 +3211,7 @@ describe('ContainersGroupedViews', () => {
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     // No batch captured
 
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
     await nextTick();
     wrapper.unmount();
 
@@ -2959,33 +3224,31 @@ describe('ContainersGroupedViews', () => {
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     useUpdateBatches().captureBatch('stack-a', 1);
 
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'not-in-group' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'not-in-group' });
     await nextTick();
     wrapper.unmount();
 
     expect(useUpdateBatches().getBatch('stack-a')?.succeededCount).toBe(0);
   });
 
-  it('ignores dd:sse-update-applied with missing containerId', async () => {
+  it('ignores update-applied with missing containerId', async () => {
     const c1 = makeContainer({ id: 'c-1', name: 'alpha' });
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     useUpdateBatches().captureBatch('stack-a', 1);
 
-    globalThis.dispatchEvent(new CustomEvent('dd:sse-update-applied', { detail: {} }));
+    useEventStreamStore().publish('update-applied', {});
     await nextTick();
     wrapper.unmount();
 
     expect(useUpdateBatches().getBatch('stack-a')?.succeededCount).toBe(0);
   });
 
-  it('ignores dd:sse-update-failed with missing containerId', async () => {
+  it('ignores update-failed with missing containerId', async () => {
     const c1 = makeContainer({ id: 'c-1', name: 'alpha' });
     const wrapper = mountWithGroup('stack-a', 'stack-a', [c1]);
     useUpdateBatches().captureBatch('stack-a', 1);
 
-    globalThis.dispatchEvent(new CustomEvent('dd:sse-update-failed', { detail: {} }));
+    useEventStreamStore().publish('update-failed', {});
     await nextTick();
     wrapper.unmount();
 
@@ -3018,12 +3281,8 @@ describe('ContainersGroupedViews', () => {
     mountSubject();
 
     // Both containers complete
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-1' } }),
-    );
-    globalThis.dispatchEvent(
-      new CustomEvent('dd:sse-update-applied', { detail: { containerId: 'c-2' } }),
-    );
+    useEventStreamStore().publish('update-applied', { containerId: 'c-1' });
+    useEventStreamStore().publish('update-applied', { containerId: 'c-2' });
     await nextTick();
 
     // Batch still present — within the hold window
@@ -3493,6 +3752,31 @@ describe('ContainersGroupedViews', () => {
       const text = rowByName(wrapper, 'alpha').text();
       expect(text).toContain('1.2.3');
       expect(text).not.toContain('sha256:');
+    });
+
+    it('table view — digest-only update shows the short digest change inline in the update-state cell, still no sha256: in the row (#1811)', async () => {
+      const { wrapper } = mountGuardContainer({ currentTag: 'latest', newTag: 'latest' });
+      const row = rowByName(wrapper, 'alpha');
+      const delta = row.find('[data-test="container-update-digest-delta"]');
+      expect(delta.exists()).toBe(true);
+      expect(delta.text()).toContain('bcf6335');
+      expect(delta.text()).toContain('deadbee');
+      expect(delta.text()).not.toContain('sha256:');
+      expect(delta.attributes('title')).toContain(digestLocal);
+      expect(delta.attributes('title')).toContain(digestRemote);
+      expect(row.find('[data-test="container-update-state"]').text()).toContain('Image update');
+      expect(row.text()).not.toContain('sha256:');
+    });
+
+    it('table view — no inline digest change for a tag update', async () => {
+      const { wrapper } = mountGuardContainer({
+        updateKind: 'patch',
+        currentTag: '1.2.3',
+        newTag: '1.2.4',
+      });
+      expect(
+        rowByName(wrapper, 'alpha').find('[data-test="container-update-digest-delta"]').exists(),
+      ).toBe(false);
     });
 
     it('counter-case — digest-PINNED container DOES show sha256 in table view (guard is correctly scoped)', async () => {
@@ -4042,6 +4326,12 @@ describe('ContainersGroupedViews', () => {
       await nextTick();
       spies.selectContainer.mockClear();
 
+      expect(wrapper.find('.inventory-icon [data-test="container-select-all"]').exists()).toBe(
+        true,
+      );
+      expect(
+        rowByName(wrapper, 'alpha').find('.inventory-icon [data-test="container-select"]').exists(),
+      ).toBe(true);
       const checkbox = rowByName(wrapper, 'alpha').find('[data-test="container-select"]');
       expect(checkbox.exists()).toBe(true);
       expect((checkbox.element as HTMLInputElement).checked).toBe(false);
@@ -4170,7 +4460,9 @@ describe('ContainersGroupedViews', () => {
     });
   });
   describe('dependency view (#219)', () => {
-    function setupDependencyView(options: { rootInList?: boolean } = {}) {
+    function setupDependencyView(
+      options: { rootInList?: boolean; graph?: Partial<DependencyGraph> } = {},
+    ) {
       useDependencyGraph().graph.value = {
         nodes: [
           { id: 'c-db', name: 'db', displayName: 'db' },
@@ -4181,6 +4473,7 @@ describe('ContainersGroupedViews', () => {
         cycles: [['c-job', 'c-job']],
         unresolved: [{ nodeId: 'c-job', missingTarget: 'queue' }],
         crossHostIgnored: [],
+        ...options.graph,
       };
       const db = makeContainer({
         id: 'c-db',
@@ -4259,6 +4552,78 @@ describe('ContainersGroupedViews', () => {
       expect(
         rowByName(wrapper, 'web').find('[data-test="container-unresolved-badge"]').exists(),
       ).toBe(false);
+    });
+
+    it('shows an ambiguous-reference badge only on the container that declares it', async () => {
+      setupDependencyView({
+        graph: {
+          ambiguous: [{ nodeId: 'c-web', target: 'edge-1:db', candidateIds: ['x', 'y'] }],
+        },
+      });
+
+      const wrapper = mountSubject();
+      await nextTick();
+
+      expect(rowByName(wrapper, 'web').get('[data-test="container-ambiguous-badge"]').text()).toBe(
+        'Ambiguous dependency: edge-1:db matches more than one container on that host, so it is skipped. Give the containers distinct names so it matches exactly one.',
+      );
+      expect(
+        rowByName(wrapper, 'db').find('[data-test="container-ambiguous-badge"]').exists(),
+      ).toBe(false);
+    });
+
+    it('refreshes cross-host labels and warnings in the expanded dependency row', async () => {
+      const { graph } = useDependencyGraph();
+      const nodes = [
+        { id: 'c-db', name: 'db', displayName: 'database', agent: 'edge-2' },
+        { id: 'c-web', name: 'web', displayName: 'web', agent: 'edge-1' },
+      ];
+      const dependency: DependencyGraph['edges'][number] = {
+        from: 'c-web',
+        to: 'c-db',
+        action: 'update',
+        source: 'label',
+        crossHost: true,
+      };
+      setupDependencyView({
+        graph: {
+          nodes,
+          edges: [dependency, { ...dependency, from: 'c-db', to: 'c-web' }],
+          cycles: [['c-web', 'c-db', 'c-web']],
+          ambiguous: [{ nodeId: 'c-web', target: 'edge-2:cache', candidateIds: ['x', 'y'] }],
+        },
+      });
+
+      const wrapper = mountSubject();
+      await rowByName(wrapper, 'web')
+        .get('[data-test="container-dependency-toggle"]')
+        .trigger('click');
+
+      const row = () => wrapper.get('[data-test="container-dependency-row"]');
+      expect(row().get('[data-test="container-dependency-parents"]').text()).toContain(
+        'database @ edge-2',
+      );
+      expect(row().get('[data-test="container-dependency-ambiguous"]').text()).toContain(
+        'edge-2:cache',
+      );
+      expect(row().get('[data-test="container-dependency-cycle"]').text()).toContain(
+        'Part of a dependency cycle',
+      );
+
+      graph.value = {
+        nodes: nodes.map((node) => ({ ...node, agent: 'edge-1' })),
+        edges: [{ ...dependency, crossHost: false }],
+        cycles: [],
+        unresolved: [],
+        crossHostIgnored: [],
+      };
+      await nextTick();
+
+      const parents = row().get('[data-test="container-dependency-parents"]').text();
+      expect(parents).toContain('database');
+      expect(parents).not.toContain('@');
+      expect(row().find('[data-test="container-dependency-ambiguous"]').exists()).toBe(false);
+      expect(row().find('[data-test="container-dependency-cycle"]').exists()).toBe(false);
     });
 
     it('routes the group Update All through the dependency chain confirmation', async () => {

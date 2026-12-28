@@ -44,6 +44,37 @@ function toRuleIdFromEventKind(eventKind: string): string {
   return eventKind.replace(/-digest$/, '');
 }
 
+function hasControlCharacter(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) as number;
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Split a comma-separated tag list into trimmed tags. Empty items and items
+ * with control characters are rejected (`undefined` means invalid).
+ */
+function parseNtfyTags(value: string): string[] | undefined {
+  const tags = value.split(',').map((tag) => tag.trim());
+  if (tags.some((tag) => tag === '' || hasControlCharacter(tag))) {
+    return undefined;
+  }
+  return tags;
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 interface NtfyAction {
   action: 'view' | 'http';
   label: string;
@@ -60,6 +91,10 @@ interface NtfyConfiguration extends TriggerConfiguration {
   topics?: Partial<Record<NtfyEventKey, string>>;
   priorities?: Partial<Record<NtfyEventKey, number>>;
   actions?: NtfyAction[];
+  markdown?: boolean;
+  tags?: string[];
+  icon?: string;
+  click?: string;
   auth?: {
     user?: string;
     password?: string;
@@ -118,6 +153,14 @@ class Ntfy extends Trigger<NtfyConfiguration> {
             clear: this.joi.boolean(),
           }),
         ),
+      markdown: this.joi.boolean(),
+      tags: this.joi
+        .string()
+        .custom((value, helpers) => parseNtfyTags(value) ?? helpers.error('any.invalid')),
+      // Templates may contain `$`-variables, so only the rendered result is
+      // checked as an http(s) URL (at send time).
+      icon: this.joi.string(),
+      click: this.joi.string(),
       auth: this.joi.object({
         user: this.joi.string(),
         password: this.joi.string(),
@@ -184,6 +227,44 @@ class Ntfy extends Trigger<NtfyConfiguration> {
   }
 
   /**
+   * Render a templated URL field (`icon`/`click`) against a container with the
+   * same `$`-variable rendering the actions use. A rendered value that isn't an
+   * http(s) URL is dropped with a warning so the notification still goes out.
+   * @param field the configuration field name
+   * @param container the container providing template variables
+   * @returns {string|undefined}
+   */
+  renderUrlField(field: 'icon' | 'click', container: Container): string | undefined {
+    const template = this.configuration[field];
+    if (!template) {
+      return undefined;
+    }
+    const rendered = renderSimple(template, this.getTemplateContainer(container));
+    if (!isHttpUrl(rendered)) {
+      this.log.warn(`Ntfy ${field} "${rendered}" is not a valid http(s) URL; omitting it`);
+      return undefined;
+    }
+    return rendered;
+  }
+
+  /**
+   * Build the optional rich-notification fields. Unset fields are left out so
+   * the payload is unchanged when none are configured.
+   * @param container the container providing template variables
+   * @returns {*}
+   */
+  renderRichFields(container: Container | undefined) {
+    const icon = container ? this.renderUrlField('icon', container) : undefined;
+    const click = container ? this.renderUrlField('click', container) : undefined;
+    return {
+      ...(this.configuration.markdown ? { markdown: true } : {}),
+      ...(this.configuration.tags ? { tags: this.configuration.tags } : {}),
+      ...(icon ? { icon } : {}),
+      ...(click ? { click } : {}),
+    };
+  }
+
+  /**
    * Send an HTTP Request to Ntfy.
    * @param container the container
    * @returns {Promise<void>}
@@ -196,6 +277,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       message: this.renderSimpleBody(container),
       priority: this.resolvePriority(ruleId),
       actions: this.renderActions(container),
+      ...this.renderRichFields(container),
     });
   }
 
@@ -216,6 +298,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       message: this.renderBatchBody(containers, runtimeContext),
       priority: this.resolvePriority(ruleId),
       actions: containers.length > 0 ? this.renderActions(containers[0]) : undefined,
+      ...this.renderRichFields(containers[0]),
     });
   }
 

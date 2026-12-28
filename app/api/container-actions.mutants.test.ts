@@ -247,6 +247,7 @@ describe('bulk update', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'containerIds must be a non-empty array of container ids',
+      code: 'bad-request',
     });
     expect(mockRequestContainerUpdates).not.toHaveBeenCalled();
   });

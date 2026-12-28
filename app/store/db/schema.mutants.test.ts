@@ -6,6 +6,7 @@ import { createMemoryDatabase, createMigratedMemoryDatabase } from '../../test/s
 import type { Database } from './driver.js';
 import {
   AGENT_ENROLLMENT_CODES_SQL,
+  API_KEY_REVOCATION_AUDIT_SQL,
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
   CHANNEL_DIGEST_HISTORY_SQL,
@@ -104,6 +105,7 @@ describe('store/db/schema mutation pins', () => {
         CHANNEL_DIGEST_HISTORY_SQL,
         AGENT_ENROLLMENT_CODES_SQL,
         USERS_SQL,
+        API_KEY_REVOCATION_AUDIT_SQL,
       ]) {
         expect(sql.trim()).not.toBe('');
       }
@@ -152,6 +154,8 @@ describe('store/db/schema mutation pins', () => {
         'notification_outbox.notification_outbox_status_next_attempt',
         'notification_outbox.notification_outbox_trigger_id',
         'notification_rule_trigger.notification_rule_trigger_trigger_id',
+        'oidc_identities.oidc_identities_issuer_username',
+        'oidc_identities.oidc_identities_username',
         'sessions.sessions_expires',
         'totp_recovery_codes.totp_recovery_codes_factor_generation_used',
         'totp_subject_versions.totp_subject_versions_username',

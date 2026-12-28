@@ -106,6 +106,7 @@ describe('useDashboardComputed update breakdown figures', () => {
     expect(state.updateBreakdownBuckets.value).toEqual([
       {
         kind: 'major',
+        names: ['a'],
         label: 'Major',
         color: 'var(--dd-danger)',
         colorMuted: 'var(--dd-danger-muted)',
@@ -114,6 +115,7 @@ describe('useDashboardComputed update breakdown figures', () => {
       },
       {
         kind: 'minor',
+        names: ['b', 'c'],
         label: 'Minor',
         color: 'var(--dd-warning)',
         colorMuted: 'var(--dd-warning-muted)',
@@ -122,6 +124,7 @@ describe('useDashboardComputed update breakdown figures', () => {
       },
       {
         kind: 'patch',
+        names: ['d', 'e', 'f'],
         label: 'Patch',
         color: 'var(--dd-primary)',
         colorMuted: 'var(--dd-primary-muted)',
@@ -130,6 +133,7 @@ describe('useDashboardComputed update breakdown figures', () => {
       },
       {
         kind: 'digest',
+        names: ['g'],
         label: 'Image update',
         color: 'var(--dd-neutral)',
         colorMuted: 'var(--dd-neutral-muted)',
@@ -160,6 +164,7 @@ describe('useDashboardComputed container and update cards', () => {
       colorMuted: 'var(--dd-primary-muted)',
       route: '/containers',
       detail: '1 running · 2 stopped',
+      expanded: ['33% running'],
     });
   });
 
@@ -243,7 +248,7 @@ describe('useDashboardComputed container and update cards', () => {
       icon: 'images',
       color: 'var(--dd-primary)',
       colorMuted: 'var(--dd-primary-muted)',
-      route: '/containers',
+      route: '/images',
       detail: '1 with updates',
     });
     expect(statCard(state, 'stat-triggers')).toMatchObject({
@@ -258,7 +263,7 @@ describe('useDashboardComputed container and update cards', () => {
   });
 });
 
-describe('useDashboardComputed security cards and arcs', () => {
+describe('useDashboardComputed security cards and percentages', () => {
   it.each([
     {
       name: 'issues present',
@@ -300,7 +305,7 @@ describe('useDashboardComputed security cards and arcs', () => {
     });
   });
 
-  it('counts clean, issue and not-scanned images and turns them into arc lengths', () => {
+  it('counts clean, issue and not-scanned images and turns them into percentages', () => {
     const state = createState({
       containers: [
         makeContainer({
@@ -333,10 +338,9 @@ describe('useDashboardComputed security cards and arcs', () => {
     expect(state.securityIssueCount.value).toBe(2);
     expect(state.securityNotScannedCount.value).toBe(1);
     expect(state.securityTotalCount.value).toBe(4);
-    expect(state.securityCleanArcLength.value).toBeCloseTo(75.4, 6);
-    expect(state.securityIssueArcLength.value).toBeCloseTo(150.8, 6);
-    expect(state.securityNotScannedArcLength.value).toBeCloseTo(75.4, 6);
-    expect(state.DONUT_CIRCUMFERENCE).toBe(301.6);
+    expect(state.securityCleanPercent.value).toBeCloseTo(25, 6);
+    expect(state.securityIssuePercent.value).toBeCloseTo(50, 6);
+    expect(state.securityNotScannedPercent.value).toBeCloseTo(25, 6);
   });
 
   it('adds up each severity across images', () => {

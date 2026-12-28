@@ -70,6 +70,8 @@
       "container-exited": "容器已結束",
       "container-oom-killed": "容器因記憶體不足被終止",
       "container-restart-loop": "容器重新啟動迴圈",
+      "autoheal-restart": "自動修復重新啟動",
+      "autoheal-gave-up": "自動修復已放棄",
       "env-reveal": "已顯示環境變數",
       "debug-dump": "已下載偵錯資料",
       "config-read": "已讀取設定",
@@ -113,6 +115,7 @@
       "update-available": "可用更新",
       "update-applied": "更新已套用",
       "update-applied-dryrun": "更新已預覽（Dry Run）",
+      "update-staged": "更新已暫存",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新被阻擋",
       "security-fast-lane": "安全快速通道",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "代理程式註冊碼已建立",
       "agent-enroll-code-revoked": "代理程式註冊碼已撤銷",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "更新待審批",
         "description": "當手動模式的更新進入審批佇列時"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復已放棄",
+        "description": "當自動修復不再重啟仍不健康的容器時"
+      },
+      "container-rolled-back": {
+        "name": "容器已回滾",
+        "description": "當健康檢查失敗導致容器回滾至先前版本時"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} 個已修復",
       "new": "{count} 個新增",
       "both": "{fixed} 個已修復，{new} 個新增"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "更新可修復 {count} 個漏洞",

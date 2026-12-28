@@ -64,6 +64,36 @@ describe('writeConfigurationSection survivors', () => {
     expect(fs.readFileSync(configPath, 'utf-8')).toBe(original);
   });
 
+  test.each([
+    ['one byte over the limit', 1, 'invalid'],
+    ['exactly at the limit', 0, 'written'],
+  ])('a section that makes the file %s is %s', async (_label, extra, kind) => {
+    const section = 'prometheus:\n  enabled: true\n';
+    // Two bytes per character, so the limit has to count bytes.
+    const room = 1024 * 1024 - '# \n'.length - section.length + extra;
+    const original = `# ${'x'.repeat(room % 2)}${'é'.repeat(Math.floor(room / 2))}\nprometheus: {}\n`;
+    writeFixture(original);
+
+    const outcome = await writeConfigurationSection('prometheus', { enabled: true });
+
+    expect(outcome.kind).toBe(kind);
+    if (kind === 'invalid') {
+      expect(outcome).toMatchObject({
+        errors: [
+          {
+            path: 'document',
+            envKey: 'DD_CONFIG_FILE',
+            message: 'The configuration file would be larger than 1 MiB',
+          },
+        ],
+      });
+      expect(fs.readFileSync(configPath, 'utf-8')).toBe(original);
+      expect(mockReloadConfiguration).not.toHaveBeenCalled();
+    } else {
+      expect(fs.statSync(configPath).size).toBe(1024 * 1024);
+    }
+  });
+
   test('a YAML merge key is read as a literal key and refused like the loader does', async () => {
     const original = "watcher:\n  local:\n    <<:\n      cron: '0 1 * * *'\n";
     writeFixture(original);

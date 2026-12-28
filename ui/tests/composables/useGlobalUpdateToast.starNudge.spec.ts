@@ -7,9 +7,10 @@ import {
   useGlobalUpdateToast,
 } from '@/composables/useGlobalUpdateToast';
 import { useStarNudge } from '@/composables/useStarNudge';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 
-function dispatch(event: string, detail: Record<string, unknown>) {
-  globalThis.dispatchEvent(new CustomEvent(event, { detail }));
+function dispatch(event: SseBusEvent, detail: Record<string, unknown>) {
+  useEventStreamStore().publish(event, detail);
 }
 
 describe('useGlobalUpdateToast star nudge', () => {
@@ -45,11 +46,11 @@ describe('useGlobalUpdateToast star nudge', () => {
   });
 
   it('shows after the first successful update, not after a failure', async () => {
-    dispatch('dd:sse-update-failed', { containerName: 'a', operationId: 'f1' });
+    dispatch('update-failed', { containerName: 'a', operationId: 'f1' });
     await vi.advanceTimersByTimeAsync(UPDATE_TOAST_FALLBACK_DELAY_MS);
     expect(useStarNudge().visible.value).toBe(false);
 
-    dispatch('dd:sse-update-applied', { containerName: 'a', operationId: 'o1' });
+    dispatch('update-applied', { containerName: 'a', operationId: 'o1' });
     expect(useStarNudge().visible.value).toBe(false);
     await vi.advanceTimersByTimeAsync(UPDATE_TOAST_FALLBACK_DELAY_MS);
     expect(useStarNudge().visible.value).toBe(true);
@@ -57,13 +58,13 @@ describe('useGlobalUpdateToast star nudge', () => {
   });
 
   it('shows after a fully successful batch', async () => {
-    dispatch('dd:sse-batch-update-completed', { batchId: 'b1', total: 2, succeeded: 2, failed: 0 });
+    dispatch('batch-update-completed', { batchId: 'b1', total: 2, succeeded: 2, failed: 0 });
     expect(useStarNudge().visible.value).toBe(true);
   });
 
   it('does not show for a failed or partial batch, or an empty one', () => {
-    dispatch('dd:sse-batch-update-completed', { batchId: 'b2', total: 2, succeeded: 1, failed: 1 });
-    dispatch('dd:sse-batch-update-completed', { batchId: 'b3', total: 0, succeeded: 0, failed: 0 });
+    dispatch('batch-update-completed', { batchId: 'b2', total: 2, succeeded: 1, failed: 1 });
+    dispatch('batch-update-completed', { batchId: 'b3', total: 0, succeeded: 0, failed: 0 });
     expect(useStarNudge().visible.value).toBe(false);
   });
 });

@@ -269,7 +269,10 @@ const septemberSecurityFloors = {
   dompurify: { 3: '3.4.16' },
   axios: { 1: '1.22.0' },
   domutils: { 4: '4.1.0' },
-  'brace-expansion': { 5: '5.0.12' },
+  // 2.x is the root lockfile's openapi-typescript -> @redocly/openapi-core ->
+  // minimatch 5.1.9 chain (dev tooling for api:client:check). minimatch 5
+  // calls brace-expansion as a function, which 5.x no longer exports.
+  'brace-expansion': { 2: '2.1.8', 5: '5.0.12' },
   next: { 16: '16.3.8' },
   nodemailer: { 10: '10.1.4' },
   undici: { 7: '7.30.1', 8: '8.12.2' },

@@ -89,7 +89,10 @@ describe('internal-self-update', () => {
 
     expect(mockReleaseRetainedSelfUpdateLifecycle).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(503);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Self-update terminal state was not saved' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Self-update terminal state was not saved',
+      code: 'service-unavailable',
+    });
   });
 
   function createActiveSelfUpdateOp(overrides: Record<string, unknown> = {}) {

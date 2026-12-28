@@ -223,7 +223,7 @@ By contributing, you agree that your contributions will be licensed under the [M
 | 3 | `biome` | Linting and formatting via `biome check` | Fail |
 | 4 | `knip` | Dead-code and unused-dependency checks across app and ui | Fail |
 | 5 | `qlty` | Static analysis (medium+ severity gate) | Fail |
-| 6 | `qlty-smells` | Code smell advisory scan (non-blocking) | Advisory |
+| 6 | `qlty-smells` | Code smell scan (advisory here; CI enforces the `scripts/qlty-smells-baseline.json` ratchet) | Advisory |
 | 7 | `scripts-test` | Repository maintenance script tests | Fail |
 | 8 | `workflow-tests` | GitHub Actions workflow invariant tests | Fail |
 | 9 | `typecheck-ui` | TypeScript and Vue SFC script/template checks via `vue-tsc` | Fail |
@@ -245,7 +245,7 @@ SFC instrumentation includes script and generated-template mappings, not a claim
 
 ### Mutation testing
 
-Stryker runs monthly (`.github/workflows/quality-mutation-monthly.yml`), advisory only. Use it as a quality signal, not a score target.
+Stryker runs monthly (`.github/workflows/quality-mutation-monthly.yml`), advisory only. Use it as a quality signal, not a score target. To run one file or a few against the workspace's full suite, dispatch it: `gh workflow run quality-mutation-monthly.yml --ref <branch> -f workspace=ui -f mutate=src/views/containers/useContainerActions.ts` (comma-separated globs or `file:start-end` ranges, relative to the workspace).
 
 ### Dependency & container scanning
 

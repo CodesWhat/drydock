@@ -3,6 +3,7 @@ import {
   type Container,
   getCanonicalContainerName,
   normalizeContainerHealth,
+  normalizeHealthFailingStreak,
 } from '../../../model/container.js';
 import { pickLabelOwnedFlat, toDeclaredProjection } from '../../../model/label-owned.js';
 import * as registry from '../../../registry/index.js';
@@ -99,6 +100,7 @@ export interface DockerContainerInspectPayload {
   State?: {
     Health?: {
       Status?: string;
+      FailingStreak?: number;
     };
     [key: string]: unknown;
   };
@@ -142,6 +144,9 @@ interface ResolvedContainerLabelOverrides {
   tagCeiling?: string;
   tagStops?: string;
   linkTemplate?: string;
+  linkDocTemplate?: string;
+  linkChangelogTemplate?: string;
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   displayName?: string;
   displayIcon?: string;
@@ -166,6 +171,9 @@ interface ResolvedContainerConfig {
   tagCeiling?: string;
   tagStops?: string;
   linkTemplate?: string;
+  linkDocTemplate?: string;
+  linkChangelogTemplate?: string;
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   displayName?: string;
   displayIcon?: string;
@@ -780,6 +788,12 @@ async function refreshContainerAlreadyInStore(context: RefreshContainerAlreadyIn
   }
   if (healthObserved) {
     runtimeObservationPatch.health = containerInStore.health;
+    const failingStreak = normalizeHealthFailingStreak(
+      containerInspect.State?.Health?.FailingStreak,
+    );
+    if (failingStreak !== undefined) {
+      runtimeObservationPatch.healthFailingStreak = failingStreak;
+    }
   }
   if (detailsChanged) {
     runtimeObservationPatch.details = containerInStore.details;
@@ -1244,6 +1258,9 @@ export async function buildDiscoveredContainer(
     name: dockerContainerName,
     status: container.State,
     health: normalizeContainerHealth(containerInspect?.State?.Health?.Status),
+    healthFailingStreak: normalizeHealthFailingStreak(
+      containerInspect?.State?.Health?.FailingStreak,
+    ),
     watcher: watcher.name,
     agent: watcher.agent,
     includeTags: resolvedConfig.includeTags,
@@ -1254,6 +1271,9 @@ export async function buildDiscoveredContainer(
     tagCeiling: resolvedConfig.tagCeiling,
     tagStops: resolvedConfig.tagStops,
     linkTemplate: resolvedConfig.linkTemplate,
+    linkDocTemplate: resolvedConfig.linkDocTemplate,
+    linkChangelogTemplate: resolvedConfig.linkChangelogTemplate,
+    linkUpstreamTemplate: resolvedConfig.linkUpstreamTemplate,
     portLabel: resolvedConfig.portLabel,
     displayName: getContainerDisplayName(
       dockerContainerName,

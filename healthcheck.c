@@ -2,32 +2,43 @@
  * healthcheck - Minimal HTTP healthcheck for Docker containers
  *
  * Opens a loopback connection to localhost, probes GET /health, exits 0 on 2xx.
- * Uses raw HTTP by default and switches to HTTPS via openssl when
- * DD_SERVER_TLS_ENABLED=true so container upgrades stay seamless.
+ * Uses raw HTTP by default. When DD_SERVER_TLS_ENABLED=true it hands the probe
+ * to Node (dist/healthcheck.js, an HTTPS GET that accepts the self-signed
+ * certificate) so container upgrades stay seamless and the image needs neither
+ * a shell nor the openssl CLI to be healthy.
  *
- * Usage: healthcheck [port]   (default: 3000)
+ * The image HEALTHCHECK runs this binary in exec form with no arguments, so it
+ * reads the same environment the shell wrapper used to:
+ *   - DD_SERVER_ENABLED set to anything but "true" disables the server, so the
+ *     check passes without probing.
+ *   - The port is argv[1] if given, else DD_SERVER_PORT, else 3000.
+ *
+ * Usage: healthcheck [port]   (default: DD_SERVER_PORT, else 3000)
  *
  * MIT License - part of the Drydock project
  */
 
 #include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <netinet/in.h>
-#include <poll.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #define DEFAULT_PORT 3000
 #define TIMEOUT_SEC 5
 #define BUF_SIZE 256
+
+/* Where the image keeps Node and the compiled TLS probe. Overridable at build time. */
+#ifndef HEALTHCHECK_NODE_PATH
+#define HEALTHCHECK_NODE_PATH "/usr/local/bin/node"
+#endif
+#ifndef HEALTHCHECK_SCRIPT_PATH
+#define HEALTHCHECK_SCRIPT_PATH "/home/node/app/dist/healthcheck.js"
+#endif
 
 static int parse_http_status(const char *buf) {
     char *sp = strchr((char *)buf, ' ');
@@ -42,195 +53,44 @@ static int is_tls_enabled(void) {
     return value != NULL && (strcasecmp(value, "true") == 0 || strcmp(value, "1") == 0);
 }
 
-static const char *find_openssl_binary(void) {
-    static const char *candidates[] = {
-        "/usr/bin/openssl",
-        "/bin/openssl",
-        "/usr/local/bin/openssl",
-        "/opt/homebrew/bin/openssl",
-        NULL,
-    };
-
-    for (size_t i = 0; candidates[i] != NULL; i++) {
-        if (access(candidates[i], X_OK) == 0)
-            return candidates[i];
-    }
-
-    return NULL;
+/* Same test the shell wrapper ran: set, non-empty and not exactly "true". */
+static int is_server_disabled(void) {
+    const char *value = getenv("DD_SERVER_ENABLED");
+    return value != NULL && value[0] != '\0' && strcmp(value, "true") != 0;
 }
 
-static int wait_for_fd(int fd, short events) {
-    struct pollfd pfd = {
-        .fd = fd,
-        .events = events,
-    };
+/* Digits only, 1-65535. Returns the port, or 0 when the text is not one. */
+static int parse_port(const char *text) {
+    if (text == NULL || text[0] == '\0')
+        return 0;
 
-    while (1) {
-        int rc = poll(&pfd, 1, TIMEOUT_SEC * 1000);
-        if (rc > 0) {
-            if ((pfd.revents & (POLLERR | POLLNVAL)) != 0)
-                return 1;
-
-            short ready_events = events;
-            if ((events & POLLIN) != 0)
-                ready_events |= POLLHUP;
-
-            return (pfd.revents & ready_events) != 0 ? 0 : 1;
-        }
-
-        if (rc == 0)
-            return 1;
-
-        if (errno != EINTR)
-            return 1;
-    }
-}
-
-static int write_all(int fd, const char *buf, size_t len) {
-    size_t written = 0;
-
-    while (written < len) {
-        if (wait_for_fd(fd, POLLOUT) != 0)
-            return 1;
-
-        ssize_t n = write(fd, buf + written, len - written);
-        if (n > 0) {
-            written += (size_t)n;
-            continue;
-        }
-
-        if (n < 0 && errno == EINTR)
-            continue;
-
-        return 1;
-    }
-
-    return 0;
-}
-
-static int write_all_without_sigpipe(int fd, const char *buf, size_t len) {
-    void (*previous)(int) = signal(SIGPIPE, SIG_IGN);
-    int rc = write_all(fd, buf, len);
-    signal(SIGPIPE, previous);
-    return rc;
-}
-
-static int read_http_status_line(int fd) {
-    char buf[BUF_SIZE];
-    size_t used = 0;
-
-    while (used < sizeof(buf) - 1) {
-        if (wait_for_fd(fd, POLLIN) != 0)
+    long port = 0;
+    for (const char *p = text; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9')
             return 0;
 
-        ssize_t n = read(fd, buf + used, sizeof(buf) - 1 - used);
-        if (n > 0) {
-            used += (size_t)n;
-            buf[used] = '\0';
-
-            char *status_line = strstr(buf, "HTTP/");
-            if (status_line != NULL)
-                return parse_http_status(status_line);
-
-            continue;
-        }
-
-        if (n == 0)
-            break;
-
-        if (errno != EINTR)
-            break;
+        port = port * 10 + (*p - '0');
+        if (port > 65535)
+            return 0;
     }
 
-    return 0;
-}
-
-static void terminate_child(pid_t pid) {
-    if (pid <= 0)
-        return;
-
-    kill(pid, SIGKILL);
-    waitpid(pid, NULL, 0);
+    return (int)port;
 }
 
 static int probe_https(int port) {
-    const char *openssl_binary = find_openssl_binary();
-    if (openssl_binary == NULL)
-        return 1;
+    char port_arg[8];
+    snprintf(port_arg, sizeof(port_arg), "%d", port);
 
-    char connect_arg[32];
-    int connect_len = snprintf(connect_arg, sizeof(connect_arg), "127.0.0.1:%d", port);
-    if (connect_len <= 0 || connect_len >= (int)sizeof(connect_arg))
-        return 1;
+    char *const argv[] = {
+        (char *)HEALTHCHECK_NODE_PATH,
+        (char *)HEALTHCHECK_SCRIPT_PATH,
+        port_arg,
+        NULL,
+    };
+    execv(HEALTHCHECK_NODE_PATH, argv);
 
-    int stdin_pipe[2] = {-1, -1};
-    int stdout_pipe[2] = {-1, -1};
-    pid_t pid = -1;
-    int status = 0;
-
-    if (pipe(stdin_pipe) < 0 || pipe(stdout_pipe) < 0)
-        goto cleanup;
-
-    pid = fork();
-    if (pid < 0)
-        goto cleanup;
-
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_WRONLY);
-        if (
-            dup2(stdin_pipe[0], STDIN_FILENO) < 0 || dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
-            (devnull >= 0 && dup2(devnull, STDERR_FILENO) < 0)
-        ) {
-            _exit(127);
-        }
-
-        close(stdin_pipe[0]);
-        close(stdin_pipe[1]);
-        close(stdout_pipe[0]);
-        close(stdout_pipe[1]);
-        if (devnull >= 0)
-            close(devnull);
-
-        char *const argv[] = {
-            (char *)openssl_binary,
-            "s_client",
-            "-quiet",
-            "-connect",
-            connect_arg,
-            "-servername",
-            "localhost",
-            NULL,
-        };
-        execv(openssl_binary, argv);
-        _exit(127);
-    }
-
-    close(stdin_pipe[0]);
-    stdin_pipe[0] = -1;
-    close(stdout_pipe[1]);
-    stdout_pipe[1] = -1;
-
-    const char *req = "GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n";
-    if (write_all_without_sigpipe(stdin_pipe[1], req, strlen(req)) != 0)
-        goto cleanup;
-
-    close(stdin_pipe[1]);
-    stdin_pipe[1] = -1;
-
-    status = read_http_status_line(stdout_pipe[0]);
-
-cleanup:
-    if (stdin_pipe[0] >= 0)
-        close(stdin_pipe[0]);
-    if (stdin_pipe[1] >= 0)
-        close(stdin_pipe[1]);
-    if (stdout_pipe[0] >= 0)
-        close(stdout_pipe[0]);
-    if (stdout_pipe[1] >= 0)
-        close(stdout_pipe[1]);
-    terminate_child(pid);
-
-    return (status >= 200 && status <= 299) ? 0 : 1;
+    /* execv only returns on failure. */
+    return 1;
 }
 
 static int probe_http(int port) {
@@ -273,13 +133,23 @@ static int probe_http(int port) {
 }
 
 int main(int argc, char *argv[]) {
-    int port = DEFAULT_PORT;
+    if (is_server_disabled())
+        return 0;
 
+    const char *port_text = NULL;
     if (argc > 1) {
-        port = atoi(argv[1]);
-        if (port <= 0 || port > 65535) {
+        port_text = argv[1];
+    } else {
+        const char *env_port = getenv("DD_SERVER_PORT");
+        if (env_port != NULL && env_port[0] != '\0')
+            port_text = env_port;
+    }
+
+    int port = DEFAULT_PORT;
+    if (port_text != NULL) {
+        port = parse_port(port_text);
+        if (port == 0)
             return 1;
-        }
     }
 
     if (is_tls_enabled())

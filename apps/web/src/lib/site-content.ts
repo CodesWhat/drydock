@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Webhook,
 } from "lucide-react";
+import { STABLE_CAPABILITIES } from "./site-config.ts";
 
 export type FeatureCategory = "core" | "security" | "integrations" | "operations";
 
@@ -70,7 +71,7 @@ export const features: Feature[] = [
   },
   {
     icon: Radio,
-    title: "27 Registries",
+    title: `${STABLE_CAPABILITIES.registries} Registries`,
     color: "text-purple-500 dark:text-purple-400",
     bg: "bg-purple-100 dark:bg-purple-900/50",
     description:
@@ -79,7 +80,7 @@ export const features: Feature[] = [
   },
   {
     icon: Bell,
-    title: "34 Triggers",
+    title: `${STABLE_CAPABILITIES.triggers} Triggers`,
     color: "text-amber-500 dark:text-amber-400",
     bg: "bg-amber-100 dark:bg-amber-900/50",
     description:
@@ -119,7 +120,7 @@ export const features: Feature[] = [
     color: "text-lime-500 dark:text-lime-400",
     bg: "bg-lime-100 dark:bg-lime-900/50",
     description:
-      "Hold updates for a human to approve before anything runs. Available in the v1.9 release candidate.",
+      "Hold updates for a human to approve before anything runs. Available since v1.8.0.",
     category: "operations",
   },
   {
@@ -402,6 +403,19 @@ export const roadmap: Milestone[] = [
       "Landed: GitHub dispatch and GitLab pipeline rebuild triggers",
       "Landed: admin user management and role-aware controls",
       "Landed: WUD and Watchtower migration improvements",
+    ],
+  },
+  {
+    version: "v1.10",
+    title: "Workload tools (in development)",
+    emoji: "\u{1F9F0}",
+    status: "planned",
+    dotColor:
+      "border-rose-400 bg-rose-50 text-rose-500 dark:border-rose-500 dark:bg-rose-950 dark:text-rose-400",
+    items: [
+      "Experimental cross-host dependency updates and restarts (opt-in)",
+      "Preview and stage shared Compose image tags in an env file without redeploying",
+      "Containers search with autocomplete and removable filter chips",
     ],
   },
   {

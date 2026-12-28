@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+import rateLimit from 'express-rate-limit';
 import { createMockRequest, createMockResponse } from '../../test/helpers.js';
 
 const {
@@ -138,6 +140,99 @@ describe('api/webhooks/registry', () => {
     });
   });
 
+  test('rate limits both budgets over 15 minutes with standard headers only', () => {
+    registryWebhookRouter.init();
+
+    const options = vi.mocked(rateLimit).mock.calls.map(([option]) => option);
+    expect(options).toHaveLength(2);
+    for (const option of options) {
+      expect(option).toMatchObject({
+        windowMs: 15 * 60 * 1000,
+        standardHeaders: true,
+        legacyHeaders: false,
+      });
+    }
+  });
+
+  describe('signature verification over the received bytes', () => {
+    const rawBody = Buffer.from('{ "push_data" : {} }');
+    const sign = (payload: Buffer | string, key = 'webhook-secret') =>
+      `sha256=${createHmac('sha256', key).update(payload).digest('hex')}`;
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof import('./signature.js')>('./signature.js');
+      mockVerifyRegistryWebhookSignature.mockImplementation(actual.verifyRegistryWebhookSignature);
+    });
+
+    async function push(handler: (...args: unknown[]) => unknown, signature: string) {
+      const res = createMockResponse();
+      const req = createMockRequest({
+        params: { provider: 'quay' },
+        body: JSON.parse(rawBody.toString()),
+        headers: { 'x-hub-signature-256': signature },
+      });
+      (req as { rawBody?: Buffer }).rawBody = rawBody;
+      await handler(req, res);
+      return res;
+    }
+
+    test('accepts a signature over the raw body, whatever its spacing', async () => {
+      const res = await push(getHandler(), sign(rawBody));
+
+      expect(res.status).toHaveBeenCalledWith(202);
+    });
+
+    test('refuses a signature over the reserialised body', async () => {
+      const res = await push(getHandler(), sign(JSON.stringify(JSON.parse(rawBody.toString()))));
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(mockRunRegistryWebhookDispatch).not.toHaveBeenCalled();
+    });
+
+    describe('on a provider URL in hmac mode', () => {
+      function getProviderHandler() {
+        registryWebhookRouter.init();
+        return mockRouter.post.mock.calls.find((call) => call[0] === '/:provider')?.[1];
+      }
+
+      beforeEach(() => {
+        mockGetRegistryWebhookAuthConfiguration.mockReturnValue({
+          quay: { modes: ['hmac'], staticSecret: '' },
+        });
+        mockParseRegistryWebhookPayload.mockReturnValue({
+          provider: 'quay',
+          references: [{ image: 'library/nginx', tag: 'latest' }],
+        });
+      });
+
+      test('accepts a correctly signed push', async () => {
+        const res = await push(getProviderHandler(), sign(rawBody));
+
+        expect(res.status).toHaveBeenCalledWith(202);
+        expect(mockRunRegistryWebhookDispatch).toHaveBeenCalledTimes(1);
+      });
+
+      test('refuses a push signed with another key', async () => {
+        const res = await push(getProviderHandler(), sign(rawBody, 'other-key'));
+
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(mockRunRegistryWebhookDispatch).not.toHaveBeenCalled();
+      });
+
+      test('verifies against no key at all when no secret is configured', async () => {
+        mockGetWebhookConfiguration.mockReturnValue({ enabled: true } as any);
+
+        const res = await push(getProviderHandler(), sign(rawBody));
+
+        expect(mockVerifyRegistryWebhookSignature).toHaveBeenCalledWith(
+          expect.objectContaining({ secret: '' }),
+        );
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(mockRunRegistryWebhookDispatch).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   test('registers middleware and POST route', () => {
     registryWebhookRouter.init();
 
@@ -162,7 +257,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Registry webhooks are disabled' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Registry webhooks are disabled',
+      code: 'forbidden',
+    });
   });
 
   test('returns 500 when webhook secret is missing', async () => {
@@ -179,7 +277,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Registry webhook secret is not configured' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Registry webhook secret is not configured',
+      code: 'internal-error',
+    });
   });
 
   test('returns 401 when signature verification fails', async () => {
@@ -199,7 +300,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid registry webhook signature' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid registry webhook signature',
+      code: 'unauthorized',
+    });
   });
 
   test('returns 401 when registry webhook signature is missing', async () => {
@@ -222,7 +326,10 @@ describe('api/webhooks/registry', () => {
       }),
     );
     expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Missing registry webhook signature' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Missing registry webhook signature',
+      code: 'unauthorized',
+    });
   });
 
   test('returns 400 when payload is not supported', async () => {
@@ -240,7 +347,10 @@ describe('api/webhooks/registry', () => {
     await handler(req as any, res as any);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Unsupported registry webhook payload' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Unsupported registry webhook payload',
+      code: 'bad-request',
+    });
   });
 
   test('dispatches checks and returns 202 for valid webhook payloads', async () => {
@@ -417,7 +527,10 @@ describe('api/webhooks/registry', () => {
         res as any,
       );
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Invalid registry webhook credentials' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Invalid registry webhook credentials',
+        code: 'unauthorized',
+      });
       expect(JSON.stringify(res.json.mock.calls)).not.toContain('wrong-secret-value-123');
     });
 
@@ -433,7 +546,10 @@ describe('api/webhooks/registry', () => {
         res as any,
       );
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Missing registry webhook credentials' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Missing registry webhook credentials',
+        code: 'unauthorized',
+      });
       expect(mockParseRegistryWebhookPayload).not.toHaveBeenCalled();
     });
 

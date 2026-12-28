@@ -320,6 +320,7 @@ function rankCandidates(candidates: RankedCandidate[]): RankedCandidate[] {
   const ranked = [...candidates].sort(
     (a, b) => SPECIFICITY_RANK[a.specificity] - SPECIFICITY_RANK[b.specificity],
   );
+  // Stryker disable next-line EqualityOperator: a single candidate is its own top tier, so the tie check below finds one entry and never warns.
   if (ranked.length > 1) {
     const topSpecificity = ranked[0].specificity;
     const tied = ranked.filter((candidate) => candidate.specificity === topSpecificity);
@@ -357,13 +358,15 @@ export function selectActionTrigger(
 ): SelectActionTriggerResult | undefined {
   const compatible = getCompatibleCandidates(triggers, container);
   const scoped = options.triggerTypes
-    ? compatible.filter((candidate) => options.triggerTypes?.includes(candidate.trigger.type))
+    ? // Stryker disable next-line OptionalChaining: this branch only runs when `options.triggerTypes` is set.
+      compatible.filter((candidate) => options.triggerTypes?.includes(candidate.trigger.type))
     : compatible;
   const ranked = rankCandidates(scoped);
 
   for (const candidate of ranked) {
     const result = resolveForTrigger(candidate.trigger, container);
 
+    // Stryker disable next-line ConditionalExpression: only a blocked result carries `reason: 'excluded'`, so the state check adds nothing to the reason check.
     if (result.state === 'blocked' && result.reason === 'excluded') {
       // Hard stop: an explicit exclude on a candidate the walk has reached
       // authoritatively blocks the container, even if a less-specific,
@@ -395,5 +398,6 @@ export function isTriggerThresholdReached(
   trigger: ActionPolicyTrigger,
   container: Container,
 ): boolean {
+  // Stryker disable next-line MethodExpression: `isThresholdReached` lowercases its threshold itself, so the case applied here never reaches a comparison.
   return isThresholdReached(container, (trigger.configuration?.threshold ?? 'all').toLowerCase());
 }

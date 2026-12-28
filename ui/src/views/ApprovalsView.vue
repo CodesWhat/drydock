@@ -13,6 +13,7 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { isTextEntryTarget } from '@/composables/useKeyboardShortcuts';
 import { useToast } from '@/composables/useToast';
 import { useUpdateMode } from '@/composables/useUpdateMode';
+import { ROUTES } from '@/router/routes';
 import { getContainerReleaseNotes } from '@/services/container';
 import {
   approveApproval,
@@ -670,6 +671,7 @@ onUnmounted(() => {
 
     <div class="mb-3 flex flex-wrap items-center gap-2">
       <AppButton v-for="tab in STATUS_TABS" :key="tab.key" type="button" size="md" weight="medium"
+                 :aria-pressed="status === tab.key"
                  :variant="status === tab.key ? 'elevated' : 'text-muted'"
                  @click="selectStatus(tab.key)">
         {{ t(`approvalsView.tabs.${tab.key}`) }}
@@ -712,17 +714,18 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="error"
-         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
+    <div v-if="error" role="alert"
+         class="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-2xs-plus dd-rounded"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-      {{ error }}
+      <span>{{ error }}</span>
+      <AppButton size="xs" variant="outlined" data-test="queue-retry" @click="refresh">{{ t('common.retry') }}</AppButton>
     </div>
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('approvalsView.loading') }}</div>
 
     <!-- @vue-generic {TableRow} -->
     <DataTable
-      v-if="!loading"
+      v-if="!loading && !error"
       :columns="tableColumns"
       storage-key="approvals"
       :rows="tableRows"
@@ -758,9 +761,10 @@ onUnmounted(() => {
       </template>
       <template #cell-containerName="{ row }">
         <template v-if="!isDetailRow(row)">
-          <span data-testid="approval-container-name" class="block min-w-0 truncate whitespace-nowrap font-semibold text-2xs-plus dd-text" :title="row.containerName">
+          <AppButton size="none" variant="plain" weight="none" type="button" data-testid="approval-container-name" class="block max-w-full truncate text-start font-semibold text-2xs-plus dd-text underline underline-offset-2" :title="row.containerName"
+                  @click.stop="router.push({path:ROUTES.CONTAINERS,query:{containerIds:row.containerId}})">
             {{ row.containerName }}
-          </span>
+          </AppButton>
           <span class="block min-w-0 truncate whitespace-nowrap text-2xs dd-text-muted">
             {{ row.agent || row.watcher }}
           </span>
@@ -804,8 +808,9 @@ onUnmounted(() => {
           {{ formatAge(row) }}
         </span>
       </template>
-      <template #actions="{ row }">
-        <div v-if="!isDetailRow(row)" class="flex items-center justify-end gap-1 whitespace-nowrap">
+      <template #actions="{ row, cardMode }">
+        <div v-if="!isDetailRow(row)" class="flex items-center justify-end gap-1 whitespace-nowrap"
+             :class="cardMode ? 'w-full min-w-0 flex-wrap' : undefined">
           <AppIconButton
             icon="file-text"
             size="sm"
@@ -833,6 +838,7 @@ onUnmounted(() => {
             v-if="row.updateKind === 'tag'"
             v-can="'containers:update'"
             class="px-1 py-0.5 dd-rounded text-2xs-plus dd-text"
+            :class="cardMode ? 'min-h-11 max-w-full' : undefined"
             :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
             :value="rejectScopeFor(row)"
             :disabled="actingId === row.id || bulkActing"

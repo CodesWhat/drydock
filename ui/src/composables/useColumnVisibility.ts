@@ -21,10 +21,7 @@ const allColumns: ColumnDef[] = [
     key: 'icon',
     label: '',
     px: 'px-0',
-    // 56 = 32px ContainerIcon (ContainersGroupedViews.vue) + 20px pl-5 padding + 4px breathing
-    // room. Was 40 until the icon cell gained `overflow-hidden`: that class made the pre-existing
-    // ~11.9px overflow (32px icon inside a 20px content box) visibly clip instead of silently
-    // hanging past the cell edge. Keep this >= 52 (icon + padding) or the clip comes back.
+    // 4px inset, 16px checkbox, 4px gap and a 32px icon.
     size: 56,
     minSize: 56,
     maxSize: 56,
@@ -36,7 +33,7 @@ const allColumns: ColumnDef[] = [
     key: 'name',
     label: 'Container',
     labelKey: 'containersView.columns.container',
-    align: 'text-left',
+    align: 'text-start',
     px: 'px-5',
     size: 360,
     minSize: 220,

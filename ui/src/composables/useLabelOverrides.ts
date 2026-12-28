@@ -46,14 +46,10 @@ const LABEL_OVERRIDE_GROUPS: { id: LabelOverrideGroupId; fields: LabelOwnedField
 const MAX_DISPLAY_NAME_CODE_POINTS = 128;
 
 function isForbiddenInDisplayName(codePoint: number): boolean {
-  return (
-    codePoint <= 0x1f ||
-    (codePoint >= 0x7f && codePoint <= 0x9f) ||
-    (codePoint >= 0x202a && codePoint <= 0x202e) ||
-    (codePoint >= 0x2066 && codePoint <= 0x2069) ||
-    codePoint === 0x3c ||
-    codePoint === 0x3e
-  );
+  const control = codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f);
+  const bidi =
+    (codePoint >= 0x202a && codePoint <= 0x202e) || (codePoint >= 0x2066 && codePoint <= 0x2069);
+  return control || bidi || codePoint === 0x3c || codePoint === 0x3e;
 }
 
 /** The server's display name rules, so a bad draft is caught before it is sent. */

@@ -7,7 +7,11 @@ import {
 } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
 import { packDashboardLayout } from './dashboardGridLayout';
-import { DASHBOARD_WIDGET_IDS, type DashboardWidgetId } from './dashboardTypes';
+import {
+  DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
+  DASHBOARD_WIDGET_IDS,
+  type DashboardWidgetId,
+} from './dashboardTypes';
 import {
   applyConstraints,
   createDefaultLayoutForBreakpoint,
@@ -141,7 +145,12 @@ function createLayoutFromOrder(
   order: readonly DashboardWidgetId[],
   breakpoint: DashboardLayoutBreakpoint = DEFAULT_BREAKPOINT,
 ): WidgetLayoutItem[] {
-  return createDefaultLayoutForBreakpoint(order, breakpoint);
+  const defaults = createDefaultLayoutForBreakpoint(order, breakpoint);
+  const packed = packDashboardLayout(defaults, GRID_COLS[breakpoint]!, {
+    hiddenIds: DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
+  });
+  const byId = new Map(packed.map((item) => [item.i, item]));
+  return defaults.map((item) => byId.get(item.i)!);
 }
 
 function getCurrentBreakpointLayout(
@@ -248,6 +257,7 @@ export const _rebuildLayoutsForOrderForTests = rebuildLayoutsForOrder;
 
 export function useDashboardResponsiveLayouts(options: {
   widgetOrder: Ref<readonly DashboardWidgetId[]>;
+  editing?: Ref<boolean>;
 }) {
   const { widgetOrder } = options;
   const getResponsiveLayouts = createResponsiveLayoutsMemo();
@@ -273,6 +283,7 @@ export function useDashboardResponsiveLayouts(options: {
 
   function persistDashboardLayouts(nextLayout: readonly WidgetLayoutItem[] = layout.value) {
     const normalized = syncCurrentLayoutIntoResponsiveLayouts(nextLayout);
+    if (options.editing?.value) return normalized;
     preferences.dashboard.widgetOrder = [...widgetOrder.value];
     preferences.dashboard.gridLayouts = serializeResponsiveLayouts(layoutsByBreakpoint.value);
     preferences.dashboard.gridLayout = [...preferences.dashboard.gridLayouts.lg];
@@ -322,6 +333,11 @@ export function useDashboardResponsiveLayouts(options: {
     layout.value = cloneLayout(nextLayouts[currentBreakpoint.value]!);
   }
 
+  function restoreSavedLayouts() {
+    layoutsByBreakpoint.value = loadPersistedLayouts(widgetOrder.value);
+    syncCurrentLayoutFromResponsiveLayouts();
+  }
+
   function resetLayoutsToDefaults() {
     const nextLayouts: ResponsiveWidgetLayouts = {};
     for (const breakpoint of RESPONSIVE_BREAKPOINTS) {
@@ -364,6 +380,7 @@ export function useDashboardResponsiveLayouts(options: {
     rebuildLayoutsForCurrentOrder,
     repackAllBreakpoints,
     resetLayoutsToDefaults,
+    restoreSavedLayouts,
     responsiveLayouts,
     syncCurrentLayoutFromResponsiveLayouts,
   };

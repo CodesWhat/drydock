@@ -143,6 +143,19 @@ describe('AgentClient update digest binding', () => {
       });
     });
 
+    test('an approval that names a digest sends no separate dispatched digest', async () => {
+      await capableClient().runRemoteTrigger(
+        container({ approvedDigest: { digest: D1 }, result: { tag: '2.0.0', digest: D2 } }),
+        'docker',
+        'update',
+      );
+      expect(vi.mocked(axios.post).mock.calls[0][1]).toStrictEqual({
+        id: 'c1',
+        name: 'web',
+        approvedDigest: { digest: D1 },
+      });
+    });
+
     test('tag-only update is unchanged and needs no capability', async () => {
       await plainClient().runRemoteTrigger(container(), 'docker', 'update');
       expect(vi.mocked(axios.post).mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });

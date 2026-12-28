@@ -28,7 +28,7 @@ Container actions can be individually toggled with environment variables:
 | `DD_SERVER_FEATURE_CONTAINERACTIONS` | ⚪ | Enable start, stop, restart, and update actions | `true`, `false` | `true` |
 | `DD_SERVER_FEATURE_DELETE` | ⚪ | Enable container deletion | `true`, `false` | `true` |
 
-<Callout type="info">When a feature flag is disabled, the corresponding buttons are hidden in the UI and the API endpoints return `403 Forbidden`.</Callout>
+<Callout type="info">When a feature flag is disabled, the corresponding buttons are hidden in the UI and the API endpoints return `403 Forbidden`. Turning off `DD_SERVER_FEATURE_CONTAINERACTIONS` also turns off [auto-heal](/docs/configuration/autoheal).</Callout>
 <Callout type="info">Who can run these actions depends on their [role](/docs/configuration/authentications/roles). An `operator` can start, stop, restart and update containers. Deleting one needs `admin`. A user with no role configured is `admin`.</Callout>
 
 ## Trigger configuration aliases

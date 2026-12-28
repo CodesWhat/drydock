@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+
+const tempDirs = [];
+after(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
 const scriptPath = fileURLToPath(new URL('check-dockerfile-base-indexes.sh', import.meta.url));
 
 const OCI_INDEX = 'application/vnd.oci.image.index.v1+json';
@@ -54,6 +60,7 @@ async function runGuard({
   args,
 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'drydock-base-index-'));
+  tempDirs.push(dir);
   const fixtureDir = join(dir, 'fixtures');
   const dockerfilePath = join(dir, 'Dockerfile');
 

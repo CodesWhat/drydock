@@ -93,12 +93,20 @@ test("the 404 page leaves robots to Next so only one tag renders", () => {
   assert.doesNotMatch(read("../src/app/not-found.tsx"), /^\s*robots:/m);
 });
 
-test("site title and description carry the search phrase and the README counts", () => {
+test("site title and description carry the search phrase and the stable counts", () => {
   assert.match(siteConfig.SITE_CONFIG.title, /Docker/);
   assert.match(siteConfig.SITE_CONFIG.title, /Self-Hosted/);
   assert.match(siteConfig.SITE_CONFIG.description, /Docker/);
-  assert.match(siteConfig.SITE_CONFIG.description, /27 registries/);
-  assert.match(siteConfig.SITE_CONFIG.description, /34 triggers/);
+  assert.ok(
+    siteConfig.SITE_CONFIG.description.includes(
+      `${siteConfig.STABLE_CAPABILITIES.registries} registries`,
+    ),
+  );
+  assert.ok(
+    siteConfig.SITE_CONFIG.description.includes(
+      `${siteConfig.STABLE_CAPABILITIES.triggers} triggers`,
+    ),
+  );
   assert.ok(siteConfig.SITE_CONFIG.description.length <= 160);
   const structured = read("../src/lib/structured-data.ts");
   assert.match(structured, /description: SITE_CONFIG\.description/);
@@ -140,16 +148,14 @@ test("llms.txt route is static text/plain and reads the current docs tree", () =
   assert.match(source, /DOCS_VERSION/);
 });
 
-test("hero shows stable first and links the RC to its migration warning", () => {
+test("hero links stable first and keeps the migration warning on the RC quick start", () => {
   const hero = read("../src/components/hero.tsx");
   assert.match(hero, /SITE_CONFIG\.stableVersion/);
   assert.match(hero, /stable/);
-  assert.match(hero, /available to test/);
-  assert.match(hero, /upgrade-from-json/);
-  assert.doesNotMatch(hero, /SITE_CONFIG\.version\}/);
+  assert.match(hero, /STABLE_DOCS_ROOT\}\/quickstart[\s\S]+DOCS_ROOT\}\/quickstart/);
+  assert.match(hero, /version\.includes\("-rc\."\)[\s\S]+Test v\{SITE_CONFIG\.version\}/);
+  assert.match(read("../../../content/docs/current/quickstart/index.mdx"), /upgrade-from-json/);
   assert.equal(siteConfig.SITE_CONFIG.version, siteConfig.SITE_CONFIG.stableVersion);
-  assert.ok(hero.includes('SITE_CONFIG.version.includes("-rc.")'));
-  assert.match(hero, /Upgrade guide/);
 });
 
 test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cells", () => {
@@ -167,7 +173,7 @@ test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cel
   );
   assert.match(
     source,
-    /label: "RBAC \/ multi-user roles",\s*drydock: "yes",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
+    /label: "RBAC \/ multi-user roles",\s*drydock: STABLE_CAPABILITIES\.roles \? "yes" : "no",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,
   );
   for (const label of [
     "Pending-approval queue",
@@ -200,7 +206,12 @@ test("comparison page metadata stays inside SERP length and uses the alternative
   ]) {
     const source = read(`${dir}${slug}.tsx`);
     const title = source.match(/metadataTitle:\s*"([^"]+)"/)?.[1];
-    const description = source.match(/metadataDescription:\s*"([^"]+)"/)?.[1];
+    const description = source
+      .match(/metadataDescription:\s*["`]([^"`]+)["`]/)?.[1]
+      ?.replace(
+        "${STABLE_CAPABILITIES.registries}",
+        String(siteConfig.STABLE_CAPABILITIES.registries),
+      );
     assert.ok(title && title.length <= 60, `${slug} title is ${title?.length} chars`);
     assert.ok(
       description && description.length <= 155,
@@ -225,6 +236,17 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   for (const gone of ["v2.1.0", "v2.2.0", "v2.3.0", "v2.4.0", "v3.0.0", "v3.1.0"]) {
     assert.ok(!roadmap.some((m) => m.version === gone), `${gone} is collapsed into v2.0+`);
   }
+});
+
+test("v1.10 community work stays separate from the active candidate", async () => {
+  const { getRoadmapHead, roadmap } = await import("../src/lib/site-content.ts");
+  const development = roadmap.find((row) => row.version === "v1.10");
+  assert.equal(development.status, "planned");
+  assert.notEqual(getRoadmapHead(), development);
+  const items = development.items.join(" ");
+  assert.match(items, /cross-host dependency/i);
+  assert.match(items, /stage shared Compose image tags/i);
+  assert.match(items, /Containers search with autocomplete and removable filter chips/i);
 });
 
 test("get-started says what the quick start turns off", () => {
@@ -263,10 +285,19 @@ test("WUD appears only as a competitor: no fork or derived-from wording in the s
 
 test("competitor pages don't contradict the README matrix", () => {
   const wud = read("../src/lib/comparison-route-data/wud.tsx");
-  assert.match(wud, /Registry providers\|25\|27\|self/);
-  assert.match(wud, /Trigger integrations\|33 triggers\|[^|]*\|self/);
+  assert.match(wud, /const wudRegistryCount = 25;/);
+  assert.match(wud, /const wudTriggerCount = 33;/);
+  for (const [key, competitor] of [
+    ["registries", "wudRegistryCount"],
+    ["triggers", "wudTriggerCount"],
+  ]) {
+    assert.ok(wud.includes(`countWinner(STABLE_CAPABILITIES.${key}, ${competitor})`));
+  }
   assert.match(wud, /Lifecycle hooks\|Yes[^|]*\|[^|]*\|tie/);
-  assert.match(wud, /RBAC \/ multi-user roles\|Yes[^|]*\|Yes[^|]*\|tie/);
+  assert.match(
+    wud,
+    /RBAC \/ multi-user roles\|Yes[^|]*\|\$\{ROLE_DESCRIPTION\}\|\$\{STABLE_CAPABILITIES.roles \? "tie" : "competitor"\}/,
+  );
   for (const page of ["wud", "arcane", "portainer", "dozzle"]) {
     assert.doesNotMatch(
       read(`../src/lib/comparison-route-data/${page}.tsx`),

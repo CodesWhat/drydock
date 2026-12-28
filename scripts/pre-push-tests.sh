@@ -7,6 +7,11 @@
 # in the workspaces that changed, and runs them without coverage.
 # scripts/pre-push-scope.mjs decides the base and the per-workspace mode.
 #
+# Repo-wide guard specs (ALWAYS_GUARDS in the scope script) also run whenever a
+# workspace has a testable change. They read the source tree with fs, so
+# `vitest related` never selects them; on 2026-12-15 5 uncoded JSON error
+# replies reached integrate that way.
+#
 # For the full coverage run and the .coverage-gaps.json report, run
 # ./scripts/pre-push-coverage.sh [app|ui|all] by hand.
 set -euo pipefail

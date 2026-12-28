@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { getHeldOperation } from '../composables/useOperationDisplayHold';
 import type { ContainerUpdateOperation } from '../types/container';
 import {
   type ActiveContainerUpdateOperationStatus,
@@ -19,6 +18,7 @@ import {
   type UpdateFailedPayload,
   useEventStreamStore,
 } from './eventStream';
+import { useOperationDisplayHoldStore } from './operationDisplayHold';
 
 type OperationStatus = ContainerUpdateOperationStatus;
 type OperationPhase = ContainerUpdateOperationPhase;
@@ -312,6 +312,8 @@ export const useOperationStore = defineStore('operations', () => {
   const byListAlias = ref(new Map<string, string>());
   const batchSummaries = ref<Record<string, UiBatchProgress>>({});
   const displayBatches = ref(new Map<string, FrozenBatch>());
+  /** The display hold (held map, settle and cap timers) is owned here and read first. */
+  const displayHolds = useOperationDisplayHoldStore();
   let unsubscribeEventStream: Array<() => void> = [];
 
   function replaceContainerIndex(
@@ -524,7 +526,7 @@ export const useOperationStore = defineStore('operations', () => {
     container: OperationContainerRef,
     options: { ignoreHold?: boolean } = {},
   ): ContainerUpdateOperation | undefined {
-    const held = options.ignoreHold ? undefined : getHeldOperation(container);
+    const held = options.ignoreHold ? undefined : displayHolds.getHeldOperation(container);
     if (held) {
       return held;
     }
@@ -801,31 +803,53 @@ export const useOperationStore = defineStore('operations', () => {
     }
 
     const eventStream = useEventStreamStore();
+    // `last` keeps the store applying after the view subscribers (display hold,
+    // toasts, batch counters) so they read the operation as it was before the
+    // event, whatever order main.ts and the mounted views subscribed in. The hold
+    // is still created by the views (it needs their container row for the sort
+    // snapshot and identity key), so it cannot move into this apply step.
+    const last = { last: true };
     unsubscribeEventStream = [
-      eventStream.subscribe('update-operation-changed', (payload) => {
-        const normalized = normalizeOperationChangedPayload(payload);
-        if (normalized) {
-          applyOperationChanged(normalized);
-        }
-      }),
-      eventStream.subscribe('update-applied', (payload) => {
-        const normalized = normalizeUpdateAppliedPayload(payload);
-        if (normalized) {
-          applyUpdateApplied(normalized);
-        }
-      }),
-      eventStream.subscribe('update-failed', (payload) => {
-        const normalized = normalizeUpdateFailedPayload(payload);
-        if (normalized) {
-          applyUpdateFailed(normalized);
-        }
-      }),
-      eventStream.subscribe('batch-update-completed', (payload) => {
-        const normalized = normalizeBatchCompletedPayload(payload);
-        if (normalized) {
-          applyBatchCompleted(normalized);
-        }
-      }),
+      eventStream.subscribe(
+        'update-operation-changed',
+        (payload) => {
+          const normalized = normalizeOperationChangedPayload(payload);
+          if (normalized) {
+            applyOperationChanged(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'update-applied',
+        (payload) => {
+          const normalized = normalizeUpdateAppliedPayload(payload);
+          if (normalized) {
+            applyUpdateApplied(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'update-failed',
+        (payload) => {
+          const normalized = normalizeUpdateFailedPayload(payload);
+          if (normalized) {
+            applyUpdateFailed(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'batch-update-completed',
+        (payload) => {
+          const normalized = normalizeBatchCompletedPayload(payload);
+          if (normalized) {
+            applyBatchCompleted(normalized);
+          }
+        },
+        last,
+      ),
     ];
   }
 

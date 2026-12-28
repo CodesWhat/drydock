@@ -6,7 +6,9 @@
  * `string[]` on the public record but lives as rows in the `api_key_scope(key_id,
  * scope)` join table, ordered by insertion (`rowid`) so a projected record's
  * `scopes` array comes back in the same order it was created with. That split
- * is what makes "which keys hold admin" a query rather than a scan.
+ * is what makes "which keys hold admin" a query rather than a scan. The optional
+ * resource allowlists (`restrictions`) are the same shape in the
+ * `api_key_restriction(key_id, kind, value)` join table.
  *
  * The credential is `ddk_<keyId>_<secret>`: `ddk_` is a fixed, greppable prefix
  * for secret scanners, `keyId` is 12 lowercase hex characters and is the
@@ -26,6 +28,7 @@ import crypto from 'node:crypto';
 import logger from '../log/index.js';
 import { daysToMs } from '../model/maturity-policy.js';
 import type { Database, Row } from './db/driver.js';
+import { userOwner } from './oidc-subject-key.js';
 
 const log = logger.child({ component: 'store.api-key' });
 
@@ -36,6 +39,9 @@ export const API_KEY_ID_BYTES = 6;
 /** 32 random bytes rendered as 43 base64url characters. */
 export const API_KEY_SECRET_BYTES = 32;
 export const API_KEY_NAME_MAX_LENGTH = 64;
+/** Longest single allowlist entry, and the most entries one dimension may carry. */
+export const API_KEY_RESTRICTION_MAX_LENGTH = 128;
+export const API_KEY_RESTRICTION_MAX_ENTRIES = 64;
 export const API_KEY_SCHEMA_VERSION = 1;
 /** The shape a well-formed credential must have, and the .gitleaks.toml rule. */
 export const API_KEY_PATTERN = /^ddk_([0-9a-f]{12})_([A-Za-z0-9_-]{43})$/;
@@ -53,6 +59,18 @@ const API_KEY_PRUNE_INSERT_INTERVAL = 100;
 const API_KEY_PRUNE_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 const API_KEY_USAGE_FLUSH_TIMER_INTERVAL_MS = API_KEY_LAST_USED_THROTTLE_MS;
 
+/**
+ * Optional resource allowlists on a key. A dimension that is absent places no
+ * limit on that dimension; one that is present limits the key to exactly the
+ * listed values. Present and empty is never valid, so no key silently matches
+ * nothing. The agent allowlist names the controller's own containers `@controller`.
+ */
+export interface ApiKeyRestrictions {
+  agents?: string[];
+  watchers?: string[];
+  groups?: string[];
+}
+
 export interface ApiKeyRecord {
   schemaVersion: number;
   /** 12 lowercase hex — primary key, indexed, safe to log and to show in the UI. */
@@ -61,9 +79,16 @@ export interface ApiKeyRecord {
   /** base64(sha256(secret)). Never the secret itself. */
   secretHash: string;
   scopes: string[];
+  /** Absent for an unrestricted key, which is every key minted before restrictions existed. */
+  restrictions?: ApiKeyRestrictions;
   createdAt: string;
-  /** `user:<username>` or `api-key:<parentKeyId>`. */
+  /**
+   * `user:<username>` for a local user, `user:oidc:<identityId>` for an OIDC
+   * user whose login linked an identity, or `api-key:<parentKeyId>`.
+   */
   createdBy: string;
+  /** The username an identity-owned key was minted under, kept for display. */
+  createdByName?: string;
   /** Set only when another key minted this one. Drives cascade revocation. */
   parentKeyId: string | null;
   expiresAt: string | null;
@@ -79,11 +104,19 @@ export interface ApiKeyRecord {
  * leaked automation key recoverable in one revoke instead of an audit-log
  * scavenger hunt.
  */
-export type ApiKeyCreator = { kind: 'user'; username: string } | { kind: 'api-key'; keyId: string };
+export type ApiKeyCreator =
+  | {
+      kind: 'user';
+      username: string;
+      /** The linked OIDC identity; the key is then owned by it and not by the name. */
+      identityId?: string;
+    }
+  | { kind: 'api-key'; keyId: string };
 
 export interface CreateApiKeyInput {
   name: string;
   scopes: string[];
+  restrictions?: ApiKeyRestrictions;
   createdBy: ApiKeyCreator;
   expiresAt?: string | null;
   rateLimitMax?: number;
@@ -103,6 +136,23 @@ export interface ApiKeyRevocationResult {
   keyId: string;
   /** The root plus every descendant this call moved to revoked, in BFS order. */
   revokedKeyIds: string[];
+  /**
+   * The `api_key_revocation_audit` row this revocation wrote in the same
+   * transaction. The caller clears it once the audit event is stored.
+   */
+  pendingAuditId: number;
+}
+
+/** An `api-key-revoked` audit event a revocation owes and has not yet stored. */
+export interface PendingRevocationAudit {
+  id: number;
+  /** The key the revocation started from. */
+  keyId: string;
+  revokedBy: string;
+  /** The root plus every descendant that call revoked. */
+  revokedKeyIds: string[];
+  /** When the revocation happened, which is not when its audit event is written. */
+  revokedAt: string;
 }
 
 /**
@@ -168,12 +218,41 @@ function fetchScopes(database: Database, keyId: string): string[] {
     .map((row) => String(row.scope));
 }
 
+const RESTRICTION_DIMENSIONS = [
+  { field: 'agents', kind: 'agent' },
+  { field: 'watchers', kind: 'watcher' },
+  { field: 'groups', kind: 'group' },
+] as const;
+
+type RestrictionField = (typeof RESTRICTION_DIMENSIONS)[number]['field'];
+
+/** Fold `api_key_restriction` rows into the record shape, or undefined when there are none. */
+function foldRestrictions(rows: { kind: string; value: string }[]): ApiKeyRestrictions | undefined {
+  const restrictions: ApiKeyRestrictions = {};
+  for (const { field, kind } of RESTRICTION_DIMENSIONS) {
+    const values = rows.filter((row) => row.kind === kind).map((row) => row.value);
+    if (values.length > 0) {
+      restrictions[field] = values;
+    }
+  }
+  return Object.keys(restrictions).length > 0 ? restrictions : undefined;
+}
+
+function fetchRestrictions(database: Database, keyId: string): ApiKeyRestrictions | undefined {
+  return foldRestrictions(
+    database
+      .prepare('SELECT kind, value FROM api_key_restriction WHERE key_id = ? ORDER BY rowid')
+      .all(keyId)
+      .map((row) => ({ kind: String(row.kind), value: String(row.value) })),
+  );
+}
+
 /**
  * Build the public record from a raw `api_keys` row plus its already-fetched
- * scopes. `lastUsedAt` reflects the in-memory buffer, so a read is never up to
- * a minute stale just because the throttle has not fired.
+ * scopes and restrictions. `lastUsedAt` reflects the in-memory buffer, so a
+ * read is never up to a minute stale just because the throttle has not fired.
  */
-function rowToRecord(row: Row, scopes: string[]): ApiKeyRecord {
+function rowToRecord(row: Row, scopes: string[], restrictions?: ApiKeyRestrictions): ApiKeyRecord {
   const keyId = String(row.key_id);
   const record: ApiKeyRecord = {
     schemaVersion: Number(row.schema_version),
@@ -190,6 +269,12 @@ function rowToRecord(row: Row, scopes: string[]): ApiKeyRecord {
       (row.last_used_at === null ? null : String(row.last_used_at)),
     revokedAt: row.revoked_at === null ? null : String(row.revoked_at),
   };
+  if (restrictions !== undefined) {
+    record.restrictions = restrictions;
+  }
+  if (row.created_by_name !== null && row.created_by_name !== undefined) {
+    record.createdByName = String(row.created_by_name);
+  }
   if (row.rate_limit_max !== null && row.rate_limit_max !== undefined) {
     record.rateLimitMax = Number(row.rate_limit_max);
   }
@@ -208,7 +293,7 @@ function findRecord(keyId: string): ApiKeyRecord | null {
   if (!row) {
     return null;
   }
-  return rowToRecord(row, fetchScopes(database, keyId));
+  return rowToRecord(row, fetchScopes(database, keyId), fetchRestrictions(database, keyId));
 }
 
 function normalizeName(name: string): string {
@@ -246,6 +331,72 @@ function normalizeScopes(scopes: string[]): string[] {
   return normalized;
 }
 
+function normalizeRestrictionEntries(field: RestrictionField, entries: unknown): string[] {
+  if (!Array.isArray(entries)) {
+    throw new ApiKeyValidationError(`API key restrictions ${field} must be an array`);
+  }
+  if (entries.length === 0) {
+    throw new ApiKeyValidationError(
+      `API key restrictions ${field} must not be empty (omit it to leave ${field} unrestricted)`,
+    );
+  }
+  const normalized: string[] = [];
+  for (const entry of entries) {
+    const trimmed = typeof entry === 'string' ? entry.trim() : '';
+    if (trimmed.length === 0) {
+      throw new ApiKeyValidationError(
+        `API key restrictions ${field} entries must be non-empty strings`,
+      );
+    }
+    if (trimmed.length > API_KEY_RESTRICTION_MAX_LENGTH) {
+      throw new ApiKeyValidationError(
+        `API key restrictions ${field} entries must be at most ${API_KEY_RESTRICTION_MAX_LENGTH} characters`,
+      );
+    }
+    if (!normalized.includes(trimmed)) {
+      normalized.push(trimmed);
+    }
+  }
+  if (normalized.length > API_KEY_RESTRICTION_MAX_ENTRIES) {
+    throw new ApiKeyValidationError(
+      `API key restrictions ${field} must have at most ${API_KEY_RESTRICTION_MAX_ENTRIES} entries`,
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Validate and canonicalise a key's restrictions: trimmed, deduplicated with
+ * first-seen order kept, bounded, and never present-but-empty. Returns
+ * undefined when nothing restricts the key, which is the one spelling of
+ * "unrestricted" the rest of the code has to understand. Unknown dimensions are
+ * refused rather than ignored, because a misspelled `agent` that was dropped
+ * would mint a key with no restriction at all.
+ * @param restrictions - the caller's input, validated as untrusted
+ */
+export function normalizeApiKeyRestrictions(
+  restrictions: ApiKeyRestrictions | undefined,
+): ApiKeyRestrictions | undefined {
+  if (restrictions === undefined) {
+    return undefined;
+  }
+  if (restrictions === null || typeof restrictions !== 'object' || Array.isArray(restrictions)) {
+    throw new ApiKeyValidationError('API key restrictions must be an object');
+  }
+  const known = new Set<string>(RESTRICTION_DIMENSIONS.map(({ field }) => field));
+  const unknown = Object.keys(restrictions).filter((field) => !known.has(field));
+  if (unknown.length > 0) {
+    throw new ApiKeyValidationError(`Unknown API key restriction(s): ${unknown.join(', ')}`);
+  }
+  const normalized: ApiKeyRestrictions = {};
+  for (const { field } of RESTRICTION_DIMENSIONS) {
+    if (restrictions[field] !== undefined) {
+      normalized[field] = normalizeRestrictionEntries(field, restrictions[field]);
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
 function normalizeExpiresAt(expiresAt: string | null | undefined, now: Date): string | null {
   if (expiresAt === undefined || expiresAt === null) {
     return null;
@@ -273,13 +424,17 @@ function normalizeRateLimitMax(rateLimitMax: number | undefined): number | undef
 function resolveCreator(
   creator: ApiKeyCreator,
   database: Database,
-): { createdBy: string; parentKeyId: string | null } {
+): { createdBy: string; createdByName: string | null; parentKeyId: string | null } {
   if (creator.kind === 'user') {
     const username = creator.username.trim();
     if (username.length === 0) {
       throw new ApiKeyValidationError('API key creator username must not be empty');
     }
-    return { createdBy: `user:${username}`, parentKeyId: null };
+    return {
+      createdBy: userOwner(username, creator.identityId),
+      createdByName: creator.identityId === undefined ? null : username,
+      parentKeyId: null,
+    };
   }
   const parentExists = database
     .prepare('SELECT 1 FROM api_keys WHERE key_id = ?')
@@ -287,7 +442,11 @@ function resolveCreator(
   if (!parentExists) {
     throw new ApiKeyValidationError(`Parent API key ${creator.keyId} does not exist`);
   }
-  return { createdBy: `api-key:${creator.keyId}`, parentKeyId: creator.keyId };
+  return {
+    createdBy: `api-key:${creator.keyId}`,
+    createdByName: null,
+    parentKeyId: creator.keyId,
+  };
 }
 
 /**
@@ -363,9 +522,10 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
   const now = input.now ?? new Date();
   const name = normalizeName(input.name);
   const scopes = normalizeScopes(input.scopes);
+  const restrictions = normalizeApiKeyRestrictions(input.restrictions);
   const expiresAt = normalizeExpiresAt(input.expiresAt, now);
   const rateLimitMax = normalizeRateLimitMax(input.rateLimitMax);
-  const { createdBy, parentKeyId } = resolveCreator(input.createdBy, database);
+  const { createdBy, createdByName, parentKeyId } = resolveCreator(input.createdBy, database);
   const keyId = generateKeyId(database);
   const secret = crypto.randomBytes(API_KEY_SECRET_BYTES).toString('base64url');
   const secretHash = hashApiKeySecret(secret);
@@ -375,8 +535,8 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     database
       .prepare(
         `INSERT INTO api_keys
-           (key_id, schema_version, name, secret_hash, created_at, created_by, parent_key_id, expires_at, rate_limit_max, last_used_at, revoked_at, revoked_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
+           (key_id, schema_version, name, secret_hash, created_at, created_by, created_by_name, parent_key_id, expires_at, rate_limit_max, last_used_at, revoked_at, revoked_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
       )
       .run(
         keyId,
@@ -385,6 +545,7 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
         secretHash,
         createdAt,
         createdBy,
+        createdByName,
         parentKeyId,
         expiresAt,
         rateLimitMax ?? null,
@@ -392,6 +553,14 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     const insertScope = database.prepare('INSERT INTO api_key_scope (key_id, scope) VALUES (?, ?)');
     for (const scope of scopes) {
       insertScope.run(keyId, scope);
+    }
+    const insertRestriction = database.prepare(
+      'INSERT INTO api_key_restriction (key_id, kind, value) VALUES (?, ?, ?)',
+    );
+    for (const { field, kind } of RESTRICTION_DIMENSIONS) {
+      for (const value of restrictions?.[field] ?? []) {
+        insertRestriction.run(keyId, kind, value);
+      }
     }
   });
 
@@ -401,7 +570,10 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     apiKeyInsertsSincePrune = 0;
   }
 
-  log.info({ keyId, name, scopes, parentKeyId }, 'Created API key');
+  log.info(
+    { keyId, name, scopes, parentKeyId, ...(restrictions ? { restrictions } : {}) },
+    'Created API key',
+  );
 
   const record: ApiKeyRecord = {
     schemaVersion: API_KEY_SCHEMA_VERSION,
@@ -416,6 +588,12 @@ export function createApiKey(input: CreateApiKeyInput): CreatedApiKey {
     lastUsedAt: null,
     revokedAt: null,
   };
+  if (createdByName !== null) {
+    record.createdByName = createdByName;
+  }
+  if (restrictions !== undefined) {
+    record.restrictions = restrictions;
+  }
   if (rateLimitMax !== undefined) {
     record.rateLimitMax = rateLimitMax;
   }
@@ -446,7 +624,27 @@ export function listApiKeys(): ApiKeyRecord[] {
       scopesByKey.set(keyId, [scope]);
     }
   }
-  return rows.map((row) => rowToRecord(row, scopesByKey.get(String(row.key_id)) ?? []));
+  const restrictionRowsByKey = new Map<string, { kind: string; value: string }[]>();
+  for (const restrictionRow of database
+    .prepare('SELECT key_id, kind, value FROM api_key_restriction ORDER BY rowid')
+    .all()) {
+    const keyId = String(restrictionRow.key_id);
+    const entry = { kind: String(restrictionRow.kind), value: String(restrictionRow.value) };
+    const existing = restrictionRowsByKey.get(keyId);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      restrictionRowsByKey.set(keyId, [entry]);
+    }
+  }
+  return rows.map((row) => {
+    const keyId = String(row.key_id);
+    return rowToRecord(
+      row,
+      scopesByKey.get(keyId) ?? [],
+      foldRestrictions(restrictionRowsByKey.get(keyId) ?? []),
+    );
+  });
 }
 
 /**
@@ -607,6 +805,7 @@ export function revokeApiKey(
   const revokedKeyIds: string[] = [];
   const visited = new Set<string>();
   const queue: Row[] = [rootRow];
+  let pendingAuditId = 0;
 
   database.transaction(() => {
     const updateStatement = database.prepare(
@@ -628,10 +827,62 @@ export function revokeApiKey(
       }
       queue.push(...childrenStatement.all(rowKeyId));
     }
+    // Same transaction as the revocation: the keys cannot be revoked without the
+    // audit they owe being on record too.
+    const inserted = database
+      .prepare(
+        'INSERT INTO api_key_revocation_audit (key_id, revoked_by, revoked_key_ids, revoked_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(keyId, options.revokedBy, JSON.stringify(revokedKeyIds), revokedAt);
+    pendingAuditId = Number(inserted.lastInsertRowid);
   });
 
   log.info({ keyId, cascadeCount: revokedKeyIds.length }, 'Revoked API key');
-  return { keyId, revokedKeyIds };
+  return { keyId, revokedKeyIds, pendingAuditId };
+}
+
+function parseKeyIdList(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed) && parsed.every((entry) => typeof entry === 'string')) {
+      return parsed;
+    }
+  } catch {
+    // Falls through: an unreadable list is no list.
+  }
+  return [];
+}
+
+/**
+ * Revocation audits that were recorded but never stored, oldest first.
+ * Empty before the store is initialized.
+ */
+export function listPendingRevocationAudits(): PendingRevocationAudit[] {
+  if (!db) {
+    return [];
+  }
+  return db
+    .prepare('SELECT * FROM api_key_revocation_audit ORDER BY id')
+    .all()
+    .map((row) => ({
+      id: Number(row.id),
+      keyId: String(row.key_id),
+      revokedBy: String(row.revoked_by),
+      revokedKeyIds: parseKeyIdList(String(row.revoked_key_ids)),
+      revokedAt: String(row.revoked_at),
+    }));
+}
+
+/**
+ * Drop a pending revocation audit once its event is stored. An id that is
+ * already gone is not an error.
+ * @param id
+ */
+export function clearPendingRevocationAudit(id: number): void {
+  if (!db) {
+    return;
+  }
+  db.prepare('DELETE FROM api_key_revocation_audit WHERE id = ?').run(id);
 }
 
 /**
@@ -697,7 +948,8 @@ export function flushApiKeyUsage(now: Date = new Date()): number {
 /**
  * Drop revoked rows past the retention window and return how many went.
  * A row whose revokedAt cannot be parsed is kept rather than guessed at.
- * Deleting the row cascades to its `api_key_scope` rows via the foreign key.
+ * Deleting the row cascades to its `api_key_scope` and `api_key_restriction`
+ * rows via the foreign key.
  * @param options
  */
 export function pruneRevokedApiKeys(options: { retentionDays?: number; now?: Date } = {}): number {

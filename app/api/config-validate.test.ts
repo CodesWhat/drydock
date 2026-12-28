@@ -406,6 +406,7 @@ describe('validateCandidateConfiguration', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unable to validate the candidate configuration',
+      code: 'internal-error',
     });
     spy.mockRestore();
   });

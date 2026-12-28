@@ -11,6 +11,12 @@ This guide picks up where the [Quick Start](/docs/quickstart) left off. You have
 
 The guide walks through each decision in order, from "what should I watch?" to "notify me on Slack" to "auto-update my containers." Skip any section that doesn't apply to your setup.
 
+## Filter the Containers list (v1.10 development branch)
+
+In **Containers**, type a name or image to search. To narrow the results, add a space and type `status:run`, then press Enter to apply **Running**. You can also pick a field and value from the suggestions. Use the arrow keys to move, Enter to select and Escape to close the list.
+
+Try `nginx status:running`, then add `registry:ghcr`. Each field narrows the results. Selecting multiple update kinds matches any of those kinds. Remove a chip to clear just that filter. The filter button still opens the advanced controls, including label comparisons. Existing filter links work with the new field.
+
 <Steps>
 <Step>
 

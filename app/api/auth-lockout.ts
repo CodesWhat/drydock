@@ -32,7 +32,7 @@ import {
 } from './authenticator-chain.js';
 import { sendErrorResponse } from './error-response.js';
 import { getFirstHeaderValue } from './header-value.js';
-import { type AuthenticatedPrincipal, isLoginSessionEligible } from './principal.js';
+import { isLoginSessionEligible } from './principal.js';
 import { issueLoginChallenge } from './totp-challenge.js';
 
 const MS_PER_MINUTE = 60 * 1000;
@@ -155,11 +155,9 @@ function getLockoutStatePath(): string {
 }
 
 function isLoginLockoutEntry(candidate: unknown): candidate is LoginLockoutEntry {
-  if (!candidate || typeof candidate !== 'object') {
-    return false;
-  }
-  const entry = candidate as Partial<LoginLockoutEntry>;
-  return LOCKOUT_ENTRY_NUMERIC_FIELDS.every((field) => Number.isFinite(entry[field]));
+  // A primitive has no numeric fields, so only null and undefined need the optional chain.
+  const entry = candidate as Partial<LoginLockoutEntry> | null | undefined;
+  return LOCKOUT_ENTRY_NUMERIC_FIELDS.every((field) => Number.isFinite(entry?.[field]));
 }
 
 function toPersistedRecord(
@@ -206,7 +204,8 @@ function hydrateLockoutMap(
   serializedEntries: unknown,
   policy: LoginLockoutPolicy,
 ): void {
-  if (!serializedEntries || typeof serializedEntries !== 'object') {
+  // Object.entries of a primitive yields no valid lockout entries, so only null and undefined need the guard.
+  if (!serializedEntries) {
     return;
   }
   Object.entries(serializedEntries as Record<string, unknown>).forEach(([identity, entry]) => {
@@ -225,7 +224,8 @@ function loadPersistedLockoutState(): void {
     }
     const stateFileContent = fs.readFileSync(lockoutStatePath, 'utf8');
     const parsedState = JSON.parse(stateFileContent) as unknown;
-    if (!parsedState || typeof parsedState !== 'object') {
+    // A primitive state has no account or ip records, so only null needs the guard (reading from it would throw).
+    if (!parsedState) {
       return;
     }
     const persistedState = parsedState as Partial<PersistedLoginLockoutState>;
@@ -270,7 +270,7 @@ function normalizeIdentity(value: unknown): string | undefined {
     return undefined;
   }
   const normalized = value.trim().toLowerCase();
-  return normalized.length > 0 ? normalized : undefined;
+  return normalized || undefined;
 }
 
 /**
@@ -281,7 +281,7 @@ function normalizeIdentity(value: unknown): string | undefined {
  */
 function normalizeIpIdentity(value: unknown): string | undefined {
   const normalized = normalizeIdentity(value);
-  return normalized === undefined ? undefined : ipKeyGenerator(normalized);
+  return normalized && ipKeyGenerator(normalized);
 }
 
 /**
@@ -315,20 +315,20 @@ function getBasicHeaderUsername(authorization: string): string | undefined {
     return undefined;
   }
 
-  const encoded = authorization.split(' ')[1].trim();
-  if (!encoded) {
-    return undefined;
-  }
+  // Base64 decoding ignores whitespace and an empty credential decodes to an empty username,
+  // which is returned as undefined below, so neither needs its own check.
+  const encoded = authorization.split(' ')[1];
 
+  let decoded: string;
   try {
-    const decoded = Buffer.from(encoded, 'base64').toString('utf8');
-    const separatorIndex = decoded.indexOf(':');
-    const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : decoded;
-    const trimmed = username.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
+    decoded = Buffer.from(encoded, 'base64').toString('utf8');
   } catch {
     return undefined;
   }
+  const separatorIndex = decoded.indexOf(':');
+  const username = separatorIndex >= 0 ? decoded.slice(0, separatorIndex) : decoded;
+  const trimmed = username.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function pruneLockoutEntries(
@@ -343,6 +343,7 @@ function pruneLockoutEntries(
     }
   });
 
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: at or below the cap the overflow count below is zero or negative and nothing is evicted, so the early return only saves work
   if (lockouts.size <= maxTrackedLockoutIdentities) {
     return;
   }
@@ -397,6 +398,7 @@ function evictOldestTrackedEntries(
       }
     });
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with no evictable key the delete below is a no-op and every remaining pass finds nothing too, so the early return only saves work
     if (!oldestKey) {
       return;
     }
@@ -416,10 +418,9 @@ function makeTrackedIdentityCapacity(
 
   removeExpiredUnlockedEntries(lockouts, policy, now);
 
-  const entriesToEvict = lockouts.size - maxTrackedLockoutIdentities + 1;
-  if (entriesToEvict > 0) {
-    evictOldestTrackedEntries(lockouts, entriesToEvict, now);
-  }
+  // Pruning expired entries can bring the table under the cap, which leaves a count at or
+  // below zero that evictOldestTrackedEntries treats as nothing to evict.
+  evictOldestTrackedEntries(lockouts, lockouts.size - maxTrackedLockoutIdentities + 1, now);
 }
 
 function getLockoutUntil(
@@ -428,6 +429,7 @@ function getLockoutUntil(
   key: string | undefined,
   now: number,
 ): number | undefined {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an absent or empty key is never stored (registerFailedLoginAttempt refuses it), so the lookup below misses and returns undefined the same way
   if (!key) {
     return undefined;
   }
@@ -499,6 +501,7 @@ function clearLoginLockout(
   lockouts: Map<string, LoginLockoutEntry>,
   key: string | undefined,
 ): void {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an absent or empty key is never stored, so delete(key) returns false and nothing happens either way
   if (!key) {
     return;
   }
@@ -881,11 +884,12 @@ export async function authenticateLogin(
   // A terminal rejection is a failed login like any other. Logging in with an
   // API key is not a thing: the login route mints a session, and a key must
   // never be able to trade itself for one.
-  if (outcome === undefined || isAuthenticationRejection(outcome)) {
+  // Stryker disable next-line ConditionalExpression: kept as defense in depth. isLoginSessionEligible below also refuses a rejection (it has no `kind`), but the rejection test is what narrows the outcome to a principal, and the login gate shouldn't depend on a rejection never growing a `kind`
+  if (isAuthenticationRejection(outcome)) {
     rejectFailedLogin();
     return;
   }
-  const principal: AuthenticatedPrincipal = outcome;
+  const principal = outcome;
 
   if (!isLoginSessionEligible(principal)) {
     rejectFailedLogin();

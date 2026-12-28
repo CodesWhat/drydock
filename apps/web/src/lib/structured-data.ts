@@ -9,10 +9,12 @@ import { type Advisory, getAdvisory } from "./advisories.ts";
 import {
   BASE_URL,
   DOCKER_HUB_URL,
+  DOCS_VERSION,
   GITHUB_RELEASES_URL,
   GITHUB_URL,
   SITE_CONFIG,
   STABLE_DOCS_ROOT,
+  STABLE_DOCS_VERSION,
 } from "./site-config.ts";
 import { features } from "./site-content.ts";
 
@@ -219,7 +221,6 @@ export function buildDocsJsonLd({
   title,
   description,
   version,
-  archived = false,
   crumbs,
 }: {
   url: string;
@@ -227,10 +228,9 @@ export function buildDocsJsonLd({
   description?: string;
   /** Docs version slug, e.g. "v1.8". */
   version: string;
-  /** True for every docs version except the current one. */
-  archived?: boolean;
   crumbs: Crumb[];
 }): Node {
+  const archived = version !== DOCS_VERSION && version !== STABLE_DOCS_VERSION;
   return graph(
     organizationNode(),
     {

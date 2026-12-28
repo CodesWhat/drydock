@@ -87,7 +87,7 @@ export const containerPaths = {
       tags: ['Containers'],
       summary: 'Get the full resolved dependency graph',
       description:
-        'Thin serializer over the pure dependency graph engine — nodes, edges, cycles, unresolved dependsOn targets, and cross-host edges ignored by design. Powers the dependency hierarchy view in one call.',
+        'Thin serializer over the pure dependency graph engine — nodes, edges, cycles, unresolved and ambiguous dependsOn targets, and cross-host edges ignored by design. Powers the dependency hierarchy view in one call.',
       operationId: 'getContainerDependencies',
       responses: {
         200: jsonResponse('Dependency graph', {
@@ -134,7 +134,7 @@ export const containerPaths = {
       operationId: 'listContainers',
       parameters: containerListQueryParams,
       responses: {
-        200: jsonResponse('Containers', { $ref: '#/components/schemas/PaginatedResult' }),
+        200: jsonResponse('Containers', { $ref: '#/components/schemas/ContainerPage' }),
         401: errorResponse('Authentication required'),
       },
     },
@@ -153,7 +153,7 @@ export const containerPaths = {
         },
       },
       responses: {
-        200: jsonResponse('Updated containers', { $ref: '#/components/schemas/PaginatedResult' }),
+        200: jsonResponse('Updated containers', { $ref: '#/components/schemas/ContainerPage' }),
         400: errorResponse('Invalid watch request payload'),
         401: errorResponse('Authentication required'),
         404: errorResponse('Container not found'),
@@ -316,12 +316,32 @@ export const containerPaths = {
               items: {
                 type: 'object',
                 properties: {
-                  image: { type: 'string' },
+                  image: {
+                    type: 'string',
+                    description: 'Container label (display name or name), not the image reference.',
+                  },
+                  containerName: { type: 'string', description: 'Same value as image.' },
+                  imageName: {
+                    type: 'string',
+                    description:
+                      'Image reference as repo:tag (repo@digest for a digest-pinned tag).',
+                  },
+                  imageKey: {
+                    type: 'string',
+                    description:
+                      'Image digest or id, else imageName. Containers on one image share it.',
+                  },
                   containerIds: {
                     type: 'array',
                     items: { type: 'string' },
                   },
                   updateSummary: { $ref: '#/components/schemas/VulnerabilitySummary' },
+                  kevCount: {
+                    type: 'integer',
+                    minimum: 0,
+                    description:
+                      'How many of the container findings are in the CISA KEV catalog. Present only while the KEV feed is loaded (DD_SECURITY_KEV_ENABLED).',
+                  },
                   vulnerabilities: {
                     type: 'array',
                     items: {
@@ -336,6 +356,12 @@ export const containerPaths = {
                         target: { type: 'string' },
                         primaryUrl: { type: 'string' },
                         publishedDate: { type: 'string' },
+                        kev: {
+                          type: 'boolean',
+                          enum: [true],
+                          description:
+                            'Present and true only when the CVE is in the CISA KEV catalog.',
+                        },
                       },
                       required: [
                         'id',
@@ -757,7 +783,9 @@ export const containerPaths = {
           'API key is missing the containers:watch scope needed to generate an SBOM',
         ),
         404: errorResponse('Container not found'),
-        429: errorResponse('Too many concurrent security scans in progress'),
+        429: errorResponse(
+          'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
+        ),
         503: errorResponse('Security scanner is not configured'),
         500: errorResponse('SBOM generation failed'),
       },
@@ -786,7 +814,12 @@ export const containerPaths = {
       400: errorResponse('Security scanner is not configured'),
       401: errorResponse('Authentication required'),
       404: errorResponse('Container not found'),
-      429: errorResponse('Too many concurrent scans'),
+      409: errorResponse(
+        'Scan skipped (code image-not-pinned): the running image is not pinned by digest',
+      ),
+      429: errorResponse(
+        'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
+      ),
       500: errorResponse('Security scan failed'),
     },
   }),

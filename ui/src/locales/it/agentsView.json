@@ -66,7 +66,6 @@
         "emptyMessage": "Nessuna voce di log trovata per i filtri correnti.",
         "lastFetched": "Ultimo recupero: {time}",
         "entries": "{count} voci",
-        "statusLive": "Live",
         "statusOffline": "Offline",
         "loadError": "Impossibile caricare i log dell'agent"
       },
