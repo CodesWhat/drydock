@@ -111,9 +111,15 @@ A security blocker from an earlier scan is set aside only when the built image i
 
 Whether Drydock waits for a healthy status depends on the `HEALTHCHECK` of the new container, so one that the build adds is enforced. Without a `HEALTHCHECK`, the new container is only checked for an immediate exit, 2 seconds after it starts, which is the same limit ordinary updates have. One that exits after that, say at 3 seconds, is still reported as succeeded. Set `DD_UPDATE_POST_START_LIVENESS_GRACE_MS` to wait longer. See [Post-start liveness check](/docs/configuration/actions#post-start-liveness-check).
 
+A container that uses another container's network, PID or IPC namespace (`container:<owner>`) is recreated as an ordinary update would: the replacement joins the same owner, and the owner isn't restarted. Keep the owner running. If it's stopped, the replacement can't start, and the old container may not restart either. The refusal below is for the other direction, a container that others borrow from.
+
+A container in the host's UTS namespace (`--uts=host`) has the host's name, which doesn't say which container it is. Drydock recreates one only when it can find itself, by container ID, in a different container on the build host. Otherwise it refuses, including when the build host doesn't run Drydock or Drydock has a custom hostname.
+
+Operation history, the audit log and rollback notifications name the two images by short ID (`sha256:` and 12 characters) where an update shows tags.
+
 A local image has no registry signature or digest, so a container that requires signature verification, or is set to update only to mature releases, is refused. When the old image came from a registry, Drydock keeps it as a rollback backup. When it didn't, there's no backup entry to roll back to later, but a replacement that fails to start is still swapped back for the old container. A rollback watch can't work without that backup, so such a container is refused if `dd.rollback.auto` or `dd.rollback.liveness` is configured for it, by label or by setting. Set `dd.rollback.auto=false` or `dd.rollback.liveness=0` on the container to recreate it without the watch. If a watch can't be started after the new container is in place, the recreation still succeeds and the Drydock log says so.
 
-Not supported: Compose and Swarm containers, auto-remove containers, containers on agents, containers whose network, PID or IPC namespace or volumes another container shares, Drydock and its supporting infrastructure, and containers updated by anything other than a native Docker action.
+Not supported: Compose and Swarm containers, auto-remove containers, containers on agents, containers whose network, PID or IPC namespace or volumes another container borrows, Drydock and its supporting infrastructure, host-UTS containers Drydock can't tell apart from itself, and containers updated by anything other than a native Docker action.
 
 ## Base images and rebuilds
 

@@ -392,6 +392,63 @@ describe('ContainerUpdateExecutor', () => {
       expect(executor.startContainer).not.toHaveBeenCalled();
     });
 
+    test.each([
+      { NetworkMode: 'container:gateway-id' },
+      { PidMode: 'container:gateway-id' },
+      { IpcMode: 'container:gateway-id' },
+    ])('recreates a selected borrower into the same owner (%j)', async (HostConfig) => {
+      const harness = builtImageFixture(
+        { HostConfig },
+        {},
+        { cloneContainer: vi.fn((current, image) => ({ Image: image, ...current })) },
+      );
+
+      await expect(harness.execute()).resolves.toBe(true);
+
+      expect(harness.executor.createContainer).toHaveBeenCalledWith(
+        harness.context.dockerApi,
+        expect.objectContaining({ HostConfig }),
+        'web',
+        expect.anything(),
+      );
+    });
+
+    test('records the image it replaced and the image it built as the versions', async () => {
+      const { execute } = builtImageFixture(
+        {},
+        { updateKind: { localValue: '1', remoteValue: '2' } },
+      );
+
+      await execute();
+
+      expect(mockInsertOperation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: `sha256:${'b'.repeat(12)}`,
+          toVersion: `sha256:${'a'.repeat(12)}`,
+          targetImage: BUILD_IMAGE,
+        }),
+      );
+    });
+
+    test('reports a rolled-back build by its images, not the registry candidate', async () => {
+      const recordRollbackTelemetry = vi.fn();
+      const harness = builtImageFixture(
+        {},
+        { updateKind: { localValue: '1', remoteValue: '2' } },
+        { recordRollbackTelemetry },
+      );
+      harness.context.newContainer.inspect.mockResolvedValue({ Image: PREVIOUS_IMAGE });
+
+      await expect(harness.execute()).rejects.toThrow('recorded build image');
+
+      expect(recordRollbackTelemetry).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: `sha256:${'a'.repeat(12)}`,
+          toVersion: `sha256:${'b'.repeat(12)}`,
+        }),
+      );
+    });
+
     test('matches a borrower by an abbreviated ID and ignores other namespace modes', async () => {
       const id = 'f'.repeat(64);
       const owner = { Id: id, Name: '/web' };

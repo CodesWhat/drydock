@@ -350,7 +350,7 @@ export const buildPaths = {
     post: {
       ...byId(
         'Recreate containers from the built image',
-        'Recreates the selected native Docker containers from the confirmed local image. The request names the image ID, never a reference. Each container is accepted or rejected on its own.',
+        'Recreates the selected native Docker containers from the confirmed local image. The request names the image ID, never a reference. The whole selection is checked against the build first, and one failure there refuses the request. After that, each container is accepted or rejected on its own.',
         {
           202: jsonResponse('One result per container', data(list(recreateResult))),
           400: errorResponse('Invalid request'),

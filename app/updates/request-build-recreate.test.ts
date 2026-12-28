@@ -169,8 +169,8 @@ describe('requestBuildRecreate', () => {
         status: 'info',
         container: expect.objectContaining({ id: 'c1' }),
         containerImage: 'me/web:stable',
-        fromVersion: PREVIOUS,
-        toVersion: IMAGE,
+        fromVersion: `sha256:${'b'.repeat(12)}`,
+        toVersion: `sha256:${'a'.repeat(12)}`,
         details: `build=build-1 operation=${operationId} result=accepted`,
         actor: 'admin',
       },
@@ -455,6 +455,24 @@ describe('recording the accepted selection', () => {
     );
     expect(trigger.recreateFromBuild).not.toHaveBeenCalled();
   }
+
+  test('closes a row that was saved before the insert failed', async () => {
+    setup([createContainer('c1')]);
+    mocks.insertOperation.mockImplementation((operation) => {
+      operations.set(operation.id, { ...operation });
+      throw new Error('retention pruning failed');
+    });
+
+    await expect(request(['c1'])).rejects.toThrow('retention pruning failed');
+
+    expect([...operations.values()]).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        lastError: 'The recreation could not be recorded: retention pruning failed',
+      }),
+    ]);
+    expect(trigger.recreateFromBuild).not.toHaveBeenCalled();
+  });
 
   test('fails the rows already inserted when a later insert throws', async () => {
     setup([createContainer('c1'), createContainer('c2')]);

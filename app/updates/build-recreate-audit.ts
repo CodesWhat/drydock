@@ -1,4 +1,5 @@
 import { recordAuditEvent } from '../api/audit-events.js';
+import { shortImageId } from '../image-builds/recreate-reference.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import type { AuditEntry } from '../model/audit.js';
@@ -25,8 +26,8 @@ export function auditBuildRecreate(
     status: AUDIT_STATUS[result] ?? 'error',
     container,
     containerImage: marker.tag,
-    fromVersion: container.image.id,
-    toVersion: marker.imageId,
+    fromVersion: shortImageId(container.image.id!),
+    toVersion: shortImageId(marker.imageId),
     details: `build=${marker.buildId} operation=${operationId} result=${result}`,
     actor: marker.actor,
   });

@@ -1,7 +1,10 @@
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import type { ContainerRollbackTrigger } from '../../../event/index.js';
 import type { BuildRecreatePlan } from '../../../image-builds/recreate.js';
-import { BUILT_IMAGE_REFERENCE_LABEL } from '../../../image-builds/recreate-reference.js';
+import {
+  BUILT_IMAGE_REFERENCE_LABEL,
+  shortImageId,
+} from '../../../image-builds/recreate-reference.js';
 import { IMAGE_ID } from '../../../image-builds/reference.js';
 import {
   type Container,
@@ -1792,10 +1795,13 @@ class ContainerUpdateExecutor {
       tempName,
       oldContainerWasRunning: wasRunning,
       oldContainerStopped: false,
-      ...buildContainerUpdateVersionFields(
-        builtImage ? { ...container, updateKind: {} } : container,
-        builtImage?.imageId ?? newImage,
-      ),
+      ...(builtImage
+        ? {
+            fromVersion: shortImageId(currentContainerSpec.Image!),
+            toVersion: shortImageId(builtImage.imageId),
+            targetImage: builtImage.imageId,
+          }
+        : buildContainerUpdateVersionFields(container, newImage)),
       status: 'in-progress' as const,
       phase: builtImage ? 'prepare' : 'pulling',
       container: {
@@ -2345,8 +2351,16 @@ class ContainerUpdateExecutor {
         : shouldDeferReconciliation
           ? `Rollback deferred after ${attemptState.failureReason}: Docker API unavailable, scheduled a reconciliation`
           : `Rollback failed after ${attemptState.failureReason}: ${getErrorMessage(error)}`,
-      fromVersion: container.updateKind.remoteValue ?? container.image.tag.value,
-      toVersion: container.updateKind.localValue ?? container.image.tag.value,
+      // Attempted, then restored. A build has no registry candidate to name.
+      ...(preparedExecution.builtImage
+        ? {
+            fromVersion: shortImageId(preparedExecution.builtImage.imageId),
+            toVersion: shortImageId(preparedExecution.currentContainerSpec.Image!),
+          }
+        : {
+            fromVersion: container.updateKind.remoteValue ?? container.image.tag.value,
+            toVersion: container.updateKind.localValue ?? container.image.tag.value,
+          }),
       // The health gate is the only update-time failure a health check causes,
       // so it is the only one announced as a health rollback.
       ...(attemptState.failureReason === 'health_gate_failed'
