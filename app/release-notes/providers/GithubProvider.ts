@@ -385,7 +385,7 @@ class GithubProvider implements ReleaseNotesProviderClient {
         }
 
         // No more pages when the response is empty or shorter than a full page
-        if (releases.length === 0 || releases.length < 100) {
+        if (releases.length < 100) {
           break;
         }
         // Full page at the page cap — more releases may exist beyond what we fetch.
