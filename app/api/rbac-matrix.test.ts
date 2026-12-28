@@ -88,6 +88,8 @@ const EXPECTED_ROLE_MATRIX = [
   'GET /api/v1/containers/summary → viewer',
   'GET /api/v1/debug/dump → admin',
   'GET /api/v1/events/ui → viewer',
+  'GET /api/v1/gpus → viewer',
+  'GET /api/v1/gpus/stream → viewer',
   'GET /api/v1/group-policies → viewer',
   'GET /api/v1/group-policies/:id → viewer',
   'GET /api/v1/icons/:provider/:slug → viewer',

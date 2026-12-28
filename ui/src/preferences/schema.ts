@@ -73,6 +73,11 @@ export interface PreferencesSchema {
       registry: string;
       bouncer: string;
       server: string;
+      /** Stack and network names; '' means all. */
+      stack: string;
+      network: string;
+      /** Agent and watcher for a network picked on the map; empty for a name search. */
+      networkScope: string;
       /** Selected update kinds; empty means all containers. */
       kind: string[];
       hidePinned: boolean;
@@ -190,6 +195,9 @@ export const DEFAULTS: PreferencesSchema = {
       registry: 'all',
       bouncer: 'all',
       server: 'all',
+      stack: '',
+      network: '',
+      networkScope: '',
       kind: [],
       hidePinned: false,
     },
@@ -212,6 +220,7 @@ export const DEFAULTS: PreferencesSchema = {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'gpu',
     ],
     hiddenWidgets: ['stat-triggers', 'stat-watchers', 'recent-activity'],
     gridLayout: [],

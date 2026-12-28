@@ -422,6 +422,8 @@
       "serverField": "المضيف",
       "endpointField": "نقطة نهاية السجل",
       "pinnedField": "الحاويات المثبّتة",
+      "stackField": "المكدس",
+      "networkField": "الشبكة",
       "fieldValue": "{field}: {value}",
       "allStatuses": "جميع الحالات",
       "running": "تعمل",

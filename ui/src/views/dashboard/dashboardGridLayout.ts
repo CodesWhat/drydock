@@ -132,6 +132,74 @@ export function packDashboardLayout(
   return [...settle(visible, columnCount, [], options?.placeLastId), ...hidden];
 }
 
+/** Close only rows reserved by an unavailable GPU, preserving all other saved spacing. */
+export function collapseUnavailableGpuRows(
+  layout: readonly WidgetLayoutItem[],
+  hiddenIds: readonly DashboardWidgetId[],
+): readonly WidgetLayoutItem[] {
+  const { visible, hidden } = splitHidden(layout, { hiddenIds });
+  const gpu = hidden.find(({ i }) => i === 'gpu');
+  if (!gpu) return layout;
+
+  const emptyRows: number[] = [];
+  for (let y = gpu.y; y < gpu.y + gpu.h; y += 1) {
+    if (!visible.some((item) => item.y <= y && item.y + item.h > y)) emptyRows.push(y);
+  }
+  if (emptyRows.length === 0) return layout;
+
+  return layout.map((item) => {
+    if (hiddenIds.includes(item.i)) return item;
+    const shift = emptyRows.filter((row) => row < item.y).length;
+    return shift === 0 ? item : { ...item, y: item.y - shift };
+  });
+}
+
+/** A layout edited while the GPU was unavailable may now use the GPU's saved space. */
+export function restoreGpuSpace(
+  layout: readonly WidgetLayoutItem[],
+  columns: number,
+  hiddenIds: readonly DashboardWidgetId[],
+): readonly WidgetLayoutItem[] {
+  const { visible, hidden } = splitHidden(layout, { hiddenIds });
+  const gpu = visible.find(({ i }) => i === 'gpu');
+  if (!gpu || !visible.some((item) => item !== gpu && itemsOverlap(item, gpu))) return layout;
+  return [...settle(visible, columns, [gpu.i]), ...hidden];
+}
+
+export function placeGpuAfterUpdates(
+  layout: readonly WidgetLayoutItem[],
+  columns: number,
+  hiddenIds: readonly DashboardWidgetId[],
+): readonly WidgetLayoutItem[] {
+  const gpu = layout.find(({ i }) => i === 'gpu');
+  const updates = layout.find(({ i }) => i === 'recent-updates');
+  if (!gpu || !updates || hiddenIds.includes(gpu.i) || hiddenIds.includes(updates.i)) {
+    return layout;
+  }
+
+  if (columns === 1) {
+    const { visible, hidden } = splitHidden(layout, { hiddenIds });
+    const ordered = readingOrder(visible).filter(({ i }) => i !== gpu.i);
+    const afterUpdates = ordered.findIndex(({ i }) => i === updates.i) + 1;
+    ordered.splice(afterUpdates, 0, gpu);
+    return [...stackFullWidth(ordered), ...hidden];
+  }
+
+  const y = updates.y + updates.h;
+  const placed = { ...gpu, x: updates.x, y };
+  return packDashboardLayout(
+    layout.map((item) => {
+      if (item.i === gpu.i) return placed;
+      const acrossGpu = item.x < placed.x + placed.w && item.x + item.w > placed.x;
+      return acrossGpu && item.y >= y && !hiddenIds.includes(item.i)
+        ? { ...item, y: item.y + gpu.h }
+        : item;
+    }),
+    columns,
+    { hiddenIds },
+  );
+}
+
 export function reorderDashboardLayout(
   layout: readonly WidgetLayoutItem[],
   sourceId: DashboardWidgetId,

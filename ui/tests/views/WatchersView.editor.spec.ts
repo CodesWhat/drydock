@@ -39,6 +39,9 @@ describe('watcher detail editor API identity boundary', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (path: string, options?: RequestInit) => {
+        if (path === '/api/v1/gpus?range=1h' && (options?.method ?? 'GET') === 'GET') {
+          return Response.json({ sources: [], data: [], unmatched: [], historyVersion: 0 });
+        }
         requests.push({ path, method: options?.method ?? 'GET' });
         const intercepted = intercept?.(path, options);
         if (intercepted) return intercepted;

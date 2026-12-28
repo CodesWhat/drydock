@@ -422,6 +422,8 @@
       "serverField": "Хост",
       "endpointField": "Конечная точка реестра",
       "pinnedField": "Закреплённые контейнеры",
+      "stackField": "Стек",
+      "networkField": "Сеть",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Все статусы",
       "running": "Работает",

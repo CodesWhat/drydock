@@ -31,6 +31,7 @@ const actionTypes = [
   'container-update',
   'security-alert',
   'agent-disconnect',
+  'gpu-threshold',
   'container-added',
   'container-removed',
   'rollback',

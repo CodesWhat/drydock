@@ -8,6 +8,7 @@ var {
   mockRegisterUpdateOperationChanged,
   mockRegisterAgentConnected,
   mockRegisterAgentDisconnected,
+  mockRegisterGpuThreshold,
   mockRegisterAgentStatsChanged,
   mockRegisterContainerUpdateApplied,
   mockRegisterContainerUpdateFailed,
@@ -61,6 +62,7 @@ var {
     mockRegisterUpdateOperationChanged: vi.fn(),
     mockRegisterAgentConnected: vi.fn(),
     mockRegisterAgentDisconnected: vi.fn(),
+    mockRegisterGpuThreshold: vi.fn(),
     mockRegisterAgentStatsChanged: vi.fn(),
     mockRegisterContainerUpdateApplied: vi.fn(),
     mockRegisterContainerUpdateFailed: vi.fn(),
@@ -138,6 +140,7 @@ vi.mock('../event/index', () => ({
   registerUpdateOperationChanged: mockRegisterUpdateOperationChanged,
   registerAgentConnected: mockRegisterAgentConnected,
   registerAgentDisconnected: mockRegisterAgentDisconnected,
+  registerGpuThreshold: mockRegisterGpuThreshold,
   registerAgentStatsChanged: mockRegisterAgentStatsChanged,
   registerContainerUpdateApplied: mockRegisterContainerUpdateApplied,
   registerContainerUpdateFailed: mockRegisterContainerUpdateFailed,
@@ -2441,6 +2444,18 @@ describe('SSE Router', () => {
         expect.stringContaining(
           'event: dd:agent-disconnected\ndata: {"agentName":"edge-1","reason":"SSE connection lost"}',
         ),
+      );
+    });
+
+    test('should broadcast dd:gpu-alert when a GPU threshold event fires', () => {
+      const handler = getHandler();
+      const { res } = connectSseClient(handler);
+      const onGpuThreshold = mockRegisterGpuThreshold.mock.calls.at(-1)[0];
+
+      onGpuThreshold({ gpuId: 'nas:aaa' });
+
+      expect(res.write).toHaveBeenCalledWith(
+        expect.stringContaining('event: dd:gpu-alert\ndata: {"gpuId":"nas:aaa"}'),
       );
     });
 

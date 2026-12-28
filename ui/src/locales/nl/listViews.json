@@ -54,6 +54,7 @@
       "info": "Info"
     },
     "actions": {
+      "gpu-threshold": "GPU-drempel",
       "webhook-watch": "Controle via webhook",
       "webhook-watch-container": "Containercontrole via webhook",
       "webhook-update": "Update via webhook",
@@ -212,6 +213,10 @@
       "container-restart-loop": {
         "name": "Container in herstartlus",
         "description": "Wanneer een bewaakte container steeds crasht en opnieuw start"
+      },
+      "gpu-threshold": {
+        "name": "GPU-drempel",
+        "description": "Wanneer een GPU langere tijd boven een limiet zit, de bewaking stopt of alles weer normaal is"
       },
       "auth-abuse": {
         "name": "Herhaalde mislukte aanmeldingen",

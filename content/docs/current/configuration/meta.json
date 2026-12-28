@@ -10,6 +10,7 @@
     "cleanup",
     "config-file",
     "dns",
+    "gpu",
     "groups",
     "hooks",
     "logs",

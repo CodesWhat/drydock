@@ -422,6 +422,8 @@
       "serverField": "Host",
       "endpointField": "Punkt końcowy rejestru",
       "pinnedField": "Przypięte kontenery",
+      "stackField": "Stos",
+      "networkField": "Sieć",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Wszystkie statusy",
       "running": "Działa",

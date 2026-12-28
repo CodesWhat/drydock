@@ -1,3 +1,7 @@
+import {
+  getNetworkNamespaceReference,
+  NETWORK_NAMESPACE_PREFIX,
+} from '../../../docker/network-namespace.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { readWithDeadline } from './docker-read-deadline.js';
 
@@ -49,7 +53,6 @@ export type SharedNamespaceRecreateResult = {
   unchecked: string[];
 };
 
-const NETWORK_NAMESPACE_PREFIX = 'container:';
 const MIN_ABBREVIATED_ID_LENGTH = 12;
 
 function matchesContainer(
@@ -103,9 +106,9 @@ async function inspectListedContainer(
 /** Every container reference in a host config: the shared namespace and each volumes_from entry. */
 function getBorrowedReferences(hostConfig: HostConfigLike | undefined): string[] {
   const references: string[] = [];
-  const networkMode = hostConfig?.NetworkMode;
-  if (typeof networkMode === 'string' && networkMode.startsWith(NETWORK_NAMESPACE_PREFIX)) {
-    references.push(networkMode.slice(NETWORK_NAMESPACE_PREFIX.length));
+  const namespace = getNetworkNamespaceReference(hostConfig?.NetworkMode);
+  if (namespace) {
+    references.push(namespace);
   }
   if (Array.isArray(hostConfig?.VolumesFrom)) {
     for (const entry of hostConfig.VolumesFrom) {
@@ -132,9 +135,9 @@ export function buildFollowOwnerHostConfig(
   let borrows = false;
   const rewritten: HostConfigLike = { ...hostConfig };
 
-  const networkMode = hostConfig.NetworkMode;
-  if (typeof networkMode === 'string' && networkMode.startsWith(NETWORK_NAMESPACE_PREFIX)) {
-    const match = resolve(networkMode.slice(NETWORK_NAMESPACE_PREFIX.length));
+  const namespace = getNetworkNamespaceReference(hostConfig.NetworkMode);
+  if (namespace) {
+    const match = resolve(namespace);
     if (match) {
       borrows = true;
       rewritten.NetworkMode = `${NETWORK_NAMESPACE_PREFIX}${match.newId}`;

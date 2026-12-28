@@ -54,6 +54,7 @@
       "info": "提示"
     },
     "actions": {
+      "gpu-threshold": "GPU 阈值",
       "webhook-watch": "Webhook 检查",
       "webhook-watch-container": "Webhook 容器检查",
       "webhook-update": "Webhook 更新",
@@ -212,6 +213,10 @@
       "container-restart-loop": {
         "name": "容器重启循环",
         "description": "受监控的容器反复崩溃并重启时"
+      },
+      "gpu-threshold": {
+        "name": "GPU 阈值",
+        "description": "GPU 持续超限、监控停止或恢复正常时"
       },
       "auth-abuse": {
         "name": "重复登录失败",

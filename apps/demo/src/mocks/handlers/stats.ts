@@ -1,5 +1,6 @@
 import { HttpResponse, http } from 'msw';
 import { containers } from '../data/containers';
+import { buildGpuView } from '../data/gpus';
 import { buildStatsSnapshot } from './containers';
 
 function round(value: number): number {
@@ -41,5 +42,11 @@ function buildSummary() {
 // The live /stats/summary/stream feed is served by FakeEventSource in the browser; only the
 // snapshot endpoint needs an HTTP handler.
 export const statsHandlers = [
+  http.get('/api/v1/gpus', ({ request }) => {
+    const range = new URL(request.url).searchParams.get('range') ?? '1h';
+    return range === '1h' || range === '24h'
+      ? HttpResponse.json(buildGpuView(range))
+      : HttpResponse.json({ error: 'range must be 1h or 24h' }, { status: 400 });
+  }),
   http.get('/api/v1/stats/summary', () => HttpResponse.json({ data: buildSummary() })),
 ];

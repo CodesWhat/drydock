@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import GpuUpdateWarning from './containers/GpuUpdateWarning.vue';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useFocusTrap } from '../composables/useFocusTrap';
 import { isFromControl } from '../utils/interactive-target';
@@ -99,6 +100,7 @@ onUnmounted(() => {
           <!-- Body -->
           <div :id="dialogDescriptionId" class="px-5 py-4.5 text-xs leading-relaxed dd-text-secondary whitespace-pre-line">
             {{ current.message }}
+            <GpuUpdateWarning v-if="current.gpuContainerId" :key="current.gpuContainerId" :container-id="current.gpuContainerId" />
             <a
               v-if="current.link"
               :href="current.link.href"
