@@ -148,6 +148,13 @@ describe('SelfUpdateOrchestrator identity normalisation', () => {
 });
 
 describe('SelfUpdateOrchestrator short and full id matching', () => {
+  test.each([
+    ['candidate', `${SHORT_ID}zz${SHORT_ID}`, SHORT_ID],
+    ['self', SHORT_ID, `${SHORT_ID}zz${SHORT_ID}`],
+  ])('a %s id that only ends like a container id is not matched by prefix', (_side, id, selfId) => {
+    expect(classify({ id, name: 'other' }, { id: selfId, name: 'drydock' })).toBe('peer');
+  });
+
   test('a full candidate id matches the short id Docker reports', () => {
     expect(
       classify(createContainer({ id: FULL_ID, name: 'web' }), { id: SHORT_ID, name: 'x' }),
