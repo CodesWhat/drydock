@@ -91,6 +91,7 @@ import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
+import type { SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
 import { RetainSelfUpdateLifecycleError } from './SelfUpdateTransitionShared.js';
 import { recreateSharedNamespaceDependents } from './SharedNamespaceDependents.js';
@@ -2426,6 +2427,35 @@ class Docker<
     }
   }
 
+  /**
+   * The local runtime of a proxy-only setup, where Drydock mounts no Docker
+   * socket. The watcher's own connection can start the helper once Drydock is
+   * proven to run on that daemon. The helper itself uses the target's socket,
+   * so it keeps working while the proxy is down.
+   */
+  private async resolveTcpWatcherLocalRuntime(
+    watcher: DirectLocalDockerWatcher,
+  ): Promise<Pick<AuthoritativeLocalDockerRuntime, 'dockerApi' | 'identity'>> {
+    if (!normalizeNonEmptyString(watcher.configuration?.host)) {
+      throw new Error('Infrastructure helper update requires one direct local Docker watcher');
+    }
+    let probe: SelfContainerProbe;
+    try {
+      probe = await this.selfUpdateOrchestrator.probeSelfContainerIdentity(watcher.dockerApi);
+    } catch {
+      probe = { status: 'unknown' };
+    }
+    if (probe.status === 'absent') {
+      throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
+    }
+    if (probe.status === 'unknown') {
+      throw new Error(
+        'Infrastructure helper update could not find the running Drydock container on the Docker host behind this watcher. Remove any custom hostname from the Drydock container and recreate it, or update this container with Docker Compose',
+      );
+    }
+    return { dockerApi: watcher.dockerApi, identity: probe.identity };
+  }
+
   async resolveObservedHelperRuntime(context, container): Promise<SelfUpdateObservedHelperRuntime> {
     if (normalizeNonEmptyString(container?.agent)) {
       throw new Error('Infrastructure helper updates are unsupported for agent-owned watchers');
@@ -2446,10 +2476,9 @@ class Docker<
     ) {
       throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
     }
-    const localRuntime = await this.resolveAuthoritativeLocalDockerRuntime();
-    if (!localRuntime) {
-      throw new Error('Infrastructure helper update requires one direct local Docker watcher');
-    }
+    const localRuntime =
+      (await this.resolveAuthoritativeLocalDockerRuntime()) ??
+      (await this.resolveTcpWatcherLocalRuntime(targetWatcherRuntime));
     const stableDockerApi = localRuntime.dockerApi as SelfUpdateDockerApi;
     if (
       typeof stableDockerApi.createContainer !== 'function' ||
