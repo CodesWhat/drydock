@@ -1,3 +1,5 @@
+import { isScanIncomplete } from './watch-outcome.js';
+
 /**
  * DR-60: minimal watcher shape accepted by `triggerManualWatch()` below.
  * Generic over the `watch()` return type so it accepts both the registry's
@@ -39,6 +41,8 @@ export interface ManualWatchResult<TReports> {
    * that scan's single follow-up rather than starting an independent one.
    */
   coalesced: boolean;
+  /** Present and true when the scan could not see every container it watches. */
+  incomplete?: boolean;
 }
 
 /**
@@ -62,9 +66,16 @@ export async function triggerManualWatch<TReports>(
   reason: string,
 ): Promise<ManualWatchResult<TReports>> {
   if (!isCronCapableWatcher(watcher)) {
-    return { reports: await watcher.watch(), coalesced: false };
+    return toManualWatchResult(await watcher.watch(), false);
   }
   const coalesced = watcher.cronWatchInFlight !== undefined;
   const reports = await watcher.watchFromCron({ ignoreMaintenanceWindow: true, reason });
-  return { reports, coalesced };
+  return toManualWatchResult(reports, coalesced);
+}
+
+function toManualWatchResult<TReports>(
+  reports: TReports,
+  coalesced: boolean,
+): ManualWatchResult<TReports> {
+  return { reports, coalesced, ...(isScanIncomplete(reports) ? { incomplete: true } : {}) };
 }

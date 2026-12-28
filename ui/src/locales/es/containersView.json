@@ -5,6 +5,7 @@
       "recheckFailed": "No se pudieron volver a comprobar los contenedores"
     },
     "toast": {
+      "recheckIncomplete": "La nueva comprobación quedó incompleta para: {watchers}",
       "updated": "Actualizado: {name}",
       "updateFailed": "Actualización fallida: {name}",
       "updateFailedWithReason": "Actualización fallida: {name} - {reason}",

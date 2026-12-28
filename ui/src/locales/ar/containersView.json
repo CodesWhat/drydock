@@ -5,6 +5,7 @@
       "recheckFailed": "فشل إعادة فحص الحاويات"
     },
     "toast": {
+      "recheckIncomplete": "لم تكتمل إعادة الفحص لـ: {watchers}",
       "updated": "تم التحديث: {name}",
       "updateFailed": "فشل التحديث: {name}",
       "updateFailedWithReason": "فشل التحديث: {name} — {reason}",

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import * as requestUpdate from '../updates/request-update.js';
+import { markScanIncomplete } from '../watchers/watch-outcome.js';
 import { validateOpenApiJsonResponse } from './openapi-contract.js';
 
 const {
@@ -1238,6 +1239,81 @@ describe('Webhook Router', () => {
         error: expect.stringContaining('No provider found'),
         code: 'internal-error',
       });
+    });
+  });
+
+  describe('watch requests whose check did not succeed', () => {
+    async function post(path: string, params: Record<string, string> = {}) {
+      const res = createMockResponse();
+      await getHandler('post', path)(createMockRequest({ params }), res);
+      return res;
+    }
+
+    function expectContract(path: string, payload: unknown) {
+      const validation = validateOpenApiJsonResponse({
+        path,
+        method: 'post',
+        statusCode: '200',
+        payload,
+      });
+      expect(validation.errors).toStrictEqual([]);
+    }
+
+    test('names the watchers whose scan was incomplete and audits an error', async () => {
+      mockGetState.mockReturnValue({
+        watcher: {
+          'docker.local': { watch: vi.fn().mockResolvedValue(markScanIncomplete([])) },
+          'docker.other': { watch: vi.fn().mockResolvedValue([]) },
+        },
+        trigger: {},
+      });
+
+      const res = await post('/watch');
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({
+        message: 'Watch cycle triggered',
+        result: { watchers: 2, coalesced: false, incomplete: ['docker.local'] },
+      });
+      expect(mockInsertAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'webhook-watch',
+          status: 'error',
+          details: 'Scan incomplete for watcher(s): docker.local',
+        }),
+      );
+      expectContract('/api/v1/webhook/watch', res.json.mock.calls[0][0]);
+    });
+
+    test('adds an error to the response and audits it when the registry check failed', async () => {
+      const container = { name: 'my-nginx', watcher: 'local', image: { name: 'nginx' } };
+      mockGetContainers.mockReturnValue([container]);
+      mockGetState.mockReturnValue({
+        watcher: {
+          'docker.local': {
+            watchContainer: vi.fn().mockResolvedValue({
+              container: { error: { message: 'GET https://reg.internal failed: 429' } },
+            }),
+          },
+        },
+        trigger: {},
+      });
+
+      const res = await post('/watch/:containerName', { containerName: 'my-nginx' });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({
+        message: 'Watch triggered for container my-nginx',
+        result: { container: 'my-nginx', error: 'Registry check failed' },
+      });
+      expect(mockInsertAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'webhook-watch-container',
+          status: 'error',
+          details: 'GET https://reg.internal failed: 429',
+        }),
+      );
+      expectContract('/api/v1/webhook/watch/{containerName}', res.json.mock.calls[0][0]);
     });
   });
 

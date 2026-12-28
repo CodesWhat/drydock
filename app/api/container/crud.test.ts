@@ -21,6 +21,7 @@ import {
   recordNotificationSkip,
   resetNotificationSkips,
 } from '../../triggers/notification-skips.js';
+import { markScanIncomplete } from '../../watchers/watch-outcome.js';
 import { createCrudHandlers } from './crud.js';
 import { toApiContainer } from './shared.js';
 import { sortContainers } from './sorting.js';
@@ -3687,6 +3688,24 @@ describe('api/container/crud', () => {
         expect.objectContaining({
           coalesced: true,
         }),
+      );
+    });
+
+    test('watchContainers names the watchers whose scan was incomplete', async () => {
+      const harness = createHarness({ containers: [createContainer({ id: 'c1' })] });
+      harness.deps.getWatchers.mockReturnValue({
+        'docker.local': {
+          watch: vi.fn().mockResolvedValue(markScanIncomplete([])),
+          watchContainer: vi.fn(),
+        },
+        'docker.remote': { watch: vi.fn().mockResolvedValue([]), watchContainer: vi.fn() },
+      });
+
+      const res = await callWatchContainers(harness.handlers, { query: { watcher: 'local' } });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ incomplete: ['docker.local'], coalesced: false }),
       );
     });
 

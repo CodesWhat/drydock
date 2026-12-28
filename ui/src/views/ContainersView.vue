@@ -18,6 +18,7 @@ import {
   type ReconcileContainerCandidate,
   useOperationDisplayHold,
 } from '../composables/useOperationDisplayHold';
+import { useToast } from '../composables/useToast';
 import { useUpdateMode } from '../composables/useUpdateMode';
 import { preferences } from '../preferences/store';
 import { useOperationStore } from '../stores/operations';
@@ -353,9 +354,14 @@ async function recheckAll() {
   rechecking.value = true;
   error.value = null;
   try {
-    await refreshAllContainers();
+    const { incomplete } = await refreshAllContainers();
     await new Promise((resolve) => setTimeout(resolve, 2000));
     await loadContainers();
+    if (incomplete?.length) {
+      useToast().warning(
+        t('containersView.toast.recheckIncomplete', { watchers: incomplete.join(', ') }),
+      );
+    }
   } catch (e: unknown) {
     error.value = errorMessage(e, t('containersView.error.recheckFailed'));
   } finally {

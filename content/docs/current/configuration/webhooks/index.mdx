@@ -39,6 +39,14 @@ The webhook API lets external systems trigger container watches and updates. Thi
 
 `POST /api/v1/webhook/watch` runs through the same single-flight scan orchestration as the scheduled cron scan, rather than starting an independent scan of its own: a call that lands while a scan is already running for a watcher is folded into that scan's follow-up instead, and the JSON response's `result.coalesced` field is `true` when that happened for at least one watcher.
 
+## Check results
+
+The watch endpoints answer **200** when the check ran, even if part of it failed. Read the response to tell the difference:
+
+- `POST /api/v1/webhook/watch` lists in `result.incomplete` the watchers whose scan couldn't see every container, for example because Docker was unreachable. The field is left out when every scan was complete. The audit entry is recorded as an error.
+- `POST /api/v1/webhook/watch/:containerName` sets `result.error` to `Registry check failed` when the registry lookup failed. The audit entry is recorded as an error with the reason.
+- The registry webhooks count a failed lookup in `checksFailed`, and the next scheduled scan checks that container again.
+
 ## Duplicate container names
 
 The per-container webhook endpoints resolve `:containerName` by name. In multi-agent deployments, the same container name can exist on multiple agents or watchers. When a name is ambiguous, drydock returns **409 Conflict** and includes the matching `agent`/`watcher` pairs in the error message.

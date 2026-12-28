@@ -9,6 +9,7 @@ import { isObservationMode } from '../../../runtime/observation-mode.js';
 import * as storeContainer from '../../../store/container.js';
 import type { DockerApiBindMountInspector } from '../../../triggers/providers/dockercompose/ComposePathBindMounts.js';
 import { getTriggerCategoryForType } from '../../../triggers/trigger-category.js';
+import { getErrorMessage } from '../../../util/error.js';
 import type Watcher from '../../Watcher.js';
 import {
   canonicalizeContainerName,
@@ -20,6 +21,8 @@ import {
   getOldContainers,
   getRawContainerName,
   getResolvedImgsetConfiguration,
+  isMissingContainerError,
+  isTransientDockerApiError,
   type ResolvedImgset,
 } from './docker-helpers.js';
 import type { ContainerLabelOverrides } from './docker-image-details-orchestration.js';
@@ -563,6 +566,7 @@ export async function pruneOldContainers(
     forceRemoveContainerIds?: Set<string>;
     sameSourceContainersFromStore?: Container[];
     stillInWatchScopeContainerIds?: Set<string>;
+    diagnostics?: { enrichmentErrors: number; retainedContainers?: Container[] };
   } = {},
 ) {
   const forceRemoveContainerIds = options.forceRemoveContainerIds || new Set<string>();
@@ -598,24 +602,24 @@ export async function pruneOldContainers(
       storeContainer.deleteContainer(containerToRemove.id);
       continue;
     }
+    let inspectResult: { State?: { Status?: string } } | undefined;
     try {
-      const inspectResult = await dockerApi.getContainer(containerToRemove.id).inspect();
-      const isStillInWatchScope =
-        !stillInWatchScopeContainerIds || stillInWatchScopeContainerIds.has(containerToRemove.id);
-      if (!isStillInWatchScope) {
-        // Container still exists in Docker, but is no longer in watch scope
-        // (e.g. watchbydefault disabled and dd.watch label absent, or the
-        // label was removed). Delete like any other stale record — no
-        // replacementExpected, this isn't the "container about to reappear
-        // under a new id" path.
-        storeContainer.deleteContainer(containerToRemove.id);
+      inspectResult = await dockerApi.getContainer(containerToRemove.id).inspect();
+    } catch (error: unknown) {
+      if (!isMissingContainerError(error)) {
+        // The container may well still exist, so keep its record. A transient failure also
+        // marks the scan incomplete, which holds back the authoritative snapshot.
+        log.warn(
+          `Unable to inspect container ${containerToRemove.id}, keeping its record (${getErrorMessage(error)})`,
+        );
+        if (options.diagnostics) {
+          (options.diagnostics.retainedContainers ??= []).push(containerToRemove);
+          if (isTransientDockerApiError(error)) {
+            options.diagnostics.enrichmentErrors += 1;
+          }
+        }
         continue;
       }
-      const newStatus = inspectResult?.State?.Status;
-      if (newStatus) {
-        storeContainer.updateContainer({ ...containerToRemove, status: newStatus });
-      }
-    } catch (_error: unknown) {
       // Container no longer exists in Docker — remove from store.
       // Pass replacementExpected: true so the lifecycle cache (updateDetectedAt /
       // firstSeenAt) is stashed and can be restored by the next insertContainer
@@ -624,6 +628,22 @@ export async function pruneOldContainers(
       // the replacement container isn't visible yet.  The cache entry expires
       // harmlessly after 30 min if no replacement ever arrives.
       storeContainer.deleteContainer(containerToRemove.id, { replacementExpected: true });
+      continue;
+    }
+    const isStillInWatchScope =
+      !stillInWatchScopeContainerIds || stillInWatchScopeContainerIds.has(containerToRemove.id);
+    if (!isStillInWatchScope) {
+      // Container still exists in Docker, but is no longer in watch scope
+      // (e.g. watchbydefault disabled and dd.watch label absent, or the
+      // label was removed). Delete like any other stale record — no
+      // replacementExpected, this isn't the "container about to reappear
+      // under a new id" path.
+      storeContainer.deleteContainer(containerToRemove.id);
+      continue;
+    }
+    const newStatus = inspectResult?.State?.Status;
+    if (newStatus) {
+      storeContainer.updateContainer({ ...containerToRemove, status: newStatus });
     }
   }
 }

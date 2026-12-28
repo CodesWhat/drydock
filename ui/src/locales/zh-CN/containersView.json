@@ -5,6 +5,7 @@
       "recheckFailed": "无法重新检查容器"
     },
     "toast": {
+      "recheckIncomplete": "以下监视器的重新检查不完整：{watchers}",
       "updated": "已更新：{name}",
       "updateFailed": "更新失败：{name}",
       "updateFailedWithReason": "更新失败：{name} — {reason}",

@@ -5,6 +5,7 @@
       "recheckFailed": "Không thể kiểm tra lại container"
     },
     "toast": {
+      "recheckIncomplete": "Kiểm tra lại chưa đầy đủ cho: {watchers}",
       "updated": "Đã cập nhật: {name}",
       "updateFailed": "Cập nhật thất bại: {name}",
       "updateFailedWithReason": "Cập nhật thất bại: {name} — {reason}",

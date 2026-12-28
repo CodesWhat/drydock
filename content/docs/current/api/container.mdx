@@ -260,6 +260,8 @@ curl -X POST http://drydock:3000/api/v1/containers/watch
 
 `coalesced` is `true` when this request landed while a scan (the scheduled cron scan, or another manual/API scan) was already running on at least one of the watchers involved, in which case it was folded into that scan's single follow-up rather than running as an independent second scan.
 
+`incomplete` lists the watchers whose scan couldn't see every container, for example because Docker was unreachable. The containers in `data` for those watchers may be out of date. The field is left out when every scan was complete.
+
 ## Get a Container by id
 
 This operation lets you get a container by id.

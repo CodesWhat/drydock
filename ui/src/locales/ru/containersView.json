@@ -5,6 +5,7 @@
       "recheckFailed": "Не удалось повторно проверить контейнеры"
     },
     "toast": {
+      "recheckIncomplete": "Повторная проверка выполнена не полностью: {watchers}",
       "updated": "Обновлено: {name}",
       "updateFailed": "Ошибка обновления: {name}",
       "updateFailedWithReason": "Ошибка обновления: {name} — {reason}",

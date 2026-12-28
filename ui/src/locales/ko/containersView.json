@@ -5,6 +5,7 @@
       "recheckFailed": "컨테이너 재확인에 실패했습니다"
     },
     "toast": {
+      "recheckIncomplete": "다시 확인이 완료되지 않았습니다: {watchers}",
       "updated": "업데이트됨: {name}",
       "updateFailed": "업데이트 실패: {name}",
       "updateFailedWithReason": "업데이트 실패: {name} — {reason}",

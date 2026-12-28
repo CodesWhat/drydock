@@ -1173,3 +1173,149 @@ describe('docker events reconnect replay and reconcile', () => {
     expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
   });
 });
+
+describe('retrying a docker event whose inspect failed', () => {
+  const unavailable = new Error('proxy 503');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(processDockerEventState).mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Every inspect fails: the state function reports it through onInspectUnavailable. */
+  function failingEvents() {
+    vi.mocked(processDockerEventState).mockImplementation(async (event: any, dependencies) => {
+      await dependencies.onInspectUnavailable?.(event.id, unavailable);
+    });
+  }
+
+  test('retries once after a delay, then warns and asks for a full refresh', async () => {
+    failingEvents();
+    const { watcher } = createWatcher();
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c1' });
+    expect(processDockerEventState).toHaveBeenCalledTimes(1);
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(processDockerEventState).toHaveBeenCalledTimes(2);
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+    expect(watcher.log.warn).toHaveBeenCalledWith(expect.stringContaining('proxy 503'));
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(processDockerEventState).toHaveBeenCalledTimes(2);
+  });
+
+  test('schedules one retry per container and a new one after it ran', async () => {
+    failingEvents();
+    const { watcher } = createWatcher();
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c1' });
+    await processDockerEventOrchestration(watcher as any, { Action: 'stop', id: 'c1' });
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c2' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(processDockerEventState).toHaveBeenCalledTimes(5);
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c1' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(processDockerEventState).toHaveBeenCalledTimes(7);
+  });
+
+  test('drops the retry of a deregistered watcher', async () => {
+    failingEvents();
+    const { watcher } = createWatcher();
+
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c1' });
+    (watcher as any).isWatcherDeregistered = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(processDockerEventState).toHaveBeenCalledTimes(1);
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('applies a successful retry to the store record', async () => {
+    failingEvents();
+    const { watcher } = createWatcher();
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c1' });
+    const record = { id: 'c1' };
+    vi.mocked(storeContainer.getContainer).mockReturnValue(record as any);
+    vi.mocked(processDockerEventState).mockImplementation(async (_event, dependencies) => {
+      const found = dependencies.getContainerFromStore('c1');
+      dependencies.updateContainerFromInspect(found!, { State: { Status: 'exited' } });
+    });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(watcher.updateContainerFromInspect).toHaveBeenCalledWith(record, {
+      State: { Status: 'exited' },
+    });
+  });
+
+  /** The retry's inspect stays open until `finish` runs, then applies what it read. */
+  async function slowRetry(watcher: any) {
+    failingEvents();
+    await processDockerEventOrchestration(watcher, { Action: 'die', id: 'c1' });
+    const record = { id: 'c1' };
+    vi.mocked(storeContainer.getContainer).mockReturnValue(record as any);
+    let finish!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(processDockerEventState).mockImplementationOnce(async (_event, dependencies) => {
+      await answered;
+      dependencies.updateContainerFromInspect(record as any, 'stale');
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    return {
+      record,
+      finish: async () => {
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+      },
+    };
+  }
+
+  test('discards a retry answered after a newer observation was applied', async () => {
+    const { watcher } = createWatcher();
+    const retry = await slowRetry(watcher);
+    vi.mocked(processDockerEventState).mockImplementationOnce(async (_event, dependencies) => {
+      dependencies.updateContainerFromInspect(retry.record as any, 'newer');
+    });
+    await processDockerEventOrchestration(watcher as any, { Action: 'start', id: 'c1' });
+
+    await retry.finish();
+
+    expect(watcher.updateContainerFromInspect).toHaveBeenCalledTimes(1);
+    expect(watcher.updateContainerFromInspect).toHaveBeenCalledWith(retry.record, 'newer');
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+  });
+
+  test('refreshes the watcher when another inspect fails while the retry is still open', async () => {
+    const { watcher } = createWatcher();
+    const retry = await slowRetry(watcher);
+    failingEvents();
+    await processDockerEventOrchestration(watcher as any, { Action: 'start', id: 'c1' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(watcher.watchCronDebounced).not.toHaveBeenCalled();
+
+    await retry.finish();
+
+    expect(watcher.watchCronDebounced).toHaveBeenCalledTimes(1);
+  });
+
+  test('logs a retry that itself throws', async () => {
+    failingEvents();
+    const { watcher } = createWatcher();
+    await processDockerEventOrchestration(watcher as any, { Action: 'die', id: 'c1' });
+    vi.mocked(processDockerEventState).mockRejectedValue(new Error('retry exploded'));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(watcher.log.debug).toHaveBeenCalledWith(expect.stringContaining('retry exploded'));
+  });
+});

@@ -5,6 +5,7 @@
       "recheckFailed": "Impossibile ricontrollare i container"
     },
     "toast": {
+      "recheckIncomplete": "La nuova verifica è incompleta per: {watchers}",
       "updated": "Aggiornato: {name}",
       "updateFailed": "Aggiornamento non riuscito: {name}",
       "updateFailedWithReason": "Aggiornamento non riuscito: {name} - {reason}",

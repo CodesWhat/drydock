@@ -5,6 +5,7 @@
       "recheckFailed": "Kapsayıcılar yeniden kontrol edilemedi"
     },
     "toast": {
+      "recheckIncomplete": "Yeniden denetim şunlar için eksik kaldı: {watchers}",
       "updated": "Güncellendi: {name}",
       "updateFailed": "Güncelleme başarısız oldu: {name}",
       "updateFailedWithReason": "Güncelleme başarısız oldu: {name} — {reason}",

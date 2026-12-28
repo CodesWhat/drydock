@@ -5,6 +5,7 @@
       "recheckFailed": "Nie udało się ponownie sprawdzić kontenerów"
     },
     "toast": {
+      "recheckIncomplete": "Ponowne sprawdzenie było niepełne dla: {watchers}",
       "updated": "Zaktualizowano: {name}",
       "updateFailed": "Aktualizacja nie powiodła się: {name}",
       "updateFailedWithReason": "Aktualizacja nie powiodła się: {name} — {reason}",

@@ -5,6 +5,7 @@
       "recheckFailed": "Failed to recheck containers"
     },
     "toast": {
+      "recheckIncomplete": "Recheck was incomplete for: {watchers}",
       "updated": "Updated: {name}",
       "updateFailed": "Update failed: {name}",
       "updateFailedWithReason": "Update failed: {name} — {reason}",

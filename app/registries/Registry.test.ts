@@ -5661,3 +5661,121 @@ describe('callRegistry', () => {
     });
   });
 });
+
+describe('getTags responses that are not a tag list', () => {
+  const tagsImage = { name: 'test', registry: { url: 'test' } };
+
+  function returning(...pages: any[]) {
+    const registryMocked = createMockedRegistry();
+    let calls = 0;
+    registryMocked.callRegistry = vi.fn(() => pages[Math.min(calls++, pages.length - 1)]) as any;
+    return registryMocked;
+  }
+
+  test.each([
+    ['an HTML page', '<html><body>Sign in</body></html>'],
+    ['a JSON array', ['v1']],
+    ['a number', 7],
+    ['an error envelope', { errors: [{ code: 'UNAVAILABLE' }] }],
+    ['an error envelope with null tags', { tags: null, errors: [{ code: 'DENIED' }] }],
+    ['tags that are not a list', { tags: 'v1' }],
+  ])('rejects %s', async (_label, data) => {
+    const registryMocked = returning({ headers: {}, data });
+
+    await expect(registryMocked.getTags(tagsImage)).rejects.toThrow('did not return a tag list');
+  });
+
+  test.each([
+    ['tags: null', { tags: null }],
+    ['a missing tags field', { name: 'test' }],
+    ['an empty object', {}],
+    ['an empty body', ''],
+    ['a null body', null],
+    ['an empty errors list', { errors: [] }],
+  ])('accepts %s as an empty repository', async (_label, data) => {
+    const registryMocked = returning({ headers: {}, data });
+
+    await expect(registryMocked.getTags(tagsImage)).resolves.toStrictEqual([]);
+  });
+
+  test('keeps tags a registry sends next to an errors list', async () => {
+    const registryMocked = returning({
+      headers: {},
+      data: { tags: ['v1'], errors: [{ code: 'PARTIAL' }] },
+    });
+
+    await expect(registryMocked.getTags(tagsImage)).resolves.toStrictEqual(['v1']);
+  });
+
+  test('rejects a later page that is not a tag list', async () => {
+    const registryMocked = returning(
+      { headers: { link: 'next' }, data: { tags: ['v1'] } },
+      { headers: {}, data: '<html></html>' },
+    );
+
+    await expect(registryMocked.getTags(tagsImage)).rejects.toThrow('did not return a tag list');
+  });
+});
+
+describe('getTags when the continuation of a truncated listing fails', () => {
+  const linkHeader = '<https://reg.io/v2/img/tags/list?last=cursor&n=1000>; rel="next"';
+  const image = { name: 'img', tag: { value: 'v3.3.4' }, registry: { url: 'https://reg.io/v2' } };
+  const httpError = (status: number) =>
+    Object.assign(new Error(`HTTP ${status}`), { response: { status } });
+
+  function truncated(tail: () => unknown, creationOrdered = true) {
+    const registryMocked = createMockedRegistry();
+    (registryMocked as any).listsTagsInCreationOrder = () => creationOrdered;
+    registryMocked.log = { debug: vi.fn(), warn: vi.fn() } as any;
+    let calls = 0;
+    registryMocked.callRegistry = vi.fn(async () => {
+      calls++;
+      if (calls <= 50) {
+        return { headers: { link: linkHeader }, data: { tags: [`old${calls}`] } };
+      }
+      return tail();
+    }) as any;
+    return registryMocked;
+  }
+
+  test.each([
+    ['a 429', httpError(429)],
+    ['a 500', httpError(500)],
+    ['a 503', httpError(503)],
+    ['a network error', new Error('socket hang up')],
+  ])('throws on %s from a creation-ordered registry', async (_label, error) => {
+    const registryMocked = truncated(() => {
+      throw error;
+    });
+
+    await expect(registryMocked.getTags(image)).rejects.toBe(error);
+  });
+
+  test('throws when the continuation of a creation-ordered registry is not a tag list', async () => {
+    const registryMocked = truncated(() => ({ headers: {}, data: '<html></html>' }));
+
+    await expect(registryMocked.getTags(image)).rejects.toThrow('did not return a tag list');
+  });
+
+  test('throws when the continuation of any registry is not a tag list', async () => {
+    const registryMocked = truncated(() => ({ headers: {}, data: '<html></html>' }), false);
+
+    await expect(registryMocked.getTags(image)).rejects.toThrow('did not return a tag list');
+  });
+
+  test.each([400, 404])('keeps the partial list on a %i for the cursor', async (status) => {
+    const registryMocked = truncated(() => {
+      throw httpError(status);
+    });
+
+    await expect(registryMocked.getTags(image)).resolves.toHaveLength(50);
+  });
+
+  test('keeps the partial list on a 503 from a registry without creation ordering', async () => {
+    const registryMocked = truncated(() => {
+      throw httpError(503);
+    }, false);
+
+    await expect(registryMocked.getTags(image)).resolves.toHaveLength(50);
+  });
+});

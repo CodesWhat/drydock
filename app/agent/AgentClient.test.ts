@@ -114,6 +114,7 @@ import {
   _resetControllerLocalContainerIdsForTests,
   recordControllerLocalEnumeration,
 } from '../watchers/controller-local-container-ids.js';
+import { isScanIncomplete } from '../watchers/watch-outcome.js';
 import {
   AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE,
   AGENT_SSE_IDLE_TIMEOUT_MS,
@@ -6458,6 +6459,7 @@ describe('AgentClient', () => {
         expect.any(Object),
       );
       expect(result).toBe(reports);
+      expect(isScanIncomplete(result)).toBe(false);
     });
 
     test('keeps superseded reports in the prune list but does not ingest them', async () => {
@@ -6479,6 +6481,23 @@ describe('AgentClient', () => {
       expect(storeContainer.insertContainer).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'c2' }),
       );
+    });
+
+    test('marks the reports and prunes nothing when the agent flags the scan incomplete', async () => {
+      const reports = [{ container: { id: 'c1' } }];
+      axios.post.mockResolvedValue({
+        data: reports,
+        headers: { 'x-drydock-watch-incomplete': 'true' },
+      });
+      storeContainer.getContainer.mockReturnValue(undefined);
+      storeContainer.insertContainer.mockImplementation((c) => ({ ...c, updateAvailable: false }));
+      const pruneSpy = vi.spyOn(client as any, 'pruneOldContainers');
+
+      const result = await client.watch('docker', 'local');
+
+      expect(isScanIncomplete(result)).toBe(true);
+      expect(pruneSpy).not.toHaveBeenCalled();
+      expect(storeContainer.insertContainer).toHaveBeenCalledTimes(1);
     });
 
     test('should throw on failure', async () => {

@@ -450,3 +450,35 @@ describe('fetchFromRegistryMirrors', () => {
     });
   });
 });
+
+describe('mirror tag lists', () => {
+  beforeEach(() => {
+    axiosMock.mockReset();
+    resetRegistryMirrorHealth();
+  });
+
+  test.each([
+    ['an HTML page', '<html></html>'],
+    ['an error envelope', { errors: [{ code: 'UNAVAILABLE' }] }],
+  ])('falls back when a mirror answers a tag list with %s', async (_label, data) => {
+    axiosMock
+      .mockResolvedValueOnce({ status: 200, headers: {}, data })
+      .mockResolvedValueOnce({ status: 200, headers: {}, data: { tags: ['2'] } });
+
+    const response = await fetchFromRegistryMirrors(
+      request({ mirrors: ['https://mirror-a.example.com', 'https://mirror-b.example.com'] }),
+    );
+
+    expect(response?.data).toEqual({ tags: ['2'] });
+  });
+
+  test('does not check a manifest body as a tag list', async () => {
+    axiosMock.mockResolvedValueOnce({ status: 200, headers: {}, data: 'raw manifest' });
+
+    const response = await fetchFromRegistryMirrors(
+      request({ pathAndQuery: '/v2/library/nginx/manifests/latest' }),
+    );
+
+    expect(response?.data).toBe('raw manifest');
+  });
+});

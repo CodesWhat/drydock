@@ -5,6 +5,7 @@
       "recheckFailed": "Kan containers niet opnieuw controleren"
     },
     "toast": {
+      "recheckIncomplete": "Hercontrole was onvolledig voor: {watchers}",
       "updated": "Bijgewerkt: {name}",
       "updateFailed": "Update mislukt: {name}",
       "updateFailedWithReason": "Update mislukt: {name} — {reason}",

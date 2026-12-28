@@ -5,6 +5,7 @@
       "recheckFailed": "コンテナの再確認に失敗しました"
     },
     "toast": {
+      "recheckIncomplete": "再チェックが完了していません: {watchers}",
       "updated": "更新しました：{name}",
       "updateFailed": "更新に失敗しました：{name}",
       "updateFailedWithReason": "更新に失敗しました：{name} — {reason}",
