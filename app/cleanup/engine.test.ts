@@ -63,6 +63,21 @@ describe('executeCleanup', () => {
       });
       expect(result.totalReclaimedBytes).toBe(67);
       expect(mocks.listContainers).toHaveBeenCalledWith({ all: true, size: false });
+      expect(mocks.listImages).toHaveBeenCalledWith({ all: false, 'shared-size': true });
+    });
+
+    test('the unused-image age filter does not apply to dangling images', async () => {
+      const { api, mocks } = makeApi({
+        listImages: vi
+          .fn()
+          .mockResolvedValue([image('just-built', { RepoTags: [], Created: NOW / 1000 })]),
+      });
+      await executeCleanup(
+        makeHost(api),
+        makePolicy({ types: { danglingImages: true } as never, unusedImagesOlderThanHours: 48 }),
+        { dryRun: false, now: NOW },
+      );
+      expect(mocks.getImage).toHaveBeenCalledWith('just-built');
     });
 
     test('dry run reports without removing', async () => {
@@ -164,7 +179,28 @@ describe('executeCleanup', () => {
       ]);
       expect(imageRemove).toHaveBeenNthCalledWith(1, { force: false });
       expect(imageRemove).toHaveBeenNthCalledWith(2, { force: true });
-      expect(result.types.unusedImages).toMatchObject({ candidates: 2, removed: 2, skipped: 1 });
+      expect(result.types.unusedImages).toMatchObject({
+        candidates: 2,
+        removed: 2,
+        skipped: 1,
+        // Layers shared with other images are not reclaimed.
+        reclaimedBytes: 160,
+      });
+    });
+
+    test.each([
+      ['exactly at the age limit', 48 * HOUR, 1],
+      ['one second younger than the age limit', 48 * HOUR - 1000, 0],
+    ])('an image %s yields %i candidates', async (_label, age, candidates) => {
+      const { api } = makeApi({
+        listImages: vi.fn().mockResolvedValue([image('edge', { Created: (NOW - age) / 1000 })]),
+      });
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({ types: { unusedImages: true } as never, unusedImagesOlderThanHours: 48 }),
+        { dryRun: true, now: NOW },
+      );
+      expect(result.types.unusedImages?.candidates).toBe(candidates);
     });
 
     test('never removes an image that is the rollback backup of a recent update', async () => {
@@ -255,6 +291,19 @@ describe('executeCleanup', () => {
       });
     });
 
+    test('names the container without its leading slash when removal fails', async () => {
+      const { api, containerRemove } = makeApi({
+        listContainers: vi.fn().mockResolvedValue([containers[0]]),
+      });
+      containerRemove.mockRejectedValue(new Error('conflict'));
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({ types: { stoppedContainers: true } as never }),
+        { dryRun: false, now: NOW },
+      );
+      expect(result.types.stoppedContainers?.errors).toEqual(['job: conflict']);
+    });
+
     test('dry run removes nothing', async () => {
       const { api, mocks } = makeApi({ listContainers: vi.fn().mockResolvedValue(containers) });
       const result = await executeCleanup(
@@ -283,7 +332,28 @@ describe('executeCleanup', () => {
       },
       { Name: 'idle', Scope: 'local', Created: old, Containers: {} },
       { Name: 'undated', Scope: 'local' },
+      { Name: 'host', Scope: 'local', Created: old },
+      { Name: 'none', Scope: 'local', Created: old },
     ];
+
+    test.each([
+      ['exactly at the grace period', HOUR, 1],
+      ['just inside the grace period', HOUR - 1, 0],
+    ])('a network %s yields %i candidates', async (_label, age, candidates) => {
+      const { api } = makeApi({
+        listNetworks: vi
+          .fn()
+          .mockResolvedValue([
+            { Name: 'edge', Scope: 'local', Created: new Date(NOW - age).toISOString() },
+          ]),
+      });
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({ types: { networks: true } as never }),
+        { dryRun: true, now: NOW },
+      );
+      expect(result.types.networks?.candidates).toBe(candidates);
+    });
 
     test('prunes through the Docker API with the exclusion label filter', async () => {
       const { api, mocks } = makeApi({
@@ -430,8 +500,25 @@ describe('executeCleanup', () => {
         { Name: 'named-data', CreatedAt: old, UsageData: { RefCount: 0, Size: 1000 } },
         { Name: 'f'.repeat(64), CreatedAt: old },
         { Name: 'a1'.repeat(32), UsageData: { RefCount: 0, Size: 2 } },
+        // Named volumes that merely contain 64 hex characters.
+        { Name: `app-${anon}`, CreatedAt: old, UsageData: { RefCount: 0, Size: 1000 } },
+        { Name: `${anon}-backup`, CreatedAt: old, UsageData: { RefCount: 0, Size: 1000 } },
       ],
     };
+
+    test('removes a volume exactly as old as the protection window', async () => {
+      const createdAt = new Date(NOW - 168 * HOUR).toISOString();
+      const { api, mocks } = makeApi({
+        df: vi.fn().mockResolvedValue({
+          Volumes: [{ Name: anon, CreatedAt: createdAt, UsageData: { RefCount: 0, Size: 1 } }],
+        }),
+      });
+      await executeCleanup(makeHost(api), makePolicy({ types: { volumes: true } as never }), {
+        dryRun: false,
+        now: NOW,
+      });
+      expect(mocks.getVolume).toHaveBeenCalledWith(anon);
+    });
 
     test('removes only idle anonymous volumes outside the protection window', async () => {
       const { api, mocks, volumeRemove } = makeApi({ df: vi.fn().mockResolvedValue(usage) });
@@ -497,6 +584,25 @@ describe('executeCleanup', () => {
         { dryRun: false, now: NOW },
       );
       expect(result.types.volumes?.candidates).toBe(0);
+    });
+  });
+
+  describe('Docker listings', () => {
+    test.each([
+      ['danglingImages', ['listContainers', 'listImages']],
+      ['unusedImages', ['listContainers', 'listImages']],
+      ['stoppedContainers', ['listContainers']],
+      ['networks', ['listNetworks']],
+      ['buildCache', ['df']],
+      ['volumes', ['df']],
+    ])('a %s policy only asks Docker for %j', async (type, expected) => {
+      const { api, mocks } = makeApi();
+      await executeCleanup(makeHost(api), makePolicy({ types: { [type]: true } as never }), {
+        dryRun: true,
+        now: NOW,
+      });
+      const listings = ['listContainers', 'listImages', 'listNetworks', 'df'] as const;
+      expect(listings.filter((name) => mocks[name].mock.calls.length > 0)).toEqual(expected);
     });
   });
 

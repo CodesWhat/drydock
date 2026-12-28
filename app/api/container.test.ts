@@ -406,6 +406,20 @@ describe('Container Router', () => {
       expect(rateLimitOptions.validate).toEqual({ xForwardedForHeader: false });
     });
 
+    test.each([
+      ['bulk scan', 0, { max: 1, message: 'Bulk scan rate limit exceeded. Max 1 per 60 seconds.' }],
+      ['single container scan', 3, { max: 30 }],
+    ])('should rate limit the %s endpoint', (_label, index, limit) => {
+      containerRouter.init();
+      expect(rateLimit.mock.calls[index][0]).toEqual({
+        windowMs: 60_000,
+        standardHeaders: true,
+        legacyHeaders: false,
+        validate: { xForwardedForHeader: false },
+        ...limit,
+      });
+    });
+
     test('should cap manual trigger runs per caller', () => {
       containerRouter.init();
       expect(rateLimit.mock.calls[1][0]).toEqual(

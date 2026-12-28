@@ -290,9 +290,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
   async triggerBatch(containers: Container[], runtimeContext?: BatchRuntimeContext) {
     const ruleId = runtimeContext?.eventKind
       ? toRuleIdFromEventKind(runtimeContext.eventKind)
-      : containers.length > 0
-        ? (getNotificationEvent(containers[0])?.kind ?? 'update-available')
-        : 'update-available';
+      : (getNotificationEvent(containers[0])?.kind ?? 'update-available');
     return this.sendHttpRequest({
       topic: this.resolveTopic(ruleId),
       title: this.renderBatchTitle(containers, runtimeContext),
