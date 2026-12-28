@@ -2,10 +2,11 @@
 
 import { ShieldCheck, Terminal, TriangleAlert, Zap } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { SectionHeading } from "@/components/section-heading";
 import { TrackedLink } from "@/components/tracked-link";
 import { captureCta } from "@/lib/analytics";
+import { isInstallCopy } from "@/lib/analytics-contract";
 import { DOCS_ROOT, SITE_CONFIG } from "@/lib/site-config";
 
 type Preset = "quick" | "secure";
@@ -34,8 +35,8 @@ function QuickSnippet() {
   return (
     <CodeCard label="Quick start · docker run">
       <code className="text-[#abb2bf]">
-        <span className="text-[#8f97a8]">$</span> <span className="text-[#98c379]">docker run</span>{" "}
-        -d \{"\n"}
+        <span className="select-none text-[#8f97a8]">$ </span>
+        <span className="text-[#98c379]">docker run</span> -d \{"\n"}
         {"  "}--name drydock \{"\n"}
         {"  "}-v /var/run/docker.sock:/var/run/docker.sock \{"\n"}
         {"  "}-v drydock-store:/store \{"\n"}
@@ -56,9 +57,7 @@ function SecureSnippet() {
   return (
     <CodeCard label="Hardened · compose.yml">
       <code className="text-[#abb2bf]">
-        <span className={com}>
-          # sockguard owns the real socket — Drydock only sees a scoped one
-        </span>
+        <span className={com}># sockguard holds the Docker socket, Drydock talks to sockguard</span>
         {"\n"}
         <span className={key}>services</span>:{"\n"}
         {"  "}
@@ -69,16 +68,36 @@ function SecureSnippet() {
         {"    "}
         <span className={key}>restart</span>: unless-stopped{"\n"}
         {"    "}
+        <span className={key}>group_add</span>:{"\n"}
+        {"      "}
+        <span className={com}>
+          # export DOCKER_SOCK_GID=$(stat -c &apos;%g&apos; /var/run/docker.sock)
+        </span>
+        {"\n"}
+        {"      "}- {'"${DOCKER_SOCK_GID:?set to the GID of /var/run/docker.sock}"'}
+        {"\n"}
+        {"    "}
         <span className={key}>volumes</span>:{"\n"}
         {"      "}- /var/run/docker.sock:/var/run/docker.sock:
         <span className={val}>ro</span>
         {"  "}
         <span className={com}># read-only</span>
         {"\n"}
-        {"      "}- sockguard-socket:/var/run/sockguard{"\n"}
+        {"      "}
+        <span className={com}># save sockguard&apos;s drydock.yaml preset as ./sockguard.yaml</span>
+        {"\n"}
+        {"      "}- ./sockguard.yaml:/etc/sockguard/sockguard.yaml:<span className={val}>ro</span>
+        {"\n"}
         {"    "}
         <span className={key}>environment</span>:{"\n"}
-        {"      "}- SOCKGUARD_LISTEN_SOCKET=/var/run/sockguard/sockguard.sock{"\n"}
+        {"      "}
+        <span className={com}>
+          # plain TCP on the private network only, don&apos;t publish 2375
+        </span>
+        {"\n"}
+        {"      "}- SOCKGUARD_LISTEN_ADDRESS=:2375{"\n"}
+        {"      "}- SOCKGUARD_LISTEN_INSECURE_ALLOW_PLAIN_TCP=true{"\n"}
+        {"      "}- SOCKGUARD_LISTEN_INSECURE_ALLOW_UNAUTHENTICATED_CLIENTS=true{"\n"}
         {"\n"}
         {"  "}
         <span className={key}>drydock</span>:{"\n"}
@@ -94,15 +113,14 @@ function SecureSnippet() {
         {"\n"}
         {"    "}
         <span className={key}>volumes</span>:{"\n"}
-        {"      "}- sockguard-socket:/var/run/sockguard:<span className={val}>ro</span>
-        {"\n"}
         {"      "}- drydock-store:/store{"\n"}
         {"    "}
         <span className={key}>environment</span>:{"\n"}
         {"      "}
-        <span className={com}># no raw docker.sock — just sockguard&apos;s scoped socket</span>
+        <span className={com}># no docker.sock here, the watcher goes through sockguard</span>
         {"\n"}
-        {"      "}- DD_WATCHER_LOCAL_SOCKET=/var/run/sockguard/sockguard.sock{"\n"}
+        {"      "}- DD_WATCHER_LOCAL_HOST=sockguard{"\n"}
+        {"      "}- DD_WATCHER_LOCAL_PORT=2375{"\n"}
         {"      "}- DD_AUTH_BASIC_ADMIN_USER=admin{"\n"}
         {"      "}
         <span className={com}>
@@ -113,8 +131,6 @@ function SecureSnippet() {
         {"\n"}
         <span className={key}>volumes</span>:{"\n"}
         {"  "}
-        <span className={key}>sockguard-socket</span>:{"\n"}
-        {"  "}
         <span className={key}>drydock-store</span>:
       </code>
     </CodeCard>
@@ -124,11 +140,19 @@ function SecureSnippet() {
 export function GetStarted() {
   const [preset, setPreset] = useState<Preset>("quick");
   const pathname = usePathname();
+  const copiedInstalls = useRef(new Set<Preset>());
 
   const activatePreset = (id: Preset) => {
     setPreset(id);
     document.getElementById(`tab-${id}`)?.focus();
-    captureCta(pathname, `install_${id}`, "get_started");
+    if (id !== preset) captureCta(pathname, "install_tab", "get_started");
+  };
+
+  const reportInstallCopy = () => {
+    if (copiedInstalls.current.has(preset)) return;
+    if (!isInstallCopy(window.getSelection()?.toString(), SITE_CONFIG.dockerImage)) return;
+    copiedInstalls.current.add(preset);
+    captureCta(pathname, `install_${preset}`, "get_started");
   };
 
   return (
@@ -197,7 +221,9 @@ export function GetStarted() {
           aria-labelledby={`tab-${preset}`}
           className="max-w-[880px]"
         >
-          {preset === "quick" ? <QuickSnippet /> : <SecureSnippet />}
+          <div onCopy={reportInstallCopy}>
+            {preset === "quick" ? <QuickSnippet /> : <SecureSnippet />}
+          </div>
 
           {/* Contextual note under the snippet */}
           <div className="mt-4 flex items-start justify-start gap-2 text-sm">
