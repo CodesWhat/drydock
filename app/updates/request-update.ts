@@ -942,6 +942,36 @@ export async function runAcceptedContainerUpdates(
       }
     }
 
+    async function runRestartEntry(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      const upstreamPhase = getUnreplacedUpstreamPhase(entry.container.id);
+      if (upstreamPhase) {
+        log.info(
+          `Not restarting ${sanitizeLogParam(entry.container.id)}: its upstream dependencies replaced no container (${upstreamPhase})`,
+        );
+      } else {
+        await restartDependentContainer(entry.container);
+      }
+      const phase = upstreamPhase ?? 'succeeded';
+      updateOperationStore.markOperationTerminal(entry.operationId, {
+        status: 'succeeded',
+        phase,
+      });
+      recordUnreplaced(entry.container.id, { phase });
+    }
+
+    async function runUpdateEntry(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
+      recordUnreplaced(
+        entry.container.id,
+        updateOperationStore.getOperationById(entry.operationId),
+      );
+      if (crossHostOrdering && entry.container.agent && hasAcceptedDependent(entry.container.id)) {
+        // Don't hold a worker slot while the agent works; the wave as a
+        // whole still waits below.
+        remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.container.agent));
+      }
+    }
+
     async function runNextWaveEntry(): Promise<void> {
       while (nextIndex < waveEntries.length) {
         const entry = waveEntries[nextIndex];
@@ -958,35 +988,9 @@ export async function runAcceptedContainerUpdates(
         );
         try {
           if (actionKind === 'restart') {
-            const upstreamPhase = getUnreplacedUpstreamPhase(entry.container.id);
-            if (upstreamPhase) {
-              log.info(
-                `Not restarting ${sanitizeLogParam(entry.container.id)}: its upstream dependencies replaced no container (${upstreamPhase})`,
-              );
-            } else {
-              await restartDependentContainer(entry.container);
-            }
-            const phase = upstreamPhase ?? 'succeeded';
-            updateOperationStore.markOperationTerminal(entry.operationId, {
-              status: 'succeeded',
-              phase,
-            });
-            recordUnreplaced(entry.container.id, { phase });
+            await runRestartEntry(entry);
           } else {
-            await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
-            recordUnreplaced(
-              entry.container.id,
-              updateOperationStore.getOperationById(entry.operationId),
-            );
-            if (
-              crossHostOrdering &&
-              entry.container.agent &&
-              hasAcceptedDependent(entry.container.id)
-            ) {
-              // Don't hold a worker slot while the agent works; the wave as a
-              // whole still waits below.
-              remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.container.agent));
-            }
+            await runUpdateEntry(entry);
           }
         } catch (error: unknown) {
           markAcceptedQueuedOperationFailed(entry.operationId, error);

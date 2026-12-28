@@ -331,6 +331,24 @@ export function useGlobalUpdateToast() {
     settleByContainer(containerId, containerName);
   }
 
+  // An older agent's summary has no counts or phases, so fall back to the
+  // records built from its per-operation events.
+  function countBatchPhase(
+    detail: Record<string, unknown>,
+    reported: unknown,
+    phase: 'staged' | 'dryrun',
+  ): number {
+    if (typeof reported === 'number') {
+      return reported;
+    }
+    const items: Array<Record<string, unknown>> = Array.isArray(detail.items) ? detail.items : [];
+    return items.filter(
+      (item) =>
+        item.status === 'succeeded' &&
+        operationStore.byId[String(item.operationId)]?.phase === phase,
+    ).length;
+  }
+
   function onBatchCompleted(payload: unknown) {
     const detail = getPayload(payload);
     if (!detail) return;
@@ -344,17 +362,8 @@ export function useGlobalUpdateToast() {
     const total = typeof detail.total === 'number' ? detail.total : 0;
     const succeeded = typeof detail.succeeded === 'number' ? detail.succeeded : 0;
     const failed = typeof detail.failed === 'number' ? detail.failed : 0;
-    // An older agent's summary has no counts or phases, so fall back to the
-    // records built from its per-operation events.
-    const items: Array<Record<string, unknown>> = Array.isArray(detail.items) ? detail.items : [];
-    const countRecorded = (phase: 'staged' | 'dryrun') =>
-      items.filter(
-        (item) =>
-          item.status === 'succeeded' &&
-          operationStore.byId[String(item.operationId)]?.phase === phase,
-      ).length;
-    const staged = typeof detail.staged === 'number' ? detail.staged : countRecorded('staged');
-    const dryRun = typeof detail.dryRun === 'number' ? detail.dryRun : countRecorded('dryrun');
+    const staged = countBatchPhase(detail, detail.staged, 'staged');
+    const dryRun = countBatchPhase(detail, detail.dryRun, 'dryrun');
     // Staged and dry-run operations succeed without replacing a container.
     const updated = succeeded - staged - dryRun;
     if (staged > 0) {

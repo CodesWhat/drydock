@@ -1422,6 +1422,68 @@ export function reopenTerminalOperation(
   });
 }
 
+type BatchCompletionItem = {
+  operationId: string;
+  containerId: string;
+  containerName: string;
+  status: BatchCompletionItemStatus;
+  phase?: 'staged' | 'dryrun';
+};
+
+function getOperationDurationMs(operation: UpdateOperation, completedAtFallback: string): number {
+  const createdAtMs = Date.parse(operation.createdAt);
+  const completedAtMs = Date.parse(
+    typeof operation.completedAt === 'string' ? operation.completedAt : completedAtFallback,
+  );
+  return !Number.isNaN(createdAtMs) && !Number.isNaN(completedAtMs)
+    ? Math.max(0, completedAtMs - createdAtMs)
+    : 0;
+}
+
+/** Announce a batch whose operations have all reached a terminal state. */
+function emitBatchCompletion(
+  batchId: string,
+  memberIds: Iterable<string>,
+  completedAt: string,
+): void {
+  // durationMs: sum of per-operation (completedAt - createdAt) for each batch item.
+  let durationMs = 0;
+  const items: BatchCompletionItem[] = [];
+  for (const memberId of memberIds) {
+    // The member being finalized was just written, so this reads its terminal row.
+    const op = getOperationById(memberId);
+    const status = op && getBatchCompletionItemStatus(op.status);
+    if (!op || !status) {
+      continue;
+    }
+    durationMs += getOperationDurationMs(op, completedAt);
+    items.push({
+      operationId: op.id,
+      containerId: typeof op.containerId === 'string' ? op.containerId : '',
+      containerName: op.containerName,
+      status,
+      ...(op.phase === 'staged' || op.phase === 'dryrun' ? { phase: op.phase } : {}),
+    });
+  }
+  if (items.length === 0) {
+    return;
+  }
+
+  const staged = items.filter((item) => item.phase === 'staged').length;
+  const dryRun = items.filter((item) => item.phase === 'dryrun').length;
+  void emitBatchUpdateCompleted({
+    batchId,
+    total: items.length,
+    succeeded: items.filter((item) => item.status === 'succeeded').length,
+    failed: items.filter((item) => item.status === 'failed').length,
+    ...(staged > 0 ? { staged } : {}),
+    ...(dryRun > 0 ? { dryRun } : {}),
+    durationMs,
+    items,
+    timestamp: new Date().toISOString(),
+  });
+}
+
 export function markOperationTerminal(
   id: string,
   patch: TerminalUpdateOperationPatch,
@@ -1481,63 +1543,7 @@ export function markOperationTerminal(
           return updated;
         }
 
-        // durationMs: sum of per-operation (completedAt - createdAt) for each batch item.
-        let totalDurationMs = 0;
-        const items: Array<{
-          operationId: string;
-          containerId: string;
-          containerName: string;
-          status: BatchCompletionItemStatus;
-          phase?: 'staged' | 'dryrun';
-        }> = [];
-
-        for (const memberId of memberIds) {
-          // The member being finalized was just written, so this read returns `updated`.
-          const op = getOperationById(memberId);
-          if (!op) {
-            continue;
-          }
-          const opStatus = getBatchCompletionItemStatus(op.status);
-          if (!opStatus) {
-            continue;
-          }
-          const createdAtMs = Date.parse(op.createdAt);
-          const completedAtMs = Date.parse(
-            typeof op.completedAt === 'string' ? op.completedAt : completedAt,
-          );
-          const opDuration =
-            !Number.isNaN(createdAtMs) && !Number.isNaN(completedAtMs)
-              ? Math.max(0, completedAtMs - createdAtMs)
-              : 0;
-          totalDurationMs += opDuration;
-
-          items.push({
-            operationId: op.id,
-            containerId: typeof op.containerId === 'string' ? op.containerId : '',
-            containerName: op.containerName,
-            status: opStatus,
-            ...(op.phase === 'staged' || op.phase === 'dryrun' ? { phase: op.phase } : {}),
-          });
-        }
-
-        const succeededCount = items.filter((i) => i.status === 'succeeded').length;
-        const failedCount = items.filter((i) => i.status === 'failed').length;
-        const stagedCount = items.filter((i) => i.phase === 'staged').length;
-        const dryRunCount = items.filter((i) => i.phase === 'dryrun').length;
-
-        if (items.length > 0) {
-          void emitBatchUpdateCompleted({
-            batchId: preBatchId,
-            total: items.length,
-            succeeded: succeededCount,
-            failed: failedCount,
-            ...(stagedCount > 0 ? { staged: stagedCount } : {}),
-            ...(dryRunCount > 0 ? { dryRun: dryRunCount } : {}),
-            durationMs: totalDurationMs,
-            items,
-            timestamp: new Date().toISOString(),
-          });
-        }
+        emitBatchCompletion(preBatchId, memberIds, completedAt);
       }
     }
   }

@@ -25,6 +25,155 @@ const XMPP_REJECTION_CONDITIONS = new Set<unknown>([
   'unsupported-stanza-type',
 ]);
 
+/** The part of an incoming stanza read here. @xmpp/client ships no types. */
+interface XmppStanza {
+  name?: string;
+  attrs: { id?: string; type?: string };
+  children: Array<string | XmppStanza>;
+  getChild: (name: string) => XmppStanza | undefined;
+}
+
+/** The condition named in a bounced message's error element. */
+function getBounceCondition(stanza: XmppStanza): string {
+  const condition = stanza
+    .getChild('error')
+    ?.children.find((child) => typeof child !== 'string' && child.name !== 'text');
+  return (condition as XmppStanza | undefined)?.name ?? 'unknown error';
+}
+
+/** Sends one chat message over its own session and waits for the server to take it. */
+class XmppDelivery {
+  private readonly messageId = randomUUID();
+  private readonly pingId = randomUUID();
+  private readonly xmpp: ReturnType<typeof client>;
+  private settled = false;
+  private sending = false;
+  private sent = false;
+  /** The session timeout, then the wait for a reply once the message is out. */
+  private timer: NodeJS.Timeout | undefined;
+  private resolve!: () => void;
+  private reject!: (error: Error) => void;
+
+  constructor(
+    private readonly configuration: XmppConfiguration,
+    private readonly log: Pick<Xmpp['log'], 'error'>,
+    private readonly text: string,
+  ) {
+    this.xmpp = client({
+      service: configuration.service,
+      domain: configuration.domain,
+      username: configuration.user,
+      password: configuration.password,
+    });
+  }
+
+  run(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.resolve = resolve;
+      this.reject = reject;
+      this.timer = setTimeout(() => {
+        const error = new Error(`XMPP session timed out after ${this.configuration.timeout}ms`);
+        this.log.error(error.message);
+        void this.finish(error);
+      }, this.configuration.timeout);
+      this.xmpp.on('error', (error: Error & { condition?: unknown }) => this.onError(error));
+      this.xmpp.on('stanza', (stanza) => this.onStanza(stanza));
+      this.xmpp.on('online', (address) => this.onOnline(address?.domain));
+      this.xmpp.start().catch((error: Error) => {
+        this.log.error(`XMPP start error (${error.message})`);
+        void this.finish(error);
+      });
+    });
+  }
+
+  /**
+   * Settle once and stop the client. @xmpp/client reconnects after every disconnect
+   * until stopped, and a reconnect after a failure must not send the message late.
+   */
+  private async finish(error?: Error): Promise<void> {
+    if (!this.settled) {
+      this.settled = true;
+      clearTimeout(this.timer);
+      if (error) {
+        this.reject(error);
+      } else {
+        this.resolve();
+      }
+    }
+    await this.xmpp.stop().catch(() => undefined);
+  }
+
+  private onError(error: Error & { condition?: unknown }): void {
+    this.log.error(`XMPP error (${error.message})`);
+    // Once the message is out, failing on a lost connection would only make
+    // the retry send it twice. A refusal by the server still fails.
+    const isDelivered = this.sent && !XMPP_REJECTION_CONDITIONS.has(error.condition);
+    void this.finish(isDelivered ? undefined : error);
+  }
+
+  private onStanza(stanza: XmppStanza): void {
+    const { id, type } = stanza.attrs;
+    if (id === this.messageId && type === 'error') {
+      const error = new Error(
+        `XMPP message to ${this.configuration.to} was not delivered (${getBounceCondition(stanza)})`,
+      );
+      this.log.error(error.message);
+      void this.finish(error);
+    } else if (id === this.pingId) {
+      // Any reply will do: a server without ping support answers with an error.
+      void this.finish();
+    }
+  }
+
+  private async onOnline(serverDomain: string | undefined): Promise<void> {
+    if (this.settled) {
+      await this.finish();
+      return;
+    }
+    // A reconnect while waiting for a reply must not send the message again.
+    if (this.sending) {
+      return;
+    }
+    this.sending = true;
+    try {
+      await this.xmpp.send(
+        xml(
+          'message',
+          { id: this.messageId, type: 'chat', to: this.configuration.to },
+          xml('body', {}, this.text),
+        ),
+      );
+    } catch (error: unknown) {
+      await this.finish(error as Error);
+      return;
+    }
+    this.sent = true;
+    if (!this.settled) {
+      await this.waitForReply(serverDomain ?? this.configuration.domain);
+    }
+  }
+
+  /**
+   * The server handles stanzas in order, so a bounce it raises itself arrives
+   * before the reply to this ping (XEP-0199).
+   */
+  private async waitForReply(serverDomain: string): Promise<void> {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.finish(), XMPP_REPLY_WAIT_MS);
+    try {
+      await this.xmpp.send(
+        xml(
+          'iq',
+          { id: this.pingId, type: 'get', to: serverDomain },
+          xml('ping', { xmlns: 'urn:xmpp:ping' }),
+        ),
+      );
+    } catch {
+      await this.finish();
+    }
+  }
+}
+
 /**
  * XMPP Trigger implementation. Opens a session per message, sends one chat
  * message and closes the session.
@@ -85,127 +234,7 @@ class Xmpp extends Trigger<XmppConfiguration> {
    * @returns {Promise<void>}
    */
   async sendMessage(title: string, body: string): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const { to } = this.configuration;
-      const messageId = randomUUID();
-      const pingId = randomUUID();
-      let settled = false;
-      let sending = false;
-      let sent = false;
-      let replyHandle: NodeJS.Timeout | undefined;
-      const xmpp = client({
-        service: this.configuration.service,
-        domain: this.configuration.domain,
-        username: this.configuration.user,
-        password: this.configuration.password,
-      });
-      const stop = () => xmpp.stop().catch(() => undefined);
-
-      const settle = (error?: Error) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearTimeout(timeoutHandle);
-        clearTimeout(replyHandle);
-        if (error) {
-          reject(error);
-        } else {
-          resolve();
-        }
-      };
-
-      const timeoutHandle = setTimeout(() => {
-        const error = new Error(`XMPP session timed out after ${this.configuration.timeout}ms`);
-        this.log.error(error.message);
-        settle(error);
-        stop();
-      }, this.configuration.timeout);
-
-      // @xmpp/client reconnects after every disconnect until stopped, so every
-      // failure path stops the client, and a reconnect that comes online after
-      // the delivery already failed must not send it late.
-      xmpp.on('error', (error: Error & { condition?: unknown }) => {
-        this.log.error(`XMPP error (${error.message})`);
-        // Once the message is out, failing on a lost connection would only make
-        // the retry send it twice. A refusal by the server still fails.
-        settle(sent && !XMPP_REJECTION_CONDITIONS.has(error.condition) ? undefined : error);
-        stop();
-      });
-
-      xmpp.on('stanza', (stanza) => {
-        const { id, type } = stanza.attrs;
-        if (id === messageId && type === 'error') {
-          const condition = stanza
-            .getChild('error')
-            ?.children.find((child) => typeof child !== 'string' && child.name !== 'text');
-          const error = new Error(
-            `XMPP message to ${to} was not delivered (${(condition as { name?: string } | undefined)?.name ?? 'unknown error'})`,
-          );
-          this.log.error(error.message);
-          settle(error);
-          stop();
-        } else if (id === pingId) {
-          // Any reply will do: a server without ping support answers with an error.
-          settle();
-          stop();
-        }
-      });
-
-      xmpp.on('online', async (address) => {
-        if (settled) {
-          await stop();
-          return;
-        }
-        // A reconnect while waiting for a reply must not send the message again.
-        if (sending) {
-          return;
-        }
-        sending = true;
-        try {
-          await xmpp.send(
-            xml(
-              'message',
-              { id: messageId, type: 'chat', to },
-              xml('body', {}, `${title}\n\n${body}`),
-            ),
-          );
-        } catch (error: unknown) {
-          settle(error as Error);
-          await stop();
-          return;
-        }
-        sent = true;
-        if (settled) {
-          return;
-        }
-        clearTimeout(timeoutHandle);
-        replyHandle = setTimeout(() => {
-          settle();
-          stop();
-        }, XMPP_REPLY_WAIT_MS);
-        // The server handles stanzas in order, so a bounce it raises itself
-        // arrives before its ping reply (XEP-0199).
-        try {
-          await xmpp.send(
-            xml(
-              'iq',
-              { id: pingId, type: 'get', to: address?.domain ?? this.configuration.domain },
-              xml('ping', { xmlns: 'urn:xmpp:ping' }),
-            ),
-          );
-        } catch {
-          settle();
-          await stop();
-        }
-      });
-
-      xmpp.start().catch((error: Error) => {
-        this.log.error(`XMPP start error (${error.message})`);
-        settle(error);
-        stop();
-      });
-    });
+    return new XmppDelivery(this.configuration, this.log, `${title}\n\n${body}`).run();
   }
 }
 

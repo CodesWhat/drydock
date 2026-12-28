@@ -546,6 +546,22 @@ export function warnTriggerCategoryScopeChangeIfNeeded(
   warn(message);
 }
 
+type PruneDiagnostics = { enrichmentErrors: number; retainedContainers?: Container[] };
+
+function recordRetainedContainer(
+  diagnostics: PruneDiagnostics | undefined,
+  container: Container,
+  error: unknown,
+): void {
+  if (!diagnostics) {
+    return;
+  }
+  (diagnostics.retainedContainers ??= []).push(container);
+  if (isTransientDockerApiError(error)) {
+    diagnostics.enrichmentErrors += 1;
+  }
+}
+
 /**
  * Prune old containers from the store.
  * Containers that still exist in Docker (e.g. stopped) AND are still in watch
@@ -566,7 +582,7 @@ export async function pruneOldContainers(
     forceRemoveContainerIds?: Set<string>;
     sameSourceContainersFromStore?: Container[];
     stillInWatchScopeContainerIds?: Set<string>;
-    diagnostics?: { enrichmentErrors: number; retainedContainers?: Container[] };
+    diagnostics?: PruneDiagnostics;
   } = {},
 ) {
   const forceRemoveContainerIds = options.forceRemoveContainerIds || new Set<string>();
@@ -612,12 +628,7 @@ export async function pruneOldContainers(
         log.warn(
           `Unable to inspect container ${containerToRemove.id}, keeping its record (${getErrorMessage(error)})`,
         );
-        if (options.diagnostics) {
-          (options.diagnostics.retainedContainers ??= []).push(containerToRemove);
-          if (isTransientDockerApiError(error)) {
-            options.diagnostics.enrichmentErrors += 1;
-          }
-        }
+        recordRetainedContainer(options.diagnostics, containerToRemove, error);
         continue;
       }
       // Container no longer exists in Docker — remove from store.

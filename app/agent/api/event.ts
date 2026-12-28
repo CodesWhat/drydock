@@ -277,35 +277,34 @@ function cacheWatcherSnapshot(sanitized: unknown): void {
   lastWatcherSnapshotByWatcher.set(`${w.type}:${w.name}`, sanitized);
 }
 
-function sanitizeSecurityAlertPayloadForAgentSse(payload: unknown): unknown {
+function pickPayloadFields(payload: unknown, fields: readonly string[]): unknown {
   if (!payload || typeof payload !== 'object') {
     return payload;
   }
+  const source = payload as Record<string, unknown>;
+  return Object.fromEntries(fields.map((field) => [field, source[field]]));
+}
 
-  const securityAlertPayload = payload as Record<string, unknown>;
-  return {
-    containerName: securityAlertPayload.containerName,
-    details: securityAlertPayload.details,
-    status: securityAlertPayload.status,
-    summary: securityAlertPayload.summary,
-    blockingCount: securityAlertPayload.blockingCount,
-    cycleId: securityAlertPayload.cycleId,
-  };
+function sanitizeSecurityAlertPayloadForAgentSse(payload: unknown): unknown {
+  return pickPayloadFields(payload, [
+    'containerName',
+    'details',
+    'status',
+    'summary',
+    'blockingCount',
+    'cycleId',
+  ]);
 }
 
 function sanitizeSecurityScanCycleCompletePayloadForAgentSse(payload: unknown): unknown {
-  if (!payload || typeof payload !== 'object') {
-    return payload;
-  }
-  const p = payload as Record<string, unknown>;
-  return {
-    cycleId: p.cycleId,
-    scannedCount: p.scannedCount,
-    failedCount: p.failedCount,
-    alertCount: p.alertCount,
-    startedAt: p.startedAt,
-    completedAt: p.completedAt,
-  };
+  return pickPayloadFields(payload, [
+    'cycleId',
+    'scannedCount',
+    'failedCount',
+    'alertCount',
+    'startedAt',
+    'completedAt',
+  ]);
 }
 
 function sanitizeUpdateAppliedPayloadForAgentSse(

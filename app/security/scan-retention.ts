@@ -11,6 +11,14 @@ function hasFindings(scan: ContainerSecurityScan): boolean {
   return Object.values(scan.summary).some((count) => count > 0);
 }
 
+/** A partly failed scan is only kept when it has findings the new failure lacks. */
+function isWorthKeeping(
+  previousScan: ContainerSecurityScan,
+  failedScan: ContainerSecurityScan,
+): boolean {
+  return previousScan.status !== 'error' || (hasFindings(previousScan) && !hasFindings(failedScan));
+}
+
 /** A result can be a cached one, older than a later failed rescan. Only a newer scan clears that. */
 function carryLaterFailure(
   previousScan: ContainerSecurityScan | undefined,
@@ -47,9 +55,9 @@ export function retainLastGoodScan(
   }
   if (
     !previousScan ||
-    (previousScan.status === 'error' && (!hasFindings(previousScan) || hasFindings(scanResult))) ||
     previousScan.imageDigest !== scanResult.imageDigest ||
-    !isWithinPreservationWindow(previousScan)
+    !isWithinPreservationWindow(previousScan) ||
+    !isWorthKeeping(previousScan, scanResult)
   ) {
     return scanResult;
   }
