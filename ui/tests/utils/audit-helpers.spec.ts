@@ -12,6 +12,12 @@ import {
 } from '@/utils/audit-helpers';
 
 describe('audit-helpers', () => {
+  it('identifies GPU thresholds with and without a translator', () => {
+    expect(actionIcon('gpu-threshold')).toBe('gpu');
+    expect(targetLabel('gpu-threshold')).toBe('GPU');
+    expect(targetLabel('gpu-threshold', { t: (key) => key, te: () => true })).toBe('gpuView.title');
+  });
+
   describe('auditDateBound', () => {
     it('starts a from date at local midnight', () => {
       expect(auditDateBound('2026-11-29', 'from')).toBe(

@@ -14,7 +14,7 @@ import { renderSimple } from '../trigger-expression-parser.js';
  * Derived from the notification rule ids the base `Trigger` class dispatches
  * (`update-available`, `update-applied`, `update-failed`, `security-alert`,
  * `container-unhealthy`, `maturity-cleared`, `agent-disconnect`,
- * `agent-reconnect`), stripped of hyphens so each is a single flat env-var
+ * `agent-reconnect`, `gpu-threshold`), stripped of hyphens so each is a single flat env-var
  * segment (`DD_..._TOPICS_UPDATEAVAILABLE` unambiguously maps to
  * `topics.updateavailable`; a hyphen would collide with the underscore used
  * to flatten nested configuration).
@@ -28,6 +28,7 @@ const NTFY_EVENT_KEYS = [
   'maturitycleared',
   'agentdisconnect',
   'agentreconnect',
+  'gputhreshold',
 ] as const;
 type NtfyEventKey = (typeof NTFY_EVENT_KEYS)[number];
 

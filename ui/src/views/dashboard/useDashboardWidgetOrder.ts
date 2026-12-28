@@ -88,7 +88,7 @@ export function useDashboardWidgetOrder() {
   const {
     currentBreakpoint,
     layout,
-    onBreakpointChanged,
+    onBreakpointChanged: hydrateBreakpoint,
     persistDashboardLayouts,
     rebuildLayoutsForCurrentOrder,
     repackAllBreakpoints,
@@ -154,6 +154,20 @@ export function useDashboardWidgetOrder() {
     clearTimeout(layoutPersistTimer);
     layoutPersistTimer = undefined;
     persistDashboardLayouts(layout.value);
+  }
+
+  function onBreakpointChanged(...args: Parameters<typeof hydrateBreakpoint>) {
+    // A viewport resize selects a layout without creating a user customization.
+    flushPendingLayoutPersist();
+    if (syncing) {
+      hydrateBreakpoint(...args);
+      return;
+    }
+    syncing = true;
+    hydrateBreakpoint(...args);
+    queueMicrotask(() => {
+      syncing = false;
+    });
   }
 
   const visibilitychangeListener = () => {

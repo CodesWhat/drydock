@@ -10,6 +10,7 @@ import {
   AUDIT_ACTOR_ROLE_MIGRATION_VERSION,
   assertSchemaSupported,
   CHANNEL_DIGEST_HISTORY_MIGRATION_VERSION,
+  GPU_MONITORING_MIGRATION_VERSION,
   GROUP_POLICIES_MIGRATION_VERSION,
   getAppliedSchemaVersions,
   IMAGE_BUILDS_MIGRATION_VERSION,
@@ -84,6 +85,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
     expect(db.prepare('SELECT * FROM agent_keys ORDER BY key_id').all()).toEqual([
       {
@@ -152,6 +154,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
   });
 
@@ -195,6 +198,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     const rows = db
@@ -237,6 +241,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(
@@ -287,12 +292,13 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT enrollment_id, failed_attempts FROM totp_enrollments').all()).toEqual(
       [{ enrollment_id: 'pending', failed_attempts: 0 }],
     );
-    expect(MIGRATIONS.at(-1)?.version).toBe(IMAGE_BUILDS_MIGRATION_VERSION);
+    expect(MIGRATIONS.at(-1)?.version).toBe(GPU_MONITORING_MIGRATION_VERSION);
   });
 
   test('migration 20 adds the enrollment code table without touching existing agent keys', () => {
@@ -315,6 +321,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT key_id FROM agent_keys').all()).toEqual([{ key_id: 'active' }]);
@@ -343,6 +350,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT key_id FROM agent_keys').all()).toEqual([{ key_id: 'active' }]);
@@ -373,6 +381,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT key_id FROM api_keys').all()).toEqual([{ key_id: 'abcdef012345' }]);
@@ -403,6 +412,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT scope FROM api_key_scope WHERE key_id = ?').all('legacy')).toEqual([
@@ -436,6 +446,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT * FROM ui_preferences').all()).toEqual([
@@ -506,6 +517,7 @@ describe('store/db/migrations', () => {
     expect(migrate(db)).toEqual([
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(
@@ -554,6 +566,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(
@@ -591,6 +604,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT id, actor FROM audit').all()).toEqual([{ id: 'old', actor: null }]);
@@ -623,6 +637,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT username, revision FROM ui_preferences').all()).toEqual([
@@ -651,6 +666,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     expect(db.prepare('SELECT id, actor, actor_role FROM audit').all()).toEqual([
@@ -676,6 +692,7 @@ describe('store/db/migrations', () => {
       OIDC_IDENTITIES_MIGRATION_VERSION,
       OIDC_KEY_OWNERS_MIGRATION_VERSION,
       IMAGE_BUILDS_MIGRATION_VERSION,
+      GPU_MONITORING_MIGRATION_VERSION,
     ]);
 
     const tables = db
@@ -763,6 +780,7 @@ describe('store/db/migrations', () => {
         OIDC_IDENTITIES_MIGRATION_VERSION,
         OIDC_KEY_OWNERS_MIGRATION_VERSION,
         IMAGE_BUILDS_MIGRATION_VERSION,
+        GPU_MONITORING_MIGRATION_VERSION,
       ]);
       expect(migrate(db)).toContain(GROUP_POLICIES_MIGRATION_VERSION);
       expect(migrate(db)).toEqual([]);
@@ -838,6 +856,7 @@ describe('store/db/migrations', () => {
         OIDC_IDENTITIES_MIGRATION_VERSION,
         OIDC_KEY_OWNERS_MIGRATION_VERSION,
         IMAGE_BUILDS_MIGRATION_VERSION,
+        GPU_MONITORING_MIGRATION_VERSION,
       ]);
       expect(db.prepare("SELECT group_policy FROM containers WHERE id = 'existing'").get()).toEqual(
         { group_policy: null },
@@ -925,6 +944,7 @@ describe('store/db/migrations', () => {
         OIDC_IDENTITIES_MIGRATION_VERSION,
         OIDC_KEY_OWNERS_MIGRATION_VERSION,
         IMAGE_BUILDS_MIGRATION_VERSION,
+        GPU_MONITORING_MIGRATION_VERSION,
       ]);
       expect(db.prepare("SELECT label_owned FROM containers WHERE id = 'existing'").get()).toEqual({
         label_owned: null,

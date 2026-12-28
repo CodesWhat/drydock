@@ -83,10 +83,22 @@ function matchesHostEntry(entry: string, targetHost: string, targetPort: string)
   return targetHost === hostPattern || targetHost.endsWith(`.${hostPattern}`);
 }
 
+function matchesNoProxyEntry(entry: string, targetHost: string, targetPort: string): boolean {
+  if (entry === '*') {
+    return true;
+  }
+  // A bare IPv6 address has colons of its own, so it can't carry a port.
+  const range = net.isIPv6(entry) ? `${entry}/128` : entry;
+  return range.includes('/')
+    ? matchesCidr(targetHost, range)
+    : matchesHostEntry(entry, targetHost, targetPort);
+}
+
 /**
  * NO_PROXY matching: comma separated hosts. `*` matches everything, `example.com`
  * and `.example.com` match the domain and its subdomains, `host:port` pins a port,
- * and an IPv4/IPv6 CIDR (`10.0.0.0/8`, `fd00::/8`) matches IP-literal targets.
+ * and an IPv6 address or an IPv4/IPv6 CIDR (`10.0.0.0/8`, `fd00::/8`) matches
+ * IP-literal targets. An IPv6 address with a port needs brackets.
  */
 export function shouldBypassProxy(target: URL, noProxy: string | undefined): boolean {
   if (!noProxy) {
@@ -94,23 +106,10 @@ export function shouldBypassProxy(target: URL, noProxy: string | undefined): boo
   }
   const targetHost = target.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const targetPort = target.port || (target.protocol === 'https:' ? '443' : '80');
-  for (const rawEntry of noProxy.split(/[,\s]+/)) {
-    const entry = rawEntry.trim().toLowerCase();
-    if (!entry) {
-      continue;
-    }
-    if (entry === '*') {
-      return true;
-    }
-    if (entry.includes('/')) {
-      if (matchesCidr(targetHost, entry)) {
-        return true;
-      }
-      continue;
-    }
-    if (matchesHostEntry(entry, targetHost, targetPort)) return true;
-  }
-  return false;
+  return noProxy
+    .toLowerCase()
+    .split(/[,\s]+/)
+    .some((entry) => entry !== '' && matchesNoProxyEntry(entry, targetHost, targetPort));
 }
 
 export function hasProxyEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {

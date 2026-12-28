@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU",
+    "utilization": "使用率",
+    "memory": "VRAM",
+    "temperature": "温度",
+    "junction": "接合部温度",
+    "edge": "エッジ温度",
+    "power": "消費電力",
+    "encoder": "エンコーダー",
+    "decoder": "デコーダー",
+    "notReported": "未報告",
+    "overLimit": "上限超過",
+    "overCount": "{total} 台中 {count} 台が上限超過",
+    "withinLimits": "すべて上限以内",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "他の {count} 個のコンテナと共有",
+    "holding": "GPU メモリを {memory} 使用中",
+    "restartFreesMemory": "再起動または更新するとこのメモリが解放されます。",
+    "peak": "24 時間の最大値 {value}（{time}）",
+    "lastReading": "最終測定 {time}",
+    "missing": "エクスポーターに GPU が表示されません",
+    "historyRange": "GPU 履歴の期間",
+    "thisContainer": "このコンテナ",
+    "other": "その他",
+    "free": "空き",
+    "setupGuide": "GPU 設定ガイド",
+    "loadFailed": "GPU の測定値を読み込めませんでした",
+    "sources": "GPU エクスポーター",
+    "sourceError": "エクスポーターに接続できません",
+    "checkSource": "監視元を確認",
+    "sourceHelp": "エクスポーターと Drydock への接続を確認してください。",
+    "noDevices": "エクスポーターの出力に GPU がありません",
+    "found": "GPU {count} 台を検出",
+    "matched": "コンテナ {count} 個を関連付け済み",
+    "notMatched": "未関連付け {count} 個",
+    "updated": "更新 {time}",
+    "unmatched": {
+      "no-source": "このホストには GPU エクスポーターが設定されていません",
+      "unidentified": "GPU の割り当てからデバイスを特定できません",
+      "not-reported": "割り当てられた GPU がエクスポーターから報告されませんでした"
+    },
+    "range": {
+      "1h": "1 時間",
+      "24h": "24 時間"
+    }
+  }
+}

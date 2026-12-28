@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isFromControl } from '../../utils/interactive-target';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useToast } from '../../composables/useToast';
@@ -14,6 +15,8 @@ import { errorMessage } from '../../utils/error';
 import type { UpdateEligibility } from '../../types/container';
 import { getPrimaryHardBlocker } from '../../utils/update-eligibility';
 
+import GpuUpdateWarning from './GpuUpdateWarning.vue';
+
 const { t } = useI18n();
 const toast = useToast();
 const { updateMode } = useUpdateMode();
@@ -21,6 +24,7 @@ const { updateMode } = useUpdateMode();
 const props = defineProps<{
   containerId: string | null;
   containerName?: string;
+  gpuAssigned?: boolean;
   currentTag?: string;
   newTag?: string;
   updateKind?: 'major' | 'minor' | 'patch' | 'digest' | null;
@@ -126,6 +130,14 @@ function handleKeydown(e: KeyboardEvent) {
     close();
     return;
   }
+  // A held key must neither confirm nor re-click a focused button.
+  if (e.key === 'Enter' && e.repeat) {
+    e.preventDefault();
+    return;
+  }
+  if (isFromControl(e.target)) {
+    return;
+  }
   if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     e.preventDefault();
     void confirm();
@@ -157,6 +169,7 @@ function handleKeydown(e: KeyboardEvent) {
           </div>
           <div id="container-update-dialog-desc" class="px-5 py-4.5 text-xs leading-relaxed dd-text-secondary">
             {{ confirmMessage }}
+            <GpuUpdateWarning v-if="gpuAssigned && containerId" :key="containerId" :container-id="containerId" />
           </div>
           <div
             v-if="hardBlocker"

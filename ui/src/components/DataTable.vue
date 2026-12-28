@@ -45,6 +45,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n';
 import { preferences } from '../preferences/store';
 import type { TableDensity } from '../preferences/schema';
+import { isFromControl } from '../utils/interactive-target';
 import {
   ACTIONS_COLUMN_KEY,
   CARD_MODE_MAX_WIDTH,
@@ -907,6 +908,9 @@ function ariaSort(col: DataTableColumn): 'ascending' | 'descending' | 'none' | u
 }
 
 function handleRowKeydown(event: KeyboardEvent, row: Row) {
+  if (isFromControl(event.target, event.currentTarget)) {
+    return;
+  }
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
     emit('row-click', row);
@@ -974,7 +978,11 @@ function rowBackgroundColor(row: Row, localIndex: number): string {
 }
 
 function handleHeaderKeydown(event: KeyboardEvent, col: DataTableColumn) {
-  if (resizing.value || !isSortableColumn(col)) {
+  if (
+    resizing.value ||
+    !isSortableColumn(col) ||
+    isFromControl(event.target, event.currentTarget)
+  ) {
     return;
   }
   if (event.key === 'Enter' || event.key === ' ') {

@@ -80,13 +80,20 @@ describe('registries/proxy', () => {
       ['https://[fd00::5]/', 'fd00::/8', true],
       ['https://[fe80::5]/', 'fd00::/8', false],
       ['https://10.1.2.3/', 'fd00::/8', false],
+      ['https://[fd00::10]/', 'fd00::10', true],
+      ['https://[fd00::10]:5000/', 'fd00::10', true],
+      ['http://[::1]/', '::1', true],
+      ['https://[fd00::10]/', 'FD00:0:0:0:0:0:0:10', true],
+      ['https://[fd00::11]/', 'fd00::10', false],
+      ['https://[fd00::10]:5000/', '[fd00::10]:5000', true],
+      ['https://[fd00::10]/', '[fd00::10]:5000', false],
       ['https://[fd00::5]/', '10.0.0.0/8', false],
       ['https://registry.example.com/', '10.0.0.0/8', false],
       ['https://10.1.2.3/', '10.0.0.0/33', false],
       ['https://10.1.2.3/', '10.0.0.0/abc', false],
       ['https://10.1.2.3/', '10.0.0.0/8/8', false],
       ['https://10.1.2.3/', 'nonsense/8', false],
-    ])('CIDR %s against %p -> %p', (url, noProxy, expected) => {
+    ])('address %s against %s -> %s', (url, noProxy, expected) => {
       expect(shouldBypassProxy(new URL(url), noProxy)).toBe(expected);
     });
 

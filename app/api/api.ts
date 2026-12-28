@@ -21,6 +21,7 @@ import { requireSameOriginForMutations } from './csrf.js';
 import * as debugRouter from './debug.js';
 import * as dependencyGroupsRouter from './dependency-groups.js';
 import { sendErrorResponse } from './error-response.js';
+import * as gpuRouter from './gpu.js';
 import * as groupRouter from './group.js';
 import * as groupPolicyRouter from './group-policy.js';
 import { isIconProxyApiPath } from './icons/route.js';
@@ -260,6 +261,9 @@ export function init(): express.Router {
 
   // Mount fleet-aggregate stats router (dashboard summary, sibling of /containers)
   mountRouter(router, '/stats', statsRouter.init());
+
+  // Mount GPU router (per-GPU readings from the configured exporters)
+  mountRouter(router, '/gpus', gpuRouter.init());
 
   // Mount dependency groups router (bulk dependency-chain update, sibling of /containers)
   mountRouter(router, '/dependency-groups', dependencyGroupsRouter.init());

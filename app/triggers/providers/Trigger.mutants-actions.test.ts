@@ -624,6 +624,7 @@ describe('init registrations', () => {
       event.registerContainerRolledBack,
       event.registerContainerRollbackFailed,
       event.registerAuthAbuse,
+      event.registerGpuThreshold,
       event.registerAgentVersionMismatch,
     ]) {
       expect(register).toHaveBeenCalledWith(expect.any(Function), options(trigger));

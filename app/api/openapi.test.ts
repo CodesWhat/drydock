@@ -660,6 +660,12 @@ describe('OpenAPI document', () => {
     });
   });
 
+  test('documents the GPU paths and their response', () => {
+    expect(openApiDocument.paths['/api/v1/gpus']?.get?.operationId).toBe('getGpus');
+    expect(openApiDocument.paths['/api/v1/gpus/stream']?.get?.operationId).toBe('streamGpus');
+    expect(openApiDocument.components.schemas.GpuResponse).toBeDefined();
+  });
+
   test('should document /api/stats/summary and /api/stats/summary/stream paths', () => {
     expect(openApiDocument.paths['/api/v1/stats/summary']?.get).toBeDefined();
     expect(openApiDocument.paths['/api/v1/stats/summary']?.get?.operationId).toBe(

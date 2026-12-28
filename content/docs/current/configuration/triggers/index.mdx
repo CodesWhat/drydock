@@ -281,6 +281,7 @@ Notification rules control which events fire which triggers. Each rule correspon
 | `container-restart-loop` | No | A watched container crashed repeatedly within a short window |
 | `auth-abuse` | No | Failed logins locked out an account or a source address |
 | `agent-version-mismatch` | No | A remote agent connected on a different version than the controller |
+| `gpu-threshold` | No | A GPU stayed over a limit or stopped being monitored, or recovered. See [GPU alerts](#gpu-alerts) |
 | `maturity-cleared` | Yes | An update previously withheld by the maturity policy (`maturityMode: mature`) has become applicable |
 | `update-pending-approval` | No | A manual-mode update entered the [approval queue](/docs/configuration/actions/approvals) |
 | `autoheal-gave-up` | Yes | [Auto-heal](/docs/configuration/autoheal) stopped restarting a container that is still unhealthy |
@@ -296,6 +297,7 @@ The in-app bell has audit-backed controls for `update-available`, `update-applie
 - **`container-unhealthy`** -- disabled by default. Enable it and assign triggers to receive container health alerts. When its trigger list is empty, all notification triggers fire, and Command triggers run as well. This event always fires regardless of the threshold setting.
 - **`container-stopped`**, **`container-exited`**, **`container-oom-killed`**, **`container-restart-loop`** -- disabled by default, so upgrading never starts sending alerts you did not ask for. Enable the ones you want and assign triggers. When their trigger list is empty, all notification triggers fire. Command and the update actions never run for them. These events always fire regardless of the threshold setting. See [Container state alerts](#container-state-alerts).
 - **`auth-abuse`**, **`agent-version-mismatch`** -- disabled by default. Enable them and assign triggers. When their trigger list is empty, all notification triggers fire. These events always fire regardless of the threshold setting. See [Auth abuse and agent version alerts](#auth-abuse-and-agent-version-alerts).
+- **`gpu-threshold`** -- disabled by default. Enable it and assign triggers. When its trigger list is empty, all notification triggers fire. Command and the update actions never run for it. It always fires regardless of the threshold setting. See [GPU alerts](#gpu-alerts).
 - **`maturity-cleared`** -- enabled by default. When its trigger list is empty, all notification triggers fire. Unlike the events above, it respects `THRESHOLD` and `AUTO` the same way `update-available` does -- a trigger that would never have announced an update also won't announce its maturity, and `AUTO=false` disables it too.
 - **`update-pending-approval`** -- disabled by default. When its trigger list is empty, all notification triggers fire. It respects `THRESHOLD` and `AUTO` the same way `update-available` does, and fires once per queue row, so a re-seen pending candidate never repeats.
 - **`autoheal-gave-up`** -- enabled by default, because it only fires for containers you opted in to [auto-heal](/docs/configuration/autoheal). When its trigger list is empty, all notification triggers fire. Command and the update actions never run for it. This event always fires regardless of the threshold setting, and restarts themselves never notify.
@@ -323,6 +325,7 @@ Beyond the classic `update-available` event, triggers can fire on additional eve
 - **`container-unhealthy`** -- fires when a container's Docker health check transitions into the `unhealthy` state. Does not fire for containers with no `HEALTHCHECK` configured, and does not fire again while the container remains continuously unhealthy -- except when the container restarts (new boot) while unhealthy, which counts as a new episode and fires again. This event **skips threshold checks** (always fires).
 - **`container-stopped`**, **`container-exited`**, **`container-oom-killed`**, **`container-restart-loop`** -- fire when a watched container stops, crashes, runs out of memory or keeps restarting. They **skip threshold checks** (always fire). Details in [Container state alerts](#container-state-alerts).
 - **`auth-abuse`**, **`agent-version-mismatch`** -- fire when failed logins lock out an account or address, or an agent runs a different version than the controller. They **skip threshold checks** (always fire). Details in [Auth abuse and agent version alerts](#auth-abuse-and-agent-version-alerts).
+- **`gpu-threshold`** -- fires when a GPU stays over a limit, when a GPU source fails or a GPU goes missing, and when any of those recovers. It **skips threshold checks** (always fires). Details in [GPU alerts](#gpu-alerts).
 - **`maturity-cleared`** -- fires when an update previously withheld by the [maturity gate](/docs/configuration/actions/update-eligibility) (`maturityMode: mature`) becomes applicable -- the soak window elapses, an override lifts the gate, or the policy changes. Default title: `Update ready for container <name>`. Default body: `Container <name> can now be updated to <tag or digest>: the maturity period has passed`, with a trailing `(N day minimum)` clause when the resolved policy's `maturityMinAgeDays` is known. Default batch title: `<N> updates ready to apply`. Detected both at the container's next watch-cycle scan and, independently and typically sooner, by the [maturity gate sweep](#maturity-gate-sweep). Deduplicated against the generic `update-available` notification for the same result, so the same update is never announced twice. **Action triggers are unaffected** -- Docker, Docker Compose, and Command triggers keep applying the update on their normal watch/scan cadence; this event only affects notification delivery.
 - **`update-pending-approval`** -- fires when an update candidate enters the [approval queue](/docs/configuration/actions/approvals). Default title: `Update awaiting approval for container <name>`. Default body: `Container <name> has an update awaiting approval: <from> to <to>`, followed by the queue link when `DD_PUBLIC_URL` is set. Default batch title: `<N> updates awaiting approval`. Deduplicated on the approval row, so it survives a restart without re-notifying. **Action triggers are unaffected.**
 - **`autoheal-gave-up`** -- fires when [auto-heal](/docs/configuration/autoheal) uses up a container's restarts and it is still unhealthy. Default title: `Auto-heal gave up on <name>`. Default body: `<name> is still unhealthy after <n> restarts`. Default batch title: `Auto-heal gave up on <N> containers`. Sent once per unhealthy episode. It **skips threshold checks** (always fires), and action triggers never run for it.
@@ -378,6 +381,18 @@ Two more rules, both **disabled by default**.
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
 | `DD_ALERTS_AGENTVERSIONPATCH` | ⚪ | Also alert when only the patch version differs | `true`, `false` | `false` |
+
+## GPU alerts
+
+`gpu-threshold` is **disabled by default**. It needs [GPU monitoring](/docs/configuration/gpu), which is where the limits are set.
+
+| Alert | Title when it fires | Title when it recovers |
+| --- | --- | --- |
+| A value over its limit | `GPU 0 on <host>: memory over its limit` | `GPU 0 on <host>: memory back to normal` |
+| A source failing for 10 minutes | `GPU source <name> on <host>: not answering` | `GPU source <name> on <host>: answering again` |
+| A GPU missing for 10 minutes | `GPU 0 on <host>: missing` | `GPU 0 on <host>: back` |
+
+A limit alert names the GPU, its model, the host, the value, the limit and the containers on it. Quiet hours and silences apply as they do to other rules. In templates, `event.title`, `event.summary`, `event.state` (`firing` or `recovered`), `event.metric` (`utilization`, `memory`, `temperature`, `source` or `missing`), `event.gpuName`, `event.model`, `event.host` and `event.containerList` are set.
 
 ## Quiet hours and silences
 
@@ -561,7 +576,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `isDigestUpdate` | Whether this update is digest-only rather than a tag change | `false` |
 | `updateKindLabel` | `base image update` for a locally built image whose upstream base has a newer tag, otherwise the update kind (`tag` or `digest`) | `base image update` |
 | `updateKindNote` | Extra note the default body appends for a base image update, empty otherwise | `(base image of a locally built image, notification only)` |
-| `event.kind` | Event kind for a non-baseline notification: `update-failed`, `security-alert`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-abuse`, `agent-version-mismatch`, `maturity-cleared`, `update-pending-approval`, `autoheal-gave-up`, `container-rolled-back`, `agent-disconnect`, or `agent-reconnect`; unset for an ordinary update | `security-alert` |
+| `event.kind` | Event kind for a non-baseline notification: `update-failed`, `security-alert`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-abuse`, `agent-version-mismatch`, `gpu-threshold`, `maturity-cleared`, `update-pending-approval`, `autoheal-gave-up`, `container-rolled-back`, `agent-disconnect`, or `agent-reconnect`; unset for an ordinary update | `security-alert` |
 | `event.error` | Error message (`event.kind` = `update-failed`) | `Pull failed: 401 Unauthorized` |
 | `event.selfUpdate` | `true` when an `update-applied` or `update-failed` event reports an update of Drydock itself; unset otherwise | `true` |
 | `event.rollbackOutcome`, `event.rollbackNote` | Where the rollback stands when an `update-failed` event comes from a failed update-time health gate: `rolled-back`, `pending` or `failed`, with a short phrase for it such as `rolled back to the previous version`. Unset for every other failure | `rolled-back` |

@@ -701,3 +701,22 @@ describe('debug/redact', () => {
     });
   });
 });
+
+describe('GPU source settings in a debug dump', () => {
+  test('hides exporter URLs and credentials', () => {
+    const redacted = redactDebugDump({
+      DD_GPU_NAS_URL: 'http://exporter:9835/metrics',
+      DD_GPU_NAS_PASSWORD: 'pw',
+      DD_GPU_NAS_BEARER: 'b',
+      DD_GPU_NAS_PASSWORD__FILE: '/run/secrets/gpu',
+      DD_GPU_INTERVAL: '15',
+    });
+    expect(redacted).toEqual({
+      DD_GPU_NAS_URL: REDACTED_VALUE,
+      DD_GPU_NAS_PASSWORD: REDACTED_VALUE,
+      DD_GPU_NAS_BEARER: REDACTED_VALUE,
+      DD_GPU_NAS_PASSWORD__FILE: REDACTED_VALUE,
+      DD_GPU_INTERVAL: '15',
+    });
+  });
+});

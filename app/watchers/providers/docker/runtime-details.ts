@@ -1,7 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { redactRuntimeDetailsForStorage } from '../../../api/container/shared.js';
 import { getNetworkNamespaceReference } from '../../../docker/network-namespace.js';
-import type { ContainerRuntimeDetails } from '../../../model/container.js';
+import {
+  type ContainerGpuAssignment,
+  type ContainerRuntimeDetails,
+  GPU_ASSIGNMENT_VALUE_PATTERNS,
+  GPU_ASSIGNMENT_VENDORS,
+  MAX_GPU_ASSIGNMENTS,
+} from '../../../model/container.js';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -58,6 +64,50 @@ function normalizeRuntimeEnvList(values: unknown): ContainerRuntimeDetails['env'
   return envList;
 }
 
+/** One entry rebuilt from its known fields, or nothing when any of them is off. */
+function toGpuAssignment(candidate: unknown): ContainerGpuAssignment | undefined {
+  const record = asUnknownRecord(candidate);
+  const vendor = GPU_ASSIGNMENT_VENDORS.find((known) => known === record?.vendor);
+  if (!record || !vendor) {
+    return undefined;
+  }
+  const { by, value } = record;
+  if (by === 'all' || by === 'unknown') {
+    return value === undefined ? { vendor, by } : undefined;
+  }
+  if (by !== 'index' && by !== 'uuid' && by !== 'count') {
+    return undefined;
+  }
+  return typeof value === 'string' && GPU_ASSIGNMENT_VALUE_PATTERNS[by].test(value)
+    ? { vendor, by, value }
+    : undefined;
+}
+
+/** Deduplicated, ordered and capped, so the same devices always compare equal. */
+function normalizeGpuAssignments(values: unknown): ContainerGpuAssignment[] {
+  if (!Array.isArray(values)) {
+    return [];
+  }
+  const byKey = new Map<string, ContainerGpuAssignment>();
+  for (const value of values) {
+    const assignment = toGpuAssignment(value);
+    if (assignment) {
+      byKey.set(`${assignment.vendor}|${assignment.by}|${assignment.value ?? ''}`, assignment);
+    }
+  }
+  return [...byKey.entries()]
+    .sort(([first], [second]) => first.localeCompare(second, 'en', { numeric: true }))
+    .slice(0, MAX_GPU_ASSIGNMENTS)
+    .map(([, assignment]) => assignment);
+}
+
+function mergeGpuVendors(
+  vendors: string[],
+  assignments: readonly ContainerGpuAssignment[],
+): string[] {
+  return [...new Set([...vendors, ...assignments.map(({ vendor }) => vendor)])].sort();
+}
+
 export function normalizeRuntimeDetails(details: unknown): ContainerRuntimeDetails {
   const runtimeDetails = asUnknownRecord(details);
   if (!runtimeDetails) {
@@ -66,9 +116,11 @@ export function normalizeRuntimeDetails(details: unknown): ContainerRuntimeDetai
   const startedAt = isNonEmptyString(runtimeDetails.startedAt)
     ? runtimeDetails.startedAt
     : undefined;
-  const gpuVendors = normalizeRuntimeStringList(runtimeDetails.gpuVendors).sort();
+  const gpus = normalizeGpuAssignments(runtimeDetails.gpus);
+  const gpuVendors = mergeGpuVendors(normalizeRuntimeStringList(runtimeDetails.gpuVendors), gpus);
   return {
     ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
+    ...(gpus.length > 0 ? { gpus } : {}),
     ...(Array.isArray(runtimeDetails.networks)
       ? { networks: normalizeRuntimeStringList(runtimeDetails.networks).sort() }
       : {}),
@@ -268,12 +320,158 @@ function getGpuVendors(hostConfigValue: unknown): string[] {
   return [...vendors].sort();
 }
 
+type GpuVendorName = ContainerGpuAssignment['vendor'];
+
+function gpuAssignmentForId(vendor: GpuVendorName, id: string): ContainerGpuAssignment {
+  if (id === 'all') {
+    return { vendor, by: 'all' };
+  }
+  // A MIG slice is written card:instance. The card is what has metrics.
+  const value = /^\d{1,3}:\d{1,3}$/.test(id) ? id.slice(0, id.indexOf(':')) : id;
+  if (GPU_ASSIGNMENT_VALUE_PATTERNS.index.test(value)) {
+    return { vendor, by: 'index', value };
+  }
+  return GPU_ASSIGNMENT_VALUE_PATTERNS.uuid.test(value)
+    ? { vendor, by: 'uuid', value }
+    : { vendor, by: 'unknown' };
+}
+
+const cdiKinds: ReadonlyArray<[string, GpuVendorName]> = [
+  ['nvidia.com/gpu=', 'NVIDIA'],
+  ['amd.com/gpu=', 'AMD'],
+];
+
+function cdiAssignment(id: unknown): ContainerGpuAssignment[] {
+  const name = typeof id === 'string' ? id : '';
+  const kind = cdiKinds.find(([prefix]) => name.startsWith(prefix));
+  return kind ? [gpuAssignmentForId(kind[1], name.slice(kind[0].length))] : [];
+}
+
+function deviceRequestVendor(record: UnknownRecord, driver: string): GpuVendorName | undefined {
+  if (driver === 'amd' || driver === 'rocm') {
+    return 'AMD';
+  }
+  const capabilities = Array.isArray(record.Capabilities) ? record.Capabilities.flat() : [];
+  return driver === 'nvidia' || (driver === '' && capabilities.includes('gpu'))
+    ? 'NVIDIA'
+    : undefined;
+}
+
+function deviceRequestAssignments(request: unknown): ContainerGpuAssignment[] {
+  const record = asUnknownRecord(request);
+  if (!record) {
+    return [];
+  }
+  const driver = typeof record.Driver === 'string' ? record.Driver.trim().toLowerCase() : '';
+  const ids = Array.isArray(record.DeviceIDs) ? record.DeviceIDs : [];
+  if (driver === 'cdi') {
+    return ids.flatMap(cdiAssignment);
+  }
+  const vendor = deviceRequestVendor(record, driver);
+  if (!vendor) {
+    return [];
+  }
+  if (ids.length > 0) {
+    return ids.map((id) => gpuAssignmentForId(vendor, String(id).trim()));
+  }
+  const count = Number(record.Count);
+  if (count === -1) {
+    return [{ vendor, by: 'all' }];
+  }
+  return Number.isInteger(count) && count > 0
+    ? [{ vendor, by: 'count', value: String(Math.min(count, MAX_GPU_ASSIGNMENTS)) }]
+    : [];
+}
+
+/** `2-4` as its indices; anything else as itself. */
+function expandDeviceRange(entry: string): string[] {
+  const range = /^(\d{1,3})-(\d{1,3})$/.exec(entry);
+  const first = Number(range?.[1]);
+  const length = Number(range?.[2]) - first + 1;
+  return length > 0 && length <= MAX_GPU_ASSIGNMENTS
+    ? Array.from({ length }, (_, offset) => String(first + offset))
+    : [entry];
+}
+
+const visibleDeviceRuntimes: ReadonlyArray<[string, GpuVendorName, string]> = [
+  ['nvidia', 'NVIDIA', 'NVIDIA_VISIBLE_DEVICES'],
+  ['amd', 'AMD', 'AMD_VISIBLE_DEVICES'],
+];
+
+/**
+ * The variable only selects GPUs under its own runtime. Plain CUDA images set it, so
+ * under any other runtime it says nothing. Inspect names the runtime a container got,
+ * the daemon's default included.
+ */
+function visibleDeviceAssignments(
+  runtime: unknown,
+  env: ContainerRuntimeDetails['env'],
+): ContainerGpuAssignment[] {
+  const match = visibleDeviceRuntimes.find(([name]) => name === runtime);
+  if (!match) {
+    return [];
+  }
+  const [, vendor, variable] = match;
+  // The last assignment of a variable is the one the container sees.
+  const selection =
+    env
+      .filter((entry) => entry.key === variable)
+      .at(-1)
+      ?.value.trim() ?? '';
+  if (selection === '' || selection === 'none' || selection === 'void') {
+    return [];
+  }
+  return selection
+    .split(',')
+    .slice(0, MAX_GPU_ASSIGNMENTS)
+    .flatMap((entry) => expandDeviceRange(entry.trim()))
+    .map((id) => gpuAssignmentForId(vendor, id));
+}
+
+/**
+ * A device node says which vendor, never which card. `/dev/dri` alone says neither,
+ * since every GPU vendor provides it, so it is left out rather than guessed at.
+ */
+function deviceNodeVendors(hostPaths: string[]): GpuVendorName[] {
+  const vendors: GpuVendorName[] = [];
+  if (hostPaths.some((path) => /^\/dev\/nvidia\d+$/.test(path))) {
+    vendors.push('NVIDIA');
+  }
+  if (hostPaths.includes('/dev/kfd')) {
+    vendors.push('AMD');
+  }
+  return vendors;
+}
+
+function getGpuAssignments(
+  hostConfigValue: unknown,
+  env: ContainerRuntimeDetails['env'],
+): ContainerGpuAssignment[] {
+  const hostConfig = asUnknownRecord(hostConfigValue);
+  const requests = Array.isArray(hostConfig?.DeviceRequests) ? hostConfig.DeviceRequests : [];
+  const assignments = requests.flatMap(deviceRequestAssignments);
+  const named = (vendor: GpuVendorName) => assignments.some((entry) => entry.vendor === vendor);
+  assignments.push(
+    ...visibleDeviceAssignments(hostConfig?.Runtime, env).filter((entry) => !named(entry.vendor)),
+  );
+  const devices = Array.isArray(hostConfig?.Devices) ? hostConfig.Devices : [];
+  const hostPaths = devices.map((device) => String(asUnknownRecord(device)?.PathOnHost));
+  for (const vendor of deviceNodeVendors(hostPaths)) {
+    if (!named(vendor)) {
+      assignments.push({ vendor, by: 'unknown' });
+    }
+  }
+  return normalizeGpuAssignments(assignments);
+}
+
 export function getRuntimeDetailsFromInspect(containerInspect: unknown): ContainerRuntimeDetails {
   const inspect = asUnknownRecord(containerInspect);
   const networkSettings = asUnknownRecord(inspect?.NetworkSettings);
   const config = asUnknownRecord(inspect?.Config);
   const state = asUnknownRecord(inspect?.State);
-  const gpuVendors = getGpuVendors(inspect?.HostConfig);
+  const env = formatContainerEnv(config?.Env);
+  const gpus = getGpuAssignments(inspect?.HostConfig, env);
+  const gpuVendors = mergeGpuVendors(getGpuVendors(inspect?.HostConfig), gpus);
   const rawStartedAt = state?.StartedAt;
   const startedAt =
     isNonEmptyString(rawStartedAt) && !rawStartedAt.startsWith('0001-') ? rawStartedAt : undefined;
@@ -283,8 +481,9 @@ export function getRuntimeDetailsFromInspect(containerInspect: unknown): Contain
     ...namespaceMembership(inspect?.HostConfig),
     ports: formatContainerPortsFromInspect(networkSettings?.Ports),
     volumes: formatContainerVolumes(inspect?.Mounts),
-    env: formatContainerEnv(config?.Env),
+    env,
     ...(gpuVendors.length > 0 ? { gpuVendors } : {}),
+    ...(gpus.length > 0 ? { gpus } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }
@@ -307,6 +506,7 @@ export function mergeRuntimeDetails(
   const startedAt = preferredDetails.startedAt ?? fallbackDetails.startedAt;
   const networks = preferredDetails.networks ?? fallbackDetails.networks;
   const gpuVendors = preferredDetails.gpuVendors ?? fallbackDetails.gpuVendors;
+  const gpus = preferredDetails.gpus ?? fallbackDetails.gpus;
   // A container keeps its network mode for life, so the cached value can't go stale.
   const networkParent = preferredDetails.networkParent ?? fallbackDetails.networkParent;
   return {
@@ -317,6 +517,7 @@ export function mergeRuntimeDetails(
       preferredDetails.volumes.length > 0 ? preferredDetails.volumes : fallbackDetails.volumes,
     env: preferredDetails.env.length > 0 ? preferredDetails.env : fallbackDetails.env,
     ...(gpuVendors !== undefined ? { gpuVendors } : {}),
+    ...(gpus !== undefined ? { gpus } : {}),
     ...(startedAt !== undefined ? { startedAt } : {}),
   };
 }

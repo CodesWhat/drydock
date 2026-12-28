@@ -18,6 +18,7 @@ export interface AuditEntry {
     | 'scanner-asset-warm-succeeded'
     | 'scanner-asset-warm-failed'
     | 'agent-disconnect'
+    | 'gpu-threshold'
     | 'container-unhealthy'
     | 'container-stopped'
     | 'container-exited'
