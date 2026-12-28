@@ -223,7 +223,7 @@ The update sequence for infrastructure containers:
 
 If any step fails, the helper rolls back to the previous container automatically.
 
-<Callout type="warn">Infrastructure update mode requires the target container to have `/var/run/docker.sock` bind-mounted (which socket proxies do by default). Drydock must also be watching itself so it can resolve its own image for the helper container.</Callout>
+<Callout type="warn">Infrastructure update mode requires the target container to have `/var/run/docker.sock` bind-mounted (which socket proxies do by default). Drydock must also be able to find its own container on that Docker host, so don't set a custom `hostname` on it when a proxy is its only Docker connection.</Callout>
 
 <Callout type="info">This works in both standalone and [agent](/docs/configuration/agents) deployments. Agents handle their own infrastructure updates automatically — no controller-side coordination is needed.</Callout>
 
