@@ -76,6 +76,8 @@ export interface PreferencesSchema {
       /** Stack and network names; '' means all. */
       stack: string;
       network: string;
+      /** Agent and watcher for a network picked on the map; empty for a name search. */
+      networkScope: string;
       /** Selected update kinds; empty means all containers. */
       kind: string[];
       hidePinned: boolean;
@@ -195,6 +197,7 @@ export const DEFAULTS: PreferencesSchema = {
       server: 'all',
       stack: '',
       network: '',
+      networkScope: '',
       kind: [],
       hidePinned: false,
     },

@@ -40,7 +40,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   toggle: [groupKey: string];
   select: [container: Container, event: MouseEvent];
-  'filter-network': [name: string];
+  'filter-network': [name: string, scope: string];
 }>();
 
 const { t } = useI18n();
@@ -424,7 +424,7 @@ function networkLabel(network: TopologyNetwork) {
             tabindex="-1"
             :tooltip="{ value: networkLabel(placed.network), showDelay: 400 }"
             :aria-label="networkLabel(placed.network)"
-            @click="emit('filter-network', placed.network.name)"
+            @click="emit('filter-network', placed.network.name, scope.key)"
             @keydown="switchNetworkAction($event, placed.network.key, false)" />
           </div>
         </li>

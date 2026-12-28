@@ -43,6 +43,7 @@ const {
   filterServer,
   filterStack,
   filterNetwork,
+  setNetworkFilter,
   serverNames,
   filterKinds,
   filterHidePinned,
@@ -253,8 +254,10 @@ function selectFilter(key: string, value: string) {
     fleet.labelMatch.value = filter.match;
     fleet.labelValue.value = filter.value;
     fleet.labelKey.value = filter.key;
-  } else if (key === 'stack' || key === 'network') {
-    (key === 'stack' ? filterStack : filterNetwork).value = value;
+  } else if (key === 'stack') {
+    filterStack.value = value;
+  } else if (key === 'network') {
+    setNetworkFilter(value);
   } else if (key === 'pinned') {
     filterHidePinned.value = true;
   } else {
@@ -293,7 +296,8 @@ const activeFilterChips = computed(() => {
       key: field.key,
       label: t('containerComponents.listContent.fieldValue', { field: field.label, value }),
       remove: () => {
-        field.model.value = '';
+        if (field.key === 'network') setNetworkFilter('');
+        else field.model.value = '';
       },
     });
   }

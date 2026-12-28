@@ -1,6 +1,6 @@
 import type { Container } from '../types/container';
 import { getContainerActionIdentityKey } from './container-action-key';
-import { createNetworkResolver } from './container-membership';
+import { createNetworkResolver, getContainerNetworkScope } from './container-membership';
 
 /**
  * Geometry of the network diagram, in units of --topology-unit (1rem). The styles and
@@ -175,9 +175,6 @@ function summarize(group: TopologyGroup): TopologyGroup {
   return group;
 }
 
-const scopeKeyOf = (container: Container) =>
-  JSON.stringify([container.agent ?? '', container.watcher ?? '']);
-
 interface NetworkMembership {
   containers: Set<string>;
   stacks: Set<string>;
@@ -198,7 +195,7 @@ function collectMembership(
 ): Membership {
   const membership: Membership = { networks: new Map(), families: new Map() };
   for (const container of all) {
-    const scopeKey = scopeKeyOf(container);
+    const scopeKey = getContainerNetworkScope(container);
     let networks = membership.networks.get(scopeKey);
     if (!networks) {
       networks = new Map();
@@ -275,6 +272,62 @@ function linkDependents(
   }
 }
 
+interface ScopeEntry {
+  scope: TopologyScope;
+  stacks: Map<string, TopologyGroup>;
+}
+
+function scopeEntry(scopes: Map<string, ScopeEntry>, container: Container): ScopeEntry {
+  const key = getContainerNetworkScope(container);
+  const existing = scopes.get(key);
+  if (existing) return existing;
+  const entry: ScopeEntry = {
+    scope: {
+      key,
+      agent: container.agent ?? '',
+      watcher: container.watcher ?? '',
+      server: container.server,
+      reported: false,
+      containerCount: 0,
+      updates: 0,
+      stopped: 0,
+      unhealthy: 0,
+      groups: [],
+      networks: [],
+    },
+    stacks: new Map(),
+  };
+  scopes.set(key, entry);
+  return entry;
+}
+
+function scopeStack({ scope, stacks }: ScopeEntry, stack: string): TopologyGroup {
+  const existing = stacks.get(stack);
+  if (existing) return existing;
+  const group: TopologyGroup = {
+    key: JSON.stringify(['stack', scope.key, stack]),
+    stack,
+    rows: [],
+    stopped: 0,
+    unhealthy: 0,
+    updates: 0,
+    updateKind: null,
+  };
+  stacks.set(stack, group);
+  return group;
+}
+
+function summarizeScope({ scope, stacks }: ScopeEntry, membership: Membership): TopologyScope {
+  scope.groups = [...stacks.values()].map(summarize).sort(compareStacks);
+  scope.networks = collectNetworks(scope.key, scope.groups, membership.networks.get(scope.key)!);
+  for (const group of scope.groups) {
+    scope.updates += group.updates;
+    scope.stopped += group.stopped;
+    scope.unhealthy += group.unhealthy;
+  }
+  return scope;
+}
+
 /**
  * One scope per agent and watcher pair, each with its stacks and networks. `all` is every
  * container, so a dependent still resolves when its owner is filtered out.
@@ -292,48 +345,18 @@ export function buildTopologyScopes(
   const membership = collectMembership(current, resolve, stackOf);
   const placed = new Map<string, { key: string; stack: string }>();
   const pending: PendingDependent[] = [];
-  const scopes = new Map<string, { scope: TopologyScope; stacks: Map<string, TopologyGroup> }>();
+  const scopes = new Map<string, ScopeEntry>();
   const rowKeys = new Set<string>();
   for (const container of containers) {
-    const agent = container.agent ?? '';
-    const watcher = container.watcher ?? '';
-    const scopeKey = scopeKeyOf(container);
-    let entry = scopes.get(scopeKey);
-    if (!entry) {
-      entry = {
-        scope: {
-          key: scopeKey,
-          agent,
-          watcher,
-          server: container.server,
-          reported: false,
-          containerCount: 0,
-          updates: 0,
-          stopped: 0,
-          unhealthy: 0,
-          groups: [],
-          networks: [],
-        },
-        stacks: new Map(),
-      };
-      scopes.set(scopeKey, entry);
-    }
+    const entry = scopeEntry(scopes, container);
     const stack = stackOf(container);
-    let group = entry.stacks.get(stack);
-    if (!group) {
-      group = {
-        key: JSON.stringify(['stack', scopeKey, stack]),
-        stack,
-        rows: [],
-        stopped: 0,
-        unhealthy: 0,
-        updates: 0,
-        updateKind: null,
-      };
-      entry.stacks.set(stack, group);
-    }
+    const group = scopeStack(entry, stack);
     // Keyed by identity, not id, so focus survives a recreate that changes the id.
-    let key = JSON.stringify(['container', scopeKey, getContainerActionIdentityKey(container)]);
+    let key = JSON.stringify([
+      'container',
+      entry.scope.key,
+      getContainerActionIdentityKey(container),
+    ]);
     if (rowKeys.has(key)) key = JSON.stringify([key, container.id]);
     rowKeys.add(key);
     const resolved = resolve(container);
@@ -354,20 +377,7 @@ export function buildTopologyScopes(
   linkDependents(pending, placed);
 
   return [...scopes.values()]
-    .map(({ scope, stacks }) => {
-      scope.groups = [...stacks.values()].map(summarize).sort(compareStacks);
-      scope.networks = collectNetworks(
-        scope.key,
-        scope.groups,
-        membership.networks.get(scope.key)!,
-      );
-      for (const group of scope.groups) {
-        scope.updates += group.updates;
-        scope.stopped += group.stopped;
-        scope.unhealthy += group.unhealthy;
-      }
-      return scope;
-    })
+    .map((entry) => summarizeScope(entry, membership))
     .sort(
       (a, b) =>
         collator.compare(a.server, b.server) ||
@@ -472,6 +482,55 @@ function placeNetworks(
   return { bottom, placed };
 }
 
+type ConnectGroup = (from: string, group: string, names: Iterable<string>, y1: number) => void;
+
+function placeGroupRows(
+  group: TopologyGroup,
+  top: number,
+  collapsed: boolean,
+  units: TopologyUnits,
+  connect: ConnectGroup,
+): number {
+  const { header, padTop, padBottom, row: rowSize, link } = units;
+  if (collapsed) {
+    const names = new Set(group.rows.flatMap((row) => row.networks ?? []));
+    connect(group.key, group.key, [...names].sort(), top + header / 2);
+    return header;
+  }
+
+  let height = header + padTop;
+  for (const row of group.rows) {
+    // A dependent shares its owner's line when the owner is on screen.
+    const names = row.namespace?.key ? [] : (row.networks ?? []);
+    connect(row.key, group.key, names, top + height + rowSize / 2);
+    height += rowSize + (row.namespace?.linked ? link : 0);
+  }
+  return height + padBottom;
+}
+
+function placeGroups(
+  scope: TopologyScope,
+  options: {
+    isCollapsed: TopologyLayoutOptions['isCollapsed'];
+    units: TopologyUnits;
+    big: boolean;
+  },
+  connect: ConnectGroup,
+) {
+  const { isCollapsed, units, big } = options;
+  let top = 0;
+  let bottom = 0;
+  const groups = scope.groups.map((group) => {
+    const collapsed = isCollapsed(group.key);
+    const height = placeGroupRows(group, top, collapsed, units, connect);
+    const placed = { group, top, height, collapsed };
+    bottom = top + height;
+    top = bottom + (big && collapsed ? units.closedGap : units.groupGap);
+    return placed;
+  });
+  return { groups, bottom };
+}
+
 export function layoutTopologyScope(
   scope: TopologyScope,
   {
@@ -483,7 +542,6 @@ export function layoutTopologyScope(
     fold = false,
   }: TopologyLayoutOptions,
 ): TopologyLayout {
-  const { row: rowSize, header, link, padTop, padBottom, groupGap, closedGap } = units;
   const networkKeys = new Map(networks.map((network) => [network.name, network.key]));
   const edges: TopologyEdge[] = [];
   const connect = (from: string, group: string, names: Iterable<string>, y1: number) => {
@@ -493,30 +551,7 @@ export function layoutTopologyScope(
     }
   };
 
-  let top = 0;
-  let stacksHeight = 0;
-  const groups = scope.groups.map((group) => {
-    const collapsed = isCollapsed(group.key);
-    let height: number = header;
-    if (collapsed) {
-      const names = new Set(group.rows.flatMap((row) => row.networks ?? []));
-      connect(group.key, group.key, [...names].sort(), top + header / 2);
-    } else {
-      height += padTop;
-      for (const row of group.rows) {
-        // A dependent shares its owner's line when the owner is on screen.
-        const names = row.namespace?.key ? [] : (row.networks ?? []);
-        connect(row.key, group.key, names, top + height + rowSize / 2);
-        height += rowSize + (row.namespace?.linked ? link : 0);
-      }
-      height += padBottom;
-    }
-    const placed = { group, top, height, collapsed };
-    stacksHeight = top + height;
-    top = stacksHeight + (big && collapsed ? closedGap : groupGap);
-    return placed;
-  });
-
+  const { groups, bottom: stacksHeight } = placeGroups(scope, { isCollapsed, units, big }, connect);
   const { bottom, placed } = placeNetworks(networks, edges, narrow);
   const centers = new Map(placed.map((entry) => [entry.network.key, entry.top + entry.size / 2]));
   for (const edge of edges) edge.y2 = centers.get(edge.to)!;
@@ -566,6 +601,25 @@ function traceStart(scope: TopologyScope, activeKey: string) {
   return { picked, names: new Set(picked.flatMap((entry) => entry.networks ?? [])), ids };
 }
 
+function traceNodes(
+  groups: readonly TopologyGroup[],
+  start: { picked: readonly TopologyRow[]; ids: ReadonlySet<string> },
+  targets: ReadonlySet<string>,
+  collapsed: ReadonlySet<string>,
+) {
+  const nodes = new Set(targets);
+  const standIns = new Set<string>();
+  const chosen = new Set(start.picked);
+  for (const group of groups) {
+    const closed = collapsed.has(group.key);
+    for (const row of group.rows) {
+      if (start.ids.has(row.container.id) || chosen.has(row)) nodes.add(row.key).add(group.key);
+      if (chosen.has(row)) standIns.add(closed ? group.key : (row.namespace?.key ?? row.key));
+    }
+  }
+  return { nodes, standIns };
+}
+
 /**
  * What stays at full strength while `activeKey` (a row, a network or a stack) is traced:
  * every container sharing a network with it. A dependent draws through its owner's lines,
@@ -579,21 +633,12 @@ export function traceTopology(
 ): TopologyTrace | undefined {
   const start = traceStart(scope, activeKey);
   if (!start) return undefined;
-  const { picked, names, ids } = start;
+  const { names } = start;
   const targets = new Set(
     scope.networks.filter((network) => names.has(network.name)).map((network) => network.key),
   );
 
-  const nodes = new Set(targets);
-  const standIns = new Set<string>();
-  const chosen = new Set(picked);
-  for (const group of scope.groups) {
-    const closed = collapsed.has(group.key);
-    for (const row of group.rows) {
-      if (ids.has(row.container.id) || chosen.has(row)) nodes.add(row.key).add(group.key);
-      if (chosen.has(row)) standIns.add(closed ? group.key : (row.namespace?.key ?? row.key));
-    }
-  }
+  const { nodes, standIns } = traceNodes(scope.groups, start, targets, collapsed);
 
   const own = new Set<string>();
   const peers = new Set<string>();

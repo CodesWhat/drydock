@@ -163,6 +163,8 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterServer: mockFilterServer,
       filterStack: ref(''),
       filterNetwork: ref(''),
+      filterNetworkScope: ref(''),
+      setNetworkFilter: vi.fn(),
       filterKinds: mockFilterKinds,
       filterHidePinned: ref(false),
       showFilters: ref(false),

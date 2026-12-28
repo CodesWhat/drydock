@@ -592,6 +592,8 @@ const {
   filterServer,
   filterStack,
   filterNetwork,
+  filterNetworkScope,
+  setNetworkFilter,
   filterKinds,
   filterHidePinned,
   showFilters,
@@ -655,6 +657,7 @@ const QUERY_SYNC_KEYS = new Set([
   'filterServer',
   'filterStack',
   'filterNetwork',
+  'filterNetworkScope',
   'filterLabel',
   'groupByStack',
   'group-by-label',
@@ -773,9 +776,14 @@ function applyFilterSearchFromQuery(
     filterBouncer.value = DEFAULT_FILTER_VALUE;
     filterServer.value = DEFAULT_FILTER_VALUE;
     filterStack.value = '';
-    filterNetwork.value = '';
+    setNetworkFilter('');
     filterKinds.value = [];
   }
+}
+
+function applyNetworkFilterFromQuery(nameValue: unknown, scopeValue: unknown) {
+  const name = firstQueryValue(nameValue);
+  if (name !== undefined) setNetworkFilter(name, firstQueryValue(scopeValue));
 }
 
 function applyLabelFilterFromQuery(queryValue: unknown) {
@@ -900,6 +908,7 @@ watch(
     route.query.filterServer,
     route.query.filterStack,
     route.query.filterNetwork,
+    route.query.filterNetworkScope,
     route.query.filterLabel,
     route.query.groupByStack,
     route.query['group-by-label'],
@@ -917,6 +926,7 @@ watch(
       queryFilterServer,
       queryFilterStack,
       queryFilterNetwork,
+      queryFilterNetworkScope,
       queryFilterLabel,
       queryGroupByStack,
       queryGroupLabel,
@@ -972,13 +982,7 @@ watch(
       },
       '',
     );
-    applyOptionalFilterValueFromQuery(
-      queryFilterNetwork,
-      (value) => {
-        filterNetwork.value = value;
-      },
-      '',
-    );
+    applyNetworkFilterFromQuery(queryFilterNetwork, queryFilterNetworkScope);
     applyLabelFilterFromQuery(queryFilterLabel);
     applyGroupByStackFromQuery(queryGroupByStack);
     applyGroupLabelFromQuery(queryGroupLabel, queryGroupByStack);
@@ -1026,6 +1030,9 @@ function buildSyncedRouteQuery(): Record<string, string> {
   }
   if (filterNetwork.value) {
     nextQuery.filterNetwork = filterNetwork.value;
+    if (filterNetworkScope.value) {
+      nextQuery.filterNetworkScope = filterNetworkScope.value;
+    }
   }
   const labelQuery = formatLabelFilter(
     fleet.labelKey.value,
@@ -1102,6 +1109,7 @@ watch(
     sharedNetworksOnly,
     filterStack,
     filterNetwork,
+    filterNetworkScope,
     fleet.labelKey,
     fleet.labelMatch,
     fleet.labelValue,
@@ -1207,6 +1215,7 @@ const filterSignature = computed(() =>
     filterHidePinned.value,
     filterStack.value,
     filterNetwork.value,
+    filterNetworkScope.value,
     fleet.labelKey.value,
     fleet.labelMatch.value,
     fleet.labelValue.value,
@@ -1823,6 +1832,7 @@ provide(containersViewTemplateContextKey, {
   filterServer,
   filterStack,
   filterNetwork,
+  setNetworkFilter,
   serverNames,
   filterKinds,
   filterHidePinned,
@@ -2036,7 +2046,7 @@ provide(containersViewTemplateContextKey, {
           :filtered="activeFilterCount > 0 || !!filterSearch || filterContainerIds.size > 0"
           :filter-signature="filterSignature"
           @select="selectContainer"
-          @filter-network="filterNetwork = $event"
+          @filter-network="setNetworkFilter"
           @clear-filters="clearNetworkViewFilters" />
       </template>
     </ContainersListContent>

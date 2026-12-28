@@ -230,7 +230,7 @@ function sanitizeContainers(data: Record<string, unknown>): void {
       c.filters.kind = normalizeKindFilter(c.filters.kind);
     }
     if (isRecord(c.filters)) {
-      for (const key of ['stack', 'network']) {
+      for (const key of ['stack', 'network', 'networkScope']) {
         if (typeof c.filters[key] !== 'string') delete c.filters[key];
       }
     }

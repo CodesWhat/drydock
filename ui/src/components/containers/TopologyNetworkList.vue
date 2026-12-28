@@ -26,7 +26,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [container: Container, event: MouseEvent];
-  'filter-network': [name: string];
+  'filter-network': [name: string, scope: string];
 }>();
 
 const { t } = useI18n();
@@ -153,7 +153,7 @@ function faded(row: TopologyRow) {
           class="min-w-11 justify-center"
           data-test="filter-network"
           :aria-label="t('networkTopology.filterByNetwork', { name: section.title, details: section.all })"
-          @click="emit('filter-network', section.name)" />
+          @click="emit('filter-network', section.name, scope.key)" />
       </div>
       <ul>
         <li v-for="row in section.rows" :key="row.key">

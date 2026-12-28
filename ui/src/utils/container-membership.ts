@@ -54,8 +54,11 @@ export interface ResolvedNetworks<T> {
   missing?: true;
 }
 
-const hostKey = (container: NetworkSource) =>
-  JSON.stringify([container.agent ?? '', container.watcher ?? '']);
+export function getContainerNetworkScope(
+  container: Pick<NetworkSource, 'agent' | 'watcher'>,
+): string {
+  return JSON.stringify([container.agent ?? '', container.watcher ?? '']);
+}
 
 /**
  * Resolve each container's networks, following `network_mode: container:<ref>` to the
@@ -64,14 +67,14 @@ const hostKey = (container: NetworkSource) =>
 export function createNetworkResolver<T extends NetworkSource>(containers: readonly T[]) {
   const hosts = new Map<string, T[]>();
   for (const container of containers) {
-    const key = hostKey(container);
+    const key = getContainerNetworkScope(container);
     const members = hosts.get(key);
     if (members) members.push(container);
     else hosts.set(key, [container]);
   }
 
   const find = (child: NetworkSource, reference: string) => {
-    const members = hosts.get(hostKey(child)) ?? [];
+    const members = hosts.get(getContainerNetworkScope(child)) ?? [];
     return (
       members.find((container) => container.id === reference) ??
       members.find(

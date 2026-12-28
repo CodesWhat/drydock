@@ -32,6 +32,7 @@ type ContainerFiltersContext = Pick<
   | 'filterServer'
   | 'filterStack'
   | 'filterNetwork'
+  | 'setNetworkFilter'
   | 'filterKinds'
   | 'filterHidePinned'
   | 'showFilters'

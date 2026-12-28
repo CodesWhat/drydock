@@ -188,6 +188,7 @@ const mockFilterBouncer = ref('all');
 const mockFilterServer = ref('all');
 const mockFilterStack = ref('');
 const mockFilterNetwork = ref('');
+const mockFilterNetworkScope = ref('');
 const mockFilterKinds = ref<string[]>([]);
 const mockFilterHidePinned = ref(false);
 
@@ -203,6 +204,11 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterServer: mockFilterServer,
       filterStack: mockFilterStack,
       filterNetwork: mockFilterNetwork,
+      filterNetworkScope: mockFilterNetworkScope,
+      setNetworkFilter: (name: string, scope = '') => {
+        mockFilterNetwork.value = name;
+        mockFilterNetworkScope.value = name ? scope : '';
+      },
       filterKinds: mockFilterKinds,
       filterHidePinned: mockFilterHidePinned,
       showFilters: mockShowFilters,
@@ -507,6 +513,7 @@ async function mountContainersView(
   mockFilterServer.value = 'all';
   mockFilterStack.value = '';
   mockFilterNetwork.value = '';
+  mockFilterNetworkScope.value = '';
   mockFilterKinds.value = options.initialFilterKinds ?? [];
   mockFilterHidePinned.value = false;
   mockSelectedContainer.value = null;
@@ -619,7 +626,22 @@ describe('ContainersView', () => {
       expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({
         view: 'network',
         filterNetwork: 'frontend',
+        filterNetworkScope: JSON.stringify([row.agent ?? '', row.watcher ?? '']),
       });
+    });
+
+    it('restores a scoped network URL and keeps plain-name links fleet-wide', async () => {
+      const scope = JSON.stringify(['nas', 'docker']);
+      const link = '/containers?view=network&filterNetwork=bridge';
+      const router = await withRouter(`${link}&filterNetworkScope=${encodeURIComponent(scope)}`);
+      await mountContainersView([networked()]);
+      expect(mockFilterNetwork.value).toBe('bridge');
+      expect(mockFilterNetworkScope.value).toBe(scope);
+
+      await router.push(link);
+      await flushPromises();
+      expect(mockFilterNetwork.value).toBe('bridge');
+      expect(mockFilterNetworkScope.value).toBe('');
     });
 
     it('clears the filters and a linked container list from the empty state', async () => {

@@ -358,8 +358,31 @@ describe('NetworkTopology actions and highlighting', () => {
       .element.closest('li')!
       .querySelector<HTMLElement>('[data-test="filter-network"]')!
       .click();
-    expect(wrapper.emitted('filter-network')).toEqual([['proxy']]);
+    expect(wrapper.emitted('filter-network')).toEqual([['proxy', '["","local"]']]);
   });
+
+  it.each([390, 1440])(
+    'qualifies identically named networks by agent and watcher at %ipx',
+    async (width) => {
+      windowWidth.value = width;
+      const wrapper = render([
+        container('local-web', { networks: ['bridge'] }),
+        container('nas-web', {
+          agent: 'nas',
+          watcher: 'docker2',
+          server: 'NAS',
+          networks: ['bridge'],
+        }),
+      ]);
+      for (const scope of wrapper.findAll('[data-test="scope"]')) {
+        await scope.get('[data-test="filter-network"]').trigger('click');
+      }
+      expect(wrapper.emitted('filter-network')).toEqual([
+        ['bridge', '["","local"]'],
+        ['bridge', '["nas","docker2"]'],
+      ]);
+    },
+  );
 
   it('marks the container that is open in the panel', () => {
     const wrapper = render(fleet(), { selectedId: 'db', panelOpen: true });
@@ -465,6 +488,29 @@ describe('NetworkTopology actions and highlighting', () => {
     expect(document.activeElement).toBe(target);
   });
 
+  it('keeps the opener focused when closing a sidebar that reduced the diagram width', async () => {
+    const wrapper = render();
+    resize!(900);
+    await nextTick();
+    const opener = row(wrapper, 'db').element as HTMLElement;
+    opener.focus();
+    await row(wrapper, 'db').trigger('click');
+    await wrapper.setProps({ panelOpen: true });
+    resize!(500);
+    await nextTick();
+    vi.spyOn(
+      wrapper.get('[data-test="network-topology"]').element,
+      'getBoundingClientRect',
+    ).mockReturnValue(new DOMRect(0, 0, 900, 400));
+
+    await wrapper.setProps({ panelOpen: false });
+    await flushPromises();
+
+    expect(wrapper.find('svg.topology-edges').exists()).toBe(true);
+    expect(row(wrapper, 'db').element).toBe(opener);
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('finds the row again when it was redrawn while the panel was open', async () => {
     const wrapper = render();
     await row(wrapper, 'db').trigger('click');
@@ -496,6 +542,19 @@ describe('NetworkTopology actions and highlighting', () => {
 });
 
 describe('NetworkTopology live updates', () => {
+  it('leaves focus outside the diagram during a live update', async () => {
+    const wrapper = render();
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    try {
+      outside.focus();
+      await wrapper.setProps({ containers: fleet().slice(1) });
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
+  });
+
   it('gives focus back when the browser drops it during a move', async () => {
     const containers = fleet();
     const wrapper = render(containers);
@@ -568,7 +627,7 @@ describe('NetworkTopology small screens', () => {
     expect(faded(row(wrapper, 'db'))).toBe(true);
     const section = network(wrapper, 'proxy').element.closest('section')!;
     section.querySelector<HTMLElement>('[data-test="filter-network"]')!.click();
-    expect(wrapper.emitted('filter-network')).toEqual([['proxy']]);
+    expect(wrapper.emitted('filter-network')).toEqual([['proxy', '["","local"]']]);
     await row(wrapper, 'db').trigger('click');
     expect(wrapper.emitted('select')?.[0]?.[0]).toEqual(containers[1]);
     expect(row(wrapper, 'db').attributes('aria-current')).toBe('true');
@@ -617,6 +676,10 @@ describe('NetworkTopology small screens', () => {
     resize!(400);
     await nextTick();
     expect(wrapper.find('svg.topology-edges').exists()).toBe(true);
+    vi.spyOn(
+      wrapper.get('[data-test="network-topology"]').element,
+      'getBoundingClientRect',
+    ).mockReturnValue(new DOMRect(0, 0, 400, 400));
     await wrapper.setProps({ panelOpen: false });
     expect(wrapper.find('svg.topology-edges').exists()).toBe(false);
   });
@@ -699,7 +762,7 @@ describe('NetworkTopology built-in networks and ports', () => {
   it('filters by the real network name behind a plain label', async () => {
     const wrapper = render([container('agent', { networks: ['host'] })]);
     await wrapper.get('[data-test="filter-network"]').trigger('click');
-    expect(wrapper.emitted('filter-network')).toEqual([['host']]);
+    expect(wrapper.emitted('filter-network')).toEqual([['host', '["","local"]']]);
   });
 
   it('shows the first published port and how many more', () => {

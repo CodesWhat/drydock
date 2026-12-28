@@ -39,7 +39,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [container: Container];
-  'filter-network': [name: string];
+  'filter-network': [name: string, scope: string];
   'clear-filters': [];
   'update:sharedOnly': [value: boolean];
 }>();
@@ -86,10 +86,20 @@ const scopes = computed(() =>
 const { windowWidth } = useBreakpoints();
 const measuredWidth = ref(0);
 const layoutWidth = ref(0);
-watch([measuredWidth, () => props.panelOpen], () => {
+watch(measuredWidth, () => {
   // Opening the panel narrows the page; don't swap the layout under the reader.
   if (!props.panelOpen || !layoutWidth.value) layoutWidth.value = measuredWidth.value;
 });
+watch(
+  () => props.panelOpen,
+  (open) => {
+    if (open) return;
+    // After the sidebar is removed, the last observer entry still describes its narrower layout.
+    const closedWidth = root.value?.getBoundingClientRect().width;
+    if (closedWidth) layoutWidth.value = closedWidth;
+  },
+  { flush: 'post' },
+);
 const narrow = computed(() => (layoutWidth.value || windowWidth.value) < CARD_MODE_MAX_WIDTH);
 
 let observer: ResizeObserver | undefined;
@@ -256,7 +266,7 @@ watch(
             :selected-id="selectedId"
             :indicators-of="indicatorsOf"
             @select="select"
-            @filter-network="emit('filter-network', $event)" />
+            @filter-network="(name, scope) => emit('filter-network', name, scope)" />
           <TopologyDiagram
             v-else
             :scope="scope"
@@ -267,7 +277,7 @@ watch(
             :indicators-of="indicatorsOf"
             @toggle="toggle"
             @select="select"
-            @filter-network="emit('filter-network', $event)" />
+            @filter-network="(name, scope) => emit('filter-network', name, scope)" />
         </div>
       </div>
     </template>

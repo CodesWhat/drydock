@@ -109,6 +109,7 @@ function makeTemplateContext(
     filterServer: ref('all'),
     filterStack: ref(''),
     filterNetwork: ref(''),
+    setNetworkFilter: vi.fn(),
     serverNames: computed(() => []),
     filterKinds: ref<string[]>([]),
     filterHidePinned: ref(false),
@@ -477,11 +478,13 @@ describe('ContainersListContent', () => {
     ]);
 
     search.vm.$emit('select', 'stack', 'shop');
+    filters.setNetworkFilter('proxy', 'remote-scope');
     search.vm.$emit('select', 'network', 'proxy');
     search.vm.$emit('select', 'label', 'tier=front');
     await nextTick();
     expect(filters.filterStack.value).toBe('shop');
     expect(filters.filterNetwork.value).toBe('proxy');
+    expect(filters.filterNetworkScope.value).toBe('');
     expect(filters.fleet.labelKey.value).toBe('tier');
     expect(filters.fleet.labelMatch.value).toBe('equals');
     expect(filters.fleet.labelValue.value).toBe('front');
@@ -491,10 +494,12 @@ describe('ContainersListContent', () => {
       'Equals: tier=front',
     ]);
 
+    filters.setNetworkFilter('proxy', 'remote-scope');
     await view.get('[aria-label="Remove filter: Stack: shop"]').trigger('click');
     await view.get('[aria-label="Remove filter: Network: proxy"]').trigger('click');
     expect(filters.filterStack.value).toBe('');
     expect(filters.filterNetwork.value).toBe('');
+    expect(filters.filterNetworkScope.value).toBe('');
 
     search.vm.$emit('select', 'label', 'tier');
     await nextTick();

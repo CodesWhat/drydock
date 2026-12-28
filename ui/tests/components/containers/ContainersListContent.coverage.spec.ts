@@ -93,6 +93,7 @@ function makeContext(
     filterServer: ref('all'),
     filterStack: ref(''),
     filterNetwork: ref(''),
+    setNetworkFilter: vi.fn(),
     serverNames: computed(() => ['host-a']),
     filterKinds: ref<string[]>([]),
     filterHidePinned: ref(false),

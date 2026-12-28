@@ -2,7 +2,11 @@ import { computed, type Ref, ref, watch } from 'vue';
 import { preferences } from '../preferences/store';
 import { normalizeKindFilter } from '../preferences/validators';
 import type { Container } from '../types/container';
-import { createNetworkResolver, getContainerStack } from '../utils/container-membership';
+import {
+  createNetworkResolver,
+  getContainerNetworkScope,
+  getContainerStack,
+} from '../utils/container-membership';
 import { matchesHidePinnedFilter } from '../utils/hide-pinned';
 import { useFleetDimensions } from './useFleetDimensions';
 
@@ -17,6 +21,7 @@ interface ContainerFilterCriteria {
   /** '' means all. */
   stack: string;
   network: string;
+  networkScope: string;
   /** A container's networks, including ones borrowed from another container. */
   networksOf: (container: Container) => string[] | undefined;
   /** Selected update kinds; empty means all containers. */
@@ -33,6 +38,7 @@ interface PersistedFilterRefs {
   server: Ref<string>;
   stack: Ref<string>;
   network: Ref<string>;
+  networkScope: Ref<string>;
   kinds: Ref<string[]>;
 }
 
@@ -43,6 +49,7 @@ interface PersistedFilterValues {
   server: string;
   stack: string;
   network: string;
+  networkScope: string;
   kinds: string[];
 }
 
@@ -54,6 +61,7 @@ function getPersistedFilterValues(filters: PersistedFilterRefs): PersistedFilter
     server: filters.server.value,
     stack: filters.stack.value,
     network: filters.network.value,
+    networkScope: filters.networkScope.value,
     kinds: [...filters.kinds.value],
   };
 }
@@ -65,6 +73,7 @@ function persistFilterValues(values: PersistedFilterValues): void {
   preferences.containers.filters.server = values.server;
   preferences.containers.filters.stack = values.stack;
   preferences.containers.filters.network = values.network;
+  preferences.containers.filters.networkScope = values.networkScope;
   preferences.containers.filters.kind = values.kinds;
 }
 
@@ -75,6 +84,7 @@ function clearPersistedFilterRefs(filters: PersistedFilterRefs): void {
   filters.server.value = DEFAULT_FILTER_VALUE;
   filters.stack.value = '';
   filters.network.value = '';
+  filters.networkScope.value = '';
   filters.kinds.value = [];
 }
 
@@ -97,7 +107,11 @@ function matchesStackFilter(container: Container, stack: string): boolean {
 }
 
 function matchesNetworkFilter(container: Container, criteria: ContainerFilterCriteria): boolean {
-  return !criteria.network || !!criteria.networksOf(container)?.includes(criteria.network);
+  if (!criteria.network) return true;
+  if (criteria.networkScope && getContainerNetworkScope(container) !== criteria.networkScope) {
+    return false;
+  }
+  return !!criteria.networksOf(container)?.includes(criteria.network);
 }
 
 function matchesSingleKind(container: Container, selectedKind: string): boolean {
@@ -148,6 +162,7 @@ export function useContainerFilters(containers: Ref<Container[]>) {
   const filterServer = ref(preferences.containers.filters.server);
   const filterStack = ref(preferences.containers.filters.stack);
   const filterNetwork = ref(preferences.containers.filters.network);
+  const filterNetworkScope = ref(preferences.containers.filters.networkScope);
   // Normalised on read so a legacy string value (older saved preferences) still works.
   const filterKinds = ref<string[]>(normalizeKindFilter(preferences.containers.filters.kind));
   const filterHidePinned = ref(preferences.containers.filters.hidePinned);
@@ -159,6 +174,7 @@ export function useContainerFilters(containers: Ref<Container[]>) {
     server: filterServer,
     stack: filterStack,
     network: filterNetwork,
+    networkScope: filterNetworkScope,
     kinds: filterKinds,
   };
 
@@ -194,6 +210,7 @@ export function useContainerFilters(containers: Ref<Container[]>) {
       server: filterServer.value,
       stack: filterStack.value,
       network: filterNetwork.value,
+      networkScope: filterNetworkScope.value,
       networksOf: (container) => resolve(container).networks,
       kinds: filterKinds.value,
       hidePinned: filterHidePinned.value,
@@ -202,6 +219,11 @@ export function useContainerFilters(containers: Ref<Container[]>) {
       (container) => matchesContainerFilters(container, criteria) && fleet.matches(container),
     );
   });
+
+  function setNetworkFilter(name: string, scope = '') {
+    filterNetwork.value = name;
+    filterNetworkScope.value = name ? scope : '';
+  }
 
   function clearFilters() {
     fleet.clearFilters();
@@ -219,6 +241,8 @@ export function useContainerFilters(containers: Ref<Container[]>) {
     filterServer,
     filterStack,
     filterNetwork,
+    filterNetworkScope,
+    setNetworkFilter,
     filterKinds,
     filterHidePinned,
     showFilters,

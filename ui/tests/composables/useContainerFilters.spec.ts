@@ -555,20 +555,61 @@ describe('useContainerFilters', () => {
       expect(names(filters.filteredContainers.value)).toEqual(['web', 'old']);
     });
 
+    it('filters one host and watcher even when other scopes use the same network name', async () => {
+      const list = fleet();
+      list.value.push(
+        makeContainer({
+          id: 'remote',
+          name: 'remote',
+          agent: 'nas',
+          watcher: 'docker',
+          details: { ports: [], volumes: [], env: [], labels: [], networks: ['proxy'] },
+        }),
+        makeContainer({
+          id: 'other-watcher',
+          name: 'other-watcher',
+          agent: 'nas',
+          watcher: 'docker2',
+          details: { ports: [], volumes: [], env: [], labels: [], networks: ['proxy'] },
+        }),
+      );
+      const { useContainerFilters } = await import('@/composables/useContainerFilters');
+      const filters = useContainerFilters(list);
+      filters.setNetworkFilter('proxy', '["nas","docker"]');
+      expect(names(filters.filteredContainers.value)).toEqual(['remote']);
+
+      filters.setNetworkFilter('proxy');
+      expect(names(filters.filteredContainers.value)).toEqual([
+        'web',
+        'graf',
+        'remote',
+        'other-watcher',
+      ]);
+      filters.setNetworkFilter('proxy', '["nas","docker2"]');
+      filters.clearFilters();
+      expect(filters.filterNetworkScope.value).toBe('');
+      expect(filters.filteredContainers.value).toHaveLength(5);
+    });
+
     it('persists and restores both', async () => {
       const filters = await load();
       const { flushPreferences } = await import('@/preferences/store');
       filters.filterStack.value = 'shop';
-      filters.filterNetwork.value = 'proxy';
+      filters.setNetworkFilter('proxy', '["nas","docker"]');
       await nextTick();
       flushPreferences();
       const raw = JSON.parse(localStorage.getItem('dd-preferences') ?? '{}');
-      expect(raw.containers.filters).toMatchObject({ stack: 'shop', network: 'proxy' });
+      expect(raw.containers.filters).toMatchObject({
+        stack: 'shop',
+        network: 'proxy',
+        networkScope: '["nas","docker"]',
+      });
 
       vi.resetModules();
       const restored = await load();
       expect(restored.filterStack.value).toBe('shop');
       expect(restored.filterNetwork.value).toBe('proxy');
+      expect(restored.filterNetworkScope.value).toBe('["nas","docker"]');
     });
   });
 });
