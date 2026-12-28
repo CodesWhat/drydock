@@ -8,6 +8,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Security
+
+- Update axios to 1.22.0 and cron-parser to 5.10.1 for CVE-2026-139876, CVE-2026-144616 and CVE-2026-137058. parse5 and domutils are updated in build and test tooling.
+
+### Documentation
+
+- The WUD migration commands now run in a disposable container that can see your files. The sockguard and Portwing Compose examples start as written.
+- The README is shorter, and says that automatic rollback and image scanning need a setting.
+
 ## [1.9.0] - 2026-12-27
 
 Promotes `1.9.0-rc.15` to GA unchanged. The image keeps its RC15 build identity.

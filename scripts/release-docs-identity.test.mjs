@@ -322,7 +322,7 @@ test('v1.9.0 is stable and v1.8.1 remains in the release history', () => {
   assert.ok(updates.includes('GHSA-37g9-w4hg-h9qr'));
   assert.ok(updates.includes('`DD_EXPERIMENTAL_PORTWING=false`'));
   assert.ok(quickstart.includes('| `1.8.1` | Immutable exact GA release'));
-  assert.ok(readme.includes('**Stable release: [v1.9.0]'));
+  assert.ok(readme.includes('| **v1.9** | Stable |'));
   assert.ok(changelog.includes('## [1.8.1] - 2026-12-14'));
   assert.ok(changelog.includes('## [1.8.0] - 2026-12-07'));
   assert.ok(
@@ -722,7 +722,7 @@ test('v1.6 fail-closed upgrade docs preserve public auth routes and health seman
   const changelog = read('CHANGELOG.md');
   const deprecations = read('DEPRECATIONS.md');
 
-  for (const document of [readme, changelog, deprecations]) {
+  for (const document of [changelog, deprecations]) {
     assert.match(document, /protected API requests? (?:are rejected with|return) `401`/u);
     assert.match(
       document,
@@ -732,10 +732,10 @@ test('v1.6 fail-closed upgrade docs preserve public auth routes and health seman
     assert.doesNotMatch(document, BROAD_401_CLAIM);
   }
 
-  assert.match(
-    readme,
-    /The SPA shell may still load, but it cannot read protected application data/u,
-  );
+  // The README only points at DEPRECATIONS.md, but it must not overstate the 401.
+  assert.match(readme, /protected API requests return `401`/u);
+  assert.match(readme, /\[`DEPRECATIONS\.md`\]\(DEPRECATIONS\.md\)/u);
+  assert.doesNotMatch(readme, BROAD_401_CLAIM);
   assert.match(deprecations, /the process continues running/u);
   assert.doesNotMatch(deprecations, /refusing to serve/u);
 });
@@ -747,9 +747,8 @@ test('security policy distinguishes stable and prerelease support', () => {
     security.includes('| Latest stable release (v1.9.0, GA 2026-12-27) | :white_check_mark: |'),
   );
   assert.ok(security.includes('| Previous stable release (v1.8.2) | :white_check_mark: |'));
-  assert.match(security, /Support for the v1\.7 line ends when v1\.8\.2 ships/u);
   assert.ok(
-    security.includes('Until v1.8.2 ships, v1.8.1 remains stable and v1.7.1 remains supported.'),
+    security.includes('Support for the v1.7 line ended when v1.8.2 shipped on 2026-12-27.'),
   );
   assert.ok(read('content/docs/current/quickstart/index.mdx').includes('Before using these tags'));
   assert.match(security, /Latest stable release/u);
@@ -757,6 +756,14 @@ test('security policy distinguishes stable and prerelease support', () => {
   assert.doesNotMatch(security, /v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
   assert.doesNotMatch(security, /\|\s*latest\s*\|/iu);
+});
+
+test('release notes explain the v1.8.0 Portwing workaround and when to remove it', () => {
+  const changelog = read('CHANGELOG.md');
+  const release = (version) => changelog.split(`\n## [${version}]`)[1]?.split('\n## [')[0] ?? '';
+  assert.match(release('1.8.0'), /unauthenticated client can crash the process/u);
+  assert.match(release('1.8.0'), /DD_EXPERIMENTAL_PORTWING=false/u);
+  assert.match(release('1.8.1'), /DD_EXPERIMENTAL_PORTWING=false[^\n]*remove it after upgrading/u);
 });
 
 test('current and archived release examples use consistent tags, filenames, dates, and anchors', () => {

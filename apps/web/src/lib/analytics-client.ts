@@ -5,6 +5,7 @@ import {
   getAnalyticsConfig,
   getSurface,
   isAllowedCta,
+  isTestVisit,
   POSTHOG_API_HOST,
   POSTHOG_UI_HOST,
   PRODUCTION_ORIGIN,
@@ -84,14 +85,16 @@ type AnalyticsRuntimeOptions = {
   routes: ReadonlySet<string>;
   hasPrivacySignal: () => boolean;
   loadPostHog: () => Promise<PostHogClient>;
+  readSearch?: () => string;
 };
 
 export function createPostHogOptions(
   token: string,
   routes: ReadonlySet<string>,
   privacySignalSet: () => boolean = readPrivacySignal,
+  testVisit = false,
 ): PostHogOptions {
-  const sanitize = createBeforeSend(token, routes);
+  const sanitize = createBeforeSend(token, routes, testVisit);
   return {
     api_host: POSTHOG_API_HOST,
     ui_host: POSTHOG_UI_HOST,
@@ -130,12 +133,19 @@ export function createPostHogOptions(
   };
 }
 
+function readLocationSearch(): string {
+  return typeof window === "undefined" ? "" : (window.location?.search ?? "");
+}
+
 export function createAnalyticsRuntime({
   env,
   routes,
   hasPrivacySignal: privacySignalSet,
   loadPostHog,
+  readSearch = readLocationSearch,
 }: AnalyticsRuntimeOptions) {
+  // Read once and kept in memory only: client-side navigation drops the query.
+  const testVisit = isTestVisit(readSearch());
   let state: "idle" | "loading" | "ready" | "disabled" = "idle";
   let client: PostHogClient | null = null;
   let initialization: Promise<void> | null = null;
@@ -192,7 +202,7 @@ export function createAnalyticsRuntime({
       .then((loadedClient) => {
         loadedClient.init(
           config.token,
-          createPostHogOptions(config.token, routes, privacySignalSet),
+          createPostHogOptions(config.token, routes, privacySignalSet, testVisit),
         );
         client = loadedClient;
         state = "ready";

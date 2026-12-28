@@ -19,7 +19,7 @@ function listFiles(root) {
     .sort();
 }
 
-test('v1.6 archive preserves GA bytes except its exact settings migration erratum', () => {
+test('v1.6 archive preserves GA bytes except its exact errata', () => {
   assert.deepEqual(provenance, {
     version: 'v1.6',
     sourceCommit: 'd0f015a38eb2b15fcf634681bd14dfa1568f5fa9',
@@ -57,8 +57,29 @@ test('v1.6 archive preserves GA bytes except its exact settings migration erratu
     archivedFiles,
     [...sourceEntries.map(([path]) => path), 'changelog/index.mdx'].sort(),
   );
+  const errata = JSON.parse(readFileSync('content/docs/v1.6-errata.json', 'utf8'));
+  assert.equal(errata.changes.length, 8);
+  assert.deepEqual(
+    [...new Set(errata.changes.map((entry) => entry.path))],
+    ['guides/security/index.mdx', 'configuration/agents/index.mdx'],
+  );
   for (const [path, sourceBlob] of sourceEntries) {
-    if (path === 'deprecations/index.mdx') {
+    const changes = errata.changes.filter((entry) => entry.path === path);
+    if (changes.length > 0) {
+      const lines = execFileSync('git', ['show', sourceBlob], { encoding: 'utf8' }).match(
+        /[^\n]*\n|[^\n]+$/g,
+      );
+      for (const change of changes.sort((a, b) => b.startLine - a.startLine)) {
+        const before = lines.slice(change.startLine - 1, change.endLine).join('');
+        assert.equal(createHash('sha256').update(before).digest('hex'), change.beforeSha256, path);
+        lines.splice(
+          change.startLine - 1,
+          change.endLine - change.startLine + 1,
+          change.replacement,
+        );
+      }
+      assert.equal(readFileSync(join(archiveRoot, path), 'utf8'), lines.join(''), path);
+    } else if (path === 'deprecations/index.mdx') {
       const original = execFileSync('git', ['show', sourceBlob], { encoding: 'utf8' });
       const paragraph =
         'The `PUT` method on `/api/v1/settings` is a compatibility alias for `PATCH`. Responses include `Deprecation` and `Sunset` HTTP headers.';
@@ -121,7 +142,6 @@ test('v1.7 archive preserves the promoted rc.7 source with exact release and cre
   assert.ok(readFileSync('content/docs/README.md', 'utf8').includes(record.sourceTag));
   for (const locale of ['', '.de', '.es', '.fr', '.pl', '.pt-BR', '.tr', '.zh-CN']) {
     const readme = readFileSync(`README${locale}.md`, 'utf8');
-    assert.ok(readme.includes(record.sourceTag.slice(1)));
     assert.ok(!readme.includes('1.7.1-rc.6'));
   }
   assert.equal(
@@ -154,8 +174,8 @@ test('v1.7 archive preserves the promoted rc.7 source with exact release and cre
     [...sourceFiles.map(([path]) => path), 'changelog/index.mdx'].sort(),
   );
   const errata = JSON.parse(readFileSync('content/docs/v1.7-errata.json', 'utf8'));
-  assert.equal(errata.changes.length, 22);
-  assert.equal(new Set(errata.changes.map((entry) => entry.path)).size, 11);
+  assert.equal(errata.changes.length, 30);
+  assert.equal(new Set(errata.changes.map((entry) => entry.path)).size, 13);
   for (const [path, blob] of sourceFiles) {
     const changes = errata.changes.filter((entry) => entry.path === path);
     if (changes.length === 0) {
@@ -192,7 +212,7 @@ test('v1.7 archive preserves the promoted rc.7 source with exact release and cre
   assert.ok(!config.includes('!content/docs/v1.7-errata.json'));
 });
 
-test('v1.8 archive preserves the published v1.8.0 GA docs byte for byte', () => {
+test('v1.8 archive preserves the published v1.8.0 GA docs with exact errata', () => {
   const record = JSON.parse(readFileSync('content/docs/v1.8-provenance.json', 'utf8'));
   const root = 'content/docs/v1.8';
   assert.equal(record.version, 'v1.8');
@@ -217,8 +237,26 @@ test('v1.8 archive preserves the published v1.8.0 GA docs byte for byte', () => 
     listFiles(root).map((path) => relative(root, path)),
     [...sourceFiles.map(([path]) => path), 'changelog/index.mdx'].sort(),
   );
+  const errata = JSON.parse(readFileSync('content/docs/v1.8-errata.json', 'utf8'));
+  const sourcePaths = new Set(sourceFiles.map(([path]) => path));
+  for (const { path } of errata.changes) {
+    assert.ok(sourcePaths.has(path), path);
+  }
   for (const [path, blob] of sourceFiles) {
-    assert.equal(git('hash-object', join(root, path)), blob, path);
+    const changes = errata.changes.filter((entry) => entry.path === path);
+    const lines = execFileSync('git', ['show', blob], { encoding: 'utf8' }).match(
+      /[^\n]*\n|[^\n]+$/g,
+    );
+    for (const change of changes.sort((a, b) => b.startLine - a.startLine)) {
+      const before = lines.slice(change.startLine - 1, change.endLine).join('');
+      assert.equal(createHash('sha256').update(before).digest('hex'), change.beforeSha256, path);
+      lines.splice(change.startLine - 1, change.endLine - change.startLine + 1, change.replacement);
+    }
+    assert.equal(
+      readFileSync(join(root, path), 'utf8'),
+      lines.join('').replaceAll(errata.imagePin.from, errata.imagePin.to),
+      path,
+    );
   }
   const changelog = readFileSync(join(root, 'changelog/index.mdx'));
   assert.doesNotMatch(changelog.toString('utf8'), /^## \[Unreleased\]|^\[Unreleased\]:/mu);
