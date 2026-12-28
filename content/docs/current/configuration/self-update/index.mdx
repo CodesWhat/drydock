@@ -155,6 +155,8 @@ services:
 
 During an infrastructure update, the helper container runs Drydock's own currently-running image, resolved to the same name the Docker daemon has locally (for example `codeswhat/drydock:1.6.0` on Docker Hub installs). No extra image pull happens for the helper — the image is already present on the host running Drydock. The image is taken from Drydock's own container, matched by its container ID. Containers reported by remote agents are never used as the source, and if Drydock can't identify its own container it only falls back to a single local Drydock container, never a guess between several.
 
+Drydock doesn't need its own Docker socket mount for this. Through a proxy, it starts the helper only after it finds its own container on the Docker host behind the proxy. It looks for a container ID that starts with its hostname, so don't set `hostname` on the Drydock container. If it can't find itself, it refuses the update before changing anything.
+
 ## Restart recovery
 
 For ordinary container updates, restart recovery depends on which phase was interrupted:

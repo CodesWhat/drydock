@@ -19,8 +19,10 @@ import type {
   SelfUpdateContainerRef,
   SelfUpdateContainerSpec,
   SelfUpdateCreatedContainer,
+  SelfUpdateCurrentContainer,
   SelfUpdateDockerApi,
   SelfUpdateExecutionContext,
+  SelfUpdateHelperAccessSpec,
   SelfUpdateHelperContainer,
   SelfUpdateHelperContainerCreateOptions,
   SelfUpdateLogger,
@@ -128,8 +130,8 @@ const ROOT_BREAK_GLASS_ENV_KEYS = ['DD_RUN_AS_ROOT', 'DD_ALLOW_INSECURE_ROOT'] a
  * refuses implicit root mode and exits 1 unless both variables say true. Read from
  * the inspected spec rather than process.env so an agent-side spawn works the same.
  */
-function resolveRootBreakGlassHelperEnv(currentContainerSpec: SelfUpdateContainerSpec): string[] {
-  const parentEnv = currentContainerSpec.Config?.Env;
+function resolveRootBreakGlassHelperEnv(spec: SelfUpdateHelperAccessSpec | undefined): string[] {
+  const parentEnv = spec?.Config?.Env;
   if (!Array.isArray(parentEnv)) {
     return [];
   }
@@ -155,7 +157,7 @@ function resolveRootBreakGlassHelperEnv(currentContainerSpec: SelfUpdateContaine
  * The helper runs the same image, and on the hardened image it starts as a
  * non-root user, so it only reaches the Docker socket through these groups.
  */
-function resolveHelperGroupAdd(spec: SelfUpdateContainerSpec | undefined): string[] | undefined {
+function resolveHelperGroupAdd(spec: SelfUpdateHelperAccessSpec | undefined): string[] | undefined {
   const groupAdd = spec?.HostConfig?.GroupAdd;
   if (!Array.isArray(groupAdd)) {
     return undefined;
@@ -164,6 +166,29 @@ function resolveHelperGroupAdd(spec: SelfUpdateContainerSpec | undefined): strin
     (group): group is string => typeof group === 'string' && group.length > 0,
   );
   return groups.length > 0 ? groups : undefined;
+}
+
+/** Only the break-glass pair and the groups of a spec, so no other setting travels further. */
+function pickHelperAccessSpec(
+  spec: SelfUpdateHelperAccessSpec,
+): SelfUpdateHelperAccessSpec | undefined {
+  const env = resolveRootBreakGlassHelperEnv(spec);
+  const groups = resolveHelperGroupAdd(spec);
+  if (env.length === 0 && !groups) {
+    return undefined;
+  }
+  return { Config: { Env: env }, HostConfig: { GroupAdd: groups } };
+}
+
+function mergeRootBreakGlassHelperEnv(specs: (SelfUpdateHelperAccessSpec | undefined)[]): string[] {
+  return specs.map(resolveRootBreakGlassHelperEnv).find((env) => env.length > 0) ?? [];
+}
+
+function mergeHelperGroupAdd(
+  specs: (SelfUpdateHelperAccessSpec | undefined)[],
+): string[] | undefined {
+  const groups = new Set(specs.flatMap((spec) => resolveHelperGroupAdd(spec) ?? []));
+  return groups.size > 0 ? [...groups] : undefined;
 }
 
 function isHelperAlreadyGoneError(error: unknown): boolean {
@@ -209,6 +234,9 @@ type HelperRecoveryOutcome =
   | { kind: 'completion'; completion: SelfUpdateHelperCompletion };
 
 class ObservedHelperTerminalError extends Error {}
+
+// The inspect request itself failed, which says nothing about the helper.
+class HelperInspectUnavailableError extends Error {}
 
 function getEnvironmentKey(entry: string): string {
   return entry.slice(0, entry.indexOf('='));
@@ -268,7 +296,12 @@ async function reconcileHelperContainer(
       timeoutMs,
       (abortSignal) => container.inspect!({ abortSignal }),
       abortController,
-    );
+    ).catch((error: unknown) => {
+      if (isHelperAlreadyGoneError(error)) {
+        throw error;
+      }
+      throw new HelperInspectUnavailableError(getErrorMessage(error));
+    });
     if (!recoveredHelperIdentityMatches(inspect, expectedIdentity)) {
       throw new Error('recovered helper identity does not match the requested transition');
     }
@@ -351,6 +384,96 @@ async function detectEarlyHelperExit(
     }
     return undefined;
   }
+}
+
+/** The helper found after a lost start response, or the start error once it is not running. */
+async function requireRunningHelper(
+  reconciled: ReconciledHelperContainer | null | undefined,
+  startError: unknown,
+  operationId: string,
+): Promise<SelfUpdateHelperContainer> {
+  if (reconciled?.running) {
+    return reconciled.container;
+  }
+  if (reconciled) {
+    try {
+      await reconciled.container.remove({ force: true });
+    } catch (removeError: unknown) {
+      if (!isHelperAlreadyGoneError(removeError)) {
+        throw new RetainSelfUpdateLifecycleError(
+          operationId,
+          `Self-update helper stopped but removal failed: ${getErrorMessage(removeError)}`,
+        );
+      }
+    }
+  }
+  throw startError;
+}
+
+interface DeadHelperContext {
+  helperContainer: SelfUpdateHelperContainer;
+  newContainer: SelfUpdateCreatedContainer;
+  currentContainer: SelfUpdateCurrentContainer;
+  oldName: string;
+  logContainer: SelfUpdateLogger;
+}
+
+async function rollBackDeadHelper(reason: string, context: DeadHelperContext): Promise<never> {
+  const { helperContainer, newContainer, currentContainer, oldName, logContainer } = context;
+  logContainer.warn(`Self-update ${reason}, rolling back`);
+  try {
+    await newContainer.remove({ force: true });
+  } catch {
+    // best effort
+  }
+  // A restart policy rules out AutoRemove: drop the dead helper so Docker stops
+  // restarting it against a transition that is already rolled back.
+  try {
+    await helperContainer.remove({ force: true });
+  } catch {
+    // best effort, a helper that is already gone needs no removal
+  }
+  await currentContainer.rename({ name: oldName });
+  throw new Error(`Self-update ${reason}`);
+}
+
+/**
+ * Why an observed helper is dead, but only while the old container is proven to
+ * still be running. Otherwise the helper may already have taken over.
+ */
+async function findHelperDeadBeforeTakeover(
+  { helperContainer, currentContainer }: DeadHelperContext,
+  { delayMs, apiTimeoutMs }: { delayMs: number; apiTimeoutMs: number },
+): Promise<string | undefined> {
+  const reason = await detectEarlyHelperExit(helperContainer, delayMs);
+  if (!reason || typeof currentContainer.inspect !== 'function') {
+    return undefined;
+  }
+  try {
+    const inspect = await runBoundedHelperRequest(
+      'Self-update old container inspect request',
+      apiTimeoutMs,
+      (abortSignal) => currentContainer.inspect!({ abortSignal }),
+    );
+    return inspect.State?.Running === true ? reason : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type ObservedHelperOutcome =
+  | { completion: SelfUpdateHelperCompletion; deadHelperReason?: undefined }
+  | { completion?: undefined; deadHelperReason: string };
+
+function raceCompletionAgainstDeadHelper(
+  completionPromise: Promise<SelfUpdateHelperCompletion>,
+  deadHelper: Promise<string | undefined>,
+): Promise<ObservedHelperOutcome> {
+  const completed = completionPromise.then((completion): ObservedHelperOutcome => ({ completion }));
+  return Promise.race([
+    completed,
+    deadHelper.then((deadHelperReason) => (deadHelperReason ? { deadHelperReason } : completed)),
+  ]);
 }
 
 type HelperDockerConnection =
@@ -517,8 +640,10 @@ async function executeSelfUpdateTransition(
     };
   }
 
+  // An observed helper runs the controller's image against the target's socket.
+  const accessSpecs = [currentContainerSpec, observedHelperRuntime?.controllerSpec];
   const helperGroupAdd =
-    connection.mode === 'socket' ? resolveHelperGroupAdd(currentContainerSpec) : undefined;
+    connection.mode === 'socket' ? mergeHelperGroupAdd(accessSpecs) : undefined;
   if (helperGroupAdd) {
     hostConfig = { ...hostConfig, GroupAdd: helperGroupAdd };
   }
@@ -628,7 +753,7 @@ async function executeSelfUpdateTransition(
     Env: [
       ...baseEnv,
       ...tcpEnv,
-      ...resolveRootBreakGlassHelperEnv(currentContainerSpec),
+      ...mergeRootBreakGlassHelperEnv(accessSpecs),
       ...(observeHelperCompletion ? [] : [`DD_SELF_UPDATE_HELPER_NAME=${helperName}`]),
     ],
     Labels: {
@@ -679,6 +804,17 @@ async function executeSelfUpdateTransition(
       if (inspectError instanceof ObservedHelperTerminalError) {
         throw inspectError;
       }
+      // The helper may already have stopped the proxy this inspect goes through.
+      if (
+        phase === 'start' &&
+        observeHelperCompletion &&
+        inspectError instanceof HelperInspectUnavailableError
+      ) {
+        logContainer.warn(
+          `Self-update helper start could not be verified, waiting for its completion (${inspectError.message})`,
+        );
+        return { kind: 'unverified' as const, reconciled: undefined };
+      }
       throw new RetainSelfUpdateLifecycleError(
         selfUpdateOperationId,
         `Self-update helper ${phase} response was uncertain and reconciliation failed: ${getErrorMessage(inspectError)}`,
@@ -725,24 +861,14 @@ async function executeSelfUpdateTransition(
       } catch (startError: unknown) {
         const recovery = await recoverHelper('start');
         if (recovery.kind === 'completion') return recovery.result;
-        const { reconciled } = recovery;
-        if (!reconciled?.running) {
-          if (reconciled) {
-            try {
-              await reconciled.container.remove({ force: true });
-            } catch (removeError: unknown) {
-              if (!isHelperAlreadyGoneError(removeError)) {
-                throw new RetainSelfUpdateLifecycleError(
-                  selfUpdateOperationId,
-                  `Self-update helper stopped but removal failed: ${getErrorMessage(removeError)}`,
-                );
-              }
-            }
-          }
-          throw startError;
+        if (recovery.kind === 'helper') {
+          helperContainer = await requireRunningHelper(
+            recovery.reconciled,
+            startError,
+            selfUpdateOperationId,
+          );
+          logContainer.info('Self-update helper is running after its start response was lost');
         }
-        helperContainer = reconciled.container;
-        logContainer.info('Self-update helper is running after its start response was lost');
       }
     }
   } catch (e: unknown) {
@@ -762,10 +888,28 @@ async function executeSelfUpdateTransition(
     throw e;
   }
 
+  const deadHelperContext: DeadHelperContext = {
+    helperContainer,
+    newContainer,
+    currentContainer,
+    oldName,
+    logContainer,
+  };
+  const helperExitCheckDelayMs = dependencies.helperExitCheckDelayMs ?? HELPER_EXIT_CHECK_DELAY_MS;
   if (observeHelperCompletion) {
+    let deadHelperReason: string;
     try {
-      const completion = await getObservedCompletionPromise()!;
-      return acceptObservedHelperCompletion(completion, logContainer);
+      const outcome = await raceCompletionAgainstDeadHelper(
+        getObservedCompletionPromise()!,
+        findHelperDeadBeforeTakeover(deadHelperContext, {
+          delayMs: helperExitCheckDelayMs,
+          apiTimeoutMs: helperApiTimeoutMs,
+        }),
+      );
+      if (outcome.deadHelperReason === undefined) {
+        return acceptObservedHelperCompletion(outcome.completion, logContainer);
+      }
+      deadHelperReason = outcome.deadHelperReason;
     } catch (error: unknown) {
       if (!getErrorMessage(error).startsWith('Observed self-update helper completion timed out')) {
         throw error;
@@ -784,27 +928,15 @@ async function executeSelfUpdateTransition(
       }
       throw error;
     }
+    try {
+      return await rollBackDeadHelper(deadHelperReason, deadHelperContext);
+    } finally {
+      clearObservedCompletionWait();
+    }
   } else {
-    const earlyExitReason = await detectEarlyHelperExit(
-      helperContainer,
-      dependencies.helperExitCheckDelayMs ?? HELPER_EXIT_CHECK_DELAY_MS,
-    );
+    const earlyExitReason = await detectEarlyHelperExit(helperContainer, helperExitCheckDelayMs);
     if (earlyExitReason) {
-      logContainer.warn(`Self-update ${earlyExitReason}, rolling back`);
-      try {
-        await newContainer.remove({ force: true });
-      } catch {
-        // best effort
-      }
-      // No AutoRemove under a restart policy: drop the dead helper so Docker stops
-      // restarting it against a transition that is already rolled back.
-      try {
-        await helperContainer.remove({ force: true });
-      } catch {
-        // best effort, a helper that is already gone needs no removal
-      }
-      await currentContainer.rename({ name: oldName });
-      throw new Error(`Self-update ${earlyExitReason}`);
+      await rollBackDeadHelper(earlyExitReason, deadHelperContext);
     }
   }
 
@@ -815,6 +947,7 @@ async function executeSelfUpdateTransition(
 export {
   executeSelfUpdateTransition,
   findDockerSocketBind,
+  pickHelperAccessSpec,
   resolveHelperDockerConnection,
   validateTcpDockerHost,
 };

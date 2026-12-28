@@ -66,6 +66,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Drydock can update its own socket proxy again when the proxy is its only connection to Docker. Since 1.8.0, a container labeled `dd.update.mode=infrastructure` needed a watcher with a direct Docker socket, so the setup in the docs failed with `requires one direct local Docker watcher` ([#2015](https://github.com/CodesWhat/drydock/issues/2015)). Drydock first checks that it runs on the Docker host behind the proxy.
+- When the helper that updates an infrastructure container can't start, Drydock now puts the old container's name back within seconds instead of leaving it renamed.
 - A pull that failed partway was reported as a success and the container was recreated from the old image. It now fails as `pull-failed` before the container is touched, and a pull response that is cut short no longer counts as a success. This also covers scanner image pulls and containers on Portwing Edge agents. Rate limit waits in GHCR's format are read correctly. ([#2005](https://github.com/CodesWhat/drydock/issues/2005))
 - An update no longer counts as successful when the new container is crash-looping under a restart policy. This covers Docker, Docker Compose, Portainer and Drydock's own update, and the old container is put back. A container that restarts once and then stays up still passes, and a rollback counts as failed when the restored container doesn't stay up.
 - When Drydock finishes an update that was interrupted, it no longer removes the old container unless the new one checks out. If the new one never started, stopped or is unhealthy, the old container is put back. If only the new one is left, it must be running and healthy to count as a success.
