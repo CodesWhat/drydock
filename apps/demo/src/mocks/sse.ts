@@ -37,6 +37,15 @@ export class FakeEventSource {
       this.readyState = FakeEventSource.OPEN;
       this.onopen?.(new Event('open'));
 
+      if (this.url.includes('/builds/') && this.url.includes('/log/stream')) {
+        this.unsubscribe = subscribeDemoEvents((type, id) => {
+          if (type === 'build-ended' && this.url.includes(`/builds/${id}/`))
+            this.dispatch('end', '{}');
+        });
+        this.timer = setTimeout(() => this.dispatch('end', '{}'), 5000);
+        return;
+      }
+
       // Fire dd:connected immediately with a client ID
       this.dispatch(
         'dd:connected',
