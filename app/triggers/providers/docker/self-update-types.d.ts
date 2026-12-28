@@ -32,7 +32,7 @@ export interface SelfUpdateContainerSpec {
 
 export interface SelfUpdateCurrentContainer {
   rename: (options: { name: string }) => Promise<void>;
-  inspect?: () => Promise<{ State?: { Running?: boolean } }>;
+  inspect?: (options?: { abortSignal?: AbortSignal }) => Promise<{ State?: { Running?: boolean } }>;
 }
 
 export interface SelfUpdateCreatedContainer {

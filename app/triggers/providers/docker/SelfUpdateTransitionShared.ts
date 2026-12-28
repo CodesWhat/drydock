@@ -453,7 +453,7 @@ async function findHelperDeadBeforeTakeover(
     const inspect = await runBoundedHelperRequest(
       'Self-update old container inspect request',
       apiTimeoutMs,
-      () => currentContainer.inspect!(),
+      (abortSignal) => currentContainer.inspect!({ abortSignal }),
     );
     return inspect.State?.Running === true ? reason : undefined;
   } catch {

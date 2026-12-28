@@ -887,24 +887,40 @@ describe('Drydock self identity safety boundary', () => {
       ['has no networks', undefined],
       ['has no aliases', { Networks: { proxy: {} } }],
       ['has other aliases', { Networks: { proxy: { Aliases: ['socket-proxy'] } } }],
+      [
+        'has the alias only on a network Drydock is not on',
+        { Networks: { proxy: {}, back: { Aliases: ['docker-socket-proxy'] } } },
+      ],
     ])(
       'refuses a watcher host that is only the container name when the target %s',
       async (_description, networkSettings) => {
         const dockerApi = useProxyOnly({
-          [selfId]: self,
+          [selfId]: { ...self, NetworkSettings: { Networks: { proxy: {} } } },
           [target.Id]: { ...namedHost, NetworkSettings: networkSettings },
         });
 
         await expect(resolveNamedHost()).rejects.toThrow(
-          'Infrastructure helper update would cut Drydock off, because the watcher host "docker-socket-proxy" is only the container\'s name. Add it as a network alias on that container, or connect through its Docker Compose service name',
+          'Infrastructure helper update would cut Drydock off, because the watcher host "docker-socket-proxy" is only the container\'s name. Add it as a network alias on that container, on a network Drydock is also on, or connect through its Docker Compose service name',
         );
         expect(dockerApi.createContainer).not.toHaveBeenCalled();
       },
     );
 
-    test('accepts a watcher host that is also a network alias', async () => {
+    test('refuses a container name host when the networks of Drydock are unknown', async () => {
       useProxyOnly({
         [selfId]: self,
+        [target.Id]: {
+          ...namedHost,
+          NetworkSettings: { Networks: { proxy: { Aliases: ['docker-socket-proxy'] } } },
+        },
+      });
+
+      await expect(resolveNamedHost()).rejects.toThrow('would cut Drydock off');
+    });
+
+    test('accepts a watcher host that is also an alias on a shared network', async () => {
+      useProxyOnly({
+        [selfId]: { ...self, NetworkSettings: { Networks: { proxy: {} } } },
         [target.Id]: {
           ...namedHost,
           NetworkSettings: {

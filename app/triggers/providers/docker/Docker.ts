@@ -230,8 +230,11 @@ function isTcpDockerWatcher(
 }
 
 /** The parts of the controller's own inspect that its helper is built from. */
+type ContainerNetworks = Record<string, { Aliases?: unknown } | undefined>;
+
 type ControllerInspect = {
   Image?: unknown;
+  NetworkSettings?: { Networks?: ContainerNetworks };
   Config?: { Image?: string; Env?: unknown[] };
   HostConfig?: { GroupAdd?: unknown };
 };
@@ -244,7 +247,7 @@ type ControllerHelperSettings = Pick<
 type InfrastructureTargetInspect = {
   Id?: unknown;
   Name?: unknown;
-  NetworkSettings?: { Networks?: Record<string, { Aliases?: unknown } | undefined> };
+  NetworkSettings?: { Networks?: ContainerNetworks };
 };
 
 const CONTROLLER_NOT_FOUND_MESSAGE =
@@ -267,23 +270,31 @@ function isDrydockImageReference(reference: unknown): boolean {
   return path === 'drydock' || path?.endsWith('/drydock') === true;
 }
 
-/** Renaming a container drops its name from Docker DNS, while its network aliases stay. */
+/**
+ * Renaming a container drops its name from Docker DNS, while its network aliases
+ * stay. An alias only resolves on its own network, so Drydock has to be on it too.
+ */
 function assertWatcherHostSurvivesRename(
   host: unknown,
   targetName: string,
   target: InfrastructureTargetInspect,
+  controllerNetworks: ContainerNetworks,
 ): void {
   if (normalizeNonEmptyString(host) !== targetName) {
     return;
   }
-  const networks = Object.values(target.NetworkSettings?.Networks ?? {});
+  const networks = Object.entries(target.NetworkSettings?.Networks ?? {});
   if (
-    networks.some((network) => (network?.Aliases as string[] | undefined)?.includes(targetName))
+    networks.some(
+      ([networkName, network]) =>
+        networkName in controllerNetworks &&
+        (network?.Aliases as string[] | undefined)?.includes(targetName),
+    )
   ) {
     return;
   }
   throw new Error(
-    `Infrastructure helper update would cut Drydock off, because the watcher host "${targetName}" is only the container's name. Add it as a network alias on that container, or connect through its Docker Compose service name`,
+    `Infrastructure helper update would cut Drydock off, because the watcher host "${targetName}" is only the container's name. Add it as a network alias on that container, on a network Drydock is also on, or connect through its Docker Compose service name`,
   );
 }
 
@@ -2505,6 +2516,7 @@ class Docker<
   private async resolveTcpWatcherLocalRuntime(watcher: DirectLocalDockerWatcher): Promise<
     Pick<AuthoritativeLocalDockerRuntime, 'dockerApi' | 'identity'> & {
       controllerSettings: ControllerHelperSettings;
+      controllerNetworks: ContainerNetworks;
     }
   > {
     if (!normalizeNonEmptyString(watcher.configuration?.host)) {
@@ -2534,6 +2546,7 @@ class Docker<
       dockerApi: watcher.dockerApi,
       identity: probe.identity,
       controllerSettings: readControllerHelperSettings(controller),
+      controllerNetworks: controller.NetworkSettings?.Networks ?? {},
     };
   }
 
@@ -2601,6 +2614,7 @@ class Docker<
         targetWatcherRuntime.configuration?.host,
         inspectedName,
         targetInspect,
+        proxyRuntime.controllerNetworks,
       );
     }
     const controllerSettings =
