@@ -1208,6 +1208,7 @@ describe('ContainersView', () => {
         { triggerInclude: 'slack.ops' },
         { triggerExclude: 'smtp.mail' },
         { newDigest: 'sha256:abc' },
+        { securityScanLastFailureAt: '2026-05-01T00:00:00.000Z' },
         {
           releaseNotes: {
             title: 'v2',

@@ -208,7 +208,7 @@ services:
       - DD_SECURITY_GATE_RELATIVE=true
 ```
 
-The comparison is fail-closed. A relative pass requires a successful saved scan for the exact running image. If that scan is missing, failed, belongs to an older image, or any severity count increased, the normal absolute block remains in force. The candidate scan is persisted with `relativeGate.decision`, `relativeGate.reason`, and the current summary used for a successful comparison, so API clients and audit logs can explain why the update passed.
+The comparison is fail-closed. A relative pass requires a successful saved scan for the exact running image. If that scan is missing, failed, belongs to an older image, or any severity count increased, the normal absolute block remains in force. A candidate that one scanner failed to scan is never compared either: with `DD_SECURITY_SCANNER=both`, its scan stays blocked, carries the scanner `error` and has no `relativeGate`. Remote agents run this gate themselves when they run the update, so upgrade agents together with the controller. An older agent can still pass a partly scanned candidate. The candidate scan is persisted with `relativeGate.decision`, `relativeGate.reason`, and the current summary used for a successful comparison, so API clients and audit logs can explain why the update passed.
 
 ## Per-container gate label
 
@@ -439,7 +439,9 @@ You can trigger a security scan without waiting for the next scheduled cycle.
 - **All containers — UI:** Click **Scan All** in the Security view toolbar. Issues one server-side bulk scan — produces a single scan cycle rather than N per-container requests.
 - **All containers — API:** `POST /api/v1/containers/scan-all` scans all watched containers in one bulk operation. Rate-limited to 1 request per 60 seconds per IP (admin bypass available). Streams progress over SSE and respects client-disconnect aborts.
 
-Real-time progress is broadcast via SSE events `dd:scan-started` and `dd:scan-completed`. Each scan cycle (cron, on-demand single, or bulk) carries a stable `cycleId` (UUID v7). When the cycle finishes, a `dd:security-scan-cycle-complete` event is emitted with `{ cycleId, scannedCount, alertCount, startedAt, completedAt }`.
+Real-time progress is broadcast via SSE events `dd:scan-started` and `dd:scan-completed`. Each scan cycle (cron, on-demand single, or bulk) carries a stable `cycleId` (UUID v7). When the cycle finishes, a `dd:security-scan-cycle-complete` event is emitted with `{ cycleId, scannedCount, failedCount, alertCount, startedAt, completedAt }`. `scannedCount` is the number of containers that were scanned and `failedCount` the number whose scan failed. Agents that don't report failures leave `failedCount` out.
+
+A failed scan doesn't erase earlier findings. If the container has a scan of the same image digest from the last seven days that succeeded, or that failed part way but still found something, Drydock keeps it and records the failure on it as `security.scan.lastFailure`. The failure stays recorded until a newer scan of that digest succeeds. This applies to scheduled, single-container and bulk scans. A container whose only scan failed shows as **Not scanned** on the dashboard, not as clean.
 
 The `cycleId` is used by digest-mode notification triggers to group all findings from one scan cycle into a single summary notification instead of one per container.
 
@@ -546,8 +548,10 @@ Digest templates use the same safe `${…}` interpolation as every other trigger
 
 | Variable | Description |
 |---|---|
-| `scan.alertCount` | Containers with at least one finding |
-| `scan.scannedCount` | Containers scanned in the cycle |
+| `scan.alertCount` | Containers with at least one finding, including findings from a scan that failed part way |
+| `scan.scannedCount` | Containers scanned in the cycle, not counting failed scans |
+| `scan.failedCount` | Containers whose scan failed. The default body mentions them when this is above 0 |
+| `scan.partialAlertCount` | Containers counted in `alertCount` whose scan failed, so they are not in `scannedCount`. The default body leaves them out of its ratio |
 | `scan.containerNoun` | `container` when `alertCount` is 1, otherwise `containers` |
 | `scan.criticalCount` / `scan.highCount` / `scan.mediumCount` / `scan.lowCount` / `scan.unknownCount` | Container counts whose top severity is that level |
 | `scan.criticalList` / `scan.highList` | Pre-formatted, newline-joined `- name: …` lists for the critical and high tiers |

@@ -1189,6 +1189,7 @@ describe('agent API event', () => {
       cycleHandler({
         cycleId: 'cycle-xyz',
         scannedCount: 5,
+        failedCount: 3,
         alertCount: 2,
         startedAt: '2026-04-17T22:30:00.000Z',
         completedAt: '2026-04-17T22:30:10.000Z',
@@ -1200,6 +1201,7 @@ describe('agent API event', () => {
       expect(payload).toContain('dd:security-scan-cycle-complete');
       expect(payload).toContain('"cycleId":"cycle-xyz"');
       expect(payload).toContain('"scannedCount":5');
+      expect(payload).toContain('"failedCount":3');
       expect(payload).toContain('"alertCount":2');
     });
 

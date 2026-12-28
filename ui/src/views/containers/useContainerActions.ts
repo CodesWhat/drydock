@@ -96,6 +96,47 @@ const PENDING_UPDATE_GRACE_MS = 6000;
 
 type PendingActionLifecycleMode = 'presence' | 'update';
 
+interface ScanResponse {
+  security?: {
+    scan?: {
+      status?: string;
+      scannedAt?: string;
+      error?: string;
+      lastFailure?: { failedAt?: string; error?: string };
+    };
+    updateScan?: { status?: string; scannedAt?: string; error?: string };
+  };
+}
+
+interface RecheckResponse {
+  updateAvailable?: boolean;
+  error?: { message?: string };
+}
+
+/**
+ * Why the requested scan failed, read from the container the request returned. The request
+ * succeeds either way. When an earlier result is kept, only a `lastFailure` that differs from
+ * the one seen before the click belongs to this run. The update image is scanned after the
+ * running one, so its error is from this run only when it is no older than the running scan.
+ */
+function getScanFailure(
+  response: ScanResponse | undefined,
+  previousFailureAt: string | undefined,
+): { error?: string } | undefined {
+  const scan = response?.security?.scan;
+  if (scan?.lastFailure && scan.lastFailure.failedAt !== previousFailureAt) {
+    return scan.lastFailure;
+  }
+  if (scan?.status === 'error') {
+    return scan;
+  }
+  const updateScan = response?.security?.updateScan;
+  return updateScan?.status === 'error' &&
+    Date.parse(updateScan.scannedAt ?? '') >= Date.parse(scan?.scannedAt ?? '')
+    ? updateScan
+    : undefined;
+}
+
 function resolveContainerActionTargetKey(target: ContainerActionTarget): string {
   if (typeof target === 'string') {
     return target;
@@ -1372,6 +1413,7 @@ function createContainerActionHandlers(args: {
   activeDetailTab: Readonly<Ref<string>>;
   refreshActionTabData: () => Promise<void>;
   containerIdMap: Readonly<Ref<Record<string, string>>>;
+  containers: Readonly<Ref<Container[]>>;
   containerActionsEnabled: Readonly<Ref<boolean>>;
   containerActionsDisabledReason: Readonly<Ref<string>>;
   inputError: Ref<string | null>;
@@ -1416,19 +1458,27 @@ function createContainerActionHandlers(args: {
     // anchored even when scheduled scans (no HTTP click) start the work.
     args.markScanStarted(containerId);
     args.inputError.value = null;
+    const previousFailureAt = args.containers.value.find(
+      (container) => container.id === containerId,
+    )?.securityScanLastFailureAt;
+    const reportFailure = (msg: string) => {
+      args.inputError.value = msg;
+      useToast().error(args.t('containerComponents.actionToasts.scanFailedTitle', { name }), msg);
+    };
+    const fallbackDetail = () =>
+      args.t('containerComponents.actionToasts.scanFailedDetail', { name });
     try {
-      await apiScanContainer(containerId);
+      const response = (await apiScanContainer(containerId)) as ScanResponse | undefined;
+      const failure = getScanFailure(response, previousFailureAt);
+      if (failure) {
+        reportFailure(failure.error || fallbackDetail());
+        return;
+      }
       const toast = useToast();
       toast.success(args.t('containerComponents.actionToasts.scanTriggered', { name }));
     } catch (e: unknown) {
       args.markScanCompleted(containerId);
-      const msg = errorMessage(
-        e,
-        args.t('containerComponents.actionToasts.scanFailedDetail', { name }),
-      );
-      args.inputError.value = msg;
-      const toast = useToast();
-      toast.error(args.t('containerComponents.actionToasts.scanFailedTitle', { name }), msg);
+      reportFailure(errorMessage(e, fallbackDetail()));
     }
   }
 
@@ -1441,9 +1491,21 @@ function createContainerActionHandlers(args: {
     args.inputError.value = null;
     const toast = useToast();
     try {
-      const result = await apiRefreshContainer(containerId);
+      const result = (await apiRefreshContainer(containerId)) as RecheckResponse | undefined;
       if (result === undefined) {
         toast.warning(args.t('containerComponents.actionToasts.recheckNotFound', { name }));
+        return;
+      }
+      // The request succeeds when the registry lookup fails; the container carries the error.
+      const lookupError = result.error?.message;
+      if (lookupError) {
+        const title = args.t('containerComponents.actionToasts.recheckFailedTitle', { name });
+        if (result.updateAvailable) {
+          toast.warning(title, lookupError);
+        } else {
+          args.inputError.value = lookupError;
+          toast.error(title, lookupError);
+        }
         return;
       }
       toast.success(args.t('containerComponents.actionToasts.recheckComplete', { name }));
@@ -1913,6 +1975,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
     activeDetailTab: input.activeDetailTab,
     refreshActionTabData,
     containerIdMap: input.containerIdMap,
+    containers: input.containers,
     containerActionsEnabled,
     containerActionsDisabledReason,
     inputError: input.error,

@@ -3415,6 +3415,9 @@ export class AgentClient {
       cycleId: payload.cycleId,
       scannedCount: Number(payload.scannedCount),
     };
+    if (Number.isFinite(payload.failedCount)) {
+      parsed.failedCount = Number(payload.failedCount);
+    }
     if (Number.isFinite(payload.alertCount)) {
       parsed.alertCount = Number(payload.alertCount);
     }

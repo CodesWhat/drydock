@@ -625,6 +625,9 @@ type SecurityDigestContext = {
   kind: 'security';
   containers: SecurityDigestContainerRow[];
   scannedCount: number;
+  failedCount: number;
+  /** Alerts whose scan failed part way, so their containers are not in `scannedCount`. */
+  partialAlertCount: number;
   alertCount: number;
   criticalCount: number;
   highCount: number;
@@ -640,7 +643,18 @@ type DigestContext = UpdateDigestContext | SecurityDigestContext;
 
 const DEFAULT_SECURITY_DIGEST_TITLE_TEMPLATE = `Security scan complete: \${scan.alertCount} \${scan.containerNoun} with findings`;
 
-const DEFAULT_SECURITY_DIGEST_BODY_TEMPLATE = `Security scan complete: \${scan.alertCount} of \${scan.scannedCount} containers have findings.
+// Only in the default body when a scan failed, so a clean cycle reads as before.
+const SECURITY_DIGEST_FAILED_SCANS_LINE = `
+Failed scans: \${scan.failedCount}. Those containers were not fully checked.`;
+const SECURITY_DIGEST_PARTIAL_ALERTS_LINE = `
+Findings from failed scans: \${scan.partialAlertCount}. Those containers are listed below but not counted above.`;
+
+function getDefaultSecurityDigestBodyTemplate(ctx: SecurityDigestContext) {
+  const headline =
+    ctx.partialAlertCount > 0 && ctx.scannedCount === 0
+      ? 'Security scan complete: no scan finished.'
+      : `Security scan complete: ${ctx.alertCount - ctx.partialAlertCount} of \${scan.scannedCount} containers have findings.`;
+  return `${headline}${ctx.failedCount > 0 ? SECURITY_DIGEST_FAILED_SCANS_LINE : ''}${ctx.partialAlertCount > 0 ? SECURITY_DIGEST_PARTIAL_ALERTS_LINE : ''}
 
 CRITICAL (\${scan.criticalCount}):
 \${scan.criticalList}
@@ -649,6 +663,7 @@ HIGH (\${scan.highCount}):
 \${scan.highList}
 
 Scan ran from \${scan.startedAt} to \${scan.completedAt}.`;
+}
 
 const DEFAULT_NO_UPDATES_TITLE_TEMPLATE = 'Drydock: no updates (${watcher})';
 
@@ -3671,7 +3686,7 @@ class Trigger<
     }
     const secCtx = ctx as SecurityDigestContext;
     const bodyTemplate =
-      this.configuration.securitydigestbody ?? DEFAULT_SECURITY_DIGEST_BODY_TEMPLATE;
+      this.configuration.securitydigestbody ?? getDefaultSecurityDigestBodyTemplate(secCtx);
     return this.renderSecurityDigestTemplate(bodyTemplate, secCtx);
   }
 
@@ -3682,6 +3697,8 @@ class Trigger<
     const scan = {
       alertCount: ctx.alertCount,
       scannedCount: ctx.scannedCount,
+      failedCount: ctx.failedCount,
+      partialAlertCount: ctx.partialAlertCount,
       criticalCount: ctx.criticalCount,
       highCount: ctx.highCount,
       mediumCount: ctx.mediumCount,
@@ -4046,6 +4063,12 @@ class Trigger<
       kind: 'security',
       containers: rows,
       scannedCount: cyclePayload.scannedCount,
+      failedCount: cyclePayload.failedCount ?? 0,
+      // An agent that doesn't report failures counts them in scannedCount already.
+      partialAlertCount:
+        cyclePayload.failedCount === undefined
+          ? 0
+          : Array.from(cycleEntries.values()).filter((entry) => entry.status === 'error').length,
       alertCount,
       criticalCount,
       highCount,

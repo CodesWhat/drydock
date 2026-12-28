@@ -1732,6 +1732,86 @@ describe('api/container/security', () => {
     });
   });
 
+  describe('scanContainer failed scan keeps the last good result', () => {
+    const summary = { unknown: 0, low: 0, medium: 0, high: 2, critical: 1 };
+    const previousScan = (overrides: Record<string, unknown> = {}) =>
+      createScanResult({
+        status: 'blocked',
+        blockingCount: 3,
+        summary,
+        scannedAt: new Date().toISOString(),
+        ...overrides,
+      });
+    const failedScan = () =>
+      createScanResult({ status: 'error', error: 'database download failed' });
+
+    async function scanWithStored(scan: Record<string, unknown>) {
+      const harness = createHarness({
+        container: createContainer({
+          updateAvailable: false,
+          result: undefined,
+          security: { scan },
+        }),
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(failedScan());
+      await callScanContainer(harness.handlers);
+      return harness;
+    }
+
+    test('keeps the stored findings of the same digest and records the failure', async () => {
+      const stored = previousScan();
+
+      const harness = await scanWithStored(stored);
+
+      expect(harness.storeContainer.updateContainer.mock.calls[0][0].security.scan).toEqual({
+        ...stored,
+        lastFailure: {
+          failedAt: '2026-03-04T12:00:00.000Z',
+          error: 'database download failed',
+        },
+      });
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith('c1', 'error');
+    });
+
+    test('replaces a stored scan of another image digest', async () => {
+      const harness = await scanWithStored(previousScan({ imageDigest: RUNNING_DIGEST }));
+
+      expect(harness.storeContainer.updateContainer.mock.calls[0][0].security.scan).toMatchObject({
+        status: 'error',
+        error: 'database download failed',
+      });
+    });
+
+    test('a failed current scan is not a baseline for the relative gate', async () => {
+      const candidateDigest = `sha256:${'d'.repeat(64)}`;
+      const harness = createHarness({
+        container: createContainer({
+          result: { tag: '2.0.0', digest: candidateDigest },
+          security: { scan: previousScan() },
+        }),
+        securityConfiguration: {
+          enabled: true,
+          scanner: 'trivy',
+          signature: { verify: false },
+          sbom: { enabled: false, formats: [] },
+          gate: { allowNoWorse: true },
+        } as never,
+      });
+      harness.deps.scanImageForVulnerabilities
+        .mockResolvedValueOnce(failedScan())
+        .mockResolvedValueOnce(createScanResult({ status: 'blocked', summary }));
+
+      await callScanContainer(harness.handlers);
+
+      const security = harness.storeContainer.updateContainer.mock.calls[0][0].security;
+      expect(security.scan.status).toBe('blocked');
+      expect(security.updateScan.relativeGate).toEqual({
+        decision: 'blocked',
+        reason: 'current-scan-unavailable',
+      });
+    });
+  });
+
   describe('scanContainer cycle-complete emission', () => {
     test('emits cycle-complete with 0 alerts on a clean scan', async () => {
       const harness = createHarness({
@@ -1791,14 +1871,50 @@ describe('api/container/security', () => {
       expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledTimes(1);
       expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
         expect.objectContaining({
-          scannedCount: 1,
+          scannedCount: 0,
+          failedCount: 1,
           alertCount: 0,
           scope: 'on-demand-single',
         }),
       );
     });
 
-    test('scope is always on-demand-single and scannedCount is always 1', async () => {
+    test('a resolved scanner error counts as failed, not scanned', async () => {
+      const harness = createHarness({
+        container: createContainer({ updateAvailable: false, result: undefined }),
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({ status: 'error', error: 'database download failed' }),
+      );
+
+      await callScanContainer(harness.handlers);
+
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 0, failedCount: 1 }),
+      );
+    });
+
+    test('a scan that ran stays counted when a later step throws', async () => {
+      const harness = createHarness({
+        container: createContainer({ updateAvailable: false, result: undefined }),
+      });
+      harness.deps.scanImageForVulnerabilities.mockResolvedValueOnce(
+        createScanResult({
+          status: 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+        }),
+      );
+      harness.deps.emitSecurityAlert.mockRejectedValueOnce(new Error('alert failed'));
+
+      const res = await callScanContainer(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 1, failedCount: 0 }),
+      );
+    });
+
+    test('scope is always on-demand-single and a successful scan counts 1', async () => {
       const harness = createHarness({
         container: createContainer({ updateAvailable: false, result: undefined }),
       });

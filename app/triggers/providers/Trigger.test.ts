@@ -12605,6 +12605,8 @@ describe('security digest templates (6.7)', () => {
         { name: 'redis', critical: 0, high: 1, medium: 0, low: 0, unknown: 0 },
       ],
       scannedCount: 5,
+      failedCount: 0,
+      partialAlertCount: 0,
       alertCount: 2,
       criticalCount: 1,
       highCount: 1,
@@ -12647,6 +12649,134 @@ describe('security digest templates (6.7)', () => {
 
     const body = (trigger as any).formatDigestBody('security-alert-digest', ctx);
     expect(body).toBe('Containers scanned: 7');
+  });
+
+  test.each([
+    [0, false],
+    [9, true],
+  ])(
+    'default digest body with %s failed scans mentions them: %s',
+    async (failedCount, mentioned) => {
+      await trigger.register('trigger', 'test', 'smtp', {
+        ...configurationValid,
+        mode: 'simple',
+        securitymode: 'digest',
+      });
+      trigger.init();
+      const notify = vi.spyOn(trigger, 'triggerBatch').mockResolvedValue(undefined);
+      await trigger.handleSecurityAlertEvent({
+        containerName: 'app',
+        details: 'high=1',
+        summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+        container: { id: 'c1', name: 'app', watcher: 'test' } as any,
+        cycleId: 'cycle-failed',
+      });
+
+      await trigger.handleSecurityScanCycleCompleteEvent({
+        cycleId: 'cycle-failed',
+        scannedCount: 1,
+        failedCount,
+      });
+
+      const { body } = notify.mock.calls[0][1] as { body: string };
+      expect(body).toContain('1 of 1 containers have findings.');
+      expect(body.includes('Failed scans: 9. Those containers were not fully checked.')).toBe(
+        mentioned,
+      );
+      expect(body.includes('Failed scans')).toBe(mentioned);
+    },
+  );
+
+  test.each([
+    [
+      'some scans finished',
+      { scannedCount: 1, failedCount: 1 },
+      ['ok', 'partial'],
+      '1 of 1 containers have findings.',
+      true,
+    ],
+    [
+      'no scan finished',
+      { scannedCount: 0, failedCount: 1 },
+      ['partial'],
+      'Security scan complete: no scan finished.',
+      true,
+    ],
+    [
+      'an older agent counts failed scans as scanned',
+      { scannedCount: 1 },
+      ['partial'],
+      '1 of 1 containers have findings.',
+      false,
+    ],
+  ])(
+    'default digest body keeps findings of failed scans out of the ratio when %s',
+    async (_label, counts, alerts, headline, partialLine) => {
+      await trigger.register('trigger', 'test', 'smtp', {
+        ...configurationValid,
+        mode: 'simple',
+        securitymode: 'digest',
+      });
+      trigger.init();
+      const notify = vi.spyOn(trigger, 'triggerBatch').mockResolvedValue(undefined);
+      for (const alert of alerts) {
+        await trigger.handleSecurityAlertEvent({
+          containerName: alert,
+          details: 'high=1',
+          status: alert === 'partial' ? 'error' : 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+          container: { id: alert, name: alert, watcher: 'test' } as any,
+          cycleId: 'cycle-partial',
+        });
+      }
+
+      await trigger.handleSecurityScanCycleCompleteEvent({ cycleId: 'cycle-partial', ...counts });
+
+      const { body } = notify.mock.calls[0][1] as { body: string };
+      expect(body).toContain(headline);
+      expect(body).toContain('partial');
+      expect(
+        body.includes(
+          'Findings from failed scans: 1. Those containers are listed below but not counted above.',
+        ),
+      ).toBe(partialLine);
+    },
+  );
+
+  test('custom securitydigestbody can use scan.partialAlertCount', async () => {
+    await trigger.register('trigger', 'test', 'smtp', {
+      ...configurationValid,
+      mode: 'simple',
+      securitymode: 'digest',
+      securitydigestbody: 'Partial: ${scan.partialAlertCount}',
+    });
+    trigger.init();
+
+    const body = (trigger as any).formatDigestBody('security-alert-digest', {
+      kind: 'security',
+      containers: [],
+      partialAlertCount: 2,
+    });
+
+    expect(body).toBe('Partial: 2');
+  });
+
+  test('custom securitydigestbody can use scan.failedCount', async () => {
+    await trigger.register('trigger', 'test', 'smtp', {
+      ...configurationValid,
+      mode: 'simple',
+      securitymode: 'digest',
+      securitydigestbody: 'Failed: ${scan.failedCount}',
+    });
+    trigger.init();
+
+    const body = (trigger as any).formatDigestBody('security-alert-digest', {
+      kind: 'security',
+      containers: [],
+      failedCount: 4,
+    });
+
+    expect(body).toBe('Failed: 4');
   });
 
   test('formatDigestTitle for update-available-digest uses batch title', async () => {

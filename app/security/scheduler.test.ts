@@ -990,6 +990,96 @@ describe('runScheduledScans', () => {
     );
   });
 
+  test('should not keep a stored scan of another image digest when the scheduled scan fails', async () => {
+    const previousScan = createScanResult({
+      status: 'blocked',
+      scannedAt: new Date().toISOString(),
+      imageDigest: `sha256:${'0'.repeat(64)}`,
+    });
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1', security: { scan: previousScan } }),
+    ]);
+    const errorScan = createScanResult({
+      status: 'error',
+      imageDigest: `sha256:${'1'.repeat(64)}`,
+      error: 'trivy timeout',
+    });
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: errorScan, fromCache: false });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer.mock.calls.at(-1)?.[0].security.scan).toEqual(errorScan);
+  });
+
+  test.each([false, true])(
+    'should count every replica of a failed scan as failed, not scanned (cached: %s)',
+    async (fromCache) => {
+      mockGetContainers.mockReturnValue([
+        createContainer({ id: 'c1' }),
+        createContainer({ id: 'c2', name: 'nginx-replica' }),
+      ]);
+      mockScanImageWithDedup.mockResolvedValue({
+        scanResult: createScanResult({
+          status: 'error',
+          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+          error: 'database download failed',
+        }),
+        fromCache,
+      });
+
+      await runScheduledScans();
+
+      expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 0, failedCount: 2, alertCount: 0 }),
+      );
+      expect(mockLogInfo).toHaveBeenCalledWith(
+        'Scheduled scan complete: 1 digests, 0 cached, 0 scanned fresh, 1 errors, 0 aborted, 0 skipped, 0 alerts emitted',
+      );
+    },
+  );
+
+  test('should count scanned containers, not digests', async () => {
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1' }),
+      createContainer({ id: 'c2', name: 'nginx-replica' }),
+    ]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult(),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ scannedCount: 2, failedCount: 0 }),
+    );
+  });
+
+  test('should count a blocked scan with a partial scanner error as scanned', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({ status: 'blocked', error: 'Grype: timeout' }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ scannedCount: 1, failedCount: 0 }),
+    );
+  });
+
+  test('should count the containers of a thrown scan as failed', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockRejectedValue(new Error('scan exploded'));
+
+    await runScheduledScans();
+
+    expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ scannedCount: 0, failedCount: 1 }),
+    );
+  });
+
   test('should log the final summary counts for cached and scanned digests', async () => {
     const container1 = createContainer({ id: 'c1' });
     const container2 = createContainer({

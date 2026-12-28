@@ -26,12 +26,12 @@ import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
 import { normalizeScanConcurrency } from './scan-concurrency.js';
 import { reapStaleScanInputs } from './scan-input-reaper.js';
+import { retainLastGoodScan } from './scan-retention.js';
 import { beginContainerScan } from './scan-state.js';
 
 const logScheduler = log.child({ component: 'security.scheduler' });
 const DEFAULT_CRON_INTERVAL_MS = MS_PER_DAY;
 const CRON_INTERVAL_SAMPLE_SIZE = 64;
-const MAX_PRESERVED_SCAN_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 let cronTask: ReturnType<typeof cron.schedule> | undefined;
 let running = false;
@@ -174,11 +174,6 @@ function withAbortSignal<T>(operation: Promise<T>, signal: AbortSignal): Promise
   });
 }
 
-function isWithinPreservationWindow(previousScan: { scannedAt: string }): boolean {
-  const scannedAtMs = new Date(previousScan.scannedAt).getTime();
-  return Number.isFinite(scannedAtMs) && Date.now() - scannedAtMs < MAX_PRESERVED_SCAN_AGE_MS;
-}
-
 type ScanDigestGroupOutcome = 'cached' | 'scanned' | 'error' | 'aborted';
 
 interface ScanDigestGroupResult {
@@ -247,14 +242,7 @@ async function scanDigestGroup(options: {
     //   updateKind, updateDetectedAt) are never silently reverted to their
     //   stale snapshot values.
     //
-    // Preserve the previously-stored scan record when the new result is an
-    // error (transient Trivy failure, registry timeout, daemon hiccup) AND
-    // the previous scan is still within the preservation window; otherwise an
-    // empty status:'error' record from `mapToErrorResult` would silently wipe
-    // useful passed/blocked history every time the scheduler runs into a
-    // hiccup — see issue #357. After MAX_PRESERVED_SCAN_AGE_MS the stale
-    // record is overwritten so a container cannot be stuck as 'passed'
-    // indefinitely when Trivy errors persist for weeks.
+    // A failed scan keeps the last good record for this digest (retainLastGoodScan).
     const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
@@ -274,22 +262,11 @@ async function scanDigestGroup(options: {
         broadcastScanCompleted(container.id, scanResult.status);
         continue;
       }
-      const previousScan = current.security?.scan;
-      const keepPrevious =
-        scanResult.status === 'error' && previousScan && isWithinPreservationWindow(previousScan);
       // Stored scans keep the tag-form image the security gate compares against.
-      const scan = keepPrevious
-        ? {
-            ...previousScan,
-            lastFailure: {
-              failedAt: scanResult.scannedAt || new Date().toISOString(),
-              error: scanResult.error ?? 'Unknown security scan error',
-            },
-          }
-        : {
-            ...scanResult,
-            image: resolveCurrentImageScanTarget(current, getContainerImageFullName).displayImage,
-          };
+      const scan = retainLastGoodScan(current.security?.scan, {
+        ...scanResult,
+        image: resolveCurrentImageScanTarget(current, getContainerImageFullName).displayImage,
+      });
       const containerToStore = {
         ...current,
         security: {
@@ -306,6 +283,10 @@ async function scanDigestGroup(options: {
       ? await emitPerContainerSecurityAlerts(currentGroup, scanResult, cycleId)
       : 0;
 
+    // Scanner failures are resolved as status:'error' results rather than thrown.
+    if (scanResult.status === 'error') {
+      return { outcome: 'error', alertCount };
+    }
     return { outcome: fromCache ? 'cached' : 'scanned', alertCount };
   } catch (error: unknown) {
     if (!isAbortError(error)) {
@@ -460,6 +441,9 @@ type ScheduledScanOutcomeCounts = {
   errorCount: number;
   abortedCount: number;
   alertCount: number;
+  // The counts above are per digest; the cycle event reports containers.
+  scannedContainerCount: number;
+  failedContainerCount: number;
 };
 
 function createInitialScheduledScanOutcomeCounts(): ScheduledScanOutcomeCounts {
@@ -469,26 +453,32 @@ function createInitialScheduledScanOutcomeCounts(): ScheduledScanOutcomeCounts {
     errorCount: 0,
     abortedCount: 0,
     alertCount: 0,
+    scannedContainerCount: 0,
+    failedContainerCount: 0,
   };
 }
 
 function incrementScheduledScanOutcomeCount(
   outcomeCounts: ScheduledScanOutcomeCounts,
   result: ScanDigestGroupResult,
+  containerCount: number,
 ): void {
   outcomeCounts.alertCount += result.alertCount;
   switch (result.outcome) {
     case 'cached':
       outcomeCounts.cachedCount += 1;
+      outcomeCounts.scannedContainerCount += containerCount;
       return;
     case 'scanned':
       outcomeCounts.scannedCount += 1;
+      outcomeCounts.scannedContainerCount += containerCount;
       return;
     case 'aborted':
       outcomeCounts.abortedCount += 1;
       return;
     default:
       outcomeCounts.errorCount += 1;
+      outcomeCounts.failedContainerCount += containerCount;
       return;
   }
 }
@@ -544,7 +534,7 @@ async function runScheduledBatchDigestWorkers(options: {
           trivyDbUpdatedAt,
           cycleId,
         });
-        incrementScheduledScanOutcomeCount(outcomeCounts, result);
+        incrementScheduledScanOutcomeCount(outcomeCounts, result, group.length);
       }
     }),
   );
@@ -575,6 +565,7 @@ export async function runScheduledScans(): Promise<void> {
   let batchController: AbortController | undefined;
   let batchTimeoutHandle: ReturnType<typeof setTimeout> | undefined;
   let totalScannedForCycle = 0;
+  let totalFailedForCycle = 0;
   let totalAlertsForCycle = 0;
 
   try {
@@ -590,16 +581,25 @@ export async function runScheduledScans(): Promise<void> {
     batchController = new AbortController();
     scanAbortController = batchController;
     batchTimeoutHandle = createBatchTimeout(batchController, batchTimeoutMs);
-    const { cachedCount, scannedCount, errorCount, abortedCount, skippedCount, alertCount } =
-      await runScheduledBatchDigestWorkers({
-        batchController,
-        digestEntries,
-        scanConcurrency,
-        scanIntervalMs,
-        trivyDbUpdatedAt,
-        cycleId,
-      });
-    totalScannedForCycle = cachedCount + scannedCount;
+    const {
+      cachedCount,
+      scannedCount,
+      errorCount,
+      abortedCount,
+      skippedCount,
+      alertCount,
+      scannedContainerCount,
+      failedContainerCount,
+    } = await runScheduledBatchDigestWorkers({
+      batchController,
+      digestEntries,
+      scanConcurrency,
+      scanIntervalMs,
+      trivyDbUpdatedAt,
+      cycleId,
+    });
+    totalScannedForCycle = scannedContainerCount;
+    totalFailedForCycle = failedContainerCount;
     totalAlertsForCycle = alertCount;
 
     // Security fast lane: scan the pending candidate of opted-in containers once, so a held
@@ -625,6 +625,7 @@ export async function runScheduledScans(): Promise<void> {
     await emitSecurityScanCycleComplete({
       cycleId,
       scannedCount: totalScannedForCycle,
+      failedCount: totalFailedForCycle,
       alertCount: totalAlertsForCycle,
       startedAt,
       completedAt: new Date().toISOString(),

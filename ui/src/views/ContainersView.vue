@@ -200,6 +200,7 @@ function containerRowFingerprint(c: Container): string {
       c.details?.gpuVendors,
       c.updateEligibility,
       c.securitySummary,
+      c.securityScanLastFailureAt,
       c.updateSecuritySummary,
       c.securityDelta,
       c.icon,

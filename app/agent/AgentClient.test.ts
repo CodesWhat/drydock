@@ -5387,10 +5387,26 @@ describe('AgentClient', () => {
       });
     });
 
+    test('should forward the failed scan count from agents that send it', async () => {
+      await client.handleEvent('dd:security-scan-cycle-complete', {
+        cycleId: 'agent-cycle-44',
+        scannedCount: 1,
+        failedCount: 9,
+      });
+
+      expect(event.emitSecurityScanCycleComplete).toHaveBeenCalledWith({
+        cycleId: 'agent-cycle-44',
+        scannedCount: 1,
+        failedCount: 9,
+        scope: 'agent-forwarded',
+      });
+    });
+
     test('should omit invalid optional forwarded security-scan-cycle-complete fields from agents', async () => {
       await client.handleEvent('dd:security-scan-cycle-complete', {
         cycleId: 'agent-cycle-43',
         scannedCount: 4,
+        failedCount: '1',
         alertCount: '2',
         startedAt: '',
         completedAt: 123,

@@ -301,6 +301,7 @@ function sanitizeSecurityScanCycleCompletePayloadForAgentSse(payload: unknown): 
   return {
     cycleId: p.cycleId,
     scannedCount: p.scannedCount,
+    failedCount: p.failedCount,
     alertCount: p.alertCount,
     startedAt: p.startedAt,
     completedAt: p.completedAt,

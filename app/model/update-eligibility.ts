@@ -438,11 +438,14 @@ export function computeUpdateEligibility(
   // digest; a tag can move to another image after the scan.
   const candidateScanMatches = () =>
     updateScan !== undefined && updateScanMatchesCandidateDigest(container, updateScan);
+  // A passed scan carries `error` only when an earlier release passed a partly failed scan.
+  const storedPartialPass =
+    updateScan?.status === 'passed' && Boolean(updateScan.error) && candidateScanMatches();
   const candidatePassedRelative =
     updateScan?.status === 'passed' &&
     updateScan.relativeGate?.decision === 'passed' &&
     candidateScanMatches();
-  if (updateScan?.status === 'blocked') {
+  if (updateScan?.status === 'blocked' || storedPartialPass) {
     blockers.push(makeSecurityScanBlocker());
   } else if (container.security?.scan?.status === 'blocked' && !candidatePassedRelative) {
     // The running image is blocked and no relative verdict cleared it. With the relative gate

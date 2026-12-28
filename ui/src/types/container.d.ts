@@ -268,6 +268,7 @@ export interface Container {
   /** `scanning` is transient server state: a scan of this container is running right now. */
   securityScanState?: 'scanned' | 'not-scanned' | 'scanning';
   securitySummary?: ContainerSecuritySummary;
+  securityScanLastFailureAt?: string;
   updateBouncer?: 'safe' | 'unsafe' | 'blocked';
   updateSecurityScanState?: 'scanned' | 'not-scanned';
   updateSecuritySummary?: ContainerSecuritySummary;

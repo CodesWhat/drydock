@@ -7,6 +7,7 @@ import type { LocalImageSource } from '../../security/local-image-source.js';
 import type { TrivyDatabaseStatus } from '../../security/runtime.js';
 import type { ContainerSecurityScan } from '../../security/scan.js';
 import { normalizeScanConcurrency } from '../../security/scan-concurrency.js';
+import { retainLastGoodScan } from '../../security/scan-retention.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
 import { sendErrorResponse } from '../error-response.js';
@@ -232,6 +233,7 @@ async function runBulkScan(
   let alertCount = 0;
   let completedCount = 0;
   let skippedCount = 0;
+  let failedCount = 0;
   // Replicas of one locally built image would each export it from the engine and scan it, so
   // one scan per watcher and image id serves them all. The promise is stored before it is
   // awaited, so containers in the same wave and in later waves reuse it.
@@ -330,7 +332,7 @@ async function runBulkScan(
                 ...current,
                 security: {
                   ...(current.security || {}),
-                  scan: scanResult,
+                  scan: retainLastGoodScan(current.security?.scan, scanResult),
                 },
               });
             }
@@ -377,6 +379,10 @@ async function runBulkScan(
         } finally {
           releaseScanState();
           completedCount += 1;
+          // Still 'error' for a thrown scan as well as a resolved scanner failure.
+          if (status === 'error') {
+            failedCount += 1;
+          }
           if (requestId) {
             deps.broadcastScanCompleted(containerId, status, cycleId, {
               requestId,
@@ -394,7 +400,8 @@ async function runBulkScan(
     const completedAt = new Date().toISOString();
     await deps.emitSecurityScanCycleComplete({
       cycleId,
-      scannedCount: completedCount - skippedCount,
+      scannedCount: completedCount - skippedCount - failedCount,
+      failedCount,
       alertCount,
       scope: 'on-demand-bulk',
       startedAt,

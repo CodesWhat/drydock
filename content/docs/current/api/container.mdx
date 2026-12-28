@@ -694,7 +694,7 @@ The response includes total and scanned container counts, the latest scan timest
 | Field | Type | Description |
 | --- | --- | --- |
 | `totalContainers` | integer | Total number of containers considered for the overview |
-| `scannedContainers` | integer | Number of containers with a persisted vulnerability scan |
+| `scannedContainers` | integer | Number of containers with a persisted vulnerability scan that completed or found something |
 | `latestScannedAt` | string \| null | Latest scan timestamp across scanned containers |
 | `total` | integer | Total number of vulnerability rows before pagination |
 | `limit` | integer | Effective vulnerability-row page size (`0` when unbounded) |
@@ -704,7 +704,9 @@ The response includes total and scanned container counts, the latest scan timest
 | `images` | array | Vulnerabilities grouped back under their container after pagination. Each entry has `image` (the container name, kept under this name for compatibility), `containerName` (the same value), `imageName` (the image reference as `repo:tag`, or `repo@digest` for a digest-pinned tag; an untagged local image is the bare name), `imageKey` (the image digest or id, else `imageName`, shared by every container on that image), `containerIds`, an optional `updateSummary` and `vulnerabilities` |
 | `scanFailures` | array | Containers whose latest scan failed, grouped by image and failure reason. Each entry has `image`, `containerIds`, `error` and `failedAt`. Empty when nothing failed |
 
-A scheduled scan that fails on a container with a recent good result keeps that result and records the failure on it as `security.scan.lastFailure` (`failedAt` and `error`). `scanFailures` reports that failure, or the stored error when the scan itself failed. The next successful scan replaces the record and clears it.
+A scheduled, single-container or bulk scan that fails on a container with a good result (or a partly failed one with findings) of the same image digest from the last seven days keeps that result and records the failure on it as `security.scan.lastFailure` (`failedAt` and `error`). `scanFailures` reports that failure, or the stored error when the scan itself failed. A newer successful scan replaces the record and clears it.
+
+`scannedContainers` leaves out containers whose only scan failed without any findings. `updateSummary` is left out when the update image scan failed, fully or part way.
 
 ## Get latest vulnerability scan result
 
@@ -718,6 +720,8 @@ curl http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28
 ## Run an on-demand security scan
 
 This operation triggers a vulnerability scan, optional signature verification, and optional SBOM generation for a container. The scan targets the update candidate image when available, falling back to the current image tag. Results are persisted to `container.security` and the updated container is returned.
+
+The request returns `200` even when the scanner fails. Check `security.scan.status` for `error`, or a `security.scan.lastFailure.failedAt` that differs from the one before the request. For the update image, check for a `security.updateScan.status` of `error` with a `scannedAt` no older than `security.scan.scannedAt`.
 
 Candidate scans that pass through `DD_SECURITY_GATE_RELATIVE=true` include `relativeGate: { decision, reason, currentSummary }`. The verdict is stored when the candidate is scanned, not only when an update runs. `decision=passed` means every candidate count in the blocking severities (`DD_SECURITY_BLOCK_SEVERITY`) was less than or equal to the exact running image's saved scan. Missing, failed, or stale current scans return a blocked decision with `reason=current-scan-unavailable`; a higher candidate count returns `reason=candidate-worse`.
 

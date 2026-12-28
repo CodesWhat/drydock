@@ -83,6 +83,19 @@ describe('applyRelativeVerdict', () => {
     });
   });
 
+  test('never passes a candidate that one scanner failed to scan', () => {
+    const partial = scan({ error: 'Grype: database download failed' });
+    expect(applyRelativeVerdict(partial, current)).toBe(partial);
+  });
+
+  test('still compares against a partial running-image scan, which can only undercount', () => {
+    const partialCurrent = scan({
+      image: 'repo/app:1',
+      error: 'Grype: database download failed',
+    });
+    expect(applyRelativeVerdict(scan(), partialCurrent).status).toBe('passed');
+  });
+
   test('an added LOW finding does not fail a CRITICAL,HIGH gate', () => {
     const withLow = scan({ summary: { ...ZERO, critical: 1, low: 7, unknown: 2 } });
     expect(applyRelativeVerdict(withLow, current).status).toBe('passed');

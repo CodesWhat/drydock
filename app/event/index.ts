@@ -228,7 +228,10 @@ export interface SecurityAlertEventPayload {
 }
 
 export interface SecurityScanCycleCompleteEventPayload {
+  /** Containers whose scan produced a result. Failed scans are counted in `failedCount`. */
   scannedCount: number;
+  /** Containers whose scan failed. Absent from agents that don't report it. */
+  failedCount?: number;
   alertCount?: number;
   /** Correlation id shared with each `emitSecurityAlert` emitted during this cycle. */
   cycleId: string;
