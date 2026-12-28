@@ -161,5 +161,24 @@ describe('ContainerFilterSearch', () => {
     expect(wrapper.findAll('[role="option"]')).toHaveLength(50);
     await input.setValue('label:key119');
     expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual(['key119']);
+    const matches = Array.from({ length: 60 }, (_, index) => ({
+      value: `app${index}-proxy`,
+      label: `app${index}-proxy`,
+    }));
+    await wrapper.setProps({
+      fields: [
+        {
+          key: 'network',
+          label: 'Network',
+          options: [...matches, { value: 'proxy', label: 'proxy' }],
+        },
+      ],
+    });
+    await input.setValue('network:proxy');
+    const results = wrapper.findAll('[role="option"]');
+    expect(results).toHaveLength(50);
+    expect(results[0]?.text()).toBe('proxy');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.emitted('select')).toEqual([['network', 'proxy']]);
   });
 });

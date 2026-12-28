@@ -77,11 +77,10 @@ export function createNetworkResolver<T extends NetworkSource>(containers: reado
     const members = hosts.get(getContainerNetworkScope(child)) ?? [];
     return (
       members.find((container) => container.id === reference) ??
+      members.find((container) => container.identityKey?.endsWith(`::${reference}`)) ??
+      members.find((container) => reference.length >= 12 && container.id.startsWith(reference)) ??
       members.find(
-        (container) =>
-          container.name === reference ||
-          container.identityKey?.endsWith(`::${reference}`) ||
-          (reference.length >= 12 && container.id.startsWith(reference)),
+        (container) => !container.identityKey?.includes('::') && container.name === reference,
       )
     );
   };

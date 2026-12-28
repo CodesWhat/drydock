@@ -39,7 +39,7 @@
   },
   "networkTopology": {
     "shownCount": "Wyświetlono {shown} z {count} kontenerów",
-    "sharesWith": "{name} współdzieli sieć z {count} kontenerami",
+    "sharesWith": "{name} współdzieli sieć. Liczba pozostałych kontenerów: {count}",
     "foldedNetworks": "Pokaż kolejne sieci ({count}), każda używana przez jeden stos",
     "networkUsers": "Liczba kontenerów używających tej sieci: {count}",
     "fromStacks": "{containers}, używana przez stosy: {count}",

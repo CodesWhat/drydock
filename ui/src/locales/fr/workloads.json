@@ -38,10 +38,10 @@
     "downloadFailed": "Impossible de télécharger le fichier. Réessayez."
   },
   "networkTopology": {
-    "shownCount": "{shown} conteneurs affichés sur {count}",
-    "sharesWith": "{name} partage un réseau avec {count} conteneurs",
-    "foldedNetworks": "Afficher {count} autres réseaux utilisés chacun par une seule pile",
-    "networkUsers": "{count} conteneurs utilisent ce réseau",
+    "shownCount": "Conteneurs visibles : {shown} sur {count}",
+    "sharesWith": "{name} partage un réseau avec {count} conteneur | {name} partage un réseau avec {count} conteneurs",
+    "foldedNetworks": "Afficher {count} autre réseau utilisé par une seule pile | Afficher {count} autres réseaux utilisés chacun par une seule pile",
+    "networkUsers": "{count} conteneur utilise ce réseau | {count} conteneurs utilisent ce réseau",
     "fromStacks": "{containers}, partagé par {count} stacks",
     "title": "Carte réseau",
     "viewSwitch": "Vue des conteneurs",

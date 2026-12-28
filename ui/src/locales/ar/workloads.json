@@ -40,8 +40,8 @@
   "networkTopology": {
     "shownCount": "عرض {shown} من أصل {count} حاوية",
     "sharesWith": "{name} يشارك شبكة مع {count} حاوية",
-    "foldedNetworks": "عرض {count} شبكة أخرى تستخدم كل منها حزمة واحدة",
-    "networkUsers": "{count} حاوية تستخدم هذه الشبكة",
+    "foldedNetworks": "عرض شبكات إضافية، يستخدم كلًا منها مكدس واحد ({count})",
+    "networkUsers": "عدد الحاويات التي تستخدم هذه الشبكة: {count}",
     "fromStacks": "{containers}, مشتركة بين المكدسات: {count}",
     "title": "خريطة الشبكة",
     "viewSwitch": "عرض الحاويات",

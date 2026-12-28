@@ -97,6 +97,24 @@ describe('createNetworkResolver', () => {
     expect(createNetworkResolver([renamed])(child).parent).toBe(renamed);
   });
 
+  it('ignores a display name that matches another container’s Docker name', () => {
+    const duplicate = item('other', { networks: ['other'] }, { name: 'vpn' });
+    const renamed = item('vpn', { networks: ['tunnel'] }, { name: 'My VPN' });
+    const child = item('torrent', { networkParent: 'vpn' });
+    expect(createNetworkResolver([duplicate, renamed])(child).parent).toBe(renamed);
+    expect(createNetworkResolver([duplicate])(child)).toEqual({ missing: true, networks: [] });
+  });
+
+  it('uses the reported name as a fallback when the Docker name is unavailable', () => {
+    const unnamedIdentity = item(
+      'vpn',
+      { networks: ['tunnel'] },
+      { identityKey: 'legacy-id', watcher: undefined },
+    );
+    const child = item('torrent', { networkParent: 'vpn' }, { watcher: undefined });
+    expect(createNetworkResolver([unnamedIdentity])(child).parent).toBe(unnamedIdentity);
+  });
+
   it('follows a chain to the container that owns the namespace', () => {
     const middle = item('middle', { networks: [], networkParent: 'vpn' });
     const child = item('leaf', { networks: [], networkParent: 'middle' });

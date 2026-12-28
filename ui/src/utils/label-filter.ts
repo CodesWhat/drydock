@@ -1,4 +1,4 @@
-/** The label filter as one string, for URLs and search suggestions: key, key=value or !key. */
+/** A label filter for URLs and search suggestions. Keys containing delimiters are quoted. */
 export interface LabelFilter {
   key: string;
   match: 'exists' | 'equals' | 'missing';
@@ -7,12 +7,27 @@ export interface LabelFilter {
 
 export function formatLabelFilter(key: string, match: string, value: string): string {
   if (!key) return '';
-  if (match === 'missing') return `!${key}`;
-  return match === 'equals' ? `${key}=${value}` : key;
+  const labelKey = /^[!"]|=/u.test(key) ? JSON.stringify(key) : key;
+  if (match === 'missing') return `!${labelKey}`;
+  return match === 'equals' ? `${labelKey}=${value}` : labelKey;
 }
 
 export function parseLabelFilter(query: string): LabelFilter {
-  if (query.startsWith('!')) return { key: query.slice(1), match: 'missing', value: '' };
+  const missing = query.startsWith('!');
+  const expression = missing ? query.slice(1) : query;
+  const quoted = /^("(?:[^"\\]|\\.)*")(?:=(.*))?$/su.exec(expression);
+  if (quoted && (!missing || quoted[2] === undefined)) {
+    try {
+      const key = JSON.parse(quoted[1]!) as string;
+      if (missing) return { key, match: 'missing', value: '' };
+      return quoted[2] === undefined
+        ? { key, match: 'exists', value: '' }
+        : { key, match: 'equals', value: quoted[2] };
+    } catch {
+      // Older links can contain literal quotes or backslashes.
+    }
+  }
+  if (missing) return { key: expression, match: 'missing', value: '' };
   const separator = query.indexOf('=');
   return separator < 0
     ? { key: query, match: 'exists', value: '' }
@@ -25,8 +40,8 @@ export function labelFilterSuggestions(
   const suggestions = new Set<string>();
   for (const container of containers) {
     for (const [key, value] of Object.entries(container.labels ?? {})) {
-      suggestions.add(key);
-      suggestions.add(`${key}=${String(value)}`);
+      suggestions.add(formatLabelFilter(key, 'exists', ''));
+      suggestions.add(formatLabelFilter(key, 'equals', String(value)));
     }
   }
   return [...suggestions].sort();

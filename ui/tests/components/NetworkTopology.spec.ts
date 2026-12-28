@@ -511,6 +511,36 @@ describe('NetworkTopology actions and highlighting', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it.each([
+    [900, 500],
+    [500, 900],
+  ])(
+    'restores focus to the same container across a width change from %s to %s',
+    async (start, end) => {
+      const wrapper = render();
+      resize!(start);
+      await nextTick();
+      const opener = row(wrapper, 'db').element as HTMLElement;
+      opener.focus();
+      await row(wrapper, 'db').trigger('click');
+      await wrapper.setProps({ panelOpen: true });
+      resize!(end);
+      await nextTick();
+      expect(row(wrapper, 'db').element).toBe(opener);
+      vi.spyOn(
+        wrapper.get('[data-test="network-topology"]').element,
+        'getBoundingClientRect',
+      ).mockReturnValue(new DOMRect(0, 0, end, 400));
+
+      await wrapper.setProps({ panelOpen: false });
+      await flushPromises();
+
+      const replacement = row(wrapper, 'db').element;
+      expect(replacement).not.toBe(opener);
+      expect(document.activeElement).toBe(replacement);
+    },
+  );
+
   it('finds the row again when it was redrawn while the panel was open', async () => {
     const wrapper = render();
     await row(wrapper, 'db').trigger('click');

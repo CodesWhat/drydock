@@ -722,6 +722,26 @@ describe('ContainersView', () => {
       expect(router.currentRoute.value.query).toEqual({});
     });
 
+    it('preserves literal label keys through route updates', async () => {
+      const router = await withRouter('/containers');
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      vm.fleet.labelMatch.value = 'equals';
+      vm.fleet.labelKey.value = '!a=b';
+      vm.fleet.labelValue.value = 'c=d';
+      await flushPromises();
+      expect(router.currentRoute.value.query.filterLabel).toBe('"!a=b"=c=d');
+      const sharedUrl = router.currentRoute.value.fullPath;
+
+      await router.push('/containers?filterLabel=tier');
+      await flushPromises();
+      await router.push(sharedUrl);
+      await flushPromises();
+      expect(vm.fleet.labelMatch.value).toBe('equals');
+      expect(vm.fleet.labelKey.value).toBe('!a=b');
+      expect(vm.fleet.labelValue.value).toBe('c=d');
+    });
+
     it('clears stack and network filters when a search deep link arrives', async () => {
       const router = await withRouter('/containers');
       await mountContainersView([networked()]);

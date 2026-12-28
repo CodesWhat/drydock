@@ -39,9 +39,9 @@
   },
   "networkTopology": {
     "shownCount": "Exibindo {shown} de {count} contêineres",
-    "sharesWith": "{name} compartilha uma rede com {count} contêineres",
-    "foldedNetworks": "Mostrar mais {count} redes usadas por uma pilha cada",
-    "networkUsers": "{count} contêineres usam esta rede",
+    "sharesWith": "{name} compartilha uma rede com {count} contêiner | {name} compartilha uma rede com {count} contêineres",
+    "foldedNetworks": "Mostrar mais {count} rede usada por uma só pilha | Mostrar mais {count} redes usadas por uma pilha cada",
+    "networkUsers": "{count} contêiner usa esta rede | {count} contêineres usam esta rede",
     "fromStacks": "{containers}, compartilhada por {count} pilhas",
     "title": "Mapa de rede",
     "viewSwitch": "Visualização dos contêineres",

@@ -185,11 +185,11 @@ function scopeCounts(scope: TopologyScope) {
   return counts;
 }
 
-let opener: { element: HTMLElement; key: string } | undefined;
+let opener: { element: HTMLElement; key: string; node: string } | undefined;
 
 function select(container: Container, event: MouseEvent) {
   const element = event.currentTarget as HTMLElement;
-  opener = { element, key: element.dataset.node! };
+  opener = { element, key: element.dataset.containerKey!, node: element.dataset.node! };
   emit('select', container);
 }
 
@@ -197,13 +197,19 @@ watch(
   () => props.panelOpen,
   async (open) => {
     if (open || !opener) return;
-    const { element, key } = opener;
+    const { element, key, node } = opener;
     opener = undefined;
     await nextTick();
     // Only when closing the panel dropped focus, never when the reader moved on.
     const active = document.activeElement;
     if (active !== document.body && active !== element) return;
-    const target = element.isConnected ? element : findTopologyNode(root.value!, key);
+    if (!root.value) return;
+    const target = element.isConnected
+      ? element
+      : (findTopologyNode(root.value, node) ??
+        Array.from(root.value.querySelectorAll<HTMLElement>('[data-container-key]')).find(
+          (candidate) => candidate.dataset.containerKey === key,
+        ));
     target?.focus({ preventScroll: true });
   },
 );
