@@ -9,6 +9,7 @@
     "authentication",
     "api-keys",
     "approvals",
+    "builds",
     "container",
     "log",
     "notification-trigger",

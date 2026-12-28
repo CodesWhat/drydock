@@ -55,7 +55,7 @@ const pruning = ref(false);
 const pruningHostText = ref('');
 const dockerfileDownloadFailed = ref(false);
 const templatesOpen = ref(false);
-const buildEditorOpen = ref(false);
+const draftEditorOpen = ref(false);
 const dockerfile = ref('FROM alpine:3.24\n\nCMD ["sh"]\n');
 const dockerfileLines = computed(() => dockerfile.value.split('\n').length);
 
@@ -344,9 +344,9 @@ async function handlePrune(mode: PruneMode) {
         </label>
       </template>
       <template #extra-buttons>
-        <AppButton size="xs" variant="outlined" :aria-expanded="templatesOpen" data-test="toggle-templates" @click="templatesOpen = !templatesOpen; buildEditorOpen = false">{{ t('composeTemplates.title') }}</AppButton>
-        <AppButton size="xs" variant="outlined" weight="medium" data-test="editor-open" :aria-expanded="buildEditorOpen" @click="buildEditorOpen = !buildEditorOpen; templatesOpen = false">
-          {{ t(buildEditorOpen ? 'dockerTools.close' : 'dockerTools.open') }}
+        <AppButton size="xs" variant="outlined" :aria-expanded="templatesOpen" data-test="toggle-templates" @click="templatesOpen = !templatesOpen; draftEditorOpen = false">{{ t('composeTemplates.title') }}</AppButton>
+        <AppButton size="xs" variant="outlined" weight="medium" data-test="editor-open" :aria-expanded="draftEditorOpen" @click="draftEditorOpen = !draftEditorOpen; templatesOpen = false">
+          {{ t(draftEditorOpen ? 'dockerTools.close' : 'dockerTools.open') }}
         </AppButton>
         <AppButton size="xs" variant="text-muted" weight="medium" :disabled="loading" @click="refresh">
           <AppIcon name="refresh" :size="14" class="mr-1" /> {{ t('imagesView.refresh') }}
@@ -371,7 +371,8 @@ async function handlePrune(mode: PruneMode) {
     </DataFilterBar>
 
     <ComposeTemplates v-if="templatesOpen" class="my-3 p-4" />
-    <section v-if="buildEditorOpen" class="my-3 dd-border dd-rounded dd-bg-card p-4" :aria-label="t('dockerTools.title')">
+
+    <section v-if="draftEditorOpen" class="my-3 dd-border dd-rounded dd-bg-card p-4" :aria-label="t('dockerTools.title')">
       <div class="mb-3 flex items-center justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold dd-text">{{ t('dockerTools.title') }}</h2>
@@ -383,7 +384,7 @@ async function handlePrune(mode: PruneMode) {
       </div>
       <label class="mb-1 block text-2xs-plus dd-text-muted" for="image-dockerfile">{{ t('dockerTools.dockerfile') }}</label>
       <p v-if="dockerfileDownloadFailed" role="alert" data-test="editor-error" class="dd-text-danger">{{ t('composeTemplates.downloadFailed') }}</p>
-      <textarea @input="dockerfileDownloadFailed = false" id="image-dockerfile"  v-model="dockerfile" spellcheck="false" class="min-h-64 w-full resize-y dd-rounded dd-border dd-bg px-3 py-2 font-mono text-xs dd-text" />
+      <textarea @input="dockerfileDownloadFailed = false" id="image-dockerfile" v-model="dockerfile" spellcheck="false" class="min-h-64 w-full resize-y dd-rounded dd-border dd-bg px-3 py-2 font-mono text-xs dd-text" />
       <p class="mt-1 text-2xs dd-text-muted">{{ t('dockerTools.preview', { lines: dockerfileLines, bytes: dockerfileBytes }) }}</p>
     </section>
 

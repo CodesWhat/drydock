@@ -1,11 +1,13 @@
 import { setupServer } from 'msw/node';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { agentHandlers } from './handlers/agents';
+import { buildHandlers } from './handlers/builds';
 import { fontHandlers } from './handlers/fonts';
 import { notificationHandlers } from './handlers/notifications';
 import { settingsHandlers } from './handlers/settings';
 
 const server = setupServer(
+  ...buildHandlers,
   ...agentHandlers,
   ...settingsHandlers,
   ...notificationHandlers,
@@ -186,5 +188,49 @@ test('agent log snapshots are arrays and support filters', async () => {
     expect(await readJson(await fetch(url))).toHaveLength(5);
     const filtered = await readJson(await fetch(url + '?component=registry'));
     expect(filtered).toEqual([expect.objectContaining({ component: 'registry' })]);
+  }
+});
+
+test('shows failed builds, simulates rebuild and cancellation, and removes history', async () => {
+  const root = 'http://localhost/api/v1/builds';
+  const { data } = await readJson(await fetch(root));
+  const failed = data.find((row: { status: string }) => row.status === 'failed');
+  expect((await readJson(await fetch(`${root}/capabilities`))).enabled).toBe(true);
+  expect((await readJson(await fetch(`${root}/${failed.id}/log`))).data[1].stream).toBe('stderr');
+  const { data: child } = await readJson(
+    await fetch(`${root}/${failed.id}/rebuild`, { method: 'POST' }),
+  );
+  expect(child.parentId).toBe(failed.id);
+  const url = `${root}/${child.id}`;
+  expect((await fetch(url, { method: 'DELETE' })).status).toBe(409);
+  expect((await readJson(await fetch(`${url}/cancel`, { method: 'POST' }))).data.status).toBe(
+    'cancelled',
+  );
+  expect((await fetch(url, { method: 'DELETE' })).status).toBe(204);
+  expect((await fetch(url)).status).toBe(404);
+});
+
+test('simulates a new image without retaining build secrets', async () => {
+  const root = 'http://localhost/api/v1/builds';
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    const body = {
+      tag: 'demo:local',
+      source: { type: 'dockerfile', dockerfile: 'FROM scratch' },
+      secrets: [{ id: 'test', value: 'never echo this' }],
+    };
+    const { data } = await readJson(
+      await fetch(root, { method: 'POST', body: JSON.stringify(body) }),
+    );
+    expect(data.status).toBe('running');
+    expect(data.dockerfile).toBe('FROM scratch');
+    expect(JSON.stringify(data)).not.toContain('never echo this');
+    await vi.advanceTimersByTimeAsync(3500);
+    const url = `${root}/${data.id}`;
+    expect((await readJson(await fetch(url))).data.status).toBe('succeeded');
+    expect((await fetch(`${url}/log.txt`)).status).toBe(200);
+    expect((await fetch(url, { method: 'DELETE' })).status).toBe(204);
+  } finally {
+    vi.useRealTimers();
   }
 });

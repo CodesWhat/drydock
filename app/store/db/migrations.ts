@@ -17,6 +17,7 @@ import {
   AUDIT_ACTOR_ROLE_SQL,
   AUDIT_ACTOR_SQL,
   CHANNEL_DIGEST_HISTORY_SQL,
+  IMAGE_BUILDS_SQL,
   INITIAL_SCHEMA_SQL,
   OIDC_IDENTITIES_SQL,
   OIDC_KEY_OWNERS_SQL,
@@ -95,6 +96,9 @@ export const OIDC_IDENTITIES_MIGRATION_VERSION = 24;
 
 /** API keys owned by an OIDC identity, and the audit actor's identity id (OIDC-SUBJECT-KEY). */
 export const OIDC_KEY_OWNERS_MIGRATION_VERSION = 25;
+
+/** Adds the `image_builds`, `image_build_log` and `image_build_pushes` tables. */
+export const IMAGE_BUILDS_MIGRATION_VERSION = 26;
 
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -339,6 +343,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: OIDC_KEY_OWNERS_MIGRATION_VERSION,
     note: 'own API keys and attribute audit rows by OIDC identity (OIDC-SUBJECT-KEY)',
     sql: OIDC_KEY_OWNERS_SQL,
+  },
+  {
+    version: IMAGE_BUILDS_MIGRATION_VERSION,
+    note: 'add image_builds, image_build_log and image_build_pushes (image builds)',
+    sql: IMAGE_BUILDS_SQL,
   },
 ];
 

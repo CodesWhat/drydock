@@ -10,8 +10,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- Signed-in admins can [build images](https://getdrydock.com/docs/api/builds) under **Inventory → Builds** after setting `DD_SERVER_FEATURE_IMAGEBUILDS=true`. Start from a Dockerfile and text files or an HTTPS Git repository, follow the log, cancel a build or push the result to a configured registry. Drydock flags changed base images so you can rebuild when you're ready. BuildKit supports one-time secrets and private base images. Builds run on local Docker hosts only.
 - Containers can show a network graph for filtered rows, grouped by agent and watcher. Container details show GPU vendors inferred from Docker requests and device mappings.
-- Images can edit and download a Dockerfile or a local Compose template. Both editors run in the browser. They do not build, push or deploy.
+- The Compose template and Dockerfile editors under Images run in the browser. You can edit and download a draft without enabling image builds or deploying anything.
 - `node dist/index.js kubernetes-images` converts a Kubernetes workload list on stdin into file watcher YAML.
 - `node dist/index.js --require-fips` stops startup if Node FIPS mode is off or SHA-256 or TLS initialization fails. It does not enable FIPS or establish compliance.
 - A new opt-in **Update History** dashboard widget shows how many updates were applied, failed or rolled back each day, as a stacked bar chart with a 7, 30 or 90 day toggle. It's hidden until you turn it on in the customize panel, and updates run by agents are counted. The data comes from the new `GET /api/v1/operations/summary?range=30d` endpoint, which counts finished operations per UTC day in SQL, zero-fills empty days, and adds a per-agent breakdown with `by=agent`. It needs only the `read` scope. See the [Container API](https://getdrydock.com/docs/api/container#summarize-update-outcomes).

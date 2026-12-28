@@ -605,6 +605,7 @@ describe('AppLayout', () => {
       ['/notifications/outbox', 'Activity', 'Outbox'],
       ['/agents', 'Fleet', 'Agents'],
       ['/images', 'Inventory', 'Images'],
+      ['/images/builds/build-1', 'Inventory', 'Builds'],
       ['/triggers', 'Automation', 'Triggers'],
       ['/containers/abc123/logs', 'Activity', 'System Logs'],
     ])('groups %s and marks the active tab', async (path, group, tab) => {
@@ -624,6 +625,22 @@ describe('AppLayout', () => {
       } finally {
         mockRoute.path = previous;
       }
+    });
+
+    it('loads the build activity badge for an admin when image builds are enabled', async () => {
+      mockRoute.path = '/images';
+      setCurrentAuthority({ role: 'admin', scopes: ['admin'] });
+      mockGetServer.mockResolvedValue({ configuration: { feature: { imagebuilds: true } } });
+      const admin = mountLayout();
+      mountedWrappers.push(admin);
+      await flushPromises();
+      expect(admin.find('.workspace-tabs build-activity-badge-stub').exists()).toBe(true);
+
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      const viewer = mountLayout();
+      mountedWrappers.push(viewer);
+      await flushPromises();
+      expect(viewer.find('.workspace-tabs build-activity-badge-stub').exists()).toBe(false);
     });
 
     it('applies asymmetric horizontal padding on main: ps-6 start, pe-[9px] end', async () => {

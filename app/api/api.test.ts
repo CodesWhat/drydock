@@ -87,6 +87,7 @@ vi.mock('./server', mockInit);
 vi.mock('./agent', mockInit);
 vi.mock('./preview', mockInit);
 vi.mock('./backup', mockInit);
+vi.mock('./builds', mockInit);
 vi.mock('./container-actions', mockInit);
 vi.mock('./internal-self-update', mockInit);
 vi.mock('./approvals', mockInit);
