@@ -947,4 +947,25 @@ describe('replacement container IDs', () => {
     useEventStreamStore().publish('update-applied', { ...changed, newContainerId: 'c2' });
     expect(store.byId['op-1'].newContainerId).toBe('c2');
   });
+
+  it.each(['failed', 'skipped-dependency'] as const)(
+    'keeps the reason a %s event carries',
+    (status) => {
+      const store = useOperationStore();
+      store.start();
+      useEventStreamStore().publish('update-operation-changed', {
+        ...changed,
+        status,
+        lastError: 'upstream db failed',
+      });
+      expect(store.byId['op-1'].error).toBe('upstream db failed');
+    },
+  );
+
+  it('keeps a known reason when a later event omits it', () => {
+    const store = useOperationStore();
+    store.applyOperationChanged({ ...changed, status: 'failed', lastError: 'unhealthy' });
+    store.applyOperationChanged({ ...changed, status: 'failed' });
+    expect(store.byId['op-1'].error).toBe('unhealthy');
+  });
 });

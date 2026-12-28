@@ -230,6 +230,7 @@ function normalizeOperationChangedPayload(payload: unknown): OperationChangedPay
     queueTotal: getPositiveInteger(payload.queueTotal),
     status,
     phase: getOperationPhase(payload.phase),
+    lastError: getString(payload.lastError),
   };
 }
 
@@ -431,8 +432,9 @@ export const useOperationStore = defineStore('operations', () => {
       operationId: payload.operationId,
       containerName: payload.containerName,
       containerId: payload.containerId,
-      // Left out when absent, so a later event can't erase a known replacement.
+      // Left out when absent, so a later event can't erase a known replacement or reason.
       ...(payload.newContainerId ? { newContainerId: payload.newContainerId } : {}),
+      ...(payload.lastError ? { error: payload.lastError } : {}),
       batchId: payload.batchId,
       queuePosition: payload.queuePosition,
       queueTotal: payload.queueTotal,
