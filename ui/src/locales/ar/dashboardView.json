@@ -103,7 +103,7 @@
       "containers": "الحاويات",
       "containerDetail": "{running} تعمل · {stopped} متوقفة",
       "updatesAvailable": "التحديثات المتاحة",
-      "updateDetail": "جديد: {fresh}، انتهى الانتظار: {mature}",
+      "updateDetail": "جديد خلال 7 أيام: {fresh} · أخرى: {mature}",
       "securityIssues": "مشكلات الأمان",
       "registries": "السجلات",
       "approvals": "الموافقات",

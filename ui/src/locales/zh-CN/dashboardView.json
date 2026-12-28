@@ -103,7 +103,7 @@
       "containers": "容器",
       "containerDetail": "{running} 运行中 · {stopped} 已停止",
       "updatesAvailable": "可用更新",
-      "updateDetail": "{fresh} 项新更新，{mature} 项已过等待期",
+      "updateDetail": "近 7 天新增 {fresh} 项 · 其他 {mature} 项",
       "securityIssues": "安全风险",
       "registries": "仓库",
       "approvals": "审批",

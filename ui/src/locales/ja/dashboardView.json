@@ -103,7 +103,7 @@
       "containers": "コンテナ",
       "containerDetail": "{running} 稼働中 · {stopped} 停止中",
       "updatesAvailable": "利用可能な更新",
-      "updateDetail": "新規 {fresh} 件、待機期間終了 {mature} 件",
+      "updateDetail": "過去7日間の新規 {fresh} 件・その他 {mature} 件",
       "securityIssues": "セキュリティ問題",
       "registries": "レジストリ",
       "approvals": "承認",

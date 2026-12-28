@@ -103,7 +103,7 @@
       "containers": "컨테이너",
       "containerDetail": "{running} 실행 중 · {stopped} 중지됨",
       "updatesAvailable": "사용 가능한 업데이트",
-      "updateDetail": "신규 {fresh}개, 대기 기간 경과 {mature}개",
+      "updateDetail": "최근 7일 신규 {fresh}개 · 기타 {mature}개",
       "securityIssues": "보안 문제",
       "registries": "레지스트리",
       "approvals": "승인",

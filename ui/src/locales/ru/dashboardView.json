@@ -103,7 +103,7 @@
       "containers": "Контейнеры",
       "containerDetail": "{running} работает · {stopped} остановлено",
       "updatesAvailable": "Доступные обновления",
-      "updateDetail": "Новые: {fresh}, срок ожидания истёк: {mature}",
+      "updateDetail": "За 7 дней: {fresh} · Остальные: {mature}",
       "securityIssues": "Проблемы безопасности",
       "registries": "Реестры",
       "approvals": "Одобрения",

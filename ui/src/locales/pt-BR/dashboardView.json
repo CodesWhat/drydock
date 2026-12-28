@@ -4,7 +4,7 @@
     "loadFailed": "Falha ao carregar dashboard",
     "dragToReorder": "Arraste para reordenar",
     "resizeWidget": "Redimensionar widget do painel",
-    "viewAll": "Ver tudo ->",
+    "viewAll": "Ver tudo",
     "editToggle": {
       "showWidgetPanel": "Mostrar painel de widgets",
       "doneCustomizing": "Concluir personalização",
@@ -103,7 +103,7 @@
       "containers": "Contêineres",
       "containerDetail": "{running} em execução · {stopped} parados",
       "updatesAvailable": "Atualizações disponíveis",
-      "updateDetail": "{fresh} novas, {mature} com a espera concluída",
+      "updateDetail": "Últimos 7 dias: {fresh} · Outras: {mature}",
       "securityIssues": "Problemas de segurança",
       "registries": "Registries",
       "approvals": "Aprovações",

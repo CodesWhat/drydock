@@ -4,7 +4,7 @@
     "loadFailed": "Impossibile caricare la dashboard",
     "dragToReorder": "Trascina per riordinare",
     "resizeWidget": "Ridimensiona il widget della dashboard",
-    "viewAll": "Vedi tutto ->",
+    "viewAll": "Vedi tutto",
     "editToggle": {
       "showWidgetPanel": "Mostra pannello widget",
       "doneCustomizing": "Fine personalizzazione",
@@ -103,7 +103,7 @@
       "containers": "Container",
       "containerDetail": "{running} in esecuzione · {stopped} fermi",
       "updatesAvailable": "Aggiornamenti disponibili",
-      "updateDetail": "{fresh} nuovi, {mature} oltre il tempo di attesa",
+      "updateDetail": "Ultimi 7 giorni: {fresh} · Altri: {mature}",
       "securityIssues": "Problemi di sicurezza",
       "registries": "Registry",
       "approvals": "Approvazioni",

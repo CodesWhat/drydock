@@ -103,7 +103,7 @@
       "containers": "Контейнери",
       "containerDetail": "{running} працює · {stopped} зупинено",
       "updatesAvailable": "Доступні оновлення",
-      "updateDetail": "Нові: {fresh}, час очікування минув: {mature}",
+      "updateDetail": "За 7 днів: {fresh} · Інші: {mature}",
       "securityIssues": "Проблеми безпеки",
       "registries": "Реєстри",
       "approvals": "Схвалення",

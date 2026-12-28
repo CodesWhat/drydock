@@ -6,7 +6,7 @@ import {
   type PersistedResponsiveLayoutMap,
 } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
-import { layoutsOverlap, packDashboardLayout } from './dashboardGridLayout';
+import { packDashboardLayout } from './dashboardGridLayout';
 import {
   DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
   DASHBOARD_WIDGET_IDS,
@@ -163,6 +163,42 @@ function getCurrentBreakpointLayout(
   return cloneLayout(layouts[breakpoint] ?? createLayoutFromOrder(order, breakpoint));
 }
 
+function savedHiddenWidgets(): ReadonlySet<string> {
+  return new Set(preferences.dashboard.hiddenWidgets ?? DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
+}
+
+function repairWidenedCards(
+  hydrated: readonly WidgetLayoutItem[],
+  constrained: WidgetLayoutItem[],
+): WidgetLayoutItem[] {
+  const hidden = savedHiddenWidgets();
+  const placed: WidgetLayoutItem[] = [];
+  const widened: WidgetLayoutItem[] = [];
+  for (const [index, item] of constrained.entries()) {
+    if (hidden.has(item.i)) continue;
+    if (item.w > hydrated[index]!.w) widened.push(item);
+    else placed.push(item);
+  }
+
+  const repaired = new Map<DashboardWidgetId, WidgetLayoutItem>();
+  for (const item of widened.sort((left, right) => left.y - right.y || left.x - right.x)) {
+    // Search from the saved row. All other cards keep their saved coordinates.
+    let y = item.y;
+    const blockers = placed
+      .filter((other) => item.x < other.x + other.w && other.x < item.x + item.w)
+      .sort((left, right) => left.y - right.y);
+    for (const other of blockers) {
+      if (y + item.h <= other.y) break;
+      y = Math.max(y, other.y + other.h);
+    }
+
+    const next = { ...item, y };
+    placed.push(next);
+    repaired.set(next.i, next);
+  }
+  return constrained.map((item) => repaired.get(item.i) ?? item);
+}
+
 function hydrateLayout(
   order: readonly DashboardWidgetId[],
   breakpoint: DashboardLayoutBreakpoint,
@@ -188,22 +224,18 @@ function hydrateLayout(
   if (isCompactDashboardBreakpoint(breakpoint) && isLegacySingleColumnLayout(rawLayout)) {
     const savedOrder = [...persisted.values()].sort((left, right) => left.y - right.y);
     const newWidgets = hydrated.filter((item) => !persisted.has(item.i));
-    return arrangeCompactDashboardLayout([...savedOrder, ...newWidgets], breakpoint);
+    const ordered = [...savedOrder, ...newWidgets];
+    const hidden = savedHiddenWidgets();
+    const visible = arrangeCompactDashboardLayout(
+      ordered.filter((item) => !hidden.has(item.i)),
+      breakpoint,
+    );
+    const byId = new Map(visible.map((item) => [item.i, item]));
+    return applyConstraints(ordered, breakpoint).map((item) => byId.get(item.i) ?? item);
   }
 
   const constrained = applyConstraints(hydrated, breakpoint);
-  if (breakpoint === 'md' && constrained.some((item, index) => item.w > hydrated[index]!.w)) {
-    const hiddenIds = (
-      preferences.dashboard.hiddenWidgets ?? DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS
-    ).filter(isDashboardWidgetId);
-    const visible = constrained.filter((item) => !hiddenIds.includes(item.i));
-    if (layoutsOverlap(visible)) {
-      const packed = packDashboardLayout(constrained, GRID_COLS[breakpoint], { hiddenIds });
-      const byId = new Map(packed.map((item) => [item.i, item]));
-      return constrained.map((item) => byId.get(item.i)!);
-    }
-  }
-  return constrained;
+  return breakpoint === 'md' ? repairWidenedCards(hydrated, constrained) : constrained;
 }
 
 function loadPersistedLayouts(order: readonly DashboardWidgetId[]): ResponsiveWidgetLayouts {

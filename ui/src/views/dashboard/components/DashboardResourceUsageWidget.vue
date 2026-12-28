@@ -197,7 +197,7 @@ const lists = computed(() => [
               :key="row.id"
               :data-test="`top-${list.key}-row`"
               class="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(3.25rem,max-content)] @max-[16rem]/widget:grid-cols-[minmax(0,3fr)_minmax(1rem,1fr)_minmax(3rem,max-content)] items-center gap-2 min-h-5 text-2xs-plus">
-              <span class="break-words dd-text" :title="row.name">{{ row.name }}</span>
+              <span class="min-w-0 truncate dd-text" :title="row.name">{{ row.name }}</span>
               <DashboardMeter :percent="row.percent" :state="meterState(row.percent)" />
               <span class="inline-flex items-center justify-end gap-1 font-semibold dd-text">
                 <AppIcon

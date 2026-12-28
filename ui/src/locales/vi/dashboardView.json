@@ -103,7 +103,7 @@
       "containers": "Container",
       "containerDetail": "{running} đang chạy · {stopped} đã dừng",
       "updatesAvailable": "Bản cập nhật có sẵn",
-      "updateDetail": "{fresh} bản mới, {mature} bản đã hết thời gian chờ",
+      "updateDetail": "Mới trong 7 ngày: {fresh} · Khác: {mature}",
       "securityIssues": "Vấn đề bảo mật",
       "registries": "Registry",
       "approvals": "Phê duyệt",

@@ -308,6 +308,21 @@ describe('DashboardResourceUsageWidget', () => {
       expect(rows(wrapper)).toBe(expected);
     });
 
+    it('keeps long names on one line and exposes their complete names', async () => {
+      const summary = fiveEntries();
+      const name = 'this-is-a-very-long-container-name-that-cannot-fit-in-a-narrow-column';
+      summary.topMemory[0]!.name = name;
+      const wrapper = mountWidget(summary);
+      triggerResize(353);
+      await nextTick();
+      await nextTick();
+
+      expect(rows(wrapper)).toBe(2);
+      const label = wrapper.get(`[data-test="top-memory-row"] [title="${name}"]`);
+      expect(label.text()).toBe(name);
+      expect(label.classes()).toContain('truncate');
+    });
+
     it('fits no detailed rows when only the header and totals fit', async () => {
       const wrapper = mountWidget(fiveEntries());
       triggerResize(190);

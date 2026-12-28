@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   OPERATIONS_SUMMARY_RANGES,
@@ -19,6 +19,16 @@ interface Props {
 const props = defineProps<Props>();
 
 const { t, n, locale } = useI18n();
+const today = ref(new Date().toISOString().slice(0, 10));
+let midnight: ReturnType<typeof setTimeout>;
+function refreshDay() {
+  const now = new Date();
+  today.value = now.toISOString().slice(0, 10);
+  const next = now.setUTCHours(24, 0, 0, 0);
+  midnight = setTimeout(refreshDay, next - Date.now());
+}
+onMounted(refreshDay);
+onScopeDispose(() => clearTimeout(midnight));
 
 const emit = defineEmits<{
   retry: [];
@@ -62,11 +72,10 @@ const axisLabels = computed(() => {
     day: 'numeric',
     timeZone: 'UTC',
   });
-  const today = new Date().toISOString().slice(0, 10);
   const indexes = [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])];
   return indexes.map((index) => {
     const { date } = days[index]!;
-    if (date === today) return t('dashboardView.operationsHistory.today');
+    if (date === today.value) return t('dashboardView.operationsHistory.today');
     const parsed = Date.parse(date);
     return Number.isNaN(parsed) ? date : formatter.format(parsed);
   });

@@ -103,7 +103,7 @@
       "containers": "Kontenery",
       "containerDetail": "{running} aktywnych · {stopped} zatrzymanych",
       "updatesAvailable": "Dostępne aktualizacje",
-      "updateDetail": "Nowe: {fresh}, po okresie oczekiwania: {mature}",
+      "updateDetail": "Ostatnie 7 dni: {fresh} · Inne: {mature}",
       "securityIssues": "Problemy z bezpieczeństwem",
       "registries": "Rejestry",
       "approvals": "Zatwierdzenia",

@@ -4,7 +4,7 @@
     "loadFailed": "Impossible de charger le tableau de bord",
     "dragToReorder": "Glisser pour réordonner",
     "resizeWidget": "Redimensionner le widget du tableau de bord",
-    "viewAll": "Tout voir ->",
+    "viewAll": "Tout voir",
     "editToggle": {
       "showWidgetPanel": "Afficher le panneau de widgets",
       "doneCustomizing": "Terminer la personnalisation",
@@ -103,7 +103,7 @@
       "containers": "Conteneurs",
       "containerDetail": "{running} en cours · {stopped} arrêtés",
       "updatesAvailable": "Mises à jour disponibles",
-      "updateDetail": "{fresh} nouvelles, {mature} après le délai d’attente",
+      "updateDetail": "Sur 7 jours : {fresh} · Autres : {mature}",
       "securityIssues": "Problèmes de sécurité",
       "registries": "Registries",
       "approvals": "Approbations",

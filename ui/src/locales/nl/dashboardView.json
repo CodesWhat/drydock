@@ -103,7 +103,7 @@
       "containers": "Containers",
       "containerDetail": "{running} actief · {stopped} gestopt",
       "updatesAvailable": "Updates beschikbaar",
-      "updateDetail": "{fresh} nieuw, {mature} voorbij de wachttijd",
+      "updateDetail": "Nieuw in 7 dagen: {fresh} · Overig: {mature}",
       "securityIssues": "Beveiligingsproblemen",
       "registries": "Registers",
       "approvals": "Goedkeuringen",

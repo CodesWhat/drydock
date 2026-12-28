@@ -4,7 +4,7 @@
     "loadFailed": "No se pudo cargar el panel",
     "dragToReorder": "Arrastra para reordenar",
     "resizeWidget": "Redimensionar el panel",
-    "viewAll": "Ver todo ->",
+    "viewAll": "Ver todo",
     "editToggle": {
       "showWidgetPanel": "Mostrar panel de widgets",
       "doneCustomizing": "Terminar personalización",
@@ -103,7 +103,7 @@
       "containers": "Contenedores",
       "containerDetail": "{running} en ejecución · {stopped} detenidos",
       "updatesAvailable": "Actualizaciones disponibles",
-      "updateDetail": "{fresh} nuevas, {mature} con la espera cumplida",
+      "updateDetail": "Últimos 7 días: {fresh} · Otras: {mature}",
       "securityIssues": "Problemas de seguridad",
       "registries": "Registros",
       "approvals": "Aprobaciones",

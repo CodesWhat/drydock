@@ -356,6 +356,29 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(wrapper.find('[data-test="container-link-actions-stub"]').exists()).toBe(true);
   });
 
+  it('shows resource actions only when registry metadata resolves to a registry link', async () => {
+    const wrapper = mountWidget({ recentUpdates: [makeRecentUpdate({ registry: 'custom' })] });
+    expect(wrapper.find('[data-test="dashboard-row-menu"]').exists()).toBe(false);
+
+    await wrapper.setProps({
+      recentUpdates: [
+        makeRecentUpdate({
+          registry: 'custom',
+          registryName: 'custom',
+          registryUrl: 'https://registry.example/v2',
+        }),
+      ],
+    });
+    await wrapper.get('[data-test="dashboard-row-menu"]').trigger('click');
+    expect(wrapper.find('[data-test="dashboard-resource-actions"]').exists()).toBe(true);
+
+    await wrapper.setProps({ recentUpdates: [makeRecentUpdate({ registry: 'ghcr' })] });
+    expect(wrapper.find('[data-test="dashboard-row-menu"]').exists()).toBe(true);
+    expect(
+      wrapper.get('[data-test="container-link-actions-stub"]').attributes('data-registry'),
+    ).toBe('ghcr');
+  });
+
   it('forwards resource metadata to one 44px cluster in the actions cell', async () => {
     const wrapper = mountWidget({
       recentUpdates: [

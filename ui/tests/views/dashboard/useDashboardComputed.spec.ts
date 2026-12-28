@@ -443,19 +443,20 @@ describe('useDashboardComputed update summary', () => {
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBe('1 new, 1 past their wait');
+    expect(updateStat?.detail).toBe('New in 7 days: 1 · Other: 1');
   });
 
-  it('shows the mature count even when no fresh updates exist', () => {
+  it('counts older and undated updates together regardless of policy', () => {
     const tenDaysAgo = new Date(Date.now() - daysToMs(10)).toISOString();
     const state = createState({
       containers: [
         makeBaseContainer({ id: 'settled-1', updateKind: 'minor', updateDetectedAt: tenDaysAgo }),
+        makeBaseContainer({ id: 'undated', updateKind: 'patch', updateDetectedAt: undefined }),
       ],
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBe('0 new, 1 past their wait');
+    expect(updateStat?.detail).toBe('New in 7 days: 0 · Other: 2');
   });
 
   it('counts distinct images and the ones with updates for the Images card', () => {

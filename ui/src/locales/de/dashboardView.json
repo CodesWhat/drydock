@@ -4,7 +4,7 @@
     "loadFailed": "Dashboard konnte nicht geladen werden",
     "dragToReorder": "Zum Sortieren ziehen",
     "resizeWidget": "Dashboard-Widget-Größe ändern",
-    "viewAll": "Alle anzeigen ->",
+    "viewAll": "Alle anzeigen",
     "editToggle": {
       "showWidgetPanel": "Widget-Panel anzeigen",
       "doneCustomizing": "Anpassung fertig",
@@ -103,7 +103,7 @@
       "containers": "Container",
       "containerDetail": "{running} laufend · {stopped} gestoppt",
       "updatesAvailable": "Updates verfügbar",
-      "updateDetail": "{fresh} neu, für {mature} Wartezeit abgelaufen",
+      "updateDetail": "Neu in 7 Tagen: {fresh} · Sonstige: {mature}",
       "securityIssues": "Sicherheitsprobleme",
       "registries": "Registries",
       "approvals": "Genehmigungen",

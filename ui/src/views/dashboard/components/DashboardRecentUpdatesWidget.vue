@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import AppIconButton from '@/components/AppIconButton.vue';
 import AppStatusIndicator from '@/components/AppStatusIndicator.vue';
 import ContainerLinkActions from '@/components/containers/ContainerLinkActions.vue';
+import { registryLookup } from '@/components/containers/registry-link';
 import { useNow } from '@/composables/useNow';
 import { formatLiftCountdown } from '@/composables/useUpdateStatus';
 import { findMaturityLiftableAt } from '@/utils/update-eligibility';
@@ -161,9 +162,7 @@ function hasLinks(row: RecentUpdateRow): boolean {
       row.currentReleaseNotes ||
       row.releaseLink ||
       row.sourceRepo ||
-      row.registry ||
-      row.registryName ||
-      row.registryUrl,
+      registryLookup(row.registry, row.registryName, row.registryUrl),
   );
 }
 

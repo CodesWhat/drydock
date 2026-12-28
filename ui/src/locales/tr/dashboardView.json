@@ -103,7 +103,7 @@
       "containers": "Kapsayıcılar",
       "containerDetail": "{running} çalışıyor · {stopped} durduruldu",
       "updatesAvailable": "Mevcut Güncellemeler",
-      "updateDetail": "{fresh} yeni, {mature} tanesinin bekleme süresi doldu",
+      "updateDetail": "Son 7 gün: {fresh} · Diğer: {mature}",
       "securityIssues": "Güvenlik Sorunları",
       "registries": "Kayıt Defterleri",
       "approvals": "Onaylar",

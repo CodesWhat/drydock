@@ -60,6 +60,26 @@ describe('DashboardOperationsHistoryWidget', () => {
     expect(days[2]!.attributes('title')).toContain('2026-12-15');
   });
 
+  it('changes Today to its UTC date when the tab stays open across midnight', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T23:59:30Z'));
+    try {
+      const wrapper = mountWidget();
+      const axis = wrapper.get('[data-history-axis]');
+      expect(axis.text()).toContain('Today');
+
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(axis.text()).toContain('Today');
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(axis.text()).not.toContain('Today');
+      expect(axis.text()).toContain('Dec 15');
+      expect(wrapper.findAll('[data-history-day]')).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the chart usable when the reported time window is invalid', () => {
     const wrapper = mountWidget({ summary: makeSummary({ from: 'invalid' }) });
     expect(wrapper.get('[data-history-axis]').text()).not.toContain('invalid');

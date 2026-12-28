@@ -103,7 +103,7 @@
       "containers": "Containers",
       "containerDetail": "{running} running · {stopped} stopped",
       "updatesAvailable": "Updates available",
-      "updateDetail": "{fresh} new, {mature} past their wait",
+      "updateDetail": "New in 7 days: {fresh} · Other: {mature}",
       "securityIssues": "Security issues",
       "registries": "Registries",
       "approvals": "Waiting for approval",
