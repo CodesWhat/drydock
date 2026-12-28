@@ -26,6 +26,22 @@ function configure(overrides = {}) {
   xmppTrigger.configuration = xmppTrigger.validateConfiguration({ ...required, ...overrides });
 }
 
+type Stanza = { name: string; attrs: { id: string; to?: string } };
+
+function reply(id: string, type: string, children: unknown[] = []) {
+  setImmediate(() =>
+    session.emit('stanza', {
+      attrs: { id, type },
+      getChild: (name: string) => (name === 'error' ? { children } : undefined),
+    }),
+  );
+}
+
+/** A server that answers neither the message nor the ping. */
+function silentServer() {
+  session.send.mockResolvedValue(undefined);
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.useRealTimers();
@@ -35,7 +51,9 @@ beforeEach(() => {
       setImmediate(() => session.emit('online'));
     }),
     stop: vi.fn().mockResolvedValue(undefined),
-    send: vi.fn().mockResolvedValue(undefined),
+    send: vi.fn().mockImplementation(async (stanza: Stanza) => {
+      if (stanza.name === 'iq') reply(stanza.attrs.id, 'result');
+    }),
   });
   vi.mocked(client).mockReturnValue(session as never);
   vi.spyOn(xmppTrigger.log, 'error').mockImplementation(() => undefined);
@@ -81,7 +99,7 @@ test('trigger should send a chat message and close the session', async () => {
   });
   expect(session.send).toHaveBeenCalledWith({
     name: 'message',
-    attrs: { type: 'chat', to: 'ops@example.com' },
+    attrs: { id: expect.any(String), type: 'chat', to: 'ops@example.com' },
     children: [
       {
         name: 'body',
@@ -163,4 +181,143 @@ test('sendMessage should time out and stop the session', async () => {
   await vi.advanceTimersByTimeAsync(50);
   await assertion;
   expect(session.stop).toHaveBeenCalledTimes(1);
+});
+
+test('should ping its own server after the message and settle on the reply', async () => {
+  configure({ domain: 'example.com' });
+  await xmppTrigger.trigger(container);
+  expect(session.send).toHaveBeenLastCalledWith({
+    name: 'iq',
+    attrs: { id: expect.any(String), type: 'get', to: 'example.com' },
+    children: [{ name: 'ping', attrs: { xmlns: 'urn:xmpp:ping' }, children: [] }],
+  });
+  expect(session.stop).toHaveBeenCalledTimes(1);
+});
+
+test('should ping the domain of the session address', async () => {
+  configure({ domain: 'configured.example' });
+  session.start.mockImplementation(async () => {
+    setImmediate(() => session.emit('online', { domain: 'session.example' }));
+  });
+  await xmppTrigger.trigger(container);
+  expect(session.send.mock.calls[1][0].attrs.to).toBe('session.example');
+});
+
+test('should treat an error reply to the ping as a reply', async () => {
+  configure();
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    if (stanza.name === 'iq') reply(stanza.attrs.id, 'error');
+  });
+  await expect(xmppTrigger.trigger(container)).resolves.toBeUndefined();
+});
+
+test.each([
+  [['\n', { name: 'text' }, { name: 'remote-server-not-found' }], 'remote-server-not-found'],
+  [[], 'unknown error'],
+])('should reject when the message bounces', async (children, condition) => {
+  configure();
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    if (stanza.name === 'message') reply(stanza.attrs.id, 'error', children);
+  });
+  await expect(xmppTrigger.trigger(container)).rejects.toThrow(
+    `XMPP message to ops@example.com was not delivered (${condition})`,
+  );
+  expect(session.stop).toHaveBeenCalledTimes(1);
+});
+
+test('should not ping when the bounce arrives before the send resolves', async () => {
+  configure();
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    reply(stanza.attrs.id, 'error');
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  await expect(xmppTrigger.trigger(container)).rejects.toThrow('was not delivered');
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(session.send).toHaveBeenCalledTimes(1);
+});
+
+test('should ignore stanzas that answer something else', async () => {
+  vi.useFakeTimers();
+  configure();
+  silentServer();
+  session.start.mockImplementation(async () => {
+    session.emit('online');
+  });
+  const result = xmppTrigger.trigger(container);
+  session.emit('stanza', { attrs: { id: 'other', type: 'error' } });
+  await vi.advanceTimersByTimeAsync(3_000);
+  await expect(result).resolves.toBeUndefined();
+});
+
+test('should resolve a few seconds after sending when nothing answers', async () => {
+  vi.useFakeTimers();
+  configure({ timeout: 50 });
+  silentServer();
+  session.start.mockImplementation(async () => {
+    session.emit('online');
+  });
+  let settled = false;
+  const result = xmppTrigger.trigger(container).then(() => {
+    settled = true;
+  });
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(settled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  expect(session.stop).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('should resolve when the ping cannot be sent', async () => {
+  configure();
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    if (stanza.name === 'iq') throw new Error('socket closed');
+  });
+  await expect(xmppTrigger.trigger(container)).resolves.toBeUndefined();
+  expect(session.stop).toHaveBeenCalledTimes(1);
+});
+
+test('should resolve when the session errors after the message was sent', async () => {
+  configure();
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    if (stanza.name === 'iq') setImmediate(() => session.emit('error', new Error('stream reset')));
+  });
+  await expect(xmppTrigger.trigger(container)).resolves.toBeUndefined();
+  expect(session.stop).toHaveBeenCalledTimes(1);
+});
+
+test('should not send again when the session reconnects while waiting', async () => {
+  configure();
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    if (stanza.name === 'iq') {
+      setImmediate(() => {
+        session.emit('online');
+        reply(stanza.attrs.id, 'result');
+      });
+    }
+  });
+  await xmppTrigger.trigger(container);
+  expect(session.send).toHaveBeenCalledTimes(2);
+});
+
+function failAfterSend(error: Error) {
+  session.send.mockImplementation(async (stanza: Stanza) => {
+    if (stanza.name === 'iq') setImmediate(() => session.emit('error', error));
+  });
+}
+
+test.each(['policy-violation', 'not-well-formed', 'invalid-from'])(
+  'should reject when the server closes the stream with %s after the send',
+  async (condition) => {
+    configure();
+    failAfterSend(Object.assign(new Error(condition), { condition }));
+    await expect(xmppTrigger.trigger(container)).rejects.toThrow(condition);
+    expect(session.stop).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('should resolve on a stream error that does not reject the message', async () => {
+  configure();
+  failAfterSend(Object.assign(new Error('system-shutdown'), { condition: 'system-shutdown' }));
+  await expect(xmppTrigger.trigger(container)).resolves.toBeUndefined();
 });

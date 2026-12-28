@@ -13,13 +13,21 @@ The `amqp` trigger publishes container update events as JSON messages to an AMQP
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
 | `DD_NOTIFICATION_AMQP_{trigger_name}_URL` | 🔴 | The broker connection url, credentials included | `amqp://` or `amqps://` url |  |
-| `DD_NOTIFICATION_AMQP_{trigger_name}_EXCHANGE` | ⚪ | Exchange to publish to. Empty publishes to the default exchange, where the routing key is the queue name. A named exchange is asserted as durable | Any string | empty |
+| `DD_NOTIFICATION_AMQP_{trigger_name}_EXCHANGE` | ⚪ | Exchange to publish to. Empty publishes to the default exchange, where the routing key is the queue name and that queue must already exist. A named exchange is asserted as durable | Any string | empty |
 | `DD_NOTIFICATION_AMQP_{trigger_name}_EXCHANGETYPE` | ⚪ | Type used when asserting a named exchange | `direct`, `topic`, `fanout`, `headers` | `topic` |
 | `DD_NOTIFICATION_AMQP_{trigger_name}_ROUTINGKEY` | ⚪ | Routing key of each message | Any string | `drydock-container` |
 | `DD_NOTIFICATION_AMQP_{trigger_name}_PERSISTENT` | ⚪ | Ask the broker to persist messages | `true`, `false` | `true` |
 | `DD_NOTIFICATION_AMQP_{trigger_name}_DISABLETITLE` | ⚪ | Send an empty `title` field | `true`, `false` | `false` |
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
+
+## Delivery
+
+Drydock uses publisher confirms, and a notification fails when the broker rejects the message or does not confirm it within 10 seconds. It also fails when the broker stops answering for 10 seconds while the connection is being set up, and the next notification reconnects.
+
+- On the default exchange, a message that no queue can receive also fails. Declare the queue named by `ROUTINGKEY` before you use the trigger, because Drydock does not create it.
+- On a named exchange, a message with no bound queue counts as delivered, which is normal for publish and subscribe.
+- If the broker does not support publisher confirms, Drydock logs a warning and publishes without them. Undelivered messages are then not detected.
 
 ## Message format
 

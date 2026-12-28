@@ -49,6 +49,14 @@ The `mqtt` trigger lets you send container update notifications to an MQTT broke
 
 <Callout type="warning">**v1.9.0 uses container identity for topics and `unique_id`.** The state topic segment (`{container}` below) is an encoded Compose `project.service` pair when both `com.docker.compose.project` and `com.docker.compose.service` labels are present, and the sanitized container name otherwise. Each Compose component doubles literal hyphens and replaces dots with hyphens before joining with a dot. For example, `<topic>/<watcher>/<container>` becomes `dd/container/local/myapp.web`, not `dd/container/local/myapp_web_1`. Home Assistant `unique_id` is `dd_` plus a hash of the identity, independent of the topic. Rename and recreate stability applies to Compose-labeled containers only; standalone containers remain name-identified. Update hand-written subscriptions to the new shape. Discovery resync clears replaced legacy topics for known containers, records successful cleanup per configured route, and retries failed publishes. It does not enumerate or repair every retained broker entity. See [Deprecations](/docs/deprecations#mqtt-identity-based-topics-and-discovery).</Callout>
 
+## Delivery and reconnects
+
+Container state is published at QoS 1. A notification fails when Drydock is not connected to the broker, or when the broker does not acknowledge the message within 10 seconds. A failed notification is retried like any other, and a failed trigger test shows the error. QoS 1 can deliver the same message more than once.
+
+A retry sends the current state of the container, not the state from the failed attempt. If the container no longer exists, the retry is sent without the retain flag.
+
+After a reconnect, Drydock publishes the current retained state of every container this trigger covers again. Subscribers can receive a state they have already seen.
+
 ## Home Assistant devices
 
 As of v1.8.0 each watched container gets its own Home Assistant device. Its
@@ -340,6 +348,7 @@ Set `DD_NOTIFICATION_MQTT_{trigger_name}_HASS_BUTTONS=true` to add two button en
 
 Update now is not a shortcut around the rules. Approval, exclusion, update mode and threshold checks apply exactly as they do for a manual update, and a refused request does nothing except say why. Each press also writes its outcome to `{state_topic}/cmd/{check|update}/result` as a retained JSON object, which the button exposes as its attributes in Home Assistant: `status` (`accepted`, `checked`, `refused` or `error`), a `reason` when refused or failed, `operation_id` for an accepted update, `update_available` for a check, and `at`. Accepted updates are written to the audit log as `mqtt-command-update`, the same as the Install button.
 
+- A check that could not query the registry reports `error` with the reason `Update check failed`, not `checked`. The result also carries `update_available: true` when a newer version is known. The details are in the Drydock log. A check whose result was thrown away because the container changed while it ran also reports `error`.
 - Buttons are only advertised while drydock's command subscription is live. If the broker denies the subscription, no button entities are published.
 - Commands are dropped for containers this trigger excludes, with a refusal on the result topic.
 - Update now shares the Install button's rate limit (one accepted command per container every 30 seconds) and Check has its own. A press inside the window is refused with a result saying so.

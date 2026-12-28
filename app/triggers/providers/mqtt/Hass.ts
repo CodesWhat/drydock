@@ -87,6 +87,7 @@ interface HassClient {
     options?: {
       retain?: boolean;
     },
+    callback?: (error?: Error | null) => void,
   ) => Promise<unknown> | unknown;
   // #210 — optional: only the real mqtt.MqttClient (or a fully-capable test
   // double) needs to satisfy these; hass.commands=false should not force
@@ -123,7 +124,13 @@ interface HassCheckWatcher {
   watchContainer: (
     container: Container,
     options?: { emitBatchEvent?: boolean },
-  ) => Promise<{ container?: { updateAvailable?: boolean } }>;
+  ) => Promise<
+    | {
+        container?: { updateAvailable?: boolean; error?: { message?: string } };
+        superseded?: boolean;
+      }
+    | undefined
+  >;
 }
 
 interface HassConfiguration {
@@ -771,10 +778,35 @@ class Hass {
         containerToWatch = found;
       }
       const report = await watcher.watchContainer(containerToWatch, { emitBatchEvent: true });
+      const checked = report?.container;
+      const updateAvailable = checked?.updateAvailable === true;
+      // A superseded result was thrown away, so nothing was checked.
+      if (report?.superseded) {
+        this.log.warn(`Hass check button result was superseded for container [${container.name}]`);
+        await this.publishButtonResult(stateTopic, 'check', {
+          status: 'error',
+          reason: 'Container changed during the check, try again',
+        });
+        return;
+      }
+      // The watcher does not throw on a failed lookup, it reports it on the container.
+      if (!checked || checked.error) {
+        this.log.warn(
+          `Hass check button failed for container [${container.name}] (${checked?.error?.message ?? 'no report'})`,
+        );
+        await this.publishButtonResult(stateTopic, 'check', {
+          status: 'error',
+          // The raw message stays in the log: it can carry registry details.
+          reason: 'Update check failed',
+          // A newer tag can be found even when its digest lookup then fails.
+          ...(updateAvailable ? { update_available: true } : {}),
+        });
+        return;
+      }
       this.log.info(`Hass check button completed for container [${container.name}]`);
       await this.publishButtonResult(stateTopic, 'check', {
         status: 'checked',
-        update_available: report.container?.updateAvailable === true,
+        update_available: updateAvailable,
       });
     } catch (error: unknown) {
       this.log.warn(
@@ -841,14 +873,23 @@ class Hass {
     action: HassButtonAction,
     result: Record<string, unknown>,
   ): Promise<void> {
+    const warn = (error: unknown) => {
+      this.log.warn(`Failed to publish hass button result (${getErrorMessage(error)})`);
+    };
     try {
-      await this.client.publish(
+      // A callback, not an await: while offline the publish stays pending.
+      this.client.publish(
         getHassButtonResultTopic(stateTopic, action),
         JSON.stringify({ ...result, at: new Date().toISOString() }),
         { retain: true },
+        (error) => {
+          if (error) {
+            warn(error);
+          }
+        },
       );
     } catch (error: unknown) {
-      this.log.warn(`Failed to publish hass button result (${getErrorMessage(error)})`);
+      warn(error);
     }
   }
 
