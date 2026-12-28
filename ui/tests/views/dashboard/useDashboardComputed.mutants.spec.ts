@@ -203,7 +203,7 @@ describe('useDashboardComputed container and update cards', () => {
     });
 
     expect(statCard(state, 'stat-updates')).toMatchObject({
-      label: 'Updates Available',
+      label: 'Updates available',
       icon: 'updates',
       route: { path: '/containers', query: { filterKind: 'any' } },
     });
@@ -216,7 +216,7 @@ describe('useDashboardComputed container and update cards', () => {
       route: '/registries',
     });
     expect(statCard(state, 'stat-approvals')).toMatchObject({
-      label: 'Approvals',
+      label: 'Waiting for approval',
       value: '3',
       icon: 'updates',
       color: 'var(--dd-warning)',
@@ -228,7 +228,7 @@ describe('useDashboardComputed container and update cards', () => {
     const card = statCard(createState(), 'stat-approvals');
 
     expect(card).toMatchObject({
-      label: 'Approvals',
+      label: 'Waiting for approval',
       value: '0',
       icon: 'updates',
       color: 'var(--dd-neutral)',
@@ -296,7 +296,7 @@ describe('useDashboardComputed security cards and percentages', () => {
     const card = statCard(createState({ containers }), 'stat-security');
 
     expect(card).toMatchObject({
-      label: 'Security Issues',
+      label: 'Security issues',
       value,
       icon: 'security',
       color,

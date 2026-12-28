@@ -4,7 +4,7 @@
     "loadFailed": "无法加载仪表盘",
     "dragToReorder": "拖动以重新排序",
     "resizeWidget": "调整仪表盘小组件大小",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "editToggle": {
       "showWidgetPanel": "显示小部件面板",
       "doneCustomizing": "完成自定义",
@@ -64,7 +64,7 @@
       "title": "主机状态",
       "connected": "已连接",
       "disconnected": "已断开",
-      "containerCount": "{running}/{total} 个容器"
+      "containerCount": "{total} 个中有 {running} 个正在运行"
     },
     "resourceUsage": {
       "title": "资源使用",
@@ -74,7 +74,10 @@
       "topCpu": "CPU 最高",
       "topMemory": "内存最高",
       "noCpuData": "无实时 CPU 数据",
-      "noMemoryData": "无实时内存数据"
+      "noMemoryData": "无实时内存数据",
+      "high": "使用率高",
+      "veryHigh": "使用率很高",
+      "memoryOf": "{used}，上限 {limit}"
     },
     "securityOverview": {
       "title": "安全概览",
@@ -88,7 +91,8 @@
       "medium": "{count} 个中危",
       "low": "{count} 个低危",
       "topVulnerabilities": "主要漏洞",
-      "noVulnerabilities": "未报告任何漏洞"
+      "noVulnerabilities": "未报告任何漏洞",
+      "headline": "{total} 个镜像中有 {issues} 个存在问题"
     },
     "updateBreakdown": {
       "title": "更新分布",
@@ -99,7 +103,7 @@
       "containers": "容器",
       "containerDetail": "{running} 运行中 · {stopped} 已停止",
       "updatesAvailable": "可用更新",
-      "updateDetail": "{fresh} 新增 · {mature} 成熟",
+      "updateDetail": "{fresh} 项新更新，{mature} 项已过等待期",
       "securityIssues": "安全风险",
       "registries": "仓库",
       "approvals": "审批",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} 个操作 · {notifications} 个通知",
       "watchers": "监视器",
       "watcherDetailHealthy": "全部已连接",
-      "watcherDetailDisconnected": "{healthy} 个已连接 · {disconnected} 个已断开"
+      "watcherDetailDisconnected": "{healthy} 个已连接 · {disconnected} 个已断开",
+      "approvalsShort": "审批",
+      "oldestApproval": "最早的请求：{age}",
+      "updatesShort": "更新"
     },
     "updateKind": {
       "major": "主要",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "最近活动",
-      "viewAudit": "查看审计日志 →",
+      "viewAudit": "查看审计日志",
       "loading": "正在加载活动...",
       "loadFailed": "无法加载最近活动",
       "empty": "暂无最近活动",
@@ -157,7 +164,9 @@
       "empty": "此期间没有更新",
       "summary": "最近 {days} 天的更新结果：已应用 {applied}，失败 {failed}，已回滚 {rolledBack}。",
       "dayTitle": "{date}：已应用 {applied}，失败 {failed}，已回滚 {rolledBack}",
-      "date": "日期"
+      "date": "日期",
+      "today": "今天",
+      "updates": "{count} 项更新"
     }
   }
 }

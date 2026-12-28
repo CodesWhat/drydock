@@ -4,7 +4,7 @@
     "loadFailed": "Nie udało się załadować panelu",
     "dragToReorder": "Przeciągnij, aby zmienić kolejność",
     "resizeWidget": "Zmień rozmiar widżetu pulpitu",
-    "viewAll": "Zobacz wszystkie →",
+    "viewAll": "Zobacz wszystkie",
     "editToggle": {
       "showWidgetPanel": "Pokaż panel widżetów",
       "doneCustomizing": "Zakończ dostosowywanie",
@@ -64,7 +64,7 @@
       "title": "Stan hostów",
       "connected": "Połączono",
       "disconnected": "Rozłączono",
-      "containerCount": "Kontenery {running}/{total}"
+      "containerCount": "Działa {running} z {total}"
     },
     "resourceUsage": {
       "title": "Wykorzystanie zasobów",
@@ -74,7 +74,10 @@
       "topCpu": "Najlepszy procesor",
       "topMemory": "Najlepsza pamięć",
       "noCpuData": "Brak bieżących danych procesora",
-      "noMemoryData": "Brak danych dotyczących pamięci na żywo"
+      "noMemoryData": "Brak danych dotyczących pamięci na żywo",
+      "high": "Wysokie użycie",
+      "veryHigh": "Bardzo wysokie użycie",
+      "memoryOf": "{used} z {limit}"
     },
     "securityOverview": {
       "title": "Przegląd zabezpieczeń",
@@ -88,7 +91,8 @@
       "medium": "{count} Średni",
       "low": "{count} Niski",
       "topVulnerabilities": "Najważniejsze luki",
-      "noVulnerabilities": "Nie zgłoszono żadnych luk"
+      "noVulnerabilities": "Nie zgłoszono żadnych luk",
+      "headline": "Obrazy z problemami: {issues} z {total}"
     },
     "updateBreakdown": {
       "title": "Podział aktualizacji",
@@ -99,7 +103,7 @@
       "containers": "Kontenery",
       "containerDetail": "{running} aktywnych · {stopped} zatrzymanych",
       "updatesAvailable": "Dostępne aktualizacje",
-      "updateDetail": "{fresh} nowych · {mature} dojrzałych",
+      "updateDetail": "Nowe: {fresh}, po okresie oczekiwania: {mature}",
       "securityIssues": "Problemy z bezpieczeństwem",
       "registries": "Rejestry",
       "approvals": "Zatwierdzenia",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} akcji · {notifications} powiadomień",
       "watchers": "Watchery",
       "watcherDetailHealthy": "Wszystkie połączone",
-      "watcherDetailDisconnected": "{healthy} połączonych · {disconnected} rozłączonych"
+      "watcherDetailDisconnected": "{healthy} połączonych · {disconnected} rozłączonych",
+      "approvalsShort": "Zatwierdzenia",
+      "oldestApproval": "Najstarszy wniosek: {age}",
+      "updatesShort": "Aktualizacje"
     },
     "updateKind": {
       "major": "Główna",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "Ostatnia aktywność",
-      "viewAudit": "Pokaż dziennik audytu →",
+      "viewAudit": "Pokaż dziennik audytu",
       "loading": "Ładowanie aktywności...",
       "loadFailed": "Nie udało się załadować ostatniej aktywności",
       "empty": "Brak ostatniej aktywności",
@@ -157,7 +164,9 @@
       "empty": "Brak aktualizacji w tym okresie",
       "summary": "Wyniki aktualizacji z ostatnich {days} dni: {applied} zastosowanych, {failed} nieudanych, {rolledBack} wycofanych.",
       "dayTitle": "{date}: {applied} zastosowanych, {failed} nieudanych, {rolledBack} wycofanych",
-      "date": "Data"
+      "date": "Data",
+      "today": "Dzisiaj",
+      "updates": "Aktualizacje: {count}"
     }
   }
 }

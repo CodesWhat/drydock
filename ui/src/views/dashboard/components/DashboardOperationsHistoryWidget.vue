@@ -6,6 +6,7 @@ import {
   type OperationsSummary,
   type OperationsSummaryRange,
 } from '../../../services/operations';
+import DashboardWidgetHeader from './DashboardWidgetHeader.vue';
 
 interface Props {
   editMode: boolean;
@@ -17,7 +18,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const { t, locale } = useI18n();
+const { t, n, locale } = useI18n();
 
 const emit = defineEmits<{
   retry: [];
@@ -25,9 +26,9 @@ const emit = defineEmits<{
 }>();
 
 const OUTCOMES = [
-  { key: 'applied', color: 'var(--dd-success)' },
-  { key: 'failed', color: 'var(--dd-danger)' },
-  { key: 'rolledBack', color: 'var(--dd-warning)' },
+  { key: 'applied', color: 'var(--dd-success)', text: 'var(--dd-success-badge)', icon: 'check' },
+  { key: 'failed', color: 'var(--dd-danger)', text: 'var(--dd-danger-badge)', icon: 'xmark' },
+  { key: 'rolledBack', color: 'var(--dd-warning)', text: 'var(--dd-warning-badge)', icon: '' },
 ] as const;
 
 const totalCount = computed(() => {
@@ -52,17 +53,23 @@ const chartSummary = computed(() => {
   });
 });
 
-const dateRange = computed(() => {
-  if (!props.summary) return '';
-  const from = Date.parse(props.summary.from);
-  const to = Date.parse(props.summary.to);
-  if (!(from <= to)) return '';
+/** First, middle and last day under the bars; the last one reads "Today" when it is. */
+const axisLabels = computed(() => {
+  const days = props.summary?.days ?? [];
+  if (days.length === 0) return [];
   const formatter = new Intl.DateTimeFormat(locale.value, {
     month: 'short',
     day: 'numeric',
     timeZone: 'UTC',
   });
-  return formatter.formatRange(from, to);
+  const today = new Date().toISOString().slice(0, 10);
+  const indexes = [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])];
+  return indexes.map((index) => {
+    const { date } = days[index]!;
+    if (date === today) return t('dashboardView.operationsHistory.today');
+    const parsed = Date.parse(date);
+    return Number.isNaN(parsed) ? date : formatter.format(parsed);
+  });
 });
 
 function rangeLabel(range: OperationsSummaryRange): string {
@@ -85,48 +92,57 @@ function segmentHeight(count: number): string {
     :aria-label="t('dashboardView.operationsHistory.title')"
     class="dashboard-widget dd-rounded overflow-hidden flex flex-col"
     :style="{ backgroundColor: 'var(--dd-bg-card)' }">
-    <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
-      <div class="flex items-center gap-2 min-w-0">
-        <div v-if="editMode" class="drag-handle dd-drag-handle" v-tooltip.top="t('dashboardView.dragToReorder')"><AppIcon name="ph:dots-six-vertical" :size="14" /></div>
-        <AppIcon name="updates" :size="14" class="text-drydock-secondary" />
-        <h2 class="dd-text-heading-section dd-text truncate">{{ t('dashboardView.operationsHistory.title') }}</h2>
-      </div>
-      <span v-if="dateRange && !loading" data-history-window class="text-xs dd-text-secondary tabular-nums">
-        {{ totalCount }} · {{ dateRange }}
-      </span>
-      <div role="group" :aria-label="t('dashboardView.operationsHistory.rangeLabel')" class="flex flex-wrap items-center gap-1">
+    <DashboardWidgetHeader
+      :title="t('dashboardView.operationsHistory.title')"
+      icon="updates"
+      :edit-mode="editMode">
+      <div
+        role="group"
+        :aria-label="t('dashboardView.operationsHistory.rangeLabel')"
+        class="flex items-center gap-0.5 p-0.5 my-1 dd-rounded"
+        :style="{ backgroundColor: 'var(--dd-bg-card)' }">
         <AppButton
           v-for="option in OPERATIONS_SUMMARY_RANGES"
           :key="option"
-          size="compact"
-          :variant="option === range ? 'secondary' : 'text-muted'"
-          weight="medium"
-          class="text-2xs-plus"
+          size="xs"
+          variant="plain"
+          weight="none"
+          class="whitespace-nowrap dd-text"
+          :class="option === range ? 'font-bold shadow-sm' : 'font-medium'"
+          :style="option === range ? { backgroundColor: 'var(--dd-widget-selected)' } : undefined"
           :data-range="option"
           :aria-pressed="option === range"
           @click="emit('update:range', option)">{{ rangeLabel(option) }}</AppButton>
       </div>
-    </div>
+    </DashboardWidgetHeader>
 
-    <div class="flex-1 min-h-0 flex flex-col p-4 gap-3">
+    <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain dd-scroll-stable flex flex-col p-3.5 gap-2 tabular-nums">
       <div v-if="loading" class="text-2xs-plus dd-text-muted">{{ t('dashboardView.operationsHistory.loading') }}</div>
       <div v-else-if="error && !summary" role="alert" class="text-2xs-plus dd-text-danger">
         {{ t('dashboardView.operationsHistory.loadFailed') }}
         <AppButton size="sm" variant="plain" @click="emit('retry')">{{ t('common.retry') }}</AppButton>
       </div>
-      <div
-        v-else-if="!summary || totalCount === 0"
-        data-history-empty
-        class="p-3 dd-rounded text-2xs-plus text-center dd-text-muted"
-        :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
+      <div v-else-if="!summary || totalCount === 0" data-history-empty class="text-2xs-plus dd-text-muted">
         {{ t('dashboardView.operationsHistory.empty') }}
       </div>
       <template v-else>
+        <div data-history-totals class="shrink-0 flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs-plus font-semibold">
+          <span class="text-sm font-bold dd-text">{{ t('dashboardView.operationsHistory.updates', { count: totalCount }, totalCount) }}</span>
+          <span
+            v-for="outcome in OUTCOMES"
+            :key="outcome.key"
+            class="inline-flex items-center gap-1"
+            :style="{ color: outcome.text }">
+            <AppIcon v-if="outcome.icon" :name="outcome.icon" :size="12" />
+            {{ n(summary.totals[outcome.key]) }} {{ t(`dashboardView.operationsHistory.${outcome.key}`) }}
+          </span>
+        </div>
         <div
           role="img"
           data-history-chart
           :aria-label="chartSummary"
-          class="flex-1 min-h-[80px] flex items-end gap-px">
+          class="flex-1 min-h-[3rem] flex items-end gap-0.5"
+          :style="{ borderBottom: '1px solid color-mix(in srgb, var(--dd-text) 18%, transparent)' }">
           <div
             v-for="day in summary.days"
             :key="day.date"
@@ -140,12 +156,8 @@ function segmentHeight(count: number): string {
               :style="{ height: segmentHeight(day[outcome.key]), backgroundColor: outcome.color }" />
           </div>
         </div>
-        <div class="shrink-0 flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs dd-text-muted">
-          <span v-for="outcome in OUTCOMES" :key="outcome.key" class="inline-flex items-center gap-1.5">
-            <span class="inline-block w-2 h-2 dd-rounded-sm" :style="{ backgroundColor: outcome.color }" />
-            {{ t(`dashboardView.operationsHistory.${outcome.key}`) }}
-            <span class="font-semibold dd-text">{{ summary.totals[outcome.key] }}</span>
-          </span>
+        <div data-history-axis aria-hidden="true" class="shrink-0 flex items-center justify-between gap-2 text-2xs dd-text-muted">
+          <span v-for="(label, index) in axisLabels" :key="index" class="whitespace-nowrap">{{ label }}</span>
         </div>
         <div role="table" class="sr-only" data-history-table :aria-label="chartSummary">
           <div role="rowgroup">

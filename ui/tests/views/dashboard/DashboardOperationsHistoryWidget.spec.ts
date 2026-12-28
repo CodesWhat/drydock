@@ -45,7 +45,8 @@ describe('DashboardOperationsHistoryWidget', () => {
   it('renders one stacked bar per day with a segment per outcome', () => {
     const wrapper = mountWidget();
 
-    expect(wrapper.get('[data-history-window]').text()).toMatch(/^7 · .*9.*15/);
+    expect(wrapper.get('[data-history-totals]').text()).toContain('7 updates');
+    expect(wrapper.get('[data-history-axis]').text()).toMatch(/13.*15/);
     const days = wrapper.findAll('[data-history-day]');
     expect(days).toHaveLength(3);
     expect(
@@ -61,7 +62,7 @@ describe('DashboardOperationsHistoryWidget', () => {
 
   it('keeps the chart usable when the reported time window is invalid', () => {
     const wrapper = mountWidget({ summary: makeSummary({ from: 'invalid' }) });
-    expect(wrapper.find('[data-history-window]').exists()).toBe(false);
+    expect(wrapper.get('[data-history-axis]').text()).not.toContain('invalid');
     expect(wrapper.findAll('[data-history-day]')).toHaveLength(3);
   });
 

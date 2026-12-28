@@ -74,7 +74,7 @@ const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcile
   useOperationDisplayHold();
 const { isMobile } = useBreakpoints();
 const dashboardScrollEl = ref<HTMLElement | null>(null);
-const gridMargin: [number, number] = [8, 8];
+const gridMargin: [number, number] = [14, 14];
 const dashboardUpdateInProgress = ref<string | null>(null);
 const dashboardUpdatingById = ref<Map<string, true>>(new Map());
 const dashboardUpdateAllInProgress = ref(false);
@@ -220,15 +220,9 @@ const {
 });
 
 const {
-  getUpdateKindColor,
-  getUpdateKindIcon,
-  getUpdateKindMutedColor,
   recentUpdates,
-  securityCleanPercent,
   securityCleanCount,
-  securityIssuePercent,
   securityIssueCount,
-  securityNotScannedPercent,
   securityNotScannedCount,
   securitySeverityTotals,
   securityTotalCount,
@@ -487,7 +481,11 @@ const statById = computed(() => {
   const approvals = map.get('stat-approvals');
   const oldest = oldestApprovals?.value[0];
   if (approvals && oldest) {
-    map.set(approvals.id, { ...approvals, detail: timeAgo(oldest.createdAt, locale.value, t) });
+    const age = timeAgo(oldest.createdAt, locale.value, t);
+    map.set(approvals.id, {
+      ...approvals,
+      detail: t('dashboardView.stats.oldestApproval', { age }),
+    });
   }
   const updates = map.get('stat-updates');
   if (updates) {
@@ -881,7 +879,7 @@ function confirmDashboardUpdateAll() {
           @pointerdown.capture="handleDashboardGridPointerDown"
           @breakpoint-changed="onBreakpointChanged"
           :columns="GRID_COLS[currentBreakpoint]"
-          :row-height="30"
+          :row-height="24"
           :margin="gridMargin"
           :responsive-layouts="responsiveLayouts"
           :breakpoints="GRID_BREAKPOINTS"
@@ -899,7 +897,7 @@ function confirmDashboardUpdateAll() {
               v-if="isStatWidget(item.i)"
               :type="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : undefined"
               :aria-label="(statById.get(item.i as DashboardWidgetId)?.label ?? '') + ': ' + (statById.get(item.i as DashboardWidgetId)?.value ?? '')"
-              class="stat-card dd-rounded px-3 py-1.5 text-start cursor-default relative w-full"
+              class="stat-card dd-rounded px-2.5 py-1.5 text-start relative w-full overflow-y-auto break-words @container/stat sm:px-3.5"
               :class="[
                 editMode ? 'm-[3px] h-[calc(100%-6px)]' : 'h-full',
                 !editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'cursor-pointer hover:dd-bg-elevated' : '',
@@ -910,19 +908,20 @@ function confirmDashboardUpdateAll() {
                 <AppIcon name="ph:dots-six" :size="14" />
               </div>
               <div class="flex items-center justify-between gap-1">
-                <span class="text-2xs-plus font-medium dd-text-muted">
-                  {{ statById.get(item.i as DashboardWidgetId)?.label }}
+                <span class="text-2xs-plus leading-tight font-semibold dd-text-muted">
+                  <span :class="statById.get(item.i)?.shortLabel ? '@max-[11rem]/stat:hidden' : ''">{{ statById.get(item.i)?.label }}</span>
+                  <span v-if="statById.get(item.i)?.shortLabel" class="hidden @max-[11rem]/stat:inline">{{ statById.get(item.i)?.shortLabel }}</span>
                 </span>
-                <div class="w-7 h-7 shrink-0 dd-rounded flex items-center justify-center"
+                <div class="w-7 h-7 shrink-0 dd-rounded flex items-center justify-center @max-[11rem]/stat:hidden"
                      :style="{ backgroundColor: statById.get(item.i as DashboardWidgetId)?.colorMuted, color: statById.get(item.i as DashboardWidgetId)?.color }">
                   <AppIcon :name="statById.get(item.i as DashboardWidgetId)?.icon ?? 'dashboard'" :size="20" />
                 </div>
               </div>
-              <div class="text-2xl font-bold dd-text">
+              <div class="text-2xl leading-tight font-bold dd-text">
                 {{ statById.get(item.i as DashboardWidgetId)?.value }}
               </div>
-              <div v-if="statById.get(item.i as DashboardWidgetId)?.detail" class="mt-1 text-2xs font-medium dd-text-muted truncate" :title="statById.get(item.i)?.detail">
-                {{ statById.get(item.i as DashboardWidgetId)?.detail }}
+              <div v-if="statById.get(item.i as DashboardWidgetId)?.detail" class="mt-1 text-2xs leading-tight font-medium dd-text-muted">
+                {{ statById.get(item.i)?.detail }}
               </div>
               <div v-if="item.i === 'stat-approvals' && item.h > 3" class="mt-1 text-xs dd-text">
                 <div v-for="row in oldestApprovals?.slice(0, item.h - 3)" :key="row.id" class="flex items-center gap-1">
@@ -947,9 +946,6 @@ function confirmDashboardUpdateAll() {
               :dashboard-updating-by-id="dashboardUpdatingById"
               :dashboard-update-all-in-progress="dashboardUpdateAllInProgress"
               :dashboard-update-sequence="dashboardUpdateSequence"
-              :get-update-kind-color="getUpdateKindColor"
-              :get-update-kind-icon="getUpdateKindIcon"
-              :get-update-kind-muted-color="getUpdateKindMutedColor"
               :edit-mode="editMode"
               :updates-allowed="managedUpdatesAllowed"
               @confirm-update="confirmDashboardUpdate"
@@ -960,11 +956,8 @@ function confirmDashboardUpdateAll() {
             <DashboardSecurityOverviewWidget
               v-else-if="item.i === 'security-overview'"
               class="h-full"
-              :security-clean-percent="securityCleanPercent"
               :security-clean-count="securityCleanCount"
-              :security-issue-percent="securityIssuePercent"
               :security-issue-count="securityIssueCount"
-              :security-not-scanned-percent="securityNotScannedPercent"
               :security-not-scanned-count="securityNotScannedCount"
               :security-severity-totals="securitySeverityTotals"
               :security-total-count="securityTotalCount"
@@ -1116,15 +1109,11 @@ function confirmDashboardUpdateAll() {
   overflow: hidden;
 }
 
-.dd-grid-item .dashboard-widget .dd-text-heading-section {
-  font-size: var(--dd-font-heading-page);
-  overflow-wrap: anywhere;
-}
-
 .dd-grid-item .dashboard-widget {
   height: 100%;
   display: flex;
   flex-direction: column;
+  container: widget / size;
 }
 
 /* Edit mode — dashed border + grab cursor, disable interactive content.

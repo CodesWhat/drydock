@@ -443,7 +443,7 @@ describe('useDashboardComputed update summary', () => {
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBe('1 new · 1 mature');
+    expect(updateStat?.detail).toBe('1 new, 1 past their wait');
   });
 
   it('shows the mature count even when no fresh updates exist', () => {
@@ -455,7 +455,7 @@ describe('useDashboardComputed update summary', () => {
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBe('0 new · 1 mature');
+    expect(updateStat?.detail).toBe('0 new, 1 past their wait');
   });
 
   it('counts distinct images and the ones with updates for the Images card', () => {

@@ -6,7 +6,7 @@ import {
   type PersistedResponsiveLayoutMap,
 } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
-import { packDashboardLayout } from './dashboardGridLayout';
+import { layoutsOverlap, packDashboardLayout } from './dashboardGridLayout';
 import {
   DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
   DASHBOARD_WIDGET_IDS,
@@ -14,8 +14,10 @@ import {
 } from './dashboardTypes';
 import {
   applyConstraints,
+  arrangeCompactDashboardLayout,
   createDefaultLayoutForBreakpoint,
   GRID_COLS,
+  isCompactDashboardBreakpoint,
   type WidgetLayoutItem,
 } from './dashboardWidgetLayout';
 
@@ -178,13 +180,30 @@ function hydrateLayout(
     }
   }
 
-  return applyConstraints(
-    baseLayout.map((item) => {
-      const saved = persisted.get(item.i);
-      return saved ? { ...item, ...saved } : item;
-    }),
-    breakpoint,
-  );
+  const hydrated = baseLayout.map((item) => {
+    const saved = persisted.get(item.i);
+    return saved ? { ...item, ...saved } : item;
+  });
+
+  if (isCompactDashboardBreakpoint(breakpoint) && isLegacySingleColumnLayout(rawLayout)) {
+    const savedOrder = [...persisted.values()].sort((left, right) => left.y - right.y);
+    const newWidgets = hydrated.filter((item) => !persisted.has(item.i));
+    return arrangeCompactDashboardLayout([...savedOrder, ...newWidgets], breakpoint);
+  }
+
+  const constrained = applyConstraints(hydrated, breakpoint);
+  if (breakpoint === 'md' && constrained.some((item, index) => item.w > hydrated[index]!.w)) {
+    const hiddenIds = (
+      preferences.dashboard.hiddenWidgets ?? DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS
+    ).filter(isDashboardWidgetId);
+    const visible = constrained.filter((item) => !hiddenIds.includes(item.i));
+    if (layoutsOverlap(visible)) {
+      const packed = packDashboardLayout(constrained, GRID_COLS[breakpoint], { hiddenIds });
+      const byId = new Map(packed.map((item) => [item.i, item]));
+      return constrained.map((item) => byId.get(item.i)!);
+    }
+  }
+  return constrained;
 }
 
 function loadPersistedLayouts(order: readonly DashboardWidgetId[]): ResponsiveWidgetLayouts {

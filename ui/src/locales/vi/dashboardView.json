@@ -4,7 +4,7 @@
     "loadFailed": "Không thể tải bảng điều khiển",
     "dragToReorder": "Kéo để sắp xếp lại",
     "resizeWidget": "Thay đổi kích thước tiện ích bảng điều khiển",
-    "viewAll": "Xem tất cả →",
+    "viewAll": "Xem tất cả",
     "editToggle": {
       "showWidgetPanel": "Hiển thị bảng widget",
       "doneCustomizing": "Hoàn tất tùy chỉnh",
@@ -64,7 +64,7 @@
       "title": "Trạng thái máy chủ",
       "connected": "Đã kết nối",
       "disconnected": "Mất kết nối",
-      "containerCount": "{running}/{total} container"
+      "containerCount": "{running} trong {total} đang chạy"
     },
     "resourceUsage": {
       "title": "Sử dụng tài nguyên",
@@ -74,7 +74,10 @@
       "topCpu": "CPU cao nhất",
       "topMemory": "Bộ nhớ cao nhất",
       "noCpuData": "Không có dữ liệu CPU trực tiếp",
-      "noMemoryData": "Không có dữ liệu bộ nhớ trực tiếp"
+      "noMemoryData": "Không có dữ liệu bộ nhớ trực tiếp",
+      "high": "Mức sử dụng cao",
+      "veryHigh": "Mức sử dụng rất cao",
+      "memoryOf": "{used} trên {limit}"
     },
     "securityOverview": {
       "title": "Tổng quan bảo mật",
@@ -88,7 +91,8 @@
       "medium": "{count} Trung bình",
       "low": "{count} Thấp",
       "topVulnerabilities": "Lỗ hổng hàng đầu",
-      "noVulnerabilities": "Không có lỗ hổng nào được báo cáo"
+      "noVulnerabilities": "Không có lỗ hổng nào được báo cáo",
+      "headline": "{issues} trong {total} ảnh có vấn đề"
     },
     "updateBreakdown": {
       "title": "Phân loại cập nhật",
@@ -99,7 +103,7 @@
       "containers": "Container",
       "containerDetail": "{running} đang chạy · {stopped} đã dừng",
       "updatesAvailable": "Bản cập nhật có sẵn",
-      "updateDetail": "{fresh} mới · {mature} chín",
+      "updateDetail": "{fresh} bản mới, {mature} bản đã hết thời gian chờ",
       "securityIssues": "Vấn đề bảo mật",
       "registries": "Registry",
       "approvals": "Phê duyệt",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} hành động · {notifications} thông báo",
       "watchers": "Watcher",
       "watcherDetailHealthy": "Tất cả đã kết nối",
-      "watcherDetailDisconnected": "{healthy} đã kết nối · {disconnected} mất kết nối"
+      "watcherDetailDisconnected": "{healthy} đã kết nối · {disconnected} mất kết nối",
+      "approvalsShort": "Phê duyệt",
+      "oldestApproval": "Yêu cầu cũ nhất: {age}",
+      "updatesShort": "Bản cập nhật"
     },
     "updateKind": {
       "major": "Major",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "Hoạt động gần đây",
-      "viewAudit": "Xem nhật ký kiểm toán →",
+      "viewAudit": "Xem nhật ký kiểm toán",
       "loading": "Đang tải hoạt động...",
       "loadFailed": "Không thể tải hoạt động gần đây",
       "empty": "Chưa có hoạt động gần đây",
@@ -157,7 +164,9 @@
       "empty": "Không có cập nhật trong khoảng thời gian này",
       "summary": "Kết quả cập nhật trong {days} ngày qua: {applied} đã áp dụng, {failed} thất bại, {rolledBack} đã hoàn tác.",
       "dayTitle": "{date}: {applied} đã áp dụng, {failed} thất bại, {rolledBack} đã hoàn tác",
-      "date": "Ngày"
+      "date": "Ngày",
+      "today": "Hôm nay",
+      "updates": "{count} bản cập nhật"
     }
   }
 }

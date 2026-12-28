@@ -4,7 +4,7 @@
     "loadFailed": "Не удалось загрузить панель управления",
     "dragToReorder": "Перетащите для изменения порядка",
     "resizeWidget": "Изменить размер виджета панели управления",
-    "viewAll": "Смотреть все →",
+    "viewAll": "Смотреть все",
     "editToggle": {
       "showWidgetPanel": "Показать панель виджетов",
       "doneCustomizing": "Готово",
@@ -64,7 +64,7 @@
       "title": "Статус хостов",
       "connected": "Подключён",
       "disconnected": "Отключён",
-      "containerCount": "{running}/{total} контейнеров"
+      "containerCount": "Работают {running} из {total}"
     },
     "resourceUsage": {
       "title": "Использование ресурсов",
@@ -74,7 +74,10 @@
       "topCpu": "Топ CPU",
       "topMemory": "Топ по памяти",
       "noCpuData": "Нет данных CPU в реальном времени",
-      "noMemoryData": "Нет данных памяти в реальном времени"
+      "noMemoryData": "Нет данных памяти в реальном времени",
+      "high": "Высокое использование",
+      "veryHigh": "Очень высокое использование",
+      "memoryOf": "{used} из {limit}"
     },
     "securityOverview": {
       "title": "Обзор безопасности",
@@ -88,7 +91,8 @@
       "medium": "{count} средних",
       "low": "{count} низких",
       "topVulnerabilities": "Топ уязвимостей",
-      "noVulnerabilities": "Уязвимостей не обнаружено"
+      "noVulnerabilities": "Уязвимостей не обнаружено",
+      "headline": "Образы с проблемами: {issues} из {total}"
     },
     "updateBreakdown": {
       "title": "Разбивка обновлений",
@@ -99,7 +103,7 @@
       "containers": "Контейнеры",
       "containerDetail": "{running} работает · {stopped} остановлено",
       "updatesAvailable": "Доступные обновления",
-      "updateDetail": "{fresh} новых · {mature} зрелых",
+      "updateDetail": "Новые: {fresh}, срок ожидания истёк: {mature}",
       "securityIssues": "Проблемы безопасности",
       "registries": "Реестры",
       "approvals": "Одобрения",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} действий · {notifications} уведомлений",
       "watchers": "Наблюдатели",
       "watcherDetailHealthy": "Все подключены",
-      "watcherDetailDisconnected": "{healthy} подключено · {disconnected} отключено"
+      "watcherDetailDisconnected": "{healthy} подключено · {disconnected} отключено",
+      "approvalsShort": "Одобрения",
+      "oldestApproval": "Самый старый запрос: {age}",
+      "updatesShort": "Обновления"
     },
     "updateKind": {
       "major": "Мажорное",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "Недавняя активность",
-      "viewAudit": "Открыть журнал аудита →",
+      "viewAudit": "Открыть журнал аудита",
       "loading": "Загрузка активности...",
       "loadFailed": "Не удалось загрузить недавнюю активность",
       "empty": "Нет недавней активности",
@@ -157,7 +164,9 @@
       "empty": "Нет обновлений за этот период",
       "summary": "Итоги обновлений за последние {days} дн.: применено {applied}, сбоев {failed}, откачено {rolledBack}.",
       "dayTitle": "{date}: применено {applied}, сбоев {failed}, откачено {rolledBack}",
-      "date": "Дата"
+      "date": "Дата",
+      "today": "Сегодня",
+      "updates": "Обновления: {count}"
     }
   }
 }

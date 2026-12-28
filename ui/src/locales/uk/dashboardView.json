@@ -4,7 +4,7 @@
     "loadFailed": "Не вдалося завантажити панель керування",
     "dragToReorder": "Перетягніть для зміни порядку",
     "resizeWidget": "Змінити розмір віджета панелі керування",
-    "viewAll": "Переглянути всі →",
+    "viewAll": "Переглянути всі",
     "editToggle": {
       "showWidgetPanel": "Показати панель віджетів",
       "doneCustomizing": "Завершити налаштування",
@@ -64,7 +64,7 @@
       "title": "Статус хостів",
       "connected": "Підключено",
       "disconnected": "Відключено",
-      "containerCount": "{running}/{total} контейнерів"
+      "containerCount": "Працюють {running} з {total}"
     },
     "resourceUsage": {
       "title": "Використання ресурсів",
@@ -74,7 +74,10 @@
       "topCpu": "Топ CPU",
       "topMemory": "Топ пам'яті",
       "noCpuData": "Немає актуальних даних CPU",
-      "noMemoryData": "Немає актуальних даних пам'яті"
+      "noMemoryData": "Немає актуальних даних пам'яті",
+      "high": "Високе використання",
+      "veryHigh": "Дуже високе використання",
+      "memoryOf": "{used} з {limit}"
     },
     "securityOverview": {
       "title": "Огляд безпеки",
@@ -88,7 +91,8 @@
       "medium": "{count} середніх",
       "low": "{count} низьких",
       "topVulnerabilities": "Топ вразливостей",
-      "noVulnerabilities": "Вразливостей не виявлено"
+      "noVulnerabilities": "Вразливостей не виявлено",
+      "headline": "Образи з проблемами: {issues} з {total}"
     },
     "updateBreakdown": {
       "title": "Розподіл оновлень",
@@ -99,7 +103,7 @@
       "containers": "Контейнери",
       "containerDetail": "{running} працює · {stopped} зупинено",
       "updatesAvailable": "Доступні оновлення",
-      "updateDetail": "{fresh} нових · {mature} зрілих",
+      "updateDetail": "Нові: {fresh}, час очікування минув: {mature}",
       "securityIssues": "Проблеми безпеки",
       "registries": "Реєстри",
       "approvals": "Схвалення",
@@ -109,7 +113,10 @@
       "triggerDetail": "{actions} дій · {notifications} сповіщень",
       "watchers": "Спостерігачі",
       "watcherDetailHealthy": "Усі підключені",
-      "watcherDetailDisconnected": "{healthy} підключено · {disconnected} відключено"
+      "watcherDetailDisconnected": "{healthy} підключено · {disconnected} відключено",
+      "approvalsShort": "Схвалення",
+      "oldestApproval": "Найстаріший запит: {age}",
+      "updatesShort": "Оновлення"
     },
     "updateKind": {
       "major": "Мажорне",
@@ -137,7 +144,7 @@
     },
     "recentActivity": {
       "title": "Остання активність",
-      "viewAudit": "Відкрити журнал аудиту →",
+      "viewAudit": "Відкрити журнал аудиту",
       "loading": "Завантаження активності...",
       "loadFailed": "Не вдалося завантажити останню активність",
       "empty": "Немає останньої активності",
@@ -157,7 +164,9 @@
       "empty": "Немає оновлень за цей період",
       "summary": "Підсумки оновлень за останні {days} дн.: застосовано {applied}, збоїв {failed}, відкочено {rolledBack}.",
       "dayTitle": "{date}: застосовано {applied}, збоїв {failed}, відкочено {rolledBack}",
-      "date": "Дата"
+      "date": "Дата",
+      "today": "Сьогодні",
+      "updates": "Оновлення: {count}"
     }
   }
 }

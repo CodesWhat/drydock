@@ -685,6 +685,7 @@ function useStatsComputed(
       {
         id: 'stat-updates',
         label: t('dashboardView.stats.updatesAvailable'),
+        shortLabel: t('dashboardView.stats.updatesShort'),
         value: String(updatesAvailable),
         icon: 'updates',
         color: updatesStatColor,
@@ -732,6 +733,7 @@ function useStatsComputed(
       {
         id: 'stat-approvals',
         label: t('dashboardView.stats.approvals'),
+        shortLabel: t('dashboardView.stats.approvalsShort'),
         value: String(input.approvalPendingCount.value),
         icon: 'updates',
         color: input.approvalPendingCount.value > 0 ? 'var(--dd-warning)' : 'var(--dd-neutral)',
