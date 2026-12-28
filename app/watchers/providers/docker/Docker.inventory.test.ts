@@ -930,17 +930,23 @@ test('keeps an older refresh stale after a full scan and another refresh have ru
   expect(store.getContainer('new')).toBeUndefined();
 });
 
-test('keeps an old container renamed to an unrelated name when its old name is reused', async () => {
-  seed('old');
-  list.mockResolvedValue([summary('old', 'service-backup'), summary('new')]);
-  inspect.mockImplementation(async (id) =>
-    inspection(id, id === 'old' ? 'service-backup' : 'service'),
-  );
-  const result = await docker.refreshInventory();
-  expect(result).toMatchObject({ removedIds: [], errors: [], authoritative: true });
-  expect(store.getContainer('old')?.name).toBe('service-backup');
-  expect(store.getContainer('new')?.name).toBe('service');
-});
+test.each([
+  ['oldest first', [summary('old', 'service-backup'), summary('new')]],
+  ['newest first', [summary('new'), summary('old', 'service-backup')]],
+])(
+  'keeps a container renamed out of the way when its old name is reused, listed %s',
+  async (_order, listing) => {
+    seed('old');
+    list.mockResolvedValue(listing);
+    inspect.mockImplementation(async (id) =>
+      inspection(id, id === 'old' ? 'service-backup' : 'service'),
+    );
+    const result = await docker.refreshInventory();
+    expect(result).toMatchObject({ removedIds: [], errors: [], authoritative: true });
+    expect(store.getContainer('old')?.name).toBe('service-backup');
+    expect(store.getContainer('new')?.name).toBe('service');
+  },
+);
 
 test('defers a replacement while any one of several same-name records remains', async () => {
   seed('gone');
