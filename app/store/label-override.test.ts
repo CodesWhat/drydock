@@ -195,6 +195,23 @@ describe('store/label-override', () => {
       });
     });
 
+    test.each([
+      [{ field: 'labels', op: 'set', value: 'x' }, 'Unknown label-owned field labels'],
+      [{ field: 'constructor', op: 'remove' }, 'Unknown label-owned field constructor'],
+      [{ field: 'displayName', op: 'set', value: '' }, 'Invalid value for displayName'],
+    ] as [labelOverride.LabelOverrideChange, string][])(
+      'a rejected change %o says what is wrong',
+      (change, message) => {
+        expect(() => labelOverride.writeLabelOverrideChanges(scopeOf(WEB), [change], 'u')).toThrow(
+          expect.objectContaining({
+            name: 'LabelOverrideValidationError',
+            field: change.field,
+            message,
+          }),
+        );
+      },
+    );
+
     test('an empty change list, or removing only unset fields, does not bump the revision', () => {
       const scope = scopeOf(WEB);
       const first = labelOverride.writeLabelOverrideChanges(
@@ -334,6 +351,9 @@ describe('store/label-override', () => {
       labelOverride.createCollections(db);
       expect(labelOverride.getLabelOverrideFields('::local::e')).toEqual({});
       expect(labelOverride.getLabelOverrideForScope('::local::e')?.invalid).toHaveLength(2);
+      expect(logMock.warn).toHaveBeenCalledWith(
+        'Ignoring unreadable label override field(s) actionTriggerInclude, dependsOn for ::local::e',
+      );
     });
 
     test('a rolled back transaction leaves the cache as the table is', () => {
