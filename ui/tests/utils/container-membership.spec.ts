@@ -69,6 +69,7 @@ describe('createNetworkResolver', () => {
     id: `${name}-0123456789abcdef`,
     identityKey: `::local::${name}`,
     name,
+    dockerName: name,
     watcher: 'local',
     details,
     ...extra,
@@ -95,6 +96,36 @@ describe('createNetworkResolver', () => {
     const renamed = item('vpn', { networks: ['tunnel'] }, { name: 'My VPN' });
     const child = item('torrent', { networkParent: 'vpn' });
     expect(createNetworkResolver([renamed])(child).parent).toBe(renamed);
+  });
+
+  describe('a Compose owner', () => {
+    const owner = item(
+      'stack-vpn-1',
+      { networks: ['tunnel'] },
+      { identityKey: '::local::compose:stack/vpn', name: 'VPN' },
+    );
+    // Its display name is the owner's Docker name.
+    const decoy = item('decoy', { networks: ['other'] }, { name: 'stack-vpn-1' });
+
+    it.each([
+      ['its Docker name', 'stack-vpn-1'],
+      ['the full id', 'stack-vpn-1-0123456789abcdef'],
+      ['a short id', 'stack-vpn-1-0123'],
+    ])('is found by %s', (_how, networkParent) => {
+      const child = item('torrent', { networkParent });
+      expect(createNetworkResolver([decoy, owner])(child).parent).toBe(owner);
+    });
+
+    it('is not replaced by a container that only displays its name', () => {
+      const child = item('torrent', { networkParent: 'stack-vpn-1' });
+      expect(createNetworkResolver([decoy])(child)).toEqual({ missing: true, networks: [] });
+    });
+  });
+
+  it('prefers an id to a Docker name', () => {
+    const named = item(vpn.id, { networks: ['other'] });
+    const child = item('torrent', { networkParent: vpn.id });
+    expect(createNetworkResolver([named, vpn])(child).parent).toBe(vpn);
   });
 
   it('follows a chain to the container that owns the namespace', () => {

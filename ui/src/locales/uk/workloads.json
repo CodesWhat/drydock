@@ -38,7 +38,7 @@
     "downloadFailed": "Не вдалося завантажити файл. Спробуйте ще раз."
   },
   "networkTopology": {
-    "shownCount": "Показано {shown} із {count} контейнерів",
+    "shownCount": "Показано: {shown}; усього контейнерів: {count}",
     "sharesWith": "{name} використовує спільну мережу з контейнерами ({count})",
     "foldedNetworks": "Показати решту мереж ({count}), кожну з яких використовує один стек",
     "networkUsers": "Контейнерів у цій мережі: {count}",

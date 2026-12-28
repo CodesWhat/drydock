@@ -42,6 +42,7 @@ function container(name: string, overrides: Record<string, unknown> = {}): Conta
     id: name,
     identityKey: `::local::${name}`,
     name,
+    dockerName: name,
     icon: 'docker',
     status: 'running',
     server: 'Local',
@@ -511,6 +512,36 @@ describe('NetworkTopology actions and highlighting', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it.each([
+    [900, 500],
+    [500, 900],
+  ])(
+    'restores focus to the same container across a width change from %s to %s',
+    async (start, end) => {
+      const wrapper = render();
+      resize!(start);
+      await nextTick();
+      const opener = row(wrapper, 'db').element as HTMLElement;
+      opener.focus();
+      await row(wrapper, 'db').trigger('click');
+      await wrapper.setProps({ panelOpen: true });
+      resize!(end);
+      await nextTick();
+      expect(row(wrapper, 'db').element).toBe(opener);
+      vi.spyOn(
+        wrapper.get('[data-test="network-topology"]').element,
+        'getBoundingClientRect',
+      ).mockReturnValue(new DOMRect(0, 0, end, 400));
+
+      await wrapper.setProps({ panelOpen: false });
+      await flushPromises();
+
+      const replacement = row(wrapper, 'db').element;
+      expect(replacement).not.toBe(opener);
+      expect(document.activeElement).toBe(replacement);
+    },
+  );
+
   it('finds the row again when it was redrawn while the panel was open', async () => {
     const wrapper = render();
     await row(wrapper, 'db').trigger('click');
@@ -520,6 +551,38 @@ describe('NetworkTopology actions and highlighting', () => {
     await wrapper.setProps({ panelOpen: false });
     await flushPromises();
     expect(document.activeElement).toBe(row(wrapper, 'db').element);
+  });
+
+  it('focuses the stack header when the new layout has the stack collapsed', async () => {
+    const wrapper = render();
+    resize!(900);
+    await nextTick();
+    await header(wrapper, 'shop').trigger('click');
+    resize!(500);
+    await nextTick();
+    await row(wrapper, 'db').trigger('click');
+    await wrapper.setProps({ panelOpen: true });
+    vi.spyOn(
+      wrapper.get('[data-test="network-topology"]').element,
+      'getBoundingClientRect',
+    ).mockReturnValue(new DOMRect(0, 0, 900, 400));
+
+    await wrapper.setProps({ panelOpen: false });
+    await flushPromises();
+
+    expect(row(wrapper, 'db')).toBeUndefined();
+    expect(document.activeElement).toBe(header(wrapper, 'shop').element);
+  });
+
+  it('gives up when the opened container is gone', async () => {
+    const containers = fleet();
+    const wrapper = render(containers);
+    await row(wrapper, 'db').trigger('click');
+    await wrapper.setProps({ panelOpen: true });
+    await wrapper.setProps({ containers: containers.filter((item) => item.name !== 'db') });
+    await wrapper.setProps({ panelOpen: false });
+    await flushPromises();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('leaves focus alone when it already moved elsewhere', async () => {
@@ -593,6 +656,56 @@ describe('NetworkTopology live updates', () => {
     (row(wrapper, 'grafana').element as HTMLElement).focus();
     await wrapper.setProps({ containers: containers.filter((item) => item.name !== 'grafana') });
     await nextTick();
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('NetworkTopology offline agents', () => {
+  const remote = (agent: string) =>
+    container(`app-${agent}`, { agent, server: agent, networks: ['front'] });
+  const notices = (wrapper: Wrapper) =>
+    wrapper.findAll('[data-test="offline-scope"]').map((node) => node.text());
+
+  it('says when an agent was last seen, and refreshes on agent events', async () => {
+    getAgents.mockResolvedValue([
+      { name: 'attic', connected: false, lastSeen: 'yesterday-ish' },
+      { name: 'cellar', connected: false },
+      { name: 'shed', connected: true },
+    ]);
+    const wrapper = render([remote('attic'), remote('cellar'), remote('shed')]);
+    await flushPromises();
+    expect(notices(wrapper)).toHaveLength(2);
+    expect(notices(wrapper)[0]).toContain('yesterday-ish');
+
+    getAgents.mockResolvedValue([]);
+    globalThis.dispatchEvent(new Event('dd:sse-connected'));
+    await flushPromises();
+    expect(notices(wrapper)).toEqual([]);
+  });
+
+  it('keeps the last answer when the status request fails', async () => {
+    getAgents.mockResolvedValue([
+      { name: 'attic', connected: false, lastSeen: '2026-01-02T03:04:05Z' },
+    ]);
+    const wrapper = render([remote('attic')]);
+    await flushPromises();
+    getAgents.mockRejectedValue(new Error('down'));
+    globalThis.dispatchEvent(new Event('dd:sse-resync-required'));
+    await flushPromises();
+    expect(notices(wrapper)).toHaveLength(1);
+  });
+});
+
+describe('NetworkTopology unmounted while the panel closes', () => {
+  it('leaves focus alone', async () => {
+    const wrapper = render();
+    await row(wrapper, 'db').trigger('click');
+    await wrapper.setProps({ panelOpen: true });
+    // Resolves after the watcher has run, before its own nextTick does.
+    await wrapper.setProps({ panelOpen: false });
+    wrapper.unmount();
+    mounted.splice(mounted.indexOf(wrapper), 1);
+    await flushPromises();
     expect(document.activeElement).toBe(document.body);
   });
 });

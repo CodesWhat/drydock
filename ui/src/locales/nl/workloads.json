@@ -39,9 +39,9 @@
   },
   "networkTopology": {
     "shownCount": "{shown} van {count} containers getoond",
-    "sharesWith": "{name} deelt een netwerk met {count} containers",
-    "foldedNetworks": "Toon nog {count} netwerken die elk door één stack worden gebruikt",
-    "networkUsers": "{count} containers gebruiken dit netwerk",
+    "sharesWith": "{name} deelt een netwerk met {count} container | {name} deelt een netwerk met {count} containers",
+    "foldedNetworks": "Toon nog {count} netwerk dat door één stack wordt gebruikt | Toon nog {count} netwerken die elk door één stack worden gebruikt",
+    "networkUsers": "{count} container gebruikt dit netwerk | {count} containers gebruiken dit netwerk",
     "fromStacks": "{containers}, gedeeld door {count} stacks",
     "title": "Netwerkkaart",
     "viewSwitch": "Containerweergave",

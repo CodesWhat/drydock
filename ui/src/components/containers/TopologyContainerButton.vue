@@ -109,6 +109,7 @@ const hint = computed(() =>
     class="topology-container"
     :class="{ 'is-faded': faded && !unhealthy, 'topology-stacked': stacked }"
     data-test="container-node"
+    :data-container-key="row.key"
     :tooltip="{ value: hint, showDelay: 400 }"
     :aria-label="accessibleName"
     :aria-current="selected ? 'true' : undefined">

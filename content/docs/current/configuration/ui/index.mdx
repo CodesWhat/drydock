@@ -179,6 +179,8 @@ Switch the Containers page from **List** to **Network** to see which containers 
 
 The search filters apply to both views. Filter by **Stack**, **Network** or **Label** (`key` or `key=value`) from the filter chips, or in the address with `filterStack`, `filterNetwork` and `filterLabel`.
 
+Use `!key` to find containers missing a label. Drydock quotes keys that start with `!` or `"` or contain `=` in shared links. For example, `"a=b"` looks for a key named `a=b`, while `a=b` matches the key `a` with value `b`.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |

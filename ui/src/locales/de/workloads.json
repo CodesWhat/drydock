@@ -39,9 +39,9 @@
   },
   "networkTopology": {
     "shownCount": "{shown} von {count} Containern angezeigt",
-    "sharesWith": "{name} teilt ein Netzwerk mit {count} Containern",
-    "foldedNetworks": "{count} weitere Netzwerke mit jeweils einem Stack anzeigen",
-    "networkUsers": "{count} Container nutzen dieses Netzwerk",
+    "sharesWith": "{name} teilt ein Netzwerk mit {count} Container | {name} teilt ein Netzwerk mit {count} Containern",
+    "foldedNetworks": "{count} weiteres Netzwerk anzeigen, das ein einzelner Stack nutzt | {count} weitere Netzwerke anzeigen, die jeweils ein einzelner Stack nutzt",
+    "networkUsers": "{count} Container nutzt dieses Netzwerk | {count} Container nutzen dieses Netzwerk",
     "fromStacks": "{containers}, von {count} Stacks genutzt",
     "title": "Netzwerkkarte",
     "viewSwitch": "Containeransicht",

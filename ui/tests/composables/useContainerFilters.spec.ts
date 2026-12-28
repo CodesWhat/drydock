@@ -499,6 +499,7 @@ describe('useContainerFilters', () => {
           id: 'graf',
           identityKey: 'graf',
           name: 'graf',
+          dockerName: 'graf',
           labels: { 'com.docker.compose.project': 'metrics' },
           details: { ports: [], volumes: [], env: [], labels: [], networks: ['proxy'] },
         }),

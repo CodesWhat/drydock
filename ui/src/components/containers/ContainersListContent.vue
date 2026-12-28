@@ -247,10 +247,7 @@ function selectFilter(key: string, value: string) {
   if (key === 'kind') {
     if (!filterKinds.value.includes(value)) filterKinds.value = [...filterKinds.value, value];
   } else if (key === 'label' && fleet) {
-    // A key may itself contain '=', so an exact key wins over the key=value reading.
-    const filter = fleet.labelKeys.value.includes(value)
-      ? ({ key: value, match: 'exists', value: '' } as const)
-      : parseLabelFilter(value);
+    const filter = parseLabelFilter(value);
     fleet.labelMatch.value = filter.match;
     fleet.labelValue.value = filter.value;
     fleet.labelKey.value = filter.key;

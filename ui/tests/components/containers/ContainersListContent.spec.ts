@@ -507,6 +507,25 @@ describe('ContainersListContent', () => {
     expect(filters.fleet.labelValue.value).toBe('');
   });
 
+  it('selects the literal label key and value from an equality suggestion', async () => {
+    const containers = ref([
+      mapApiContainer({
+        id: 'web',
+        name: 'web',
+        labels: { a: 'b=c', 'a=b': 'c' },
+        image: { name: 'web', registry: { name: 'hub', url: '' } },
+      }),
+    ]);
+    const filters = useContainerFilters(containers);
+    wrapper = mountWithContext(makeTemplateContext({ ...filters, containers }));
+    const input = wrapper.getComponent(ContainerFilterSearch).get('input');
+    await input.setValue('label:"a=b"=c');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(filters.fleet.labelMatch.value).toBe('equals');
+    expect(filters.fleet.labelKey.value).toBe('a=b');
+    expect(filters.fleet.labelValue.value).toBe('c');
+  });
+
   it('keeps only the view switch of the view controls while another view is shown', () => {
     const Parent = defineComponent({
       setup() {
