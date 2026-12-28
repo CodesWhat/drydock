@@ -43,11 +43,11 @@ function createDirectWatcher(dockerApi: unknown, socket = '/var/run/docker.sock'
   };
 }
 
-function tcpWatcher(dockerApi: unknown) {
+function tcpWatcher(dockerApi: unknown, host = 'docker-socket-proxy') {
   return {
     type: 'docker',
     dockerApi,
-    configuration: { host: 'docker-socket-proxy', port: 2375, protocol: 'http' },
+    configuration: { host, port: 2375, protocol: 'http' },
   };
 }
 
@@ -747,9 +747,9 @@ describe('Drydock self identity safety boundary', () => {
     const notFound =
       'could not find the running Drydock container on the Docker host behind this watcher';
 
-    function useProxyOnly(inspections: Record<string, unknown>) {
+    function useProxyOnly(inspections: Record<string, unknown>, host?: string) {
       const dockerApi = { ...createInspectingDockerApi(inspections), createContainer: vi.fn() };
-      const watcher = tcpWatcher(dockerApi);
+      const watcher = tcpWatcher(dockerApi, host);
       const state = mockGetState();
       mockGetState.mockReturnValue({ ...state, watcher: { 'docker.local': watcher } });
       vi.spyOn(docker, 'getWatcher').mockReturnValue(watcher as never);
@@ -917,6 +917,31 @@ describe('Drydock self identity safety boundary', () => {
 
       await expect(resolveNamedHost()).rejects.toThrow('would cut Drydock off');
     });
+
+    test.each(['DOCKER-SOCKET-PROXY', 'docker-socket-proxy.'])(
+      'compares the watcher host %s the way Docker DNS does',
+      async (host) => {
+        const useAliases = (aliases: string[]) =>
+          useProxyOnly(
+            {
+              [selfId]: { ...self, NetworkSettings: { Networks: { proxy: {} } } },
+              [target.Id]: {
+                ...namedHost,
+                NetworkSettings: { Networks: { proxy: { Aliases: aliases } } },
+              },
+            },
+            host,
+          );
+
+        useAliases([]);
+        await expect(resolveNamedHost()).rejects.toThrow('would cut Drydock off');
+
+        useAliases(['Docker-Socket-Proxy']);
+        await expect(resolveNamedHost()).resolves.toMatchObject({
+          networkMode: `container:${selfId}`,
+        });
+      },
+    );
 
     test('accepts a watcher host that is also an alias on a shared network', async () => {
       useProxyOnly({

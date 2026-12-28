@@ -274,13 +274,19 @@ function isDrydockImageReference(reference: unknown): boolean {
  * Renaming a container drops its name from Docker DNS, while its network aliases
  * stay. An alias only resolves on its own network, so Drydock has to be on it too.
  */
+// Docker's DNS ignores case and a trailing dot.
+function normalizeDnsName(name: unknown): string | undefined {
+  return normalizeNonEmptyString(name)?.toLowerCase().replace(/\.$/, '');
+}
+
 function assertWatcherHostSurvivesRename(
   host: unknown,
   targetName: string,
   target: InfrastructureTargetInspect,
   controllerNetworks: ContainerNetworks,
 ): void {
-  if (normalizeNonEmptyString(host) !== targetName) {
+  const targetDnsName = normalizeDnsName(targetName);
+  if (normalizeDnsName(host) !== targetDnsName) {
     return;
   }
   const networks = Object.entries(target.NetworkSettings?.Networks ?? {});
@@ -288,7 +294,9 @@ function assertWatcherHostSurvivesRename(
     networks.some(
       ([networkName, network]) =>
         networkName in controllerNetworks &&
-        (network?.Aliases as string[] | undefined)?.includes(targetName),
+        (network?.Aliases as string[] | undefined)?.some(
+          (alias) => normalizeDnsName(alias) === targetDnsName,
+        ),
     )
   ) {
     return;
