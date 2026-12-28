@@ -24,6 +24,8 @@ interface StoredOperation {
   fromVersion: string;
   toVersion: string;
   restartOnly: boolean;
+  /** Set when a restart recreates the container from another local image. */
+  imageId?: string;
   createdAtMs: number;
   timers: Array<ReturnType<typeof setTimeout>>;
   settled?: boolean;
@@ -94,6 +96,10 @@ function settle(op: StoredOperation): void {
   const container = containers.find((candidate) => candidate.id === op.containerId);
   if (!container || op.restartOnly) {
     publishChange(op);
+    if (container && op.imageId) {
+      Object.assign(container.image, { id: op.imageId });
+      publishDemoEvent('container-updated', container);
+    }
     return;
   }
   const semverDiff = container.updateKind?.semverDiff as AuditEntry['semverDiff'];
@@ -159,7 +165,11 @@ export function updateRejection(
   return undefined;
 }
 
-export function startOperation(container: DemoContainer, restartOnly = false): string {
+export function startOperation(
+  container: DemoContainer,
+  restartOnly = false,
+  imageId?: string,
+): string {
   operationCounter += 1;
   const id = `demo-op-${container.name}-${operationCounter}`;
   const current = container.image.tag.value;
@@ -170,6 +180,7 @@ export function startOperation(container: DemoContainer, restartOnly = false): s
     fromVersion: current,
     toVersion: restartOnly ? current : (container.result?.tag ?? current),
     restartOnly,
+    imageId,
     createdAtMs: Date.now(),
     timers: [],
   };

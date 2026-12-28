@@ -237,6 +237,22 @@
       "done": "An {destination} gepusht",
       "digest": "Digest",
       "invalid": "Ein Repository und Tag eingeben, z. B. ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "{name} auswählen",
+      "button": "{count} Container neu erstellen | {count} Container neu erstellen",
+      "title": "Container neu erstellen?",
+      "body": "Auf {host} aus {tag}, Image {id}, neu erstellen: {names}. Jeder Container wird gestoppt und neu gestartet.",
+      "accept": "Neu erstellen",
+      "started": "Neuerstellung angefordert",
+      "running": "Wird neu erstellt",
+      "done": "Fertig",
+      "failed": "Fehlgeschlagen",
+      "failedWith": "Fehlgeschlagen: {error}",
+      "rolledBack": "Zurückgesetzt",
+      "rolledBackWith": "Zurückgesetzt: {error}",
+      "skipped": "Übersprungen",
+      "dryRun": "Testlauf beendet: {name} wurde nicht ersetzt"
     }
   }
 }

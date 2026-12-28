@@ -233,6 +233,22 @@
       "done": "Pushed to {destination}",
       "digest": "Digest",
       "invalid": "Enter a repository and tag, such as ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "Select {name}",
+      "button": "Recreate {count} container | Recreate {count} containers",
+      "title": "Recreate containers?",
+      "body": "Recreate on {host} from {tag}, image {id}: {names}. Each container stops and starts again.",
+      "accept": "Recreate",
+      "started": "Recreate requested",
+      "running": "Recreating",
+      "done": "Done",
+      "failed": "Failed",
+      "failedWith": "Failed: {error}",
+      "rolledBack": "Rolled back",
+      "rolledBackWith": "Rolled back: {error}",
+      "skipped": "Skipped",
+      "dryRun": "Dry run finished: {name} was not replaced"
     }
   }
 }

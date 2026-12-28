@@ -237,6 +237,22 @@
       "done": "Gepusht naar {destination}",
       "digest": "Verteren",
       "invalid": "Voer een repository en tag in, zoals ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "{name} selecteren",
+      "button": "{count} container opnieuw maken | {count} containers opnieuw maken",
+      "title": "Containers opnieuw maken?",
+      "body": "Op {host} opnieuw maken vanuit {tag}, image {id}: {names}. Elke container stopt en start opnieuw.",
+      "accept": "Opnieuw maken",
+      "started": "Opnieuw maken aangevraagd",
+      "running": "Wordt opnieuw gemaakt",
+      "done": "Klaar",
+      "failed": "Mislukt",
+      "failedWith": "Mislukt: {error}",
+      "rolledBack": "Teruggedraaid",
+      "rolledBackWith": "Teruggedraaid: {error}",
+      "skipped": "Overgeslagen",
+      "dryRun": "Proefrun voltooid: {name} is niet vervangen"
     }
   }
 }

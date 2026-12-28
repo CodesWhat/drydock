@@ -2,7 +2,7 @@ import type { Build } from '../services/builds';
 import { imageParts } from './build-display';
 import type { ApiContainerInput } from './container-mapper';
 
-interface BuildUser {
+export interface BuildUser {
   id: string;
   name: string;
   tag: string;

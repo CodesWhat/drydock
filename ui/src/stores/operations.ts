@@ -878,6 +878,7 @@ export const useOperationStore = defineStore('operations', () => {
     applyUpdateApplied,
     applyUpdateFailed,
     applyBatchCompleted,
+    upsertOperation,
     removeOperation,
     captureDisplayBatch,
     clearDisplayBatch,
