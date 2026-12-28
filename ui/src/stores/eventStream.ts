@@ -78,6 +78,8 @@ export type UpdateAppliedPayload = {
   previousDigest?: string | null;
   newDigest?: string | null;
   batchId?: string | null;
+  /** Set when the operation was a dry run, which replaced no container. */
+  phase?: 'dryrun';
   timestamp: string;
 };
 
@@ -94,14 +96,18 @@ export type UpdateFailedPayload = {
 export type BatchUpdateCompletedPayload = {
   batchId: string;
   total: number;
+  /** Includes the `staged` and `dryRun` operations. */
   succeeded: number;
   failed: number;
+  staged?: number;
+  dryRun?: number;
   durationMs: number;
   items: Array<{
     operationId: string;
     containerId: string;
     containerName: string;
     status: 'succeeded' | 'failed';
+    phase?: 'staged' | 'dryrun';
   }>;
   timestamp: string;
 };

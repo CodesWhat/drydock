@@ -1667,6 +1667,75 @@ describe('container-mapper', () => {
     });
   });
 
+  describe('failed security scans', () => {
+    const zero = { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 };
+    const failed = { status: 'error', summary: zero, error: 'database download failed' };
+
+    it('reads a failed scan as not scanned, with no summary', () => {
+      const c = mapApiContainer(makeApiContainer({ security: { scan: failed } }));
+
+      expect(c.securityScanState).toBe('not-scanned');
+      expect(c.securitySummary).toBeUndefined();
+      expect(c.securityScanLastFailureAt).toBeUndefined();
+    });
+
+    it('keeps the scanning state, without the empty summary, during a rescan', () => {
+      const c = mapApiContainer(
+        makeApiContainer({ securityScanState: 'scanning', security: { scan: failed } }),
+      );
+
+      expect(c.securityScanState).toBe('scanning');
+      expect(c.securitySummary).toBeUndefined();
+    });
+
+    it('reads a failed update scan as not scanned and computes no delta', () => {
+      const c = mapApiContainer(
+        makeApiContainer({
+          security: { scan: { status: 'passed', summary: zero }, updateScan: failed },
+        }),
+      );
+
+      expect(c.securityScanState).toBe('scanned');
+      expect(c.updateSecurityScanState).toBe('not-scanned');
+      expect(c.updateSecuritySummary).toBeUndefined();
+      expect(c.securityDelta).toBeUndefined();
+    });
+
+    it('keeps the findings of a partly failed update scan but computes no delta', () => {
+      const summary = { ...zero, critical: 1 };
+      const c = mapApiContainer(
+        makeApiContainer({
+          security: {
+            scan: { status: 'blocked', summary: { ...zero, critical: 3 } },
+            updateScan: { status: 'blocked', summary, error: 'Grype: timeout' },
+          },
+        }),
+      );
+
+      expect(c.updateSecuritySummary).toEqual(summary);
+      expect(c.securityDelta).toBeUndefined();
+    });
+
+    it('keeps a retained scan as scanned and carries when the later scan failed', () => {
+      const summary = { ...zero, critical: 1 };
+      const c = mapApiContainer(
+        makeApiContainer({
+          security: {
+            scan: {
+              status: 'blocked',
+              summary,
+              lastFailure: { failedAt: '2026-04-01T12:00:00.000Z', error: 'timeout' },
+            },
+          },
+        }),
+      );
+
+      expect(c.securityScanState).toBe('scanned');
+      expect(c.securitySummary).toEqual(summary);
+      expect(c.securityScanLastFailureAt).toBe('2026-04-01T12:00:00.000Z');
+    });
+  });
+
   describe('computeSecurityDelta', () => {
     it('returns undefined when current summary is missing', () => {
       expect(

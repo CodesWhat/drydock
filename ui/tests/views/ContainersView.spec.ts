@@ -1208,6 +1208,7 @@ describe('ContainersView', () => {
         { triggerInclude: 'slack.ops' },
         { triggerExclude: 'smtp.mail' },
         { newDigest: 'sha256:abc' },
+        { securityScanLastFailureAt: '2026-05-01T00:00:00.000Z' },
         {
           releaseNotes: {
             title: 'v2',
@@ -2997,6 +2998,36 @@ describe('ContainersView', () => {
 
       expect(vm.error).toBe('Auth expired');
       expect(vm.rechecking).toBe(false);
+    });
+
+    it('warns with the watcher names when a recheck was incomplete', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
+      const vm = wrapper.vm as any;
+      useToast().toasts.value = [];
+      mockRefreshAllContainers.mockResolvedValue({ incomplete: ['docker.local', 'docker.edge'] });
+
+      await vm.recheckAll();
+      await flushPromises();
+
+      expect(useToast().toasts.value).toEqual([
+        expect.objectContaining({
+          tone: 'warning',
+          title: 'Recheck was incomplete for: docker.local, docker.edge',
+        }),
+      ]);
+      expect(vm.error).toBeNull();
+    });
+
+    it('stays quiet when a recheck was complete', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
+      const vm = wrapper.vm as any;
+      useToast().toasts.value = [];
+      mockRefreshAllContainers.mockResolvedValue({ coalesced: false });
+
+      await vm.recheckAll();
+      await flushPromises();
+
+      expect(useToast().toasts.value).toEqual([]);
     });
 
     it('clears previous error when recheckAll succeeds', async () => {

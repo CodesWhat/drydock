@@ -5,6 +5,7 @@
       "recheckFailed": "Impossible de revérifier les conteneurs"
     },
     "toast": {
+      "recheckIncomplete": "La revérification est incomplète pour : {watchers}",
       "updated": "Mis à jour : {name}",
       "updateFailed": "Échec de la mise à jour : {name}",
       "updateFailedWithReason": "Échec de la mise à jour : {name} - {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "{count} conteneurs mis à jour",
       "batchPartialNoGroup": "{succeeded} sur {total} conteneurs mis à jour ; {failed} en échec",
       "batchFailedNoGroup": "Impossible de mettre à jour {count} conteneurs",
+      "dryRunFinished": "Simulation terminée : {name} n'a pas été remplacé",
+      "batchStagedNoGroup": "{count} préparés mais pas encore appliqués. Exécutez docker compose up pour les appliquer",
+      "batchDryRunNoGroup": "Simulation terminée : {count} non remplacés",
       "unknownGroup": "groupe inconnu",
       "updateStarted": "Mise à jour démarrée : {name}",
       "forceUpdateStarted": "Mise à jour forcée démarrée : {name}",

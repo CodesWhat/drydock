@@ -144,7 +144,7 @@ When `dd.hook.pre.abort` is `true` (the default), a failed pre-hook cancels the 
 
 | Event | Description |
 | --- | --- |
-| `hook-configured` | Hook labels were detected for the update lifecycle |
+| `hook-configured` | Hook labels were detected for the update lifecycle. Also recorded as info when a hook was not run because `DD_HOOKS_ENABLED` is not `true` |
 | `hook-pre-success` | Pre-hook completed successfully |
 | `hook-pre-failed` | Pre-hook exited non-zero or timed out |
 | `hook-post-success` | Post-hook completed successfully |

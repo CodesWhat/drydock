@@ -868,6 +868,18 @@ describe('operation outcomes', () => {
     expect(approvalStore.getApprovalById(id)?.outcome).toBe('applied');
   });
 
+  test('records no outcome for a dry run, which applied nothing', async () => {
+    const id = seedApprovedRow();
+
+    await emitContainerUpdateApplied({
+      containerName: 'nginx',
+      operationId: 'op-1',
+      phase: 'dryrun',
+    });
+
+    expect(approvalStore.getApprovalById(id)?.outcome).toBeUndefined();
+  });
+
   test('stamps rolled-back when the failure carries a rollback reason', async () => {
     const id = seedApprovedRow();
 

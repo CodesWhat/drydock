@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface DiscordConfiguration extends TriggerConfiguration {
@@ -90,6 +91,7 @@ class Discord extends Trigger<DiscordConfiguration> {
       url: uri,
       data: body,
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectBodyDroppingRedirect,
     };
     const response = await axios(options);
     return response.data;

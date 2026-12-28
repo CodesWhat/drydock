@@ -2275,6 +2275,16 @@ describe('SSE Router', () => {
       const result = captureUpdateAppliedPayload({ containerName: 'foo', operationId: '' });
       expect(result).not.toHaveProperty('operationId');
     });
+
+    test('tells the browser that a dry run replaced nothing', () => {
+      const result = captureUpdateAppliedPayload({ containerName: 'foo', phase: 'dryrun' });
+      expect(result.phase).toBe('dryrun');
+    });
+
+    test('adds no phase to an applied update', () => {
+      const result = captureUpdateAppliedPayload({ containerName: 'foo' });
+      expect(result).not.toHaveProperty('phase');
+    });
   });
 
   describe('buildUpdateFailedSsePayload', () => {

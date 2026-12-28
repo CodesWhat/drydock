@@ -352,6 +352,74 @@ describe('api/container/security-overview', () => {
     ]);
   });
 
+  const failedCandidate = (status: string) => ({
+    status,
+    summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+    error: 'Grype: database download failed',
+  });
+
+  test.each(['error', 'blocked'])(
+    'leaves out the update summary of a candidate scan that is %s with a scanner error',
+    (status) => {
+      const response = buildSecurityVulnerabilityOverviewResponse(
+        [
+          createContainer({
+            security: {
+              scan: {
+                status: 'blocked',
+                scannedAt: '2026-02-01T12:00:00.000Z',
+                vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH' }],
+              },
+              updateScan: failedCandidate(status),
+            },
+          }),
+        ] as any[],
+        {} as any,
+      );
+
+      expect(response.images).toHaveLength(1);
+      expect(response.images[0]).not.toHaveProperty('updateSummary');
+    },
+  );
+
+  test('counts only completed scans as scanned', () => {
+    const at = '2026-02-01T12:00:00.000Z';
+    const response = buildSecurityVulnerabilityOverviewResponse(
+      [
+        createContainer({
+          id: 'c1',
+          security: { scan: { status: 'error', scannedAt: at, vulnerabilities: [] } },
+        }),
+        createContainer({ id: 'c2', security: { scan: { status: 'error', scannedAt: at } } }),
+        createContainer({
+          id: 'c3',
+          security: {
+            scan: {
+              status: 'passed',
+              scannedAt: at,
+              vulnerabilities: [],
+              lastFailure: { failedAt: at, error: 'timeout' },
+            },
+          },
+        }),
+        createContainer({
+          id: 'c4',
+          security: {
+            scan: {
+              status: 'error',
+              scannedAt: at,
+              vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH' }],
+            },
+          },
+        }),
+      ] as any[],
+      {} as any,
+    );
+
+    // c3 kept a good result and c4 has partial findings; c1 and c2 have only an error.
+    expect(response.scannedContainers).toBe(2);
+  });
+
   test('reports the error record when it is newer than a stale lastFailure', () => {
     const response = buildSecurityVulnerabilityOverviewResponse(
       [

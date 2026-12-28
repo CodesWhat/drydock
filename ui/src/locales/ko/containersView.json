@@ -5,6 +5,7 @@
       "recheckFailed": "컨테이너 재확인에 실패했습니다"
     },
     "toast": {
+      "recheckIncomplete": "다시 확인이 완료되지 않았습니다: {watchers}",
       "updated": "업데이트됨: {name}",
       "updateFailed": "업데이트 실패: {name}",
       "updateFailedWithReason": "업데이트 실패: {name} — {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "{count}개 컨테이너 업데이트됨",
       "batchPartialNoGroup": "{total}개 중 {succeeded}개 컨테이너 업데이트됨; {failed}개 실패",
       "batchFailedNoGroup": "{count}개 컨테이너 업데이트 실패",
+      "dryRunFinished": "드라이 런 완료: {name}은(는) 교체되지 않았습니다",
+      "batchStagedNoGroup": "{count}개가 준비되었지만 아직 적용되지 않았습니다. 적용하려면 docker compose up을 실행하세요",
+      "batchDryRunNoGroup": "드라이 런 완료: {count}개는 교체되지 않았습니다",
       "unknownGroup": "알 수 없는 그룹",
       "updateStarted": "업데이트 시작됨: {name}",
       "forceUpdateStarted": "강제 업데이트 시작됨: {name}",

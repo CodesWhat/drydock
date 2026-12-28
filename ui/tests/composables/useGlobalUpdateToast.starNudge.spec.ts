@@ -62,6 +62,13 @@ describe('useGlobalUpdateToast star nudge', () => {
     expect(useStarNudge().visible.value).toBe(true);
   });
 
+  it('does not show when nothing was replaced', async () => {
+    dispatch('update-applied', { containerName: 'a', operationId: 'dry', phase: 'dryrun' });
+    dispatch('batch-update-completed', { batchId: 'b4', succeeded: 2, failed: 0, staged: 2 });
+    await vi.advanceTimersByTimeAsync(UPDATE_TOAST_FALLBACK_DELAY_MS);
+    expect(useStarNudge().visible.value).toBe(false);
+  });
+
   it('does not show for a failed or partial batch, or an empty one', () => {
     dispatch('batch-update-completed', { batchId: 'b2', total: 2, succeeded: 1, failed: 1 });
     dispatch('batch-update-completed', { batchId: 'b3', total: 0, succeeded: 0, failed: 0 });

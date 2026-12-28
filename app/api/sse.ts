@@ -845,6 +845,7 @@ function buildUpdateAppliedSsePayload(
     newDigest: null,
     batchId: (payload as ContainerUpdateAppliedEventPayload).batchId ?? null,
     ...(typeof newContainerId === 'string' && newContainerId.length > 0 ? { newContainerId } : {}),
+    ...(payload.phase === 'dryrun' ? { phase: 'dryrun' } : {}),
     timestamp: new Date().toISOString(),
   };
 }

@@ -1172,6 +1172,7 @@ describe('SelfUpdateTransitionShared', () => {
           `DD_SELF_UPDATE_START_TIMEOUT_MS=${SELF_UPDATE_START_TIMEOUT_MS}`,
           `DD_SELF_UPDATE_HEALTH_TIMEOUT_MS=${SELF_UPDATE_HEALTH_TIMEOUT_MS}`,
           `DD_SELF_UPDATE_POLL_INTERVAL_MS=${SELF_UPDATE_POLL_INTERVAL_MS}`,
+          'DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS=2000',
         ]),
       }),
     );
@@ -1225,6 +1226,33 @@ describe('SelfUpdateTransitionShared', () => {
         Image: 'ghcr.io/acme/drydock:2.0.0',
       }),
     );
+  });
+
+  test('prefers the running controller image ID over the tag for an observed helper', async () => {
+    const context = createContext();
+    const resolveHelperImage = vi.fn(() => 'custom-drydock:3.0.0');
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      resolveHelperImage,
+      observeHelperCompletion: true,
+      finalizeObservedHelperOperation: vi.fn(),
+      waitForObservedHelperCompletion: vi.fn().mockResolvedValue({ status: 'succeeded' }),
+      resolveObservedHelperRuntime: vi.fn().mockResolvedValue({
+        dockerApi: context.dockerApi,
+        networkMode: 'container:drydock-current-id',
+        helperImage: 'sha256:controller',
+      }),
+    });
+
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    expect(context.dockerApi.createContainer).toHaveBeenCalledWith(
+      expect.objectContaining({ Image: 'sha256:controller' }),
+    );
+    expect(resolveHelperImage).not.toHaveBeenCalled();
   });
 
   test('helper container Labels include dd.watch=false', async () => {

@@ -47,6 +47,7 @@ import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
+import { POST_START_LIVENESS_GRACE_MS } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -538,6 +539,8 @@ function pickOrchestratorCallbacks<K extends keyof DockerTriggerOrchestrator>(
 class Docker<
   TConfiguration extends DockerTriggerConfiguration = DockerTriggerConfiguration,
 > extends Trigger<TConfiguration> {
+  postStartLivenessGraceMs: number = POST_START_LIVENESS_GRACE_MS;
+
   public strictAgentMatch = true;
 
   registryResolver: RegistryResolver;
@@ -711,8 +714,8 @@ class Docker<
           try {
             // Resolve by operation ID first — avoids cross-agent name collision
             // when both agents share the same default watcher name ('local') (#386).
-            const operationContainerId =
-              updateOperationStore.getOperationById(operationId)?.containerId;
+            const persistedOperation = updateOperationStore.getOperationById(operationId);
+            const operationContainerId = persistedOperation?.containerId;
             const container =
               (operationContainerId
                 ? storeContainer.getContainer(operationContainerId)
@@ -723,7 +726,8 @@ class Docker<
                   (c) =>
                     c.name === containerName &&
                     (c.agent ?? undefined) === (this.agent ?? undefined),
-                );
+                ) ??
+              persistedOperation?.container;
             if (!container) {
               return;
             }
@@ -736,10 +740,15 @@ class Docker<
               warn: () => {},
               debug: () => {},
             };
-            await this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
-              dockerApi,
-              container,
-              logContainer,
+            // Under the update lock, and only for the scheduled operation, so
+            // the timer never acts on an update that started meanwhile.
+            await withContainerUpdateLocks(this.getUpdateLockKeys(container), () =>
+              this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+                dockerApi,
+                container,
+                logContainer,
+                operationId,
+              ),
             );
           } catch (e: unknown) {
             this.log?.warn?.(
@@ -1724,7 +1733,7 @@ class Docker<
     logContainer,
     container?,
   ): Promise<string[]> {
-    const { failures } = await recreateSharedNamespaceDependents({
+    const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
       containerName,
@@ -1732,15 +1741,23 @@ class Docker<
       recreateDependent: (dependentSpec, hostConfig) =>
         this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
     });
-    if (failures.length > 0 && container?.image) {
+    const problems = [
+      failures.length > 0
+        ? `containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`
+        : undefined,
+      unchecked.length > 0
+        ? `not every container could be checked for a shared namespace or volumes: ${unchecked.join('; ')}`
+        : undefined,
+    ].filter(Boolean);
+    if (problems.length > 0 && container?.image) {
       this.recordAudit(
         'container-update',
         container,
         'error',
-        `Updated ${containerName}, but containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`,
+        `Updated ${containerName}, but ${problems.join('. Also, ')}`,
       );
     }
-    return failures;
+    return [...unchecked, ...failures];
   }
 
   /**
@@ -2217,11 +2234,18 @@ class Docker<
     );
   }
 
-  async reconcileInProgressContainerUpdateOperation(dockerApi, container, logContainer) {
+  // Unknown so overrides that never defer (Portainer) keep their own return type.
+  async reconcileInProgressContainerUpdateOperation(
+    dockerApi,
+    container,
+    logContainer,
+    operationId?: string,
+  ): Promise<unknown> {
     return this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
       dockerApi,
       container,
       logContainer,
+      operationId,
     );
   }
 
@@ -2381,6 +2405,27 @@ class Docker<
     return `container:${localRuntime.identity.id}`;
   }
 
+  /**
+   * The image ID the controller itself runs. Its tag can be moved to an older
+   * build, whose helper would skip checks this controller counts on.
+   */
+  private async resolveControllerImageId(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<string | undefined> {
+    try {
+      const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
+        inspect: () => Promise<{ Image?: unknown }>;
+      };
+      return normalizeNonEmptyString((await handle.inspect()).Image);
+    } catch (error: unknown) {
+      this.log.warn(
+        `Unable to resolve the controller image ID, using its tag for the helper (${getErrorMessage(error)})`,
+      );
+      return undefined;
+    }
+  }
+
   async resolveObservedHelperRuntime(context, container): Promise<SelfUpdateObservedHelperRuntime> {
     if (normalizeNonEmptyString(container?.agent)) {
       throw new Error('Infrastructure helper updates are unsupported for agent-owned watchers');
@@ -2433,9 +2478,14 @@ class Docker<
     if (targetInspect.Id !== targetId || inspectedName !== targetName) {
       throw new Error('Infrastructure target identity does not match the local Docker daemon');
     }
+    const helperImage = await this.resolveControllerImageId(
+      stableDockerApi,
+      localRuntime.identity.id,
+    );
     return {
       dockerApi: stableDockerApi,
       networkMode: `container:${localRuntime.identity.id}`,
+      ...(helperImage ? { helperImage } : {}),
     };
   }
 
@@ -2515,8 +2565,8 @@ class Docker<
     markSelfUpdateOperationFailedFromStore(operationId, lastError);
   }
 
-  async markSelfUpdateOperationSkipped(operationId: string, lastError: string): Promise<void> {
-    markSelfUpdateOperationSkippedFromStore(operationId, lastError);
+  async markSelfUpdateOperationSkipped(operationId: string): Promise<void> {
+    markSelfUpdateOperationSkippedFromStore(operationId);
   }
 
   async finalizeObservedHelperOperation(
@@ -3124,6 +3174,21 @@ class Docker<
       });
     }
     return updated;
+  }
+
+  /**
+   * Close a dry run's operation from the provider. A provider that replaced
+   * nothing resolves the lifecycle the same way a completed update does, so the
+   * lifecycle wrapper would otherwise record it as applied.
+   */
+  protected markRequestedOperationDryRun(container, runtimeContext?: unknown): void {
+    const operationId = getRequestedOperationId(container, runtimeContext);
+    if (operationId) {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'succeeded',
+        phase: 'dryrun',
+      });
+    }
   }
 
   getRollbackConfig(container) {

@@ -26,8 +26,9 @@ export function isNoWorseThanCurrent(
 }
 
 /**
- * Apply the relative verdict to a candidate scan. Only a blocked scan is judged; any other
- * status is returned as is. `currentScan` is the running image's scan, already confirmed to
+ * Apply the relative verdict to a candidate scan. Only a blocked scan that every scanner
+ * completed is judged; anything else is returned as is, because a partial count (`error` set)
+ * cannot show the candidate is no worse. `currentScan` is the running image's scan, already confirmed to
  * describe the running image by the caller, or undefined when there is none to compare with.
  * The severities compared are the ones the candidate scan blocked on, which is the configured
  * DD_SECURITY_BLOCK_SEVERITY list at scan time. A no-worse candidate is flipped to `passed`,
@@ -37,7 +38,7 @@ export function applyRelativeVerdict(
   scanResult: ContainerSecurityScan,
   currentScan: ContainerSecurityScan | undefined,
 ): ContainerSecurityScan {
-  if (scanResult.status !== 'blocked') {
+  if (scanResult.status !== 'blocked' || scanResult.error) {
     return scanResult;
   }
 

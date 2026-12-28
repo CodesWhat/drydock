@@ -1,6 +1,7 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, {
   type BatchRuntimeContext,
   getNotificationEvent,
@@ -317,6 +318,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       },
       data: body,
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectBodyDroppingRedirect,
     };
     if (auth?.user && auth.password) {
       options.auth = {
@@ -328,6 +330,10 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       options.headers.Authorization = `Bearer ${auth.token}`;
     }
     const response = await axios(options);
+    // A published message comes back with its id; a web page or proxy does not.
+    if (typeof response.data?.id !== 'string' || !response.data.id) {
+      throw new Error('Ntfy did not confirm the message; check that URL is the ntfy server root');
+    }
     return response.data;
   }
 }

@@ -96,6 +96,7 @@ vi.mock('../../registry/index.js', () => ({
 
 vi.mock('../../watchers/registry-webhook-fresh.js', () => ({
   markContainerFreshForScheduledPollSkip: vi.fn(),
+  consumeFreshContainerScheduledPollSkip: vi.fn(),
 }));
 
 vi.mock('../../log/index.js', () => ({
@@ -104,7 +105,10 @@ vi.mock('../../log/index.js', () => ({
   },
 }));
 
-import { markContainerFreshForScheduledPollSkip } from '../../watchers/registry-webhook-fresh.js';
+import {
+  consumeFreshContainerScheduledPollSkip,
+  markContainerFreshForScheduledPollSkip,
+} from '../../watchers/registry-webhook-fresh.js';
 import * as registryWebhookRouter from './registry.js';
 
 function getHandler() {
@@ -374,6 +378,7 @@ describe('api/webhooks/registry', () => {
         containers: expect.any(Array),
         watchers: expect.any(Object),
         markContainerFresh: markContainerFreshForScheduledPollSkip,
+        clearContainerFresh: consumeFreshContainerScheduledPollSkip,
       }),
     );
     expect(res.status).toHaveBeenCalledWith(202);

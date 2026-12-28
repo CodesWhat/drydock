@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface SignalConfiguration extends TriggerConfiguration {
@@ -55,7 +56,7 @@ class Signal extends Trigger<SignalConfiguration> {
     const response = await axios.post(
       `${this.configuration.url}/v2/send`,
       { message: text, number: this.configuration.number, recipients },
-      { headers, timeout: getOutboundHttpTimeoutMs() },
+      { headers, timeout: getOutboundHttpTimeoutMs(), beforeRedirect: rejectBodyDroppingRedirect },
     );
     return response.data;
   }

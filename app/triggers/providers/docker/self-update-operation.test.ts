@@ -13,12 +13,15 @@ const mockUpdateOperation = vi.hoisted(() => vi.fn());
 const mockGetOperationById = vi.hoisted(() => vi.fn());
 const mockMarkOperationTerminal = vi.hoisted(() => vi.fn());
 const mockIssueSelfUpdateFinalizeSecret = vi.hoisted(() => vi.fn());
+const mockEmitSelfUpdateTerminalLifecycleEvent = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../store/update-operation.js', () => ({
   insertOperation: (...args: unknown[]) => mockInsertOperation(...args),
   updateOperation: (...args: unknown[]) => mockUpdateOperation(...args),
   getOperationById: (...args: unknown[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: unknown[]) => mockMarkOperationTerminal(...args),
+  emitSelfUpdateTerminalLifecycleEvent: (...args: unknown[]) =>
+    mockEmitSelfUpdateTerminalLifecycleEvent(...args),
 }));
 
 vi.mock('../../../api/internal-self-update.js', () => ({
@@ -478,46 +481,34 @@ describe('markSelfUpdateOperationSkipped', () => {
     vi.clearAllMocks();
   });
 
-  test('marks an existing active operation as expired with the given lastError', () => {
-    const existing = {
-      id: 'op-dryrun',
-      status: 'in-progress',
-      phase: 'prepare',
-      kind: 'self-update',
-      containerId: 'c-1',
-      containerName: 'drydock',
-    };
+  test('closes the operation as a completed dry run and announces it', () => {
     const terminal = {
-      ...existing,
-      status: 'expired',
-      phase: 'expired',
-      lastError: 'Self-update transition skipped because dry-run mode is enabled',
-      completedAt: '2026-04-11T13:00:00.000Z',
+      id: 'op-dryrun',
+      status: 'succeeded',
+      phase: 'dryrun',
+      kind: 'self-update',
+      containerName: 'drydock',
     };
     mockMarkOperationTerminal.mockReturnValue(terminal);
 
-    const result = markSelfUpdateOperationSkipped(
-      'op-dryrun',
-      'Self-update transition skipped because dry-run mode is enabled',
-    );
+    const result = markSelfUpdateOperationSkipped('op-dryrun');
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-dryrun', {
-      status: 'expired',
-      lastError: 'Self-update transition skipped because dry-run mode is enabled',
+      status: 'succeeded',
+      phase: 'dryrun',
     });
+    expect(mockEmitSelfUpdateTerminalLifecycleEvent).toHaveBeenCalledWith(terminal);
     expect(result).toEqual(terminal);
   });
 
-  test('returns undefined (no-op) when the operation ID does not exist', () => {
-    mockMarkOperationTerminal.mockReturnValue(undefined);
+  test.each([
+    ['does not exist', undefined],
+    ['was already closed another way', { id: 'op-closed', status: 'failed', phase: 'failed' }],
+  ])('announces nothing when the operation %s', (_label, stored) => {
+    mockMarkOperationTerminal.mockReturnValue(stored);
 
-    const result = markSelfUpdateOperationSkipped('nonexistent-op', 'some reason');
-
-    expect(mockMarkOperationTerminal).toHaveBeenCalledWith('nonexistent-op', {
-      status: 'expired',
-      lastError: 'some reason',
-    });
-    expect(result).toBeUndefined();
+    expect(markSelfUpdateOperationSkipped('op-closed')).toEqual(stored);
+    expect(mockEmitSelfUpdateTerminalLifecycleEvent).not.toHaveBeenCalled();
   });
 });
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios', () => ({
   default: {
@@ -100,7 +101,7 @@ describe('Telegram mutants', () => {
     expect(axios.post).toHaveBeenCalledWith(
       'https://api.telegram.org/botbot-id/sendMessage',
       { chat_id: '42', text: 'hello', parse_mode: 'HTML' },
-      { timeout: expect.any(Number) },
+      { timeout: expect.any(Number), beforeRedirect: rejectBodyDroppingRedirect },
     );
   });
 });

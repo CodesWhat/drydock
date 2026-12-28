@@ -216,7 +216,7 @@ describe('deferred reconciliation', () => {
     schedule();
     await vi.advanceTimersByTimeAsync(1000);
     expect(storeContainer.getContainer).toHaveBeenCalledWith('by-op');
-    expect(reconcile).toHaveBeenCalledWith({ id: 'api' }, byOperation, 'child-log');
+    expect(reconcile).toHaveBeenCalledWith({ id: 'api' }, byOperation, 'child-log', 'op-1');
   });
 
   test('falls back to the name match on this trigger agent only', async () => {
@@ -231,7 +231,7 @@ describe('deferred reconciliation', () => {
     schedule();
     await vi.advanceTimersByTimeAsync(1000);
     expect(child).toHaveBeenCalledWith({ container: 'web' });
-    expect(reconcile).toHaveBeenCalledWith({ id: 'api' }, local, 'child-log');
+    expect(reconcile).toHaveBeenCalledWith({ id: 'api' }, local, 'child-log', 'op-1');
 
     reconcile.mockClear();
     (docker as { agent?: unknown }).agent = 'edge';
@@ -241,6 +241,7 @@ describe('deferred reconciliation', () => {
       { id: 'api' },
       expect.objectContaining({ id: 'edge' }),
       'child-log',
+      'op-1',
     );
   });
 

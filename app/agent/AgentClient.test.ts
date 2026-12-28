@@ -114,6 +114,7 @@ import {
   _resetControllerLocalContainerIdsForTests,
   recordControllerLocalEnumeration,
 } from '../watchers/controller-local-container-ids.js';
+import { isScanIncomplete } from '../watchers/watch-outcome.js';
 import {
   AGENT_ENV_REVEAL_UNSUPPORTED_MESSAGE,
   AGENT_SSE_IDLE_TIMEOUT_MS,
@@ -4973,6 +4974,47 @@ describe('AgentClient', () => {
       });
     });
 
+    test('keeps the counts and phases for operations that replaced nothing', async () => {
+      const item = (operationId: string, phase?: string) => ({
+        operationId,
+        containerName: 'local_nginx',
+        status: 'succeeded',
+        ...(phase ? { phase } : {}),
+      });
+
+      await client.handleEvent('dd:batch-update-completed', {
+        batchId: 'remote-batch-phases',
+        total: 3,
+        succeeded: 3,
+        failed: 0,
+        staged: 1,
+        dryRun: 1,
+        durationMs: 10,
+        items: [item('op-staged', 'staged'), item('op-dry', 'dryrun'), item('op-new', 'other')],
+      });
+
+      const emitted = vi.mocked(event.emitBatchUpdateCompleted).mock.calls[0][0];
+      expect(emitted).toMatchObject({ staged: 1, dryRun: 1 });
+      expect(emitted.items.map((entry) => entry.phase)).toEqual(['staged', 'dryrun', undefined]);
+      expect(emitted.items[2]).not.toHaveProperty('phase');
+    });
+
+    test('adds no counts that an older agent did not send', async () => {
+      await client.handleEvent('dd:batch-update-completed', {
+        batchId: 'remote-batch-old',
+        total: 0,
+        succeeded: 0,
+        failed: 0,
+        staged: 'many',
+        durationMs: 10,
+        items: [],
+      });
+
+      const emitted = vi.mocked(event.emitBatchUpdateCompleted).mock.calls[0][0];
+      expect(emitted).not.toHaveProperty('staged');
+      expect(emitted).not.toHaveProperty('dryRun');
+    });
+
     test('should ignore malformed agent batch completion summaries', async () => {
       await client.handleEvent('dd:batch-update-completed', null);
       await client.handleEvent('dd:batch-update-completed', {
@@ -5387,10 +5429,26 @@ describe('AgentClient', () => {
       });
     });
 
+    test('should forward the failed scan count from agents that send it', async () => {
+      await client.handleEvent('dd:security-scan-cycle-complete', {
+        cycleId: 'agent-cycle-44',
+        scannedCount: 1,
+        failedCount: 9,
+      });
+
+      expect(event.emitSecurityScanCycleComplete).toHaveBeenCalledWith({
+        cycleId: 'agent-cycle-44',
+        scannedCount: 1,
+        failedCount: 9,
+        scope: 'agent-forwarded',
+      });
+    });
+
     test('should omit invalid optional forwarded security-scan-cycle-complete fields from agents', async () => {
       await client.handleEvent('dd:security-scan-cycle-complete', {
         cycleId: 'agent-cycle-43',
         scannedCount: 4,
+        failedCount: '1',
         alertCount: '2',
         startedAt: '',
         completedAt: 123,
@@ -6442,6 +6500,7 @@ describe('AgentClient', () => {
         expect.any(Object),
       );
       expect(result).toBe(reports);
+      expect(isScanIncomplete(result)).toBe(false);
     });
 
     test('keeps superseded reports in the prune list but does not ingest them', async () => {
@@ -6463,6 +6522,23 @@ describe('AgentClient', () => {
       expect(storeContainer.insertContainer).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'c2' }),
       );
+    });
+
+    test('marks the reports and prunes nothing when the agent flags the scan incomplete', async () => {
+      const reports = [{ container: { id: 'c1' } }];
+      axios.post.mockResolvedValue({
+        data: reports,
+        headers: { 'x-drydock-watch-incomplete': 'true' },
+      });
+      storeContainer.getContainer.mockReturnValue(undefined);
+      storeContainer.insertContainer.mockImplementation((c) => ({ ...c, updateAvailable: false }));
+      const pruneSpy = vi.spyOn(client as any, 'pruneOldContainers');
+
+      const result = await client.watch('docker', 'local');
+
+      expect(isScanIncomplete(result)).toBe(true);
+      expect(pruneSpy).not.toHaveBeenCalled();
+      expect(storeContainer.insertContainer).toHaveBeenCalledTimes(1);
     });
 
     test('should throw on failure', async () => {

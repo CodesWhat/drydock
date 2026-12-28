@@ -1,5 +1,6 @@
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Teams from './Teams.js';
 
 vi.mock('axios', () => ({
@@ -181,6 +182,7 @@ test('postMessage should call Teams webhook endpoint', async () => {
         'content-type': 'application/json',
       },
       timeout: 30000,
+      beforeRedirect: rejectBodyDroppingRedirect,
     },
   );
 });

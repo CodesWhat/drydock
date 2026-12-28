@@ -73,6 +73,7 @@ import { InventoryRefreshOperationError } from '../watchers/inventory-refresh.js
 import { resolveLookupImageFromContainerLabels } from '../watchers/providers/docker/container-init.js';
 import { isDrydockInitiatedStateChange } from '../watchers/providers/docker/container-state-alerts.js';
 import { normalizeContainer } from '../watchers/providers/docker/image-comparison.js';
+import { markScanIncomplete } from '../watchers/watch-outcome.js';
 import {
   AGENT_REQUEST_TIMEOUT_CODE,
   AgentRequestTimeoutError,
@@ -3284,6 +3285,9 @@ export class AgentClient {
         containerId: toOptionalString(itemPayload.containerId) ?? '',
         containerName,
         status: itemPayload.status,
+        ...(itemPayload.phase === 'staged' || itemPayload.phase === 'dryrun'
+          ? { phase: itemPayload.phase }
+          : {}),
       });
     }
 
@@ -3292,6 +3296,8 @@ export class AgentClient {
       total: Number(payload.total),
       succeeded: Number(payload.succeeded),
       failed: Number(payload.failed),
+      ...(Number.isFinite(payload.staged) ? { staged: Number(payload.staged) } : {}),
+      ...(Number.isFinite(payload.dryRun) ? { dryRun: Number(payload.dryRun) } : {}),
       durationMs: Number(payload.durationMs),
       items,
       timestamp: toNonEmptyString(payload.timestamp) ?? new Date().toISOString(),
@@ -3415,6 +3421,9 @@ export class AgentClient {
       cycleId: payload.cycleId,
       scannedCount: Number(payload.scannedCount),
     };
+    if (Number.isFinite(payload.failedCount)) {
+      parsed.failedCount = Number(payload.failedCount);
+    }
     if (Number.isFinite(payload.alertCount)) {
       parsed.alertCount = Number(payload.alertCount);
     }
@@ -3895,6 +3904,11 @@ export class AgentClient {
         this.buildRequestConfig('POST', target, body),
       );
       const reports = response.data;
+      // An agent that predates this header sends none, which reads as complete.
+      const incomplete = response.headers?.['x-drydock-watch-incomplete'] === 'true';
+      if (incomplete) {
+        markScanIncomplete(reports);
+      }
       const containers = reports.map((report) => report.container);
       // A superseded report describes an older image than the agent now holds. It keeps its
       // place in the prune list so a partial response can't drop the container, but it must
@@ -3909,9 +3923,12 @@ export class AgentClient {
       // is: it could mean the watcher genuinely has nothing to report, or that
       // enumeration failed entirely on the agent (Docker.watch() returns []
       // without distinguishing the two). Skip the prune in that case rather than
-      // wiping every container this watcher owns.
+      // wiping every container this watcher owns. A scan the agent says is incomplete
+      // is short for the same reason, so it prunes nothing either.
       if (containers.length > 0) {
-        this.pruneOldContainers(containers, watcherName);
+        if (!incomplete) {
+          this.pruneOldContainers(containers, watcherName);
+        }
       } else if (this.hasConnectedOnce) {
         this.log.warn(
           'Watch returned 0 containers; preserving last-known state until the next watch cycle completes',

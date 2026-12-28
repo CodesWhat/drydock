@@ -218,7 +218,8 @@ async function refreshAllContainers() {
       `${i18n.global.t('containersView.error.recheckFailed')} (HTTP ${response.status})${response.statusText ? `: ${response.statusText}` : ''}`,
     );
   }
-  return readJsonResponse(response, 'Container refresh API');
+  // `incomplete` names the watchers whose scan could not see every container.
+  return readJsonResponse<{ incomplete?: string[] }>(response, 'Container refresh API');
 }
 
 function actionHttpFailure(response: Response, message: string): string {

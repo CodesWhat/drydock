@@ -457,6 +457,156 @@ describe('useContainerActions mutants: scan, recheck, skip, force update and can
     expect(useScanLifecycle().isScanInFlight('container-1')).toBe(false);
   });
 
+  const olderFailureAt = '2026-04-01T12:00:00.000Z';
+  const newerFailureAt = '2026-04-02T12:00:00.000Z';
+  const scanDetail = () => tt('containerComponents.actionToasts.scanFailedDetail', { name: 'web' });
+
+  it.each([
+    ['the stored scan is an error', { status: 'error', error: 'no database' }, 'no database'],
+    ['the error scan has no message', { status: 'error' }, undefined],
+    [
+      'an earlier result was kept with a new failure',
+      { status: 'passed', lastFailure: { failedAt: newerFailureAt, error: 'disk full' } },
+      'disk full',
+    ],
+    [
+      'the new failure has no message',
+      { status: 'passed', lastFailure: { failedAt: newerFailureAt } },
+      undefined,
+    ],
+  ])('reports a failed scan when %s', async (_label, scan, detail) => {
+    const { composable, error } = await mountWeb({
+      containers: [{ ...web, securityScanLastFailureAt: olderFailureAt }],
+    });
+    mocks.scanContainer.mockResolvedValueOnce({ security: { scan } });
+
+    await composable.scanContainer('web');
+
+    expect(error.value).toBe(detail ?? scanDetail());
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      tt('containerComponents.actionToasts.scanFailedTitle', { name: 'web' }),
+      detail ?? scanDetail(),
+    );
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['there is no new failure', { status: 'passed' }],
+    [
+      'the only failure is the one already there before the click',
+      { status: 'blocked', lastFailure: { failedAt: olderFailureAt, error: 'disk full' } },
+    ],
+  ])('toasts success when %s', async (_label, scan) => {
+    const { composable, error } = await mountWeb({
+      containers: [{ ...web, securityScanLastFailureAt: olderFailureAt }],
+    });
+    mocks.scanContainer.mockResolvedValueOnce({ security: { scan } });
+
+    await composable.scanContainer('web');
+
+    expect(error.value).toBeNull();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      tt('containerComponents.actionToasts.scanTriggered', { name: 'web' }),
+    );
+  });
+
+  const runningAt = '2026-04-03T12:00:00.000Z';
+  const running = { status: 'passed', scannedAt: runningAt };
+
+  it.each([
+    ['with a message', 'registry timed out'],
+    ['without a message', undefined],
+  ])('reports a failed update image scan from this request %s', async (_label, message) => {
+    const { composable, error } = await mountWeb();
+    mocks.scanContainer.mockResolvedValueOnce({
+      security: {
+        scan: running,
+        updateScan: { status: 'error', scannedAt: '2026-04-03T12:00:05.000Z', error: message },
+      },
+    });
+
+    await composable.scanContainer('web');
+
+    expect(error.value).toBe(message ?? scanDetail());
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      tt('containerComponents.actionToasts.scanFailedTitle', { name: 'web' }),
+      message ?? scanDetail(),
+    );
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the failed update scan is left from an earlier request',
+      running,
+      { status: 'error', scannedAt: olderFailureAt },
+    ],
+    ['the update image was scanned', running, { status: 'blocked', scannedAt: runningAt }],
+    ['the response has no running scan', undefined, { status: 'error', scannedAt: runningAt }],
+    ['the failed update scan has no time', running, { status: 'error' }],
+  ])('toasts success when %s', async (_label, scan, updateScan) => {
+    const { composable } = await mountWeb();
+    mocks.scanContainer.mockResolvedValueOnce({ security: { scan, updateScan } });
+
+    await composable.scanContainer('web');
+
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).toHaveBeenCalled();
+  });
+
+  it('reports a new failure for a container that is not in the loaded list', async () => {
+    const { composable, error } = await mountWeb({ containers: [] });
+    mocks.scanContainer.mockResolvedValueOnce({
+      security: {
+        scan: { status: 'passed', lastFailure: { failedAt: newerFailureAt, error: 'disk full' } },
+      },
+    });
+
+    await composable.scanContainer('web');
+
+    expect(error.value).toBe('disk full');
+  });
+
+  it('shows the lookup error when a recheck fails and no update is known', async () => {
+    const { composable, error } = await mountWeb();
+    mocks.refreshContainer.mockResolvedValueOnce({
+      id: 'container-1',
+      updateAvailable: false,
+      error: { message: '401 Unauthorized' },
+    });
+
+    await composable.recheckContainer('web');
+
+    expect(error.value).toBe('401 Unauthorized');
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      tt('containerComponents.actionToasts.recheckFailedTitle', { name: 'web' }),
+      '401 Unauthorized',
+    );
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+    expect(composable.recheckingContainerId.value).toBeNull();
+  });
+
+  it('only warns when a recheck error still came with an update', async () => {
+    const { composable, error } = await mountWeb();
+    mocks.refreshContainer.mockResolvedValueOnce({
+      id: 'container-1',
+      updateAvailable: true,
+      error: { message: 'digest lookup timed out' },
+    });
+
+    await composable.recheckContainer('web');
+
+    expect(error.value).toBeNull();
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      tt('containerComponents.actionToasts.recheckFailedTitle', { name: 'web' }),
+      'digest lookup timed out',
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
   it('toasts a completed recheck while holding the recheck marker only during the request', async () => {
     const { composable } = await mountWeb();
     let release!: (value: unknown) => void;

@@ -760,3 +760,65 @@ describe('runRegistryWebhookDispatch', () => {
     );
   });
 });
+
+describe('runRegistryWebhookDispatch with a check that did not succeed', () => {
+  async function dispatch(watchContainer: () => Promise<unknown>) {
+    const markContainerFresh = vi.fn();
+    const clearContainerFresh = vi.fn();
+    const result = await runRegistryWebhookDispatch({
+      references: [{ image: 'nginx', tag: 'latest' }],
+      containers: [createContainer()] as any,
+      watchers: { 'docker.local': { watchContainer } },
+      markContainerFresh,
+      clearContainerFresh,
+    });
+    return { result, markContainerFresh, clearContainerFresh };
+  }
+
+  test('counts a resolved report carrying a lookup error as failed', async () => {
+    mockLogWarn.mockClear();
+    const { result, markContainerFresh, clearContainerFresh } = await dispatch(async () => ({
+      container: { id: 'c1', error: { message: 'Request failed with status code 429' } },
+    }));
+
+    expect(result).toMatchObject({ checksTriggered: 0, checksFailed: 1 });
+    expect(markContainerFresh).not.toHaveBeenCalled();
+    expect(clearContainerFresh).toHaveBeenCalledWith('c1');
+    expect(mockLogWarn).toHaveBeenCalledWith(expect.stringContaining('status code 429'));
+  });
+
+  test('clears an earlier freshness marker when the watcher throws', async () => {
+    const { result, clearContainerFresh } = await dispatch(async () => {
+      throw new Error('boom');
+    });
+
+    expect(result).toMatchObject({ checksTriggered: 0, checksFailed: 1 });
+    expect(clearContainerFresh).toHaveBeenCalledWith('c1');
+  });
+
+  test.each([
+    ['no report', undefined],
+    ['a report without an error', { container: { id: 'c1' } }],
+  ])('counts %s as triggered', async (_label, report) => {
+    const { result, markContainerFresh, clearContainerFresh } = await dispatch(async () => report);
+
+    expect(result).toMatchObject({ checksTriggered: 1, checksFailed: 0 });
+    expect(markContainerFresh).toHaveBeenCalledWith('c1');
+    expect(clearContainerFresh).not.toHaveBeenCalled();
+  });
+
+  test('works without a way to clear the freshness marker', async () => {
+    const result = await runRegistryWebhookDispatch({
+      references: [{ image: 'nginx', tag: 'latest' }],
+      containers: [createContainer()] as any,
+      watchers: {
+        'docker.local': {
+          watchContainer: async () => ({ container: { error: { message: 'x' } } }),
+        },
+      },
+      markContainerFresh: vi.fn(),
+    });
+
+    expect(result.checksFailed).toBe(1);
+  });
+});

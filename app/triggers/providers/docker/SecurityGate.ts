@@ -641,11 +641,25 @@ class SecurityGate {
       return;
     }
 
+    const generatedMessage = `SBOM generated (${sbomResult.formats.join(', ')})`;
+    if (sbomResult.error) {
+      const missingFormats = securityConfiguration.sbom.formats.filter(
+        (format) => !sbomResult.formats.includes(format),
+      );
+      this.telemetry.recordSecurityAudit(
+        'security-sbom-generated',
+        container,
+        'error',
+        `${generatedMessage} but not ${missingFormats.join(', ')}: ${sbomResult.error}`,
+      );
+      return;
+    }
+
     this.telemetry.recordSecurityAudit(
       'security-sbom-generated',
       container,
       'success',
-      `SBOM generated (${sbomResult.formats.join(', ')})`,
+      generatedMessage,
     );
   }
 

@@ -232,6 +232,7 @@ export function setupDockercomposeTestContext({
   };
 
   const trigger = new DockercomposeCtor();
+  trigger.postStartLivenessGraceMs = 0;
   trigger.log = mockLog;
   trigger.resetHostToContainerBindMountCache();
   trigger.configuration = {
@@ -255,6 +256,7 @@ export function setupDockercomposeTestContext({
       inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
     }),
     getContainer: vi.fn().mockReturnValue(makeDockerContainerHandle()),
+    listContainers: vi.fn().mockResolvedValue([]),
     getNetwork: vi.fn().mockReturnValue({
       connect: vi.fn().mockResolvedValue(undefined),
     }),

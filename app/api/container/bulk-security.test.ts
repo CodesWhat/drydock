@@ -156,11 +156,14 @@ describe('api/container/bulk-security', () => {
 
       const accepted = res.json.mock.calls[0][0];
       const completions = harness.deps.broadcastScanCompleted.mock.calls;
-      expect
-        .soft(harness.deps.emitSecurityScanCycleComplete)
-        .toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ cycleId: accepted.cycleId, scannedCount: 3, alertCount: 0 }),
-        );
+      expect.soft(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          cycleId: accepted.cycleId,
+          scannedCount: 2,
+          failedCount: 1,
+          alertCount: 0,
+        }),
+      );
       expect.soft(completions.find(([id]) => id === 'c1')?.[1]).toBe(status);
       expect(completions.find(([id]) => id === 'c2')?.[1]).toBe('error');
       expect(completions.find(([id]) => id === 'c3')?.[1]).toBe('passed');
@@ -911,7 +914,45 @@ describe('api/container/bulk-security', () => {
       // Cycle-complete still fires
       expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledTimes(1);
       const cyclePayload = harness.deps.emitSecurityScanCycleComplete.mock.calls[0][0];
-      expect(cyclePayload.scannedCount).toBe(3);
+      expect(cyclePayload.scannedCount).toBe(2);
+      expect(cyclePayload.failedCount).toBe(1);
+    });
+
+    test('a resolved scanner error counts as failed and keeps the last good scan', async () => {
+      const previousScan = createScanResult({
+        status: 'blocked',
+        imageDigest: BOUND_DIGEST,
+        scannedAt: new Date().toISOString(),
+        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 1 },
+      });
+      const harness = createHarness({
+        containers: [
+          { id: 'c1', name: 'nginx', security: { scan: previousScan } },
+          { id: 'c2', name: 'redis' },
+        ],
+        concurrency: 1,
+      });
+      harness.deps.scanImageForVulnerabilities
+        .mockResolvedValueOnce(
+          createScanResult({ status: 'error', error: 'database download failed' }),
+        )
+        .mockResolvedValueOnce(createScanResult());
+
+      const { res } = await callScanAll(harness.handlers);
+      const { cycleId } = res.json.mock.calls[0][0];
+      await waitForCycleComplete(harness.deps);
+
+      expect(harness.storeContainer.updateContainer.mock.calls[0][0].security.scan).toEqual({
+        ...previousScan,
+        lastFailure: {
+          failedAt: '2026-04-01T12:00:00.000Z',
+          error: 'database download failed',
+        },
+      });
+      expect(harness.deps.broadcastScanCompleted).toHaveBeenCalledWith('c1', 'error', cycleId);
+      expect(harness.deps.emitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 1, failedCount: 1 }),
+      );
     });
 
     test('logs error message and cycle-complete still fires when scan throws', async () => {

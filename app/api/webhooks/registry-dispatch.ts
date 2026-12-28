@@ -2,6 +2,7 @@ import logger from '../../log/index.js';
 import { sanitizeLogParam } from '../../log/sanitize.js';
 import { type Container, isFileSourcedContainer } from '../../model/container.js';
 import { getErrorMessage } from '../../util/error.js';
+import { getWatchReportError } from '../../watchers/watch-outcome.js';
 import type { RegistryWebhookReference } from './parsers/types.js';
 import {
   findContainersForImageReferences,
@@ -30,6 +31,7 @@ interface RunRegistryWebhookDispatchInput {
   containers: Container[];
   watchers: Record<string, RegistryWebhookWatcher>;
   markContainerFresh: (containerId: string) => void;
+  clearContainerFresh?: (containerId: string) => void;
 }
 
 const log = logger.child({ component: 'api.webhooks.registry-dispatch' });
@@ -49,6 +51,7 @@ export async function runRegistryWebhookDispatch({
   containers,
   watchers,
   markContainerFresh,
+  clearContainerFresh,
 }: RunRegistryWebhookDispatchInput): Promise<RegistryWebhookDispatchResult> {
   const matchingContainers = findContainersForImageReferences(
     containers,
@@ -61,6 +64,18 @@ export async function runRegistryWebhookDispatch({
   let checksFailed = 0;
   let watchersMissing = 0;
 
+  // A failed check leaves the container to the next scheduled poll, including when an
+  // earlier webhook had already marked it fresh.
+  const recordFailedCheck = (container: Container, watcherId: string, message: string) => {
+    checksFailed += 1;
+    clearContainerFresh?.(container.id);
+    log.warn(
+      `Error triggering immediate registry webhook check for container ${sanitizeLogParam(
+        container.id,
+      )} via watcher ${sanitizeLogParam(watcherId)} (${sanitizeLogParam(message)})`,
+    );
+  };
+
   await Promise.all(
     matchingContainers.map(async (container) => {
       const watcherId = resolveWatcherIdForContainer(container);
@@ -71,18 +86,15 @@ export async function runRegistryWebhookDispatch({
       }
 
       try {
-        await watcher.watchContainer(container);
+        const checkError = getWatchReportError(await watcher.watchContainer(container));
+        if (checkError !== undefined) {
+          recordFailedCheck(container, watcherId, checkError);
+          return;
+        }
         checksTriggered += 1;
         markContainerFresh(container.id);
       } catch (error) {
-        checksFailed += 1;
-        log.warn(
-          `Error triggering immediate registry webhook check for container ${sanitizeLogParam(
-            container.id,
-          )} via watcher ${sanitizeLogParam(watcherId)} (${sanitizeLogParam(
-            getErrorMessage(error),
-          )})`,
-        );
+        recordFailedCheck(container, watcherId, getErrorMessage(error));
       }
     }),
   );

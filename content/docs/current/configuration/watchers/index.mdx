@@ -643,6 +643,13 @@ Understanding exactly what Drydock accesses helps you configure socket proxies a
 
 Container-create access to a watched daemon is full control over what Drydock reports for it, including which Swarm service's labels a container reads: a container's `com.docker.swarm.service.id` label names the service whose labels are merged in, and the container's own labels win any collision.
 
+A failed read never counts as proof that something is gone:
+
+- Drydock removes a stopped container from its list only when Docker answers that there is no such container. On any other inspect error it keeps the record, and an agent keeps it on the controller too.
+- If a Swarm service can't be read, Drydock keeps using the service labels it saw last for that container. `dd.action.include` and `dd.action.auto` are the exception: they only apply once the service has been read again, in case you removed them.
+- After a timeout, a reset connection, a 429 or a server error, the scan is marked incomplete and the controller keeps its last known state. A Swarm worker (`not a swarm manager`) and a proxy that refuses the call don't mark scans incomplete.
+- If the inspect that follows a Docker event fails, Drydock tries it once more after 5 seconds, then refreshes the whole watcher.
+
 **Write operations (triggers — only when performing updates):**
 
 | Endpoint | Purpose |
@@ -1015,7 +1022,7 @@ A plain container name resolves on the same agent and watcher. Compose detects d
 
 For the Tdarr setup in [discussion #219](https://github.com/CodesWhat/drydock/discussions/219), enable [cross-host references](#cross-host-references-110-experimental) on the v1.10 controller. Put `dd.depends_on=server-agent:tdarr` on each node and replace `server-agent` with the agent running the parent. Use `@controller:tdarr` if the parent runs on the controller. Check the host and action for each node in the dependency chain preview before confirming.
 
-`dd.depends_on` and `dd.depends_on.action` don't just record a relationship — they change dispatch order. Any bulk update (a manual multi-select, a group update, a maintenance-window batch) is partitioned into topological "waves" before dispatch: a container never starts updating until every container it depends on has finished. Dependents configured with `dd.depends_on.action=restart` are restarted (not re-pulled) once their dependency's update completes; if an earlier wave fails outright, dependents that never got a chance to run land in a `skipped-dependency` status rather than silently vanishing from the operations list. A dependency cycle is never a deadlock — cycle members are grouped into one unordered wave and dispatched together.
+`dd.depends_on` and `dd.depends_on.action` don't just record a relationship — they change dispatch order. Any bulk update (a manual multi-select, a group update, a maintenance-window batch) is partitioned into topological "waves" before dispatch: a container never starts updating until every container it depends on has finished. Dependents configured with `dd.depends_on.action=restart` are restarted (not re-pulled) once their dependency's update completes. If the dependency was only previewed (dry run) or staged, no container was replaced, so the dependent is not restarted and its operation ends the same way; if an earlier wave fails outright, dependents that never got a chance to run land in a `skipped-dependency` status rather than silently vanishing from the operations list. A dependency cycle is never a deadlock — cycle members are grouped into one unordered wave and dispatched together.
 
 Inspect the resolved graph with `GET /api/v1/containers/dependencies`, dry-run the wave order for one container's chain with `POST /api/v1/containers/{id}/update-chain-preview`, or bulk-accept that whole chain with `POST /api/v1/dependency-groups/{rootId}/update`. In the UI, the "Update dependency chain" action previews the same wave order — including any cycle or unresolved-target warnings — before you confirm.
 

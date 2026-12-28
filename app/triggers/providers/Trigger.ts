@@ -15,6 +15,7 @@ import {
 } from '../../model/action-policy.js';
 import {
   type Container,
+  deriveContainerIdentityKey,
   fullName,
   isFileSourcedContainer,
   isLocalBuildContainer,
@@ -45,7 +46,10 @@ import * as notificationStore from '../../store/notification.js';
 import * as notificationHistoryStore from '../../store/notification-history.js';
 import { enqueueOutboxEntry } from '../../store/notification-outbox.js';
 import { getUpdateMode } from '../../store/settings.js';
-import { listRecentSucceededOperations } from '../../store/update-operation.js';
+import {
+  getOperationsByContainerIdentity,
+  listRecentSucceededOperations,
+} from '../../store/update-operation.js';
 import {
   dispatchAccepted,
   enqueueContainerUpdate,
@@ -469,6 +473,11 @@ function getContainerUpdateAppliedEventContainerName(
     : undefined;
 }
 
+/** A dry run replaces no container, so nothing about the pending update has changed. */
+function isDryRunUpdateApplied(payload: ContainerUpdateAppliedEventPayload): boolean {
+  return (payload as event.ContainerUpdateAppliedEventPayload | null)?.phase === 'dryrun';
+}
+
 function getContainerUpdateAppliedEventNotificationKey(
   payload: ContainerUpdateAppliedEventPayload,
 ): string | undefined {
@@ -625,6 +634,9 @@ type SecurityDigestContext = {
   kind: 'security';
   containers: SecurityDigestContainerRow[];
   scannedCount: number;
+  failedCount: number;
+  /** Alerts whose scan failed part way, so their containers are not in `scannedCount`. */
+  partialAlertCount: number;
   alertCount: number;
   criticalCount: number;
   highCount: number;
@@ -640,7 +652,18 @@ type DigestContext = UpdateDigestContext | SecurityDigestContext;
 
 const DEFAULT_SECURITY_DIGEST_TITLE_TEMPLATE = `Security scan complete: \${scan.alertCount} \${scan.containerNoun} with findings`;
 
-const DEFAULT_SECURITY_DIGEST_BODY_TEMPLATE = `Security scan complete: \${scan.alertCount} of \${scan.scannedCount} containers have findings.
+// Only in the default body when a scan failed, so a clean cycle reads as before.
+const SECURITY_DIGEST_FAILED_SCANS_LINE = `
+Failed scans: \${scan.failedCount}. Those containers were not fully checked.`;
+const SECURITY_DIGEST_PARTIAL_ALERTS_LINE = `
+Findings from failed scans: \${scan.partialAlertCount}. Those containers are listed below but not counted above.`;
+
+function getDefaultSecurityDigestBodyTemplate(ctx: SecurityDigestContext) {
+  const headline =
+    ctx.partialAlertCount > 0 && ctx.scannedCount === 0
+      ? 'Security scan complete: no scan finished.'
+      : `Security scan complete: ${ctx.alertCount - ctx.partialAlertCount} of \${scan.scannedCount} containers have findings.`;
+  return `${headline}${ctx.failedCount > 0 ? SECURITY_DIGEST_FAILED_SCANS_LINE : ''}${ctx.partialAlertCount > 0 ? SECURITY_DIGEST_PARTIAL_ALERTS_LINE : ''}
 
 CRITICAL (\${scan.criticalCount}):
 \${scan.criticalList}
@@ -649,6 +672,7 @@ HIGH (\${scan.highCount}):
 \${scan.highList}
 
 Scan ran from \${scan.startedAt} to \${scan.completedAt}.`;
+}
 
 const DEFAULT_NO_UPDATES_TITLE_TEMPLATE = 'Drydock: no updates (${watcher})';
 
@@ -1851,6 +1875,33 @@ class Trigger<
     this.clearSkip(container);
   }
 
+  /**
+   * Guard against the spurious-notification race (#408): clearing history
+   * re-opens the `once` gate, but the watcher's next scan may still report
+   * `updateAvailable=true` for the already-updated container before the
+   * watcher sets it to false. Track this key so
+   * `shouldHandleSimpleContainerReport` suppresses the spurious notification
+   * until the watcher confirms `updateAvailable=false`.
+   */
+  private suppressRecentlyApplied(container: Container | undefined, notificationKey: string): void {
+    this.pruneExpiredRecentApplicationKeys();
+    this.recentlyAppliedContainerKeys.set(notificationKey, Date.now());
+    this.log.debug(`Added ${notificationKey} to recently-applied suppression set`);
+
+    // Also register a name-based key so post-recreate reports match (#408 variant):
+    // a docker/dockercompose action recreates the container with a NEW Docker ID,
+    // so the watcher's next report carries a different ID. The lookup in
+    // isSuppressedByRecentApplication falls back to fullName only when the
+    // container has NO id — which is not the case for fresh containers — so the
+    // ID-keyed entry above would miss. Adding the name key (watcher_name) makes
+    // the add and lookup symmetric across the recreate boundary.
+    const nameKey = getContainerNameKey(container);
+    if (nameKey && nameKey !== notificationKey) {
+      this.recentlyAppliedContainerKeys.set(nameKey, Date.now());
+      this.log.debug(`Added name-key ${nameKey} to recently-applied suppression set`);
+    }
+  }
+
   async handleContainerUpdateAppliedEvent(payload: ContainerUpdateAppliedEventPayload) {
     const containerName = getContainerUpdateAppliedEventContainerName(payload);
     if (!containerName) {
@@ -1868,6 +1919,15 @@ class Trigger<
       typeof payload === 'object' && payload !== null && payload.selfUpdate === true;
     const container = payloadContainer || this.findContainerByBusinessId(containerName);
     const notificationKey = getContainerNotificationKey(container) || containerName;
+
+    if (isDryRunUpdateApplied(payload)) {
+      // No notification, and the update stays pending. An update action still holds it back,
+      // so the same candidate isn't pulled and previewed again on every scan.
+      if (this.isUpdateActionTrigger()) {
+        this.suppressRecentlyApplied(container, notificationKey);
+      }
+      return;
+    }
 
     // Evict from digest buffer — container is already updated, no need to notify.
     let evictedBufferedUpdate = this.digestBufferStore.delete(notificationKey);
@@ -1910,28 +1970,7 @@ class Trigger<
       );
     }
 
-    // Guard against the spurious-notification race (#408): clearing history
-    // re-opens the `once` gate, but the watcher's next scan may still report
-    // `updateAvailable=true` for the already-updated container before the
-    // watcher sets it to false. Track this key so
-    // `shouldHandleSimpleContainerReport` suppresses the spurious notification
-    // until the watcher confirms `updateAvailable=false`.
-    this.pruneExpiredRecentApplicationKeys();
-    this.recentlyAppliedContainerKeys.set(notificationKey, Date.now());
-    this.log.debug(`Added ${notificationKey} to recently-applied suppression set`);
-
-    // Also register a name-based key so post-recreate reports match (#408 variant):
-    // a docker/dockercompose action recreates the container with a NEW Docker ID,
-    // so the watcher's next report carries a different ID. The lookup in
-    // isSuppressedByRecentApplication falls back to fullName only when the
-    // container has NO id — which is not the case for fresh containers — so the
-    // ID-keyed entry above would miss. Adding the name key (watcher_name) makes
-    // the add and lookup symmetric across the recreate boundary.
-    const nameKey = getContainerNameKey(container);
-    if (nameKey && nameKey !== notificationKey) {
-      this.recentlyAppliedContainerKeys.set(nameKey, Date.now());
-      this.log.debug(`Added name-key ${nameKey} to recently-applied suppression set`);
-    }
+    this.suppressRecentlyApplied(container, notificationKey);
 
     const notificationContainer = container
       ? withNotificationEvent(container, {
@@ -2354,9 +2393,15 @@ class Trigger<
     eventKind: notificationHistoryStore.NotificationEventKind,
   ): boolean {
     // Older versions seeded pending updates on restart. A notification hash
-    // doesn't mean an update was enqueued. Keep the in-flight reservation.
-    if (eventKind === 'update-available' && this.isUpdateActionTrigger()) {
-      return false;
+    // doesn't mean an update was enqueued, and a digest flush records one even
+    // when the update is refused or later fails. Keep the in-flight reservation.
+    if (this.isUpdateActionTrigger()) {
+      if (eventKind === 'update-available') {
+        return false;
+      }
+      if (eventKind === 'update-available-digest') {
+        return this.isStagedCandidate(container);
+      }
     }
     const containerId = typeof container?.id === 'string' ? container.id : undefined;
     if (!containerId) {
@@ -2371,6 +2416,18 @@ class Trigger<
       eventKind,
     );
     return lastHash !== undefined && lastHash === currentHash;
+  }
+
+  /**
+   * A staged candidate stays pending until Compose applies it, and staging it
+   * again only repeats the gate, the operation and its audit entry. A later
+   * failed or previewed attempt makes it eligible again.
+   */
+  private isStagedCandidate(container: Container): boolean {
+    const latest = getOperationsByContainerIdentity(
+      container.identityKey ?? deriveContainerIdentityKey(container),
+    ).find((operation) => operation.status !== 'queued' && operation.status !== 'in-progress');
+    return latest?.phase === 'staged' && latest.toVersion === container.updateKind?.remoteValue;
   }
 
   private recordNotifiedForResult(
@@ -2595,6 +2652,11 @@ class Trigger<
     const ops = listRecentSucceededOperations(RECENT_APPLICATION_SEED_WINDOW_MS);
     let seeded = 0;
     for (const op of ops) {
+      // A dry run or a staged write replaced nothing. Only an update action, which would
+      // otherwise repeat it, holds that candidate back.
+      if ((op.phase === 'dryrun' || op.phase === 'staged') && !this.isUpdateActionTrigger()) {
+        continue;
+      }
       const { container, containerName } = op;
       const idKey = this.resolveRecentApplicationKey(container, containerName);
       if (!idKey) {
@@ -3671,7 +3733,7 @@ class Trigger<
     }
     const secCtx = ctx as SecurityDigestContext;
     const bodyTemplate =
-      this.configuration.securitydigestbody ?? DEFAULT_SECURITY_DIGEST_BODY_TEMPLATE;
+      this.configuration.securitydigestbody ?? getDefaultSecurityDigestBodyTemplate(secCtx);
     return this.renderSecurityDigestTemplate(bodyTemplate, secCtx);
   }
 
@@ -3682,6 +3744,8 @@ class Trigger<
     const scan = {
       alertCount: ctx.alertCount,
       scannedCount: ctx.scannedCount,
+      failedCount: ctx.failedCount,
+      partialAlertCount: ctx.partialAlertCount,
       criticalCount: ctx.criticalCount,
       highCount: ctx.highCount,
       mediumCount: ctx.mediumCount,
@@ -3766,6 +3830,16 @@ class Trigger<
           this.isActionPolicyDispatchWinner(evaluatedContainer) &&
           this.isGroupRoutedNotificationEligible(evaluatedContainer, 'update-available')
         ) {
+          // A dry run since it was buffered holds it back. Keep it for a later flush.
+          if (
+            this.isUpdateActionTrigger() &&
+            this.isSuppressedByRecentApplication(
+              evaluatedContainer,
+              'Deferring digest dispatch for',
+            )
+          ) {
+            return [];
+          }
           return [
             {
               containerName,
@@ -4046,6 +4120,12 @@ class Trigger<
       kind: 'security',
       containers: rows,
       scannedCount: cyclePayload.scannedCount,
+      failedCount: cyclePayload.failedCount ?? 0,
+      // An agent that doesn't report failures counts them in scannedCount already.
+      partialAlertCount:
+        cyclePayload.failedCount === undefined
+          ? 0
+          : Array.from(cycleEntries.values()).filter((entry) => entry.status === 'error').length,
       alertCount,
       criticalCount,
       highCount,
@@ -4987,6 +5067,9 @@ class Trigger<
    * @param containerId
    */
   async handleContainerUpdateApplied(payload: ContainerUpdateAppliedEventPayload) {
+    if (isDryRunUpdateApplied(payload)) {
+      return;
+    }
     const containerName = getContainerUpdateAppliedEventContainerName(payload);
     const payloadContainer =
       // Stryker disable next-line ConditionalExpression: a string payload reads .container as undefined, so the object check is redundant

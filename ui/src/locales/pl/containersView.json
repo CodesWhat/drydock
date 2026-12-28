@@ -5,6 +5,7 @@
       "recheckFailed": "Nie udało się ponownie sprawdzić kontenerów"
     },
     "toast": {
+      "recheckIncomplete": "Ponowne sprawdzenie było niepełne dla: {watchers}",
       "updated": "Zaktualizowano: {name}",
       "updateFailed": "Aktualizacja nie powiodła się: {name}",
       "updateFailedWithReason": "Aktualizacja nie powiodła się: {name} — {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "Zaktualizowano kontenery {count}",
       "batchPartialNoGroup": "Zaktualizowano {succeeded} z kontenerów {total}; {failed} nie powiodło się",
       "batchFailedNoGroup": "Nie udało się zaktualizować kontenerów {count}",
+      "dryRunFinished": "Przebieg próbny zakończony: {name} nie został zastąpiony",
+      "batchStagedNoGroup": "Przygotowane, ale jeszcze niezastosowane: {count}. Uruchom docker compose up, aby je zastosować",
+      "batchDryRunNoGroup": "Przebieg próbny zakończony, niezastąpione: {count}",
       "unknownGroup": "nieznana grupa",
       "updateStarted": "Aktualizacja rozpoczęta: {name}",
       "forceUpdateStarted": "Wymuszona aktualizacja rozpoczęta: {name}",

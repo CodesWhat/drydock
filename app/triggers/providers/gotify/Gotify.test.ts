@@ -1,16 +1,8 @@
-import { GotifyClient } from 'gotify-client';
+import http, { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import https from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { createRejectedAsyncMethod } from '../../../test/notification-provider-mocks.js';
 import Gotify from './Gotify.js';
-
-vi.mock('axios');
-vi.mock('gotify-client', () => ({
-  GotifyClient: vi.fn().mockImplementation(() => ({
-    message: {
-      createMessage: vi.fn(),
-      deleteMessage: vi.fn(),
-    },
-  })),
-}));
 
 const gotify = new Gotify();
 
@@ -90,118 +82,303 @@ test('maskConfiguration should mask sensitive data', async () => {
   });
 });
 
-test('trigger should send POST request to Gotify API', async () => {
-  gotify.configuration = configurationValid;
-  gotify.client = {
-    message: {
-      createMessage: vi.fn().mockResolvedValue({}),
-    },
-  };
+interface Received {
+  method?: string;
+  url?: string;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
+describe('against a Gotify server', () => {
+  let server: Server;
+  let base: string;
+  let received: Received[];
+  let reply: { status: number; body: string; headers?: Record<string, string> };
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        received.push({ method: req.method, url: req.url, headers: req.headers, body });
+        res.writeHead(reply.status, { 'Content-Type': 'application/json', ...reply.headers });
+        res.end(reply.body);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    received = [];
+    reply = { status: 200, body: '{"id":42}' };
+  });
+
+  async function register(extra: Record<string, unknown> = {}) {
+    const instance = new Gotify();
+    await instance.register('trigger', 'gotify', 'test', {
+      url: `${base}/sub/`,
+      token: 'app-key',
+      ...extra,
+    });
+    return instance;
+  }
+
   const container = {
     name: 'container1',
-    updateKind: {
-      kind: 'tag',
-      localValue: '1.0.0',
-      remoteValue: '2.0.0',
-    },
+    updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
   };
-  await gotify.trigger(container);
-  expect(gotify.client.message.createMessage).toHaveBeenCalledWith({
-    title: 'New tag found for container container1',
-    message: 'Container container1 running with tag 1.0.0 can be updated to tag 2.0.0',
-    priority: 2,
-  });
-});
 
-test('should initialize Gotify client on register', async () => {
-  const gotifyInstance = new Gotify();
-  await gotifyInstance.register('trigger', 'gotify', 'test', {
-    url: 'http://gotify.example.com',
-    token: 'test-token',
+  test('trigger should post the message with the app key and return the created message', async () => {
+    const instance = await register({ priority: 2 });
+
+    await expect(instance.trigger(container)).resolves.toEqual({ id: 42 });
+
+    expect(received[0]).toMatchObject({ method: 'POST', url: '/sub/message' });
+    expect(received[0].headers['x-gotify-key']).toBe('app-key');
+    expect(JSON.parse(received[0].body)).toEqual({
+      title: expect.stringContaining('container1'),
+      message: expect.stringContaining('2.0.0'),
+      priority: 2,
+    });
   });
 
-  expect(gotifyInstance.client).toBeDefined();
-  expect(GotifyClient).toHaveBeenCalledWith('http://gotify.example.com', {
-    app: 'test-token',
+  test('trigger should leave out an unset priority', async () => {
+    const instance = await register();
+
+    await instance.trigger(container);
+
+    expect(JSON.parse(received[0].body)).not.toHaveProperty('priority');
   });
-});
 
-test('triggerBatch should send batch notification', async () => {
-  gotify.configuration = configurationValid;
-  gotify.client = {
-    message: {
-      createMessage: vi.fn().mockResolvedValue({}),
-    },
-  };
+  test('triggerBatch should post the batch message', async () => {
+    const instance = await register();
 
-  const containers = [
-    {
-      name: 'test1',
-      updateKind: { kind: 'tag', localValue: '1.0', remoteValue: '2.0' },
-    },
-    {
-      name: 'test2',
-      updateKind: { kind: 'tag', localValue: '1.1', remoteValue: '2.1' },
-    },
-  ];
+    await instance.triggerBatch([container, { ...container, name: 'container2' }]);
 
-  await gotify.triggerBatch(containers);
-
-  expect(gotify.client.message.createMessage).toHaveBeenCalledWith({
-    title: '2 updates available',
-    message: expect.any(String),
-    priority: 2,
+    expect(JSON.parse(received[0].body).title).toBe('2 updates available');
   });
-});
 
-test('trigger should reject when Gotify createMessage fails', async () => {
-  gotify.configuration = configurationValid;
-  gotify.client = {
-    message: {
-      createMessage: createRejectedAsyncMethod('Gotify returned 500'),
+  test.each([400, 401, 500])(
+    'trigger and triggerBatch should reject on HTTP %d',
+    async (status) => {
+      reply = { status, body: `{"error":"Unauthorized","errorCode":${status}}` };
+      const instance = await register();
+
+      await expect(instance.trigger(container)).rejects.toThrow(`status code ${status}`);
+      await expect(instance.triggerBatch([container])).rejects.toThrow(`status code ${status}`);
     },
-  };
-
-  await expect(gotify.trigger({ name: 'container1' })).rejects.toThrow('Gotify returned 500');
-});
-
-test('dismiss should delete Gotify message by id', async () => {
-  gotify.configuration = configurationValid;
-  gotify.client = {
-    message: {
-      deleteMessage: vi.fn().mockResolvedValue({}),
-    },
-  };
-  (gotify as any).log = {
-    info: vi.fn(),
-  };
-  await gotify.dismiss('watcher_container1', { id: 42 });
-  expect((gotify as any).log.info).toHaveBeenCalledWith(
-    'Deleting Gotify message 42 for container watcher_container1',
   );
-  expect(gotify.client.message.deleteMessage).toHaveBeenCalledWith(42);
+
+  test('a failed request should not carry the credential in its error', async () => {
+    reply = { status: 401, body: '{}' };
+    const instance = await register({ clientcredential: 'client-key' });
+
+    for (const request of [
+      instance.trigger(container),
+      instance.dismiss('watcher_container1', { id: 42 }),
+    ]) {
+      const error = await request.catch((e) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty('config');
+      expect(error).not.toHaveProperty('request');
+    }
+  });
+
+  test('trigger should reject a redirect that would drop the message', async () => {
+    reply = { status: 301, body: '', headers: { Location: '/elsewhere' } };
+    const instance = await register();
+
+    await expect(instance.trigger(container)).rejects.toThrow('into a GET');
+    expect(received).toHaveLength(1);
+  });
+
+  test.each([
+    { status: 200, body: '<html>Sign in</html>' },
+    { status: 200, body: '{}' },
+    { status: 200, body: '{"id":"42"}' },
+    { status: 204, body: '' },
+  ])('trigger and triggerBatch should reject the response %j', async (response) => {
+    reply = response;
+    const instance = await register();
+
+    await expect(instance.trigger(container)).rejects.toThrow('did not return a message id');
+    await expect(instance.triggerBatch([container])).rejects.toThrow('did not return a message id');
+  });
+
+  test.each([301, 307, 308])(
+    'dismiss should not take the client credential through a %d redirect',
+    async (status) => {
+      reply = { status, body: '', headers: { Location: `${base}/elsewhere` } };
+      const instance = await register({ clientcredential: 'client-key' });
+
+      await expect(instance.dismiss('watcher_container1', { id: 42 })).rejects.toThrow(
+        `status code ${status}`,
+      );
+      expect(received).toHaveLength(1);
+    },
+  );
+
+  test('a send should ignore HTTP_PROXY when the Node env proxy is off', async () => {
+    vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:1');
+    vi.stubEnv('http_proxy', 'http://127.0.0.1:1');
+    vi.stubEnv('NO_PROXY', '');
+    vi.stubEnv('no_proxy', '');
+    const instance = await register();
+
+    await expect(instance.trigger(container)).resolves.toEqual({ id: 42 });
+
+    vi.unstubAllEnvs();
+  });
+
+  test('a send should use the Node env proxy when it is on', async () => {
+    const previous = http.globalAgent;
+    // What NODE_USE_ENV_PROXY=1 does to the global agent at startup.
+    http.globalAgent = new http.Agent({ proxyEnv: { HTTP_PROXY: base } } as http.AgentOptions);
+    try {
+      const instance = await register({ url: 'http://gotify.invalid' });
+
+      await expect(instance.trigger(container)).resolves.toEqual({ id: 42 });
+
+      expect(received[0].url).toBe('http://gotify.invalid/message');
+    } finally {
+      http.globalAgent.destroy();
+      http.globalAgent = previous;
+    }
+  });
+
+  test('a send to an https server should use the Node env proxy when it is on', async () => {
+    const previous = https.globalAgent;
+    const tunnels: string[] = [];
+    const onConnect = (req: http.IncomingMessage, socket: { destroy: () => void }) => {
+      tunnels.push(req.url as string);
+      socket.destroy();
+    };
+    server.on('connect', onConnect);
+    https.globalAgent = new https.Agent({ proxyEnv: { HTTPS_PROXY: base } } as https.AgentOptions);
+    try {
+      const instance = await register({ url: 'https://gotify.invalid' });
+
+      await expect(instance.trigger(container)).rejects.toThrow();
+
+      expect(tunnels).toEqual(['gotify.invalid:443']);
+    } finally {
+      https.globalAgent.destroy();
+      https.globalAgent = previous;
+      server.off('connect', onConnect);
+    }
+  });
+
+  test('an empty client credential should register, warn and leave messages in place', async () => {
+    const instance = new Gotify();
+    const warn = vi.fn();
+    vi.spyOn(instance, 'initTrigger').mockImplementation(function initWithLogSpy(this: Gotify) {
+      vi.spyOn(this.log, 'warn').mockImplementation(warn);
+      Gotify.prototype.initTrigger.call(this);
+    });
+    await instance.register('trigger', 'gotify', 'empty', {
+      url: base,
+      token: 'app-key',
+      clientcredential: '',
+      resolvenotifications: true,
+    });
+
+    await instance.dismiss('watcher_container1', { id: 42 });
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('CLIENTCREDENTIAL'));
+    expect(received).toEqual([]);
+    await instance.deregisterComponent();
+  });
+
+  test('dismiss should delete the message with the client credential', async () => {
+    reply = { status: 200, body: '' };
+    const instance = await register({ resolvenotifications: true, clientcredential: 'client-key' });
+
+    await instance.dismiss('watcher_container1', { id: 42 });
+
+    expect(received[0]).toMatchObject({ method: 'DELETE', url: '/sub/message/42' });
+    expect(received[0].headers['x-gotify-key']).toBe('client-key');
+    await instance.deregisterComponent();
+  });
+
+  test('dismiss should accept a message that is already gone', async () => {
+    reply = { status: 404, body: '{"errorCode":404}' };
+    const instance = await register({ clientcredential: 'client-key' });
+
+    await expect(instance.dismiss('watcher_container1', { id: 42 })).resolves.toBeUndefined();
+  });
+
+  test.each([401, 500])('dismiss should reject on HTTP %d', async (status) => {
+    reply = { status, body: '{"error":"nope"}' };
+    const instance = await register({ clientcredential: 'client-key' });
+
+    await expect(instance.dismiss('watcher_container1', { id: 42 })).rejects.toThrow(
+      `status code ${status}`,
+    );
+  });
+
+  test('dismiss should send nothing without a client credential', async () => {
+    const instance = await register();
+
+    await instance.dismiss('watcher_container1', { id: 42 });
+
+    expect(received).toEqual([]);
+  });
+
+  test.each([{}, undefined])('dismiss should do nothing for the result %j', async (result) => {
+    const instance = await register({ clientcredential: 'client-key' });
+
+    await instance.dismiss('watcher_container1', result);
+
+    expect(received).toEqual([]);
+  });
 });
 
-test('dismiss should do nothing when triggerResult has no id', async () => {
-  gotify.configuration = configurationValid;
-  gotify.client = {
-    message: {
-      deleteMessage: vi.fn(),
-    },
-  };
-  await gotify.dismiss('watcher_container1', {});
-  expect(gotify.client.message.deleteMessage).not.toHaveBeenCalled();
+test('register should warn when resolving notifications without a client credential', async () => {
+  const instance = new Gotify();
+  const warn = vi.fn();
+  vi.spyOn(instance, 'initTrigger').mockImplementation(function initWithLogSpy(this: Gotify) {
+    vi.spyOn(this.log, 'warn').mockImplementation(warn);
+    Gotify.prototype.initTrigger.call(this);
+  });
+
+  await instance.register('trigger', 'gotify', 'test', {
+    url: 'http://gotify.example.com',
+    token: 'app-key',
+    resolvenotifications: true,
+  });
+
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('CLIENTCREDENTIAL'));
+  await instance.deregisterComponent();
 });
 
-test('dismiss should do nothing when triggerResult is undefined', async () => {
-  gotify.configuration = configurationValid;
-  gotify.client = {
-    message: {
-      deleteMessage: vi.fn(),
-    },
-  };
-  await gotify.dismiss('watcher_container1', undefined);
-  expect(gotify.client.message.deleteMessage).not.toHaveBeenCalled();
+test.each([
+  { resolvenotifications: false },
+  { resolvenotifications: true, clientcredential: 'client-key' },
+])('register should not warn for %j', async (extra) => {
+  const instance = new Gotify();
+  const warn = vi.fn();
+  instance.log = { warn } as unknown as Gotify['log'];
+  instance.configuration = extra as unknown as Gotify['configuration'];
+
+  instance.initTrigger();
+
+  expect(warn).not.toHaveBeenCalled();
+});
+
+test('maskConfiguration should mask the client credential', () => {
+  gotify.configuration = { ...configurationValid, clientcredential: 'client-key' };
+
+  expect(gotify.maskConfiguration()).toMatchObject({
+    token: '[REDACTED]',
+    clientcredential: '[REDACTED]',
+  });
 });
 
 test('createRejectedAsyncMethod passes through an Error argument unchanged', async () => {

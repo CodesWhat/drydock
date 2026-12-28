@@ -811,6 +811,9 @@ function markEntrySkippedDependency(
  * recording which upstream container/operation blocked them. Entries outside
  * the failed chain are unaffected: they occupy their own wave slot and run
  * exactly as they would have without this feature.
+ *
+ * A restart-only entry whose upstreams all replaced nothing (dry run or staged)
+ * is not restarted; its operation closes in the upstream's phase.
  */
 export async function runAcceptedContainerUpdates(
   accepted: AcceptedContainerUpdateRequest[],
@@ -852,6 +855,23 @@ export async function runAcceptedContainerUpdates(
 
   let firstError: unknown;
   const toSkip = new Map<string, SkipDependencyInfo>();
+
+  // Containers whose operation succeeded without replacing or restarting anything.
+  const unreplaced = new Map<string, 'dryrun' | 'staged'>();
+  const recordUnreplaced = (containerId: string, operation: { phase?: string } | undefined) => {
+    if (operation?.phase === 'dryrun' || operation?.phase === 'staged') {
+      unreplaced.set(containerId, operation.phase);
+    }
+  };
+  // The phase to close a restart-only entry in, when none of its upstreams here changed.
+  const getUnreplacedUpstreamPhase = (containerId: string) => {
+    const upstreamIds = edges
+      .filter((edge) => edge.from === containerId && entryById.has(edge.to))
+      .map((edge) => edge.to);
+    return upstreamIds.every((id) => unreplaced.has(id))
+      ? unreplaced.get(upstreamIds[0])
+      : undefined;
+  };
 
   // With DD_UPDATE_CROSS_HOST_ORDERING on, a remote entry's dispatch only
   // returns the agent's 202 (acceptance), so an agent-hosted entry that has a
@@ -917,6 +937,38 @@ export async function runAcceptedContainerUpdates(
         unconfirmedEntriesThisWave.push(entry);
       } else if (outcome.operation.status !== 'succeeded') {
         failedEntriesThisWave.push(entry);
+      } else {
+        recordUnreplaced(entry.container.id, outcome.operation);
+      }
+    }
+
+    async function runRestartEntry(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      const upstreamPhase = getUnreplacedUpstreamPhase(entry.container.id);
+      if (upstreamPhase) {
+        log.info(
+          `Not restarting ${sanitizeLogParam(entry.container.id)}: its upstream dependencies replaced no container (${upstreamPhase})`,
+        );
+      } else {
+        await restartDependentContainer(entry.container);
+      }
+      const phase = upstreamPhase ?? 'succeeded';
+      updateOperationStore.markOperationTerminal(entry.operationId, {
+        status: 'succeeded',
+        phase,
+      });
+      recordUnreplaced(entry.container.id, { phase });
+    }
+
+    async function runUpdateEntry(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
+      recordUnreplaced(
+        entry.container.id,
+        updateOperationStore.getOperationById(entry.operationId),
+      );
+      if (crossHostOrdering && entry.container.agent && hasAcceptedDependent(entry.container.id)) {
+        // Don't hold a worker slot while the agent works; the wave as a
+        // whole still waits below.
+        remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.container.agent));
       }
     }
 
@@ -936,22 +988,9 @@ export async function runAcceptedContainerUpdates(
         );
         try {
           if (actionKind === 'restart') {
-            await restartDependentContainer(entry.container);
-            updateOperationStore.markOperationTerminal(entry.operationId, {
-              status: 'succeeded',
-              phase: 'succeeded',
-            });
+            await runRestartEntry(entry);
           } else {
-            await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
-            if (
-              crossHostOrdering &&
-              entry.container.agent &&
-              hasAcceptedDependent(entry.container.id)
-            ) {
-              // Don't hold a worker slot while the agent works; the wave as a
-              // whole still waits below.
-              remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.container.agent));
-            }
+            await runUpdateEntry(entry);
           }
         } catch (error: unknown) {
           markAcceptedQueuedOperationFailed(entry.operationId, error);

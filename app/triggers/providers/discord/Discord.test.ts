@@ -1,4 +1,5 @@
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Discord from './Discord.js';
 
 // Mock axios
@@ -117,6 +118,7 @@ describe('Discord Trigger', () => {
         ],
       },
       timeout: 30000,
+      beforeRedirect: rejectBodyDroppingRedirect,
     });
   });
 });

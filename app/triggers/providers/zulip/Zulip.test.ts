@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Zulip from './Zulip.js';
 
 vi.mock('axios', () => ({
@@ -79,6 +80,7 @@ test('trigger should post a bold title and body to the stream topic', async () =
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       timeout: expect.any(Number),
+      beforeRedirect: rejectBodyDroppingRedirect,
     },
   );
   const params = postedParams();

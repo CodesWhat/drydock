@@ -75,10 +75,15 @@ import { expect, test } from 'vitest';
 // Bumped from 1915 for the daemon registry mirrors: the registrymirrors option and its schema
 // key, the DaemonRegistryMirrors field, and the mirror scope around findNewVersion and
 // probeChannelManifest. Reading and refreshing the mirrors lives in docker-registry-mirrors.ts.
-test('Docker watcher implementation should stay under 1929 lines', () => {
+// Bumped from 1929 for unreadable Swarm services and incomplete scans: the failed-lookup map
+// threaded through getEffectiveContainerLabels and getSwarmServiceLabels, the prune keep-set and
+// diagnostics, and the incomplete mark in watch(). The label fallback lives in
+// swarm-service-labels.ts and the mark in watchers/watch-outcome.ts. Plus 10 for marking a
+// discovery-only scan as a subset and carrying the records a scan kept into the snapshot.
+test('Docker watcher implementation should stay under 1967 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1929);
+  expect(lineCount).toBeLessThanOrEqual(1967);
 });

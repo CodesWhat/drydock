@@ -853,3 +853,15 @@ test('a failing command releases its slot so a queued command still runs', async
 
   expect(childProcessMockControl.execFileCalls).toBe(2);
 });
+
+test('should report a timed out command that exits 0 on SIGTERM as failed', async () => {
+  const cmd = new Command();
+  await cmd.register('trigger', 'command', 'test', {
+    cmd: "trap 'exit 0' TERM; while :; do sleep 0.05; done",
+    timeout: 500,
+  });
+
+  await expect(cmd.trigger({ name: 'test' })).rejects.toThrow(
+    'Command execution failed (timed out)',
+  );
+});
