@@ -39,6 +39,10 @@ const ALLOWLIST: Record<string, { max: number; reason: string }> = {
     reason:
       'approve, reject and defer action feedback, plus bulk decision results and partial failures',
   },
+  'views/ContainersView.vue': {
+    max: 1,
+    reason: 'warning when a recheck of all containers could not read some watchers',
+  },
   'views/DashboardView.vue': {
     max: 9,
     reason: 'update request acknowledgements and pre-flight blockers from dashboard actions',
@@ -46,7 +50,7 @@ const ALLOWLIST: Record<string, { max: number; reason: string }> = {
   'views/ImagesView.vue': { max: 4, reason: 'image prune feedback' },
   'views/NotificationOutboxView.vue': { max: 4, reason: 'outbox requeue and discard feedback' },
   'views/containers/useContainerActions.ts': {
-    max: 31,
+    max: 33,
     reason:
       'container action feedback (start/stop/scan/recheck/delete/cancel) and update request acknowledgements and rejections',
   },
