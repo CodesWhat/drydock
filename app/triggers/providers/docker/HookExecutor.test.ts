@@ -1206,3 +1206,40 @@ describe('HookExecutor', () => {
     });
   });
 });
+
+describe('HookExecutor with hook execution disabled', () => {
+  const skippedResult = {
+    exitCode: 0,
+    stdout: '',
+    stderr: 'disabled',
+    timedOut: false,
+    skipped: true,
+  };
+
+  test.each([
+    ['runPreUpdateHook', 'Pre-update'],
+    ['runPostUpdateHook', 'Post-update'],
+  ] as const)('%s records that the hook was not run instead of success', async (method, prefix) => {
+    const recordHookAudit = vi.fn();
+    const executor = createExecutor({
+      runHook: vi.fn().mockResolvedValue(skippedResult),
+      recordHookAudit,
+    });
+    const container = createContainer();
+    const logContainer = { warn: vi.fn() };
+    const hookConfig = {
+      hookPre: 'echo pre',
+      hookPost: 'echo post',
+      hookPreAbort: true,
+      hookTimeout: 1000,
+      hookEnv: {},
+    };
+
+    await expect(executor[method](container, hookConfig, logContainer)).resolves.toBeUndefined();
+
+    const message = `${prefix} hook was not run because DD_HOOKS_ENABLED is not true`;
+    expect(recordHookAudit).toHaveBeenCalledTimes(1);
+    expect(recordHookAudit).toHaveBeenCalledWith('hook-configured', container, 'info', message);
+    expect(logContainer.warn).toHaveBeenCalledWith(message);
+  });
+});

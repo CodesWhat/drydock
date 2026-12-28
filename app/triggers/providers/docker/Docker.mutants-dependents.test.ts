@@ -19,7 +19,10 @@ const logs = () => createMockLog('info', 'warn', 'debug');
 
 describe('recreateSharedNamespaceDependents', () => {
   test('failures are recorded against the owner and returned', async () => {
-    mockRecreateDependents.mockResolvedValue({ failures: ['db: boom', 'cache: bust'] });
+    mockRecreateDependents.mockResolvedValue({
+      failures: ['db: boom', 'cache: bust'],
+      unchecked: [],
+    });
     const container = createTriggerContainer();
     await expect(
       docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), container),
@@ -34,8 +37,28 @@ describe('recreateSharedNamespaceDependents', () => {
     );
   });
 
-  test('nothing is recorded when every dependent followed, or the owner is unknown', async () => {
-    mockRecreateDependents.mockResolvedValue({ failures: [] });
+  test('a container that could not be checked is not called a failed recreate', async () => {
+    mockRecreateDependents.mockResolvedValue({ failures: [], unchecked: ['x: unread'] });
+    await expect(
+      docker.recreateSharedNamespaceDependents(
+        {},
+        'old-id',
+        'web',
+        logs(),
+        createTriggerContainer(),
+      ),
+    ).resolves.toEqual(['x: unread']);
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'error',
+        details:
+          'Updated web, but not every container could be checked for a shared namespace or volumes: x: unread',
+      }),
+    );
+  });
+
+  test('both problems are recorded together', async () => {
+    mockRecreateDependents.mockResolvedValue({ failures: ['db: boom'], unchecked: ['x: unread'] });
     await docker.recreateSharedNamespaceDependents(
       {},
       'old-id',
@@ -43,14 +66,31 @@ describe('recreateSharedNamespaceDependents', () => {
       logs(),
       createTriggerContainer(),
     );
-    mockRecreateDependents.mockResolvedValue({ failures: ['db: boom'] });
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details:
+          'Updated web, but containers sharing its namespace or volumes were not all recreated: db: boom. Also, not every container could be checked for a shared namespace or volumes: x: unread',
+      }),
+    );
+  });
+
+  test('nothing is recorded when every dependent followed, or the owner is unknown', async () => {
+    mockRecreateDependents.mockResolvedValue({ failures: [], unchecked: [] });
+    await docker.recreateSharedNamespaceDependents(
+      {},
+      'old-id',
+      'web',
+      logs(),
+      createTriggerContainer(),
+    );
+    mockRecreateDependents.mockResolvedValue({ failures: ['db: boom'], unchecked: [] });
     await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), undefined);
     await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {});
     expect(mockInsertAudit).not.toHaveBeenCalled();
   });
 
   test('the dependent callback recreates through this trigger', async () => {
-    mockRecreateDependents.mockResolvedValue({ failures: [] });
+    mockRecreateDependents.mockResolvedValue({ failures: [], unchecked: [] });
     const dockerApi = { id: 'api' };
     const logContainer = logs();
     await docker.recreateSharedNamespaceDependents(dockerApi, 'old-id', 'web', logContainer);

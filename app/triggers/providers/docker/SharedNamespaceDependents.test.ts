@@ -100,7 +100,7 @@ describe('recreateSharedNamespaceDependents', () => {
     api.getContainer.mockImplementationOnce(api.getContainer).mockImplementation((id: string) => ({
       inspect: vi.fn(async () => {
         if (id === 'gone') {
-          throw new Error('removed meanwhile');
+          throw Object.assign(new Error('removed meanwhile'), { statusCode: 404 });
         }
         return api.specs.get(id) ?? [...api.specs.values()].find((s) => s.Name === `/${id}`)!;
       }),
@@ -213,7 +213,8 @@ describe('recreateSharedNamespaceDependents', () => {
       recreateDependent,
     });
 
-    expect(result.failures).toEqual([expect.stringContaining('vpn (gone)')]);
+    expect(result.unchecked).toEqual([expect.stringContaining('vpn (gone)')]);
+    expect(result.failures).toEqual([]);
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('vpn (gone)'));
     expect(recreateDependent).not.toHaveBeenCalled();
   });
@@ -270,5 +271,102 @@ describe('recreateSharedNamespaceDependents', () => {
     });
 
     expect(result.failures).toEqual([expect.stringContaining('circular')]);
+  });
+
+  /** An API whose inspect of `flaky` fails with each error in turn before answering. */
+  function createFlakyApi(errors: unknown[], names?: string[]) {
+    const api = createApi({
+      [NEW_ID]: owner,
+      flaky: { Id: 'flaky', Name: '/flaky', HostConfig: { NetworkMode: `container:${OLD_ID}` } },
+    });
+    const inspect = api.getContainer.getMockImplementation()!;
+    const pending = [...errors];
+    let attempts = 0;
+    api.getContainer.mockImplementation((identifier: string) => {
+      if (identifier !== 'flaky') {
+        return inspect(identifier);
+      }
+      attempts += 1;
+      const error = pending.shift();
+      return error ? { inspect: vi.fn().mockRejectedValue(error) } : inspect(identifier);
+    });
+    api.listContainers.mockImplementation(async () =>
+      [...api.specs.keys()].map((Id) => ({ Id, ...(names ? { Names: names } : {}) })),
+    );
+    return { api, attempts: () => attempts };
+  }
+
+  async function recreateFlaky(api: ReturnType<typeof createApi>) {
+    const calls: Array<[string, unknown]> = [];
+    const log = createLog();
+    const result = await recreateSharedNamespaceDependents({
+      dockerApi: api,
+      previousContainerId: OLD_ID,
+      containerName: 'vpn',
+      logContainer: log,
+      recreateDependent: createRecreate(api, calls),
+    });
+    return { result, calls, log };
+  }
+
+  test('drops a container that is gone without retrying', async () => {
+    const { api, attempts } = createFlakyApi([
+      Object.assign(new Error('gone'), { statusCode: 404 }),
+    ]);
+
+    const { result, calls } = await recreateFlaky(api);
+
+    expect(attempts()).toBe(1);
+    expect(calls).toEqual([]);
+    expect(result).toEqual({ failures: [], unchecked: [] });
+  });
+
+  test('does not take a proxy error naming no such container as a removal', async () => {
+    const proxy = Object.assign(new Error('upstream: no such container'), { statusCode: 500 });
+    const { api, attempts } = createFlakyApi([proxy, proxy]);
+
+    const { result } = await recreateFlaky(api);
+
+    expect(attempts()).toBe(2);
+    expect(result.unchecked).toEqual([expect.stringContaining('Unable to check whether flaky')]);
+  });
+
+  test('retries a failed inspect once and recreates the borrower it finds', async () => {
+    const { api } = createFlakyApi([new Error('socket hang up')]);
+
+    const { result, calls } = await recreateFlaky(api);
+
+    expect(calls.map(([name]) => name)).toEqual(['/flaky']);
+    expect(result.failures).toEqual([]);
+  });
+
+  test('stays quiet when the retry finds the container gone', async () => {
+    const { api, attempts } = createFlakyApi([
+      new Error('socket hang up'),
+      Object.assign(new Error('gone'), { statusCode: 404 }),
+    ]);
+
+    const { result } = await recreateFlaky(api);
+
+    expect(attempts()).toBe(2);
+    expect(result.failures).toEqual([]);
+  });
+
+  test.each([
+    ['its name', ['/flaky'], 'flaky'],
+    ['its id when the list carries no name', undefined, 'flaky'],
+  ])('reports a container that could not be checked by %s', async (_how, names, label) => {
+    const { api, attempts } = createFlakyApi(
+      [new Error('boom'), Object.assign(new Error('still boom'), { statusCode: 500 })],
+      names,
+    );
+
+    const { result, calls, log } = await recreateFlaky(api);
+
+    const message = `Unable to check whether ${label} shares the namespace or volumes of vpn (still boom)`;
+    expect(attempts()).toBe(2);
+    expect(calls).toEqual([]);
+    expect(result).toEqual({ failures: [], unchecked: [message] });
+    expect(log.warn).toHaveBeenCalledWith(message);
   });
 });

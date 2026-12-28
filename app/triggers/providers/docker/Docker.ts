@@ -714,8 +714,8 @@ class Docker<
           try {
             // Resolve by operation ID first — avoids cross-agent name collision
             // when both agents share the same default watcher name ('local') (#386).
-            const operationContainerId =
-              updateOperationStore.getOperationById(operationId)?.containerId;
+            const persistedOperation = updateOperationStore.getOperationById(operationId);
+            const operationContainerId = persistedOperation?.containerId;
             const container =
               (operationContainerId
                 ? storeContainer.getContainer(operationContainerId)
@@ -726,7 +726,8 @@ class Docker<
                   (c) =>
                     c.name === containerName &&
                     (c.agent ?? undefined) === (this.agent ?? undefined),
-                );
+                ) ??
+              persistedOperation?.container;
             if (!container) {
               return;
             }
@@ -739,10 +740,15 @@ class Docker<
               warn: () => {},
               debug: () => {},
             };
-            await this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
-              dockerApi,
-              container,
-              logContainer,
+            // Under the update lock, and only for the scheduled operation, so
+            // the timer never acts on an update that started meanwhile.
+            await withContainerUpdateLocks(this.getUpdateLockKeys(container), () =>
+              this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+                dockerApi,
+                container,
+                logContainer,
+                operationId,
+              ),
             );
           } catch (e: unknown) {
             this.log?.warn?.(
@@ -1727,7 +1733,7 @@ class Docker<
     logContainer,
     container?,
   ): Promise<string[]> {
-    const { failures } = await recreateSharedNamespaceDependents({
+    const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
       containerName,
@@ -1735,15 +1741,23 @@ class Docker<
       recreateDependent: (dependentSpec, hostConfig) =>
         this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
     });
-    if (failures.length > 0 && container?.image) {
+    const problems = [
+      failures.length > 0
+        ? `containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`
+        : undefined,
+      unchecked.length > 0
+        ? `not every container could be checked for a shared namespace or volumes: ${unchecked.join('; ')}`
+        : undefined,
+    ].filter(Boolean);
+    if (problems.length > 0 && container?.image) {
       this.recordAudit(
         'container-update',
         container,
         'error',
-        `Updated ${containerName}, but containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`,
+        `Updated ${containerName}, but ${problems.join('. Also, ')}`,
       );
     }
-    return failures;
+    return [...unchecked, ...failures];
   }
 
   /**
@@ -2220,11 +2234,18 @@ class Docker<
     );
   }
 
-  async reconcileInProgressContainerUpdateOperation(dockerApi, container, logContainer) {
+  // Unknown so overrides that never defer (Portainer) keep their own return type.
+  async reconcileInProgressContainerUpdateOperation(
+    dockerApi,
+    container,
+    logContainer,
+    operationId?: string,
+  ): Promise<unknown> {
     return this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
       dockerApi,
       container,
       logContainer,
+      operationId,
     );
   }
 

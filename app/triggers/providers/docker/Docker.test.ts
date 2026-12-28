@@ -11,6 +11,7 @@ import * as registryStore from '../../../registry';
 import * as backupStore from '../../../store/backup';
 import { createMockRequest, createMockResponse } from '../../../test/helpers.js';
 import { createPullStream, openPullStream } from '../../../test/pull-stream.js';
+import { withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import Docker from './Docker.js';
 
@@ -3617,6 +3618,11 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       wait: vi.fn().mockResolvedValue(undefined),
       start: vi.fn().mockResolvedValue(undefined),
+      // Stopped when the rollback looks, running once it has been started again.
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce({ State: { Running: false } })
+        .mockResolvedValue({ State: { Running: true } }),
     };
     const currentContainerSpec = {
       Id: 'old-container-id',
@@ -4185,8 +4191,8 @@ describe('executeContainerUpdate', () => {
     };
     const dockerApi = {
       getContainer: vi.fn((id) => {
-        if (id === 'container-name') return activeContainer;
-        if (id === 'container-name-old-stale') return staleTempContainer;
+        if (id === 'container-name' || id === 'active-id') return activeContainer;
+        if (id === 'container-name-old-stale' || id === 'temp-id') return staleTempContainer;
         return { inspect: vi.fn().mockRejectedValue(new Error('not found')) };
       }),
     };
@@ -4197,6 +4203,8 @@ describe('executeContainerUpdate', () => {
       containerName: 'container-name',
       oldName: 'container-name',
       tempName: 'container-name-old-stale',
+      phase: 'health-gate-passed',
+      newContainerId: 'active-id',
       oldContainerWasRunning: true,
       oldContainerStopped: true,
       fromVersion: '1.0.0',
@@ -4771,6 +4779,39 @@ describe('selfUpdateOrchestrator touchOperation wiring', () => {
 });
 
 describe('scheduleDeferredReconciliation', () => {
+  test('reconciles the scheduled operation only once the container update lock is free', async () => {
+    const storeContainer = await import('../../../store/container.js');
+    const container = { name: 'web', watcher: 'test', image: { name: 'nginx', tag: {} } };
+    (storeContainer.getContainers as any).mockReturnValue([container]);
+    const reconcileSpy = vi
+      .spyOn(docker.containerUpdateExecutor, 'reconcileInProgressContainerUpdateOperation')
+      .mockResolvedValue(undefined);
+    let release!: () => void;
+    const held = withContainerUpdateLocks(
+      docker.getUpdateLockKeys(container),
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    (docker as any).containerUpdateExecutor.scheduleDeferredReconciliation('web', 'op-locked', 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reconcileSpy).not.toHaveBeenCalled();
+
+    release();
+    await held;
+    await vi.waitFor(() =>
+      expect(reconcileSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        container,
+        expect.anything(),
+        'op-locked',
+      ),
+    );
+    reconcileSpy.mockRestore();
+  });
+
   test('should invoke reconciliation after delay for matching container', async () => {
     vi.useFakeTimers();
     const storeContainer = await import('../../../store/container.js');
@@ -4948,6 +4989,7 @@ describe('scheduleDeferredReconciliation', () => {
       expect.anything(),
       resolvedByIdContainer,
       expect.anything(),
+      'op-by-id',
     );
 
     docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
@@ -4986,11 +5028,17 @@ describe('scheduleDeferredReconciliation', () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     // Must pick the local container, not the cross-agent one
-    expect(reconcileSpy).toHaveBeenCalledWith(expect.anything(), localContainer, expect.anything());
+    expect(reconcileSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      localContainer,
+      expect.anything(),
+      'op-missing',
+    );
     expect(reconcileSpy).not.toHaveBeenCalledWith(
       expect.anything(),
       crossAgentContainer,
       expect.anything(),
+      'op-missing',
     );
 
     docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
@@ -5151,6 +5199,40 @@ describe('scheduleDeferredReconciliation', () => {
     docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
     mockGetOperationById.mockReset();
     mockMarkOperationTerminal.mockReset();
+    vi.useRealTimers();
+  });
+
+  test('falls back to the container persisted on the operation when the store has none', async () => {
+    vi.useFakeTimers();
+    const storeContainer = await import('../../../store/container.js');
+    const persisted = {
+      name: 'web',
+      watcher: 'test',
+      image: { name: 'nginx', tag: { value: '1.0.0' } },
+    };
+    mockGetOperationById.mockReturnValue({ containerId: 'ctr-gone', container: persisted });
+    (storeContainer.getContainer as any).mockReturnValue(undefined);
+    (storeContainer.getContainers as any).mockReturnValue([]);
+
+    const originalReconcile =
+      docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation;
+    const reconcileSpy = vi.fn().mockResolvedValue('deferred');
+    docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = reconcileSpy;
+
+    const callback = (docker as any).containerUpdateExecutor.scheduleDeferredReconciliation;
+    callback('web', 'op-persisted', 1_000);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(reconcileSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      persisted,
+      expect.anything(),
+      'op-persisted',
+    );
+
+    docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
+    mockGetOperationById.mockReset();
     vi.useRealTimers();
   });
 

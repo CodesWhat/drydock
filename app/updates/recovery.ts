@@ -13,6 +13,7 @@ import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
 import type { AcceptedContainerUpdateRequest } from './request-update.js';
 import { dispatchAcceptedGroups } from './request-update.js';
+import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
 
 const DEFAULT_RECOVERY_BOOT_CONCURRENCY = 4;
 const RECOVERY_BOOT_CONCURRENCY_ENV = 'DD_UPDATE_RECOVERY_BOOT_CONCURRENCY';
@@ -33,7 +34,9 @@ type RecoveryDockerTrigger = AcceptedContainerUpdateRequest['trigger'] & {
     dockerApi: unknown,
     container: Container,
     recoveryLog: { info: (message: string) => void; warn: (message: string) => void },
+    operationId?: string,
   ) => Promise<unknown>;
+  getUpdateLockKeys?: (container: Container) => string[];
 };
 
 type RecoveryTriggerRegistry = Parameters<typeof findDockerTriggerForContainer>[0];
@@ -173,11 +176,22 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
       if (!watcher?.dockerApi) {
         throw new Error(`watcher for ${container.name} has no Docker API`);
       }
-      await trigger.reconcileInProgressContainerUpdateOperation(
-        watcher.dockerApi,
-        container,
-        recoveryLog,
+      // Watchers are already running, so an automatic update of this container
+      // can arrive while it is being recovered.
+      const outcome = await withContainerUpdateLocks(
+        trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
+        () =>
+          trigger.reconcileInProgressContainerUpdateOperation(
+            watcher.dockerApi,
+            container,
+            recoveryLog,
+            operation.id,
+          ),
       );
+      // Docker could not be read: the trigger scheduled another attempt and the row stays open.
+      if (outcome === 'deferred') {
+        continue;
+      }
       const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
       if (
         operationAfterRecovery?.status === 'queued' ||

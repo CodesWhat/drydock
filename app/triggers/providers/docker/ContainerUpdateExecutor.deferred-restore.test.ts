@@ -39,8 +39,13 @@ function createLog() {
   return { info: vi.fn(), warn: vi.fn() };
 }
 
+const restoredContainer = () => ({
+  inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
+  start: vi.fn().mockResolvedValue(undefined),
+});
+
 function createExecutor() {
-  return new ContainerUpdateExecutor({
+  const executor = new ContainerUpdateExecutor({
     getConfiguration: () => ({ dryrun: false }),
     getTriggerId: vi.fn(() => 'docker.update'),
     getRollbackConfig: vi.fn(() => ({ autoRollback: false })),
@@ -58,6 +63,8 @@ function createExecutor() {
     hasHealthcheckConfigured: vi.fn(() => false),
     waitForContainerHealthy: vi.fn(),
   });
+  executor.sleep = vi.fn().mockResolvedValue(undefined);
+  return executor;
 }
 
 function createPending(overrides = {}) {
@@ -85,14 +92,14 @@ describe('deferred health-gate restore announcements', () => {
   test('announces a rolled-back outcome when the deferred restore completes', async () => {
     mockGetInProgressOperationByContainerIdentity.mockReturnValue(createPending());
     const tempContainer = { rename: vi.fn().mockResolvedValue(undefined) };
-    const restored = { start: vi.fn().mockResolvedValue(undefined) };
+    const restored = restoredContainer();
     const executor = createExecutor();
     vi.spyOn(executor, 'inspectContainerByIdentifier')
       .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce({ container: tempContainer, inspection: {} });
+      .mockResolvedValueOnce({ container: tempContainer, inspection: { Id: 'old-id' } });
 
     await executor.reconcileInProgressContainerUpdateOperation(
-      { getContainer: vi.fn(() => restored) },
+      { getContainer: vi.fn(() => ({ ...tempContainer, ...restored })) },
       createContainer(),
       createLog(),
     );
@@ -114,9 +121,13 @@ describe('deferred health-gate restore announcements', () => {
     const executor = createExecutor();
     vi.spyOn(executor, 'inspectContainerByIdentifier')
       .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce({ container: tempContainer, inspection: {} });
+      .mockResolvedValueOnce({ container: tempContainer, inspection: { Id: 'old-id' } });
 
-    await executor.reconcileInProgressContainerUpdateOperation({}, createContainer(), createLog());
+    await executor.reconcileInProgressContainerUpdateOperation(
+      { getContainer: vi.fn(() => tempContainer) },
+      createContainer(),
+      createLog(),
+    );
 
     expect(mockAnnounceRollbackOutcome).toHaveBeenCalledTimes(1);
     expect(mockAnnounceRollbackOutcome).toHaveBeenCalledWith(
@@ -175,9 +186,9 @@ describe('deferred health-gate restore announcements', () => {
     const inspect = vi.spyOn(executor, 'inspectContainerByIdentifier');
     inspect
       .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce({ container: tempContainer, inspection: {} });
+      .mockResolvedValueOnce({ container: tempContainer, inspection: { Id: 'old-id' } });
     await executor.reconcileInProgressContainerUpdateOperation(
-      { getContainer: vi.fn(() => ({ start: vi.fn() })) },
+      { getContainer: vi.fn(restoredContainer) },
       createContainer(),
       createLog(),
     );

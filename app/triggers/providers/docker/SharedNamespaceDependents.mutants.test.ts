@@ -214,7 +214,7 @@ describe('failures', () => {
     api.listContainers.mockRejectedValue(new Error('daemon unreachable'));
     const { calls, result } = await run(api);
     expect(calls).toEqual([]);
-    expect(result.failures).toEqual([
+    expect(result.unchecked).toEqual([
       'Unable to look for containers sharing the namespace of vpn (daemon unreachable)',
     ]);
   });
