@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   recordAuditEvent: vi.fn(),
   restartDependentContainer: vi.fn(),
   warn: vi.fn(),
+  holdRecreation: vi.fn(),
+  releaseRecreation: vi.fn(),
 }));
 
 vi.mock('../store/container.js', () => ({ getContainer: mocks.getContainer }));
@@ -20,6 +22,8 @@ vi.mock('../store/update-operation.js', () => ({
   getActiveOperationByContainerIdentity: mocks.getActiveOperationByContainerIdentity,
   insertOperation: mocks.insertOperation,
   markOperationTerminal: mocks.markOperationTerminal,
+  holdRecreation: mocks.holdRecreation,
+  releaseRecreation: mocks.releaseRecreation,
   getRecentTerminalSucceededOperationByContainerIdentity: vi.fn(),
   hasOtherActiveOperationByContainerIdentity: vi.fn(() => false),
   getUpdateOperationActiveTtlMs: () => 1_800_000,
@@ -264,17 +268,13 @@ describe('requestBuildRecreate', () => {
   });
 
   test('rejects only the containers that fail and still runs the rest', async () => {
-    setup([createContainer('c1')]);
+    setup([createContainer('c1'), createContainer('c2', { actionTriggerExclude: 'update' })]);
 
-    const outcomes = await request(['gone', 'c1']);
+    const outcomes = await request(['c2', 'c1']);
     await settle();
 
     expect(outcomes).toStrictEqual([
-      {
-        containerId: 'gone',
-        name: 'web-gone',
-        error: 'The selected container no longer exists',
-      },
+      { containerId: 'c2', name: 'web-c2', error: expect.stringMatching(/excluded/) },
       { containerId: 'c1', name: 'web-c1', operationId: expect.any(String) },
     ]);
     expect(trigger.recreateFromBuild).toHaveBeenCalledOnce();
@@ -512,13 +512,13 @@ describe('the recheck under the update lock', () => {
     const { operationId } = outcome as { operationId: string };
     const { recheck } = trigger.recreateFromBuild.mock.calls[0][1];
     mocks.getActiveOperationByContainerId.mockReturnValue({ id: operationId, status: 'queued' });
-    return { containers, recheck: recheck as () => Promise<void> };
+    return { containers, recheck: recheck as () => Promise<boolean> };
   }
 
   test('passes while nothing changed, its own active row aside', async () => {
     const { recheck } = await accept();
 
-    await expect(recheck()).resolves.toBeUndefined();
+    await expect(recheck()).resolves.toBe(false);
   });
 
   test.each([
@@ -540,6 +540,16 @@ describe('the recheck under the update lock', () => {
       /rollback container/,
     ],
     [
+      'the action was reloaded under the same ID',
+      (containers) => setup(containers, { 'docker.update': createTrigger() }),
+      /action for this container changed/,
+    ],
+    [
+      'it was set to mature updates only',
+      (containers) => Object.assign(containers[0], { updatePolicy: { maturityMode: 'mature' } }),
+      /registry digest policy/,
+    ],
+    [
       'another action now updates it',
       (containers) =>
         setup(containers, { 'docker.other': createTrigger({ getId: () => 'docker.other' }) }),
@@ -552,11 +562,94 @@ describe('the recheck under the update lock', () => {
     await expect(recheck()).rejects.toThrow(message);
   });
 
+  test.each([
+    ['a blocker it set aside', SCAN_BLOCKED, true],
+    ['scan results that block nothing', { scan: { status: 'passed' } }, false],
+  ])(
+    'says whether the built image has to be scanned, with %s',
+    async (_name, security, required) => {
+      const { containers, recheck } = await accept();
+      Object.assign(containers[0], { security });
+
+      await expect(recheck()).resolves.toBe(required);
+    },
+  );
+
   test('reads the scan setting again', async () => {
     const { containers, recheck } = await accept();
     Object.assign(containers[0], { security: SCAN_BLOCKED });
     trigger.isScanGateActive.mockResolvedValue(false);
 
     await expect(recheck()).rejects.toThrow('Security scan');
+  });
+});
+
+test('is refused at admission when only a registry digest would satisfy the policy', async () => {
+  setup([createContainer('c1', { updatePolicy: { maturityMode: 'mature' } })]);
+
+  await expect(request(['c1'])).resolves.toStrictEqual([
+    {
+      containerId: 'c1',
+      name: 'web-c1',
+      error: 'A local image ID cannot satisfy the required registry digest policy',
+    },
+  ]);
+  expect(mocks.insertOperation).not.toHaveBeenCalled();
+});
+
+test('refuses the whole selection when a checked container is gone at admission', async () => {
+  setup([createContainer('c2', { dependsOn: ['web-c1'] })]);
+
+  await expect(request(['c1', 'c2'])).rejects.toMatchObject({
+    status: 409,
+    message: 'Selected container web-c1 no longer exists, so nothing was recreated',
+  });
+  expect(mocks.insertOperation).not.toHaveBeenCalled();
+});
+
+describe('the operations a dispatcher holds', () => {
+  const ids = () => mocks.insertOperation.mock.calls.map(([operation]) => operation.id);
+
+  test('are held from their insert until the dispatch ends', async () => {
+    setup([createContainer('c1')]);
+    let finish: () => void = () => {};
+    trigger.recreateFromBuild.mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+
+    await request(['c1']);
+    await settle();
+
+    expect(mocks.holdRecreation.mock.calls).toStrictEqual([[ids()[0]]]);
+    expect(mocks.releaseRecreation).not.toHaveBeenCalled();
+
+    finish();
+    await settle();
+
+    expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]]]);
+  });
+
+  test('are released when the dispatch fails', async () => {
+    setup([createContainer('c1')]);
+    trigger.recreateFromBuild.mockRejectedValue(new Error('engine unreachable'));
+
+    await request(['c1']);
+    await settle();
+
+    expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]]]);
+  });
+
+  test('are released when abandoned, even if they cannot be closed', async () => {
+    setup([createContainer('c1')]);
+    mocks.recordAuditEvent.mockImplementationOnce(() => {
+      throw new Error('audit closed');
+    });
+    mocks.markOperationTerminal.mockImplementationOnce(() => {
+      throw new Error('store closed');
+    });
+
+    await expect(request(['c1'])).rejects.toThrow('audit closed');
+
+    expect(mocks.releaseRecreation.mock.calls).toStrictEqual([[ids()[0]]]);
   });
 });

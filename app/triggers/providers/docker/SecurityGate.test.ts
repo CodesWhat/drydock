@@ -125,6 +125,99 @@ test.each([
   await expect(harness.gate.isScanGateActive(container, createLog())).resolves.toBe(gated);
 });
 
+describe('a built image whose scan is required', () => {
+  const required = { builtImage: { scanRequired: true } };
+  const off = { labels: { 'dd.security.gate': 'off' } };
+  const unavailable = {
+    status: 'error',
+    error: 'scanner down',
+    summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+  };
+
+  test.each([
+    ['the container label turns the gate off', {}, off],
+    ['the gate is off globally', { gate: { mode: 'off' } }, {}],
+  ])('is scanned although %s', async (_name, configuration, overrides) => {
+    const harness = createGateHarness({
+      securityConfiguration: configuration,
+      readRunningImageLabels: vi.fn().mockResolvedValue({}),
+    });
+
+    await harness.gate.scanAndGatePostPull(
+      createContext(),
+      createContainer(overrides),
+      createLog(),
+      required,
+    );
+
+    expect(harness.scanImageForVulnerabilities).toHaveBeenCalledOnce();
+  });
+
+  test('is refused once scanning is turned off altogether', async () => {
+    const harness = createGateHarness({ securityConfiguration: { enabled: false } });
+
+    await expect(
+      harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), required),
+    ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+  });
+
+  test('is refused when the scan is unavailable, whatever the availability policy', async () => {
+    const harness = createGateHarness({
+      securityConfiguration: { availabilityPolicy: 'warn' },
+    });
+    harness.scanImageForVulnerabilities.mockResolvedValue(unavailable);
+
+    await expect(
+      harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), required),
+    ).rejects.toMatchObject({ code: 'security-scan-failed' });
+  });
+
+  test('is otherwise skipped like any update', async () => {
+    const harness = createGateHarness({ securityConfiguration: { gate: { mode: 'off' } } });
+
+    await harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), {
+      builtImage: { scanRequired: false },
+    });
+
+    expect(harness.scanImageForVulnerabilities).not.toHaveBeenCalled();
+  });
+});
+
+describe('a label inspection that never answers', () => {
+  const stalled = () => vi.fn(() => new Promise<never>(() => {}));
+  const container = () => createContainer({ labels: { 'dd.security.gate': 'off' } });
+
+  afterEach(() => vi.useRealTimers());
+
+  test('leaves the gate on for a built image after the read deadline', async () => {
+    vi.useFakeTimers();
+    const harness = createGateHarness({ readRunningImageLabels: stalled() });
+
+    const scan = harness.gate.scanAndGatePostPull(createContext(), container(), createLog(), {
+      builtImage: { scanRequired: false },
+    });
+    const active = harness.gate.isScanGateActive(container(), createLog());
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await scan;
+    expect(harness.scanImageForVulnerabilities).toHaveBeenCalledOnce();
+    await expect(active).resolves.toBe(true);
+  });
+
+  test('is waited for on an ordinary update, as before', async () => {
+    vi.useFakeTimers();
+    const harness = createGateHarness({ readRunningImageLabels: stalled() });
+    const settled = vi.fn();
+
+    void harness.gate
+      .scanAndGatePostPull(createContext(), container(), createLog())
+      .finally(settled);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(settled).not.toHaveBeenCalled();
+  });
+});
+
 test('scanner availability warn policy allows update after an unavailable scan', async () => {
   const harness = createGateHarness({
     securityConfiguration: { availabilityPolicy: 'warn' },

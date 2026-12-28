@@ -1,10 +1,16 @@
 import crypto from 'node:crypto';
 import { getCrossHostOrderingEnabled } from '../configuration/index.js';
 import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
+import { conflict } from '../image-builds/errors.js';
 import type { BuildRecreatePlan } from '../image-builds/recreate.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
-import { type Container, hasRegistryCopy } from '../model/container.js';
+import {
+  type Container,
+  hasRegistryCopy,
+  REGISTRY_DIGEST_REQUIRED_MESSAGE,
+  requiresRegistryDigest,
+} from '../model/container.js';
 import { getContainer } from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import type { BuiltImageUpdateRequest } from '../triggers/providers/docker/ContainerUpdateExecutor.js';
@@ -88,6 +94,16 @@ function assertRollbackWatchHonoured(container: Container, trigger: RecreateTrig
   );
 }
 
+/** Whether any hard blocker holds it. A check that fails counts as holding it. */
+function isHardBlocked(container: Container): boolean {
+  try {
+    assertNoHardUpdateBlocker(container);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** The manual update gates, with the finished build as the candidate. */
 function prepareBuildRecreate(
   plan: BuildRecreatePlan,
@@ -102,30 +118,36 @@ function prepareBuildRecreate(
   const container = admitContainerForSource(stored, 'manual', ownOperationId);
   // Blockers about the registry candidate say nothing about this image. Scan results are
   // set aside only when this image gets its own security gate once it is pinned.
-  assertNoHardUpdateBlocker({
-    ...container,
-    result: { tag: plan.imageId },
-    ...(scanned ? { security: undefined } : {}),
-    updateRollback: undefined,
-  });
+  const candidate = { ...container, result: { tag: plan.imageId }, updateRollback: undefined };
+  assertNoHardUpdateBlocker(scanned ? { ...candidate, security: undefined } : candidate);
+  if (requiresRegistryDigest(container)) {
+    throw new UpdateRequestError(409, REGISTRY_DIGEST_REQUIRED_MESSAGE);
+  }
   const trigger = resolveRecreateTrigger(container);
   assertRollbackWatchHonoured(container, trigger);
-  return { container, trigger };
+  // A blocker set aside is only answered by scanning the built image.
+  const scanRequired = scanned && isHardBlocked(candidate);
+  return { container, trigger, scanRequired };
 }
 
-/** Run under the update lock: what allowed the request may have changed while it waited. */
+/**
+ * Run under the update lock: what allowed the request may have changed while it waited.
+ * Answers whether the built image now has to be scanned.
+ */
 async function recheckBuildRecreate(
   plan: BuildRecreatePlan,
   containerId: string,
   operationId: string,
-  triggerId: string,
-): Promise<void> {
+  captured: RecreateTrigger,
+): Promise<boolean> {
   const scanned = await isBuiltImageScanned(containerId);
   try {
-    const { trigger } = prepareBuildRecreate(plan, containerId, scanned, operationId);
-    if (trigger.getId() !== triggerId) {
+    const { trigger, scanRequired } = prepareBuildRecreate(plan, containerId, scanned, operationId);
+    // A reload keeps the ID and replaces the instance, and the old one would run.
+    if (trigger !== captured) {
       throw new Error('The update action for this container changed after it was accepted');
     }
+    return scanRequired;
   } catch (error: unknown) {
     // A plain error, so a refusal is recorded as a failure and not as a duplicate update.
     throw new Error(getErrorMessage(error));
@@ -151,18 +173,29 @@ function checkTarget(
   }
 }
 
+/** One gone since preflight would take the rejection of its dependents with it. */
+function readSelection(plan: BuildRecreatePlan): Container[] {
+  return plan.targets.map(({ id, name }) => {
+    const container = getContainer(id);
+    if (!container) {
+      throw conflict(`Selected container ${name} no longer exists, so nothing was recreated`);
+    }
+    return container;
+  });
+}
+
 /** Check the whole selection, then drop what depends on a selected container that failed. */
 function checkSelection(plan: BuildRecreatePlan, actor: string, scanned: boolean[]) {
+  const selected = readSelection(plan);
   const checked = plan.targets.map((target, index) =>
     checkTarget(plan, target, actor, scanned[index]),
   );
-  const { edges } = buildDependencyGraph(
-    plan.targets.flatMap(({ id }) => getContainer(id) ?? []),
-    { crossHostOrdering: getCrossHostOrderingEnabled() },
-  );
+  const { edges } = buildDependencyGraph(selected, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const { blocked } = rejectDependentsOfRejected(
     checked.flatMap(({ prepared }) => prepared ?? []),
-    checked.flatMap(({ target, error }) => (error ? (getContainer(target.id) ?? []) : [])),
+    selected.filter((_container, index) => 'error' in checked[index]),
     edges,
     (upstream) => upstream.name,
   );
@@ -177,6 +210,8 @@ function checkSelection(plan: BuildRecreatePlan, actor: string, scanned: boolean
 function abandonAccepted(accepted: AcceptedContainerUpdateRequest[], cause: unknown): void {
   const lastError = `The recreation could not be recorded: ${getErrorMessage(cause)}`;
   for (const { operationId } of accepted) {
+    // Let go even if it cannot be closed, so that it can still expire.
+    updateOperationStore.releaseRecreation(operationId);
     try {
       updateOperationStore.markOperationTerminal(operationId, {
         status: 'failed',
@@ -219,8 +254,9 @@ export async function requestBuildRecreate({
       batchId ? { batchId, queuePosition: accepted.length + 1, queueTotal } : undefined,
     );
     const { operationId } = request;
+    updateOperationStore.holdRecreation(operationId);
     const recheck = () =>
-      recheckBuildRecreate(plan, entry.target.id, operationId, prepared.trigger.getId());
+      recheckBuildRecreate(plan, entry.target.id, operationId, prepared.trigger);
     accepted.push({
       ...request,
       alwaysRecreate: true,
@@ -248,11 +284,17 @@ export async function requestBuildRecreate({
     throw error;
   }
 
-  void runAcceptedContainerUpdates(accepted).catch((error: unknown) => {
-    log.warn(
-      `Recreation from build ${sanitizeLogParam(plan.buildId)} failed: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
-    );
-  });
+  void runAcceptedContainerUpdates(accepted)
+    .catch((error: unknown) => {
+      log.warn(
+        `Recreation from build ${sanitizeLogParam(plan.buildId)} failed: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
+      );
+    })
+    .finally(() => {
+      for (const { operationId } of accepted) {
+        updateOperationStore.releaseRecreation(operationId);
+      }
+    });
 
   return outcomes;
 }

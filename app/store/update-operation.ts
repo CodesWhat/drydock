@@ -765,10 +765,21 @@ function isInProgressUpdateOperation(
   return operation.status === 'in-progress';
 }
 
+/** Recreations from a build that a dispatcher in this process has yet to finish. */
+const heldRecreations = new Set<string>();
+
+export function holdRecreation(operationId: string): void {
+  heldRecreations.add(operationId);
+}
+
+export function releaseRecreation(operationId: string): void {
+  heldRecreations.delete(operationId);
+}
+
 function isStaleActiveOperation(operation: UpdateOperation, nowMs = Date.now()): boolean {
-  // A queued recreation from a build is closed by the dispatcher holding it, or by startup
-  // recovery. Expiring it would record a result and the dispatcher would then run it anyway.
-  if (operation.status === 'queued' && operation.container?.buildRecreate) {
+  // Expiring a queued row the dispatcher holds would record a result, and the dispatcher
+  // would then run it anyway.
+  if (operation.status === 'queued' && heldRecreations.has(operation.id)) {
     return false;
   }
   return nowMs - getOperationTimestamp(operation) > UPDATE_OPERATION_ACTIVE_TTL_MS;

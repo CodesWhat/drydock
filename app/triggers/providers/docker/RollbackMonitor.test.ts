@@ -294,6 +294,28 @@ describe('RollbackMonitor', () => {
     );
   });
 
+  test('gives up on a replacement inspect that never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const monitor = createMonitor({
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn(() => new Promise<never>(() => {})),
+      });
+      const started = monitor.start(
+        {},
+        createContainer(),
+        { autoRollback: true, rollbackWindow: 1000, rollbackInterval: 100 },
+        { info: vi.fn(), warn: vi.fn() },
+        'replacement-id',
+      );
+      const refused = expect(started).rejects.toThrow('did not answer within 30000ms');
+      await vi.advanceTimersByTimeAsync(30_000);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('arms the monitor on the expected replacement', async () => {
     const startHealthMonitor = vi.fn();
     const monitor = createMonitor({

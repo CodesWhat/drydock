@@ -3,7 +3,12 @@ import type { ContainerRollbackTrigger } from '../../../event/index.js';
 import type { BuildRecreatePlan } from '../../../image-builds/recreate.js';
 import { BUILT_IMAGE_REFERENCE_LABEL } from '../../../image-builds/recreate-reference.js';
 import { IMAGE_ID } from '../../../image-builds/reference.js';
-import { type Container, isRollbackContainerName } from '../../../model/container.js';
+import {
+  type Container,
+  isRollbackContainerName,
+  REGISTRY_DIGEST_REQUIRED_MESSAGE,
+  requiresRegistryDigest,
+} from '../../../model/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { OperationCancelledError } from '../../../store/update-operation.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
@@ -335,14 +340,6 @@ type UpdateExecutionOptions = {
   /** Present when the replacement runs an image built on this host, so nothing is pulled. */
   builtImage?: BuiltImageExecution;
 };
-
-/** A digest or maturity policy pins the update to a registry image, which a local build is not. */
-function requiresRegistryDigest(container: Container): boolean {
-  const pinnedDigest = container.approvedDigest || container.dispatchedDigest;
-  const maturityGated =
-    container.maturityAdmission || container.updatePolicy?.maturityMode === 'mature';
-  return Boolean(pinnedDigest || container.securityFastLane || maturityGated);
-}
 
 /** True while a fresh preflight still describes the build and container that were confirmed. */
 function isConfirmedRecreation(
@@ -1579,7 +1576,7 @@ class ContainerUpdateExecutor {
         throw new Error('Build recreation requires a native Docker action');
       }
       if (requiresRegistryDigest(container)) {
-        throw new Error('A local image ID cannot satisfy the required registry digest policy');
+        throw new Error(REGISTRY_DIGEST_REQUIRED_MESSAGE);
       }
       await request.recheck();
       const validate = async () => {

@@ -66,6 +66,7 @@ function createHarness() {
   const execute = vi
     .spyOn(docker.containerUpdateExecutor, 'executeBuiltImage')
     .mockImplementation(async (_dockerApi, _container, _log, request) => {
+      await request.recheck();
       await request.verifyAndPrepare('op-1', IMAGE);
       calls.push('replace');
       await request.afterReplace('replacement-id');
@@ -100,7 +101,7 @@ function createHarness() {
     return 0;
   });
   const validate = vi.fn();
-  const recheck = vi.fn();
+  const recheck = vi.fn().mockResolvedValue(false);
   const container = createContainer();
   const run = (target = container, runtimeContext: unknown = { operationId: 'op-1' }) =>
     docker.recreateFromBuild(target as never, { plan, validate, recheck }, runtimeContext);
@@ -162,7 +163,7 @@ describe('recreateFromBuild', () => {
       {
         plan,
         validate: harness.validate,
-        recheck: harness.recheck,
+        recheck: expect.any(Function),
         verifyAndPrepare: expect.any(Function),
         afterReplace: expect.any(Function),
       },
@@ -189,6 +190,34 @@ describe('recreateFromBuild', () => {
       expect.objectContaining({ registry: harness.registry }),
       harness.container,
     );
+  });
+
+  test.each([true, false])(
+    'holds the scan to what the recheck decided under the lock (%s)',
+    async (scanRequired) => {
+      const harness = createHarness();
+      harness.recheck.mockResolvedValue(scanRequired);
+
+      await harness.run();
+
+      expect(harness.scan.mock.calls[0][3]).toStrictEqual({
+        setPhase: expect.any(Function),
+        builtImage: { scanRequired },
+      });
+    },
+  );
+
+  test('stays successful when rollback monitoring cannot be started', async () => {
+    const harness = createHarness();
+    harness.monitor.mockRejectedValue(new Error('Inspect did not answer within 30000ms'));
+
+    await expect(harness.run()).resolves.toBeUndefined();
+
+    expect(harness.log.warn).toHaveBeenCalledWith(
+      'Unable to start rollback monitoring for web: Inspect did not answer within 30000ms',
+    );
+    expect(backupStore.pruneOldBackups).toHaveBeenCalledOnce();
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
 
   test('describes the image change, not the registry candidate, to hooks and the monitor', async () => {

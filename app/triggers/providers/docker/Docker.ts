@@ -618,6 +618,12 @@ function pickOrchestratorCallbacks<K extends keyof DockerTriggerOrchestrator>(
   return callbacks;
 }
 
+/** A recreation from a finished build, as whoever accepted it hands it over. */
+type BuildRecreation = Pick<BuiltImageUpdateRequest, 'plan' | 'validate'> & {
+  /** Refuses what policy no longer allows, and answers whether the image must be scanned. */
+  recheck: () => Promise<boolean>;
+};
+
 /**
  * Replace a Docker container with an updated one.
  */
@@ -3599,7 +3605,7 @@ class Docker<
    */
   async recreateFromBuild(
     container: Container,
-    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate' | 'recheck'>,
+    recreate: BuildRecreation,
     runtimeContext?: unknown,
   ): Promise<void> {
     await this.runWithUpdatePermit(container, runtimeContext, async () => {
@@ -3618,7 +3624,7 @@ class Docker<
 
   private async runBuildRecreate(
     container: Container,
-    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate' | 'recheck'>,
+    recreate: BuildRecreation,
     runtimeContext: unknown,
   ): Promise<void> {
     const logContainer = this.log.child({ container: fullName(container) });
@@ -3640,6 +3646,11 @@ class Docker<
     // registry copy gets none; the in-place rollback still covers this update.
     const keepsBackup = hasRegistryCopy(container);
     let hookConfig: Awaited<ReturnType<Docker['buildHookConfig']>>;
+    // What the recheck decides under the update lock holds for the scan that follows.
+    let scanRequired = false;
+    const recheck = async () => {
+      scanRequired = await recreate.recheck();
+    };
     const verifyAndPrepare = async (operationId: string) => {
       hookConfig = await this.buildHookConfig(change, { dockerApi });
       this.recordHookConfigurationAudit(change, hookConfig);
@@ -3654,6 +3665,7 @@ class Docker<
         setPhase: (phase: 'scanning' | 'sbom-generating') => {
           updateOperationStore.updateOperation(operationId, { phase });
         },
+        builtImage: { scanRequired },
       });
       await this.runPreUpdateHook(change, hookConfig, logContainer);
       if (keepsBackup) {
@@ -3679,13 +3691,18 @@ class Docker<
       await this.runPostUpdateHook(change, hookConfig, logContainer);
       // No old image cleanup: it goes by tag, and the tag now names the new image.
       if (keepsBackup) {
+        // The replacement is in place, so failing to watch it does not fail the update.
         await this.maybeStartAutoRollbackMonitor(
           dockerApi,
           change,
           this.getRollbackConfig(container),
           logContainer,
           replacementId,
-        );
+        ).catch((error: unknown) => {
+          logContainer.warn(
+            `Unable to start rollback monitoring for ${container.name}: ${getErrorMessage(error)}`,
+          );
+        });
       }
       pruneOldBackups();
     };
@@ -3695,7 +3712,7 @@ class Docker<
         dockerApi,
         container,
         logContainer,
-        { ...recreate, verifyAndPrepare, afterReplace },
+        { ...recreate, recheck, verifyAndPrepare, afterReplace },
         runtimeContext,
       );
     } catch (error: unknown) {

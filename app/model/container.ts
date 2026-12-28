@@ -69,6 +69,17 @@ export function hasRegistryCopy(container: Pick<Container, 'image'>): boolean {
   return container.image.isLocalImage !== true && Boolean(container.image.digest?.repo);
 }
 
+export const REGISTRY_DIGEST_REQUIRED_MESSAGE =
+  'A local image ID cannot satisfy the required registry digest policy';
+
+/** Whether the update policy only admits an image a registry digest identifies. */
+export function requiresRegistryDigest(container: Container): boolean {
+  const pinnedDigest = container.approvedDigest || container.dispatchedDigest;
+  const maturityGated =
+    container.maturityAdmission || container.updatePolicy?.maturityMode === 'mature';
+  return Boolean(pinnedDigest || container.securityFastLane || maturityGated);
+}
+
 export const LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE =
   'This container runs a locally built image. A base image update is notification-only; rebuild the image to apply it.';
 

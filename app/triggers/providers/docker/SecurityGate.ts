@@ -25,6 +25,7 @@ import {
 } from '../../../security/scan-platform.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
@@ -374,6 +375,8 @@ class SecurityGate {
   async resolveGateModeOverride(
     container: SecurityContainer,
     logContainer?: SecurityGateLogger,
+    /** Set under a recreation's update lock, which a stalled read must not keep. */
+    boundedRead = false,
   ): Promise<'on' | 'off' | undefined> {
     const labelMode = this.getContainerGateModeOverride(container);
     if (labelMode !== 'off') {
@@ -382,7 +385,10 @@ class SecurityGate {
 
     let imageLabels: Record<string, string> | undefined;
     try {
-      imageLabels = await this.readRunningImageLabels(container);
+      const read = this.readRunningImageLabels(container);
+      imageLabels = await (boundedRead
+        ? readWithDeadline(read, 'Inspect of the running image')
+        : read);
     } catch {
       imageLabels = undefined;
     }
@@ -414,8 +420,9 @@ class SecurityGate {
     container: SecurityContainer,
     securityConfiguration: SecurityConfiguration,
     logContainer?: SecurityGateLogger,
+    boundedRead = false,
   ): Promise<'on' | 'off'> {
-    const labelMode = await this.resolveGateModeOverride(container, logContainer);
+    const labelMode = await this.resolveGateModeOverride(container, logContainer, boundedRead);
     if (labelMode) {
       return labelMode;
     }
@@ -430,7 +437,8 @@ class SecurityGate {
     const securityConfiguration = this.securityConfig.getSecurityConfiguration();
     return (
       this.shouldRunSecurityGate(securityConfiguration) &&
-      (await this.getEffectiveGateMode(container, securityConfiguration, logContainer)) === 'on'
+      (await this.getEffectiveGateMode(container, securityConfiguration, logContainer, true)) ===
+        'on'
     );
   }
 
@@ -851,14 +859,31 @@ class SecurityGate {
     context: SecurityGateUpdateContext,
     container: SecurityContainer,
     logContainer: SecurityGateLogger,
-    options: { setPhase?: (phase: 'scanning' | 'sbom-generating') => void } = {},
+    options: {
+      setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
+      /** A recreation from a build. `scanRequired` means a blocker was set aside for it. */
+      builtImage?: { scanRequired: boolean };
+    } = {},
   ): Promise<void> {
     const securityConfiguration = this.securityConfig.getSecurityConfiguration();
+    const scanRequired = options.builtImage?.scanRequired === true;
     if (!this.shouldRunSecurityGate(securityConfiguration)) {
+      if (scanRequired) {
+        throw this.createSecurityFailure(
+          'security-scan-blocked',
+          'Security scan blocked update: the built image has to be scanned, and scanning is off',
+        );
+      }
       return;
     }
 
-    const labelMode = await this.resolveGateModeOverride(container, logContainer);
+    const labelMode = scanRequired
+      ? 'on'
+      : await this.resolveGateModeOverride(
+          container,
+          logContainer,
+          options.builtImage !== undefined,
+        );
     const gateMode = labelMode ?? securityConfiguration.gate?.mode ?? 'on';
     if (gateMode === 'off') {
       logContainer.info(
@@ -910,7 +935,11 @@ class SecurityGate {
           securityConfiguration,
         );
       }
-      if (scanResult.status === 'error' && securityConfiguration.availabilityPolicy === 'warn') {
+      if (
+        scanResult.status === 'error' &&
+        securityConfiguration.availabilityPolicy === 'warn' &&
+        !scanRequired
+      ) {
         this.telemetry.recordSecurityAudit(
           'security-scan-skipped',
           container,

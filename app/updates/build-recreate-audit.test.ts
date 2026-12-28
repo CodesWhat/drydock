@@ -104,12 +104,18 @@ describe('the final audit of a recreation from a build', () => {
     expect(audits()).toStrictEqual([entry('expired', 'error')]);
   });
 
-  test('never expires a queued recreation, which the dispatcher or recovery closes', () => {
+  test('does not expire a queued recreation while a dispatcher holds it', () => {
     queue();
+    updateOperation.holdRecreation('op-1');
     age();
 
     expect(updateOperation.listActiveOperations()).toHaveLength(1);
     expect(audits()).toStrictEqual([]);
+
+    updateOperation.releaseRecreation('op-1');
+
+    expect(updateOperation.listActiveOperations()).toStrictEqual([]);
+    expect(audits()).toStrictEqual([entry('expired', 'error')]);
   });
 
   test.each([
