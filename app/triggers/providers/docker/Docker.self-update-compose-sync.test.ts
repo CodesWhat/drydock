@@ -1,5 +1,6 @@
 import { releaseFinalizedHelperLifecycle } from '../../../api/internal-self-update.js';
 import * as registryStore from '../../../registry';
+import { createPullStream } from '../../../test/pull-stream.js';
 import { releaseRetainedSelfUpdateLifecycle } from '../../../updates/update-locks.js';
 import {
   configurationValid,
@@ -114,8 +115,7 @@ describe('executeSelfUpdate', () => {
     const dockerApi = {
       createContainer: vi.fn().mockResolvedValue(mockHelperContainer),
       getContainer: vi.fn(),
-      pull: vi.fn().mockResolvedValue(undefined),
-      modem: { followProgress: (_s, res) => res() },
+      pull: vi.fn(async () => createPullStream()),
     };
 
     const currentContainer = {

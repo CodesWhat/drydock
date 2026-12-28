@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createPullStream } from '../../test/pull-stream.js';
 import { createDockerScannerBackend } from './docker.js';
 
 const DIGEST = 'a'.repeat(64);
@@ -39,8 +40,7 @@ function createHarness(options: HarnessOptions = {}) {
   };
   const createContainer = vi.fn(async (_config: Record<string, unknown>) => container);
   const inspect = vi.fn(async () => options.inspected ?? { RepoDigests: [PINNED_IMAGE] });
-  const pull = vi.fn((_image, _options, callback) => callback(null, {}));
-  const followProgress = vi.fn((_stream, callback) => callback(null, []));
+  const pull = vi.fn((_image, _options, callback) => callback(null, createPullStream()));
   const demuxStream = vi.fn((source, stdout, stderr) => {
     if (source === stream) {
       if (options.stdout) stdout.write(Buffer.from(options.stdout));
@@ -56,7 +56,7 @@ function createHarness(options: HarnessOptions = {}) {
   const client = {
     createContainer,
     getImage: vi.fn(() => ({ inspect })),
-    modem: { demuxStream, followProgress },
+    modem: { demuxStream },
     pull,
   };
   const backend = createDockerScannerBackend({

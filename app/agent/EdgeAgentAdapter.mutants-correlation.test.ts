@@ -374,6 +374,28 @@ describe('tunnel response and stream frames', () => {
     await rejected;
   });
 
+  test('a stream whose Docker response broke off rejects instead of resolving a partial body', async () => {
+    const { adapter, ws } = setup();
+    const { result, requestId } = openStream(adapter, ws);
+    deliver(ws, 'stream', { requestId, data: Buffer.from('partial').toString('base64') });
+    const rejected = expect(result).rejects.toThrow(
+      'The agent lost the Docker response before it finished',
+    );
+    deliver(ws, 'stream_end', { requestId, reason: 'error' });
+    await rejected;
+    expect(adapter['pendingRequests'].has(`stream:${requestId}`)).toBe(false);
+  });
+
+  test.each(['complete', 'errored', undefined])(
+    'stream_end with reason %s resolves',
+    async (reason) => {
+      const { adapter, ws } = setup();
+      const { result, requestId } = openStream(adapter, ws);
+      deliver(ws, 'stream_end', { requestId, reason });
+      await expect(result).resolves.toMatchObject({ complete: true, reason });
+    },
+  );
+
   test('stream_end keyed only by a numeric session id is not correlated', async () => {
     vi.spyOn(ids, 'uuidv7').mockReturnValue('5' as ReturnType<typeof ids.uuidv7>);
     const { adapter, ws } = setup();

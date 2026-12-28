@@ -7,6 +7,7 @@ import {
   getServerConfiguration,
   getStoreConfiguration,
 } from '../../../configuration/index.js';
+import { destroyPullStream, type PullStream, readPullStream } from '../../../docker/pull-stream.js';
 import {
   type ContainerRollbackTrigger,
   emitContainerUpdateApplied,
@@ -1160,7 +1161,7 @@ class Docker<
       const pullProgressLogger = this.createPullProgressLogger(logContainer, newImage);
       const pullTimeout = this.configuration.pulltimeout ?? DEFAULT_PULL_TIMEOUT_MS;
       const abortController = new AbortController();
-      let pullStream;
+      let pullStream: PullStream | undefined;
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
@@ -1177,17 +1178,6 @@ class Docker<
             resolve();
           }
         };
-        const destroyPullStream = (stream) => {
-          // Stryker disable next-line ConditionalExpression,BlockStatement: calling a missing destroy throws a TypeError that the try below swallows, same as the early return.
-          if (typeof stream?.destroy !== 'function') {
-            return;
-          }
-          try {
-            stream.destroy();
-          } catch {
-            // The timeout remains the authoritative failure if stream cleanup throws.
-          }
-        };
         const timeout = setTimeout(() => {
           const timeoutError = new Error(`Pull image ${newImage} timed out after ${pullTimeout}ms`);
           settle(timeoutError);
@@ -1200,38 +1190,27 @@ class Docker<
             authconfig: auth,
             abortSignal: abortController.signal,
           })
-          .then(
-            (stream) => {
-              pullStream = stream;
-              if (settled) {
-                destroyPullStream(stream);
-                return;
-              }
-              try {
-                dockerApi.modem.followProgress(
-                  stream,
-                  (error, output) => {
-                    if (settled) {
-                      return;
-                    }
-                    // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty output hands onDone undefined, which logs nothing.
-                    if (Array.isArray(output) && output.length > 0) {
-                      pullProgressLogger.onDone(output.at(-1));
-                    }
-                    settle(error);
-                  },
-                  (progressEvent) => {
-                    if (!settled) {
-                      pullProgressLogger.onProgress(progressEvent);
-                    }
-                  },
-                );
-              } catch (error: unknown) {
+          .then((stream) => {
+            pullStream = stream;
+            if (settled) {
+              destroyPullStream(stream);
+              return;
+            }
+            let lastEvent: unknown;
+            const finishPull = (error?: unknown) => {
+              if (!settled) {
+                pullProgressLogger.onDone(lastEvent);
                 settle(error);
               }
-            },
-            (error) => settle(error),
-          );
+            };
+            return readPullStream(stream, (progressEvent) => {
+              lastEvent = progressEvent;
+              if (!settled) {
+                pullProgressLogger.onProgress(progressEvent);
+              }
+            }).then(() => finishPull(), finishPull);
+          })
+          .catch(settle);
       });
       if (approvedTarget) {
         await dockerApi

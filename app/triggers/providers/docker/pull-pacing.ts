@@ -192,6 +192,55 @@ function readRetryAfterHeader(error: unknown): unknown {
   return headers['retry-after'] ?? headers['Retry-After'];
 }
 
+const DURATION_UNIT_NS: Record<string, number> = {
+  ns: 1,
+  us: 1e3,
+  '\u00b5s': 1e3,
+  '\u03bcs': 1e3,
+  ms: 1e6,
+  s: 1e9,
+  sec: 1e9,
+  secs: 1e9,
+  second: 1e9,
+  seconds: 1e9,
+  m: 60e9,
+  h: 3600e9,
+};
+
+/**
+ * Parse bare seconds or a Go duration (`367.499µs`, `1m30s`) into milliseconds,
+ * rounded up. The sticky pattern reads one number and unit at a time.
+ */
+function parseDurationMs(value: string): number | undefined {
+  if (/^\d+$/.test(value)) {
+    return Number.parseInt(value, 10) * 1000;
+  }
+  const part = /(\d+(?:\.\d+)?|\.\d+)([a-z\u00b5\u03bc]+)/y;
+  let totalNs = 0;
+  do {
+    const match = part.exec(value);
+    if (!match || !Object.hasOwn(DURATION_UNIT_NS, match[2])) {
+      return undefined;
+    }
+    totalNs += Math.round(Number(match[1]) * DURATION_UNIT_NS[match[2]]);
+  } while (part.lastIndex < value.length);
+  return Math.ceil(totalNs / 1e6);
+}
+
+function readRetryAfterMessage(message: string): number | undefined {
+  const prefix = /retry[- ]after:?\s*(?=[\d.])/i.exec(message);
+  if (!prefix) {
+    return undefined;
+  }
+  const rest = message.slice(prefix.index + prefix[0].length);
+  let value = /^[\da-z.\u00b5\u03bc]*/i.exec(rest)?.[0] as string;
+  // Drop sentence periods without a backtracking `\.+$`.
+  while (value.endsWith('.')) {
+    value = value.slice(0, -1);
+  }
+  return parseDurationMs(value.toLowerCase());
+}
+
 /**
  * Detect a registry throttling error from a daemon pull failure. Returns
  * `undefined` for other errors, otherwise an object whose `retryAfterMs` is set
@@ -209,8 +258,7 @@ export function detectPullThrottle(error: unknown): { retryAfterMs?: number } | 
   if (headerValue !== undefined) {
     return { retryAfterMs: parseRetryAfterMs(headerValue) };
   }
-  const match = /retry[- ]after:?\s*(\d+)(?:\s*s(?:ec(?:onds?)?)?)?/i.exec(message);
-  return { retryAfterMs: match ? Number.parseInt(match[1], 10) * 1000 : undefined };
+  return { retryAfterMs: readRetryAfterMessage(message) };
 }
 
 /**

@@ -1,4 +1,5 @@
 import log from '../../../log/index.js';
+import { createPullStream } from '../../../test/pull-stream.js';
 import Docker from './Docker.js';
 
 export const configurationValid = {
@@ -229,7 +230,7 @@ function createDefaultRegistryState() {
           },
           pull: (image) => {
             if (image === 'test/test:1.2.3' || image === 'my-registry/test/test:4.5.6') {
-              return Promise.resolve();
+              return Promise.resolve(createPullStream());
             }
             return Promise.reject(new Error('Error when pulling image'));
           },
@@ -252,9 +253,6 @@ function createDefaultRegistryState() {
                 ],
               }),
           }),
-          modem: {
-            followProgress: (pullStream, res) => res(),
-          },
         },
       },
     },
