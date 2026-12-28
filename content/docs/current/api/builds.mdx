@@ -1,0 +1,119 @@
+---
+title: "Image Builds API"
+description: "Build an image on a Docker host from a Dockerfile or a Git repository, follow the log, push the result and rebuild it later."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Image builds are off until you set [`DD_SERVER_FEATURE_IMAGEBUILDS=true`](/docs/configuration/server). A build runs whatever its Dockerfile says on the Docker host, and its log can show anything those commands print, so every route here (reads and streams included) needs a signed-in admin session. API keys, `Authorization` headers and anonymous access get `403`, even with admin rights.
+
+While the feature is off, routes that change something answer `403` and `GET /api/v1/builds/capabilities` says why.
+
+<Callout type="warn">
+Build arguments aren't secret. Docker records them in the image history, and anyone with the image can read them. Use `secrets` for credentials.
+</Callout>
+
+## Build from the dashboard
+
+Open **Inventory → Builds → New build**. Write a Dockerfile, add any text files it copies, or give Drydock an HTTPS Git repository and ref. Pick the host and the destination image name with a tag. Review the containers using that tag before choosing **Build and replace**.
+
+Open a build in history to follow its output, search across steps, download the kept log, or cancel a running build. Closing the page leaves the build running. A finished build shows its image ID, base images and containers using that tag. The image stays on the host when you delete its record. To publish it, choose **Push to a registry** and review the full destination before pushing.
+
+## Routes
+
+All paths are under `/api/v1/builds`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /capabilities` | Whether builds are on, what each host supports and which registries take a push |
+| `GET /?limit=50&offset=0` | Build history, newest first |
+| `POST /` | Start a build (`202`) |
+| `GET /{id}` | One build with its steps, pushes, allowed actions and log position |
+| `GET /{id}/log` | The kept log lines |
+| `GET /{id}/log.txt` | The kept log as a plain text download |
+| `GET /{id}/log/stream` | Follow the build as server-sent events |
+| `POST /{id}/cancel` | Stop the running build or push (`202`) |
+| `POST /{id}/push` | Push the built image (`202`) |
+| `POST /{id}/tag` | Finish a build whose tag had moved |
+| `POST /{id}/rebuild` | Build again from the stored source (`202`) |
+| `DELETE /{id}` | Remove the record. The image stays |
+
+## Start a build
+
+```json
+{
+  "hostId": "docker.local",
+  "source": {
+    "type": "dockerfile",
+    "dockerfile": "FROM alpine:3\nCOPY conf/app.conf /etc/\nRUN --mount=type=secret,id=npm cat /run/secrets/npm >/dev/null",
+    "files": [{ "path": "conf/app.conf", "content": "debug=false\n" }]
+  },
+  "tag": "me/app:1",
+  "buildArgs": { "VERSION": "1" },
+  "target": "runtime",
+  "noCache": false,
+  "pull": true,
+  "rememberArgs": false,
+  "secrets": [{ "id": "npm", "value": "..." }]
+}
+```
+
+A Git source is `{ "type": "git", "url": "https://host/owner/repo.git", "ref": "main", "subdirectory": "docker", "dockerfilePath": "Dockerfile" }` with an optional top-level `gitAuth: { "username": "...", "password": "..." }`. The URL must be `https`, end in `.git` and carry no user, query or fragment.
+
+Only these fields reach Docker. `tag` needs an explicit tag and no digest. If it already names an image, the request answers `409 image-tag-exists` with that image's ID and the containers configured to run it; send `"replace": { "imageId": "sha256:..." }` to move it.
+
+Limits: a 128 KiB Dockerfile, 20 side files (200 KiB with the Dockerfile), 50 build arguments, 10 secrets (64 KiB in all).
+
+One build or push runs per Docker daemon and two in all. More answers `409 image-build-busy`. Drydock uses the daemon ID to recognize multiple watchers for the same host. When a socket proxy blocks `GET /info`, Drydock groups watchers with matching connection settings.
+
+## What a host supports
+
+BuildKit is used when the daemon reports it. The classic builder, which Podman hosts always use, takes inline Dockerfiles only: no Git sources, private base images or secrets. Podman has no cancel call, so a running step may finish after a cancel. Agent hosts aren't supported.
+
+With BuildKit, a private base image is pulled with the login of the one configured registry that serves exactly that host and port. A host two registries share, or a registry limited to a path, gets no login, and the log says so. The classic builder pulls anonymously.
+
+## Secrets and Git logins
+
+Secrets and Git logins are held in memory for that build only. Their names are recorded and their values never are. Drydock replaces known values (4 characters or more) in the log, but a Dockerfile that encodes or splits a secret can still print it, so only build Dockerfiles you trust with it.
+
+A Git login is offered to the repository's own host and nowhere else.
+
+## Tags
+
+The image is built under a temporary `drydock-build:<id>` name and gets your tag only after it succeeds. If the build is interrupted, Drydock retries temporary-name cleanup on the host’s next eligible watcher scan. If the tag moved while the build ran, the build still succeeds with `tagState: "conflict"`, and `POST /{id}/tag` with `{ "replace": { "imageId": "..." } }` finishes it.
+
+## Push
+
+```json
+{ "registryId": "ghcr.main", "repository": "owner/app", "tag": "1" }
+```
+
+The destination is the registry's own host, under its configured path or namespace when it has one. A registry with no single host needs the host at the start of `repository`. The push is its own operation: follow it on the same log stream, and read its result in `pushes`.
+
+If a push is interrupted, the registry may or may not have the image. Drydock never repeats it by itself.
+
+## Base images and rebuilds
+
+A build records the external `FROM` and `COPY --from` images it used in `bases`, with their digests when known. After each watcher scan, Drydock checks the newest successful build of every tag and sets `changed` when a base tag now points somewhere else. Nothing rebuilds by itself.
+
+`POST /{id}/rebuild` takes `{ "argValues": {}, "secrets": [], "gitAuth": {}, "pull": true, "replace": { "imageId": "..." } }`, all optional. Argument values are only stored when the build set `rememberArgs`; otherwise a rebuild answers `422 image-build-args-required` with the names. Secrets and Git logins are always needed again.
+
+## Following a build
+
+Each event's `id` is the build's sequence number. Reconnect with `Last-Event-ID`, or pass `?cursor=` with the `cursor` from `GET /{id}`, to get everything after it.
+
+| Event | Data |
+| --- | --- |
+| `log` | `{ seq, at, step, stream, text, omitted? }` |
+| `step` | A step, as in `GET /{id}` |
+| `status` | `{ kind: "build" or "push", id, status, ... }` |
+| `reset` | `{ oldestSeq, cursor }`: your position isn't kept, so clear what you have. The kept log follows |
+| `gap` | You fell too far behind. The stream closes; reconnect to continue |
+| `dd:heartbeat` | `{}` |
+| `end` | `{ kind, id, status }`. The stream closes |
+
+A session may have 4 logs open, 20 across all sessions.
+
+## Log limits
+
+Each build keeps up to 2 MiB or 20,000 lines, and all builds together 64 MiB, oldest first out. Past a build's limit, the middle of each finished step goes first and a `N lines left out` line marks the place; the failed step is kept as long as possible. Lines are cut at 8 KiB.

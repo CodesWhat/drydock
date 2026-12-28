@@ -4,7 +4,7 @@ import { describeHost, detectBuilder, HOST_REASONS, listHostWatchers } from './h
 vi.mock('../log/index.js', () => ({
   default: { child: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) },
 }));
-vi.mock('./docker-api.js', () => ({ pingBuilder: vi.fn() }));
+vi.mock('./docker-api.js', () => ({ DOCKER_REQUEST_MS: 10_000, pingBuilder: vi.fn() }));
 
 const dockerApi = {} as never;
 

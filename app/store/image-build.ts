@@ -413,7 +413,7 @@ export function enforceLogBudget(budget: number = LIMITS.totalLogBytes): void {
  * Keep the newest `keep` builds. A running build and the newest successful build
  * of every destination tag on each host are never pruned.
  */
-export function pruneHistory(keep: number): number {
+export function pruneHistory(keep: number, reserved: ReadonlySet<string> = new Set()): number {
   const seen = new Set<string>();
   let removed = 0;
   for (const [index, build] of listAllBuilds().entries()) {
@@ -422,7 +422,7 @@ export function pruneHistory(keep: number): number {
     if (newestSuccess) {
       seen.add(destination);
     }
-    if (index >= keep && !newestSuccess && deleteBuild(build.id)) {
+    if (index >= keep && !newestSuccess && !reserved.has(build.id) && deleteBuild(build.id)) {
       removed += 1;
     }
   }

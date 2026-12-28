@@ -5,7 +5,8 @@
 import type Dockerode from 'dockerode';
 import logger from '../log/index.js';
 import { getErrorMessage } from '../util/error.js';
-import { pingBuilder } from './docker-api.js';
+import { withDeadline } from './deadline.js';
+import { DOCKER_REQUEST_MS, pingBuilder } from './docker-api.js';
 import type { BuilderKind } from './types.js';
 
 const log = logger.child({ component: 'image-builds' });
@@ -19,7 +20,7 @@ export interface HostWatcher {
   ensureRemoteAuthHeaders?(): Promise<void>;
 }
 
-export interface Capability {
+interface Capability {
   supported: boolean;
   reason: string | null;
 }
@@ -64,9 +65,12 @@ export function listHostWatchers(
 
 /** Refresh the host's auth headers and ask which builder it has. */
 export async function detectBuilder(watcher: HostWatcher): Promise<BuilderKind> {
-  await watcher.ensureRemoteAuthHeaders?.();
-  const builder = await pingBuilder(watcher.dockerApi as Dockerode);
-  return watcher.isPodman ? 'classic' : builder;
+  return withDeadline(DOCKER_REQUEST_MS, async (signal) => {
+    await watcher.ensureRemoteAuthHeaders?.();
+    signal.throwIfAborted();
+    const builder = await pingBuilder(watcher.dockerApi as Dockerode, signal);
+    return watcher.isPodman ? 'classic' : builder;
+  });
 }
 
 export async function describeHost(

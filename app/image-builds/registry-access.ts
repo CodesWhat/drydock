@@ -19,7 +19,7 @@ export interface RegistryComponent {
   getImageManifestDigest?(image: any): Promise<{ digest?: string; indexDigest?: string } & object>;
 }
 
-export interface RegistryAuth {
+interface RegistryAuth {
   username?: string;
   password?: string;
 }

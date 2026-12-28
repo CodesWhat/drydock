@@ -11,8 +11,8 @@ export type BuildStatus =
 
 export const ACTIVE_STATUSES: readonly BuildStatus[] = ['queued', 'running', 'cancelling'];
 
-export type TagState = 'tagged' | 'conflict';
-export type SourceType = 'dockerfile' | 'git';
+type TagState = 'tagged' | 'conflict';
+type SourceType = 'dockerfile' | 'git';
 export type StepState = 'pending' | 'running' | 'done' | 'cached' | 'failed';
 export type LogStream = 'stdout' | 'stderr' | 'system';
 
@@ -120,7 +120,7 @@ export interface BuildRecord {
   logTruncated: boolean;
 }
 
-export type JournalKind = 'log' | 'step' | 'status';
+type JournalKind = 'log' | 'step' | 'status';
 
 export interface JournalEvent {
   seq: number;
@@ -131,12 +131,6 @@ export interface JournalEvent {
   text: string | null;
   /** JSON payload for `step` and `status`, or `{"omitted":n}` on a marker line. */
   data: string | null;
-}
-
-export interface OperationRef {
-  kind: 'build' | 'push';
-  id: string;
-  status: BuildStatus;
 }
 
 export const LIMITS = {

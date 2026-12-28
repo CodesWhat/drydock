@@ -12,7 +12,7 @@ export interface TrimRow {
   omitted: number;
 }
 
-export interface TrimMarker {
+interface TrimMarker {
   seq: number;
   step: string | null;
   omitted: number;

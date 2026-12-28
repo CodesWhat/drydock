@@ -8,6 +8,7 @@ export const serverInfo = {
   configuration: {
     feature: {
       containerActions: true,
+      imagebuilds: true,
       delete: true,
     },
     poll: '*/15 * * * *',

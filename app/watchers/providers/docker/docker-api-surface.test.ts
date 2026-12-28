@@ -69,6 +69,12 @@ const CHAINED_CALL = new RegExp(
 const DIAL_PATH = /\bpath: ['`](\/[^'`?]*)\??['`]/g;
 const DIAL_OPERATIONS: Record<string, string> = {
   '/_ping': 'api.ping',
+  '/info': 'api.info',
+  '/containers/json': 'api.listContainers',
+  '/containers/${encodeURIComponent(container.Id)}/json': 'container.inspect',
+  '/images/${encodeURI(name)}/json': 'image.inspect',
+  '/images/${encodeURI(name)}': 'image.remove',
+  '/images/${encodeURI(imageId)}/tag': 'image.tag',
   '/build': 'api.build',
   '/build/cancel': 'api.cancelBuild',
   '/session': 'api.session',

@@ -70,12 +70,12 @@ export interface BuildSummary {
   lastPush: BuildPush | null;
 }
 
-export interface Allowed {
+interface Allowed {
   allowed: boolean;
   reason: string | null;
 }
 
-export interface BuildFile {
+interface BuildFile {
   path: string;
   content: string;
 }
@@ -113,7 +113,7 @@ export interface Build extends Omit<BuildSummary, 'baseChanged' | 'lastPush'> {
   oldestSeq: number;
 }
 
-export interface HostCapability {
+interface HostCapability {
   id: string;
   name: string;
   agent: string | null;

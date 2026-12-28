@@ -6,7 +6,7 @@
 import { StringDecoder } from 'node:string_decoder';
 import { LIMITS } from './types.js';
 
-export const REDACTED = '[redacted]';
+const REDACTED = '[redacted]';
 const MIN_REDACTED_LENGTH = 4;
 // Room to keep back from an unterminated line, so a split escape sequence stays whole.
 const MIN_HOLDBACK = 64;

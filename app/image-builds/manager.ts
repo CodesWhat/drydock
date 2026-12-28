@@ -12,11 +12,15 @@ import type { AuditEntry } from '../model/audit.js';
 import * as store from '../store/image-build.js';
 import { getErrorMessage } from '../util/error.js';
 import { checkBase, collectBases, type Platform } from './bases.js';
+import { withDeadline } from './deadline.js';
 import {
   cancelBuild,
+  DOCKER_REQUEST_MS,
+  dockerEndpoint,
   inspectImage,
   listImageUsers,
   pushImage,
+  readDaemonId,
   removeImageName,
   startBuild,
   tagImage,
@@ -69,6 +73,7 @@ const log = logger.child({ component: 'image-builds' });
 export const CANCEL_CONFIRM_MS = 10_000;
 export const CANCEL_HOLD_MS = 30_000;
 const SHUTDOWN_WAIT_MS = 5_000;
+const DAEMON_ID_MS = 3_000;
 
 export const MESSAGES = {
   disabled: 'Image builds are disabled. Set DD_SERVER_FEATURE_IMAGEBUILDS=true to enable them',
@@ -93,7 +98,7 @@ export interface BuildSettings {
   history: number;
 }
 
-export interface Allowed {
+interface Allowed {
   allowed: boolean;
   reason: string | null;
 }
@@ -108,12 +113,20 @@ export interface BuildActions {
 
 type StopReason = 'cancel' | 'timeout' | 'shutdown';
 
+type HostKey = string | Dockerode;
+
+interface BuildSlot {
+  endpoint: HostKey;
+  daemon?: HostKey;
+  buildId?: string;
+}
+
 interface Operation {
   kind: 'build' | 'push';
   /** The build ID, or the push ID for a push. */
   id: string;
   buildId: string;
-  hostId: string;
+  slot: BuildSlot;
   docker: Dockerode;
   journal: BuildJournal;
   abort: AbortController;
@@ -191,13 +204,17 @@ function readable(error: unknown): string {
 export class BuildManager {
   private readonly operations = new Map<string, Operation>();
 
-  private readonly slots = new Set<{ hostId: string }>();
+  private readonly slots = new Set<BuildSlot>();
 
-  private readonly holds = new Map<string, number>();
+  private readonly holds = new Map<HostKey, number>();
 
-  private readonly locks = new Map<string, Promise<unknown>>();
+  private readonly daemonIds = new Map<HostKey, HostKey>();
+
+  private readonly ownedCleanup = new Map<string, { hostId: string; after: number }>();
 
   private checks: Promise<void> = Promise.resolve();
+
+  private closing = false;
 
   readonly dispose: () => void;
 
@@ -212,6 +229,11 @@ export class BuildManager {
   recover(): void {
     try {
       const { builds, pushes } = store.recoverInterrupted(new Date().toISOString());
+      for (const build of store.listAllBuilds()) {
+        if (build.status === 'interrupted') {
+          this.ownedCleanup.set(build.id, { hostId: build.hostId, after: 0 });
+        }
+      }
       if (builds + pushes > 0) {
         log.warn(`Marked ${builds} build(s) and ${pushes} push(es) as interrupted`);
       }
@@ -223,6 +245,12 @@ export class BuildManager {
   private requireEnabled(): void {
     if (!this.getSettings().enabled) {
       throw new BuildError(403, API_ERROR_CODES.FORBIDDEN, MESSAGES.disabled);
+    }
+  }
+
+  private requireOpen(): void {
+    if (this.closing) {
+      throw new BuildError(503, API_ERROR_CODES.SERVICE_UNAVAILABLE, 'Drydock is shutting down');
     }
   }
 
@@ -254,26 +282,63 @@ export class BuildManager {
     }
   }
 
-  /** One operation per host and two in all. Returns the way to give the slot back. */
-  private reserve(hostId: string): () => void {
-    const held = (this.holds.get(hostId) ?? 0) > Date.now();
-    const onHost = [...this.slots].some((slot) => slot.hostId === hostId);
-    if (held || onHost || this.slots.size >= LIMITS.activeTotal) {
+  private assertSlotAvailable(endpoint: HostKey, daemon?: HostKey, own?: BuildSlot): void {
+    const now = Date.now();
+    for (const [key, until] of this.holds) {
+      if (until <= now) this.holds.delete(key);
+    }
+    const held = this.holds.has(endpoint) || (daemon !== undefined && this.holds.has(daemon));
+    const onHost = [...this.slots].some(
+      (slot) =>
+        slot !== own &&
+        (slot.endpoint === endpoint || (daemon !== undefined && slot.daemon === daemon)),
+    );
+    if (held || onHost || (!own && this.slots.size >= LIMITS.activeTotal)) {
       throw new BuildError(409, API_ERROR_CODES.IMAGE_BUILD_BUSY, MESSAGES.busy);
     }
-    const slot = { hostId };
-    this.slots.add(slot);
-    return () => this.slots.delete(slot);
   }
 
-  /** Tag and push work on a host never overlaps. */
-  private withHostLock<T>(hostId: string, run: () => Promise<T>): Promise<T> {
-    const next = (this.locks.get(hostId) ?? Promise.resolve()).then(run);
-    this.locks.set(
-      hostId,
-      next.catch(() => undefined),
+  /** Claim a slot before preflight and keep it until the Docker mutation has settled. */
+  private reserve(docker: Dockerode, buildId?: string): BuildSlot {
+    this.requireOpen();
+    const endpoint = dockerEndpoint(docker) ?? docker;
+    const daemon = this.daemonIds.get(endpoint);
+    this.assertSlotAvailable(endpoint, daemon);
+    const slot = { endpoint, daemon, buildId };
+    this.slots.add(slot);
+    return slot;
+  }
+
+  private async identifyHost(docker: Dockerode, slot: BuildSlot): Promise<void> {
+    // /info may not be exposed by a socket proxy. Endpoint locking still covers aliases
+    // that use identical connection settings.
+    const id = await withDeadline(DAEMON_ID_MS, (signal) => readDaemonId(docker, signal)).catch(
+      () => undefined,
     );
-    return next;
+    if (id) {
+      const daemon = JSON.stringify(['daemon', id]);
+      this.daemonIds.set(slot.endpoint, daemon);
+      this.assertSlotAvailable(slot.endpoint, daemon, slot);
+      slot.daemon = daemon;
+    }
+  }
+
+  private holdSlot({ endpoint, daemon }: BuildSlot): void {
+    const until = Date.now() + CANCEL_HOLD_MS;
+    this.holds.set(endpoint, until);
+    if (daemon !== undefined) this.holds.set(daemon, until);
+  }
+
+  private async cleanupOwnedImage(docker: Dockerode, id: string): Promise<void> {
+    try {
+      await removeImageName(docker, `${OWNED_REPOSITORY}:${id}`);
+    } catch (error: unknown) {
+      if ((error as { statusCode?: number }).statusCode !== 404) throw error;
+    }
+  }
+
+  private deferCleanup(build: Pick<BuildRecord, 'id' | 'hostId'>): void {
+    this.ownedCleanup.set(build.id, { hostId: build.hostId, after: Date.now() + CANCEL_HOLD_MS });
   }
 
   private async tagExists(docker: Dockerode, reference: string, imageId: string) {
@@ -281,7 +346,13 @@ export class BuildManager {
       409,
       API_ERROR_CODES.IMAGE_TAG_EXISTS,
       `The tag ${reference} already names another image`,
-      { reference, imageId, containers: await listImageUsers(docker, reference) },
+      {
+        reference,
+        imageId,
+        containers: await withDeadline(DOCKER_REQUEST_MS, (signal) =>
+          listImageUsers(docker, reference, signal),
+        ),
+      },
     );
   }
 
@@ -331,9 +402,10 @@ export class BuildManager {
   ): Promise<BuildRecord> {
     this.requireEnabled();
     const watcher = this.getHost(request.hostId);
-    const release = this.reserve(request.hostId);
+    const slot = this.reserve(watcher.dockerApi, parentId ?? undefined);
     try {
       const builder = await this.connect(watcher);
+      await this.identifyHost(watcher.dockerApi, slot);
       if (builder === 'classic' && request.source.type === 'git') {
         throw unsupported(HOST_REASONS.git);
       }
@@ -341,19 +413,21 @@ export class BuildManager {
         throw unsupported(HOST_REASONS.secrets);
       }
       await this.assertTagFree(watcher.dockerApi, request.tag, [request.replaceImageId]);
+      this.requireOpen();
       const record = this.createRecord(request, watcher, builder, actor, parentId);
       store.insertBuild(record);
-      const operation = this.open('build', record.id, record, watcher.dockerApi, [
+      slot.buildId = record.id;
+      const operation = this.open('build', record.id, record, slot, watcher.dockerApi, [
         ...Object.values(request.buildArgs),
         ...request.secrets.map((secret) => secret.value),
         ...(request.gitAuth
           ? [request.gitAuth.password, gitHeader(request.gitAuth).slice('basic '.length)]
           : []),
       ]);
-      this.launch(operation, release, () => this.runBuild(operation, record, request, watcher));
+      this.launch(operation, () => this.runBuild(operation, record, request, watcher));
       return record;
     } catch (error: unknown) {
-      release();
+      this.slots.delete(slot);
       throw error;
     }
   }
@@ -416,6 +490,7 @@ export class BuildManager {
     kind: Operation['kind'],
     id: string,
     build: BuildRecord,
+    slot: BuildSlot,
     docker: Dockerode,
     secretValues: string[],
   ): Operation {
@@ -423,7 +498,7 @@ export class BuildManager {
       kind,
       id,
       buildId: build.id,
-      hostId: build.hostId,
+      slot,
       docker,
       journal: new BuildJournal(build, new Redactor(secretValues)),
       abort: new AbortController(),
@@ -432,7 +507,7 @@ export class BuildManager {
     return operation;
   }
 
-  private launch(operation: Operation, release: () => void, run: () => Promise<void>): void {
+  private launch(operation: Operation, run: () => Promise<void>): void {
     const timer = setTimeout(
       () => void this.stop(operation, 'timeout'),
       this.getSettings().timeoutMinutes * 60_000,
@@ -446,7 +521,7 @@ export class BuildManager {
         clearTimeout(timer);
         operation.journal.close();
         this.operations.delete(operation.buildId);
-        release();
+        this.slots.delete(operation.slot);
       });
   }
 
@@ -544,6 +619,7 @@ export class BuildManager {
     }
     let session: BuildSession | undefined;
     let output: BuildOutput | undefined;
+    let requestedDockerBuild = false;
     try {
       store.transitionBuild(record.id, ['queued'], { status: 'running' });
       journal.status({ kind: 'build', id: record.id, status: 'running' });
@@ -565,6 +641,7 @@ export class BuildManager {
             ])
           : Buffer.alloc(0);
       this.throwIfStopped(operation);
+      requestedDockerBuild = true;
       const stream = await startBuild(
         docker,
         buildQuery(record.id, builder, request, session),
@@ -575,7 +652,9 @@ export class BuildManager {
       await readPullStream(stream, (event) => reader.handle(event));
       this.throwIfStopped(operation);
       output.finish(false);
-      const image = output.imageId ? await inspectImage(docker, output.imageId) : undefined;
+      const image = output.imageId
+        ? await inspectImage(docker, output.imageId, operation.abort.signal)
+        : undefined;
       if (!image || image.Id !== output.imageId) {
         throw new Error(MESSAGES.noImage);
       }
@@ -585,11 +664,15 @@ export class BuildManager {
         output.bases,
         instructions,
         request.buildArgs,
+        operation.abort.signal,
       );
       this.throwIfStopped(operation);
       operation.committing = true;
-      const promoted = await this.withHostLock(record.hostId, () =>
-        this.promote(operation.docker, record, image.Id, record.replaceImageId),
+      const promoted = await this.promote(
+        operation.docker,
+        record,
+        image.Id,
+        record.replaceImageId,
       );
       if (promoted.tagState === 'conflict') {
         journal.system(
@@ -606,9 +689,16 @@ export class BuildManager {
     } catch (error: unknown) {
       await operation.stopping;
       output?.finish(true);
-      if (output?.imageId) {
-        // The build name would otherwise keep an unwanted image around.
-        await removeImageName(docker, `${OWNED_REPOSITORY}:${record.id}`).catch(() => undefined);
+      if (requestedDockerBuild) {
+        // Docker can commit the owned name before sending the final image ID.
+        let retry = operation.unconfirmed || !output?.imageId;
+        try {
+          await this.cleanupOwnedImage(docker, record.id);
+        } catch (error: unknown) {
+          retry = true;
+          log.warn(`Unable to remove the build name of ${record.id} (${getErrorMessage(error)})`);
+        }
+        if (retry) this.deferCleanup(record);
       }
       const outcome = this.outcomeOf(operation, error);
       if (outcome.error !== null) {
@@ -638,8 +728,9 @@ export class BuildManager {
     }
     await tagImage(docker, imageId, ...splitTag(build.tag));
     try {
-      await removeImageName(docker, `${OWNED_REPOSITORY}:${build.id}`);
+      await this.cleanupOwnedImage(docker, build.id);
     } catch (error: unknown) {
+      this.deferCleanup(build);
       log.warn(`Unable to remove the build name of ${build.id} (${getErrorMessage(error)})`);
     }
     return { tagState: 'tagged', tagCurrentImageId: null };
@@ -676,7 +767,10 @@ export class BuildManager {
       `result=${status}`,
     );
     store.enforceLogBudget();
-    store.pruneHistory(this.getSettings().history);
+    store.pruneHistory(
+      this.getSettings().history,
+      new Set([...this.slots].flatMap(({ buildId }) => (buildId === undefined ? [] : [buildId]))),
+    );
   }
 
   /** Stop a running operation: ask the daemon, then drop the request. */
@@ -692,7 +786,7 @@ export class BuildManager {
   }
 
   private async interrupt(operation: Operation): Promise<void> {
-    const { kind, id, journal, docker, hostId } = operation;
+    const { kind, id, journal, docker, slot } = operation;
     const from: BuildStatus[] = ['queued', 'running'];
     if (kind === 'build') {
       store.transitionBuild(id, from, { status: 'cancelling' });
@@ -701,21 +795,14 @@ export class BuildManager {
     }
     journal.status({ kind, id, status: 'cancelling' });
     if (kind === 'build') {
-      let timer: NodeJS.Timeout | undefined;
       try {
-        await Promise.race([
-          cancelBuild(docker, id),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('timed out')), CANCEL_CONFIRM_MS);
-          }),
-        ]);
+        await withDeadline(CANCEL_CONFIRM_MS, (signal) => cancelBuild(docker, id, signal));
       } catch (error: unknown) {
         log.warn(`Docker did not confirm the cancel of build ${id} (${getErrorMessage(error)})`);
         operation.unconfirmed = true;
-        this.holds.set(hostId, Date.now() + CANCEL_HOLD_MS);
+        this.holdSlot(slot);
         journal.system(MESSAGES.cancelUnconfirmed);
       }
-      clearTimeout(timer);
     }
     operation.abort.abort();
   }
@@ -822,16 +909,16 @@ export class BuildManager {
     }
     const { imageId } = build;
     const watcher = this.getHost(build.hostId);
-    const release = this.reserve(build.hostId);
+    const docker = watcher.dockerApi;
+    const slot = this.reserve(docker, build.id);
     try {
       await this.connect(watcher);
-      const docker = watcher.dockerApi;
+      await this.identifyHost(docker, slot);
       if (!(await inspectImage(docker, imageId))) {
         throw this.imageMissing();
       }
-      const promoted = await this.withHostLock(build.hostId, () =>
-        this.promote(docker, build, imageId, replaceImageId),
-      );
+      this.requireOpen();
+      const promoted = await this.promote(docker, build, imageId, replaceImageId);
       if (promoted.tagState === 'conflict') {
         store.updateBuild(id, promoted);
         throw await this.tagExists(docker, build.tag, promoted.tagCurrentImageId as string);
@@ -839,7 +926,7 @@ export class BuildManager {
       store.updateBuild(id, promoted);
       this.audit('image-build', build, 'success', 'result=tagged');
     } finally {
-      release();
+      this.slots.delete(slot);
     }
   }
 
@@ -873,19 +960,23 @@ export class BuildManager {
       throw badRequest(destination.error);
     }
     const watcher = this.getHost(build.hostId);
-    const release = this.reserve(build.hostId);
+    const docker = watcher.dockerApi;
+    const slot = this.reserve(docker, build.id);
     try {
       await this.connect(watcher);
-      const docker = watcher.dockerApi;
+      await this.identifyHost(docker, slot);
       if (!(await inspectImage(docker, imageId))) {
         throw this.imageMissing();
       }
       const name = `${destination.repository}:${destination.tag}`;
       await this.assertTagFree(docker, name, [imageId, request.replaceImageId]);
-      const login = await getLogin(component, destination.host);
+      const login = await withDeadline(DOCKER_REQUEST_MS, () =>
+        getLogin(component, destination.host),
+      );
       if (!login) {
         throw unsupported('The registry has no login for that host');
       }
+      this.requireOpen();
       const push: BuildPush = {
         id: randomUUID(),
         buildId: id,
@@ -899,11 +990,11 @@ export class BuildManager {
         finishedAt: null,
       };
       store.insertPush(push);
-      const operation = this.open('push', push.id, build, docker, [
+      const operation = this.open('push', push.id, build, slot, docker, [
         ...Object.values(build.argValues ?? {}),
         login.password,
       ]);
-      this.launch(operation, release, () =>
+      this.launch(operation, () =>
         this.runPush(operation, build, push, {
           ...destination,
           imageId,
@@ -913,7 +1004,7 @@ export class BuildManager {
       );
       return push;
     } catch (error: unknown) {
-      release();
+      this.slots.delete(slot);
       throw error;
     }
   }
@@ -943,46 +1034,44 @@ export class BuildManager {
     };
     journal.setStep(step);
     journal.status({ kind: 'push', id: push.id, status: 'running' });
+    const { signal } = operation.abort;
     const holdsImage = async () =>
-      (await inspectImage(docker, push.destination))?.Id === target.imageId;
+      (await inspectImage(docker, push.destination, signal))?.Id === target.imageId;
     let outcome: Pick<BuildPush, 'status' | 'digest' | 'error'>;
     try {
-      const digest = await this.withHostLock(build.hostId, async () => {
-        const current = (await inspectImage(docker, push.destination))?.Id;
-        if (current && current !== target.imageId && current !== target.replaceImageId) {
-          throw new Error(`${push.destination} changed before the push`);
+      const current = (await inspectImage(docker, push.destination, signal))?.Id;
+      if (current && current !== target.imageId && current !== target.replaceImageId) {
+        throw new Error(`${push.destination} changed before the push`);
+      }
+      this.throwIfStopped(operation);
+      await tagImage(docker, target.imageId, target.repository, target.tag);
+      if (!(await holdsImage())) {
+        throw new Error(MESSAGES.tagMoved);
+      }
+      this.throwIfStopped(operation);
+      const stream = await pushImage(
+        docker,
+        target.repository,
+        target.tag,
+        target.login,
+        operation.abort.signal,
+      );
+      let pushed: string | undefined;
+      await readPullStream(stream, (event) => {
+        const { status, id, aux, progressDetail } = event as Record<string, any>;
+        pushed = aux?.Digest ?? pushed;
+        if (typeof status === 'string' && !Object.keys(progressDetail ?? {}).length) {
+          journal.system(id ? `${id}: ${status}` : status, step.id);
         }
-        this.throwIfStopped(operation);
-        await tagImage(docker, target.imageId, target.repository, target.tag);
-        if (!(await holdsImage())) {
-          throw new Error(MESSAGES.tagMoved);
-        }
-        this.throwIfStopped(operation);
-        const stream = await pushImage(
-          docker,
-          target.repository,
-          target.tag,
-          target.login,
-          operation.abort.signal,
-        );
-        let pushed: string | undefined;
-        await readPullStream(stream, (event) => {
-          const { status, id, aux, progressDetail } = event as Record<string, any>;
-          pushed = aux?.Digest ?? pushed;
-          if (typeof status === 'string' && !Object.keys(progressDetail ?? {}).length) {
-            journal.system(id ? `${id}: ${status}` : status, step.id);
-          }
-        });
-        this.throwIfStopped(operation);
-        if (!(await holdsImage())) {
-          throw new Error(MESSAGES.tagMoved);
-        }
-        if (!pushed) {
-          throw new Error(MESSAGES.noDigest);
-        }
-        return pushed;
       });
-      outcome = { status: 'succeeded', digest, error: null };
+      this.throwIfStopped(operation);
+      if (!(await holdsImage())) {
+        throw new Error(MESSAGES.tagMoved);
+      }
+      if (!pushed) {
+        throw new Error(MESSAGES.noDigest);
+      }
+      outcome = { status: 'succeeded', digest: pushed, error: null };
     } catch (error: unknown) {
       await operation.stopping;
       const failed = this.outcomeOf(operation, error);
@@ -1017,7 +1106,7 @@ export class BuildManager {
   remove(id: string): void {
     this.requireEnabled();
     this.getBuild(id);
-    if (this.operations.has(id) || !store.deleteBuild(id)) {
+    if ([...this.slots].some((slot) => slot.buildId === id) || !store.deleteBuild(id)) {
       throw conflict('The build is running');
     }
   }
@@ -1040,7 +1129,9 @@ export class BuildManager {
             () => undefined,
           )) !== undefined
         : false;
-    const running = operation ? 'Something is running for this build' : null;
+    const running = [...this.slots].some((slot) => slot.buildId === build.id)
+      ? 'Something is running for this build'
+      : null;
     const imageReason = () => {
       if (!succeeded) {
         return 'The build did not produce an image';
@@ -1172,6 +1263,19 @@ export class BuildManager {
   }
 
   private async runBaseCheck(hostId: string, watcher: HostWatcher): Promise<void> {
+    if (watcher.agent || !watcher.dockerApi) return;
+    const { dockerApi } = watcher;
+    await withDeadline(DOCKER_REQUEST_MS, async () => watcher.ensureRemoteAuthHeaders?.());
+    for (const [id, cleanup] of this.ownedCleanup) {
+      if (cleanup.hostId !== hostId || cleanup.after > Date.now()) continue;
+      try {
+        await this.cleanupOwnedImage(dockerApi, id);
+        this.ownedCleanup.delete(id);
+      } catch (error: unknown) {
+        log.warn(`Unable to remove the build name of ${id} (${getErrorMessage(error)})`);
+      }
+    }
+
     const latest = new Map<string | undefined, BuildRecord>();
     for (const build of store.listAllBuilds()) {
       const tag = canonicalName(build.tag);
@@ -1180,11 +1284,10 @@ export class BuildManager {
       }
     }
     const builds = [...latest.values()].filter((build) => build.bases.length > 0);
-    if (builds.length === 0 || watcher.agent || !watcher.dockerApi) {
+    if (builds.length === 0) {
       return;
     }
-    await watcher.ensureRemoteAuthHeaders?.();
-    const version = await watcher.dockerApi.version();
+    const version = await withDeadline(DOCKER_REQUEST_MS, () => dockerApi.version());
     const platform: Platform = { architecture: version.Arch, os: version.Os };
     for (const build of builds) {
       const bases = [];
@@ -1196,6 +1299,7 @@ export class BuildManager {
   }
 
   async shutdown(): Promise<void> {
+    this.closing = true;
     const running = [...this.operations.values()];
     if (running.length === 0) {
       return;

@@ -8,7 +8,7 @@ import { type BuildFile, LIMITS } from './types.js';
 
 export class BuildRequestError extends Error {}
 
-export type BuildSourceRequest =
+type BuildSourceRequest =
   | { type: 'dockerfile'; dockerfile: string; files: BuildFile[] }
   | {
       type: 'git';
@@ -18,7 +18,7 @@ export type BuildSourceRequest =
       dockerfilePath: string | null;
     };
 
-export interface SecretValue {
+interface SecretValue {
   id: string;
   value: string;
 }
@@ -235,7 +235,7 @@ function readSource(value: unknown): BuildSourceRequest {
 }
 
 /** The destination name of a build: an explicit tag and no digest. */
-export function readTag(value: unknown): string {
+function readTag(value: unknown): string {
   const tag = readString(value, 'tag', 512);
   const parsed = parse(tag);
   // The parser folds a dotless first segment into the path, uppercase and all.

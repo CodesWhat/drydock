@@ -6,11 +6,16 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type Dockerode from 'dockerode';
+import { withDeadline } from './deadline.js';
 import { canonicalName } from './reference.js';
 import type { BuilderKind } from './types.js';
 
 interface Modem {
   headers?: Record<string, string>;
+  host?: string;
+  protocol?: string;
+  port?: string | number;
+  socketPath?: string;
   dial(options: Record<string, unknown>, callback: (error: unknown, result: unknown) => void): void;
   buildRequest(
     options: Record<string, unknown>,
@@ -20,7 +25,8 @@ interface Modem {
   ): void;
 }
 
-export const SESSION_TIMEOUT_MS = 10_000;
+const SESSION_TIMEOUT_MS = 10_000;
+export const DOCKER_REQUEST_MS = 10_000;
 
 function getModem(docker: Dockerode): Modem {
   return (docker as unknown as { modem: Modem }).modem;
@@ -58,17 +64,56 @@ function dial(
   });
 }
 
+function boundedDial(
+  docker: Dockerode,
+  options: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  return withDeadline(
+    DOCKER_REQUEST_MS,
+    (abortSignal) => dial(docker, { ...options, abortSignal }),
+    signal,
+  );
+}
+
+export function dockerEndpoint(docker: Dockerode): string | undefined {
+  const modem = getModem(docker);
+  if (typeof modem?.socketPath === 'string') return JSON.stringify(['socket', modem.socketPath]);
+  if (modem?.host) return JSON.stringify(['host', modem.protocol, modem.host, String(modem.port)]);
+  return undefined;
+}
+
+export async function readDaemonId(
+  docker: Dockerode,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const info = (await boundedDial(
+    docker,
+    {
+      path: '/info',
+      method: 'GET',
+      statusCodes: { 200: true },
+    },
+    signal,
+  )) as { ID?: unknown };
+  return typeof info.ID === 'string' && info.ID ? info.ID : undefined;
+}
+
 /**
  * Which builder the daemon prefers. Read from the `/_ping` headers, which
  * dockerode's `ping()` throws away.
  */
-export async function pingBuilder(docker: Dockerode): Promise<BuilderKind> {
-  const response = (await dial(docker, {
-    path: '/_ping',
-    method: 'GET',
-    isStream: true,
-    statusCodes: { 200: true, 500: 'server error' },
-  })) as IncomingMessage;
+export async function pingBuilder(docker: Dockerode, signal?: AbortSignal): Promise<BuilderKind> {
+  const response = (await boundedDial(
+    docker,
+    {
+      path: '/_ping',
+      method: 'GET',
+      isStream: true,
+      statusCodes: { 200: true, 500: 'server error' },
+    },
+    signal,
+  )) as IncomingMessage;
   response.resume();
   return response.headers['builder-version'] === '2' ? 'buildkit' : 'classic';
 }
@@ -91,14 +136,22 @@ export function startBuild(
   }) as Promise<IncomingMessage>;
 }
 
-export async function cancelBuild(docker: Dockerode, buildId: string): Promise<void> {
-  await dial(docker, {
-    path: '/build/cancel?',
-    method: 'POST',
-    options: { id: buildId },
-    file: Buffer.alloc(0),
-    statusCodes: { 200: true, 204: true, 500: 'server error' },
-  });
+export async function cancelBuild(
+  docker: Dockerode,
+  buildId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await boundedDial(
+    docker,
+    {
+      path: '/build/cancel?',
+      method: 'POST',
+      options: { id: buildId },
+      file: Buffer.alloc(0),
+      statusCodes: { 200: true, 204: true, 500: 'server error' },
+    },
+    signal,
+  );
 }
 
 /**
@@ -184,7 +237,18 @@ export async function tagImage(
   repository: string,
   tag: string,
 ): Promise<void> {
-  await docker.getImage(imageId).tag({ repo: repository, tag });
+  await boundedDial(docker, {
+    path: `/images/${encodeURI(imageId)}/tag?`,
+    method: 'POST',
+    options: { repo: repository, tag },
+    statusCodes: {
+      200: true,
+      201: true,
+      400: 'bad parameter',
+      404: 'no such image',
+      409: 'conflict',
+    },
+  });
 }
 
 export interface ImageDetails {
@@ -197,9 +261,18 @@ export interface ImageDetails {
 export async function inspectImage(
   docker: Dockerode,
   name: string,
+  signal?: AbortSignal,
 ): Promise<ImageDetails | undefined> {
   try {
-    return (await docker.getImage(name).inspect()) as ImageDetails;
+    return (await boundedDial(
+      docker,
+      {
+        path: `/images/${encodeURI(name)}/json`,
+        method: 'GET',
+        statusCodes: { 200: true, 404: 'no such image' },
+      },
+      signal,
+    )) as ImageDetails;
   } catch (error: unknown) {
     if ((error as { statusCode?: number }).statusCode === 404) {
       return undefined;
@@ -210,7 +283,11 @@ export async function inspectImage(
 
 /** Remove one name. The image goes too only when this was its last name. */
 export async function removeImageName(docker: Dockerode, name: string): Promise<void> {
-  await docker.getImage(name).remove();
+  await boundedDial(docker, {
+    path: `/images/${encodeURI(name)}`,
+    method: 'DELETE',
+    statusCodes: { 200: true, 404: 'no such image', 409: 'conflict' },
+  });
 }
 
 export interface ImageUser {
@@ -220,14 +297,40 @@ export interface ImageUser {
 }
 
 /** Every container, running or not, configured to run the image called `reference`. */
-export async function listImageUsers(docker: Dockerode, reference: string): Promise<ImageUser[]> {
+export async function listImageUsers(
+  docker: Dockerode,
+  reference: string,
+  signal?: AbortSignal,
+): Promise<ImageUser[]> {
   const wanted = canonicalName(reference);
   const users: ImageUser[] = [];
-  for (const container of await docker.listContainers({ all: true })) {
+  const containers = (await boundedDial(
+    docker,
+    {
+      path: '/containers/json?',
+      method: 'GET',
+      options: { all: true },
+      statusCodes: { 200: true },
+    },
+    signal,
+  )) as Dockerode.ContainerInfo[];
+  for (const container of containers) {
     let image = container.Image;
     // A container whose tag has since moved is listed by image ID, not by name.
     if (image.startsWith('sha256:')) {
-      const details = await docker.getContainer(container.Id).inspect();
+      const details = (await boundedDial(
+        docker,
+        {
+          path: `/containers/${encodeURIComponent(container.Id)}/json`,
+          method: 'GET',
+          statusCodes: { 200: true, 404: 'no such container' },
+        },
+        signal,
+      ).catch((error: { statusCode?: number }) => {
+        if (error.statusCode !== 404) throw error;
+        return undefined;
+      })) as Dockerode.ContainerInspectInfo | undefined;
+      if (!details) continue;
       image = details.Config.Image;
     }
     if (canonicalName(image) === wanted) {

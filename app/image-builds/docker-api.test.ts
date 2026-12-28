@@ -3,11 +3,14 @@ import { inspect } from 'node:util';
 import Dockerode from 'dockerode';
 import {
   cancelBuild,
+  DOCKER_REQUEST_MS,
+  dockerEndpoint,
   inspectImage,
   listImageUsers,
   openSessionSocket,
   pingBuilder,
   pushImage,
+  readDaemonId,
   removeImageName,
   startBuild,
   tagImage,
@@ -149,48 +152,106 @@ describe('docker build calls', () => {
 });
 
 describe('docker image calls', () => {
-  function images(overrides: Record<string, unknown>) {
-    const image = { tag: vi.fn(), inspect: vi.fn(), remove: vi.fn(), ...overrides };
-    const getImage = vi.fn(() => image);
-    return { docker: { getImage } as unknown as Dockerode, image, getImage };
-  }
-
-  test('tags and removes by name', async () => {
-    const { docker, image, getImage } = images({});
-
+  test('tags and removes by name with bounded Docker requests', async () => {
+    const { docker, sent } = client(() => [null, '']);
     await tagImage(docker, 'sha256:a', 'me/app', 'v1');
     await removeImageName(docker, 'drydock-build:1');
-
-    expect(getImage.mock.calls).toEqual([['sha256:a'], ['drydock-build:1']]);
-    expect(image.tag).toHaveBeenCalledWith({ repo: 'me/app', tag: 'v1' });
-    expect(image.remove).toHaveBeenCalledWith();
+    expect(sent.map(({ path, request }) => [path, request.method])).toEqual([
+      ['/images/sha256:a/tag?repo=me%2Fapp&tag=v1', 'POST'],
+      ['/images/drydock-build:1', 'DELETE'],
+    ]);
+    expect(sent[0].request.signal).toBeInstanceOf(AbortSignal);
+    expect(sent[1].request.signal).toBeInstanceOf(AbortSignal);
   });
 
   test('answers undefined only for a missing image', async () => {
-    const found = images({ inspect: vi.fn().mockResolvedValue({ Id: 'x' }) });
-    const missing = images({ inspect: vi.fn().mockRejectedValue({ statusCode: 404 }) });
-    const broken = images({ inspect: vi.fn().mockRejectedValue(new Error('down')) });
+    const found = client(() => [null, { Id: 'x' }]);
+    const missing = client(() => [{ statusCode: 404 }]);
+    const broken = client(() => [new Error('down')]);
 
     await expect(inspectImage(found.docker, 'a')).resolves.toEqual({ Id: 'x' });
+    expect(found.sent[0].path).toBe('/images/a/json');
     await expect(inspectImage(missing.docker, 'a')).resolves.toBeUndefined();
     await expect(inspectImage(broken.docker, 'a')).rejects.toThrow('down');
   });
 
-  test('lists containers configured with a name, whatever spelling or state', async () => {
-    const inspectContainer = vi.fn().mockResolvedValue({ Config: { Image: 'me/app:v1' } });
-    const docker = {
-      listContainers: vi.fn().mockResolvedValue([
-        { Id: 'c1', Names: ['/web'], Image: 'docker.io/me/app:v1', State: 'running' },
-        { Id: 'c2', Names: [], Image: 'sha256:old', State: 'exited' },
-        { Id: 'c3', Names: ['/other'], Image: 'me/app:v2', State: 'running' },
-      ]),
-      getContainer: vi.fn(() => ({ inspect: inspectContainer })),
-    } as unknown as Dockerode;
+  test('lists containers configured with a name, ignoring a removed one', async () => {
+    const { docker, sent } = client(({ path }) => {
+      if (path.startsWith('/containers/json')) {
+        return [
+          null,
+          [
+            { Id: 'c1', Names: ['/web'], Image: 'docker.io/me/app:v1', State: 'running' },
+            { Id: 'c2', Names: [], Image: 'sha256:old', State: 'exited' },
+            { Id: 'c3', Names: ['/other'], Image: 'me/app:v2', State: 'running' },
+            { Id: 'removed', Names: [], Image: 'sha256:gone', State: 'exited' },
+          ],
+        ];
+      }
+      return path.includes('removed')
+        ? [{ statusCode: 404 }]
+        : [null, { Config: { Image: 'me/app:v1' } }];
+    });
 
     await expect(listImageUsers(docker, 'me/app:v1')).resolves.toEqual([
       { id: 'c1', name: 'web', running: true },
       { id: 'c2', name: 'c2', running: false },
     ]);
-    expect(inspectContainer).toHaveBeenCalledTimes(1);
+    expect(sent.map(({ path }) => path)).toEqual([
+      '/containers/json?all=true',
+      '/containers/c2/json',
+      '/containers/removed/json',
+    ]);
+  });
+
+  test('propagates unexpected container lookup errors', async () => {
+    const { docker } = client(({ path }) =>
+      path.startsWith('/containers/json')
+        ? [null, [{ Id: 'c2', Image: 'sha256:old' }]]
+        : [new Error('down')],
+    );
+    await expect(listImageUsers(docker, 'me/app:v1')).rejects.toThrow('down');
+  });
+
+  test('aborts the transport if a Docker read never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const docker = new Dockerode({ socketPath: '/nowhere.sock' });
+      let signal: AbortSignal | undefined;
+      (docker.modem as any).buildRequest = (request: { signal: AbortSignal }) => {
+        signal = request.signal;
+      };
+      const checking = expect(inspectImage(docker, 'a')).rejects.toMatchObject({
+        name: 'TimeoutError',
+      });
+      await vi.advanceTimersByTimeAsync(DOCKER_REQUEST_MS);
+      await checking;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('honors cancellation from the operation on a Docker read', async () => {
+    const docker = new Dockerode({ socketPath: '/nowhere.sock' });
+    (docker.modem as any).buildRequest = () => undefined;
+    const operation = new AbortController();
+    const checking = expect(inspectImage(docker, 'a', operation.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    operation.abort();
+    await checking;
+  });
+
+  test('reads daemon IDs and derives fallback endpoints', async () => {
+    const { docker, sent } = client(() => [null, { ID: 'same-daemon' }]);
+    await expect(readDaemonId(docker)).resolves.toBe('same-daemon');
+    expect(sent[0].path).toBe('/info');
+    expect(dockerEndpoint(docker)).toContain('/nowhere.sock');
+    expect(dockerEndpoint(new Dockerode({ host: 'remote.host', port: 2375 }))).toContain(
+      'remote.host',
+    );
+    expect(dockerEndpoint({} as Dockerode)).toBeUndefined();
+    await expect(readDaemonId(client(() => [null, {}]).docker)).resolves.toBeUndefined();
   });
 });

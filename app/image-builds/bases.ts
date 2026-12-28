@@ -24,9 +24,13 @@ export interface Platform {
 }
 
 /** The repo digest the local image called `reference` carries for that repository. */
-async function localDigest(docker: Dockerode, reference: string): Promise<string | null> {
+async function localDigest(
+  docker: Dockerode,
+  reference: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
   try {
-    const image = await inspectImage(docker, reference);
+    const image = await inspectImage(docker, reference, signal);
     const match = image?.RepoDigests?.find((entry) => sameRepository(entry, reference));
     const digest = match?.slice(match.indexOf('@') + 1);
     return digest && DIGEST.test(digest) ? digest : null;
@@ -41,6 +45,7 @@ export async function collectBases(
   resolved: readonly ResolvedBase[],
   instructions: readonly Instruction[],
   buildArgs: Readonly<Record<string, string>>,
+  signal?: AbortSignal,
 ): Promise<BuildBase[]> {
   const found =
     builder === 'buildkit'
@@ -51,13 +56,14 @@ export async function collectBases(
         }));
   const bases = new Map<string, BuildBase>();
   for (const entry of found) {
+    signal?.throwIfAborted();
     const parsed = parseReference(entry.reference);
     const reference = canonicalName(entry.reference);
     if (!parsed || !reference) {
       continue;
     }
     const pinned = parsed.digest ?? null;
-    const digest = pinned ?? entry.digest ?? (await localDigest(docker, reference));
+    const digest = pinned ?? entry.digest ?? (await localDigest(docker, reference, signal));
     bases.set(reference, {
       reference,
       digest,

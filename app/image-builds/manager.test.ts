@@ -24,10 +24,13 @@ vi.mock('../log/index.js', () => ({
 vi.mock('../api/audit-events.js', () => ({ recordAuditEvent: vi.fn() }));
 vi.mock('./docker-api.js', () => ({
   cancelBuild: vi.fn(),
+  DOCKER_REQUEST_MS: 10_000,
+  dockerEndpoint: vi.fn(),
   inspectImage: vi.fn(),
   listImageUsers: vi.fn(),
   pingBuilder: vi.fn(),
   pushImage: vi.fn(),
+  readDaemonId: vi.fn(),
   removeImageName: vi.fn(),
   startBuild: vi.fn(),
   tagImage: vi.fn(),
@@ -158,6 +161,8 @@ beforeEach(() => {
   );
 
   vi.mocked(dockerApi.pingBuilder).mockResolvedValue('buildkit');
+  vi.mocked(dockerApi.dockerEndpoint).mockReturnValue(undefined);
+  vi.mocked(dockerApi.readDaemonId).mockResolvedValue(undefined);
   vi.mocked(dockerApi.startBuild).mockImplementation(async (_docker, query, context, signal) => {
     const stream = new PassThrough();
     builds.push({ query, context, stream });
@@ -273,6 +278,51 @@ describe('refusals', () => {
     expect(images.get('me/app:1')).toBe(IMAGE);
   });
 
+  test('rejects new work after shutdown', async () => {
+    await manager.shutdown();
+    await expect(manager.start(request(), 'a')).rejects.toMatchObject({ status: 503 });
+  });
+
+  test('builds through a proxy without daemon metadata while a second host connects', async () => {
+    watchers['docker.two'] = { type: 'docker', name: 'two', dockerApi: {} };
+    const ready = Promise.withResolvers<void>();
+    watchers['docker.two'].ensureRemoteAuthHeaders = () => ready.promise;
+    const second = manager.start(request({ hostId: 'docker.two', tag: 'me/b:1' }), 'b');
+    vi.mocked(dockerApi.readDaemonId).mockRejectedValueOnce(new Error('info denied'));
+    try {
+      await expect(build()).resolves.toMatchObject({ status: 'succeeded' });
+    } finally {
+      ready.resolve();
+    }
+    const other = await second;
+    await expect(settle(other.id)).resolves.toMatchObject({ status: 'succeeded' });
+  });
+
+  test('rejects builds through two watcher aliases for one daemon', async () => {
+    buildEvents = undefined;
+    watchers['docker.alias'] = { type: 'docker', name: 'alias', dockerApi: {} };
+    vi.mocked(dockerApi.readDaemonId).mockResolvedValue('engine');
+    await manager.start(request(), 'a');
+    await expect(manager.start(request({ hostId: 'docker.alias' }), 'b')).rejects.toMatchObject({
+      code: 'image-build-busy',
+    });
+  });
+
+  test('releases the host after a Docker preflight stops answering', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(dockerApi.pingBuilder).mockReturnValueOnce(new Promise(() => undefined));
+      const refused = expect(manager.start(request(), 'admin')).rejects.toMatchObject({
+        status: 503,
+      });
+      await vi.advanceTimersByTimeAsync(dockerApi.DOCKER_REQUEST_MS);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect(build()).resolves.toMatchObject({ status: 'succeeded' });
+  });
+
   test('runs one operation per host and two in all', async () => {
     buildEvents = undefined;
     for (const name of ['two', 'three']) {
@@ -291,6 +341,16 @@ describe('refusals', () => {
 });
 
 describe('building', () => {
+  test('removes the owned tag when the stream drops before reporting the image ID', async () => {
+    buildEvents = undefined;
+    const started = await manager.start(request(), 'admin');
+    await vi.waitFor(() => expect(builds).toHaveLength(1));
+    expect(images.has(`drydock-build:${started.id}`)).toBe(true);
+    builds[0].stream.destroy(new Error('Docker connection dropped'));
+    await expect(settle(started.id)).resolves.toMatchObject({ status: 'failed', imageId: null });
+    expect(images.has(`drydock-build:${started.id}`)).toBe(false);
+  });
+
   test('tags the built image under the asked name and remembers the run', async () => {
     const record = await build({
       source: {
@@ -631,7 +691,11 @@ describe('stopping', () => {
     const record = await settle(started.id);
 
     expect(record).toMatchObject({ status: 'cancelled', error: null });
-    expect(dockerApi.cancelBuild).toHaveBeenCalledWith(expect.anything(), started.id);
+    expect(dockerApi.cancelBuild).toHaveBeenCalledWith(
+      expect.anything(),
+      started.id,
+      expect.any(AbortSignal),
+    );
     expect(builds[0].stream.destroyed).toBe(true);
     expect(audits()).toEqual(['image-build-cancel info', 'image-build info']);
     expect(() => manager.cancel(started.id)).toThrow('Nothing is running');
@@ -639,6 +703,7 @@ describe('stopping', () => {
   });
 
   test('holds the host when the daemon cannot confirm', async () => {
+    vi.mocked(dockerApi.readDaemonId).mockResolvedValue('engine');
     vi.mocked(dockerApi.cancelBuild).mockRejectedValue(new Error('404'));
     const started = await running();
 
@@ -649,7 +714,7 @@ describe('stopping', () => {
     await expect(manager.start(request(), 'a')).rejects.toMatchObject({
       code: 'image-build-busy',
     });
-    vi.spyOn(Date, 'now').mockReturnValue(new Date().getTime() + CANCEL_HOLD_MS + 1);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + CANCEL_HOLD_MS + 1);
     await expect(manager.start(request(), 'a')).resolves.toMatchObject({ status: 'queued' });
     vi.mocked(Date.now).mockRestore();
   });
@@ -771,14 +836,31 @@ describe('stopping', () => {
     await expect(done).resolves.toBeUndefined();
   });
 
-  test('marks what a previous run left open', async () => {
+  test('retries interrupted cleanup on the matching host and accepts a missing name', async () => {
     const record = await build();
-    store.insertBuild({ ...record, id: 'left', status: 'running' });
+    store.insertBuild({ ...record, id: 'retry', status: 'running', bases: [] });
+    manager.recover();
+    watchers['docker.two'] = { type: 'docker', name: 'two', dockerApi: {} };
+    const remove = vi.mocked(dockerApi.removeImageName).mockClear();
+    await manager.checkBases(watchers['docker.two']);
+    expect(remove).not.toHaveBeenCalled();
+    remove.mockRejectedValueOnce(new Error('busy')).mockRejectedValueOnce({ statusCode: 404 });
+    for (let i = 0; i < 3; i++) await manager.checkBases(watchers['docker.local']);
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  test('cleans the owned name of an interrupted build on the next host scan', async () => {
+    const record = await build();
+    store.insertBuild({ ...record, id: 'left', status: 'running', bases: [] });
+    images.set('drydock-build:left', IMAGE);
 
     manager.recover();
     manager.recover();
 
     expect(store.getBuild('left')?.status).toBe('interrupted');
+    await manager.checkBases(watchers['docker.local']);
+    expect(images.has('drydock-build:left')).toBe(false);
+    expect(images.get(record.tag)).toBe(IMAGE);
 
     store.clearCollectionForTesting();
     expect(() => manager.recover()).not.toThrow();
@@ -800,6 +882,28 @@ describe('pushing', () => {
     await vi.waitFor(() => expect(manager.journal(buildId)).toBeUndefined());
     return store.listPushes(buildId).find((entry) => entry.id === started.id);
   }
+
+  test('keeps a build from being deleted during push preflight', async () => {
+    const record = await build();
+    const originalLogin = registries['custom.main'].getAuthPull!;
+    const pause = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    registries['custom.main'].getAuthPull = async (input) => {
+      asked.resolve();
+      await pause.promise;
+      return originalLogin(input);
+    };
+    const starting = manager.push(record.id, push(), 'admin');
+    await asked.promise;
+    try {
+      expect(() => manager.remove(record.id)).toThrow('The build is running');
+    } finally {
+      pause.resolve();
+    }
+    await starting;
+    await vi.waitFor(() => expect(manager.journal(record.id)).toBeUndefined());
+    expect(store.listPushes(record.id)[0]?.status).toBe('succeeded');
+  });
 
   test('pushes the built image under the registry host', async () => {
     const record = await build();

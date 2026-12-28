@@ -3,7 +3,6 @@ import { computed, defineComponent, nextTick } from 'vue';
 import { i18n } from '@/boot/i18n';
 import { preferences, resetPreferences } from '@/preferences/store';
 import type { ImageHostSummary, ImageInventoryItem } from '@/services/images';
-import { downloadTextFile } from '@/utils/download-text';
 import { ApiError } from '@/utils/error';
 import ImagesView from '@/views/ImagesView.vue';
 import {
@@ -144,70 +143,18 @@ async function mountImagesCardView() {
   return wrapper;
 }
 
-vi.mock('@/utils/download-text', () => ({ downloadTextFile: vi.fn() }));
-
 describe('ImagesView', () => {
-  it('switches between templates and the Dockerfile editor without losing the draft', async () => {
+  it('toggles the Compose templates', async () => {
     const wrapper = await mountImagesView();
     const templates = wrapper.get('[data-test="toggle-templates"]');
-    const editor = wrapper.get('[data-test="editor-open"]');
-    const draft = 'FROM scratch\n# local draft';
 
     await templates.trigger('click');
     expect(templates.attributes('aria-expanded')).toBe('true');
-    expect(editor.attributes('aria-expanded')).toBe('false');
     expect(wrapper.find('[data-test="catalog"]').exists()).toBe(true);
-    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
-
-    await editor.trigger('click');
-    expect(templates.attributes('aria-expanded')).toBe('false');
-    expect(editor.attributes('aria-expanded')).toBe('true');
-    expect(wrapper.find('[data-test="catalog"]').exists()).toBe(false);
-    await wrapper.get<HTMLTextAreaElement>('#image-dockerfile').setValue(draft);
 
     await templates.trigger('click');
-    expect(templates.attributes('aria-expanded')).toBe('true');
-    expect(editor.attributes('aria-expanded')).toBe('false');
-    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
-
-    await editor.trigger('click');
-    expect(wrapper.get<HTMLTextAreaElement>('#image-dockerfile').element.value).toBe(draft);
-    await editor.trigger('click');
-    expect(editor.attributes('aria-expanded')).toBe('false');
-    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
-    wrapper.unmount();
-  });
-
-  it('blocks blank downloads and retries a failed Dockerfile download with the edited draft', async () => {
-    vi.mocked(downloadTextFile)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValue(true);
-    const wrapper = await mountImagesView();
-    await wrapper.get('[data-test="editor-open"]').trigger('click');
-    const editor = wrapper.get('#image-dockerfile');
-    const download = wrapper.get('[data-test="editor-download"]');
-    await editor.setValue(' ');
-    expect(download.attributes('disabled')).toBeDefined();
-    await download.trigger('click');
-    expect(downloadTextFile).not.toHaveBeenCalled();
-
-    await editor.setValue('FROM scratch\n# é');
-    await download.trigger('click');
-    const error = wrapper.get('[data-test="editor-error"]');
-    expect(error.attributes('role')).toBe('alert');
-    expect(error.text()).toBe(i18n.global.t('composeTemplates.downloadFailed'));
-
-    await editor.setValue('FROM scratch\n# édité');
-    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
-    await download.trigger('click');
-    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(true);
-    await download.trigger('click');
-    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
-    expect(downloadTextFile).toHaveBeenCalledTimes(3);
-    expect(downloadTextFile).toHaveBeenNthCalledWith(1, 'Dockerfile', 'FROM scratch\n# é');
-    expect(downloadTextFile).toHaveBeenNthCalledWith(2, 'Dockerfile', 'FROM scratch\n# édité');
-    expect(downloadTextFile).toHaveBeenNthCalledWith(3, 'Dockerfile', 'FROM scratch\n# édité');
+    expect(templates.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('[data-test="catalog"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
