@@ -165,6 +165,10 @@ function createExecutor(overrides = {}) {
 }
 
 /** What recovery finds when both containers of an interrupted update are still there. */
+const dockerWithRunningContainers = {
+  getContainer: () => ({ inspect: async () => ({ State: { Running: true } }) }),
+};
+
 function foundReplacement(Id = 'new-container-id') {
   return {
     container: {},
@@ -373,6 +377,7 @@ describe('ContainerUpdateExecutor', () => {
     mockGetInProgressOperationByContainerId.mockReturnValue(pending);
 
     const executor = createExecutor();
+    executor.postStartLivenessGraceMs = 1;
     vi.spyOn(executor, 'inspectContainerByIdentifier')
       .mockResolvedValueOnce(foundReplacement('current-container-id'))
       .mockResolvedValueOnce(foundRenamedOld);
@@ -380,7 +385,7 @@ describe('ContainerUpdateExecutor', () => {
     const log = createLog();
 
     await executor.reconcileInProgressContainerUpdateOperation(
-      { getContainer: vi.fn() },
+      dockerWithRunningContainers,
       createContainer({ id: 'current-container-id' }),
       log,
     );
@@ -420,6 +425,7 @@ describe('ContainerUpdateExecutor', () => {
     mockGetInProgressOperationByContainerIdentity.mockReturnValue(pending);
 
     const executor = createExecutor();
+    executor.postStartLivenessGraceMs = 1;
     vi.spyOn(executor, 'inspectContainerByIdentifier')
       .mockResolvedValueOnce(foundReplacement('replacement-container-id'))
       .mockResolvedValueOnce(foundRenamedOld);
@@ -427,7 +433,7 @@ describe('ContainerUpdateExecutor', () => {
     const log = createLog();
 
     await executor.reconcileInProgressContainerUpdateOperation(
-      { getContainer: vi.fn() },
+      dockerWithRunningContainers,
       createContainer({
         id: 'replacement-container-id',
         image: { name: 'ghcr.io/acme/web', tag: { value: '1.0.1' } },
@@ -560,13 +566,14 @@ describe('ContainerUpdateExecutor', () => {
     mockGetInProgressOperationByContainerIdentity.mockReturnValue(pending);
 
     const executor = createExecutor();
+    executor.postStartLivenessGraceMs = 1;
     vi.spyOn(executor, 'inspectContainerByIdentifier')
       .mockResolvedValueOnce(foundReplacement())
       .mockResolvedValueOnce(foundRenamedOld);
     vi.spyOn(executor, 'stopAndRemoveContainerBestEffort').mockResolvedValueOnce(false);
 
     await executor.reconcileInProgressContainerUpdateOperation(
-      { getContainer: vi.fn() },
+      dockerWithRunningContainers,
       createContainer(),
       createLog(),
     );
@@ -593,13 +600,14 @@ describe('ContainerUpdateExecutor', () => {
     mockGetInProgressOperationByContainerIdentity.mockReturnValue(pending);
 
     const executor = createExecutor();
+    executor.postStartLivenessGraceMs = 1;
     vi.spyOn(executor, 'inspectContainerByIdentifier')
       .mockResolvedValueOnce(foundReplacement())
       .mockResolvedValueOnce(foundRenamedOld);
     vi.spyOn(executor, 'stopAndRemoveContainerBestEffort').mockResolvedValueOnce(true);
 
     await executor.reconcileInProgressContainerUpdateOperation(
-      { getContainer: vi.fn() },
+      dockerWithRunningContainers,
       createContainer(),
       createLog(),
     );

@@ -1,4 +1,5 @@
 import { getErrorMessage } from '../../../util/error.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 
 /**
  * Containers that borrow another container's namespace or volumes
@@ -77,13 +78,17 @@ async function inspectListedContainer(
   dockerApi: SharedNamespaceDockerApi,
   id: string,
 ): Promise<SharedNamespaceContainerSpec | undefined> {
-  const inspect = async () => (await dockerApi.getContainer(id)).inspect();
+  const inspect = async () =>
+    readWithDeadline((await dockerApi.getContainer(id)).inspect(), 'inspect');
   try {
     try {
       return await inspect();
     } catch (error: unknown) {
       if (isContainerGoneError(error)) {
         return undefined;
+      }
+      if ((error as { statusCode?: unknown } | undefined)?.statusCode === 504) {
+        throw error;
       }
       return await inspect();
     }
@@ -181,8 +186,13 @@ export async function recreateSharedNamespaceDependents(options: {
   let ownerNewId: string;
   const specs = new Map<string, SharedNamespaceContainerSpec>();
   try {
-    ownerNewId = (await (await dockerApi.getContainer(containerName)).inspect()).Id;
-    for (const { Id, Names } of await dockerApi.listContainers({ all: true })) {
+    const owner = await dockerApi.getContainer(containerName);
+    ownerNewId = (await readWithDeadline(owner.inspect(), 'inspect')).Id;
+    const listed = await readWithDeadline(
+      dockerApi.listContainers({ all: true }),
+      'container listing',
+    );
+    for (const { Id, Names } of listed) {
       if (Id === previousContainerId || Id === ownerNewId) {
         continue;
       }

@@ -20,6 +20,7 @@ import {
 } from './compose-inline-configs.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import type { PostPullHookOptions } from './UpdateLifecycleExecutor.js';
@@ -182,27 +183,25 @@ function unknownReplacement(error: unknown): ReplacementVerdict {
   return { action: 'unknown', reason: getErrorMessage(error) };
 }
 
-/** An inspect that never answers must not hold up startup. */
-async function inspectWithDeadline(handle: DockerContainerHandle): Promise<ContainerInspection> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          // The status of a gateway timeout, so callers treat it as unanswered.
-          Object.assign(
-            new Error(`inspect did not answer within ${RECOVERY_INSPECT_TIMEOUT_MS}ms`),
-            { statusCode: 504 },
-          ),
-        ),
-      RECOVERY_INSPECT_TIMEOUT_MS,
-    );
-  });
-  try {
-    return await Promise.race([handle.inspect(), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+function inspectWithDeadline(handle: DockerContainerHandle): Promise<ContainerInspection> {
+  return readWithDeadline(handle.inspect(), 'inspect');
+}
+
+/** Inspects that remember a failure, for checks that tolerate one and carry on. */
+type InspectSamples = { inspect: () => Promise<ContainerInspection>; error?: unknown };
+
+function sampleContainer(handle: DockerContainerHandle): InspectSamples {
+  const samples: InspectSamples = {
+    inspect: async () => {
+      try {
+        return await inspectWithDeadline(handle);
+      } catch (error: unknown) {
+        samples.error = error;
+        throw error;
+      }
+    },
+  };
+  return samples;
 }
 
 function getErrorStatusCode(error: unknown): unknown {
@@ -506,7 +505,6 @@ const DEFERRED_RECONCILIATION_DELAY_MS = 10_000;
 /** About 30 minutes of retries; after that the active-operation TTL closes the row. */
 const MAX_DEFERRED_RECONCILIATION_ATTEMPTS = 180;
 const ROLLBACK_SETTLE_MS = 2_000;
-const RECOVERY_INSPECT_TIMEOUT_MS = 30_000;
 /** Docker's stop grace period when the container sets none. */
 const DEFAULT_STOP_GRACE_SECONDS = 10;
 /** Phases written before the replacement is ever started. */
@@ -953,15 +951,21 @@ class ContainerUpdateExecutor {
     const oldWasStopped = pending.oldContainerWasRunning === false;
     const status = inspection.State?.Status;
     if (oldWasStopped && (status === 'created' || status === 'exited')) {
-      return FORWARD;
+      // Its inline configs are copied before new-created is recorded.
+      return pending.phase === 'renamed'
+        ? rejectReplacement('the replacement was not finished')
+        : FORWARD;
     }
     if (pending.phase === 'health-gate-passed') {
+      // It passed then, but may have started crashing since.
       return isReplacementUp(inspection.State)
-        ? FORWARD
+        ? this.checkReplacementStaysUp(pending, replacement, logContainer)
         : this.resumeReplacement(pending, container, replacement, logContainer);
     }
     // A stopped container's update ends at new-created, so there the phase proves nothing.
-    if (!oldWasStopped && NEVER_STARTED_PHASES.has(pending.phase)) {
+    // It can be running from old-stopped: the start is only recorded afterwards.
+    const startedUnrecorded = pending.phase === 'old-stopped' && isReplacementUp(inspection.State);
+    if (!oldWasStopped && NEVER_STARTED_PHASES.has(pending.phase) && !startedUnrecorded) {
       return rejectReplacement('the replacement was never started');
     }
     return this.judgeLiveReplacement(pending, container, replacement, inspection, logContainer);
@@ -1058,17 +1062,21 @@ class ContainerUpdateExecutor {
     replacement: DockerContainerHandle,
     logContainer: ContainerUpdateLogger,
   ): Promise<ReplacementVerdict> {
-    const inspect = () => inspectWithDeadline(replacement);
+    const samples = sampleContainer(replacement);
     try {
       await verifyContainerStillRunning({
-        container: { inspect },
+        container: samples,
         containerName: pending.oldName!,
         graceMs: this.postStartLivenessGraceMs,
         logger: logContainer,
         sleep: this.sleep,
       });
-      // The liveness check tolerates an inspect error, so look once more.
-      return isReplacementUp((await inspect()).State)
+      // The liveness check tolerates a missed sample. The next step removes the
+      // old container, so here it leaves the question open.
+      if (samples.error) {
+        return this.judgeInspectError(samples.error);
+      }
+      return isReplacementUp((await samples.inspect()).State)
         ? FORWARD
         : rejectReplacement('the replacement is not running');
     } catch (error: unknown) {
@@ -1084,18 +1092,8 @@ class ContainerUpdateExecutor {
     replacement: DockerContainerHandle,
     logContainer: ContainerUpdateLogger,
   ): Promise<ReplacementVerdict> {
-    let inspectError: unknown;
-    const watched: DockerContainerHandle = {
-      ...replacement,
-      inspect: async () => {
-        try {
-          return await inspectWithDeadline(replacement);
-        } catch (error: unknown) {
-          inspectError = error;
-          throw error;
-        }
-      },
-    };
+    const samples = sampleContainer(replacement);
+    const watched: DockerContainerHandle = { ...replacement, inspect: samples.inspect };
     const markWaiting = (operationId: string) => {
       updateOperationStore.updateOperation(operationId, { phase: 'health-gate' });
     };
@@ -1110,8 +1108,8 @@ class ContainerUpdateExecutor {
       );
       return FORWARD;
     } catch (error: unknown) {
-      return inspectError && !this.isContainerNotFoundError(inspectError)
-        ? unknownReplacement(inspectError)
+      return samples.error && !this.isContainerNotFoundError(samples.error)
+        ? unknownReplacement(samples.error)
         : rejectReplacement(getErrorMessage(error));
     } finally {
       cancelHeartbeat();
@@ -1153,48 +1151,59 @@ class ContainerUpdateExecutor {
     start: () => Promise<void>,
     logContainer: ContainerUpdateLogger,
   ): Promise<void> {
-    const inspect = () => inspectWithDeadline(handle);
-    let running = false;
-    try {
-      running = (await inspect()).State?.Running === true;
-    } catch (error: unknown) {
-      logContainer.warn(
-        `Unable to inspect previous container ${containerName} during rollback (${getErrorMessage(error)})`,
-      );
+    const looksRunning = async () => {
+      try {
+        return (await inspectWithDeadline(handle)).State?.Running === true;
+      } catch (error: unknown) {
+        logContainer.warn(
+          `Unable to inspect previous container ${containerName} during rollback (${getErrorMessage(error)})`,
+        );
+        return false;
+      }
+    };
+    let running = await looksRunning();
+    if (running) {
+      // It may be on its way down from the update's own stop.
+      await this.sleep(ROLLBACK_SETTLE_MS);
+      running = await looksRunning();
     }
     if (!running) {
       await startUnlessAlreadyStarted(start);
     }
     if (this.postStartLivenessGraceMs > 0) {
-      await this.watchRestoredContainer({ inspect }, containerName, logContainer);
+      await this.watchRestoredContainer(handle, containerName, logContainer);
     } else {
       await this.sleep(ROLLBACK_SETTLE_MS);
     }
-    if (!isReplacementUp((await inspect()).State)) {
+    if (!isReplacementUp((await inspectWithDeadline(handle)).State)) {
       throw new Error(`Previous container ${containerName} is not running after the rollback`);
     }
   }
 
   private async watchRestoredContainer(
-    container: { inspect: () => Promise<ContainerInspection> },
+    handle: DockerContainerHandle,
     containerName: string,
     logger: ContainerUpdateLogger,
   ): Promise<void> {
     // A reused container can have restarted before, so only newer restarts count.
     let baselineRestartCount: number | undefined;
     try {
-      baselineRestartCount = (await container.inspect()).RestartCount as number | undefined;
+      baselineRestartCount = (await inspectWithDeadline(handle)).RestartCount as number | undefined;
     } catch {
       // The caller inspects again after the wait and decides on that.
     }
+    const samples = sampleContainer(handle);
     await verifyContainerStillRunning({
-      container,
+      container: samples,
       containerName,
       graceMs: Math.max(this.postStartLivenessGraceMs, ROLLBACK_SETTLE_MS),
       logger,
       sleep: this.sleep,
       baselineRestartCount,
     });
+    if (isOutcomeUnknown(samples.error)) {
+      throw samples.error;
+    }
   }
 
   private async restoreInterruptedUpdate(

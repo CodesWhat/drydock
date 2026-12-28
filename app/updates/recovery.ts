@@ -187,6 +187,9 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
             recoveryLog,
             operation.id,
           ),
+        // A self-update can hold the lifecycle gate until the API is up to end
+        // it, and the API only starts after this.
+        { skipLifecycleGate: true },
       );
       // Docker could not be read: the trigger scheduled another attempt and the row stays open.
       if (outcome === 'deferred') {

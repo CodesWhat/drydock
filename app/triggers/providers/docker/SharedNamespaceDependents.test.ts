@@ -370,3 +370,58 @@ describe('recreateSharedNamespaceDependents', () => {
     expect(log.warn).toHaveBeenCalledWith(message);
   });
 });
+
+describe('a Docker API that stops answering', () => {
+  const OTHER_ID = 'c'.repeat(64);
+  const hang = () => new Promise<never>(() => {});
+
+  function setup() {
+    vi.useFakeTimers();
+    const api = createApi({
+      owner: { Id: NEW_ID, Name: '/vpn' },
+      other: { Id: OTHER_ID, Name: '/other' },
+    });
+    const run = async () => {
+      const result = recreateSharedNamespaceDependents({
+        dockerApi: api,
+        previousContainerId: OLD_ID,
+        containerName: 'vpn',
+        logContainer: { info: vi.fn(), warn: vi.fn() },
+        recreateDependent: vi.fn(),
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      return result;
+    };
+    return { api, run };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('reports a container that never answers, without asking it twice', async () => {
+    const { api, run } = setup();
+    const inspect = vi.fn(hang);
+    const real = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((id) =>
+      id === OTHER_ID ? ({ inspect } as never) : real(id),
+    );
+
+    const { failures, unchecked } = await run();
+
+    expect(failures).toEqual([]);
+    expect(unchecked).toEqual([expect.stringContaining('inspect did not answer within 30000ms')]);
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  test('gives up when the listing never answers', async () => {
+    const { api, run } = setup();
+    api.listContainers.mockImplementation(hang);
+
+    const { unchecked } = await run();
+
+    expect(unchecked).toEqual([
+      expect.stringContaining('container listing did not answer within 30000ms'),
+    ]);
+  });
+});

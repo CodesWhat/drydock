@@ -1005,6 +1005,7 @@ describe('recoverQueuedOperationsOnStartup', () => {
           release = resolve;
         }),
     );
+    await vi.waitFor(() => expect(release).toBeDefined());
 
     const recovery = recoverInProgressOperationsOnStartup();
     await new Promise((resolve) => setImmediate(resolve));
@@ -1014,6 +1015,37 @@ describe('recoverQueuedOperationsOnStartup', () => {
     await held;
     await expect(recovery).resolves.toEqual({ reconciled: 1, abandoned: 0 });
     expect(reconcile).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not wait for a self-update that needs the API to end', async () => {
+    const container = { id: 'c-old', name: 'web', watcher: 'local' };
+    mockListActiveOperations.mockReturnValue([
+      { id: 'op-gate', status: 'in-progress', phase: 'renamed', containerName: 'web', container },
+    ]);
+    mockGetContainer.mockReturnValue(undefined);
+    mockFindDockerTriggerForContainer.mockReturnValue({
+      getWatcher: vi.fn(() => ({ dockerApi: {} })),
+      reconcileInProgressContainerUpdateOperation: vi.fn().mockResolvedValue(undefined),
+    });
+    mockGetOperationById.mockReturnValue({ id: 'op-gate', status: 'rolled-back' });
+    let release!: () => void;
+    const selfUpdate = withContainerUpdateLocks(
+      ['container:local:drydock'],
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      { exclusive: true },
+    );
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+      reconciled: 1,
+      abandoned: 0,
+    });
+
+    release();
+    await selfUpdate;
   });
 
   test('groups queued recovery by batch and supplies live dependency context', () => {
