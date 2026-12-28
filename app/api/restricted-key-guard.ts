@@ -40,6 +40,8 @@
  */
 
 import type { NextFunction, Request, Response } from 'express';
+import type { Container } from '../model/container.js';
+import type { ApiKeyRestrictions } from '../store/api-key.js';
 import * as storeContainer from '../store/container.js';
 import { containerInRestriction, getKeyRestrictions } from './api-key-restrictions.js';
 import { recordAuthzDenial } from './authz-denial.js';
@@ -129,6 +131,31 @@ function deny(req: Request, res: Response): void {
   sendErrorResponse(res, 403, RESTRICTED_KEY_DENIED_MESSAGE);
 }
 
+// List, detail and actions can all return runtime details. An unresolved name or
+// short ID is not enough to establish that a scoped key can see the owner.
+function scopeNetworkParents(res: Response, restrictions: ApiKeyRestrictions): void {
+  const send = res.json.bind(res);
+  function project(container: Container) {
+    const runtime = container.details;
+    if (!runtime?.networkParent) return container;
+    const owner = storeContainer.getContainer(runtime.networkParent);
+    if (
+      owner &&
+      owner.agent === container.agent &&
+      owner.watcher === container.watcher &&
+      containerInRestriction(owner, restrictions)
+    ) {
+      return container;
+    }
+    const { networkParent: _parent, ...details } = runtime;
+    return { ...container, details };
+  }
+  res.json = (body) => {
+    if (Array.isArray(body?.data)) return send({ ...body, data: body.data.map(project) });
+    return send(body?.details ? project(body) : body);
+  };
+}
+
 export function restrictedKeyGuard(req: Request, res: Response, next: NextFunction): void {
   const restrictions = getKeyRestrictions(req as PrincipalCarrier);
   if (restrictions === undefined) {
@@ -144,6 +171,7 @@ export function restrictedKeyGuard(req: Request, res: Response, next: NextFuncti
     if (!match) {
       continue;
     }
+    if (candidate.kind === 'list') scopeNetworkParents(res, restrictions);
     if (candidate.kind !== 'container') {
       next();
       return;
@@ -158,6 +186,7 @@ export function restrictedKeyGuard(req: Request, res: Response, next: NextFuncti
       sendErrorResponse(res, 404, CONTAINER_NOT_FOUND_MESSAGE);
       return;
     }
+    scopeNetworkParents(res, restrictions);
     next();
     return;
   }

@@ -420,6 +420,45 @@ describe('API key restrictions', () => {
   });
 
   describe('the other dimensions', () => {
+    test('a scoped response only names a visible network owner on the same host', async () => {
+      const details = { ports: [], volumes: [], env: [], networkParent: 'a2' };
+      const borrower = { watcher: 'prod', agent: 'edge-a', labels: { 'dd.group': 'media' } };
+      insert({ ...borrower, id: 'n1', name: 'hidden-owner', details });
+      insert({
+        ...borrower,
+        id: 'n2',
+        name: 'visible-owner',
+        details: { ...details, networkParent: 'a1' },
+      });
+      insert({
+        ...borrower,
+        id: 'n3',
+        name: 'other-host',
+        details: { ...details, networkParent: 'b1' },
+      });
+      insert({
+        ...borrower,
+        id: 'n4',
+        name: 'unknown-owner',
+        details: { ...details, networkParent: 'missing' },
+      });
+      const key = mintKey(['read'], { groups: ['media'] });
+      const { data } = (await (await call({ key }, '/containers')).json()) as {
+        data: { id: string }[];
+      };
+      for (const id of ['n1', 'n3', 'n4']) {
+        expect(data.find((row) => row.id === id)).toHaveProperty('details');
+        expect(data.find((row) => row.id === id)).not.toHaveProperty('details.networkParent');
+        const detail = await call({ key }, `/containers/${id}`);
+        expect(detail.status).toBe(200);
+        expect(await detail.json()).not.toHaveProperty('details.networkParent');
+      }
+      expect(data.find((row) => row.id === 'n2')).toHaveProperty('details.networkParent', 'a1');
+      expect(
+        await (await call({ key: mintKey(['read']) }, '/containers/n1')).json(),
+      ).toHaveProperty('details.networkParent', 'a2');
+    });
+
     test('a group restriction sees the containers filed under that group', async () => {
       const key = mintKey(['read'], { groups: ['media'] });
 
