@@ -140,7 +140,7 @@ describe('ThemeToggle', () => {
     mockThemeVariant.value = 'light';
     const wrapper = factory();
     const inner = wrapper.find('.theme-toggle-track');
-    expect(inner.attributes('style')).toContain('translateX(-0px)');
+    expect(inner.attributes('style')).toContain('translateX(0px)');
   });
 
   it('expands on mouseenter', async () => {
@@ -155,7 +155,7 @@ describe('ThemeToggle', () => {
     const wrapper = factory();
     await wrapper.find('.theme-toggle').trigger('mouseenter');
     const inner = wrapper.find('.theme-toggle-track');
-    expect(inner.attributes('style')).toContain('translateX(0)');
+    expect(inner.attributes('style')).toContain('translateX(0px)');
   });
 
   it('collapses on mouseleave', async () => {
