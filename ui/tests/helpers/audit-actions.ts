@@ -17,6 +17,7 @@ const backendAuditActions = {
   'scanner-asset-warm-succeeded': true,
   'scanner-asset-warm-failed': true,
   'agent-disconnect': true,
+  'gpu-threshold': true,
   'container-unhealthy': true,
   'container-stopped': true,
   'container-exited': true,

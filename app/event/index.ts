@@ -368,6 +368,32 @@ export interface AuthAbuseEventPayload {
   lockoutSeconds: number;
 }
 
+export interface GpuThresholdEventPayload {
+  /** `firing` when a value has stayed over its limit, `recovered` once it has stayed below. */
+  state: 'firing' | 'recovered';
+  /** `<source>:<uuid or index>`, or `<source>:` for the source itself. */
+  gpuId: string;
+  /** `GPU 0`, numbered as the exporter numbers it, or `GPU source nas`. */
+  gpuName: string;
+  model?: string;
+  host: string;
+  /** Name of the configured GPU source. */
+  source: string;
+  /** `source`: the exporter is not answering. `missing`: it answers without this GPU. */
+  metric: 'utilization' | 'memory' | 'temperature' | 'source' | 'missing';
+  /**
+   * Percent for utilization and memory, Celsius for temperature, and minutes for
+   * `source` and `missing`.
+   */
+  value: number;
+  limit: number;
+  forSeconds: number;
+  /** Why the source is not answering. */
+  reason?: string;
+  /** Names of the containers given this GPU. */
+  containers: string[];
+}
+
 export interface AgentVersionMismatchEventPayload {
   agentName: string;
   agentVersion: string;
@@ -503,6 +529,7 @@ const containerStateAlertHandlers = new Map<
   OrderedEventHandler<ContainerStateAlertEventPayload>
 >();
 const authAbuseHandlers = new Map<number, OrderedEventHandler<AuthAbuseEventPayload>>();
+const gpuThresholdHandlers = new Map<number, OrderedEventHandler<GpuThresholdEventPayload>>();
 const agentVersionMismatchHandlers = new Map<
   number,
   OrderedEventHandler<AgentVersionMismatchEventPayload>
@@ -841,6 +868,25 @@ export function registerAuthAbuse(
   options: EventHandlerRegistrationOptions = {},
 ): () => void {
   return registerOrderedEventHandler(authAbuseHandlers, handler, options);
+}
+
+/**
+ * Emit GpuThreshold event (a GPU value stayed over its limit, or came back).
+ * @param payload
+ */
+export async function emitGpuThreshold(payload: GpuThresholdEventPayload): Promise<void> {
+  await emitOrderedHandlers(gpuThresholdHandlers, payload);
+}
+
+/**
+ * Register to GpuThreshold event.
+ * @param handler
+ */
+export function registerGpuThreshold(
+  handler: OrderedEventHandlerFn<GpuThresholdEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(gpuThresholdHandlers, handler, options);
 }
 
 /**
@@ -1251,6 +1297,7 @@ registerAuditLogSubscriptions({
   registerMaturityGateCleared,
   registerContainerStateAlert,
   registerAgentDisconnected,
+  registerGpuThreshold,
   registerContainerAdded,
   registerContainerUpdated,
   registerContainerRemoved,
@@ -1284,6 +1331,7 @@ export function clearAllListenersForTests(): void {
   containerRollbackFailedHandlers.clear();
   containerStateAlertHandlers.clear();
   authAbuseHandlers.clear();
+  gpuThresholdHandlers.clear();
   agentVersionMismatchHandlers.clear();
   maturityGateClearedHandlers.clear();
   approvalPendingNotificationHandlers.clear();

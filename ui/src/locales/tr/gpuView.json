@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU’lar",
+    "utilization": "Kullanım",
+    "memory": "VRAM",
+    "temperature": "Sıcaklık",
+    "junction": "Bağlantı sıcaklığı",
+    "edge": "Kenar sıcaklığı",
+    "power": "Güç",
+    "encoder": "Kodlayıcı",
+    "decoder": "Kod çözücü",
+    "notReported": "Bildirilmedi",
+    "overLimit": "Sınır aşıldı",
+    "overCount": "{total} GPU’dan {count} tanesi bir sınırı aştı",
+    "withinLimits": "Tümü sınırlar içinde",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "{count} başka kapsayıcıyla paylaşılıyor",
+    "holding": "{memory} GPU belleği kullanıyor",
+    "restartFreesMemory": "Yeniden başlatma veya güncelleme bu belleği boşaltır.",
+    "peak": "24 sa. tepe değeri {value}, {time}",
+    "lastReading": "Son ölçüm {time}",
+    "missing": "GPU dışa aktarıcıda görünmüyor",
+    "historyRange": "GPU geçmişi aralığı",
+    "thisContainer": "Bu kapsayıcı",
+    "other": "Diğer",
+    "free": "Boş",
+    "setupGuide": "GPU kurulum kılavuzu",
+    "loadFailed": "GPU ölçümleri yüklenemedi",
+    "sources": "GPU dışa aktarıcıları",
+    "sourceError": "Dışa aktarıcıya erişilemiyor",
+    "checkSource": "Kaynağı kontrol et",
+    "sourceHelp": "Dışa aktarıcıyı ve Drydock bağlantısını kontrol edin.",
+    "noDevices": "Dışa aktarıcı çıktısında GPU bulunamadı",
+    "found": "{count} GPU bulundu",
+    "matched": "{count} kapsayıcı eşleşti",
+    "notMatched": "{count} eşleşmedi",
+    "updated": "Güncellendi {time}",
+    "unmatched": {
+      "no-source": "Bu ana bilgisayar için GPU dışa aktarıcısı yapılandırılmamış",
+      "unidentified": "GPU ataması bir cihazı tanımlamıyor",
+      "not-reported": "Atanan GPU dışa aktarıcı tarafından bildirilmedi"
+    },
+    "range": {
+      "1h": "1 sa.",
+      "24h": "24 sa."
+    }
+  }
+}

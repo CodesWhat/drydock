@@ -193,6 +193,15 @@ describe('persisted responsive layouts', () => {
     expect(layoutsOverlap(cards)).toBe(false);
   });
 
+  it('keeps the saved host card in place when adding GPU to a legacy layout', () => {
+    preferences.dashboard.gridLayouts = {
+      lg: [{ i: 'host-status', x: 0, y: 33, w: 4, h: 9 }],
+    };
+    const desktop = createState().responsiveLayouts.value.lg;
+    expect(findItem(desktop, 'host-status')).toMatchObject({ x: 0, y: 33 });
+    expect(findItem(desktop, 'gpu').y).toBeGreaterThanOrEqual(42);
+  });
+
   it('moves only widened cards past collisions and preserves unrelated tablet gaps', () => {
     preferences.dashboard.hiddenWidgets = ['stat-watchers', 'unknown-widget'];
     preferences.dashboard.gridLayouts = {

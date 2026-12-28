@@ -1131,3 +1131,24 @@ describe('legacy listener guard', () => {
     expect(warnMock).toHaveBeenCalledTimes(2);
   });
 });
+
+test('GPU threshold subscribers receive the metric only while registered', async () => {
+  const notify = vi.fn();
+  const stop = event.registerGpuThreshold(notify);
+  const reading = {
+    gpuId: 'nas:0',
+    gpuName: 'GPU 0',
+    host: 'local',
+    source: 'nas',
+    metric: 'temperature' as const,
+    value: 92,
+    limit: 90,
+    forSeconds: 30,
+    containers: ['web'],
+  };
+  await event.emitGpuThreshold({ ...reading, state: 'firing' });
+  stop();
+  await event.emitGpuThreshold({ ...reading, state: 'recovered', value: 70 });
+  expect(notify).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledWith({ ...reading, state: 'firing' });
+});

@@ -25,6 +25,8 @@ import * as backup from './backup.js';
 import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
 import * as credentialFingerprint from './credential-fingerprint.js';
+import * as gpuAlertState from './gpu-alert-state.js';
+import * as gpuHistory from './gpu-history.js';
 import * as groupPolicy from './group-policy.js';
 import * as imageBuild from './image-build.js';
 import * as labelOverride from './label-override.js';
@@ -253,6 +255,8 @@ function createCollections(): void {
   channelDigestHistory.createCollections(sqliteDb as Database);
   // Spec 7.3: every container write reads the group policy cache, so it is loaded before
   // anything below (startup repairs included) can write a container.
+  gpuAlertState.createCollections(sqliteDb as Database);
+  gpuHistory.createCollections(sqliteDb as Database);
   groupPolicy.createCollections(sqliteDb as Database);
   // Spec 7.5: likewise, every container write looks its label override scope up.
   labelOverride.createCollections(sqliteDb as Database);

@@ -220,6 +220,7 @@ export const DEFAULTS: PreferencesSchema = {
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'gpu',
     ],
     hiddenWidgets: ['stat-triggers', 'stat-watchers', 'recent-activity'],
     gridLayout: [],

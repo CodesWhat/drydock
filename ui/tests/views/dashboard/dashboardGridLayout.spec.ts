@@ -1,8 +1,11 @@
 import {
+  collapseUnavailableGpuRows,
   layoutsOverlap,
   packDashboardLayout,
+  placeGpuAfterUpdates,
   reorderDashboardLayout,
   resizeDashboardLayout,
+  restoreGpuSpace,
 } from '@/views/dashboard/dashboardGridLayout';
 import type { DashboardWidgetId } from '@/views/dashboard/dashboardTypes';
 import { DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS } from '@/views/dashboard/dashboardTypes';
@@ -17,6 +20,47 @@ const row: WidgetLayoutItem[] = [
 ];
 
 describe('dashboardGridLayout', () => {
+  it('closes only empty rows occupied by the unavailable GPU', () => {
+    const layout: WidgetLayoutItem[] = [
+      { i: 'gpu', x: 0, y: 13, w: 8, h: 12 },
+      { i: 'host-status', x: 8, y: 13, w: 4, h: 3 },
+      { i: 'security-overview', x: 0, y: 28, w: 12, h: 6 },
+      { i: 'recent-activity', x: 0, y: 40, w: 12, h: 6 },
+    ];
+    expect(collapseUnavailableGpuRows(layout, ['gpu', 'recent-activity'])).toEqual([
+      layout[0],
+      layout[1],
+      { ...layout[2], y: 19 },
+      layout[3],
+    ]);
+    expect(collapseUnavailableGpuRows(layout, [])).toBe(layout);
+    expect(collapseUnavailableGpuRows([layout[0], { ...layout[1], h: 12 }], ['gpu'])).toEqual([
+      layout[0],
+      { ...layout[1], h: 12 },
+    ]);
+  });
+
+  it.each([1, 2, 12])(
+    'restores the saved GPU without overlapping other widgets (%i columns)',
+    (columns) => {
+      const layout: WidgetLayoutItem[] = [
+        { i: 'recent-updates', x: 0, y: 0, w: columns, h: 10 },
+        { i: 'gpu', x: 0, y: 10, w: columns, h: 6 },
+        { i: 'security-overview', x: 0, y: 10, w: columns, h: 6 },
+        { i: 'recent-activity', x: 0, y: 10, w: columns, h: 6 },
+      ];
+      const visible = layout.filter(({ i }) => i !== 'recent-activity');
+      expect(restoreGpuSpace(layout, columns, ['recent-activity'])).toEqual([
+        layout[0],
+        layout[1],
+        { ...layout[2], y: 16 },
+        layout[3],
+      ]);
+      expect(restoreGpuSpace(visible, columns, ['gpu'])).toBe(visible);
+      expect(restoreGpuSpace(visible.slice(0, 2), columns, [])).toEqual(visible.slice(0, 2));
+    },
+  );
+
   it('packs items deterministically without collisions', () => {
     const packed = packDashboardLayout(
       [
@@ -67,6 +111,24 @@ describe('dashboardGridLayout', () => {
 
     expect(resized[0]).toMatchObject({ w: 6, h: 3 });
     expect(layoutsOverlap(resized)).toBe(false);
+  });
+
+  it('places a new configured GPU widget after updates on desktop and on a phone', () => {
+    const initial = createDefaultLayout();
+    for (const columns of [1, 12]) {
+      const placed = placeGpuAfterUpdates(initial, columns, DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
+      const visible = placed.filter(
+        (item) =>
+          !(DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS as readonly DashboardWidgetId[]).includes(item.i),
+      );
+      const updates = visible.find(({ i }) => i === 'recent-updates')!;
+      const gpu = visible.find(({ i }) => i === 'gpu')!;
+      expect(gpu).toMatchObject({ x: updates.x, y: updates.y + updates.h });
+      expect(layoutsOverlap(visible)).toBe(false);
+    }
+    expect(placeGpuAfterUpdates(initial, 12, ['gpu'])).toBe(initial);
+    expect(placeGpuAfterUpdates(initial, 12, ['recent-updates'])).toBe(initial);
+    expect(placeGpuAfterUpdates(row, 12, [])).toBe(row);
   });
 
   describe('placement contract', () => {

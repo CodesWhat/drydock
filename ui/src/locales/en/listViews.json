@@ -54,6 +54,7 @@
       "info": "Info"
     },
     "actions": {
+      "gpu-threshold": "GPU threshold",
       "webhook-watch": "Webhook Watch",
       "webhook-watch-container": "Webhook Container Watch",
       "webhook-update": "Webhook Update",
@@ -212,6 +213,10 @@
       "container-restart-loop": {
         "name": "Container Restart Loop",
         "description": "When a watched container keeps crashing and restarting"
+      },
+      "gpu-threshold": {
+        "name": "GPU threshold",
+        "description": "When a GPU stays over a limit or monitoring stops, and when it recovers"
       },
       "auth-abuse": {
         "name": "Repeated Failed Logins",

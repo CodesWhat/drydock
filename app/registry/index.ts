@@ -4,6 +4,7 @@
 
 import path from 'node:path';
 import * as autohealExecutor from '../autoheal/executor.js';
+import { shutdownGpuMonitoring } from '../gpu/service.js';
 import { shutdownImageBuilds } from '../image-builds/shutdown.js';
 import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
@@ -1250,6 +1251,7 @@ async function shutdown() {
   try {
     securityScheduler.shutdown();
     shutdownKevFeed();
+    shutdownGpuMonitoring();
     maturityScheduler.shutdown();
     autohealExecutor.shutdown();
     await shutdownImageBuilds();

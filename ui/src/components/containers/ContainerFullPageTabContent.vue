@@ -695,7 +695,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
         </div>
 
         <div v-if="activeDetailTab === 'stats'">
-          <ContainerStats :container-id="selectedContainer.id" />
+          <ContainerStats :container-id="selectedContainer.id" :gpu-assigned="Boolean(selectedContainer.details?.gpuVendors?.length)" />
         </div>
 
         <!-- Logs tab (full page) -->

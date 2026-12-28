@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU",
+    "utilization": "사용률",
+    "memory": "VRAM",
+    "temperature": "온도",
+    "junction": "접합부 온도",
+    "edge": "가장자리 온도",
+    "power": "전력",
+    "encoder": "인코더",
+    "decoder": "디코더",
+    "notReported": "보고되지 않음",
+    "overLimit": "한도 초과",
+    "overCount": "{total}개 중 {count}개 한도 초과",
+    "withinLimits": "모두 한도 이내",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "다른 컨테이너 {count}개와 공유",
+    "holding": "GPU 메모리 {memory} 사용 중",
+    "restartFreesMemory": "다시 시작하거나 업데이트하면 이 메모리가 해제됩니다.",
+    "peak": "24시간 최고 {value}, {time}",
+    "lastReading": "마지막 측정 {time}",
+    "missing": "내보내기 도구에서 GPU가 누락됨",
+    "historyRange": "GPU 기록 범위",
+    "thisContainer": "이 컨테이너",
+    "other": "기타",
+    "free": "여유",
+    "setupGuide": "GPU 설정 안내",
+    "loadFailed": "GPU 측정값을 불러올 수 없습니다",
+    "sources": "GPU 내보내기 도구",
+    "sourceError": "내보내기 도구에 연결할 수 없음",
+    "checkSource": "소스 확인",
+    "sourceHelp": "내보내기 도구와 Drydock 연결을 확인하세요.",
+    "noDevices": "내보내기 도구 출력에서 GPU를 찾지 못했습니다",
+    "found": "GPU {count}개 발견",
+    "matched": "컨테이너 {count}개 연결됨",
+    "notMatched": "{count}개 연결되지 않음",
+    "updated": "업데이트 {time}",
+    "unmatched": {
+      "no-source": "이 호스트에 GPU 내보내기 도구가 설정되지 않았습니다",
+      "unidentified": "GPU 할당으로 장치를 식별할 수 없습니다",
+      "not-reported": "내보내기 도구가 할당된 GPU를 보고하지 않았습니다"
+    },
+    "range": {
+      "1h": "1시간",
+      "24h": "24시간"
+    }
+  }
+}

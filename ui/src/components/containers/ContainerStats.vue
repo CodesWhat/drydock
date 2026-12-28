@@ -6,6 +6,7 @@ import { connectContainerStatsStream, getContainerStats } from '../../services/s
 import { buildSparklinePoints } from '../../utils/stats-sparkline';
 import { getUsageThresholdColor } from '../../utils/stats-thresholds';
 import { errorMessage } from '../../utils/error';
+import ContainerGpuStats from './ContainerGpuStats.vue';
 
 const SPARKLINE_WIDTH = 160;
 const SPARKLINE_HEIGHT = 34;
@@ -14,9 +15,11 @@ const props = withDefaults(
   defineProps<{
     containerId: string;
     compact?: boolean;
+    gpuAssigned?: boolean;
   }>(),
   {
     compact: false,
+    gpuAssigned: false,
   },
 );
 
@@ -461,5 +464,6 @@ onUnmounted(() => {
         </svg>
       </article>
     </div>
+    <ContainerGpuStats v-if="gpuAssigned" :container-id="containerId" />
   </div>
 </template>

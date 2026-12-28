@@ -168,21 +168,24 @@ function savedHiddenWidgets(): ReadonlySet<string> {
   return new Set(Array.isArray(hidden) ? hidden : DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
 }
 
-function repairWidenedCards(
-  hydrated: readonly WidgetLayoutItem[],
+function repairLayout(
   constrained: WidgetLayoutItem[],
+  needsPlacement: (item: WidgetLayoutItem, index: number) => boolean,
 ): WidgetLayoutItem[] {
   const hidden = savedHiddenWidgets();
   const placed: WidgetLayoutItem[] = [];
-  const widened: WidgetLayoutItem[] = [];
+  const displaced: WidgetLayoutItem[] = [];
   for (const [index, item] of constrained.entries()) {
     if (hidden.has(item.i)) continue;
-    if (item.w > hydrated[index]!.w) widened.push(item);
+    if (needsPlacement(item, index)) displaced.push(item);
     else placed.push(item);
   }
 
   const repaired = new Map<DashboardWidgetId, WidgetLayoutItem>();
-  for (const item of widened.sort((left, right) => left.y - right.y || left.x - right.x)) {
+  for (const item of displaced.sort(
+    (left, right) =>
+      Number(left.i === 'gpu') - Number(right.i === 'gpu') || left.y - right.y || left.x - right.x,
+  )) {
     // Search from the saved row. All other cards keep their saved coordinates.
     let y = item.y;
     const blockers = placed
@@ -236,7 +239,13 @@ function hydrateLayout(
   }
 
   const constrained = applyConstraints(hydrated, breakpoint);
-  return breakpoint === 'md' ? repairWidenedCards(hydrated, constrained) : constrained;
+  // An older layout can already have a card in the GPU's default position.
+  return repairLayout(
+    constrained,
+    (item, index) =>
+      (item.i === 'gpu' && !persisted.has('gpu')) ||
+      (breakpoint === 'md' && item.w > hydrated[index]!.w),
+  );
 }
 
 function loadPersistedLayouts(order: readonly DashboardWidgetId[]): ResponsiveWidgetLayouts {

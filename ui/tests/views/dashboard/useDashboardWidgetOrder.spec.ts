@@ -311,6 +311,7 @@ describe('useDashboardWidgetOrder', () => {
       'stat-approvals',
       'update-breakdown',
       'recent-updates',
+      'gpu',
       'security-overview',
       'resource-usage',
       'host-status',
@@ -556,6 +557,41 @@ describe('useDashboardWidgetOrder', () => {
     }
   });
 
+  it('loads the breakpoint without saving the default layout as a customization', async () => {
+    vi.useFakeTimers();
+    const { state, wrapper } = await mountWidgetOrderComposable();
+    try {
+      state.onBreakpointChanged('sm');
+      await nextTick();
+      vi.advanceTimersByTime(300);
+      expect(state.currentBreakpoint.value).toBe('sm');
+      expect(preferences.dashboard.gridLayouts.sm).toBeUndefined();
+      expect(preferences.dashboard.gridLayout).toEqual([]);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('saves an outstanding layout edit for the old breakpoint before resizing', async () => {
+    vi.useFakeTimers();
+    const { state, wrapper } = await mountWidgetOrderComposable();
+    try {
+      state.layout.value = state.layout.value.map((item, index) =>
+        index === 0 ? { ...item, x: 1 } : item,
+      );
+      await nextTick();
+      state.onBreakpointChanged('sm');
+      await nextTick();
+      vi.advanceTimersByTime(300);
+      expect(preferences.dashboard.gridLayouts.lg?.[0]?.x).toBe(1);
+      expect(preferences.dashboard.gridLayouts.sm).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('debounces position/size persistence when layout changes without order change', async () => {
     vi.useFakeTimers();
     const { state } = await mountWidgetOrderComposable();
@@ -765,6 +801,7 @@ describe('useDashboardWidgetOrder', () => {
       'stat-registries',
       'stat-approvals',
       'recent-updates',
+      'gpu',
       'security-overview',
       'stat-containers',
       'resource-usage',

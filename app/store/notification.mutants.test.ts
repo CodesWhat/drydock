@@ -84,6 +84,13 @@ const EXPECTED_DEFAULTS: [string, string, boolean, boolean, string][] = [
     'When failed logins lock out an account or a source address',
   ],
   [
+    'gpu-threshold',
+    'GPU Threshold',
+    false,
+    false,
+    'When a GPU stays over a limit or stops being monitored, and when it recovers',
+  ],
+  [
     'agent-version-mismatch',
     'Agent Version Mismatch',
     false,
