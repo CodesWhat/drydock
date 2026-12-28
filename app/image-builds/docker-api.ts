@@ -223,7 +223,10 @@ export function pushImage(
     file: Buffer.alloc(0),
     headers: {
       ...getModem(docker).headers,
-      'X-Registry-Auth': Buffer.from(JSON.stringify(login)).toString('base64url'),
+      'X-Registry-Auth': Buffer.from(JSON.stringify(login))
+        .toString('base64')
+        .replaceAll('+', '-')
+        .replaceAll('/', '_'),
     },
     abortSignal: signal,
     isStream: true,

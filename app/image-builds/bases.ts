@@ -43,8 +43,10 @@ export async function collectBases(
   docker: Dockerode,
   builder: BuilderKind,
   resolved: readonly ResolvedBase[],
-  instructions: readonly Instruction[],
-  buildArgs: Readonly<Record<string, string>>,
+  {
+    instructions,
+    buildArgs,
+  }: { instructions: readonly Instruction[]; buildArgs: Readonly<Record<string, string>> },
   signal?: AbortSignal,
 ): Promise<BuildBase[]> {
   const found =

@@ -177,14 +177,9 @@ function readGitUrl(value: unknown): string {
   } catch {
     return fail('Git url is not a valid URL');
   }
-  if (
-    !raw.startsWith('https://') ||
-    /[\s\\?#]/.test(raw) ||
-    CONTROL.test(raw) ||
-    url.username !== '' ||
-    url.password !== '' ||
-    !url.pathname.endsWith('.git')
-  ) {
+  const hasCredentials = url.username !== '' || url.password !== '';
+  const invalidUrl = !raw.startsWith('https://') || /[\s\\?#]/.test(raw) || CONTROL.test(raw);
+  if (invalidUrl || hasCredentials || !url.pathname.endsWith('.git')) {
     fail('Git url must be an https URL ending in .git with no user, query or fragment');
   }
   return url.href;

@@ -417,13 +417,19 @@ export class BuildManager {
       const record = this.createRecord(request, watcher, builder, actor, parentId);
       store.insertBuild(record);
       slot.buildId = record.id;
-      const operation = this.open('build', record.id, record, slot, watcher.dockerApi, [
-        ...Object.values(request.buildArgs),
-        ...request.secrets.map((secret) => secret.value),
-        ...(request.gitAuth
-          ? [request.gitAuth.password, gitHeader(request.gitAuth).slice('basic '.length)]
-          : []),
-      ]);
+      const operation = this.open(
+        { kind: 'build', id: record.id },
+        record,
+        slot,
+        watcher.dockerApi,
+        [
+          ...Object.values(request.buildArgs),
+          ...request.secrets.map((secret) => secret.value),
+          ...(request.gitAuth
+            ? [request.gitAuth.password, gitHeader(request.gitAuth).slice('basic '.length)]
+            : []),
+        ],
+      );
       this.launch(operation, () => this.runBuild(operation, record, request, watcher));
       return record;
     } catch (error: unknown) {
@@ -487,8 +493,7 @@ export class BuildManager {
   }
 
   private open(
-    kind: Operation['kind'],
-    id: string,
+    { kind, id }: Pick<Operation, 'kind' | 'id'>,
     build: BuildRecord,
     slot: BuildSlot,
     docker: Dockerode,
@@ -603,6 +608,23 @@ export class BuildManager {
     }
   }
 
+  private async cleanupFailedBuild(
+    operation: Operation,
+    record: BuildRecord,
+    output: BuildOutput | undefined,
+  ) {
+    const { docker } = operation;
+    // Docker can commit the owned name before sending the final image ID.
+    let retry = operation.unconfirmed || !output?.imageId;
+    try {
+      await this.cleanupOwnedImage(docker, record.id);
+    } catch (error: unknown) {
+      retry = true;
+      log.warn(`Unable to remove the build name of ${record.id} (${getErrorMessage(error)})`);
+    }
+    if (retry) this.deferCleanup(record);
+  }
+
   private async runBuild(
     operation: Operation,
     record: BuildRecord,
@@ -611,12 +633,7 @@ export class BuildManager {
   ): Promise<void> {
     const { journal, docker } = operation;
     const { builder } = record;
-    // Held in memory for this build only.
-    const secrets = new Map(request.secrets.map(({ id, value }) => [id, Buffer.from(value)]));
-    if (request.gitAuth && request.source.type === 'git') {
-      const { host } = new URL(request.source.url);
-      secrets.set(`GIT_AUTH_HEADER.${host}`, Buffer.from(gitHeader(request.gitAuth)));
-    }
+    const secrets = buildSecrets(request);
     let session: BuildSession | undefined;
     let output: BuildOutput | undefined;
     let requestedDockerBuild = false;
@@ -662,8 +679,7 @@ export class BuildManager {
         docker,
         builder,
         output.bases,
-        instructions,
-        request.buildArgs,
+        { instructions, buildArgs: request.buildArgs },
         operation.abort.signal,
       );
       this.throwIfStopped(operation);
@@ -690,15 +706,7 @@ export class BuildManager {
       await operation.stopping;
       output?.finish(true);
       if (requestedDockerBuild) {
-        // Docker can commit the owned name before sending the final image ID.
-        let retry = operation.unconfirmed || !output?.imageId;
-        try {
-          await this.cleanupOwnedImage(docker, record.id);
-        } catch (error: unknown) {
-          retry = true;
-          log.warn(`Unable to remove the build name of ${record.id} (${getErrorMessage(error)})`);
-        }
-        if (retry) this.deferCleanup(record);
+        await this.cleanupFailedBuild(operation, record, output);
       }
       const outcome = this.outcomeOf(operation, error);
       if (outcome.error !== null) {
@@ -990,7 +998,7 @@ export class BuildManager {
         finishedAt: null,
       };
       store.insertPush(push);
-      const operation = this.open('push', push.id, build, slot, docker, [
+      const operation = this.open({ kind: 'push', id: push.id }, build, slot, docker, [
         ...Object.values(build.argValues ?? {}),
         login.password,
       ]);
@@ -1116,6 +1124,13 @@ export class BuildManager {
     return this.operations.get(buildId)?.journal;
   }
 
+  private pushReason(pushes: readonly BuildPush[]) {
+    if (listPushRegistries(this.registries()).length === 0) {
+      return HOST_REASONS.push;
+    }
+    return pushes.length >= LIMITS.pushes ? 'This build has been pushed too often' : null;
+  }
+
   private async actions(build: BuildRecord, pushes: readonly BuildPush[]): Promise<BuildActions> {
     const { enabled } = this.getSettings();
     const operation = this.operations.get(build.id);
@@ -1138,24 +1153,6 @@ export class BuildManager {
       }
       return hostReason ?? (present ? running : 'The built image is no longer on the host');
     };
-    const pushReason = () => {
-      if (listPushRegistries(this.registries()).length === 0) {
-        return HOST_REASONS.push;
-      }
-      return pushes.length >= LIMITS.pushes ? 'This build has been pushed too often' : null;
-    };
-    const rebuildReason = () => {
-      if (ACTIVE_STATUSES.includes(build.status)) {
-        return 'The build is still running';
-      }
-      if (build.sourceType === 'git' && !host?.git.supported) {
-        return host?.git.reason ?? hostReason;
-      }
-      if (build.secretNames.length > 0 && !host?.secrets.supported) {
-        return host?.secrets.reason ?? hostReason;
-      }
-      return hostReason;
-    };
     const decide = (reason: string | null): Allowed => {
       if (!enabled) {
         return refuse(MESSAGES.disabled);
@@ -1166,12 +1163,12 @@ export class BuildManager {
       cancel: decide(
         operation && !operation.committing && !operation.stop ? null : 'Nothing is running',
       ),
-      push: decide(imageReason() ?? pushReason()),
+      push: decide(imageReason() ?? this.pushReason(pushes)),
       tag: decide(
         build.tagState === 'conflict' ? imageReason() : 'The tag is not waiting to be replaced',
       ),
       delete: decide(running),
-      rebuild: decide(rebuildReason()),
+      rebuild: decide(rebuildReason(build, host, hostReason)),
     };
   }
 
@@ -1318,4 +1315,31 @@ export class BuildManager {
     ]);
     clearTimeout(timer);
   }
+}
+
+function buildSecrets(request: BuildRequest) {
+  // Held in memory for this build only.
+  const secrets = new Map(request.secrets.map(({ id, value }) => [id, Buffer.from(value)]));
+  if (request.gitAuth && request.source.type === 'git') {
+    const { host } = new URL(request.source.url);
+    secrets.set(`GIT_AUTH_HEADER.${host}`, Buffer.from(gitHeader(request.gitAuth)));
+  }
+  return secrets;
+}
+
+function rebuildReason(
+  build: BuildRecord,
+  host: Awaited<ReturnType<typeof describeHost>> | undefined,
+  hostReason: string | null,
+) {
+  if (ACTIVE_STATUSES.includes(build.status)) {
+    return 'The build is still running';
+  }
+  if (build.sourceType === 'git' && !host?.git.supported) {
+    return host?.git.reason ?? hostReason;
+  }
+  if (build.secretNames.length > 0 && !host?.secrets.supported) {
+    return host?.secrets.reason ?? hostReason;
+  }
+  return hostReason;
 }

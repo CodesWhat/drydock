@@ -13,13 +13,32 @@ const MIN_HOLDBACK = 64;
 
 const SEQUENCES =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal escapes is the point
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][\s\S]*?\u001b\\|[ -/]*[0-OQ-WYZ\\`-~])/g;
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|([PX^_])|[ -/]*[0-9:;<=>?@A-OQ-WYZ\\`-~])/g;
 const CONTROLS =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
   /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 export function stripSequences(text: string): string {
-  return text.replace(SEQUENCES, '');
+  const parts: string[] = [];
+  let start = 0;
+  let unterminated = false;
+  SEQUENCES.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SEQUENCES.exec(text)) !== null) {
+    if (match[1]) {
+      // No later string can terminate either once the first search reaches the end.
+      const end = unterminated ? -1 : text.indexOf('\u001b\\', SEQUENCES.lastIndex);
+      if (end < 0) {
+        unterminated = true;
+        continue;
+      }
+      SEQUENCES.lastIndex = end + 2;
+    }
+    parts.push(text.slice(start, match.index));
+    start = SEQUENCES.lastIndex;
+  }
+  parts.push(text.slice(start));
+  return parts.join('');
 }
 
 export function stripControls(text: string): string {

@@ -211,9 +211,9 @@ export const buildHandlers = [
     if (typeof body?.tag !== 'string' || !body.tag.trim())
       return HttpResponse.json({ error: 'Missing tag' }, { status: 400 });
     const source = body.source;
+    const isObject = source && typeof source === 'object';
     if (
-      !source ||
-      typeof source !== 'object' ||
+      !isObject ||
       !('dockerfile' in source) ||
       typeof source.dockerfile !== 'string' ||
       !source.dockerfile.trim()

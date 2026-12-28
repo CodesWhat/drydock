@@ -15,6 +15,8 @@ Build arguments aren't secret. Docker records them in the image history, and any
 
 ## Build from the dashboard
 
+Use **Inventory → Images → Dockerfile editor** to edit and download a local draft. This works while image builds are off.
+
 Open **Inventory → Builds → New build**. Write a Dockerfile, add any text files it copies, or give Drydock an HTTPS Git repository and ref. Pick the host and the destination image name with a tag. Review the containers using that tag before choosing **Build and replace**.
 
 Open a build in history to follow its output, search across steps, download the kept log, or cancel a running build. Closing the page leaves the build running. A finished build shows its image ID, base images and containers using that tag. The image stays on the host when you delete its record. To publish it, choose **Push to a registry** and review the full destination before pushing.

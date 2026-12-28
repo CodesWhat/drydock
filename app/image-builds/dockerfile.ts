@@ -57,14 +57,7 @@ export function parseDockerfile(text: string): Instruction[] {
     joined += line;
     index += 1;
     const [, keyword, args] = /^\s*(\S+)\s*([\s\S]*)$/.exec(joined) as RegExpExecArray;
-    if (/^(RUN|COPY|ADD)$/i.test(keyword)) {
-      for (const heredoc of args.matchAll(HEREDOC)) {
-        while (index < lines.length && lines[index].trim() !== heredoc[2]) {
-          index += 1;
-        }
-        index += 1;
-      }
-    }
+    index = skipHeredocs(lines, index, keyword, args);
     instructions.push({
       keyword: keyword.toUpperCase(),
       args: collapse(args),
@@ -131,13 +124,7 @@ export function findExternalImages(
   let beforeFirstStage = true;
   for (const { keyword, args } of instructions) {
     if (keyword === 'ARG' && beforeFirstStage) {
-      const [name, ...value] = args.split('=');
-      const declared =
-        value.length === 0 ? undefined : value.join('=').replace(/^(["'])(.*)\1$/, '$2');
-      const resolved = Object.hasOwn(buildArgs, name) ? buildArgs[name] : declared;
-      if (resolved !== undefined) {
-        variables.set(name, resolved);
-      }
+      readArgument(args, variables, buildArgs);
     } else if (keyword === 'FROM') {
       beforeFirstStage = false;
       const [image = '', as, alias] = words(args).rest;
@@ -154,4 +141,30 @@ export function findExternalImages(
     }
   }
   return [...images];
+}
+
+function skipHeredocs(lines: string[], start: number, keyword: string, args: string) {
+  let index = start;
+  if (/^(RUN|COPY|ADD)$/i.test(keyword)) {
+    for (const heredoc of args.matchAll(HEREDOC)) {
+      while (index < lines.length && lines[index].trim() !== heredoc[2]) {
+        index += 1;
+      }
+      index += 1;
+    }
+  }
+  return index;
+}
+
+function readArgument(
+  args: string,
+  variables: Map<string, string>,
+  buildArgs: Readonly<Record<string, string>>,
+) {
+  const [name, ...value] = args.split('=');
+  const declared = value.length === 0 ? undefined : value.join('=').replace(/^(["'])(.*)\1$/, '$2');
+  const resolved = Object.hasOwn(buildArgs, name) ? buildArgs[name] : declared;
+  if (resolved !== undefined) {
+    variables.set(name, resolved);
+  }
 }

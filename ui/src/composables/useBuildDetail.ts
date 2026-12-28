@@ -16,6 +16,64 @@ import { errorMessage } from '../utils/error';
 const RETRY_MS = 5000;
 const CLOSED = 2;
 
+interface BuildEventHandlers {
+  log: (line: BuildLogLine) => void;
+  step: (step: BuildStep) => void;
+  status: (status: BuildStatus) => void;
+  setConnected: (connected: boolean) => void;
+  tick: () => void;
+  reload: () => void;
+  retry: () => void;
+}
+
+function connectBuildStream(id: string, cursor: number, handlers: BuildEventHandlers) {
+  const source = createManagedEventSource(buildLogStreamUrl(id, cursor));
+
+  function on<T>(type: string, handle: (data: T) => void) {
+    source.addEventListener(type, (event) => handle(JSON.parse((event as MessageEvent).data)));
+  }
+
+  let connected = true;
+  function setConnected(next: boolean) {
+    connected = next;
+    handlers.setConnected(next);
+  }
+
+  source.onopen = () => setConnected(true);
+  source.onerror = () => {
+    setConnected(false);
+    // The browser reconnects on its own unless the server refused the stream.
+    if (source.readyState === CLOSED) handlers.retry();
+  };
+  on('log', handlers.log);
+  on('step', handlers.step);
+  on<{ kind: string; status: BuildStatus }>('status', ({ kind, status }) => {
+    if (kind === 'build') handlers.status(status);
+  });
+  source.addEventListener('gap', () => setConnected(false));
+  source.addEventListener('reset', handlers.reload);
+  source.addEventListener('end', handlers.reload);
+  const clock = setInterval(() => {
+    if (connected) handlers.tick();
+  }, 1000);
+
+  return () => {
+    source.close();
+    clearInterval(clock);
+  };
+}
+
+function updateStep(steps: readonly BuildStep[], step: BuildStep): BuildStep[] {
+  const known = steps.some((candidate) => candidate.id === step.id);
+  return known
+    ? steps.map((candidate) => (candidate.id === step.id ? step : candidate))
+    : [...steps, step];
+}
+
+function buildHasActiveWork(build: Build | null): boolean {
+  return !!build && (isActive(build.status) || build.pushes.some((push) => isActive(push.status)));
+}
+
 /** One build: a snapshot, its kept log, and the live stream while anything runs. */
 export function useBuildDetail(id: string) {
   const build = ref<Build | null>(null);
@@ -27,23 +85,17 @@ export function useBuildDetail(id: string) {
   const now = ref(Date.now());
   const lastOutputAt = ref(Date.now());
 
-  let source: EventSource | undefined;
+  let disconnect: (() => void) | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
-  let clock: ReturnType<typeof setInterval> | undefined;
   let lastSeq = 0;
   let generation = 0;
 
-  const running = computed(
-    () =>
-      !!build.value &&
-      (isActive(build.value.status) || build.value.pushes.some((push) => isActive(push.status))),
-  );
+  const running = computed(() => buildHasActiveWork(build.value));
 
   function close() {
-    source?.close();
-    source = undefined;
+    disconnect?.();
+    disconnect = undefined;
     clearTimeout(retry);
-    clearInterval(clock);
   }
 
   function heard() {
@@ -51,55 +103,35 @@ export function useBuildDetail(id: string) {
     now.value = Date.now();
   }
 
-  function on<T>(type: string, handle: (data: T) => void) {
-    source?.addEventListener(type, (event) => handle(JSON.parse((event as MessageEvent).data)));
-  }
-
-  function applyStep(step: BuildStep) {
-    const current = build.value as Build;
-    const known = current.steps.some((candidate) => candidate.id === step.id);
-    current.steps = known
-      ? current.steps.map((candidate) => (candidate.id === step.id ? step : candidate))
-      : [...current.steps, step];
-    heard();
-  }
-
   function open(cursor: number) {
-    source = createManagedEventSource(buildLogStreamUrl(id, cursor));
-    source.onopen = () => {
-      connected.value = true;
-    };
-    source.onerror = () => {
-      connected.value = false;
-      // The browser reconnects on its own unless the server refused the stream.
-      if (source?.readyState === CLOSED) {
-        retry = setTimeout(reload, RETRY_MS);
-      }
-    };
-    on<BuildLogLine>('log', (line) => {
-      if (line.seq > lastSeq) {
-        lastSeq = line.seq;
-        lines.value = [...lines.value, line];
-        heard();
-      }
-    });
-    on<BuildStep>('step', applyStep);
-    on<{ kind: string; status: BuildStatus }>('status', ({ kind, status }) => {
-      if (kind === 'build') {
-        (build.value as Build).status = status;
-      }
-    });
-    on('gap', () => {
-      connected.value = false;
-    });
-    on('reset', () => void reload());
-    on('end', () => void reload());
-    heard();
-    clock = setInterval(() => {
-      if (connected.value) {
+    disconnect = connectBuildStream(id, cursor, {
+      setConnected: (next) => {
+        connected.value = next;
+      },
+      tick: () => {
         now.value = Date.now();
-      }
-    }, 1000);
+      },
+      retry: () => {
+        retry = setTimeout(reload, RETRY_MS);
+      },
+      log: (line) => {
+        if (line.seq > lastSeq) {
+          lastSeq = line.seq;
+          lines.value = [...lines.value, line];
+          heard();
+        }
+      },
+      step: (step) => {
+        const current = build.value as Build;
+        current.steps = updateStep(current.steps, step);
+        heard();
+      },
+      status: (status) => {
+        (build.value as Build).status = status;
+      },
+      reload: () => void reload(),
+    });
+    heard();
   }
 
   async function reload() {

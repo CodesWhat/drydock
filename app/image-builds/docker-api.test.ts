@@ -92,18 +92,23 @@ describe('docker build calls', () => {
     expect(sent[0].request.method).toBe('POST');
   });
 
-  test('pushes with the login in a header debug output does not print', async () => {
-    const stream = new PassThrough();
-    const { docker, sent } = client(() => [null, stream]);
-    const login = { username: 'bob', password: 'hunter2!', serveraddress: 'r.test' };
+  test.each(['a', 'ab', 'abc'])(
+    'pushes with padded URL-safe registry auth for %s without logging it',
+    async (suffix) => {
+      const stream = new PassThrough();
+      const { docker, sent } = client(() => [null, stream]);
+      const login = { username: 'bob', password: `ÿ?>${suffix}`, serveraddress: 'r.test' };
 
-    await pushImage(docker, 'r.test/app', 'v1', login, new AbortController().signal);
+      await pushImage(docker, 'r.test/app', 'v1', login, new AbortController().signal);
 
-    expect(sent[0].path).toBe('/images/r.test/app/push?tag=v1');
-    const header = sent[0].request.headers['X-Registry-Auth'];
-    expect(JSON.parse(Buffer.from(header, 'base64url').toString())).toEqual(login);
-    expect(sent[0].printed).not.toContain(header);
-  });
+      expect(sent[0].path).toBe('/images/r.test/app/push?tag=v1');
+      const header = sent[0].request.headers['X-Registry-Auth'];
+      expect(header.length % 4).toBe(0);
+      expect(header).toMatch(/^[A-Za-z0-9_-]+={0,2}$/);
+      expect(JSON.parse(Buffer.from(header, 'base64url').toString())).toEqual(login);
+      expect(sent[0].printed).not.toContain(header);
+    },
+  );
 
   test('opens a session with no body framing and turns the socket timeout off', async () => {
     const socket = Object.assign(new PassThrough(), { setTimeout: vi.fn() });

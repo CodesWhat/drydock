@@ -171,33 +171,7 @@ export function streamBuildLog(
   viewers.set(sessionId, open + 1);
   viewerCount += 1;
 
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache, no-store',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-  res.flushHeaders?.();
-
-  const viewer = new Viewer(res);
-  viewer.onDispose(() => {
-    viewerCount -= 1;
-    const left = (viewers.get(sessionId) as number) - 1;
-    if (left === 0) {
-      viewers.delete(sessionId);
-    } else {
-      viewers.set(sessionId, left);
-    }
-  });
-  viewer.onDispose(trackSessionStream(sessionId, () => viewer.revoke()));
-  const timer = setInterval(() => {
-    if (isLiveAdminSession(sessionId)) {
-      viewer.send(frame('dd:heartbeat', '{}'), true);
-    } else {
-      viewer.revoke();
-    }
-  }, RECHECK_INTERVAL_MS);
-  viewer.onDispose(() => clearInterval(timer));
+  const viewer = openViewer(res, sessionId);
 
   // No await from here to the subscription, so nothing falls between them.
   const journal = manager.journal(buildId);
@@ -241,4 +215,36 @@ export function streamBuildLog(
       () => viewer.end(),
     ),
   );
+}
+
+function openViewer(res: Response, sessionId: string): Viewer {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-store',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+
+  const viewer = new Viewer(res);
+  viewer.onDispose(() => {
+    viewerCount -= 1;
+    const left = (viewers.get(sessionId) as number) - 1;
+    if (left === 0) {
+      viewers.delete(sessionId);
+    } else {
+      viewers.set(sessionId, left);
+    }
+  });
+  viewer.onDispose(trackSessionStream(sessionId, () => viewer.revoke()));
+  const timer = setInterval(() => {
+    if (isLiveAdminSession(sessionId)) {
+      viewer.send(frame('dd:heartbeat', '{}'), true);
+    } else {
+      viewer.revoke();
+    }
+  }, RECHECK_INTERVAL_MS);
+  viewer.onDispose(() => clearInterval(timer));
+
+  return viewer;
 }

@@ -9,6 +9,13 @@ describe('image build text', () => {
     expect(stripControls(stripSequences(noisy))).toBe('red  ok\ttab');
   });
 
+  test('keeps unfinished strings and removes complete controls in the same chunk', () => {
+    const pending = `${ESC}Pdata`.repeat(2000);
+    expect(stripSequences(`ok${ESC}Xmessage${ESC}\\${pending}${ESC}[31mend`)).toBe(
+      `ok${pending}end`,
+    );
+  });
+
   test('leaves an unfinished sequence for the next chunk', () => {
     expect(stripSequences(`a${ESC}[3`)).toBe(`a${ESC}[3`);
   });

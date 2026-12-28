@@ -34,8 +34,7 @@ describe('collecting base images', () => {
           { reference: `ghcr.io/a/b@${DIGEST}`, digest: null },
           { reference: 'NOT VALID', digest: DIGEST },
         ],
-        [],
-        {},
+        { instructions: [], buildArgs: {} },
       ),
     ).resolves.toEqual([
       {
@@ -66,8 +65,10 @@ describe('collecting base images', () => {
       docker,
       'classic',
       [{ reference: 'ignored', digest: DIGEST }],
-      parseDockerfile('ARG V\nFROM alpine:${V}\nCOPY --from=nginx /a /a'),
-      { V: '3' },
+      {
+        instructions: parseDockerfile('ARG V\nFROM alpine:${V}\nCOPY --from=nginx /a /a'),
+        buildArgs: { V: '3' },
+      },
     );
 
     expect(bases.map((base) => [base.reference, base.digest])).toEqual([
