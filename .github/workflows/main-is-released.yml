@@ -96,6 +96,6 @@ jobs:
     if: needs.grace.outputs.within-grace != 'true'
     permissions:
       contents: read
-    uses: CodesWhat/.github/.github/workflows/main-is-released.yml@684a6b931e7802f1985e2cb4f6ea0c95861988e3  # main, 2026-11-27
+    uses: CodesWhat/.github/.github/workflows/main-is-released.yml@9b49f002479b945204b61cc62c184f318b5de40c  # main, 2026-12-28
     with:
       allow-prerelease: true
