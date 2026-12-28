@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import { formatAbsoluteTime } from '../utils/audit-helpers';
 import { ROUTES } from '../router/routes';
 import AgentEdgeKeysPanel from '../components/agents/AgentEdgeKeysPanel.vue';
 import AgentEnrollmentCodesPanel from '../components/agents/AgentEnrollmentCodesPanel.vue';
@@ -65,7 +66,6 @@ const { t } = useI18n();
 // card mode is a layout rewrite, not a touch-target fix, and is deferred.
 const { isMobile, windowNarrow: isCompact } = useBreakpoints();
 const router = useRouter();
-let activeAgentStatusListener: EventListener | null = null;
 
 const showEdgeKeys = ref(false);
 const loading = ref(true);
@@ -207,23 +207,16 @@ async function fetchAgents() {
   }
 }
 
-async function fetchAgentLogs(
-  agentName: string,
-  options: { level?: string; component?: string; tail?: number; silent?: boolean } = {},
-) {
-  if (!options.silent) {
-    agentLogsLoading.value = true;
-    agentLogsError.value = '';
-  }
+async function fetchAgentLogs(agentName: string) {
+  agentLogsLoading.value = true;
+  agentLogsError.value = '';
   try {
-    const level = options.level ?? agentLogLevelFilter.value;
-    const component = options.component ?? (agentLogComponent.value.trim() || undefined);
-    const tail = options.tail ?? agentLogTail.value;
+    const level = agentLogLevelFilter.value;
     const entries = await getLogEntries({
       agent: agentName,
       level: level && level !== 'all' ? level : undefined,
-      component,
-      tail,
+      component: agentLogComponent.value.trim() || undefined,
+      tail: agentLogTail.value,
     });
     agentLogsCache.value[agentName] = (entries ?? []).map((e: ApiAgentLogEntry) => ({
       displayTimestamp: e.displayTimestamp ?? '-',
@@ -231,18 +224,12 @@ async function fetchAgentLogs(
       component: e.component ?? '',
       message: e.msg ?? e.message ?? '',
     }));
-    if (!options.silent) {
-      agentLogsLastFetched.value = new Date().toISOString();
-    }
+    agentLogsLastFetched.value = new Date().toISOString();
   } catch (e: unknown) {
     void errorMessage(e, t('agentsView.detail.logs.loadError'));
-    if (!options.silent) {
-      agentLogsError.value = t('agentsView.detail.logs.loadError');
-    }
+    agentLogsError.value = t('agentsView.detail.logs.loadError');
   } finally {
-    if (!options.silent) {
-      agentLogsLoading.value = false;
-    }
+    agentLogsLoading.value = false;
   }
 }
 
@@ -253,12 +240,6 @@ function handleAgentStatusChanged() {
 const agentStatusChangedListener = handleAgentStatusChanged as EventListener;
 
 onMounted(() => {
-  if (activeAgentStatusListener) {
-    globalThis.removeEventListener('dd:sse-agent-status-changed', activeAgentStatusListener);
-    globalThis.removeEventListener('dd:sse-connected', activeAgentStatusListener);
-    globalThis.removeEventListener('dd:sse-resync-required', activeAgentStatusListener);
-  }
-  activeAgentStatusListener = agentStatusChangedListener;
   globalThis.addEventListener('dd:sse-agent-status-changed', agentStatusChangedListener);
   globalThis.addEventListener('dd:sse-connected', agentStatusChangedListener);
   globalThis.addEventListener('dd:sse-resync-required', agentStatusChangedListener);
@@ -269,9 +250,6 @@ onUnmounted(() => {
   globalThis.removeEventListener('dd:sse-agent-status-changed', agentStatusChangedListener);
   globalThis.removeEventListener('dd:sse-connected', agentStatusChangedListener);
   globalThis.removeEventListener('dd:sse-resync-required', agentStatusChangedListener);
-  if (activeAgentStatusListener === agentStatusChangedListener) {
-    activeAgentStatusListener = null;
-  }
 });
 
 // -- Search filter --
@@ -391,7 +369,7 @@ const pickerColumns = computed<PickerColumn[]>(() =>
   agentAllColumns.value.map((column) => ({
     key: column.key,
     label: column.label,
-    required: 'required' in column ? column.required : undefined,
+    required: column.required,
   })),
 );
 
@@ -541,7 +519,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
   if (agent.lastSeen) {
     fields.push({
       label: t('agentsView.detail.fields.lastSeen'),
-      value: agent.lastSeen,
+      value: formatAbsoluteTime(agent.lastSeen) || agent.lastSeen,
       muted: agent.status === 'disconnected',
     });
   }
@@ -634,7 +612,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                     <span class="text-3xs dd-text-secondary">
                       {{ row.containers.running }}/{{ row.containers.total }}
                     </span>
-                    <span class="text-3xs dd-text-muted ml-auto">{{ row.lastSeen }}</span>
+                    <span class="text-3xs dd-text-muted ml-auto">{{ formatAbsoluteTime(row.lastSeen) || row.lastSeen }}</span>
                   </div>
                 </div>
               </div>
@@ -664,7 +642,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               </AppBadge>
             </template>
             <template #cell-lastSeen="{ row }">
-              <span class="dd-text-muted">{{ row.lastSeen }}</span>
+              <span class="dd-text-muted">{{ formatAbsoluteTime(row.lastSeen) || row.lastSeen }}</span>
             </template>
             <template #card="{ row }">
               <div class="relative flex flex-col flex-1">
@@ -712,7 +690,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                 <!-- Footer: last-seen timestamp (agents have no per-row actions) -->
                 <div class="px-4 py-2.5 flex items-center justify-start mt-auto"
                      :style="{ backgroundColor: 'var(--dd-bg-elevated)' }">
-                  <span class="text-2xs-plus dd-text-muted">{{ row.lastSeen }}</span>
+                  <span class="text-2xs-plus dd-text-muted">{{ formatAbsoluteTime(row.lastSeen) || row.lastSeen }}</span>
                 </div>
               </div>
             </template>

@@ -44,6 +44,11 @@ if [[ "${1:-}" == "image" && "${2:-}" == "inspect" ]]; then
 	fi
 	exit 0
 fi
+if [[ "${1:-}" == "compose" && "$*" == *" up "* ]]; then
+	if [[ -f "${DD_PLAYWRIGHT_FILE_WATCHER_DIR:-}/images.yml" ]]; then
+		echo "watcher-fixture-seeded dir=$DD_PLAYWRIGHT_FILE_WATCHER_DIR" >> "$MOCK_LOG"
+	fi
+fi
 exit 0
 SCRIPT
 
@@ -90,6 +95,24 @@ SCRIPT
 		echo "FAIL: $case_name (expected build=$expect_build, got build=$did_build)" >&2
 		echo "mock log:" >&2
 		sed 's/^/  /' "$MOCK_LOG" >&2
+		exit 1
+	fi
+
+	if ! grep -q '^docker compose .*-f .*qa-compose\.yml -f .*qa-compose\.file-watcher\.yml up ' "$MOCK_LOG"; then
+		echo "FAIL: $case_name (compose up did not layer qa-compose.file-watcher.yml)" >&2
+		sed 's/^/  /' "$MOCK_LOG" >&2
+		exit 1
+	fi
+
+	local seeded_dir
+	seeded_dir=$(sed -n 's/^watcher-fixture-seeded dir=//p' "$MOCK_LOG" | head -n 1)
+	if [[ -z $seeded_dir ]]; then
+		echo "FAIL: $case_name (file watcher fixture was not seeded before compose up)" >&2
+		sed 's/^/  /' "$MOCK_LOG" >&2
+		exit 1
+	fi
+	if [[ -e $seeded_dir ]]; then
+		echo "FAIL: $case_name (file watcher dir $seeded_dir was not removed on exit)" >&2
 		exit 1
 	fi
 

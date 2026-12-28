@@ -87,6 +87,7 @@ vi.mock('../store/update-operation.js', () => ({
   reopenTerminalOperation: vi.fn((id, patch) => ({ id, ...patch })),
   updateOperation: vi.fn((id, patch) => ({ id, ...patch })),
 }));
+vi.mock('../store/audit.js', () => ({ insertAudit: vi.fn() }));
 vi.mock('../util/uuid.js', () => ({
   uuidv7: vi.fn(() => '00000000-0000-7000-8000-000000000001'),
 }));
@@ -106,6 +107,7 @@ import {
 } from '../model/label-owned.js';
 import Hub from '../registries/providers/hub/Hub.js';
 import * as registry from '../registry/index.js';
+import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import {
@@ -122,6 +124,7 @@ import {
 import { AgentResponseTooLargeError } from './AgentResponseTooLargeError.js';
 import { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
 import { bodySha256Hex, buildCanonicalMessage, EMPTY_BODY_SHA256_HEX } from './ed25519-signer.js';
+import { trackInFlightRemoteOperation } from './inflight-operations.js';
 
 // Stand-in for the controller's own default Docker watcher. The ingestion
 // gate only needs a watcher's registry id and whether an agent owns it.
@@ -3469,6 +3472,124 @@ describe('AgentClient', () => {
       );
     });
 
+    describe('staged outcome from an agent', () => {
+      const stagedEvent = (overrides: Record<string, unknown> = {}) => ({
+        operationId: 'remote-op-staged',
+        containerName: 'local_nginx',
+        containerId: 'c1',
+        status: 'succeeded',
+        phase: 'staged',
+        fromVersion: '1.0.0',
+        toVersion: '1.1.0',
+        container: {
+          id: 'c1',
+          name: 'nginx',
+          watcher: 'local',
+          image: { name: 'nginx' },
+        },
+        ...overrides,
+      });
+
+      test('terminalizes the operation as staged and audits update-staged for the agent host', async () => {
+        await client.handleEvent('dd:update-operation-changed', stagedEvent());
+
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+          'agent-test-agent-remote-op-staged',
+          expect.objectContaining({ status: 'succeeded', phase: 'staged' }),
+        );
+        expect(auditStore.insertAudit).toHaveBeenCalledTimes(1);
+        expect(auditStore.insertAudit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'update-staged',
+            containerName: 'local_nginx',
+            containerImage: 'nginx',
+            status: 'info',
+            fromVersion: '1.0.0',
+            toVersion: '1.1.0',
+            details: expect.stringContaining('agent test-agent'),
+          }),
+        );
+        // A staged update changes no container, so it is never announced as applied.
+        expect(event.emitContainerUpdateApplied).not.toHaveBeenCalled();
+      });
+
+      test('audits a staged outcome once, even when the agent reports it again', async () => {
+        vi.mocked(updateOperationStore.getOperationById).mockImplementation((id) =>
+          id === 'remote-op-staged'
+            ? ({
+                id,
+                kind: 'container-update',
+                containerName: 'local_nginx',
+                agent: 'test-agent',
+                status: 'succeeded',
+                phase: 'staged',
+              } as any)
+            : undefined,
+        );
+
+        await client.handleEvent('dd:update-operation-changed', stagedEvent());
+
+        expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+        expect(auditStore.insertAudit).not.toHaveBeenCalled();
+      });
+
+      test('audits nothing for other succeeded phases or for a failure', async () => {
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ operationId: 'remote-op-done', phase: 'succeeded' }),
+        );
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ operationId: 'remote-op-dry', phase: 'dryrun' }),
+        );
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ operationId: 'remote-op-bad', status: 'failed', phase: 'failed' }),
+        );
+
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledTimes(3);
+        expect(auditStore.insertAudit).not.toHaveBeenCalled();
+      });
+
+      test('takes the image from the stored container when the event carries no snapshot', async () => {
+        vi.mocked(storeContainer.getContainer).mockReturnValue({
+          id: 'c1',
+          name: 'local_nginx',
+          watcher: 'local',
+          agent: 'test-agent',
+          image: { name: 'stored-nginx' },
+        } as any);
+
+        await client.handleEvent(
+          'dd:update-operation-changed',
+          stagedEvent({ fromVersion: undefined, toVersion: undefined, container: undefined }),
+        );
+
+        expect(auditStore.insertAudit).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'update-staged',
+            containerImage: 'stored-nginx',
+          }),
+        );
+        expect(auditStore.insertAudit).toHaveBeenCalledWith(
+          expect.not.objectContaining({ fromVersion: expect.anything() }),
+        );
+      });
+
+      test('an audit write failure is logged and does not stop the operation terminalizing', async () => {
+        vi.mocked(auditStore.insertAudit).mockImplementationOnce(() => {
+          throw new Error('audit store down');
+        });
+
+        await client.handleEvent('dd:update-operation-changed', stagedEvent());
+
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+          'agent-test-agent-remote-op-staged',
+          expect.objectContaining({ status: 'succeeded', phase: 'staged' }),
+        );
+      });
+    });
+
     test('should omit non-object container payloads for update-applied events', async () => {
       await client.handleEvent('dd:update-applied', {
         operationId: 'remote-op-no-container',
@@ -5054,6 +5175,61 @@ describe('AgentClient', () => {
         );
       });
 
+      describe('event-replay', () => {
+        const NOW = 1_700_000_000_000;
+        const die = (ms: number, extra: Record<string, unknown> = {}) => ({
+          containerId: 'c1',
+          name: 'nginx',
+          action: 'die',
+          exitCode: 3,
+          timeNano: `${ms}000000`,
+          dedupeKey: `c1:${ms}000000:die`,
+          ...extra,
+        });
+
+        beforeEach(() => {
+          vi.setSystemTime(NOW);
+        });
+
+        test('a standard agent that advertised event-replay dedupes and marks catch-up events', async () => {
+          await client.handleEvent('dd:ack', { version: '1.0.0', capabilities: ['event-replay'] });
+          await client.handleEvent('dd:container-event', die(NOW - 60_000, { replayed: true }));
+          await client.handleEvent('dd:container-event', die(NOW - 60_000, { replayed: true }));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(1);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledWith(
+            expect.objectContaining({ replayed: true }),
+          );
+        });
+
+        test('an edge agent that advertised event-replay in its hello is capable', async () => {
+          client.edgeAdapter = { supportsEventReplay: true } as never;
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(1);
+        });
+
+        test('an agent that did not advertise event-replay is not deduped', async () => {
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(2);
+        });
+
+        test('the negotiated capability is replaced by the next ack', async () => {
+          await client.handleEvent('dd:ack', { version: '1.0.0', capabilities: ['event-replay'] });
+          await client.handleEvent('dd:ack', { version: '1.0.0', capabilities: [] });
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          await client.handleEvent('dd:container-event', die(NOW - 60_000));
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(event.emitContainerStateAlert).toHaveBeenCalledTimes(2);
+        });
+      });
+
       test('should drop pending events when the client stops', async () => {
         await client.handleEvent('dd:container-event', {
           containerId: 'c1',
@@ -5659,6 +5835,7 @@ describe('AgentClient', () => {
           id: 'c1',
           name: 'web',
           maturityAdmission: { digest: ADMITTED },
+          dispatchedDigest: { digest: ADMITTED },
         });
       });
 
@@ -5676,6 +5853,7 @@ describe('AgentClient', () => {
           name: 'web',
           operationId: 'op-1',
           maturityAdmission: { digest: ADMITTED, indexDigest: ADMITTED_INDEX },
+          dispatchedDigest: { digest: ADMITTED, indexDigest: ADMITTED_INDEX },
         });
       });
 
@@ -5688,23 +5866,80 @@ describe('AgentClient', () => {
           name: 'web',
           operationId: 'op-1',
           maturityAdmission: { digest: ADMITTED },
+          dispatchedDigest: { digest: ADMITTED },
         });
       });
 
-      test('sends nothing extra when maturity is not enforced', async () => {
+      test('sends no admission when maturity is not enforced, only the dispatched digest', async () => {
         axios.post.mockResolvedValue({ data: {} });
         await client.runRemoteTrigger(
           { ...mature(), updatePolicy: { maturityMode: 'all' } },
           'docker',
           'update',
         );
-        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          dispatchedDigest: { digest: ADMITTED },
+        });
       });
 
       test('sends nothing for a candidate with no real digest', async () => {
         axios.post.mockResolvedValue({ data: {} });
         await client.runRemoteTrigger(
           mature({ tag: '2.0.0', digest: 'latest' }),
+          'docker',
+          'update',
+        );
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+      });
+    });
+
+    describe('dispatched digest', () => {
+      const DISPATCHED = `sha256:${'a'.repeat(64)}`;
+      const DISPATCHED_INDEX = `sha256:${'c'.repeat(64)}`;
+      const candidate = (
+        result: Record<string, unknown> = { tag: '2.0.0', digest: DISPATCHED },
+      ) => ({
+        id: 'c1',
+        name: 'web',
+        result,
+      });
+
+      test('sends the candidate digest with an update, no maturity policy needed', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(candidate(), 'docker', 'update');
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          dispatchedDigest: { digest: DISPATCHED },
+        });
+      });
+
+      test('sends the index digest too when the candidate is multi-arch', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          candidate({ tag: '2.0.0', digest: DISPATCHED, indexDigest: DISPATCHED_INDEX }),
+          'dockercompose',
+          'update',
+        );
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({
+          id: 'c1',
+          name: 'web',
+          dispatchedDigest: { digest: DISPATCHED, indexDigest: DISPATCHED_INDEX },
+        });
+      });
+
+      test('sends no digest for a tag-only candidate', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(candidate({ tag: '2.0.0' }), 'docker', 'update');
+        expect(axios.post.mock.calls[0][1]).toStrictEqual({ id: 'c1', name: 'web' });
+      });
+
+      test('sends no digest when the candidate digest is not a real one', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTrigger(
+          candidate({ tag: '2.0.0', digest: 'latest' }),
           'docker',
           'update',
         );
@@ -6037,6 +6272,48 @@ describe('AgentClient', () => {
         await client.runRemoteTriggerBatch([matureContainer('c1')], 'slack', 'notify');
         const [, postedBody] = axios.post.mock.calls[0];
         expect(postedBody[0]).not.toHaveProperty('maturityAdmission');
+        expect(postedBody[0]).not.toHaveProperty('dispatchedDigest');
+      });
+    });
+
+    describe('dispatched digest', () => {
+      const DISPATCHED = `sha256:${'a'.repeat(64)}`;
+      const DISPATCHED_INDEX = `sha256:${'c'.repeat(64)}`;
+
+      test('embeds each candidate digest with its index digest, no maturity policy needed', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch(
+          [
+            {
+              id: 'c1',
+              name: 'a',
+              result: { tag: '2.0.0', digest: DISPATCHED, indexDigest: DISPATCHED_INDEX },
+            },
+            { id: 'c2', name: 'b', result: { tag: '2.0.0' } },
+          ],
+          'dockercompose',
+          'update',
+          { operationIds: { c1: 'op-1', c2: 'op-2' } },
+        );
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('operationId', 'op-1');
+        expect(postedBody[0]).toHaveProperty('dispatchedDigest', {
+          digest: DISPATCHED,
+          indexDigest: DISPATCHED_INDEX,
+        });
+        expect(postedBody[0]).not.toHaveProperty('maturityAdmission');
+        expect(postedBody[1]).not.toHaveProperty('dispatchedDigest');
+      });
+
+      test('embeds the candidate digest even when there is no runtimeContext', async () => {
+        axios.post.mockResolvedValue({ data: {} });
+        await client.runRemoteTriggerBatch(
+          [{ id: 'c1', name: 'a', result: { tag: '2.0.0', digest: DISPATCHED } }],
+          'docker',
+          'update',
+        );
+        const [, postedBody] = axios.post.mock.calls[0];
+        expect(postedBody[0]).toHaveProperty('dispatchedDigest', { digest: DISPATCHED });
       });
     });
 
@@ -12728,6 +13005,150 @@ describe('AgentClient', () => {
 
       expect(mockLogChild.warn).toHaveBeenCalledWith(
         expect.stringContaining('Unable to refresh Portwing container c1'),
+      );
+    });
+  });
+
+  describe('in-flight operation resync after a reconnect (COMM-219 S3)', () => {
+    const waitedRow = {
+      id: 'op-db',
+      kind: 'container-update',
+      containerName: 'db',
+      agent: 'test-agent',
+      status: 'in-progress',
+      container: { id: 'c1', name: 'db', agent: 'test-agent', watcher: 'local' },
+    };
+    let untrack: () => void;
+
+    beforeEach(() => {
+      vi.mocked(axios.get).mockReset();
+      vi.mocked(updateOperationStore.getOperationById).mockReturnValue(waitedRow as never);
+      untrack = trackInFlightRemoteOperation('test-agent', 'op-db');
+    });
+
+    afterEach(() => {
+      untrack();
+    });
+
+    test('a terminal state lost in the gap is applied through the terminal path', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({
+        data: {
+          operationId: 'op-db',
+          containerName: 'db',
+          containerId: 'c1',
+          status: 'failed',
+          phase: 'failed',
+          lastError: 'pull failed',
+        },
+      });
+
+      await client.resyncInFlightOperations();
+
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(axios.get).mock.calls[0][0]).toBe(
+        'https://localhost:3001/api/operations/op-db',
+      );
+      expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+        'op-db',
+        expect.objectContaining({ status: 'failed', phase: 'failed', lastError: 'pull failed' }),
+      );
+    });
+
+    test('a terminal state without an error message is applied without a lastError', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({
+        data: {
+          operationId: 'op-db',
+          containerName: 'db',
+          status: 'succeeded',
+          phase: 'succeeded',
+        },
+      });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+        'op-db',
+        expect.not.objectContaining({ lastError: expect.anything() }),
+      );
+    });
+
+    test('an operation still running is left for the live events', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({
+        data: { operationId: 'op-db', containerName: 'db', status: 'in-progress' },
+      });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('an unparseable body is ignored', async () => {
+      vi.mocked(axios.get).mockResolvedValueOnce({ data: { status: 'failed' } });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+    });
+
+    test('an operation the agent no longer knows stays waiting and is logged', async () => {
+      vi.mocked(axios.get).mockRejectedValueOnce({ response: { status: 404 } });
+
+      await client.resyncInFlightOperations();
+
+      expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+      expect(mockLogChild.warn).toHaveBeenCalledWith(
+        expect.stringContaining('no longer knows operation op-db'),
+      );
+    });
+
+    test('a failed resync request is logged and does not stop the other operations', async () => {
+      const untrackSecond = trackInFlightRemoteOperation('test-agent', 'op-api');
+      vi.mocked(axios.get)
+        .mockRejectedValueOnce(new Error('socket hang up'))
+        .mockResolvedValueOnce({
+          data: { operationId: 'op-api', containerName: 'api', status: 'in-progress' },
+        });
+
+      await client.resyncInFlightOperations();
+      untrackSecond();
+
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(mockLogChild.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not resync operation op-db'),
+      );
+    });
+
+    test('a successful handshake resyncs the operations being waited on', async () => {
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce({ data: [] }) // containers
+        .mockResolvedValueOnce({ data: [] }) // watchers
+        .mockResolvedValueOnce({ data: [] }) // triggers
+        .mockResolvedValueOnce({
+          data: { operationId: 'op-db', containerName: 'db', status: 'succeeded' },
+        });
+
+      await client.handshake();
+      await vi.waitFor(() =>
+        expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+          'op-db',
+          expect.objectContaining({ status: 'succeeded' }),
+        ),
+      );
+    });
+
+    test('with nothing being waited on, a handshake makes no resync request', async () => {
+      untrack();
+      vi.mocked(axios.get)
+        .mockResolvedValueOnce({ data: [] })
+        .mockResolvedValueOnce({ data: [] })
+        .mockResolvedValueOnce({ data: [] });
+
+      await client.handshake();
+      await client.resyncInFlightOperations();
+
+      expect(axios.get).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(axios.get).mock.calls.map(([url]) => url)).not.toContainEqual(
+        expect.stringContaining('/api/operations/'),
       );
     });
   });

@@ -159,3 +159,50 @@ test.each(['evilazurecr.io', 'azurecrXio', 'azurecr.io.attacker.com'])(
 test.each(['azurecr.io', 'test.azurecr.io'])('match should still accept %s', (registryUrl) => {
   expect(acr.match({ registry: { url: registryUrl } })).toBe(true);
 });
+
+describe('login server instance pin', () => {
+  const base = { clientid: 'clientid', clientsecret: 'clientsecret' };
+
+  test('validateConfiguration accepts a login server inside azurecr.io and normalizes its case', () => {
+    expect(acr.validateConfiguration({ ...base, loginserver: ' MyReg.AzureCR.io ' })).toStrictEqual(
+      {
+        ...base,
+        loginserver: 'myreg.azurecr.io',
+      },
+    );
+    expect(
+      acr.validateConfiguration({ ...base, loginserver: 'myreg.westeurope.data.azurecr.io' }),
+    ).toStrictEqual({ ...base, loginserver: 'myreg.westeurope.data.azurecr.io' });
+  });
+
+  test.each([
+    'azurecr.io',
+    'evilazurecr.io',
+    'myreg.azurecr.io.attacker.com',
+    'myreg.example.com',
+    'https://myreg.azurecr.io',
+    'myreg.azurecr.io/v2',
+    'myreg.azurecr.io:443',
+    '',
+  ])('validateConfiguration rejects the login server %j', (loginserver) => {
+    expect(() => acr.validateConfiguration({ ...base, loginserver })).toThrow(/loginserver/);
+  });
+
+  test('getInstanceHost returns the configured login server', () => {
+    const pinned = new Acr();
+    pinned.configuration = { ...base, loginserver: 'myreg.azurecr.io' };
+    expect(pinned.getInstanceHost()).toBe('myreg.azurecr.io');
+  });
+
+  test('getInstanceHost is undefined when no login server is configured', () => {
+    expect(acr.getInstanceHost()).toBeUndefined();
+    const unconfigured = new Acr();
+    expect(unconfigured.getInstanceHost()).toBeUndefined();
+  });
+
+  test('match keeps accepting the whole azurecr.io family when a login server is set', () => {
+    const pinned = new Acr();
+    pinned.configuration = { ...base, loginserver: 'myreg.azurecr.io' };
+    expect(pinned.match({ registry: { url: 'other.azurecr.io' } })).toBe(true);
+  });
+});

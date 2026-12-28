@@ -1135,6 +1135,8 @@ class Hass {
     }
 
     const containerKey = this.getContainerSyncKey(container);
+    // Already cleaned: the aggregates ignore excluded containers, so there is
+    // nothing to refresh and the removal is not repeated.
     if (this.cleanedExcludedContainerKeys.has(containerKey)) {
       this.log.debug(
         `Skip hass sensor sync for excluded container [${this.getContainerStateTopic({ container })}]`,
@@ -1481,33 +1483,29 @@ class Hass {
       });
     }
 
-    // Count all containers
-    const totalCount = containerStore.getContainerCount();
-    const updateCount = containerStore.getContainerCount({
-      updateAvailable: true,
-    });
+    // Count only the containers this trigger covers. An excluded container has
+    // no sensor of its own, so it must not feed the aggregates either.
+    // Raw (uncloned, read-only) view: only agent, updateAvailable and the
+    // fields the include/exclude predicate reads are used, so skip the
+    // per-call clone and env redaction of getContainers().
+    const allowedContainers = containerStore
+      .getContainersRaw()
+      .filter((c) => this.isContainerAllowed(c));
+    const totalCount = allowedContainers.length;
+    const updateCount = allowedContainers.filter((c) => c.updateAvailable).length;
 
-    // Count all containers belonging to the current watcher (scoped by agent when flag is on)
-    let watcherTotalCount: number;
-    let watcherUpdateCount: number;
+    // Count the allowed containers belonging to the current watcher (scoped by agent when flag is on)
+    let watcherContainers = containerStore
+      .getContainersRaw({ watcher: container.watcher })
+      .filter((c) => this.isContainerAllowed(c));
     if (this.configuration.hass.agenttopicsegment) {
       // #386 — filter by agent to avoid cross-agent contamination on shared watcher names
-      // Raw (uncloned, read-only) view: only agent and updateAvailable are read,
-      // so skip the per-call clone and env redaction of getContainers().
-      const watcherContainers = containerStore
-        .getContainersRaw({ watcher: container.watcher })
-        .filter((c) => normalizeAgentValue(c.agent) === containerAgentName);
-      watcherTotalCount = watcherContainers.length;
-      watcherUpdateCount = watcherContainers.filter((c) => c.updateAvailable).length;
-    } else {
-      watcherTotalCount = containerStore.getContainerCount({
-        watcher: container.watcher,
-      });
-      watcherUpdateCount = containerStore.getContainerCount({
-        watcher: container.watcher,
-        updateAvailable: true,
-      });
+      watcherContainers = watcherContainers.filter(
+        (c) => normalizeAgentValue(c.agent) === containerAgentName,
+      );
     }
+    const watcherTotalCount = watcherContainers.length;
+    const watcherUpdateCount = watcherContainers.filter((c) => c.updateAvailable).length;
 
     // Publish sensors
     await this.updateSensor({

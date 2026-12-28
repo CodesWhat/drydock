@@ -1,6 +1,9 @@
 import axios from 'axios';
+import { getVersion } from '../../../configuration/index.js';
 import log from '../../../log/index.js';
 import Quay from './Quay.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 // Test fixture credentials - not real secrets
 const TEST_TOKEN = 'token';
@@ -209,6 +212,7 @@ test('authenticate should throw actionable error when configured credentials are
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: 'Basic bmFtZXNwYWNlK2FjY291bnQ6dG9rZW4=',
     },
   });

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,15 +23,26 @@ import {
   noteBundledTrivyRemoval,
   resolveProviderExecution,
 } from './backend-resolution.js';
+import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { createGrypeDatabaseWarmup } from './grype-warmup.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
+import {
+  buildScanProvenance,
+  invalidateTrivyProvenance,
+  recordScannerProvenance,
+  resolveTrivyProvenance,
+  type ScannerProvenance,
+  type ScanProvenance,
+} from './provenance.js';
 import {
   buildGrypeInvocation,
   buildGrypeOutputLimitMessage,
+  buildGrypeWarmupArgs,
   parseGrypeReport,
 } from './providers/grype.js';
-import { hasValidCommandPath } from './runtime.js';
+import { hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
@@ -85,6 +97,12 @@ export interface ContainerSecurityScan {
    * is cut off at the storage limit, so comparisons never rest on a truncated list.
    */
   severityIds?: { critical: string[]; high: string[] };
+  /**
+   * The scanner version and vulnerability DB build that produced the scan, per provider. Absent
+   * on scans stored before this was recorded, or when a scanner did not report it; the fast
+   * lane never reuses a scan without it.
+   */
+  provenance?: ScanProvenance;
   relativeGate?: {
     decision: 'passed' | 'blocked';
     reason: 'no-worse-than-current' | 'candidate-worse' | 'current-scan-unavailable';
@@ -123,10 +141,16 @@ export interface ContainerSecuritySbom {
   error?: string;
 }
 
-/** An image exported from the Docker engine to a file, for the scanners to read. */
+/**
+ * An image exported from the Docker engine, for the scanners to read: as a file on the Drydock
+ * host for a scanner that runs as a local command, and as a staged volume for scanner workers.
+ */
 interface LocalImageArchive {
-  hostPath: string;
   fileName: string;
+  /** The file on the host; set when a provider in this scan runs as a local command. */
+  hostPath?: string;
+  /** The scan whose volume holds the file; set when a provider in this scan runs in a worker. */
+  stagedScanId?: string;
 }
 
 interface ScanImageOptions {
@@ -142,6 +166,8 @@ interface ScanImageOptions {
   /** `os/arch[/variant]` the scanner must scan; unset keeps the scanner's own selection. */
   platform?: string;
   retryTransient?: boolean;
+  /** Trivy DB status the scheduler tracks; a change makes the next scan reload Trivy's provenance. */
+  trivyDbUpdatedAt?: string;
   signal?: AbortSignal;
   auth?: {
     username?: string;
@@ -182,6 +208,11 @@ const MAX_STORED_VULNERABILITIES = 500;
 const TRIVY_PROCESS_TIMEOUT_GRACE_MS = 30_000;
 const TRIVY_DB_WARMUP_TIMEOUT_MS = 10 * 60 * 1000;
 const TRIVY_DB_WARMUP_MAX_BUFFER_BYTES = 512 * 1024;
+const GRYPE_DB_WARMUP_TIMEOUT_MS = 10 * 60 * 1000;
+const GRYPE_DB_WARMUP_MAX_BUFFER_BYTES = 512 * 1024;
+// Anchore publishes a new Grype database daily, so one update per six hours keeps scans current.
+const GRYPE_DB_FRESHNESS_MS = 6 * 60 * 60 * 1000;
+const GRYPE_DB_FAILURE_COOLDOWN_MS = 15 * 60 * 1000;
 const DEFAULT_DIGEST_SCAN_CACHE_MAX_ENTRIES = getDefaultCacheMaxEntries();
 const COSIGN_UNVERIFIED_PATTERNS = [
   'no matching signatures',
@@ -217,6 +248,7 @@ function enqueueTrivy<T>(operation: () => Promise<T>, signal?: AbortSignal): Pro
         throwIfAborted(signal);
         return await operation();
       } finally {
+        // Stryker disable next-line OptionalChaining: the Promise executor above runs synchronously, so `resolve` is always assigned before this finally block can run
         resolve?.();
       }
     });
@@ -228,7 +260,9 @@ export function _resetTrivyQueueForTesting(): void {
 }
 
 /** @internal — test-only reject queue to exercise defensive recovery path */
+// Stryker disable next-line BlockStatement: test-only helper; enqueueTrivy swallows a rejected tail with `.catch(() => undefined)`, so a queue left resolved behaves identically
 export function _setTrivyQueueRejectedForTesting(): void {
+  // Stryker disable next-line StringLiteral: the rejection message of this test-only helper is swallowed and never observed
   trivyQueue = Promise.reject(new Error('forced queue rejection'));
 }
 
@@ -243,6 +277,7 @@ function createEmptySummary(): ContainerVulnerabilitySummary {
 }
 
 function normalizeSeverity(severity: string | undefined): SecuritySeverity {
+  // Stryker disable next-line StringLiteral: any placeholder for a missing severity is not a member of SECURITY_SEVERITIES, so it maps to UNKNOWN exactly like the empty string
   const severityNormalized = `${severity || ''}`.trim().toUpperCase();
   if (SECURITY_SEVERITIES.includes(severityNormalized as SecuritySeverity)) {
     return severityNormalized as SecuritySeverity;
@@ -307,6 +342,7 @@ function parseTrivyReport(trivyOutput: string, maxOutputBytes: number): ParsedSc
     'Trivy',
     TRIVY_MAX_OUTPUT_ENV_VAR,
   ) as TrivyRawOutput;
+  // Stryker disable next-line ArrayDeclaration: a placeholder element has no Target or Vulnerabilities (optional chaining below), so it contributes no findings, same as an empty list
   const results = Array.isArray(parsedOutput?.Results) ? parsedOutput.Results : [];
   const vulnerabilities = results.flatMap((result) => {
     const target = typeof result?.Target === 'string' ? result.Target : undefined;
@@ -363,6 +399,7 @@ function runCommand(options: {
       options.signal?.removeEventListener('abort', handleAbort);
     };
     const stopHeartbeat = () => {
+      // Stryker disable next-line ConditionalExpression: clearInterval(undefined) is a no-op, so running the body without a heartbeat changes nothing
       if (heartbeat !== undefined) {
         clearInterval(heartbeat);
         heartbeat = undefined;
@@ -530,6 +567,8 @@ export const warmTrivyDatabase = createTrivyDatabaseWarmup({
       env: process.env,
       commandName: 'Trivy database warm-up',
     });
+    // The database may have moved, so Trivy's provenance is resolved again by the next scan.
+    invalidateTrivyProvenance();
   },
   onFailure: (error) => {
     logTrivyWarmup.warn(
@@ -539,6 +578,97 @@ export const warmTrivyDatabase = createTrivyDatabaseWarmup({
     );
   },
 });
+
+const logGrypeWarmup = log.child({ component: 'security.grype-warmup' });
+
+const sharedGrypeDatabaseWarmup = createGrypeDatabaseWarmup({
+  freshnessMs: GRYPE_DB_FRESHNESS_MS,
+  failureCooldownMs: GRYPE_DB_FAILURE_COOLDOWN_MS,
+  run: async () => {
+    const configuration = getSecurityConfiguration();
+    if (!usesLocalCommand('grype', configuration)) {
+      await getDefaultScannerRuntime().assets.warm('grype');
+      return;
+    }
+    const configuredCommand = `${configuration.grype.command || ''}`.trim();
+    const command = configuredCommand || 'grype';
+    if (!hasValidCommandPath(command)) {
+      throw new Error(
+        `Grype command "${sanitizeLogParam(command)}" is invalid; use a command name or absolute path`,
+      );
+    }
+    await runCommand({
+      command,
+      args: buildGrypeWarmupArgs(configuration.grype.extraArgs),
+      timeout: GRYPE_DB_WARMUP_TIMEOUT_MS,
+      maxBuffer: GRYPE_DB_WARMUP_MAX_BUFFER_BYTES,
+      env: process.env,
+      commandName: 'Grype database warm-up',
+    });
+  },
+  onFailure: (error) => {
+    logGrypeWarmup.warn(
+      `Grype database warm-up failed (${sanitizeLogParam(
+        getScanErrorMessage(error, 'Unknown Grype database warm-up error'),
+      )}); scans use the database already on disk. If none exists they fail until the next warm-up at ${new Date(
+        Date.now() + GRYPE_DB_FAILURE_COOLDOWN_MS,
+      ).toISOString()}`,
+    );
+  },
+});
+
+let loggedGrypeUpdateOptOut = false;
+
+/** The operator turned Grype's own database auto-update off, so they manage the database. */
+function operatorDisabledGrypeUpdates(): boolean {
+  const value = process.env.GRYPE_DB_AUTO_UPDATE?.trim().toLowerCase();
+  return value === 'false' || value === '0';
+}
+
+function rejectOnAbort(signal: AbortSignal): { promise: Promise<never>; dispose: () => void } {
+  // Assigned synchronously by the Promise executor below.
+  let onAbort!: () => void;
+  const promise = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(getAbortReason(signal, 'Security scan aborted'));
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort);
+  });
+  // The race may already have settled by the time an abort rejects this.
+  promise.catch(() => undefined);
+  return { promise, dispose: () => signal.removeEventListener('abort', onAbort) };
+}
+
+/**
+ * Updates the Grype database once for every scan that needs it. Per-image scans run with
+ * GRYPE_DB_AUTO_UPDATE=false, so this is the only place Grype downloads the database. It is
+ * skipped when the operator set that variable themselves (air-gapped or pre-seeded databases).
+ * A cancelled scan stops waiting at once; the shared update keeps running for the others.
+ */
+export async function warmGrypeDatabase(
+  signal?: AbortSignal,
+): Promise<'ready' | 'failed' | 'skipped'> {
+  if (operatorDisabledGrypeUpdates()) {
+    if (!loggedGrypeUpdateOptOut) {
+      loggedGrypeUpdateOptOut = true;
+      logGrypeWarmup.debug(
+        'GRYPE_DB_AUTO_UPDATE is disabled by the operator; skipping the Grype database warm-up',
+      );
+    }
+    return 'skipped';
+  }
+  if (!signal) {
+    return sharedGrypeDatabaseWarmup();
+  }
+  const aborted = rejectOnAbort(signal);
+  try {
+    return await Promise.race([sharedGrypeDatabaseWarmup(), aborted.promise]);
+  } finally {
+    aborted.dispose();
+  }
+}
 
 function buildTrivyEnvironment(options: ScanImageOptions) {
   const env = { ...process.env };
@@ -559,6 +689,7 @@ function toTrivyFormat(format: string): string {
 }
 
 function isShortFlag(flag: string): boolean {
+  // Stryker disable next-line ConditionalExpression,LogicalOperator,StringLiteral: the only caller also requires `!argument.startsWith('--')`, which no argument can satisfy while matching a `--long` protected flag by prefix, and every single-dash protected flag in both lists (Trivy, Syft) is exactly two characters, so the result of this predicate never differs for any flag we pass
   return flag.length === 2 && flag.startsWith('-') && flag !== '--';
 }
 
@@ -593,6 +724,7 @@ function buildTrivyArgs(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   outputFormat: 'json' | SecuritySbomFormat,
   platform?: string,
+  // Stryker disable next-line BooleanLiteral: both callers pass archiveMode explicitly, so the default is never used
   archiveMode = false,
 ) {
   const args = [
@@ -666,7 +798,7 @@ function resolveArchiveReference(
   execution: 'command' | 'worker',
 ): string {
   return execution === 'command'
-    ? archive.hostPath
+    ? (archive.hostPath as string)
     : `${SCANNER_WORKER_SCRATCH_TARGET}/${archive.fileName}`;
 }
 
@@ -690,6 +822,7 @@ async function runTrivyWorker(
   try {
     return await getDefaultScannerRuntime().run({ provider: 'trivy', ...invocation });
   } catch (error: unknown) {
+    // Stryker disable next-line StringLiteral: the fallback only stands in for a missing message, and no placeholder text can match the "Scanner worker output exceeded N bytes" pattern
     if (DOCKER_WORKER_OUTPUT_LIMIT_PATTERN.test(getScanErrorMessage(error, ''))) {
       throw new Error(buildTrivyOutputLimitMessage(invocation.maxOutputBytes));
     }
@@ -702,6 +835,7 @@ function runTrivyVulnerabilityCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
 ): Promise<string> {
   return enqueueTrivy(() => {
+    // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'trivy'`
     const trivyCommand = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
     if (!hasValidCommandPath(trivyCommand)) {
       throw new Error(
@@ -731,7 +865,7 @@ function runTrivyVulnerabilityCommand(
     return runTrivyWorker(
       {
         args,
-        inputArchive: options.archive,
+        inputScanId: options.archive?.stagedScanId,
         env: invocation.env,
         timeoutMs: invocation.timeout,
         maxOutputBytes: invocation.maxBuffer,
@@ -748,6 +882,7 @@ function runTrivySbomCommand(
   format: SecuritySbomFormat,
 ): Promise<string> {
   return enqueueTrivy(() => {
+    // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'trivy'`
     const trivyCommand = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
     if (!hasValidCommandPath(trivyCommand)) {
       throw new Error(
@@ -777,7 +912,7 @@ function runTrivySbomCommand(
     return runTrivyWorker(
       {
         args,
-        inputArchive: options.archive,
+        inputScanId: options.archive?.stagedScanId,
         env: invocation.env,
         timeoutMs: invocation.timeout,
         maxOutputBytes: invocation.maxBuffer,
@@ -823,13 +958,14 @@ function runGrypeVulnerabilityCommand(
     .run({
       provider: 'grype',
       args: invocation.args,
-      inputArchive: options.archive,
+      inputScanId: options.archive?.stagedScanId,
       env: invocation.env,
       timeoutMs: invocation.timeout,
       maxOutputBytes: invocation.maxBuffer,
       signal: options.signal,
     })
     .catch((error: unknown) => {
+      // Stryker disable next-line StringLiteral: the fallback only stands in for a missing message, and no placeholder text can match the "Scanner worker output exceeded N bytes" pattern
       if (DOCKER_WORKER_OUTPUT_LIMIT_PATTERN.test(getScanErrorMessage(error, ''))) {
         throw new Error(buildGrypeOutputLimitMessage(invocation.maxBuffer));
       }
@@ -872,6 +1008,7 @@ function runSyftSbomCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   format: SecuritySbomFormat,
 ): Promise<string> {
+  // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'syft'`
   const command = `${configuration.syft.command || 'syft'}`.trim() || 'syft';
   if (!hasValidCommandPath(command)) {
     throw new Error(
@@ -907,7 +1044,7 @@ function runSyftSbomCommand(
   return getDefaultScannerRuntime().run({
     provider: 'syft',
     args,
-    inputArchive: options.archive,
+    inputScanId: options.archive?.stagedScanId,
     env,
     timeoutMs: configuration.syft.timeout,
     maxOutputBytes: MAX_SYFT_OUTPUT_BYTES,
@@ -975,6 +1112,7 @@ async function runCosignVerifyCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
 ): Promise<string> {
   const runInWorker = !usesLocalCommand('cosign', configuration);
+  // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'cosign'`
   const cosignCommand = `${configuration.signature.cosign.command || 'cosign'}`.trim() || 'cosign';
   if (!runInWorker && !hasValidCommandPath(cosignCommand)) {
     throw new Error(
@@ -1066,6 +1204,7 @@ function mapToErrorResult(
 type ProviderScanResult = {
   provider: 'trivy' | 'grype';
   vulnerabilities: ContainerVulnerability[];
+  provenance?: ScannerProvenance;
   error?: string;
 };
 
@@ -1077,6 +1216,7 @@ async function warmTrivyWorker(configuration: SecurityConfiguration): Promise<vo
     const runtime = getDefaultScannerRuntime();
     if (runtime.assets.get('trivy').state !== 'ready') {
       await runtime.assets.warm('trivy');
+      invalidateTrivyProvenance();
     }
   } catch (error: unknown) {
     throw wrapTrivyWorkerFailure(error, configuration);
@@ -1106,19 +1246,22 @@ async function scanWithProvider(
       const output = await runTrivyVulnerabilityCommandWithRetry(options, configuration);
       const report = parseTrivyReport(output, configuration.trivy.maxOutputBytes);
       assertPlatformScanned(options.platform, report.reportedPlatform);
-      return { provider, vulnerabilities: report.vulnerabilities };
+      // After the scan, so the database it used (Trivy may refresh it) is the one reported.
+      const provenance = await resolveTrivyProvenance(
+        () => loadTrivyVersionPayload(),
+        options.trivyDbUpdatedAt,
+      );
+      return { provider, vulnerabilities: report.vulnerabilities, provenance };
     }
-    if (!usesLocalCommand('grype', configuration)) {
-      const runtime = getDefaultScannerRuntime();
-      if (runtime.assets.get('grype').state !== 'ready') {
-        await runtime.assets.warm('grype');
-      }
-    }
+    await warmGrypeDatabase(options.signal);
     throwIfAborted(options.signal);
     const output = await runGrypeVulnerabilityCommandWithRetry(options, configuration);
     const report = parseGrypeReport(output, configuration.grype.maxOutputBytes);
     assertPlatformScanned(options.platform, report.reportedPlatform);
-    return { provider, vulnerabilities: report.vulnerabilities };
+    if (report.provenance) {
+      recordScannerProvenance(report.provenance);
+    }
+    return { provider, vulnerabilities: report.vulnerabilities, provenance: report.provenance };
   } catch (error: unknown) {
     if (options.signal?.aborted) {
       throw getAbortReason(options.signal, 'Security scan aborted');
@@ -1163,6 +1306,7 @@ function mergeProviderVulnerabilities(results: ProviderScanResult[]): ContainerV
         return;
       }
       existing.scanners = Array.from(new Set([...existing.scanners!, result.provider])).sort();
+      // Stryker disable next-line EqualityOperator: ranks are unique per severity, so an equal rank means the same severity and the assignment is a no-op
       if (severityRank[vulnerability.severity] > severityRank[existing.severity]) {
         existing.severity = vulnerability.severity;
       }
@@ -1229,7 +1373,9 @@ function resolveSbomFormats(
 }
 
 function parseCosignSignaturesCount(rawOutput: string): number {
+  // Stryker disable next-line MethodExpression: JSON.parse ignores surrounding whitespace and the line fallback trims each line, so untrimmed output counts the same
   const output = rawOutput.trim();
+  // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: empty output also fails JSON.parse and yields no non-empty lines, so the fallback below returns the same 0
   if (output === '') {
     return 0;
   }
@@ -1239,6 +1385,7 @@ function parseCosignSignaturesCount(rawOutput: string): number {
     if (Array.isArray(parsed)) {
       return parsed.length;
     }
+    // Stryker disable next-line ConditionalExpression,LogicalOperator: the `true` and `||` variants only change a primitive or null result from 0 to 1, and the caller reports at least one signature either way; the variants that skip this return are pinned by the multi-line object test
     if (parsed && typeof parsed === 'object') {
       return 1;
     }
@@ -1246,6 +1393,7 @@ function parseCosignSignaturesCount(rawOutput: string): number {
     // Cosign can emit JSON objects per line; parse line by line as a fallback.
   }
 
+  // Stryker disable next-line MethodExpression: an empty line fails JSON.parse and is skipped by the try/catch below, so dropping the filter changes nothing
   const lines = output
     .split('\n')
     .map((line) => line.trim())
@@ -1278,6 +1426,7 @@ function getScanErrorMessage(error: unknown, fallback: string): string {
   }
 
   const message = (error as { message?: unknown }).message;
+  // Stryker disable next-line BlockStatement: without this branch a non-empty string still reaches `${message}` below and an empty one reaches the fallback, the same results
   if (typeof message === 'string') {
     return message || fallback;
   }
@@ -1313,7 +1462,7 @@ async function exportLocalImageArchive(
   source: LocalImageSource,
   directory: string,
   signal: AbortSignal | undefined,
-): Promise<LocalImageArchive> {
+): Promise<ScannerInputArchive> {
   const archive = {
     hostPath: path.join(directory, LOCAL_IMAGE_ARCHIVE_NAME),
     fileName: LOCAL_IMAGE_ARCHIVE_NAME,
@@ -1348,7 +1497,7 @@ async function exportLocalImageArchive(
 }
 
 interface ExportedLocalImage {
-  archive: LocalImageArchive;
+  archive: ScannerInputArchive;
   directory: string;
 }
 
@@ -1378,15 +1527,124 @@ async function exportLocalImage(
   }
 }
 
+type ImageScanProvider = 'trivy' | 'grype' | 'syft';
+
+/** What a scan's providers need the exported image to be: a host file, a staged volume, or both. */
+interface LocalImageStaging {
+  /** A provider runs as a local command and reads the file on the host. */
+  hostFile: boolean;
+  /** The first provider that runs in a worker; its image creates the stager container. */
+  workerProvider?: ImageScanProvider;
+}
+
+function resolveLocalImageStaging(
+  configuration: SecurityConfiguration,
+  providers: ImageScanProvider[],
+): LocalImageStaging {
+  const executions = providers.map((provider) => resolveProviderExecution(provider, configuration));
+  return {
+    hostFile: executions.includes('command'),
+    workerProvider: providers[executions.indexOf('worker')],
+  };
+}
+
+function removeStagedInput(provider: ImageScanProvider, scanId: string): Promise<void> {
+  return getDefaultScannerRuntime()
+    .removeInput(provider, scanId)
+    .catch((error: unknown) => {
+      log
+        .child({ component: 'security.scan' })
+        .warn(
+          `Could not remove scan-input volume for scan ${sanitizeLogParam(scanId)} (${sanitizeLogParam(getScanErrorMessage(error, 'Unknown error'))}); the startup and scheduled cleanup will retry`,
+        );
+    });
+}
+
+interface PreparedLocalImage {
+  archive: LocalImageArchive;
+  /** Delete the host file and remove the staged volume. Never throws. */
+  release: () => Promise<void>;
+}
+
 /**
- * A locally built image whose engine export is shared by every scan that is handed it: the
- * first one to need the archive exports it, the rest reuse the file, and `release` deletes it.
- * The vulnerability scan and the SBOM of one scan click use the same export this way. The
- * export is lazy, so a source nothing scans is never exported. Release it in a `finally`.
+ * Export a locally built image from its engine and make it readable to the scan's providers.
+ *
+ * The export is spooled to a private temporary directory first, because Docker's archive upload
+ * takes a tar and a tar entry needs the file's exact size up front, which the engine's
+ * `docker save` stream doesn't give. A provider that runs as a local command reads that file.
+ * Providers that run in workers read a volume instead: it is labelled `dd.scan-input=<scan id>`,
+ * filled with one upload through a short-lived stager container, and mounted read-only by every
+ * worker of the scan, however many providers and SBOM formats it runs. When no provider needs
+ * the host file, the spool is deleted as soon as the upload finishes.
+ */
+async function prepareLocalImage(
+  image: string,
+  source: LocalImageSource,
+  signal: AbortSignal | undefined,
+  staging: LocalImageStaging,
+): Promise<PreparedLocalImage> {
+  const { archive: spool, directory } = await exportLocalImage(image, source, signal);
+  const removeSpool = () => fs.promises.rm(directory, { recursive: true, force: true });
+  const { workerProvider } = staging;
+  const stagedScanId = workerProvider ? randomUUID() : undefined;
+  if (workerProvider) {
+    try {
+      await getDefaultScannerRuntime().stageInput({
+        provider: workerProvider,
+        scanId: stagedScanId as string,
+        archive: spool,
+        signal,
+      });
+    } catch (error: unknown) {
+      await removeSpool();
+      if (signal?.aborted) {
+        throw getAbortReason(signal, 'Security scan aborted');
+      }
+      throw new LocalImageExportError(
+        `Could not stage locally built image ${image} for the scanner worker (${getScanErrorMessage(error, 'Unknown error')}).`,
+      );
+    }
+  }
+  if (!staging.hostFile) {
+    await removeSpool();
+  }
+  return {
+    archive: {
+      fileName: spool.fileName,
+      hostPath: staging.hostFile ? spool.hostPath : undefined,
+      stagedScanId,
+    },
+    release: async () => {
+      if (staging.hostFile) {
+        try {
+          await removeSpool();
+        } catch (error: unknown) {
+          log
+            .child({ component: 'security.scan' })
+            .warn(
+              `Could not delete the exported image archive (${sanitizeLogParam(getScanErrorMessage(error, 'Unknown error'))})`,
+            );
+        }
+      }
+      if (workerProvider) {
+        await removeStagedInput(workerProvider, stagedScanId as string);
+      }
+    },
+  };
+}
+
+/**
+ * A locally built image whose export is shared by every scan that is handed it: the first one
+ * to need it exports it (and stages it in a worker volume when a scanner runs in a worker), the
+ * rest reuse it, and the last `release` deletes it. The vulnerability scan and the SBOM of one
+ * scan click use the same export this way. The export is lazy, so a source nothing scans is
+ * never exported. Release it in a `finally`. A shared scan run that outlives its first caller
+ * `retain`s it, so a caller that gives up never deletes the image under a run still reading it.
  */
 export class SharedLocalImage implements LocalImageSource {
   readonly imageId: string;
-  private exported: Promise<ExportedLocalImage> | undefined;
+  private prepared: Promise<PreparedLocalImage> | undefined;
+  private holders = 1;
 
   constructor(private readonly source: LocalImageSource) {
     this.imageId = source.imageId;
@@ -1394,33 +1652,58 @@ export class SharedLocalImage implements LocalImageSource {
 
   exportImage = (): Promise<NodeJS.ReadableStream> => this.source.exportImage();
 
-  /** @internal The archive on disk; exported on the first call, the same one afterwards. */
-  prepare(image: string, signal: AbortSignal | undefined): Promise<LocalImageArchive> {
-    this.exported ??= exportLocalImage(image, this.source, signal);
-    return this.exported.then(({ archive }) => archive);
+  /** @internal The exported image; prepared on the first call, the same one afterwards. */
+  prepare(
+    image: string,
+    signal: AbortSignal | undefined,
+    staging: LocalImageStaging,
+  ): Promise<LocalImageArchive> {
+    this.prepared ??= prepareLocalImage(image, this.source, signal, staging);
+    return this.prepared.then(({ archive }) => archive);
   }
 
-  /** Delete the exported archive, if any scan exported one. */
-  async release(): Promise<void> {
-    const exported = this.exported;
-    this.exported = undefined;
-    const result = await exported?.catch(() => undefined);
-    if (result) {
-      await fs.promises.rm(result.directory, { recursive: true, force: true });
-    }
+  /** @internal Another holder keeps the export alive until it releases too. */
+  retain(): void {
+    this.holders += 1;
   }
+
+  /** Drop one hold; the last one deletes the exported image, if any scan exported one. */
+  async release(): Promise<void> {
+    if (this.holders === 0) {
+      return;
+    }
+    this.holders -= 1;
+    if (this.holders > 0) {
+      return;
+    }
+    const prepared = this.prepared;
+    this.prepared = undefined;
+    await (await prepared?.catch(() => undefined))?.release();
+  }
+}
+
+/** The providers a scanner setting runs: both of them for `both`, the named one otherwise. */
+function getScanProviders(scanner: string): Array<'trivy' | 'grype'> {
+  return (['trivy', 'grype'] as const).filter(
+    (provider) => scanner === 'both' || scanner === provider,
+  );
 }
 
 /**
  * Run `scan` against `options`, first exporting a locally built image from its Docker engine
- * to a private temporary directory and handing the scan the archive instead of a registry
- * reference. The directory goes away when the scan ends, whatever the outcome, unless the
- * source is a SharedLocalImage, whose owner releases it. Registry credentials are dropped:
- * nothing in this mode talks to a registry. Registry images run as is.
- * An export failure throws LocalImageExportError; a cancelled scan throws its abort reason.
+ * and handing the scan the archive instead of a registry reference: a file for providers that
+ * run as local commands, a staged volume for providers that run in workers (see
+ * prepareLocalImage). Both go away when the scan ends, whatever the outcome, unless the source
+ * is a SharedLocalImage, whose owner releases it. A SharedLocalImage is staged for every
+ * provider its owner may run (the scanners and the SBOM generator), `providers` otherwise.
+ * Registry credentials are dropped: nothing in this mode talks to a registry. Registry images
+ * run as is. An export failure throws LocalImageExportError; a cancelled scan throws its abort
+ * reason.
  */
 async function withScanTarget<T>(
   options: ScanImageOptions,
+  configuration: SecurityConfiguration,
+  providers: ImageScanProvider[],
   scan: (target: ScanImageOptions) => Promise<T>,
 ): Promise<T> {
   const { localImage } = options;
@@ -1428,14 +1711,31 @@ async function withScanTarget<T>(
     return scan(options);
   }
   if (localImage instanceof SharedLocalImage) {
-    const archive = await localImage.prepare(options.image, options.signal);
+    const archive = await localImage.prepare(
+      options.image,
+      options.signal,
+      resolveLocalImageStaging(configuration, [
+        ...getScanProviders(configuration.scanner),
+        resolveSbomGenerator(configuration),
+      ]),
+    );
     return scan({ ...options, auth: undefined, localImage: undefined, archive });
   }
-  const { archive, directory } = await exportLocalImage(options.image, localImage, options.signal);
+  const prepared = await prepareLocalImage(
+    options.image,
+    localImage,
+    options.signal,
+    resolveLocalImageStaging(configuration, providers),
+  );
   try {
-    return await scan({ ...options, auth: undefined, localImage: undefined, archive });
+    return await scan({
+      ...options,
+      auth: undefined,
+      localImage: undefined,
+      archive: prepared.archive,
+    });
   } finally {
-    await fs.promises.rm(directory, { recursive: true, force: true });
+    await prepared.release();
   }
 }
 
@@ -1465,10 +1765,10 @@ export async function scanImageForVulnerabilities(
   });
 
   const scanner = configuration.scanner as SecurityScanner;
-  const providers: Array<'trivy' | 'grype'> = scanner === 'both' ? ['trivy', 'grype'] : [scanner];
+  const providers = getScanProviders(scanner);
   let providerResults: ProviderScanResult[];
   try {
-    providerResults = await withScanTarget(options, (target) =>
+    providerResults = await withScanTarget(options, configuration, providers, (target) =>
       Promise.all(providers.map((provider) => scanWithProvider(provider, target, configuration))),
     );
   } catch (error: unknown) {
@@ -1492,7 +1792,13 @@ export async function scanImageForVulnerabilities(
   const blockingCount = getBlockingCount(vulnerabilities, blockSeverities);
   const status: SecurityScanStatus =
     blockingCount > 0 ? 'blocked' : errors.length > 0 ? 'error' : 'passed';
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: with no errors join gives '', which the falsy `error` checks below treat as absent
   const error = errors.length > 0 ? errors.join('; ') : undefined;
+  const provenance =
+    // Stryker disable next-line ConditionalExpression: a provider that errored reports no provenance, so buildScanProvenance returns undefined for any scan with errors anyway
+    errors.length > 0
+      ? undefined
+      : buildScanProvenance(providerResults.map((result) => result.provenance));
 
   if (status === 'error') {
     logSecurity.error(`Security scan failed (${sanitizeLogParam(error as string)})`);
@@ -1513,6 +1819,7 @@ export async function scanImageForVulnerabilities(
     summary: buildSummary(vulnerabilities),
     vulnerabilities: vulnerabilities.slice(0, MAX_STORED_VULNERABILITIES),
     severityIds: collectSeverityIds(vulnerabilities),
+    ...(provenance ? { provenance } : {}),
     ...(error ? { error } : {}),
   };
 }
@@ -1600,7 +1907,7 @@ export async function generateImageSbom(
   const errors: string[] = [];
 
   try {
-    await withScanTarget(options, async (target) => {
+    await withScanTarget(options, configuration, [generator], async (target) => {
       for (const format of formats) {
         try {
           const sbomOutput =
@@ -1641,6 +1948,7 @@ export async function generateImageSbom(
   };
 
   if (errors.length > 0) {
+    // Stryker disable next-line StringLiteral: only two SBOM formats exist and at least one generated on this path, so at most one error is joined and the separator never appears
     sbomResult.error = errors.join('; ');
     logSecurity.warn(`SBOM generation partially failed (${sanitizeLogParam(sbomResult.error)})`);
   } else {
@@ -1693,6 +2001,7 @@ function waitForDigestScan(
   return new Promise((resolve, reject) => {
     let attached = true;
     const detach = () => {
+      // Stryker disable next-line BooleanLiteral: the `attached` guards below only skip a second detach after the shared run settles, which touches nothing but a count nobody reads again
       attached = false;
       signal?.removeEventListener('abort', handleAbort);
       entry.waiterCount -= 1;
@@ -1711,6 +2020,7 @@ function waitForDigestScan(
 
     entry.promise.then(
       (result) => {
+        // Stryker disable next-line ConditionalExpression,BlockStatement: an aborted waiter has already rejected, so resolving it again is a no-op and the repeated detach only touches the settled run's count
         if (!attached) {
           return;
         }
@@ -1718,6 +2028,7 @@ function waitForDigestScan(
         resolve(result);
       },
       (error: unknown) => {
+        // Stryker disable next-line ConditionalExpression,BlockStatement: an aborted waiter has already rejected, so rejecting it again is a no-op and the repeated detach only touches the settled run's count
         if (!attached) {
           return;
         }
@@ -1733,6 +2044,7 @@ function setDigestScanCacheEntry(
   scanResult: ContainerSecurityScan,
   assetUpdatedAt: string,
 ): void {
+  // Stryker disable next-line ConditionalExpression: deleting an absent key is a no-op
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
@@ -1775,15 +2087,33 @@ function getScannerFingerprint(assetUpdatedAt: string): string {
   return `${configuration.scanner}:${configuration.backend}:${assetUpdatedAt}`;
 }
 
+/**
+ * One scanner run per image digest, shared by every caller.
+ *
+ * By default a fresh cached result (same scanner fingerprint, inside `scanIntervalMs`) is served
+ * and an in-flight scan of the same key is joined. That suits the scheduled scan, bulk "scan
+ * all" and the update gate, where an unchanged digest needs no new verdict.
+ *
+ * `reuseCachedResult: false` is for a deliberate rescan (a user clicking "scan" on one
+ * container, the fast lane's candidate scan). It never serves the cache or the error retry
+ * floor, so the result is always from a scan that started after the request, or from one
+ * already in flight for the exact same key. The finished result still refreshes the cache for
+ * later callers.
+ */
 export async function scanImageWithDedup(
-  options: ScanImageOptions & { digest: string; trivyDbUpdatedAt?: string },
+  options: ScanImageOptions & {
+    digest: string;
+    trivyDbUpdatedAt?: string;
+    reuseCachedResult?: boolean;
+  },
   scanIntervalMs: number,
 ): Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }> {
   throwIfAborted(options.signal);
   // A platform-aware scan is keyed by digest and platform so two children of one index never
   // share a verdict. Callers that pass no platform keep the digest-only key.
   const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
-  const cached = digestScanCache.get(key);
+  const reuseCachedResult = options.reuseCachedResult !== false;
+  const cached = reuseCachedResult ? digestScanCache.get(key) : undefined;
   const dbUpdatedAt = options.trivyDbUpdatedAt;
   const scannerFingerprint = getScannerFingerprint(dbUpdatedAt || '');
 
@@ -1810,7 +2140,7 @@ export async function scanImageWithDedup(
   // floor window, return the recorded error without spawning Trivy again.
   // This bounds retry frequency under aggressive cron schedules or registry
   // outages without letting the error propagate forever. Issue #357.
-  const floorEntry = errorRetryFloor.get(key);
+  const floorEntry = reuseCachedResult ? errorRetryFloor.get(key) : undefined;
   if (
     floorEntry !== undefined &&
     floorEntry.scannerFingerprint === scannerFingerprint &&
@@ -1824,6 +2154,7 @@ export async function scanImageWithDedup(
 
   const existingEntry = digestScansInFlight.get(key);
   if (existingEntry) {
+    // Stryker disable next-line BlockStatement: the new run overwrites this map entry with digestScansInFlight.set below, so deleting the aborted one first changes nothing
     if (existingEntry.controller.signal.aborted) {
       // No await between reading `existingEntry` above and deleting here, so
       // nothing can replace the map entry in between. The identity recheck
@@ -1851,6 +2182,12 @@ export async function scanImageWithDedup(
       return entry.retryTransient;
     },
   };
+  // The run, not the caller that started it, owns the exported image: a caller that gives up
+  // while others still wait must not delete it under the run. Callers that join this run hand
+  // in their own SharedLocalImage, which is never prepared, so one run stages one volume.
+  const exportedImage =
+    options.localImage instanceof SharedLocalImage ? options.localImage : undefined;
+  exportedImage?.retain();
   entry.promise = (async () => {
     const rawScanResult = await scanImageForVulnerabilities(providerOptions);
     const scanResult = { ...rawScanResult, imageDigest: options.digest };
@@ -1871,10 +2208,11 @@ export async function scanImageWithDedup(
     }
 
     return { scanResult, fromCache: false };
-  })().finally(() => {
+  })().finally(async () => {
     if (digestScansInFlight.get(key) === entry) {
       digestScansInFlight.delete(key);
     }
+    await exportedImage?.release();
   });
   digestScansInFlight.set(key, entry);
   void entry.promise.catch(() => undefined);

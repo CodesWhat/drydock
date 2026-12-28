@@ -1,5 +1,6 @@
 import { onScopeDispose } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useEventStreamStore } from '../stores/eventStream';
 import {
   OPERATOR_CANCELLED_ERROR_MESSAGE,
   OPERATOR_CANCELLED_ROLLBACK_REASON,
@@ -25,8 +26,8 @@ const COMPLETED_OPERATION_MAX_ENTRIES = 500;
 // confirmation. The primary trigger is the container-state SSE event.
 export const UPDATE_TOAST_FALLBACK_DELAY_MS = 5000;
 
-// Module-level guard. The composable registers six globalThis listeners
-// and is intended to be installed once at App.vue. A second call would
+// Module-level guard. The composable registers three event stream
+// subscriptions and three globalThis listeners and is intended to be installed once at App.vue. A second call would
 // silently double-fire every toast; we log and bail instead.
 let installed = false;
 
@@ -50,9 +51,12 @@ function getDetailString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+function getPayload(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+}
+
 function getDetail(event: Event): Record<string, unknown> | undefined {
-  const detail = (event as CustomEvent)?.detail;
-  return detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : undefined;
+  return getPayload((event as CustomEvent)?.detail);
 }
 
 /**
@@ -82,6 +86,7 @@ export function useGlobalUpdateToast() {
   const toast = useToast();
   const { t } = useI18n();
   const starNudge = useStarNudge();
+  const eventStream = useEventStreamStore();
 
   // Dedup operationIds across SSE replay and across multiple SSE listeners.
   // Keyed by `${kind}:${operationId}` so an `applied` event does not block
@@ -225,8 +230,8 @@ export function useGlobalUpdateToast() {
     }
   }
 
-  function onUpdateApplied(event: Event) {
-    const detail = getDetail(event);
+  function onUpdateApplied(payload: unknown) {
+    const detail = getPayload(payload);
     if (!detail) return;
     if (getDetailString(detail.batchId)) {
       return;
@@ -252,8 +257,8 @@ export function useGlobalUpdateToast() {
     });
   }
 
-  function onUpdateFailed(event: Event) {
-    const detail = getDetail(event);
+  function onUpdateFailed(payload: unknown) {
+    const detail = getPayload(payload);
     if (!detail) return;
     if (getDetailString(detail.batchId)) {
       return;
@@ -319,8 +324,8 @@ export function useGlobalUpdateToast() {
     settleByContainer(containerId, containerName);
   }
 
-  function onBatchCompleted(event: Event) {
-    const detail = getDetail(event);
+  function onBatchCompleted(payload: unknown) {
+    const detail = getPayload(payload);
     if (!detail) return;
     const batchId = getDetailString(detail.batchId);
     if (batchId && hasCompleted('batch', batchId)) {
@@ -344,17 +349,19 @@ export function useGlobalUpdateToast() {
     toast.warning(t('containersView.toast.batchPartialNoGroup', { succeeded, total, failed }));
   }
 
-  globalThis.addEventListener('dd:sse-update-applied', onUpdateApplied);
-  globalThis.addEventListener('dd:sse-update-failed', onUpdateFailed);
-  globalThis.addEventListener('dd:sse-batch-update-completed', onBatchCompleted);
+  const unsubscribeEventStream = [
+    eventStream.subscribe('update-applied', onUpdateApplied),
+    eventStream.subscribe('update-failed', onUpdateFailed),
+    eventStream.subscribe('batch-update-completed', onBatchCompleted),
+  ];
   globalThis.addEventListener('dd:sse-container-added', onContainerStateEvent);
   globalThis.addEventListener('dd:sse-container-updated', onContainerStateEvent);
   globalThis.addEventListener('dd:sse-container-removed', onContainerStateEvent);
 
   onScopeDispose(() => {
-    globalThis.removeEventListener('dd:sse-update-applied', onUpdateApplied);
-    globalThis.removeEventListener('dd:sse-update-failed', onUpdateFailed);
-    globalThis.removeEventListener('dd:sse-batch-update-completed', onBatchCompleted);
+    for (const unsubscribe of unsubscribeEventStream) {
+      unsubscribe();
+    }
     globalThis.removeEventListener('dd:sse-container-added', onContainerStateEvent);
     globalThis.removeEventListener('dd:sse-container-updated', onContainerStateEvent);
     globalThis.removeEventListener('dd:sse-container-removed', onContainerStateEvent);

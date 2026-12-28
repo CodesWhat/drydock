@@ -16,6 +16,7 @@ export const DASHBOARD_WIDGET_IDS = [
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
+  'operations-history',
 ] as const;
 
 export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
@@ -25,7 +26,6 @@ export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
  * so users with a saved layout see no change until they tick them.
  */
 export const DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS = [
-  'stat-images',
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
@@ -138,6 +138,13 @@ export const DASHBOARD_WIDGET_META: DashboardWidgetMeta[] = [
     canStretch: true,
     defaultSpan: 2,
   },
+  {
+    id: 'operations-history',
+    labelKey: 'dashboardView.operationsHistory.title',
+    category: 'widget',
+    canStretch: true,
+    defaultSpan: 2,
+  },
 ];
 
 export interface WidgetOrderItem {
@@ -181,6 +188,7 @@ export interface DashboardStatCard {
   colorMuted: string;
   route?: RouteLocationRaw;
   detail?: string;
+  expanded?: string[];
 }
 
 export interface DashboardVulnerabilityRow {
@@ -246,5 +254,6 @@ export interface UpdateBreakdownBucket {
   color: string;
   colorMuted: string;
   icon: string;
+  names?: string[];
   count: number;
 }

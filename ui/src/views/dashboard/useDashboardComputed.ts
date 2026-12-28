@@ -24,8 +24,6 @@ import type {
 } from './dashboardTypes';
 import { getWatcherConfiguration } from './watcherConfiguration';
 
-const DONUT_CIRCUMFERENCE = 301.6;
-
 const FILTER_KIND_ANY = 'ANY'.toLowerCase();
 
 function getUpdateBreakdownBucketDefs(): ReadonlyArray<Omit<UpdateBreakdownBucket, 'count'>> {
@@ -198,12 +196,15 @@ type ResolveOperation = (container: Container) => ContainerUpdateOperation | und
 
 function deriveRecentUpdateStatus(
   container: Container,
-  containers: readonly Container[],
-  recentStatusByContainer: Record<string, RecentAuditStatus>,
-  recentStatusByIdentity: Record<string, RecentAuditStatus>,
-  containerNameCounts: ReadonlyMap<string, number>,
-  resolveOperation: ResolveOperation,
+  context: PendingRecentUpdateCandidateContext,
 ): RecentUpdateRow['status'] {
+  const {
+    containers,
+    recentStatusByContainer,
+    recentStatusByIdentity,
+    containerNameCounts,
+    resolveOperation,
+  } = context;
   const operation = resolveOperation(container);
   if (operation?.status === 'in-progress') {
     return 'updating';
@@ -463,8 +464,8 @@ function sumSecuritySeverityTotals(aggregates: ImageSecurityAggregate[]): Securi
   );
 }
 
-function computeSecurityArcLength(partialCount: number, totalCount: number): number {
-  return totalCount > 0 ? (partialCount / totalCount) * DONUT_CIRCUMFERENCE : 0;
+function computeSecurityPercent(partialCount: number, totalCount: number): number {
+  return totalCount > 0 ? (partialCount / totalCount) * 100 : 0;
 }
 
 function useSecurityComputed(input: UseDashboardComputedInput) {
@@ -495,26 +496,26 @@ function useSecurityComputed(input: UseDashboardComputedInput) {
 
   const securityTotalCount = computed(() => securityByImage.value.length);
 
-  const securityCleanArcLength = computed(() =>
-    computeSecurityArcLength(securityCleanCount.value, securityTotalCount.value),
+  const securityCleanPercent = computed(() =>
+    computeSecurityPercent(securityCleanCount.value, securityTotalCount.value),
   );
 
-  const securityIssueArcLength = computed(() =>
-    computeSecurityArcLength(securityIssueCount.value, securityTotalCount.value),
+  const securityIssuePercent = computed(() =>
+    computeSecurityPercent(securityIssueCount.value, securityTotalCount.value),
   );
 
-  const securityNotScannedArcLength = computed(() =>
-    computeSecurityArcLength(securityNotScannedCount.value, securityTotalCount.value),
+  const securityNotScannedPercent = computed(() =>
+    computeSecurityPercent(securityNotScannedCount.value, securityTotalCount.value),
   );
 
   return {
     containerMetrics,
     updateContainers,
-    securityCleanArcLength,
+    securityCleanPercent,
     securityCleanCount,
-    securityIssueArcLength,
+    securityIssuePercent,
     securityIssueCount,
-    securityNotScannedArcLength,
+    securityNotScannedPercent,
     securityNotScannedCount,
     securitySeverityTotals,
     securityTotalCount,
@@ -583,11 +584,35 @@ function countDisconnectedWatchers(
   }).length;
 }
 
+function registryLabels(registries: unknown[]) {
+  const providers = new Set<string>();
+  const names: string[] = [];
+  for (const entry of registries) {
+    if (!entry || typeof entry !== 'object') continue;
+    if ('type' in entry && typeof entry.type === 'string') providers.add(entry.type);
+    if ('name' in entry && typeof entry.name === 'string') names.push(entry.name);
+  }
+  return { providers: [...providers].join(' · '), names };
+}
+
+function countImages(containers: Container[]) {
+  const imageKeys = new Set<string>();
+  const updatableImageKeys = new Set<string>();
+  for (const container of containers) {
+    const image = container.image.trim();
+    if (image.length === 0) continue;
+    imageKeys.add(image);
+    if (container.updateKind) updatableImageKeys.add(image);
+  }
+  return { imageKeys, updatableImageKeys };
+}
+
 function useStatsComputed(
   input: UseDashboardComputedInput,
   containerMetrics: ComputedRef<DashboardContainerMetrics>,
-  securityTotalCount: ComputedRef<number>,
+  security: ReturnType<typeof useSecurityComputed>,
 ) {
+  const { securityTotalCount, securitySeverityTotals } = security;
   return computed<DashboardStatCard[]>(() => {
     // Register dep on the i18n locale so labels reactively update on switch.
     void i18n.global.locale.value;
@@ -600,14 +625,8 @@ function useStatsComputed(
     const freshUpdates = containerMetrics.value.freshUpdates;
     const securityIssues = containerMetrics.value.securityIssueImageCount;
     const registryCount = input.registries.value.length;
-    const imageKeys = new Set<string>();
-    const updatableImageKeys = new Set<string>();
-    for (const container of input.containers.value) {
-      const image = container.image.trim();
-      if (image.length === 0) continue;
-      imageKeys.add(image);
-      if (container.updateKind) updatableImageKeys.add(image);
-    }
+    const { imageKeys, updatableImageKeys } = countImages(input.containers.value);
+    const { providers, names } = registryLabels(input.registries.value);
     const triggerCounts = countTriggersByKind(input.triggers?.value ?? []);
     const watcherCount = input.watchers.value.length;
     const disconnectedWatchers = countDisconnectedWatchers(
@@ -653,6 +672,15 @@ function useStatsComputed(
         colorMuted: 'var(--dd-primary-muted)',
         route: ROUTES.CONTAINERS,
         detail: t('dashboardView.stats.containerDetail', { running, stopped }),
+        expanded: total
+          ? [
+              new Intl.NumberFormat(i18n.global.locale.value, { style: 'percent' }).format(
+                running / total,
+              ) +
+                ' ' +
+                t('containersView.status.running'),
+            ]
+          : [],
       },
       {
         id: 'stat-updates',
@@ -663,7 +691,7 @@ function useStatsComputed(
         colorMuted: updatesStatMutedColor,
         route: { path: ROUTES.CONTAINERS, query: { filterKind: FILTER_KIND_ANY } },
         detail:
-          freshUpdates > 0
+          updatesAvailable > 0
             ? t('dashboardView.stats.updateDetail', {
                 fresh: freshUpdates,
                 mature: updatesAvailable - freshUpdates,
@@ -678,6 +706,17 @@ function useStatsComputed(
         color: securityStatColor,
         colorMuted: securityStatMutedColor,
         route: ROUTES.SECURITY,
+        detail:
+          securityTotalCount.value > security.securityNotScannedCount.value
+            ? [
+                t('dashboardView.securityOverview.critical', {
+                  count: securitySeverityTotals.value.critical,
+                }),
+                t('dashboardView.securityOverview.high', {
+                  count: securitySeverityTotals.value.high,
+                }),
+              ].join(' · ')
+            : undefined,
       },
       {
         id: 'stat-registries',
@@ -687,6 +726,8 @@ function useStatsComputed(
         color: 'var(--dd-primary)',
         colorMuted: 'var(--dd-primary-muted)',
         route: ROUTES.REGISTRIES,
+        detail: providers || undefined,
+        expanded: names,
       },
       {
         id: 'stat-approvals',
@@ -707,7 +748,7 @@ function useStatsComputed(
         icon: 'images',
         color: 'var(--dd-primary)',
         colorMuted: 'var(--dd-primary-muted)',
-        route: ROUTES.CONTAINERS,
+        route: ROUTES.IMAGES,
         detail:
           updatableImageKeys.size > 0
             ? t('dashboardView.stats.imageDetail', { count: updatableImageKeys.size })
@@ -784,14 +825,7 @@ function toPendingRecentUpdateCandidate(
       registry: container.registry,
       registryName: container.registryName,
       registryUrl: container.registryUrl,
-      status: deriveRecentUpdateStatus(
-        container,
-        context.containers,
-        context.recentStatusByContainer,
-        context.recentStatusByIdentity,
-        context.containerNameCounts,
-        context.resolveOperation,
-      ),
+      status: deriveRecentUpdateStatus(container, context),
       updateKind: container.updateKind ?? null,
       running: container.status === 'running',
       registryError: undefined,
@@ -1043,29 +1077,17 @@ function useServersComputed(input: UseDashboardComputedInput) {
   });
 }
 
-function buildUpdateKindCounts(containers: Container[]): Record<UpdateKind, number> {
-  const counts: Record<UpdateKind, number> = {
-    major: 0,
-    minor: 0,
-    patch: 0,
-    digest: 0,
-  };
-
-  for (const container of containers) {
-    if (container.updateKind) {
-      counts[container.updateKind] += 1;
-    }
-  }
-
-  return counts;
-}
-
 function useUpdateBreakdownComputed(updateContainers: ComputedRef<Container[]>) {
   const updateBreakdownBuckets = computed<UpdateBreakdownBucket[]>(() => {
-    const counts = buildUpdateKindCounts(updateContainers.value);
+    const names: Record<UpdateKind, string[]> = { major: [], minor: [], patch: [], digest: [] };
+    for (const container of updateContainers.value) {
+      const kind = container.updateKind;
+      if (kind && Object.hasOwn(names, kind)) names[kind].push(container.name);
+    }
     return getUpdateBreakdownBucketDefs().map((bucket) => ({
       ...bucket,
-      count: counts[bucket.kind],
+      count: names[bucket.kind].length,
+      names: names[bucket.kind],
     }));
   });
 
@@ -1082,27 +1104,27 @@ function useUpdateBreakdownComputed(updateContainers: ComputedRef<Container[]>) 
 export function useDashboardComputed(input: UseDashboardComputedInput) {
   const { maintenanceCountdownLabel, maintenanceWindowWatchers, nextMaintenanceWindowByWatcher } =
     useMaintenanceComputed(input);
+  const security = useSecurityComputed(input);
   const {
     containerMetrics,
     updateContainers,
-    securityCleanArcLength,
+    securityCleanPercent,
     securityCleanCount,
-    securityIssueArcLength,
+    securityIssuePercent,
     securityIssueCount,
-    securityNotScannedArcLength,
+    securityNotScannedPercent,
     securityNotScannedCount,
     securitySeverityTotals,
     securityTotalCount,
     showSecuritySeverityBreakdown,
-  } = useSecurityComputed(input);
-  const stats = useStatsComputed(input, containerMetrics, securityTotalCount);
+  } = security;
+  const stats = useStatsComputed(input, containerMetrics, security);
   const recentUpdates = useRecentUpdatesComputed(updateContainers, input);
   const vulnerabilities = useVulnerabilitiesComputed(input);
   const servers = useServersComputed(input);
   const { totalUpdates, updateBreakdownBuckets } = useUpdateBreakdownComputed(updateContainers);
 
   return {
-    DONUT_CIRCUMFERENCE,
     getRecentUpdateStatusColor,
     getRecentUpdateStatusIcon,
     getRecentUpdateStatusMutedColor,
@@ -1113,11 +1135,11 @@ export function useDashboardComputed(input: UseDashboardComputedInput) {
     maintenanceWindowWatchers,
     nextMaintenanceWindowByWatcher,
     recentUpdates,
-    securityCleanArcLength,
+    securityCleanPercent,
     securityCleanCount,
-    securityIssueArcLength,
+    securityIssuePercent,
     securityIssueCount,
-    securityNotScannedArcLength,
+    securityNotScannedPercent,
     securityNotScannedCount,
     securitySeverityTotals,
     securityTotalCount,

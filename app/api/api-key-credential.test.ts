@@ -42,6 +42,17 @@ describe('credential extraction', () => {
     expect(extractApiKeyCredential(request(header))).toBeUndefined();
   });
 
+  test.each([
+    ['a Basic scheme', 'Basic ddk_abc'],
+    ['another non-bearer scheme', 'Digest ddk_abc'],
+  ])('returns undefined for a ddk_ value under %s', (_label, header) => {
+    expect(extractApiKeyCredential(request(header))).toBeUndefined();
+  });
+
+  test('trims the extra space between the scheme and the credential', () => {
+    expect(extractApiKeyCredential(request('Bearer  ddk_abc'))).toBe('ddk_abc');
+  });
+
   test('reads the first value when the header arrives repeated', () => {
     expect(extractApiKeyCredential(request(['Bearer ddk_first', 'Bearer ddk_second']))).toBe(
       'ddk_first',

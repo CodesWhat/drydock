@@ -69,7 +69,7 @@ export const WIDGET_CONSTRAINTS: Record<DashboardWidgetId, WidgetLayoutConstrain
   'stat-approvals': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'recent-updates': { minW: 4, minH: 3, maxW: 12, maxH: 16, defaultW: 8, defaultH: 10 },
   'security-overview': { minW: 3, minH: 3, maxW: 6, maxH: 16, defaultW: 4, defaultH: 10 },
-  // minH: 7 → 46*7-16 = 306px, keeping the per-container CPU/Memory lists visible (threshold: 180px)
+  // The widget shows only whole CPU/Memory rows, so short sizes collapse to the totals.
   'resource-usage': { minW: 3, minH: 7, maxW: 12, maxH: 20, defaultW: 4, defaultH: 14 },
   'host-status': { minW: 3, minH: 3, maxW: 12, maxH: 20, defaultW: 4, defaultH: 6 },
   'update-breakdown': { minW: 3, minH: 3, maxW: 12, maxH: 8, defaultW: 4, defaultH: 6 },
@@ -77,29 +77,25 @@ export const WIDGET_CONSTRAINTS: Record<DashboardWidgetId, WidgetLayoutConstrain
   'stat-triggers': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'stat-watchers': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'recent-activity': { minW: 4, minH: 4, maxW: 12, maxH: 16, defaultW: 12, defaultH: 10 },
+  'operations-history': { minW: 4, minH: 4, maxW: 12, maxH: 16, defaultW: 12, defaultH: 8 },
 };
 
 const DEFAULT_LAYOUT: WidgetLayoutItem[] = [
-  { i: 'stat-containers', x: 0, y: 0, w: 3, h: 3 },
-  { i: 'stat-security', x: 3, y: 0, w: 3, h: 3 },
-  { i: 'stat-registries', x: 6, y: 0, w: 3, h: 3 },
-  { i: 'stat-updates', x: 9, y: 0, w: 3, h: 3 },
-  // stat-approvals wraps to its own row: the first 4 stats already fill all
-  // 12 columns of row 0 (4*3=12), so a 5th stat card can't share it. Every
-  // other row shifts down by 3 to make room, keeping recent-updates the
-  // bottommost item.
-  { i: 'stat-approvals', x: 0, y: 3, w: 3, h: 3 },
-  { i: 'resource-usage', x: 0, y: 6, w: 4, h: 12 },
-  { i: 'security-overview', x: 4, y: 6, w: 4, h: 12 },
-  { i: 'host-status', x: 8, y: 6, w: 4, h: 6 },
-  { i: 'update-breakdown', x: 8, y: 12, w: 4, h: 6 },
-  { i: 'recent-updates', x: 0, y: 18, w: 12, h: 10 },
-  // Opt-in widgets ship hidden (DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS) and sit
-  // below the default grid so showing one never reflows the established layout.
-  { i: 'stat-images', x: 0, y: 28, w: 3, h: 3 },
-  { i: 'stat-triggers', x: 3, y: 28, w: 3, h: 3 },
-  { i: 'stat-watchers', x: 6, y: 28, w: 3, h: 3 },
-  { i: 'recent-activity', x: 0, y: 31, w: 12, h: 10 },
+  { i: 'stat-approvals', x: 0, y: 0, w: 3, h: 3 },
+  { i: 'stat-updates', x: 3, y: 0, w: 3, h: 3 },
+  { i: 'stat-containers', x: 6, y: 0, w: 3, h: 3 },
+  { i: 'stat-security', x: 9, y: 0, w: 3, h: 3 },
+  { i: 'recent-updates', x: 0, y: 3, w: 8, h: 10 },
+  { i: 'security-overview', x: 8, y: 3, w: 4, h: 10 },
+  { i: 'resource-usage', x: 0, y: 13, w: 4, h: 12 },
+  { i: 'update-breakdown', x: 4, y: 13, w: 4, h: 8 },
+  { i: 'host-status', x: 8, y: 13, w: 4, h: 9 },
+  { i: 'stat-registries', x: 4, y: 21, w: 4, h: 4 },
+  { i: 'stat-images', x: 8, y: 22, w: 4, h: 3 },
+  { i: 'operations-history', x: 0, y: 25, w: 12, h: 8 },
+  { i: 'stat-triggers', x: 0, y: 33, w: 3, h: 3 },
+  { i: 'stat-watchers', x: 3, y: 33, w: 3, h: 3 },
+  { i: 'recent-activity', x: 0, y: 36, w: 12, h: 10 },
 ];
 
 const DEFAULT_LAYOUT_BY_ID = new Map(DEFAULT_LAYOUT.map((item) => [item.i, item] as const));

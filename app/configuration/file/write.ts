@@ -39,6 +39,14 @@ import { type ConfigurationValidationResult, validateConfiguration } from './val
 // already duplicate it: this stays as low in the module graph as its siblings.
 const CONFIG_FILE_MAX_ALIAS_COUNT = 100;
 
+// The largest file the loader, the editors and the image list reader accept.
+// A bigger one must never be written: Drydock could not start from it.
+const MAX_CONFIGURATION_FILE_BYTES = 1024 * 1024;
+
+export function isTooLargeToReadBack(content: string): boolean {
+  return Buffer.byteLength(content, 'utf-8') > MAX_CONFIGURATION_FILE_BYTES;
+}
+
 // spec-7.1-config-file.md section 3's DB column: settings, ui_preferences,
 // notification_rules (+ its two join tables), api_keys, approvals,
 // containers. Named both with and without underscores since a URL path
@@ -169,15 +177,20 @@ function findExistingSectionKey(
 /**
  * Write `content` to a sibling temp file in the same directory as
  * `targetPath` — required for an atomic `rename` on the same filesystem —
- * `fsync` it, `chmod 0600`, then `rename` it into place. The temp file is
+ * `fsync` it, `chmod` it (0600 unless the caller passes the mode the file
+ * already has), then `rename` it into place. The temp file is
  * unlinked on any failure before or during that sequence so a failed write
  * never leaves debris behind; a failure at any point before `rename` leaves
  * `targetPath` itself completely untouched, which is the whole point of
  * writing beside it first instead of in place.
  */
-export async function writeFileAtomically(targetPath: string, content: string): Promise<void> {
+export async function writeFileAtomically(
+  targetPath: string,
+  content: string,
+  mode = 0o600,
+): Promise<void> {
   const tempPath = join(dirname(targetPath), `.${basename(targetPath)}.tmp-${randomUUID()}`);
-  const handle = await open(tempPath, 'w', 0o600);
+  const handle = await open(tempPath, 'w', mode);
   try {
     try {
       await handle.writeFile(content, 'utf-8');
@@ -185,7 +198,7 @@ export async function writeFileAtomically(targetPath: string, content: string): 
     } finally {
       await handle.close();
     }
-    await chmod(tempPath, 0o600);
+    await chmod(tempPath, mode);
     await rename(tempPath, targetPath);
   } catch (error) {
     await unlink(tempPath).catch(() => {});
@@ -271,7 +284,15 @@ async function performWrite(section: string, sectionBody: unknown): Promise<Conf
   }
 
   doc.set(sectionKey, sectionBody);
-  await writeFileAtomically(fileInfo.path, doc.toString());
+  const output = doc.toString();
+  if (isTooLargeToReadBack(output)) {
+    return {
+      kind: 'invalid',
+      section: sectionNormalized,
+      errors: singleDocumentError('The configuration file would be larger than 1 MiB'),
+    };
+  }
+  await writeFileAtomically(fileInfo.path, output);
 
   const reload = await reloadConfiguration();
   const changedKeys = diff.changed

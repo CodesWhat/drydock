@@ -529,3 +529,97 @@ describe('AgentClient container-reconcile ordering (real store/container.js)', (
     });
   });
 });
+
+describe('AgentClient takes over containers from a former Edge agent name (real store)', () => {
+  let client: AgentClient;
+  let db: Database;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    for (const watcherId of Object.keys(mockRegistryState.watcher)) {
+      delete mockRegistryState.watcher[watcherId];
+    }
+    db = createMigratedMemoryDatabase();
+    storeContainer.createCollections(db);
+    storeContainer._resetContainerStoreStateForTests();
+    client = new AgentClient('new-name', { host: 'localhost', port: 3000, secret: '' });
+  });
+
+  afterEach(() => {
+    client.stop();
+    db.close();
+  });
+
+  function seed(id: string, agent?: string, extra: Record<string, unknown> = {}) {
+    storeContainer.insertContainer(
+      createContainerFixture({ id, name: id, watcher: WATCHER_NAME, agent, ...extra }),
+    );
+  }
+
+  function report(id: string) {
+    return buildIncomingContainer({ id, name: id });
+  }
+
+  function takeoverLogs() {
+    return mockLogChild.info.mock.calls.filter(([message]) =>
+      String(message).includes('former agent name'),
+    );
+  }
+
+  test('moves every record of the former name, keeping update settings by container id', async () => {
+    seed('kept-a', 'old-name', { updatePolicy: MATURITY_POLICY });
+    seed('kept-b', 'old-name');
+    seed('gone', 'old-name');
+    client.isFormerName = (name) => name === 'old-name';
+
+    await client.handleContainerSync([report('kept-a'), report('kept-b')]);
+
+    expect(storeContainer.getContainer('kept-a')).toMatchObject({
+      agent: 'new-name',
+      updatePolicy: MATURITY_POLICY,
+    });
+    expect(storeContainer.getContainer('kept-b')?.agent).toBe('new-name');
+    expect(storeContainer.getContainer('gone')).toBeUndefined();
+    expect(takeoverLogs()).toHaveLength(1);
+  });
+
+  test.each([
+    ['there is no predicate', undefined],
+    ['the predicate rejects the owner', () => false],
+  ])('refuses another agent record when %s', async (_case, isFormerName) => {
+    seed('theirs', 'old-name');
+    client.isFormerName = isFormerName;
+
+    await client.handleContainerSync([report('theirs')]);
+
+    expect(storeContainer.getContainer('theirs')?.agent).toBe('old-name');
+    expect(mockLogChild.warn).toHaveBeenCalledWith(
+      expect.stringContaining('container is owned by old-name'),
+    );
+  });
+
+  test("leaves the controller's own record refused", async () => {
+    seed('local');
+    const isFormerName = vi.fn(() => true);
+    client.isFormerName = isFormerName;
+
+    await client.handleContainerSync([report('local')]);
+
+    expect(storeContainer.getContainer('local')?.agent).toBeUndefined();
+    expect(isFormerName).not.toHaveBeenCalled();
+  });
+
+  test('never treats its own name as a former one, and skips reports without an id', async () => {
+    seed('mine', 'new-name', { updatePolicy: MATURITY_POLICY });
+    client.isFormerName = () => true;
+
+    await client.handleContainerSync([report('mine'), report('')]);
+    await client.handleContainerSync([buildIncomingContainer({ id: undefined }), report('mine')]);
+
+    expect(storeContainer.getContainer('mine')).toMatchObject({
+      agent: 'new-name',
+      updatePolicy: MATURITY_POLICY,
+    });
+    expect(takeoverLogs()).toHaveLength(0);
+  });
+});

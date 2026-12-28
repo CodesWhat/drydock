@@ -721,6 +721,7 @@ describe('TOTP slice 4: factor-management API', () => {
           expect(response.status, `${method} ${path}`).toBe(403);
           expect(await response.json()).toEqual({
             error: 'This route is not reachable with an API key',
+            code: 'forbidden',
           });
         }
         expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
@@ -756,6 +757,7 @@ describe('TOTP slice 4: factor-management API', () => {
         expect(response.status).toBe(403);
         expect(await response.json()).toEqual({
           error: 'Two-factor authentication is only available for local accounts',
+          code: 'forbidden',
         });
       }
     });
@@ -767,6 +769,7 @@ describe('TOTP slice 4: factor-management API', () => {
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({
         error: 'This session predates two-factor support. Sign out and sign in again.',
+        code: 'forbidden',
       });
     });
 
@@ -793,7 +796,10 @@ describe('TOTP slice 4: factor-management API', () => {
         body: { password: TEST_PASSWORD },
       });
       expect(crossOrigin.status).toBe(403);
-      expect(await crossOrigin.json()).toEqual({ error: 'CSRF validation failed' });
+      expect(await crossOrigin.json()).toEqual({
+        error: 'CSRF validation failed',
+        code: 'forbidden',
+      });
 
       const noOrigin = await call(h, 'POST', '/totp-enrollments', {
         cookie,
@@ -850,6 +856,7 @@ describe('TOTP slice 4: factor-management API', () => {
         expect(await response.json()).toEqual({
           error: 'Two-factor management requires HTTPS',
           details: { reason: 'https-required' },
+          code: 'forbidden',
         });
       }
       expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
@@ -906,6 +913,7 @@ describe('TOTP slice 4: factor-management API', () => {
           expect(await response.json()).toEqual({
             error: 'Two-factor management requires HTTPS',
             details: { reason: 'https-required' },
+            code: 'forbidden',
           });
         }
         expect(plainHttpWarnings()).toEqual([]);
@@ -997,7 +1005,10 @@ describe('TOTP slice 4: factor-management API', () => {
           body: { password: 'nope' },
         });
         expect(wrongPassword.status).toBe(403);
-        expect(await wrongPassword.json()).toEqual({ error: 'Reauthentication failed' });
+        expect(await wrongPassword.json()).toEqual({
+          error: 'Reauthentication failed',
+          code: 'forbidden',
+        });
         expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
       });
     });
@@ -1016,6 +1027,7 @@ describe('TOTP slice 4: factor-management API', () => {
       expect(await spoofed.json()).toEqual({
         error: 'Two-factor management requires HTTPS',
         details: { reason: 'https-required' },
+        code: 'forbidden',
       });
       expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
 
@@ -1285,7 +1297,10 @@ describe('TOTP slice 4: factor-management API', () => {
       expect(refused.status).toBe(429);
       expect(refused.headers.get('retry-after')).toBe('1');
       const body = await refused.json();
-      expect(body).toEqual({ error: 'Too many concurrent reauthentication attempts' });
+      expect(body).toEqual({
+        error: 'Too many concurrent reauthentication attempts',
+        code: 'rate-limited',
+      });
       expectContract('/api/v1/auth/totp-enrollments', 'post', '429', body);
       expect(held.spy).toHaveBeenCalledTimes(1);
 
@@ -1410,7 +1425,7 @@ describe('TOTP slice 4: factor-management API', () => {
         body: { password: 'nope' },
       });
       const body = await response.json();
-      expect(body).toEqual({ error: 'Reauthentication failed' });
+      expect(body).toEqual({ error: 'Reauthentication failed', code: 'forbidden' });
       expectContract('/api/v1/auth/totp-enrollments', 'post', '403', body);
     });
 
@@ -1427,7 +1442,7 @@ describe('TOTP slice 4: factor-management API', () => {
       const cookie = await sessionCookie(h);
       const response = await call(h, 'POST', '/totp-enrollments', { cookie, body });
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: 'Invalid request body' });
+      expect(await response.json()).toEqual({ error: 'Invalid request body', code: 'bad-request' });
       expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
     });
 
@@ -1534,7 +1549,10 @@ describe('TOTP slice 4: factor-management API', () => {
       (registry.getState() as { authentication: Record<string, unknown> }).authentication = {};
       const response = await startEnrollment(h, cookie);
       expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({ error: 'Two-factor management is unavailable' });
+      expect(await response.json()).toEqual({
+        error: 'Two-factor management is unavailable',
+        code: 'service-unavailable',
+      });
       expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
     });
   });
@@ -1650,7 +1668,10 @@ describe('TOTP slice 4: factor-management API', () => {
       const first = await revealEnrollment(h, cookie);
       const second = await startEnrollment(h, cookie);
       expect(second.status).toBe(409);
-      expect(await second.json()).toEqual({ error: 'A two-factor enrollment is already pending' });
+      expect(await second.json()).toEqual({
+        error: 'A two-factor enrollment is already pending',
+        code: 'conflict',
+      });
       expect(totpStore.getEnrollmentBySubject(SUBJECT_ID)?.enrollmentId).toBe(first.id);
     });
 
@@ -1679,7 +1700,10 @@ describe('TOTP slice 4: factor-management API', () => {
       }
       const response = await startEnrollment(h, cookie);
       expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({ error: 'Two-factor management is unavailable' });
+      expect(await response.json()).toEqual({
+        error: 'Two-factor management is unavailable',
+        code: 'service-unavailable',
+      });
       expect(dumpDatabase(h.db)).not.toContain('totp-enrollment');
       expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
       expect(auditActions()).toEqual([]);
@@ -1716,7 +1740,10 @@ describe('TOTP slice 4: factor-management API', () => {
         body: { password: TEST_PASSWORD, recoveryCode: enrolled.recoveryCodes[0] },
       });
       expect(response.status).toBe(409);
-      expect(await response.json()).toEqual({ error: 'Two-factor state changed. Try again.' });
+      expect(await response.json()).toEqual({
+        error: 'Two-factor state changed. Try again.',
+        code: 'conflict',
+      });
       expect(totpStore.countUnusedRecoveryCodes(enrolled.factorId)).toBe(10);
     });
 
@@ -1883,7 +1910,7 @@ describe('TOTP slice 4: factor-management API', () => {
         body: { code: code(seed) === '000000' ? '111111' : '000000' },
       });
       expect(wrong.status).toBe(422);
-      expect(await wrong.json()).toEqual({ error: 'Invalid code' });
+      expect(await wrong.json()).toEqual({ error: 'Invalid code', code: 'unprocessable' });
       expect(totpStore.getSubjectVersion(SUBJECT_ID)).toBe(0);
 
       const right = await call(h, 'PUT', `/totp-enrollments/${reveal.id}`, {
@@ -1904,7 +1931,7 @@ describe('TOTP slice 4: factor-management API', () => {
       for (let attempt = 0; attempt < 5; attempt += 1) {
         const wrong = await confirm(wrongCode(seed));
         expect(wrong.status).toBe(422);
-        expect(await wrong.json()).toEqual({ error: 'Invalid code' });
+        expect(await wrong.json()).toEqual({ error: 'Invalid code', code: 'unprocessable' });
       }
 
       expect(h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get()).toEqual({ n: 0 });
@@ -2076,7 +2103,10 @@ describe('TOTP slice 4: factor-management API', () => {
         body: { code: code(base32Decode(reveal.secret)) },
       });
       expect(response.status).toBe(409);
-      expect(await response.json()).toEqual({ error: 'Two-factor state changed. Try again.' });
+      expect(await response.json()).toEqual({
+        error: 'Two-factor state changed. Try again.',
+        code: 'conflict',
+      });
       expect(totpStore.getFactorBySubject(SUBJECT_ID)).toBeUndefined();
     });
 
@@ -2383,7 +2413,10 @@ describe('TOTP slice 4: factor-management API', () => {
         body: { password: TEST_PASSWORD },
       });
       expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({ error: 'No two-factor factor is active' });
+      expect(await response.json()).toEqual({
+        error: 'No two-factor factor is active',
+        code: 'not-found',
+      });
     });
 
     test('a generation that moved under the request is a 409', async () => {
@@ -2646,6 +2679,7 @@ describe('TOTP slice 4: factor-management API', () => {
         error:
           'A session that signed in with a recovery code cannot create API keys. Sign in with a code from your authenticator app and try again.',
         details: { reason: 'recovery-assurance' },
+        code: 'forbidden',
       });
       expectContract('/api/v1/api-keys', 'post', '403', body);
       expect(apiKeyStore.listApiKeys()).toHaveLength(1);
@@ -2668,6 +2702,7 @@ describe('TOTP slice 4: factor-management API', () => {
 
     const RECOVERY_REFUSAL = (action: string) => ({
       error: `A session that signed in with a recovery code cannot ${action}. Sign in with a code from your authenticator app and try again.`,
+      code: 'forbidden',
       details: { reason: 'recovery-assurance' },
     });
 
@@ -2793,7 +2828,10 @@ describe('TOTP slice 4: factor-management API', () => {
       // An API key never could register an agent key; that refusal is unchanged.
       const keyed = await registerAgentKey(h, { Authorization: `Bearer ${key}` });
       expect(keyed.status).toBe(403);
-      expect(await keyed.json()).toEqual({ error: 'This route is not reachable with an API key' });
+      expect(await keyed.json()).toEqual({
+        error: 'This route is not reachable with an API key',
+        code: 'forbidden',
+      });
     });
 
     test('it can still replace the recovery codes and remove the factor with a second recovery code', async () => {
@@ -2871,6 +2909,172 @@ describe('TOTP slice 4: factor-management API', () => {
     });
   });
 
+  describe('the edges of a request', () => {
+    const errorOf = async (response: Awaited<ReturnType<typeof call>>) =>
+      ((await response.json()) as { error: string }).error;
+    const dropKeyring = () => {
+      delete ddEnvVars.DD_AUTH_TOTP_KEYRING;
+      delete ddEnvVars.DD_AUTH_TOTP_ACTIVE_KEY_ID;
+    };
+    const enrollmentRows = (h: Harness) =>
+      h.db.prepare('SELECT COUNT(*) AS n FROM totp_enrollments').get();
+
+    test('with no key ring a start is refused before the password is looked at', async () => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+      const verify = vi.spyOn(providerOf(PROVIDER), 'verifyPasswordForUser');
+      dropKeyring();
+
+      const response = await call(h, 'POST', '/totp-enrollments', {
+        cookie,
+        body: { password: 'nope' },
+      });
+
+      expect(response.status).toBe(503);
+      expect(verify).not.toHaveBeenCalled();
+    });
+
+    test('with no key ring an expired enrollment is left where it is', async () => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+      const reveal = await revealEnrollment(h, cookie);
+      h.db.prepare('UPDATE totp_enrollments SET expires_at = ?').run('2020-01-01T00:00:00.000Z');
+      dropKeyring();
+
+      const response = await call(h, 'PUT', `/totp-enrollments/${reveal.id}`, {
+        cookie,
+        body: { code: '123456' },
+      });
+
+      expect(response.status).toBe(503);
+      expect(enrollmentRows(h)).toEqual({ n: 1 });
+    });
+
+    test.each([
+      ['at the instant it expires', 0],
+      ['after it expires', 1000],
+    ])(
+      'an enrollment is over %s: 410 whatever the code, and no guess is counted',
+      async (_name, late) => {
+        const h = await boot();
+        const cookie = await sessionCookie(h);
+        const reveal = await revealEnrollment(h, cookie);
+        const expiry = Date.parse(reveal.expiresAt);
+        vi.useFakeTimers({ now: expiry + late, toFake: ['Date'] });
+
+        const response = await call(h, 'PUT', `/totp-enrollments/${reveal.id}`, {
+          cookie,
+          body: { code: wrongCode(base32Decode(reveal.secret)) },
+        });
+
+        expect(response.status).toBe(410);
+        expect(await errorOf(response)).toBe('Enrollment expired');
+        expect(enrollmentRows(h)).toEqual({ n: 0 });
+      },
+    );
+
+    test('an unknown enrollment is named as not found', async () => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+
+      const response = await call(h, 'PUT', '/totp-enrollments/unknown', {
+        cookie,
+        body: { code: '123456' },
+      });
+
+      expect(response.status).toBe(404);
+      expect(await errorOf(response)).toBe('Enrollment not found');
+    });
+
+    test.each([
+      ['ENROLLMENT_NOT_FOUND', 404, 'Enrollment not found'],
+      ['ENROLLMENT_EXPIRED', 410, 'Enrollment expired'],
+    ] as const)(
+      'a store that answers %s at activation is a %i',
+      async (storeCode, status, message) => {
+        const h = await boot();
+        const cookie = await sessionCookie(h);
+        const reveal = await revealEnrollment(h, cookie);
+        vi.spyOn(totpStore, 'activateEnrollment').mockImplementationOnce(() => {
+          throw new totpStore.TotpStoreError(storeCode);
+        });
+
+        const response = await call(h, 'PUT', `/totp-enrollments/${reveal.id}`, {
+          cookie,
+          body: { code: code(base32Decode(reveal.secret)) },
+        });
+
+        expect(response.status).toBe(status);
+        expect(await errorOf(response)).toBe(message);
+      },
+    );
+
+    test('a confirmation code of up to 64 characters is a guess, a longer one a bad body', async () => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+      const reveal = await revealEnrollment(h, cookie);
+      const confirm = (length: number) =>
+        call(h, 'PUT', `/totp-enrollments/${reveal.id}`, {
+          cookie,
+          body: { code: '1'.repeat(length) },
+        });
+
+      expect((await confirm(64)).status).toBe(422);
+      expect((await confirm(65)).status).toBe(400);
+    });
+
+    test.each([
+      ['POST', '/totp-enrollments'],
+      ['PUT', '/totp-enrollments/unknown'],
+      ['POST', '/totp-recovery-code-sets'],
+    ])('%s %s with no body and no content type is a 400', async (method, path) => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+
+      const response = await fetch(url(h, `/api/v1/auth${path}`), {
+        method,
+        headers: { 'X-Forwarded-Proto': 'https', Origin: originOf(h), Cookie: cookie },
+      });
+
+      expect(response.status).toBe(400);
+      expect(await errorOf(response)).toBe('Invalid request body');
+    });
+
+    test('a removal body must be JSON, and no larger than 8 kB', async () => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+
+      const text = await call(h, 'DELETE', '/totp-factor', {
+        cookie,
+        rawBody: 'password',
+        headers: { 'Content-Type': 'text/plain' },
+      });
+      expect(text.status).toBe(415);
+      expect(await errorOf(text)).toBe('Content-Type must be application/json');
+
+      const large = await call(h, 'DELETE', '/totp-factor', {
+        cookie,
+        rawBody: `{"password":"p"}${' '.repeat(9 * 1024)}`,
+      });
+      expect(large.status).toBe(413);
+    });
+
+    test('a factor lock left on an account with no factor does not block enrolling', async () => {
+      const h = await boot();
+      const cookie = await sessionCookie(h);
+      totpStore.recordFactorFailure({
+        subjectId: SUBJECT_ID,
+        username: TEST_USER,
+        now: Date.now(),
+        threshold: 1,
+        baseLockMs: 600_000,
+        maxLockMs: 600_000,
+      });
+
+      expect((await startEnrollment(h, cookie)).status).toBe(201);
+    });
+  });
+
   describe('rate limiting', () => {
     test('management is session-keyed and answers 429 once the budget is spent', async () => {
       const h = await boot();
@@ -2885,6 +3089,9 @@ describe('TOTP slice 4: factor-management API', () => {
       }
       expect(limited?.status).toBe(429);
       expect(limited?.headers.get('retry-after')).toBeTruthy();
+      // 60 calls per 15 minutes, advertised in the standard headers only.
+      expect(limited?.headers.get('ratelimit-policy')).toBe('60;w=900');
+      expect(limited?.headers.get('x-ratelimit-limit')).toBeNull();
       // A different session has its own bucket.
       expect((await call(h, 'GET', '/totp-factor', { cookie: other })).status).toBe(200);
     });

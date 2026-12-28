@@ -70,6 +70,8 @@
       "container-exited": "Container beendet",
       "container-oom-killed": "Container wegen OOM beendet",
       "container-restart-loop": "Container im Neustart-Loop",
+      "autoheal-restart": "Auto-Heal-Neustart",
+      "autoheal-gave-up": "Auto-Heal aufgegeben",
       "env-reveal": "Umgebungsvariablen angezeigt",
       "debug-dump": "Debug-Daten heruntergeladen",
       "config-read": "Konfiguration gelesen",
@@ -113,6 +115,7 @@
       "update-available": "Update verfügbar",
       "update-applied": "Update angewendet",
       "update-applied-dryrun": "Update in Vorschau angezeigt (Dry Run)",
+      "update-staged": "Update vorgemerkt",
       "update-failed": "Update fehlgeschlagen",
       "auto-update-blocked": "Automatisches Update blockiert",
       "security-fast-lane": "Sicherheits-Schnellspur",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Agent-Registrierungscode erstellt",
       "agent-enroll-code-revoked": "Agent-Registrierungscode widerrufen",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "Update wartet auf Genehmigung",
         "description": "Wenn ein Update im manuellen Modus in die Genehmigungswarteschlange aufgenommen wird"
+      },
+      "autoheal-gave-up": {
+        "name": "Auto-Heal aufgegeben",
+        "description": "Wenn Auto-Heal einen weiterhin fehlerhaften Container nicht mehr neu startet"
+      },
+      "container-rolled-back": {
+        "name": "Container zurückgerollt",
+        "description": "Wenn eine fehlgeschlagene Integritätsprüfung einen Container auf die vorherige Version zurückrollt"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} behoben",
       "new": "{count} neu",
       "both": "{fixed} behoben, {new} neu"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "Update behebt {count} Schwachstelle",

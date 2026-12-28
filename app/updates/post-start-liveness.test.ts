@@ -255,3 +255,46 @@ describe('verifyContainerStillRunning', () => {
     vi.useRealTimers();
   });
 });
+
+describe('verifyContainerStillRunning failure detail', () => {
+  const run = (inspection: unknown) =>
+    verifyContainerStillRunning({
+      container: { inspect: async () => inspection as never },
+      containerName: 'web',
+      graceMs: 500,
+      logger: { info: vi.fn(), warn: vi.fn() },
+      sleep: async () => {},
+    });
+  const prefix = 'Container web exited within 500ms of start';
+
+  test.each([
+    ['the exit code', { ExitCode: 127, Status: 'dead' }, '(status: dead) with exit code 127'],
+    ['exit code zero', { ExitCode: 0 }, '(status: exited) with exit code 0'],
+    ['no detail without an exit code', {}, '(status: exited)'],
+    ['no detail for a null exit code', { ExitCode: null }, '(status: exited)'],
+    [
+      'the state error over the exit code',
+      { ExitCode: 1, Error: 'boom' },
+      '(status: exited) (boom)',
+    ],
+    [
+      'the exit code for an empty state error',
+      { ExitCode: 2, Error: '' },
+      '(status: exited) with exit code 2',
+    ],
+    [
+      'the exit code for a non-string error',
+      { ExitCode: 3, Error: 42 },
+      '(status: exited) with exit code 3',
+    ],
+  ])('reports %s', async (_label, state, suffix) => {
+    const failure = await run({ State: { Running: false, ...state } }).catch((error) => error);
+
+    expect(failure.name).toBe('PostStartLivenessFailedError');
+    expect(failure.message).toBe(`${prefix} ${suffix}`);
+  });
+
+  test('passes when inspect resolves to nothing', async () => {
+    await expect(run(undefined)).resolves.toBeUndefined();
+  });
+});

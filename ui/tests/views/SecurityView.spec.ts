@@ -1410,7 +1410,7 @@ describe('SecurityView', () => {
   });
 
   describe('scan coverage display', () => {
-    it('updates rendered scan and filtered-image counts when the locale changes', async () => {
+    it('restores the localized scanned count after clearing an image filter', async () => {
       const originalLocale = i18n.global.locale.value;
       i18n.global.locale.value = 'en';
       mockContainers([makeContainer(), makeContainer({ security: null })]);
@@ -1427,17 +1427,44 @@ describe('SecurityView', () => {
         await nextTick();
         expect(counter()).toBe('1/2تمفحصها');
 
-        (w.vm as any).secFilterSeverity = 'HIGH';
-        await nextTick();
+        await w.get('[data-test="data-filter-bar-controls"] [aria-controls]').trigger('click');
+        const severity = w.get<HTMLSelectElement>('select:has(option[value="HIGH"])');
+        await severity.setValue('HIGH');
         expect(counter()).toBe('1/1صور');
         i18n.global.locale.value = 'fr';
         await nextTick();
         expect(counter()).toBe('1/1images');
+        const clear = () =>
+          w
+            .findAll('button')
+            .find((button) => button.text() === i18n.global.t('securityView.filters.clearAll'));
+        const button = clear();
+        expect(button).toBeDefined();
+        await button?.trigger('click');
+        await flushPromises();
+        expect(counter()).toBe('1/2analysés');
+        expect(severity.element.value).toBe('all');
+        expect(clear()).toBeUndefined();
+        expect(mockGetAllContainers).toHaveBeenCalledTimes(1);
         expect(mockGetSecurityVulnerabilityOverview).toHaveBeenCalledTimes(1);
       } finally {
         w.unmount();
         i18n.global.locale.value = originalLocale;
       }
+    });
+
+    it('keeps the scanned count available if the container list fails', async () => {
+      mockContainers([makeContainer(), makeContainer({ security: null })]);
+      mockGetAllContainers.mockRejectedValueOnce(new Error('Inventory unavailable'));
+      const wrapper = factory({ DataFilterBar });
+      await flushPromises();
+
+      expect(mockGetAllContainers).toHaveBeenCalledOnce();
+      expect(wrapper.getComponent(DataFilterBar).props()).toMatchObject({
+        filteredCount: 1,
+        totalCount: 2,
+        countLabel: 'scanned',
+      });
     });
 
     it('shows 0/N scanned when no containers have been scanned', async () => {
@@ -2775,6 +2802,97 @@ describe('SecurityView', () => {
       expect(vm.localizedSeverity('HIGH')).toBe('High');
       expect(vm.localizedSeverity('MEDIUM')).toBe('Medium');
       expect(vm.localizedSeverity('LOW')).toBe('Low');
+    });
+  });
+
+  describe('image identity and group by image', () => {
+    const vulnerabilities = [
+      { id: 'CVE-1', severity: 'CRITICAL', package: 'openssl', version: '1', fixedIn: '2' },
+    ];
+
+    function mockSharedImageOverview() {
+      mockGetSecurityVulnerabilityOverview.mockResolvedValue({
+        totalContainers: 2,
+        scannedContainers: 2,
+        latestScannedAt: null,
+        images: ['authentik-server', 'authentik-worker'].map((name, index) => ({
+          image: name,
+          containerName: name,
+          imageName: 'goauthentik/server:2024.8.1',
+          imageKey: 'sha256:authentik',
+          containerIds: [`c${index + 1}`],
+          vulnerabilities,
+        })),
+      });
+    }
+
+    it('shows the image under each container row and the toggle collapses them', async () => {
+      mockSharedImageOverview();
+      const w = factory({ DataTable: securityLinkTableStub });
+      await flushPromises();
+
+      const rows = () => w.findAll('.security-link-table-row');
+      expect(rows()).toHaveLength(2);
+      expect(rows()[0].text()).toContain('authentik-server');
+      expect(rows()[0].get('[data-test="security-row-sublabel"]').text()).toBe(
+        'goauthentik/server:2024.8.1',
+      );
+
+      const toggle = w.get('[data-test="security-group-by-image"]');
+      expect(toggle.text()).toBe(
+        `${i18n.global.t('containerComponents.fleetDimensions.groupBy')}: ${i18n.global.t('securityView.columns.image')}`,
+      );
+      expect(toggle.attributes('aria-pressed')).toBe('false');
+
+      await toggle.trigger('click');
+      await flushPromises();
+
+      expect(preferences.views.security.groupByImage).toBe(true);
+      expect(toggle.attributes('aria-pressed')).toBe('true');
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0].text()).toContain('goauthentik/server:2024.8.1');
+      expect(rows()[0].get('[data-test="security-row-sublabel"]').text()).toBe(
+        'authentik-server, authentik-worker',
+      );
+
+      await toggle.trigger('click');
+      await flushPromises();
+      expect(preferences.views.security.groupByImage).toBe(false);
+      expect(rows()).toHaveLength(2);
+    });
+
+    it('starts grouped when the preference is saved on', async () => {
+      preferences.views.security.groupByImage = true;
+      mockSharedImageOverview();
+      const w = factory({ DataTable: securityLinkTableStub });
+      await flushPromises();
+
+      expect(w.findAll('.security-link-table-row')).toHaveLength(1);
+    });
+
+    it('shows the image on each card', async () => {
+      preferences.views.security.mode = 'cards';
+      mockSharedImageOverview();
+      const w = factory(securityCardStubs());
+      await flushPromises();
+
+      const card = w.get('[data-card-id="authentik-server"]');
+      expect(card.get('[data-test="security-card-sublabel"]').text()).toBe(
+        'goauthentik/server:2024.8.1',
+      );
+    });
+
+    it('omits the subtitle when the server sends no image', async () => {
+      mockGetSecurityVulnerabilityOverview.mockResolvedValue({
+        totalContainers: 1,
+        scannedContainers: 1,
+        latestScannedAt: null,
+        images: [{ image: 'nginx', containerIds: ['c1'], vulnerabilities }],
+      });
+      const w = factory({ DataTable: securityLinkTableStub });
+      await flushPromises();
+
+      expect(w.find('[data-test="security-row-sublabel"]').exists()).toBe(false);
     });
   });
 });

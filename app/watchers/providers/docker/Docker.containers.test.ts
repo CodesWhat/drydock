@@ -2341,6 +2341,33 @@ describe('Docker Watcher', () => {
       expect(result.image.registry.lookupImage).toBe('ghcr.io/home-assistant/home-assistant');
     });
 
+    test('should carry the dd.link.doc, dd.link.changelog and dd.link.upstream labels onto the container', async () => {
+      const container = await setupContainerDetailTest(docker, {
+        container: {
+          Image: 'ghcr.io/home-assistant/home-assistant:2026.2.1',
+          Names: ['/homeassistant'],
+          Labels: {
+            'dd.link.doc': 'https://docs.example.com/${major}',
+            'dd.link.changelog': 'https://example.com/changes/${minor:3}',
+            'dd.link.upstream': 'javascript:alert(1)',
+          },
+        },
+        imageDetails: {
+          Variant: 'v8',
+          RepoDigests: ['ghcr.io/home-assistant/home-assistant@sha256:abc123'],
+        },
+        parseImpl: createHaParseMock(),
+        semverValue: { major: 2026, minor: 2, patch: 1 },
+        registryId: 'ghcr',
+      });
+
+      const result = await docker.addImageDetailsToContainer(container);
+
+      expect(result.linkDocTemplate).toBe('https://docs.example.com/${major}');
+      expect(result.linkChangelogTemplate).toBe('https://example.com/changes/${minor:3}');
+      expect(result.linkUpstreamTemplate).toBeUndefined();
+    });
+
     test('should let labels override imgset defaults', async () => {
       const container = await setupContainerDetailTest(docker, {
         registerConfig: {

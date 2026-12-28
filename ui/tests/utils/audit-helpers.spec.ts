@@ -154,6 +154,7 @@ describe('audit-helpers', () => {
       ['container-start', 'play'],
       ['container-stop', 'stop'],
       ['container-restart', 'restart'],
+      ['autoheal-restart', 'restart'],
       ['container-added', 'containers'],
       ['container-removed', 'trash'],
       ['webhook-watch', 'bolt'],

@@ -15,8 +15,17 @@ const playwrightConfigPath = fileURLToPath(
   new URL('../../e2e/playwright.config.ts', import.meta.url),
 );
 const authSetupPath = fileURLToPath(new URL('../../e2e/playwright/auth.setup.ts', import.meta.url));
+const fileWatcherComposePath = fileURLToPath(
+  new URL('../../test/qa-compose.file-watcher.yml', import.meta.url),
+);
+const fileWatcherFixturePath = fileURLToPath(
+  new URL('../../test/fixtures/file-watcher-images.yml', import.meta.url),
+);
 const loadWorkflow = loadWorkflowFrom.bind(undefined, workflowPath);
 const getWorkflowStep = getWorkflowStepFrom.bind(undefined, workflowPath);
+// The Playwright stack is qa-compose.yml plus the file watcher override that
+// watcher-images.spec.ts needs. Every compose call in the job names both.
+const composeFiles = '-f test/qa-compose.yml -f test/qa-compose.file-watcher.yml';
 
 test('required Playwright job publishes a stable plain-text check name', () => {
   expect(loadWorkflow().jobs?.playwright?.name).toBe('E2E: Playwright');
@@ -42,7 +51,7 @@ test('Playwright bounds fixture download retries before starting the complete QA
 test('Playwright startup cannot pull outside the retry boundary or retry startup failures', () => {
   const start = getWorkflowStep('playwright', 'Start QA stack');
   expect(start?.run).toBe(
-    'docker compose -p drydock-playwright -f test/qa-compose.yml up -d --pull never',
+    `docker compose -p drydock-playwright ${composeFiles} up -d --pull never`,
   );
   expect(start?.uses).toBeUndefined();
   expect(start?.['continue-on-error']).toBeUndefined();
@@ -76,7 +85,7 @@ test.each([
   expect(calls).toEqual([
     'image inspect drydock:dev',
     ...(scenario.inspectExit === 0
-      ? ['compose -p drydock-playwright -f test/qa-compose.yml pull --policy missing']
+      ? [`compose -p drydock-playwright ${composeFiles} pull --policy missing`]
       : []),
   ]);
 });
@@ -227,4 +236,104 @@ test('Playwright preserves first-failure evidence without retrying the whole sui
 
   expect(playwrightConfig).toMatch(/^\s*retries:\s*0,\s*$/mu);
   expect(playwrightConfig).toContain("trace: 'retain-on-failure'");
+});
+
+test('every compose call in the Playwright job layers the file watcher override', () => {
+  const steps = loadWorkflow().jobs?.playwright?.steps ?? [];
+  const composeCalls = steps.flatMap((step) =>
+    [step.run, step.with?.command]
+      .filter((script): script is string => typeof script === 'string')
+      .flatMap((script) => script.split('\n'))
+      .filter((line) => line.includes('docker compose'))
+      .map((line) => ({ step: step.name, line: line.trim() })),
+  );
+
+  // pull, up, ps, logs (health failure), logs (failure) and down
+  expect(composeCalls).toHaveLength(6);
+  for (const { step, line } of composeCalls) {
+    expect(line, step).toContain(`-p drydock-playwright ${composeFiles} `);
+  }
+  expect(composeCalls.filter(({ line }) => line.endsWith('down -v --remove-orphans'))).toHaveLength(
+    1,
+  );
+});
+
+test('Playwright copies a fresh file watcher fixture before startup and passes it through env only', () => {
+  const steps = loadWorkflow().jobs?.playwright?.steps ?? [];
+  const names = steps.map((step) => step.name);
+  const prepare = getWorkflowStep('playwright', 'Prepare file watcher fixture');
+
+  expect(prepare).toBeDefined();
+  expect(names.indexOf('Prepare file watcher fixture')).toBeLessThan(
+    names.indexOf('Pull QA fixture images'),
+  );
+  expect(names.indexOf('Prepare file watcher fixture')).toBeLessThan(
+    names.indexOf('Start QA stack'),
+  );
+  expect(prepare?.run).toContain('mktemp -d "${RUNNER_TEMP}/file-watcher.XXXXXX"');
+  expect(prepare?.run).toContain(
+    'cp test/fixtures/file-watcher-images.yml "${fixture_dir}/images.yml"',
+  );
+  expect(prepare?.run).toContain(
+    'echo "DD_PLAYWRIGHT_FILE_WATCHER_DIR=${fixture_dir}" >>"${GITHUB_ENV}"',
+  );
+  // No expression is interpolated into a script that writes the path.
+  expect(prepare?.run).not.toContain('${{');
+  for (const step of steps) {
+    expect(step.run ?? '', step.name).not.toContain('DD_PLAYWRIGHT_FILE_WATCHER_DIR=${{');
+  }
+  expect(readFileSync(fileWatcherFixturePath, 'utf8')).toMatch(/^\[\]$/mu);
+});
+
+test('the file watcher override adds a writable list watcher without touching qa-compose.yml', () => {
+  const override = yaml.parse(readFileSync(fileWatcherComposePath, 'utf8')) as {
+    services?: Record<string, { environment?: string[]; volumes?: string[] }>;
+  };
+  const qaCompose = yaml.parse(readFileSync(qaComposePath, 'utf8')) as {
+    services?: Record<string, { environment?: string[] }>;
+  };
+  const drydock = override.services?.drydock;
+  const environment = drydock?.environment ?? [];
+
+  expect(Object.keys(override.services ?? {})).toStrictEqual(['drydock']);
+  expect(environment).toContain('DD_WATCHER_IMAGELIST_PROVIDER=file');
+  expect(environment).toContain('DD_WATCHER_IMAGELIST_PATH=/qa-file-watcher/images.yml');
+  // Parked like the other QA watchers so no scan races the suite.
+  expect(environment).toContain('DD_WATCHER_IMAGELIST_CRON=0 0 29 2 *');
+  expect(environment).toContain('DD_WATCHER_IMAGELIST_JITTER=0');
+  expect(environment).toContain('DD_WATCHER_IMAGELIST_WATCHFILE=false');
+
+  // The list is replaced by rename, so the mount is its directory, writable, with a local default.
+  expect(drydock?.volumes).toStrictEqual([
+    '${DD_PLAYWRIGHT_FILE_WATCHER_DIR:-./.qa-file-watcher}:/qa-file-watcher',
+  ]);
+
+  // Cucumber shares qa-compose.yml and asserts its watcher set, so the base file stays as it was.
+  const baseEnvironment = qaCompose.services?.drydock?.environment ?? [];
+  expect(
+    baseEnvironment.filter((entry) => entry.startsWith('DD_WATCHER_IMAGELIST_')),
+  ).toStrictEqual([]);
+});
+
+test('the file watcher override merges with the QA stack', () => {
+  const result = spawnSync(
+    'docker',
+    [
+      'compose',
+      '-f',
+      qaComposePath,
+      '-f',
+      fileWatcherComposePath,
+      'config',
+      '--no-interpolate',
+      '--quiet',
+    ],
+    { encoding: 'utf8', timeout: 20_000 },
+  );
+  if (result.error || result.status === null) {
+    // Docker is not installed here; the structure checks above still run.
+    return;
+  }
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
 });

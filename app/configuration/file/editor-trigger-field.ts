@@ -114,13 +114,7 @@ export function triggerFieldDescriptor(
   });
   const descriptor: ConfigurationEditFieldDescriptor = {
     present: rawNode !== undefined,
-    source: reference
-      ? 'reference'
-      : environmentOwned
-        ? 'env'
-        : rawNode !== undefined
-          ? 'file'
-          : 'default',
+    source: triggerFieldSource(reference, environmentOwned, rawNode !== undefined),
   };
   if (readOnlyReason) descriptor.readOnlyReason = readOnlyReason;
   else descriptor.path = exactPath;
@@ -130,4 +124,14 @@ export function triggerFieldDescriptor(
     if (scalar(effective)) descriptor.effectiveValue = effective;
   }
   return descriptor;
+}
+
+function triggerFieldSource(
+  reference: boolean,
+  environmentOwned: boolean,
+  present: boolean,
+): ConfigurationEditFieldDescriptor['source'] {
+  if (reference) return 'reference';
+  if (environmentOwned) return 'env';
+  return present ? 'file' : 'default';
 }

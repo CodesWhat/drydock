@@ -88,18 +88,18 @@ describe('DetailPanel', () => {
   });
 
   describe('close button', () => {
-    it('uses the 44px icon-button size for the close control', () => {
+    it('labels the close control and keeps its 44px touch target', () => {
       const w = factory({ isMobile: true });
       const closeButton = w
-        .findAllComponents(AppIconButton)
+        .findAll('button')
         .find((button) => button.attributes('aria-label') === 'Close details panel');
 
-      expect(closeButton?.props('size')).toBe('sm');
+      expect(closeButton?.text()).toBe('Close');
+      expect(closeButton?.classes()).toContain('min-h-11');
     });
 
     it('emits update:open false when close button is clicked', async () => {
       const w = factory();
-      // Close button is the 44px AppIconButton in the panel toolbar.
       const closeBtn = w
         .findAll('button')
         .find((b) => b.attributes('aria-label') === 'Close details panel');
@@ -376,6 +376,18 @@ describe('DetailPanel', () => {
   });
 
   describe('scroll containment', () => {
+    it('caps desktop height to the space below notices minus both main gutters', () => {
+      const panel = factory({ open: true, isMobile: false }).get('aside').element;
+      expect(panel.style.maxHeight).toBe('calc(100% - 3rem)');
+      expect(parseFloat(panel.style.minHeight)).toBe(0);
+    });
+
+    it('fits short mobile viewports without a fixed minimum', () => {
+      const panel = factory({ open: true, isMobile: true }).get('aside').element;
+      expect(panel.style.height).toBe('100dvh');
+      expect(parseFloat(panel.style.minHeight)).toBe(0);
+    });
+
     it('applies shared scroll containment utilities to the main scroll viewport', () => {
       const w = factory({}, { default: '<div class="test-content">Content</div>' });
       const scrollViewport = w.find('aside .overflow-y-auto');

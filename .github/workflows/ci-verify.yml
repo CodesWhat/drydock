@@ -250,6 +250,7 @@ jobs:
       runtime: ${{ steps.filter.outputs.runtime == 'true' || steps.filter-self.outputs.filter == 'true' }}
       web: ${{ steps.filter.outputs.web == 'true' || steps.filter-self.outputs.filter == 'true' }}
       app: ${{ steps.filter.outputs.app == 'true' || steps.filter-self.outputs.filter == 'true' }}
+      api_client: ${{ steps.filter.outputs.api_client == 'true' || steps.filter-self.outputs.filter == 'true' }}
 
     steps:
       - name: Harden Runner
@@ -328,7 +329,14 @@ jobs:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            release-assets.githubusercontent.com:443
+            uploads.github.com:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -662,12 +670,40 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # Qlty posts usage events to cdp.customer.io and gh samples telemetry to cafe.github.com.
+      QLTY_TELEMETRY: "off"
+      GH_TELEMETRY: "false"
 
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          # Qlty downloads its plugins and runtimes on every run. The last three hosts
+          # are for the attestation check in the Qlty CLI install.
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            release-assets.githubusercontent.com:443
+            *.actions.githubusercontent.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            go.dev:443
+            dl.google.com:443
+            storage.googleapis.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            api.osv.dev:443
+            github-proxy.qlty.sh:443
+            qlty-releases.s3.amazonaws.com:443
+            radarlint-releases.s3.amazonaws.com:443
+            tmaproduction.blob.core.windows.net:443
+            tuf-repo-cdn.sigstore.dev:443
+            tuf-repo.github.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -734,7 +770,7 @@ jobs:
           GOTOOLCHAIN: local
         run: ./scripts/qlty-check-gate.sh all
 
-      - name: Qlty smells report (advisory)
+      - name: Qlty smells (baseline ratchet, enforced)
         run: |
           mkdir -p artifacts/qlty
           node scripts/qlty-smells-gate.mjs \
@@ -906,6 +942,64 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 7
+
+  api-client:
+    name: "Quality: API client"
+    # Generates a typed client from the served OpenAPI document and compiles a
+    # sample against it, so a broken $ref or an unusable schema fails here and
+    # not in a consumer's build. PRs run it when the api_client path filter
+    # matched. A failed path filter runs it anyway rather than skipping it.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.api_client == 'true') }}
+    needs: [changes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: true
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+
+      - name: Install repository dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 3
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: npm ci --ignore-scripts
+
+      - name: Install app dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 3
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: cd app && npm ci
+
+      - name: Generate and compile the API client
+        run: npm run api:client:check
 
   test-ui:
     name: "Quality: Test (ui)"
@@ -1336,7 +1430,18 @@ jobs:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            auth.docker.io:443
+            registry-1.docker.io:443
+            production.cloudfront.docker.com:443
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443
+            dl-cdn.alpinelinux.org:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -1684,8 +1789,21 @@ jobs:
           cat "${credentials}" >>"${GITHUB_ENV}"
           rm -f "${credentials}"
 
+      # Retry registry failures before starting containers. Reuse completed pulls
+      # and the exact local QA build, then keep startup outside the retry boundary.
+      - name: Pull QA fixture images
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 5
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: |
+            set -euo pipefail
+            docker image inspect drydock:dev >/dev/null
+            docker compose -p drydock-zap -f test/qa-compose.yml pull --policy missing
+
       - name: Start QA stack
-        run: docker compose -p drydock-zap -f test/qa-compose.yml up -d
+        run: docker compose -p drydock-zap -f test/qa-compose.yml up -d --pull never
 
       - name: Wait for QA health
         run: |
@@ -2217,6 +2335,8 @@ jobs:
           command: cd e2e && npm ci --no-audit --no-fund
 
       - name: Run Cucumber support tests
+        env:
+          ARTILLERY_DISABLE_TELEMETRY: 'true'
         run: npm run test:support
         working-directory: e2e
 
@@ -2347,7 +2467,12 @@ jobs:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
@@ -2360,4 +2485,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           TIMING_BRANCH: ${{ github.head_ref || github.ref_name }}
+          # gh samples usage telemetry to cafe.github.com, which isn't allowed here.
+          GH_TELEMETRY: "false"
         run: node scripts/ci-timing-summary.mjs

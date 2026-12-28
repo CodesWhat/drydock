@@ -243,7 +243,9 @@ const INLINE_SHELL_COMMAND_PREFIX =
   /^\s*(?:(?:env(?:\s+[A-Za-z_]\w*=\S*)*\s+)?(?:sudo\s+)?docker(?:\s+container)?\s+run\b|-\S)/;
 
 function hasLabelPrefixComment(prefix: string, shell: boolean): boolean {
+  // Stryker disable next-line ConditionalExpression,StringLiteral: early exit only, the loop below finds no span starting with # in a prefix without one
   if (!prefix.includes('#')) return false;
+  // Stryker disable next-line ArrayDeclaration: a no-match fallback entry never starts with #, so the loop result is the same
   const spans = shell ? (prefix.match(SHELL_LABEL_PREFIX_SPANS) ?? []) : new Lexer().lex(prefix);
   for (const span of spans) {
     if (span.trimStart().startsWith('#')) return true;
@@ -274,7 +276,8 @@ function splitTriggerLabelValue(body: string): TriggerLabelEntries | undefined {
     }
     // An agent trigger id is <agent>.<type>.<name>; otherwise it is <type>.<name>.
     const parts = entry.split('.');
-    const typeIndex = parts.length >= 3 ? parts.length - 2 : 0;
+    // The entry holds a dot, so there are at least two parts and two parts put the type first.
+    const typeIndex = parts.length - 2;
     parts[typeIndex] = renameTriggerType(parts[typeIndex]);
     result[getTriggerCategoryForType(parts[typeIndex])].push(parts.join('.'));
   }
@@ -296,9 +299,6 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
   // Everything the callback leaves untouched is migrated again, so several
   // labels on one line (docker run flags, flow maps) are all rewritten.
   const rescan = (text: string, shell: boolean): string => {
-    if (text.length === 0) {
-      return text;
-    }
     const nested = rewriteTriggerLabels(text, source, shell);
     labelReplacements += nested.labelReplacements;
     requiresTriggerPolicyReview ||= nested.requiresTriggerPolicyReview;
@@ -362,8 +362,10 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
       if (flag?.[2]) {
         // The quote opened before the key, so the value runs to its closing quote.
         const closeIndex = rest.indexOf(flag[2]);
+        // Stryker disable next-line EqualityOperator: an index of 0 slices to the same empty body
         body = closeIndex < 0 ? '' : rest.slice(0, closeIndex);
-        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body)) {
+        // A missing closing quote leaves an empty body, which splits to nothing and falls back.
+        if (!LABEL_VALUE_BODY_PATTERN.test(body)) {
           return fallback();
         }
         closeQuote = flag[2];
@@ -371,9 +373,10 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
       } else if (!structural && /^["']/.test(rest)) {
         // The quote opens after the `=` (--label key="a, b"), so the value runs to its closing quote.
         const closeIndex = rest.indexOf(rest[0], 1);
-        body = closeIndex < 0 ? '' : rest.slice(1, closeIndex);
-        tail = closeIndex < 0 ? '' : rest.slice(closeIndex + 1);
-        if (closeIndex < 0 || !LABEL_VALUE_BODY_PATTERN.test(body) || /^\S/.test(tail)) {
+        body = rest.slice(1, closeIndex);
+        // A missing closing quote leaves the whole value, quote first, as the tail, which falls back.
+        tail = rest.slice(closeIndex + 1);
+        if (!LABEL_VALUE_BODY_PATTERN.test(body) || /^\S/.test(tail)) {
           return fallback();
         }
         openQuote = rest[0];
@@ -387,9 +390,7 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
         }
         [, openQuote, body, closeQuote, tail] = value;
         const quoteIsBalanced =
-          openQuote === ''
-            ? closeQuote === '' || prefix.endsWith(closeQuote)
-            : closeQuote === openQuote;
+          openQuote === '' ? prefix.endsWith(closeQuote) : closeQuote === openQuote;
         if (!quoteIsBalanced) {
           return fallback();
         }
@@ -408,6 +409,7 @@ function rewriteTriggerLabels(content: string, source: 'wud' | 'dd', shellContin
       if (structural) {
         return units.map((unit) => `${prefix}${unit}${tail}`).join('\n');
       }
+      // Stryker disable next-line OptionalChaining: the structural and flow cases returned above, so a flag is always set here
       return `${prefix}${units.join(` ${flag?.[1]}${flag?.[2]}`)}${rescan(tail, shell)}`;
     },
   );
@@ -455,6 +457,7 @@ function foldTriggerLabelContinuations(content: string): string {
       next < lines.length &&
       lines[next].trim().length > 0 &&
       !lines[next].includes('#') &&
+      // Stryker disable next-line OptionalChaining,Regex: /^\s*/ always matches at index 0, and so does an unanchored \s*
       /^\s*/.exec(lines[next])?.[0].length > keyIndent
     ) {
       value = value.length > 0 ? `${value} ${lines[next].trim()}` : lines[next].trim();
@@ -469,6 +472,7 @@ function foldTriggerLabelContinuations(content: string): string {
 function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacements = 0) {
   const migrated = rewriteTriggerLabels(foldTriggerLabelContinuations(content), source);
   if (migrated.labelReplacements + envReplacements > 0) {
+    // Stryker disable next-line ObjectLiteral,BooleanLiteral: uniqueKeys only adds DUPLICATE_KEY errors this call never reads
     const docs = parseAllDocuments(migrated.content, { uniqueKeys: false });
     if (!Array.from(docs).some((doc) => isCollection(doc.contents))) {
       const seen = new Set<string>();
@@ -476,31 +480,7 @@ function migrateTriggerLabels(content: string, source: 'wud' | 'dd', envReplacem
         checkScopedLabel(seen, key);
       }
     }
-    for (const doc of docs) {
-      visit(doc, {
-        Map(_key, map) {
-          const seen = new Set<string>();
-          for (const { key } of map.items) {
-            if (isScalar(key)) checkScopedLabel(seen, key.value);
-          }
-        },
-        Pair(_key, pair) {
-          if (
-            !isScalar(pair.key) ||
-            (pair.key.value !== 'labels' && pair.key.value !== 'environment') ||
-            !isSeq(pair.value)
-          )
-            return;
-          const seen = new Set<string>();
-          for (const item of pair.value.items) {
-            const entry = isAlias(item) ? item.resolve(doc) : item;
-            if (isScalar(entry) && typeof entry.value === 'string') {
-              checkScopedLabel(seen, entry.value.split('=', 1)[0]);
-            }
-          }
-        },
-      });
-    }
+    checkTriggerDocuments(docs);
   }
   return migrated;
 }
@@ -555,7 +535,18 @@ function collectYamlScopes(content: string) {
   const mergeKeys = new Map<number, MergeKey>();
   const flows = new Set<number>();
   const entries = new Map<number, YamlEntry>();
+  const extensions = new Set<number>();
+  // Stryker disable next-line ObjectLiteral,BooleanLiteral: uniqueKeys only adds DUPLICATE_KEY errors this loop never reads
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
+    // A top-level `x-` map is a place to keep an anchor, not an environment of its own.
+    if (isMap(doc.contents)) {
+      for (const pair of doc.contents.items) {
+        const keyStart = (pair.key as Node).range as [number, number, number];
+        if (isMap(pair.value) && content.startsWith('x-', keyStart[0])) {
+          extensions.add((pair.value.range as [number, number, number])[0]);
+        }
+      }
+    }
     visit(doc, {
       Collection(_key, node) {
         const [start, end] = node.range as [number, number, number];
@@ -568,31 +559,42 @@ function collectYamlScopes(content: string) {
           return;
         }
         for (const pair of node.items) {
-          recordYamlEntry(entries, pair.key as Node, pair.value as Node | null);
-          if (!isScalar(pair.key) || pair.key.value !== '<<') continue;
+          const mergeValue = pair.value as Node | null;
+          recordYamlEntry(entries, pair.key as Node, mergeValue);
+          // A quoted "<<" is an ordinary key, and a bare `<<` has no value to merge.
+          if (
+            !isScalar(pair.key) ||
+            pair.key.value !== '<<' ||
+            pair.key.type !== 'PLAIN' ||
+            !mergeValue
+          ) {
+            continue;
+          }
           mergeKeys.set(start, {
             start: (pair.key.range as [number, number, number])[0],
-            end: (pair.value as Node).range?.[1] as number,
+            end: (mergeValue.range as [number, number, number])[1],
           });
-          const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
-          const starts: number[] = [];
-          for (const source of sources) {
-            const target = isAlias(source) ? source.resolve(doc) : source;
-            if (isMap(target)) starts.push((target.range as [number, number, number])[0]);
-          }
+          const starts = mergeSourceStarts(mergeValue, doc);
           merges.set(start, [...(merges.get(start) ?? []), ...starts]);
         }
       },
     });
   }
-  return { ranges, merges, mergeKeys, flows, entries };
+  return { ranges, merges, mergeKeys, flows, entries, extensions };
 }
 
 function collectionStartAt(ranges: Array<[number, number]>, offset: number): number {
   let start = -1;
   let end = Number.POSITIVE_INFINITY;
   for (const [rangeStart, rangeEnd] of ranges) {
-    if (offset >= rangeStart && offset < rangeEnd && rangeEnd - rangeStart < end - start) {
+    if (
+      offset >= rangeStart &&
+      offset < rangeEnd &&
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: ranges arrive outer first, so a later containing range is never larger and this only breaks ties
+      rangeEnd - rangeStart <
+        // Stryker disable next-line ArithmeticOperator: start is never negative here once a range is chosen, so end + start is at least the chosen size and never turns a later, smaller range away
+        end - start
+    ) {
       start = rangeStart;
       end = rangeEnd;
     }
@@ -677,6 +679,13 @@ function mergeGithubActionsRepository(content: string): string {
   return restoreEmptiedAnchors(content, merged);
 }
 
+function beforeTrailingBlanks(content: string, start: number): number {
+  let end = start;
+  // An empty node starts after any blanks that precede a trailing comment.
+  while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
+  return end;
+}
+
 /**
  * Anchored nodes keyed by name and occurrence (an anchor name may be reused):
  * those on non-empty maps, and the offsets where an empty anchor's text ends.
@@ -685,18 +694,28 @@ function collectAnchors(content: string) {
   const populated = new Set<string>();
   const empty = new Map<string, number>();
   const seen = new Map<string, number>();
+  // Stryker disable next-line ObjectLiteral,BooleanLiteral: uniqueKeys only adds DUPLICATE_KEY errors this loop never reads
   for (const doc of parseAllDocuments(content, { uniqueKeys: false })) {
     visit(doc, (_key, node) => {
       if (!isScalar(node) && !isCollection(node)) return;
       if (!node.anchor) return;
       const occurrence = seen.get(node.anchor) ?? 0;
+      // Stryker disable next-line ArithmeticOperator: ids only need to differ per occurrence, and counting down differs too
       seen.set(node.anchor, occurrence + 1);
       const id = `${node.anchor}#${occurrence}`;
-      if (isMap(node) && node.items.length > 0) populated.add(id);
-      if (isScalar(node) && node.value === null) {
-        let end = (node.range as [number, number, number])[0];
-        // An empty node starts after any blanks that precede a trailing comment.
-        while (content[end - 1] === ' ' || content[end - 1] === '\t') end -= 1;
+      if (
+        isMap(node) &&
+        // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty map stays an empty map after an edit, so it never matches an emptied scalar id
+        node.items.length > 0
+      ) {
+        populated.add(id);
+      }
+      if (
+        isScalar(node) &&
+        // Stryker disable next-line ConditionalExpression: only ids of populated maps survive the filter, and an edit never turns a scalar with a value into a map
+        node.value === null
+      ) {
+        const end = beforeTrailingBlanks(content, (node.range as [number, number, number])[0]);
         empty.set(id, end);
       }
     });
@@ -723,6 +742,31 @@ function restoreEmptiedAnchors(before: string, after: string): string {
 }
 
 const WUD_ENV_LINE_PATTERNS = ENV_KEY_PATTERNS.WUD_.map((pattern) => new RegExp(pattern.source));
+// The same line shapes for an AUTO that is already written as a Drydock action key.
+const DD_ACTION_ENV_LINE_PATTERNS = ENV_KEY_PATTERNS.WUD_.map(
+  (pattern) => new RegExp(pattern.source.replace('WUD_', 'DD_ACTION_')),
+);
+// A plain word, quoted or not, that ends its line: the one kind of AUTO value that can be copied.
+const AUTO_VALUE_PATTERN = /^[ \t]*((["']?)[\w-]+\2)[ \t]*,?(?:[ \t]+#.*)?[ \t]*\r?$/;
+
+function firstLineMatch(patterns: RegExp[], line: string) {
+  return patterns.map((pattern) => pattern.exec(line)).find((found) => found !== null);
+}
+
+/**
+ * The key a line sets when it takes part in the AUTO pass, with what follows `TRIGGER_`: a WUD
+ * trigger option, or an AUTO already written as `DD_ACTION_<TYPE>_<NAME>_AUTO`.
+ */
+function readAutoPassKey(line: string) {
+  const wud = firstLineMatch(WUD_ENV_LINE_PATTERNS, line);
+  if (wud) {
+    return wud[2].startsWith('TRIGGER_')
+      ? { match: wud, remainder: wud[2].slice('TRIGGER_'.length) }
+      : undefined;
+  }
+  const existing = firstLineMatch(DD_ACTION_ENV_LINE_PATTERNS, line);
+  return existing?.[2].endsWith('_AUTO') ? { match: existing, remainder: existing[2] } : undefined;
+}
 
 interface WudTriggerAutoScope {
   scope: number;
@@ -730,6 +774,8 @@ interface WudTriggerAutoScope {
   type: string;
   name: string;
   hasAuto: boolean;
+  /** The AUTO value to copy when it is one word on one line. */
+  autoValue?: string;
   /** The last line of this trigger in the scope, its match, and where its value ends. */
   index: number;
   match: RegExpExecArray;
@@ -738,25 +784,56 @@ interface WudTriggerAutoScope {
 }
 
 interface WudAutoInsertion {
-  /** The line index the new line goes in front of. */
+  /** The line index the new line goes in front of, or the line the text goes into. */
   at: number;
   line: string;
   type: string;
   name: string;
+  /** Where in line `at` the text goes for an entry inside a flow map, else -1 for a whole line. */
+  column: number;
+  /** The AUTO value copied to keep an environment's own policy, when this is not AUTO=true. */
+  override?: string;
 }
 
 // The first assignment of a .env file: only blank lines and comments come before it.
 const DOTENV_FILE_PATTERN = /^(?:[ \t]*(?:#.*)?\r?\n)*[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=/;
 // One .env assignment. A quoted value runs to its closing quote, across lines if it must.
+// A double-quoted value takes an escape as a pair, so `\\"` closes and `\"` does not.
 const DOTENV_ASSIGNMENT_PATTERN =
-  /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|`(?:\\`|[^`])*`|[^\r\n]*)/gm;
+  // Stryker disable next-line Regex: an unquoted, empty or exported assignment records a one-line entry that ends on its own line with no quote, which is what a line with no entry resolves to, and the pattern is anchored to a line start so no later match is shadowed
+  /^[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\`|[^`])*`)?/gm;
+
+/** How a config file is written, when the CLI knows it from the file name. */
+type ConfigFileFormat = 'yaml' | 'dotenv';
+
+/** The format a file name implies, or undefined when the content has to say. */
+function configFileFormat(file: string): ConfigFileFormat | undefined {
+  if (/\.ya?ml$/i.test(file)) {
+    return 'yaml';
+  }
+  // The CLI passes paths resolved inside the working directory, so a separator always precedes the name.
+  return /[\\/](?:[^\\/]*\.)?env(?:\.[^\\/]*)?$/i.test(file) ? 'dotenv' : undefined;
+}
+
+/**
+ * Without a known format, a file that opens with an assignment is a .env file unless YAML reads
+ * it as a mapping or sequence, as it does a Compose file whose first key is `x-a=b`.
+ */
+function looksLikeDotenv(content: string): boolean {
+  if (!DOTENV_FILE_PATTERN.test(content)) {
+    return false;
+  }
+  return !parseAllDocuments(content, { uniqueKeys: false }).some(
+    (doc) => doc.errors.length === 0 && isCollection(doc.contents),
+  );
+}
 
 /**
  * The scopes of a file for the AUTO pass. A .env file is one scope whose assignments follow
  * dotenv rules, because YAML would read `OTHER='a: b` as a key and misplace the value ends.
  */
-function collectAutoScopes(content: string) {
-  if (!DOTENV_FILE_PATTERN.test(content)) {
+function collectAutoScopes(content: string, format?: ConfigFileFormat) {
+  if (format === 'yaml' || (format === undefined && !looksLikeDotenv(content))) {
     return collectYamlScopes(content);
   }
   const entries = new Map<number, YamlEntry>();
@@ -769,6 +846,7 @@ function collectAutoScopes(content: string) {
     mergeKeys: new Map<number, MergeKey>(),
     flows: new Set<number>(),
     entries,
+    extensions: new Set<number>(),
   };
 }
 
@@ -784,20 +862,30 @@ function collectAutoScopes(content: string) {
  * that merges `[*a, *b]` with an AUTO only in `b` keeps it, and the collections that do need
  * their own line get one. It follows the whole value of the last option (a block scalar or a
  * multi-line value included) and carries quotes only when they enclose that entire value. A
- * flow map or sequence takes the entry in front of the last option instead, with a comma.
+ * flow map or sequence takes the entry in front of the last option instead, with a comma. An
+ * AUTO already written as a DD_ACTION key counts as an AUTO for its trigger.
+ *
+ * When the only collection that can take the line would change what another collection
+ * resolves, such as a service that anchors its environment and a consumer that merges it after
+ * a shared source with its own AUTO, that consumer gets a copy of its original AUTO instead. A
+ * merge-only environment takes its line after the merge key, or inside the braces when the map
+ * is written as a flow map.
+ *
+ * `format` is what the caller knows about the file. Without it the content decides.
  */
-function preserveWudTriggerAutoDefault(content: string): { content: string; notes: string[] } {
+function preserveWudTriggerAutoDefault(
+  content: string,
+  format?: ConfigFileFormat,
+): { content: string; notes: string[]; renamedLines: number } {
   const lines = content.split('\n');
   const candidates: { index: number; match: RegExpExecArray; segments: string[]; type: string }[] =
     [];
   for (const [index, line] of lines.entries()) {
-    const match = WUD_ENV_LINE_PATTERNS.map((pattern) => pattern.exec(line)).find(
-      (found) => found !== null,
-    );
-    if (!match?.[2].startsWith('TRIGGER_')) {
+    const key = readAutoPassKey(line);
+    if (!key) {
       continue;
     }
-    const segments = match[2].slice('TRIGGER_'.length).split('_');
+    const segments = key.remainder.split('_');
     if (segments.length < 3) {
       continue;
     }
@@ -805,10 +893,10 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     if (getTriggerCategoryForType(type) !== 'action') {
       continue;
     }
-    candidates.push({ index, match, segments, type });
+    candidates.push({ index, match: key.match, segments, type });
   }
   if (candidates.length === 0) {
-    return { content, notes: [] };
+    return { content, notes: [], renamedLines: 0 };
   }
 
   const lineStarts: number[] = [];
@@ -820,6 +908,7 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
   // The last line that starts at or before the offset.
   const lineOf = (offset: number) => {
     let low = 0;
+    // Stryker disable next-line ArithmeticOperator: an index past the end reads undefined, which is never at or before the offset, so the search narrows back
     let high = lineStarts.length - 1;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
@@ -832,7 +921,10 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     return low;
   };
 
-  const { ranges, merges, mergeKeys, flows, entries } = collectAutoScopes(content);
+  const { ranges, merges, mergeKeys, flows, entries, extensions } = collectAutoScopes(
+    content,
+    format,
+  );
   const entryByLine = new Map<number, { endLine: number; quote: string }>();
   const insideValue = new Set<number>();
   // Entries are recorded outer first. Setting in reverse leaves the outermost one on a line.
@@ -851,22 +943,33 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
       continue;
     }
     const scope = collectionStartAt(ranges, lineStarts[index] + match[1].length);
-    const triggerKey = `${type.toLowerCase()}|${segments[1]}`;
+    // The key patterns only accept A-Z, 0-9 and _, so the type is already upper case.
+    const triggerKey = `${type}|${segments[1]}`;
     const id = `${scope}|${triggerKey}`;
     const entry = entryByLine.get(index);
-    const tracked = scopes.get(id) ?? {
+    const tracked: Pick<
+      WudTriggerAutoScope,
+      'scope' | 'triggerKey' | 'type' | 'name' | 'hasAuto' | 'autoValue'
+    > = scopes.get(id) ?? {
       scope,
       triggerKey,
       type: segments[0],
       name: segments[1],
       hasAuto: false,
     };
+    const isAuto = segments.slice(2).join('_') === 'AUTO';
+    const endLine = entry?.endLine ?? index;
     scopes.set(id, {
       ...tracked,
-      hasAuto: tracked.hasAuto || segments.slice(2).join('_') === 'AUTO',
+      hasAuto: tracked.hasAuto || isAuto,
+      autoValue: isAuto
+        ? endLine === index
+          ? AUTO_VALUE_PATTERN.exec(lines[index].slice(match[0].length))?.[1]
+          : undefined
+        : tracked.autoValue,
       index,
       match,
-      endLine: entry?.endLine ?? index,
+      endLine,
       quote: entry?.quote ?? '',
     });
   }
@@ -885,6 +988,7 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     const keyLine = lines[tracked.index];
     const carriageReturn = keyLine.endsWith('\r') ? '\r' : '';
     const [full, prefix, , separator] = tracked.match;
+    // Stryker disable next-line StringLiteral: only the leading blanks of rest are read, so text added at its end changes nothing
     const rest = keyLine.slice(full.length).replace(/\r$/, '');
     const spacing = rest.slice(0, rest.length - rest.trimStart().length);
     // A map value opens its quote here; a list item's opening quote is already in the prefix.
@@ -898,9 +1002,7 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
   // scalar ending the file in a spaces-only line would swallow a terminator: go in front.
   const ownerAt = (tracked: WudTriggerAutoScope) =>
     flows.has(tracked.scope) ||
-    (tracked.endLine === lastLine &&
-      tracked.endLine > tracked.index &&
-      lines[tracked.endLine].trim() === '')
+    (tracked.endLine === lastLine && lines[tracked.endLine].trim() === '')
       ? tracked.index
       : tracked.endLine + 1;
 
@@ -909,84 +1011,177 @@ function preserveWudTriggerAutoDefault(content: string): { content: string; note
     const [{ type, name }] = [...owners.values()];
     const sourcesOf = (scope: number) => merges.get(scope) ?? [];
     // The scope that supplies this trigger's AUTO to `scope`: its own, else the first merge
-    // source that has one. Cycles resolve to nothing.
-    const resolve = (scope: number, withAuto: Set<number>, seen: number[]): number | undefined => {
-      if (withAuto.has(scope)) return scope;
-      if (seen.includes(scope)) return undefined;
-      for (const source of sourcesOf(scope)) {
-        const found = resolve(source, withAuto, [...seen, scope]);
-        if (found !== undefined) return found;
-      }
-      return undefined;
+    // source that has one. A source reached a second time adds nothing, so cycles resolve to
+    // nothing and a source shared by many paths is looked at once.
+    const resolve = (scope: number, withAuto: Set<number>): number | undefined => {
+      const visited = new Set<number>();
+      const walk = (current: number): number | undefined => {
+        if (withAuto.has(current)) return current;
+        if (visited.has(current)) return undefined;
+        visited.add(current);
+        for (const source of sourcesOf(current)) {
+          const found = walk(source);
+          if (found !== undefined) return found;
+        }
+        return undefined;
+      };
+      return walk(scope);
     };
-    const present = (scope: number, seen: number[]): boolean =>
-      owners.has(scope) ||
-      (!seen.includes(scope) &&
-        sourcesOf(scope).some((source) => present(source, [...seen, scope])));
-    const depth = (scope: number, seen: number[]): number =>
-      seen.includes(scope)
-        ? 0
-        : 1 + Math.max(0, ...sourcesOf(scope).map((source) => depth(source, [...seen, scope])));
+    const present = (scope: number): boolean => {
+      const visited = new Set<number>();
+      const walk = (current: number): boolean => {
+        if (owners.has(current)) return true;
+        if (visited.has(current)) return false;
+        visited.add(current);
+        return sourcesOf(current).some((source) => walk(source));
+      };
+      return walk(scope);
+    };
+    // Merge levels below a scope, worked out once per scope. A cycle adds no level.
+    const depths = new Map<number, number>();
+    const inProgress = new Set<number>();
+    const depth = (scope: number): number => {
+      const known = depths.get(scope);
+      if (known !== undefined) return known;
+      if (inProgress.has(scope)) return 0;
+      inProgress.add(scope);
+      const levels = 1 + Math.max(0, ...sourcesOf(scope).map((source) => depth(source)));
+      inProgress.delete(scope);
+      depths.set(scope, levels);
+      return levels;
+    };
 
     const originalAuto = new Set(
       [...owners.values()].filter((tracked) => tracked.hasAuto).map((tracked) => tracked.scope),
     );
     const nodes = [...new Set([...owners.keys(), ...merges.keys()])]
-      .filter((scope) => present(scope, []))
-      .sort((a, b) => depth(a, []) - depth(b, []));
-    const originalSupplier = new Map(
-      nodes.map((scope) => [scope, resolve(scope, originalAuto, [])]),
-    );
+      .filter((scope) => present(scope))
+      .sort((a, b) => depth(a) - depth(b));
+    const originalSupplier = new Map(nodes.map((scope) => [scope, resolve(scope, originalAuto)]));
     const withAuto = new Set(originalAuto);
-    // Sources come first, so a shared anchor is tried before the scopes that merge it.
-    for (const scope of nodes) {
-      if (originalSupplier.get(scope) !== undefined || resolve(scope, withAuto, []) !== undefined) {
-        continue;
-      }
-      const trial = new Set(withAuto).add(scope);
-      const changesAnother = nodes.some(
-        (other) =>
-          originalSupplier.get(other) !== undefined &&
-          resolve(other, trial, []) !== originalSupplier.get(other),
-      );
-      if (changesAnother) continue;
-      withAuto.add(scope);
-      const tracked = owners.get(scope);
-      if (tracked) {
-        insertions.push({ at: ownerAt(tracked), line: ownerLine(tracked), type, name });
-        continue;
-      }
-      // A scope that only merges the trigger in: the line goes after its merge key.
+    // An environment given a copy of the AUTO it resolved before stands for that supplier.
+    const copiedFrom = new Map<number, number>();
+    const shadowedBy = (trial: Set<number>) =>
+      nodes.filter((other) => {
+        const original = originalSupplier.get(other);
+        if (original === undefined) return false;
+        const supplier = resolve(other, trial) as number;
+        return (copiedFrom.get(supplier) ?? supplier) !== original;
+      });
+
+    // An AUTO line for an environment that only merges the trigger in: after its merge key,
+    // or inside the braces when the map is a flow map.
+    const mergeInsertion = (scope: number, copy?: string): WudAutoInsertion | undefined => {
       const mergeKey = mergeKeys.get(scope) as MergeKey;
-      const mergeLine = lineOf(mergeKey.start);
-      if (!lines[mergeLine].trimStart().startsWith('<<')) {
-        withAuto.delete(scope);
-        continue;
+      const value = copy ?? 'true';
+      if (flows.has(scope)) {
+        // The rename pass only reads keys at the start of a line, so this one is written renamed.
+        const at = lineOf(mergeKey.end - 1);
+        return {
+          at,
+          column: mergeKey.end - lineStarts[at],
+          line: `, DD_ACTION_${type}_${name}_AUTO: ${value}`,
+          type,
+          name,
+          override: copy,
+        };
       }
+      const mergeLine = lineOf(mergeKey.start);
+      if (!lines[mergeLine].trimStart().startsWith('<<')) return undefined;
       const carriageReturn = lines[mergeLine].endsWith('\r') ? '\r' : '';
-      insertions.push({
+      return {
         at: lineOf(mergeKey.end - 1) + 1,
-        line: `${lineIndent(mergeLine)}WUD_TRIGGER_${type}_${name}_AUTO: true${carriageReturn}`,
+        column: -1,
+        line: `${lineIndent(mergeLine)}WUD_TRIGGER_${type}_${name}_AUTO: ${value}${carriageReturn}`,
         type,
         name,
-      });
+        override: copy,
+      };
+    };
+    const insertionFor = (scope: number): WudAutoInsertion | undefined => {
+      const tracked = owners.get(scope);
+      return tracked
+        ? { at: ownerAt(tracked), column: -1, line: ownerLine(tracked), type, name }
+        : mergeInsertion(scope);
+    };
+
+    // A merged map whose consumers got an AUTO of their own is an anchor, not an environment.
+    const feedsSuppliedConsumer = (scope: number) =>
+      nodes.some(
+        (consumer) =>
+          sourcesOf(consumer).includes(scope) &&
+          originalSupplier.get(consumer) === undefined &&
+          resolve(consumer, withAuto) !== undefined,
+      );
+
+    // Sources come first, so a shared anchor is tried before the scopes that merge it. The
+    // first pass takes a scope only if no other environment changes. The second takes one
+    // that would shadow another environment's AUTO, and gives that environment a copy of the
+    // AUTO it had. It leaves out anchors: a top-level `x-` map, or a map whose consumers
+    // already have an AUTO, only matters through the environments that merge it.
+    for (const keepingPolicy of [false, true]) {
+      for (const scope of nodes) {
+        // withAuto starts as originalAuto and only grows, so a scope that had a supplier still has one.
+        if (resolve(scope, withAuto) !== undefined) {
+          continue;
+        }
+        if (keepingPolicy && (extensions.has(scope) || feedsSuppliedConsumer(scope))) continue;
+        const shadowed = shadowedBy(new Set(withAuto).add(scope));
+        if (shadowed.length > 0 && !keepingPolicy) continue;
+        const planned = [
+          insertionFor(scope),
+          ...shadowed.map((other) => {
+            const supplier = originalSupplier.get(other) as number;
+            const copy = (owners.get(supplier) as WudTriggerAutoScope).autoValue;
+            return copy === undefined ? undefined : mergeInsertion(other, copy);
+          }),
+        ];
+        if (planned.includes(undefined)) continue;
+        withAuto.add(scope);
+        for (const other of shadowed) {
+          copiedFrom.set(other, originalSupplier.get(other) as number);
+          withAuto.add(other);
+        }
+        insertions.push(...(planned as WudAutoInsertion[]));
+      }
     }
   }
 
   const notes: string[] = [];
-  for (const insertion of insertions.sort((a, b) => b.at - a.at)) {
-    lines.splice(insertion.at, 0, insertion.line);
+  let renamedLines = 0;
+  const ordered = insertions.sort((a, b) => b.at - a.at || b.column - a.column);
+  // An entry inside a flow map changes one line and no line numbers, so it goes in first.
+  for (const insertion of ordered) {
+    // Stryker disable next-line EqualityOperator: a flow insertion sits after a non-empty merge value, so its column is at least 1
+    if (insertion.column >= 0) {
+      const text = lines[insertion.at];
+      lines[insertion.at] =
+        `${text.slice(0, insertion.column)}${insertion.line}${text.slice(insertion.column)}`;
+    }
+  }
+  for (const insertion of ordered) {
+    // Stryker disable next-line EqualityOperator: a flow insertion sits after a non-empty merge value, so its column is at least 1
+    if (insertion.column < 0) {
+      lines.splice(insertion.at, 0, insertion.line);
+      renamedLines += 1;
+    }
+    const trigger = `${insertion.type.toLowerCase()}.${insertion.name.toLowerCase()}`;
     notes.unshift(
-      `Added AUTO=true to action trigger ${insertion.type.toLowerCase()}.${insertion.name.toLowerCase()}. WUD ran an action trigger without AUTO for every container, and Drydock defaults it to AUTO=oninclude, so the explicit value keeps your containers updating automatically. Remove it or set AUTO=oninclude to update only containers labeled dd.action.include.`,
+      insertion.override === undefined
+        ? `Added AUTO=true to action trigger ${trigger}. WUD ran an action trigger without AUTO for every container, and Drydock defaults it to AUTO=oninclude, so the explicit value keeps your containers updating automatically. Remove it or set AUTO=oninclude to update only containers labeled dd.action.include.`
+        : `Set AUTO=${insertion.override.replaceAll(/["']/g, '')} on an environment that merges action trigger ${trigger}. It had that AUTO from another source, and the AUTO=true added for the trigger's other environments would have replaced it.`,
     );
   }
-  return { content: lines.join('\n'), notes };
+  return { content: lines.join('\n'), notes, renamedLines };
 }
 
-function migrateWudLegacyConfigContent(content: string): MigrationResult {
-  const preserved = preserveWudTriggerAutoDefault(content);
+function migrateWudLegacyConfigContent(
+  content: string,
+  format?: ConfigFileFormat,
+): MigrationResult {
+  const preserved = preserveWudTriggerAutoDefault(content, format);
   const envResult = replaceEnvKeys(preserved.content, 'WUD_', toDrydockEnvKeyFromWud);
-  envResult.envReplacements -= preserved.notes.length;
+  envResult.envReplacements -= preserved.renamedLines;
   const triggerLabelResult = migrateTriggerLabels(
     mergeGithubActionsRepository(envResult.content),
     'wud',
@@ -1037,20 +1232,21 @@ function parseMigrationSource(value: string): MigrationSource | null {
 export function migrateLegacyConfigContent(
   content: string,
   source: MigrationSource = 'auto',
+  format?: ConfigFileFormat,
 ): MigrationResult {
   if (source === 'trigger') {
     return migrateLegacyTriggerConfigContent(content);
   }
 
   if (source === 'wud') {
-    return migrateWudLegacyConfigContent(content);
+    return migrateWudLegacyConfigContent(content, format);
   }
 
   if (source === 'watchtower') {
     return migrateWatchtowerConfigContent(content);
   }
 
-  const wudResult = migrateWudLegacyConfigContent(content);
+  const wudResult = migrateWudLegacyConfigContent(content, format);
   const watchtowerResult = migrateWatchtowerConfigContent(wudResult.content);
   const triggerResult = migrateLegacyTriggerConfigContent(watchtowerResult.content);
   return {
@@ -1063,8 +1259,8 @@ export function migrateLegacyConfigContent(
       wudResult.requiresTriggerPolicyReview || triggerResult.requiresTriggerPolicyReview,
     hasUnclassifiedTriggerLabels:
       wudResult.hasUnclassifiedTriggerLabels || triggerResult.hasUnclassifiedTriggerLabels,
-    envReplacements:
-      wudResult.envReplacements + watchtowerResult.envReplacements + triggerResult.envReplacements,
+    // The Watchtower pass never rewrites env keys, so its envReplacements is always 0.
+    envReplacements: wudResult.envReplacements + triggerResult.envReplacements,
     labelReplacements:
       wudResult.labelReplacements +
       watchtowerResult.labelReplacements +
@@ -1182,7 +1378,7 @@ function formatCliErrorMessage(error: unknown): string {
 }
 
 function isMissingPathError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
+  if (!error) {
     return false;
   }
   const errorCode = (error as NodeJS.ErrnoException).code;
@@ -1190,7 +1386,7 @@ function isMissingPathError(error: unknown): boolean {
 }
 
 function isSymlinkPathError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
+  if (!error) {
     return false;
   }
   const errorCode = (error as NodeJS.ErrnoException).code;
@@ -1378,7 +1574,11 @@ function processCandidate(
     const originalContent = readResult.content;
     let migrated: MigrationResult;
     try {
-      migrated = migrateLegacyConfigContent(originalContent, migrateOptions.source);
+      migrated = migrateLegacyConfigContent(
+        originalContent,
+        migrateOptions.source,
+        configFileFormat(candidate),
+      );
     } catch (error) {
       return {
         kind: 'error',
@@ -1456,6 +1656,21 @@ function processCandidate(
 
 type ProcessCandidatesResult = { kind: 'ok'; stats: MigrationStats } | { kind: 'error' };
 
+function accumulateMigrationStats(
+  stats: MigrationStats,
+  result: Extract<ProcessCandidateResult, { kind: 'processed' }>,
+) {
+  stats.scannedFiles += 1;
+  if (result.updated) {
+    stats.updatedFiles += 1;
+  }
+  stats.envReplacements += result.envReplacements;
+  stats.labelReplacements += result.labelReplacements;
+  stats.reportedItems += result.reportedItems;
+  stats.manualItems += result.manualItems;
+  stats.convertedItems += result.convertedItems;
+}
+
 function processCandidates(
   candidates: string[],
   migrateOptions: MigrateCliOptions,
@@ -1477,15 +1692,7 @@ function processCandidates(
     if (result.kind === 'skipped') {
       continue;
     }
-    stats.scannedFiles += 1;
-    if (result.updated) {
-      stats.updatedFiles += 1;
-    }
-    stats.envReplacements += result.envReplacements;
-    stats.labelReplacements += result.labelReplacements;
-    stats.reportedItems += result.reportedItems;
-    stats.manualItems += result.manualItems;
-    stats.convertedItems += result.convertedItems;
+    accumulateMigrationStats(stats, result);
   }
 
   return { kind: 'ok', stats };
@@ -1560,4 +1767,46 @@ export function runConfigMigrateCommandIfRequested(
 
   printMigrationSummary(io, processResult.stats, migrateOptions.dryRun);
   return 0;
+}
+
+function mergeSourceStarts(mergeValue: Node, doc: ReturnType<typeof parseAllDocuments>[number]) {
+  const sources = isSeq(mergeValue) ? mergeValue.items : [mergeValue];
+  const starts: number[] = [];
+  for (const source of sources) {
+    const target = isAlias(source) ? source.resolve(doc) : source;
+    if (isMap(target)) starts.push((target.range as [number, number, number])[0]);
+  }
+  return starts;
+}
+
+function checkSequenceLabels(items: unknown[], doc: ReturnType<typeof parseAllDocuments>[number]) {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const entry = isAlias(item) ? item.resolve(doc) : item;
+    if (isScalar(entry) && typeof entry.value === 'string') {
+      checkScopedLabel(seen, entry.value.split('=', 1)[0]);
+    }
+  }
+}
+
+function checkTriggerDocuments(docs: ReturnType<typeof parseAllDocuments>) {
+  for (const doc of docs) {
+    visit(doc, {
+      Map(_key, map) {
+        const seen = new Set<string>();
+        for (const { key } of map.items) {
+          if (isScalar(key)) checkScopedLabel(seen, key.value);
+        }
+      },
+      Pair(_key, pair) {
+        if (
+          !isScalar(pair.key) ||
+          (pair.key.value !== 'labels' && pair.key.value !== 'environment') ||
+          !isSeq(pair.value)
+        )
+          return;
+        checkSequenceLabels(pair.value.items, doc);
+      },
+    });
+  }
 }

@@ -50,6 +50,45 @@ describe('ContainerLinkActions', () => {
     ]);
   });
 
+  it('places the doc, changelog and upstream label links between release notes and registry', () => {
+    const wrapper = mountActions({
+      sourceRepo: 'github.com/example/project',
+      releaseLink: 'https://example.test/releases/2.0.0',
+      links: {
+        doc: 'https://docs.example.test',
+        changelog: 'https://example.test/changes',
+        upstream: 'https://github.com/upstream/project',
+      },
+      registry: 'custom',
+      registryName: 'registry.example.com',
+      registryUrl: 'https://registry.example.com/v2',
+    });
+
+    const ids = wrapper
+      .get('[data-test="container-quick-links"]')
+      .findAll(
+        '[data-test="project-link"], [data-test="release-link"], [data-test="doc-link"], [data-test="changelog-link"], [data-test="upstream-link"], [data-test="registry-link"]',
+      )
+      .map((action) => action.attributes('data-test'));
+    expect(ids).toEqual([
+      'project-link',
+      'release-link',
+      'doc-link',
+      'changelog-link',
+      'upstream-link',
+      'registry-link',
+    ]);
+  });
+
+  it('shows the label links on their own, and not when none is http(s)', () => {
+    const only = mountActions({ links: { upstream: 'https://github.com/upstream/project' } });
+    expect(only.findAll('[data-test="upstream-link"]')).toHaveLength(1);
+    expect(only.findAll('[data-test="doc-link"]')).toHaveLength(0);
+
+    const none = mountActions({ links: { doc: 'javascript:alert(1)' } });
+    expect(none.find('[data-test="container-quick-links"]').exists()).toBe(false);
+  });
+
   it('forwards structured current and available notes to the release popover', async () => {
     const wrapper = mountActions({
       releaseNotes: {

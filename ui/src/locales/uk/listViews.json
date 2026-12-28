@@ -70,6 +70,8 @@
       "container-exited": "Контейнер завершився",
       "container-oom-killed": "Контейнер вбито через брак пам'яті",
       "container-restart-loop": "Контейнер у циклі перезапусків",
+      "autoheal-restart": "Перезапуск автовідновлення",
+      "autoheal-gave-up": "Автовідновлення припинено",
       "env-reveal": "Змінні середовища показано",
       "debug-dump": "Дані налагодження завантажено",
       "config-read": "Конфігурацію прочитано",
@@ -113,6 +115,7 @@
       "update-available": "Доступне оновлення",
       "update-applied": "Оновлення застосовано",
       "update-applied-dryrun": "Оновлення попередньо переглянуто (dry run)",
+      "update-staged": "Оновлення підготовлено",
       "update-failed": "Помилка оновлення",
       "auto-update-blocked": "Автооновлення заблоковано",
       "security-fast-lane": "Швидка смуга безпеки",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Код реєстрації агента створено",
       "agent-enroll-code-revoked": "Код реєстрації агента відкликано",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "Оновлення очікує на схвалення",
         "description": "Коли оновлення в ручному режимі потрапляє в чергу схвалення"
+      },
+      "autoheal-gave-up": {
+        "name": "Автовідновлення припинено",
+        "description": "Коли автовідновлення припиняє перезапускати контейнер, який досі нездоровий"
+      },
+      "container-rolled-back": {
+        "name": "Відкат контейнера",
+        "description": "Коли невдала перевірка стану відкочує контейнер до попередньої версії"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} усунуто",
       "new": "{count} нових",
       "both": "{fixed} усунуто, {new} нових"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "Оновлення усуває {count} вразливість",

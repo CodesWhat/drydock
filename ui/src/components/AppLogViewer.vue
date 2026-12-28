@@ -600,7 +600,7 @@ function toggleSortOrder(): void {
     data-test="app-log-viewer"
   >
     <div
-      class="px-3 py-2.5 flex flex-col gap-2 shrink-0"
+      class="log-controls px-3 py-2.5 flex flex-col gap-2 shrink-0"
       :style="{ borderBottom: '1px solid var(--dd-log-divider)' }"
     >
       <div class="flex items-center gap-1.5 flex-wrap">
@@ -634,7 +634,7 @@ function toggleSortOrder(): void {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <div class="relative flex-1 min-w-[220px]">
+        <div class="relative flex-1 min-w-[min(100%,220px)]">
           <AppIcon
             name="search"
             :size="11"
@@ -801,6 +801,16 @@ function toggleSortOrder(): void {
 </template>
 
 <style scoped>
+.log-controls {
+  --dd-text: color-mix(in srgb, var(--dd-log-text) 35%, white);
+  --dd-text-secondary: color-mix(in srgb, var(--dd-log-text) 60%, white);
+  --dd-text-muted: color-mix(in srgb, var(--dd-log-text) 80%, white);
+  --dd-bg-elevated: var(--dd-log-footer-bg);
+}
+.log-controls input::placeholder {
+  color: var(--dd-text-muted);
+}
+
 .json-key {
   color: #93c5fd;
 }

@@ -26,6 +26,7 @@ export interface SelfUpdateContainerSpec {
   HostConfig?: {
     Binds?: string[];
     NetworkMode?: string;
+    GroupAdd?: unknown;
   };
 }
 
@@ -59,9 +60,11 @@ export interface SelfUpdateHelperContainerCreateOptions {
   Env: string[];
   Labels: Record<string, string>;
   HostConfig: {
-    AutoRemove: boolean;
+    AutoRemove?: boolean;
+    RestartPolicy?: { Name: string; MaximumRetryCount?: number };
     Binds?: string[];
     NetworkMode?: string;
+    GroupAdd?: string[];
   };
   name: string;
   abortSignal?: AbortSignal;

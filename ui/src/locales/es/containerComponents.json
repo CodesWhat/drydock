@@ -120,6 +120,10 @@
       "writableFileLabel": "Archivo escribible:",
       "writesComposeFileLabel": "Escribe archivo compose:",
       "patchPreviewLabel": "Vista previa del parche:",
+      "envTagLabel": "Cambio en el archivo env:",
+      "envTagServicesLabel": "Servicios que lo usan:",
+      "envTagStageOnlyHint": "Solo preparado: drydock edita el archivo env y no recrea contenedores. Ejecuta docker compose up para aplicarlo.",
+      "envTagRefusedLabel": "Actualización del archivo env rechazada:",
       "previewEmptyState": "Ejecuta una vista previa para inspeccionar las operaciones de actualización planificadas.",
       "associatedTriggers": "Triggers asociados",
       "loadingTriggers": "Cargando triggers...",
@@ -328,6 +332,50 @@
       "updateSingular": "actualización",
       "updatePlural": "actualizaciones"
     },
+    "volumeBrowser": {
+      "browse": "Explorar",
+      "browseTooltip": "Explorar los archivos del volumen {name}",
+      "title": "Volumen {name}",
+      "close": "Cerrar",
+      "pathLabel": "Ruta en el volumen",
+      "root": "Raíz",
+      "columnName": "Nombre",
+      "columnType": "Tipo",
+      "columnSize": "Tamaño",
+      "columnModified": "Modificado",
+      "typeFile": "Archivo",
+      "typeDir": "Carpeta",
+      "typeSymlink": "Enlace simbólico",
+      "typeOther": "Especial",
+      "symlinkTarget": "Enlace simbólico a {target}. Los enlaces simbólicos se muestran, pero nunca se siguen.",
+      "unreadable": "No se puede leer esta entrada",
+      "empty": "Esta carpeta está vacía.",
+      "loading": "Cargando archivos",
+      "truncated": "Solo se muestran las primeras {count} entradas.",
+      "downloadFile": "Descargar {name}",
+      "downloadDir": "Descargar {name} como archivo tar",
+      "upload": "Subir archivo",
+      "uploadTooltip": "Subir un archivo a esta carpeta",
+      "uploading": "Subiendo el archivo",
+      "uploaded": "{name} subido",
+      "inUse": "Un contenedor en ejecución está usando este volumen. Cambiar sus archivos puede romper ese contenedor.",
+      "overwriteTitle": "¿Sobrescribir el archivo?",
+      "overwriteMessage": "{name} ya existe en esta carpeta. ¿Reemplazarlo por el archivo que elegiste?",
+      "overwrite": "Sobrescribir",
+      "tooLarge": "Ese archivo supera el límite de subida de {limit}.",
+      "tooLargeUnknown": "Ese archivo supera el límite de subida.",
+      "notContainerized": "Explorar volúmenes inicia un contenedor auxiliar con la imagen propia de Drydock, así que Drydock tiene que ejecutarse en un contenedor en este host. Aquí no es así.",
+      "agentUnsupported": "Explorar volúmenes aún no está disponible para hosts gestionados por un agente.",
+      "notReady": "La conexión de Docker de este host aún no está lista. Inténtalo de nuevo en un momento.",
+      "permissionDenied": "El auxiliar no tiene permiso para leer ni escribir esta ruta.",
+      "forbidden": "Explorar volúmenes requiere el rol de administrador.",
+      "rateLimited": "Demasiadas solicitudes de volumen. Espera un minuto e inténtalo de nuevo.",
+      "volumeNotFound": "Este volumen ya no existe en el host.",
+      "pathNotFound": "Esa carpeta ya no existe.",
+      "failed": "No se pudo explorar el volumen: {message}",
+      "uploadFailed": "Error al subir: {message}",
+      "retry": "Reintentar"
+    },
     "groupDialog": {
       "title": "Definir grupo del contenedor",
       "description": "Elige cómo se agrupa {name} en este navegador. Esto sobrescribe su grupo de servidor, Compose o Swarm hasta que lo borres.",
@@ -368,6 +416,13 @@
       "fleetUpdateProgressRunning": "En curso: {names}",
       "fleetUpdateProgressRunningMore": "En curso: {names} y {more} más",
       "searchPlaceholder": "Buscar nombre o imagen...",
+      "searchMore": "Buscar o filtrar",
+      "kindField": "Tipo de actualización",
+      "bouncerField": "Bouncer",
+      "serverField": "Host",
+      "endpointField": "Punto de conexión del registro",
+      "pinnedField": "Contenedores fijados",
+      "fieldValue": "{field}: {value}",
       "allStatuses": "Todos los estados",
       "running": "En ejecución",
       "stopped": "Detenido",
@@ -404,6 +459,7 @@
       "filtersLabel": "Filtros",
       "filteredContainers": "Filtrado a {count} contenedor | Filtrado a {count} contenedores",
       "clearContainerIdFilter": "Limpiar filtro por ID de contenedor",
+      "removeFilter": "Quitar filtro: {value}",
       "groupByDependencyTooltip": "Agrupar por dependencia"
     },
     "stats": {
@@ -434,6 +490,12 @@
       "badgeText": "tag flotante",
       "tooltip": "Este tag puede ser actualizado in-place por el registro. Habilita dd.watch.digest=true o usa un tag semver completo para detectar actualizaciones por completo."
     },
+    "labelLinks": {
+      "containerProvided": "{label} ({host}), enlace proporcionado por el contenedor",
+      "doc": "Documentación",
+      "changelog": "Registro de cambios",
+      "upstream": "Proyecto original"
+    },
     "projectLink": {
       "viewProject": "Ver proyecto"
     },
@@ -453,6 +515,10 @@
       "badgeText": "Sugerido",
       "tooltip": "Mejor tag semver estable disponible - considera fijarlo",
       "tooltipWithTag": "Sugerido: {tag}\n{hint}"
+    },
+    "baseImageUpdate": {
+      "label": "Actualización de imagen base, hay que reconstruir",
+      "tooltip": "Este contenedor ejecuta una imagen construida localmente. Una actualización de la imagen base solo se notifica; reconstruye la imagen para aplicarla."
     },
     "updateInsight": {
       "tooltip": "Nueva versión disponible: {tag}. Este Tag está fijado, drydock no lo actualizará automáticamente."
@@ -609,6 +675,7 @@
         "waveList": "\n\nOrden de actualización:\n{list}",
         "cycleWarning": "\n\nAdvertencia: se detectó un ciclo de dependencias ({cycles}). Los contenedores del ciclo pueden actualizarse en un orden arbitrario.",
         "unresolvedWarning": "\n\nAdvertencia: algunas etiquetas de dependencia hacen referencia a contenedores que no se pudieron encontrar. Esos se omitirán.",
+        "ambiguousWarning": "\n\nAdvertencia: {targets} coincide con más de un contenedor en ese host, por lo que se omite la dependencia. Da nombres distintos a los contenedores para que la referencia coincida exactamente con uno.",
         "acceptLabel": "Actualizar cadena",
         "previewFailedTitle": "No se pudo generar la vista previa de la cadena de actualización",
         "previewFailedDetail": "No se pudo cargar la vista previa de la cadena de dependencias para {name}.",
@@ -639,6 +706,7 @@
       "scanTriggered": "Escaneo iniciado: {name}",
       "scanFailedTitle": "Escaneo fallido: {name}",
       "scanFailedDetail": "El escaneo falló para {name}",
+      "scanBusy": "Otro escaneo o la generación de un SBOM sigue en curso. Inténtalo de nuevo en un momento.",
       "actionFailedDetail": "La acción falló para {name}",
       "updateFailedTitle": "Actualización fallida: {name}",
       "deleted": "Eliminado: {name}",
@@ -726,6 +794,7 @@
         "pull-failed": "Error al descargar la imagen",
         "prepare": "Preparando actualización",
         "dryrun": "Simulación",
+        "staged": "Preparado en el archivo env",
         "renamed": "Contenedor renombrado",
         "new-created": "Nuevo contenedor creado",
         "old-stopped": "Contenedor anterior detenido",
@@ -849,6 +918,8 @@
       "dependsOnCount": "Depende de {count}",
       "requiredByCount": "Requerido por {count}",
       "unresolved": "Dependencia ausente: {targets}",
+      "ambiguous": "Dependencia ambigua: {targets} coincide con más de un contenedor en ese host, por lo que se omite. Da nombres distintos a los contenedores para que coincida exactamente con uno.",
+      "controllerHost": "controlador",
       "dependentsNote": "{dependents} depende de {name} y no se actualiza ni se reinicia con él. Usa Actualizar grupo de dependencias para actualizar toda la cadena en orden. | {dependents} dependen de {name} y no se actualizan ni se reinician con él. Usa Actualizar grupo de dependencias para actualizar toda la cadena en orden."
     },
     "selection": {

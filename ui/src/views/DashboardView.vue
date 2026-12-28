@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { timeAgo } from '@/utils/audit-helpers';
 import { useI18n } from 'vue-i18n';
 import {
   applyUpdateOperationSseToHold,
@@ -18,6 +19,7 @@ import { useToast } from '../composables/useToast';
 import { ELIGIBILITY_DOCS } from '../composables/useUpdateStatus';
 import { useUpdateMode } from '../composables/useUpdateMode';
 import { preferences } from '../preferences/store';
+import { useEventStreamStore } from '../stores/eventStream';
 import { useOperationStore } from '../stores/operations';
 import { ROUTES } from '../router/routes';
 import { updateContainer, updateContainers } from '../services/container-actions';
@@ -33,11 +35,13 @@ import { errorMessage } from '../utils/error';
 import { getPrimaryHardBlocker, getSoftBlockers } from '../utils/update-eligibility';
 import type { ContainerStatsSummarySnapshot } from '../services/stats';
 import DashboardHostStatusWidget from './dashboard/components/DashboardHostStatusWidget.vue';
+import DashboardOperationsHistoryWidget from './dashboard/components/DashboardOperationsHistoryWidget.vue';
 import DashboardRecentActivityWidget from './dashboard/components/DashboardRecentActivityWidget.vue';
 import DashboardRecentUpdatesWidget from './dashboard/components/DashboardRecentUpdatesWidget.vue';
 import DashboardResourceUsageWidget from './dashboard/components/DashboardResourceUsageWidget.vue';
 import DashboardSecurityOverviewWidget from './dashboard/components/DashboardSecurityOverviewWidget.vue';
 import DashboardUpdateBreakdownWidget from './dashboard/components/DashboardUpdateBreakdownWidget.vue';
+import { reorderDashboardLayout } from './dashboard/dashboardGridLayout';
 import DashboardGrid from './dashboard/components/DashboardGrid.vue';
 import {
   DASHBOARD_WIDGET_META,
@@ -54,30 +58,23 @@ import {
 } from './dashboard/dashboardWidgetLayout';
 import { useDashboardComputed } from './dashboard/useDashboardComputed';
 import { useDashboardData } from './dashboard/useDashboardData';
+import { useDashboardOperationsHistory } from './dashboard/useDashboardOperationsHistory';
 import { useDashboardRecentActivity } from './dashboard/useDashboardRecentActivity';
 import { useDashboardWidgetOrder } from './dashboard/useDashboardWidgetOrder';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const router = useRouter();
 const confirm = useConfirmDialog();
 const toast = useToast();
 const operationStore = useOperationStore();
+const eventStream = useEventStreamStore();
 const { updateMode } = useUpdateMode();
 const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
-const {
-  clearAllOperationDisplayHolds,
-  heldOperations,
-  projectContainerDisplayState,
-  reconcileHoldsAgainstContainers: reconcileHolds,
-} = useOperationDisplayHold();
-const { isMobile, windowNarrow } = useBreakpoints();
+const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
+  useOperationDisplayHold();
+const { isMobile } = useBreakpoints();
 const dashboardScrollEl = ref<HTMLElement | null>(null);
-// Responsive grid margins: slightly wider vertical gaps on touch screens for scroll room
-const gridMargin = computed<[number, number]>(() => {
-  if (isMobile.value) return [10, 20]; // < 768px: tighter horizontal, taller vertical for touch
-  if (windowNarrow.value) return [14, 18]; // < 1024px: tablet
-  return [16, 16]; // desktop
-});
+const gridMargin: [number, number] = [8, 8];
 const dashboardUpdateInProgress = ref<string | null>(null);
 const dashboardUpdatingById = ref<Map<string, true>>(new Map());
 const dashboardUpdateAllInProgress = ref(false);
@@ -118,7 +115,9 @@ const {
   isWidgetVisible,
   layout,
   responsiveLayouts,
-  resetAll,
+  choosePreset,
+  compactLayout,
+  cancelEdit,
   toggleEditMode,
   toggleWidgetVisibility,
 } = useDashboardWidgetOrder();
@@ -162,7 +161,7 @@ function closeWidgetPanel() {
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && editMode.value) {
     stopDashboardDragAutoScroll();
-    editMode.value = false;
+    cancelEdit();
     showWidgetPanel.value = false;
   }
 }
@@ -200,25 +199,36 @@ const {
   triggers,
   watchers,
   approvalPendingCount,
+  oldestApprovals,
 } = useDashboardData();
 
 const {
   entries: recentActivityEntries,
   error: recentActivityError,
   loading: recentActivityLoading,
+  refresh: refreshRecentActivity,
 } = useDashboardRecentActivity({ enabled: computed(() => isWidgetVisible('recent-activity')) });
 
 const {
-  DONUT_CIRCUMFERENCE,
+  error: operationsHistoryError,
+  loading: operationsHistoryLoading,
+  refresh: retryHistory,
+  range: operationsHistoryRange,
+  summary: operationsHistorySummary,
+} = useDashboardOperationsHistory({
+  enabled: computed(() => isWidgetVisible('operations-history')),
+});
+
+const {
   getUpdateKindColor,
   getUpdateKindIcon,
   getUpdateKindMutedColor,
   recentUpdates,
-  securityCleanArcLength,
+  securityCleanPercent,
   securityCleanCount,
-  securityIssueArcLength,
+  securityIssuePercent,
   securityIssueCount,
-  securityNotScannedArcLength,
+  securityNotScannedPercent,
   securityNotScannedCount,
   securitySeverityTotals,
   securityTotalCount,
@@ -474,6 +484,16 @@ function capturePendingDashboardRows(rows: RecentUpdateRow[]) {
 const statById = computed(() => {
   const map = new Map<string, (typeof stats.value)[number]>();
   for (const s of stats.value) map.set(s.id, s);
+  const approvals = map.get('stat-approvals');
+  const oldest = oldestApprovals?.value[0];
+  if (approvals && oldest) {
+    map.set(approvals.id, { ...approvals, detail: timeAgo(oldest.createdAt, locale.value, t) });
+  }
+  const updates = map.get('stat-updates');
+  if (updates) {
+    const expanded = pendingUpdates.value.slice(0, 3).map((row) => row.name + ' → ' + row.newVer);
+    map.set(updates.id, { ...updates, expanded });
+  }
   return map;
 });
 
@@ -530,8 +550,8 @@ function applyDashboardParsedOperationSse(parsed: ParsedUpdateOperationSse) {
   });
 }
 
-function applyDashboardOperationSse(event: Event) {
-  const parsed = parseUpdateOperationSsePayload((event as CustomEvent)?.detail);
+function applyDashboardOperationSse(payload: unknown) {
+  const parsed = parseUpdateOperationSsePayload(payload);
   if (!parsed) {
     return;
   }
@@ -551,12 +571,8 @@ watch(containers, () => {
   );
 });
 
-function handleDashboardSseUpdateApplied(event: Event) {
-  const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-  if (!detail) {
-    return;
-  }
-  const parsed = parseUpdateLifecycleSsePayload(detail, 'succeeded');
+function handleDashboardSseUpdateApplied(payload: unknown) {
+  const parsed = parseUpdateLifecycleSsePayload(payload, 'succeeded');
   if (!parsed) {
     return;
   }
@@ -565,34 +581,55 @@ function handleDashboardSseUpdateApplied(event: Event) {
   applyDashboardParsedOperationSse(parsed);
 }
 
-function handleDashboardSseUpdateFailed(event: Event) {
-  const detail = (event as CustomEvent)?.detail as Record<string, unknown> | undefined;
-  if (!detail) {
-    return;
-  }
-  const parsed = parseUpdateLifecycleSsePayload(detail, 'failed');
+function handleDashboardSseUpdateFailed(payload: unknown) {
+  const parsed = parseUpdateLifecycleSsePayload(payload, 'failed');
   if (!parsed) {
     return;
   }
   applyDashboardParsedOperationSse(parsed);
 }
 
+let unsubscribeDashboardEventStream: Array<() => void> = [];
+
 onMounted(() => {
-  globalThis.addEventListener('dd:sse-update-operation-changed', applyDashboardOperationSse);
-  globalThis.addEventListener('dd:sse-update-applied', handleDashboardSseUpdateApplied);
-  globalThis.addEventListener('dd:sse-update-failed', handleDashboardSseUpdateFailed);
+  // The operations store applies these events after this subscriber, so
+  // resolvePreviousOperation still sees the operation as it was before the event.
+  unsubscribeDashboardEventStream = [
+    eventStream.subscribe('update-operation-changed', applyDashboardOperationSse),
+    eventStream.subscribe('update-applied', handleDashboardSseUpdateApplied),
+    eventStream.subscribe('update-failed', handleDashboardSseUpdateFailed),
+  ];
 });
 
 onUnmounted(() => {
-  globalThis.removeEventListener('dd:sse-update-operation-changed', applyDashboardOperationSse);
-  globalThis.removeEventListener('dd:sse-update-applied', handleDashboardSseUpdateApplied);
-  globalThis.removeEventListener('dd:sse-update-failed', handleDashboardSseUpdateFailed);
-  clearAllOperationDisplayHolds();
+  for (const unsubscribe of unsubscribeDashboardEventStream) {
+    unsubscribe();
+  }
+  unsubscribeDashboardEventStream = [];
   stopDashboardPendingUpdatePolling();
 });
 
 // Widget metadata for customize panel
 const allWidgetMeta = DASHBOARD_WIDGET_META;
+const visibleWidgets = computed(() =>
+  layout.value.filter((item) => isWidgetVisible(item.i)).sort((a, b) => a.y - b.y || a.x - b.x),
+);
+function moveTo(id: DashboardWidgetId, event: Event) {
+  const target = visibleWidgets.value[Number((event.target as HTMLSelectElement).value)];
+  if (target)
+    layout.value = reorderDashboardLayout(
+      layout.value,
+      id,
+      target.i,
+      GRID_COLS[currentBreakpoint.value]!,
+      { hiddenIds: hiddenWidgets.value },
+    );
+}
+function discardLayout() {
+  stopDashboardDragAutoScroll();
+  cancelEdit();
+  closeWidgetPanel();
+}
 
 function widgetSizes(id: DashboardWidgetId): string[] {
   const meta = DASHBOARD_WIDGET_META.find((w) => w.id === id);
@@ -817,14 +854,13 @@ function confirmDashboardUpdateAll() {
       <template v-else>
         <!-- Pencil icon teleported to breadcrumb header -->
         <Teleport to="#breadcrumb-actions">
-          <div class="flex items-center">
+          <div class="flex items-center gap-1 min-[360px]:gap-2 min-[360px]:ps-2">
             <AppIconButton
               v-if="editMode && !showWidgetPanel"
               data-test="dashboard-widget-panel-toggle"
               icon="ph:sliders-horizontal"
               size="xs"
               variant="muted"
-              class="ml-2"
               :tooltip="t('dashboardView.editToggle.showWidgetPanel')"
               @click="toggleWidgetPanel" />
             <AppIconButton
@@ -832,7 +868,7 @@ function confirmDashboardUpdateAll() {
               :icon="editMode ? 'check' : 'ph:pencil-simple'"
               size="xs"
               :variant="editMode ? 'plain' : 'muted'"
-              :class="editMode ? 'dd-bg-elevated dd-text ml-2' : 'ml-2'"
+              :class="{ 'dd-bg-elevated dd-text': editMode }"
               :tooltip="editMode ? t('dashboardView.editToggle.doneCustomizing') : t('dashboardView.editToggle.customize')"
               @click="handleToggleEditMode" />
           </div>
@@ -863,7 +899,7 @@ function confirmDashboardUpdateAll() {
               v-if="isStatWidget(item.i)"
               :type="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : undefined"
               :aria-label="(statById.get(item.i as DashboardWidgetId)?.label ?? '') + ': ' + (statById.get(item.i as DashboardWidgetId)?.value ?? '')"
-              class="stat-card dd-rounded px-4 py-2.5 text-left cursor-default relative w-full"
+              class="stat-card dd-rounded px-3 py-1.5 text-start cursor-default relative w-full"
               :class="[
                 editMode ? 'm-[3px] h-[calc(100%-6px)]' : 'h-full',
                 !editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'cursor-pointer hover:dd-bg-elevated' : '',
@@ -873,11 +909,11 @@ function confirmDashboardUpdateAll() {
               <div v-if="editMode" class="drag-handle dd-drag-handle absolute top-1.5 left-1/2 -translate-x-1/2 z-10" v-tooltip.top="t('dashboardView.dragToReorder')">
                 <AppIcon name="ph:dots-six" :size="14" />
               </div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-2xs-plus font-medium uppercase tracking-wider dd-text-muted">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-2xs-plus font-medium dd-text-muted">
                   {{ statById.get(item.i as DashboardWidgetId)?.label }}
                 </span>
-                <div class="w-9 h-9 dd-rounded flex items-center justify-center"
+                <div class="w-7 h-7 shrink-0 dd-rounded flex items-center justify-center"
                      :style="{ backgroundColor: statById.get(item.i as DashboardWidgetId)?.colorMuted, color: statById.get(item.i as DashboardWidgetId)?.color }">
                   <AppIcon :name="statById.get(item.i as DashboardWidgetId)?.icon ?? 'dashboard'" :size="20" />
                 </div>
@@ -885,8 +921,18 @@ function confirmDashboardUpdateAll() {
               <div class="text-2xl font-bold dd-text">
                 {{ statById.get(item.i as DashboardWidgetId)?.value }}
               </div>
-              <div v-if="statById.get(item.i as DashboardWidgetId)?.detail" class="mt-1 text-2xs font-medium dd-text-muted">
+              <div v-if="statById.get(item.i as DashboardWidgetId)?.detail" class="mt-1 text-2xs font-medium dd-text-muted truncate" :title="statById.get(item.i)?.detail">
                 {{ statById.get(item.i as DashboardWidgetId)?.detail }}
+              </div>
+              <div v-if="item.i === 'stat-approvals' && item.h > 3" class="mt-1 text-xs dd-text">
+                <div v-for="row in oldestApprovals?.slice(0, item.h - 3)" :key="row.id" class="flex items-center gap-1">
+                  <ContainerIcon :icon="containers.find(container => container.id === row.containerId)?.icon || row.image" :size="16" />
+                  <span class="truncate flex-1" :title="row.containerName">{{ row.containerName }}</span>
+                  <time class="shrink-0" :datetime="row.createdAt">{{ timeAgo(row.createdAt, locale, t) }}</time>
+                </div>
+              </div>
+              <div v-else-if="item.h > 3" class="mt-1 text-xs dd-text">
+                <div v-for="(line, index) in statById.get(item.i)?.expanded?.slice(0, item.h - 3)" :key="index" class="truncate" :title="line">{{ line }}</div>
               </div>
             </component>
 
@@ -914,12 +960,11 @@ function confirmDashboardUpdateAll() {
             <DashboardSecurityOverviewWidget
               v-else-if="item.i === 'security-overview'"
               class="h-full"
-              :donut-circumference="DONUT_CIRCUMFERENCE"
-              :security-clean-arc-length="securityCleanArcLength"
+              :security-clean-percent="securityCleanPercent"
               :security-clean-count="securityCleanCount"
-              :security-issue-arc-length="securityIssueArcLength"
+              :security-issue-percent="securityIssuePercent"
               :security-issue-count="securityIssueCount"
-              :security-not-scanned-arc-length="securityNotScannedArcLength"
+              :security-not-scanned-percent="securityNotScannedPercent"
               :security-not-scanned-count="securityNotScannedCount"
               :security-severity-totals="securitySeverityTotals"
               :security-total-count="securityTotalCount"
@@ -948,9 +993,20 @@ function confirmDashboardUpdateAll() {
               :entries="recentActivityEntries"
               :error="recentActivityError"
               :loading="recentActivityLoading"
+              @retry="refreshRecentActivity()"
               :edit-mode="editMode"
               @open-entry="navigateTo({ path: ROUTES.AUDIT, query: { container: $event.containerName } })"
               @view-all="navigateTo(ROUTES.AUDIT)" />
+
+            <DashboardOperationsHistoryWidget
+              v-else-if="item.i === 'operations-history'"
+              v-model:range="operationsHistoryRange"
+              class="h-full"
+              :summary="operationsHistorySummary"
+              :error="operationsHistoryError"
+              :loading="operationsHistoryLoading"
+              @retry="retryHistory"
+              :edit-mode="editMode" />
 
             <DashboardUpdateBreakdownWidget
               v-else-if="item.i === 'update-breakdown'"
@@ -972,14 +1028,14 @@ function confirmDashboardUpdateAll() {
     <!-- Customize panel -->
     <aside
       v-if="showWidgetPanel"
-      class="shrink-0 flex flex-col dd-rounded overflow-hidden"
-      :class="isMobile ? 'fixed top-0 right-0 z-50' : 'sticky top-0 mr-2'"
+      class="fixed z-50 shrink-0 flex flex-col dd-rounded overflow-hidden shadow-xl"
+      :class="isMobile ? 'bottom-0 inset-x-0' : 'top-16 end-3'"
       :style="{
-        width: isMobile ? '100%' : 'var(--dd-layout-sidebar-expanded-width)',
-        minWidth: isMobile ? undefined : 'var(--dd-layout-sidebar-expanded-width)',
+        width: isMobile ? '100%' : '20rem',
+        minWidth: isMobile ? undefined : '20rem',
         maxWidth: isMobile ? '100%' : undefined,
         backgroundColor: 'var(--dd-bg-card)',
-        height: isMobile ? '100vh' : 'calc(100vh - var(--dd-layout-main-viewport-offset))',
+        height: isMobile ? '85dvh' : 'min(44rem, calc(100dvh - 5rem))',
       }">
       <div class="shrink-0 px-4 py-3 flex items-center justify-between"
            :style="{ borderBottom: '1px solid var(--dd-border)' }">
@@ -997,6 +1053,11 @@ function confirmDashboardUpdateAll() {
       </div>
 
       <div class="flex-1 overflow-y-auto overscroll-contain dd-scroll-stable dd-touch-scroll p-3 space-y-1">
+        <div class="flex flex-wrap gap-1 pb-2">
+          <AppButton size="none" variant="plain" weight="none" v-for="preset in (['default','updates','security'] as const)" :key="preset" type="button" class="text-xs px-2 py-1 dd-bg-elevated dd-rounded" :data-preset="preset" @click="choosePreset(preset)">
+            {{ preset === 'default' ? t('dashboardView.widgetPanel.resetToDefault') : preset === 'updates' ? t('dashboardView.widgets.statUpdates') : t('appShell.layout.nav.security') }}
+          </AppButton>
+        </div>
         <label
           v-for="widget in allWidgetMeta"
           :key="widget.id"
@@ -1018,14 +1079,20 @@ function confirmDashboardUpdateAll() {
           </span>
         </label>
 
-        <div class="pt-3 mt-2" :style="{ borderTop: '1px solid var(--dd-border)' }">
-          <AppButton
-            size="none" variant="plain" weight="none"
-            class="w-full px-2.5 py-1.5 dd-rounded text-2xs font-semibold transition-colors dd-text-muted hover:dd-text hover:dd-bg-elevated text-center"
-            @click="resetAll">
-            {{ t('dashboardView.widgetPanel.resetToDefault') }}
-          </AppButton>
-        </div>
+        <details class="px-2 py-1 text-xs">
+          <summary class="cursor-pointer">{{ t('dashboardView.widgetPanel.reorder') }}</summary>
+          <label v-for="(item,index) in visibleWidgets" :key="item.i" class="flex items-center justify-between py-1">
+            {{ t(allWidgetMeta.find(widget=>widget.id===item.i)!.labelKey) }}
+            <select class="dd-bg-elevated px-2 py-1 dd-rounded" :value="index" @change="moveTo(item.i,$event)">
+              <option v-for="n in visibleWidgets.length" :key="n" :value="n-1">{{ n }}</option>
+            </select>
+          </label>
+        </details>
+        <AppButton size="none" variant="plain" weight="none" type="button" class="w-full py-2 text-xs hover:dd-bg-elevated" @click="compactLayout">{{ t('dashboardView.widgetPanel.compact') }}</AppButton>
+      </div>
+      <div class="flex shrink-0 gap-2 p-3">
+        <AppButton size="none" variant="plain" weight="none" type="button" class="flex-1 py-2 text-xs dd-rounded dd-bg-elevated" @click="discardLayout">{{ t('common.cancel') }}</AppButton>
+        <AppButton size="none" variant="plain" weight="none" type="button" class="flex-1 py-2 text-xs dd-rounded" style="background:var(--dd-primary);color:var(--dd-primary-fg)" @click="handleToggleEditMode">{{ t('common.save') }}</AppButton>
       </div>
     </aside>
     </div>
@@ -1047,6 +1114,11 @@ function confirmDashboardUpdateAll() {
 .dd-grid-item > div:not(.stat-card) {
   height: 100%;
   overflow: hidden;
+}
+
+.dd-grid-item .dashboard-widget .dd-text-heading-section {
+  font-size: var(--dd-font-heading-page);
+  overflow-wrap: anywhere;
 }
 
 .dd-grid-item .dashboard-widget {

@@ -13,6 +13,7 @@ import { useBreakpoints } from '@/composables/useBreakpoints';
 import { useCan } from '@/composables/useCan';
 import { useConnectivity } from '@/composables/useConnectivity';
 import { useDeprecationBanner } from '@/composables/useDeprecationBanner';
+import { useHeaderPopover } from '@/composables/useHeaderPopover';
 import { useIcons } from '@/composables/useIcons';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
 import { useStorageRef } from '@/composables/useStorageRef';
@@ -127,7 +128,14 @@ interface SearchResultItem {
   searchable: string;
 }
 
-const { role: currentRole, isAdmin: currentIsAdmin } = useCan();
+const {
+  role: currentRole,
+  isAdmin: currentIsAdmin,
+  canManageApiKeys: currentCanManageApiKeys,
+} = useCan();
+
+// An operator has no Settings entry but manages their own API keys, so the user menu gets one.
+const showApiKeysMenuItem = computed(() => currentCanManageApiKeys.value && !currentIsAdmin.value);
 
 // Settings belong to admins; everyone else keeps Profile in the user menu.
 const navGroups = computed<NavGroup[]>(() =>
@@ -208,35 +216,137 @@ const baseNavGroups = computed<NavGroup[]>(() => [
       { label: t('appShell.layout.nav.triggers'), icon: 'triggers', route: ROUTES.TRIGGERS },
       { label: t('appShell.layout.nav.auth'), icon: 'auth', route: ROUTES.AUTH },
       { label: t('appShell.layout.nav.agents'), icon: 'agents', route: ROUTES.AGENTS },
+      { label: t('appShell.layout.nav.apiExplorer'), icon: 'terminal', route: ROUTES.API_EXPLORER },
     ],
   },
 ]);
 
-const hiddenPages: Record<string, { label: string; icon: string }> = {};
-
-const currentPageLabel = computed(() => {
-  for (const group of navGroups.value) {
-    for (const item of group.items) {
-      if (item.route === route.path) return item.label;
-    }
-  }
-  return hiddenPages[route.path]?.label ?? t('appShell.layout.nav.dashboardFallback');
-});
-
-const currentPageIcon = computed(() => {
-  for (const group of navGroups.value) {
-    for (const item of group.items) {
-      if (item.route === route.path) return item.icon;
-    }
-  }
-  return hiddenPages[route.path]?.icon ?? 'dashboard';
-});
-
-// The top-bar title is the page's h1. The container logs page renders its own h1 (the
-// container name) and its route has no nav entry, so the bar falls back to a plain span there.
-const topBarTitleTag = computed(() =>
-  /^\/containers\/[^/]+\/logs\/?$/.test(route.path) ? 'span' : 'h1',
+const workspaces = computed(() => [
+  {
+    label: t('appShell.layout.nav.inventory'),
+    routes: [ROUTES.CONTAINERS, ROUTES.IMAGES, ROUTES.REGISTRIES],
+  },
+  { label: t('appShell.layout.nav.fleet'), routes: [ROUTES.FLEET, ROUTES.SERVERS, ROUTES.AGENTS] },
+  {
+    label: t('appShell.layout.nav.automation'),
+    routes: [ROUTES.WATCHERS, ROUTES.TRIGGERS, ROUTES.NOTIFICATIONS],
+  },
+  {
+    label: t('appShell.layout.nav.activity'),
+    routes: [ROUTES.AUDIT, ROUTES.NOTIFICATION_OUTBOX, ROUTES.LOGS],
+  },
+]);
+const pages = computed(
+  () => new Map(navGroups.value.flatMap((group) => group.items).map((item) => [item.route, item])),
 );
+const logId = computed(() => route.path.match(/^\/containers\/([^/]+)\/logs\/?$/)?.[1]);
+const activePath = computed(() => (logId.value ? ROUTES.LOGS : route.path));
+const workspace = computed(() =>
+  workspaces.value.find((group) => group.routes.some((path) => path === activePath.value)),
+);
+const tabs = computed(() => workspace.value?.routes.map((path) => pages.value.get(path)!) ?? []);
+const sidebarPath = computed(() => tabs.value[0]?.route ?? activePath.value);
+const sidebarGroups = computed(() => [
+  {
+    label: '',
+    items: [ROUTES.DASHBOARD, ROUTES.APPROVALS, ROUTES.SECURITY].map(
+      (path) => pages.value.get(path)!,
+    ),
+  },
+  {
+    label: t('appShell.layout.nav.manageGroup'),
+    items: workspaces.value.map((group) => ({
+      ...pages.value.get(group.routes[0]!)!,
+      label: group.label,
+    })),
+  },
+  {
+    label: t('appShell.layout.nav.settingsGroup'),
+    items: [ROUTES.CONFIG, ROUTES.AUTH, ROUTES.API_EXPLORER].flatMap(
+      (path) => pages.value.get(path) ?? [],
+    ),
+  },
+]);
+const currentPageLabel = computed(() =>
+  route.path === ROUTES.CONFIG && route.query?.tab === 'apiKeys'
+    ? t('configView.tabs.apiKeys')
+    : route.path === ROUTES.CONFIG && route.query?.tab === 'appearance'
+      ? t('configView.tabs.appearance')
+      : (workspace.value?.label ??
+        pages.value.get(route.path)?.label ??
+        (route.path === ROUTES.CONFIG
+          ? t('appShell.layout.topbar.profile')
+          : t('appShell.layout.nav.dashboardFallback'))),
+);
+const currentPageIcon = computed(
+  () =>
+    pages.value.get(sidebarPath.value)?.icon ??
+    (route.path === ROUTES.CONFIG ? 'user' : 'dashboard'),
+);
+const topBarTitleTag = computed(() => (logId.value ? 'span' : 'h1'));
+const shortcutMenu = ref<HTMLDetailsElement>();
+function closeShortcuts(restore = false) {
+  if (!shortcutMenu.value?.open) return;
+  shortcutMenu.value.open = false;
+  if (restore) shortcutMenu.value.querySelector('summary')?.focus();
+}
+watch(
+  () => route.fullPath,
+  () => closeShortcuts(),
+);
+const shortcuts = computed(() => {
+  const links: { route: string; label: string }[] = [];
+  function add(path: string, suffix = '', label = pages.value.get(path)?.label) {
+    if (label && (route.path !== path || suffix)) links.push({ route: path + suffix, label });
+  }
+  for (const tab of tabs.value) add(tab.route);
+  switch (route.path) {
+    case ROUTES.APPROVALS:
+      if (currentIsAdmin.value)
+        add(ROUTES.CONFIG, '?tab=groupPolicies', t('groupPolicyEditor.tab'));
+      add(ROUTES.AUDIT);
+      add(ROUTES.CONTAINERS, '?filterKind=any');
+      break;
+    case ROUTES.NOTIFICATIONS:
+    case ROUTES.TRIGGERS:
+      add(
+        ROUTES.NOTIFICATION_OUTBOX,
+        '?status=dead-letter',
+        t('appShell.layout.nav.failedDeliveries'),
+      );
+      break;
+    case ROUTES.WATCHERS:
+      add(ROUTES.REGISTRIES);
+      break;
+    case ROUTES.REGISTRIES:
+      add(ROUTES.WATCHERS);
+      break;
+    case ROUTES.SECURITY:
+      add(ROUTES.IMAGES);
+      add(ROUTES.CONTAINERS, '?filterKind=any');
+      break;
+    case ROUTES.IMAGES:
+      add(ROUTES.SECURITY);
+      break;
+    case ROUTES.CONFIG:
+      add(ROUTES.AUTH);
+      add(ROUTES.API_EXPLORER);
+      break;
+    case ROUTES.AUTH:
+      add(ROUTES.CONFIG, '?tab=profile', t('appShell.layout.topbar.profile'));
+      break;
+    case ROUTES.API_EXPLORER:
+      if (currentCanManageApiKeys.value)
+        add(ROUTES.CONFIG, '?tab=apiKeys', t('configView.tabs.apiKeys'));
+      break;
+  }
+  if (logId.value)
+    add(
+      ROUTES.CONTAINERS,
+      '?containerIds=' + encodeURIComponent(String(route.params?.id ?? logId.value)),
+    );
+  return links;
+});
 
 function navigateTo(navRoute: string) {
   router.push(navRoute);
@@ -293,26 +403,17 @@ const staticSearchResults = computed<SearchResultItem[]>(() => {
 });
 
 // User menu
-const showUserMenu = ref(false);
-const userMenuStyle = ref<Record<string, string>>({});
-function toggleUserMenu(event: MouseEvent) {
-  showUserMenu.value = !showUserMenu.value;
-  if (showUserMenu.value) {
-    const button = event.currentTarget as HTMLElement;
-    const rect = button.getBoundingClientRect();
-    userMenuStyle.value = {
-      position: 'fixed',
-      top: `${rect.bottom + 4}px`,
-      right: `${window.innerWidth - rect.right}px`,
-    };
-  }
-}
-function handleUserMenuClickOutside(e: PointerEvent) {
+const {
+  open: showUserMenu,
+  style: userMenuStyle,
+  toggle: toggleUserMenu,
+} = useHeaderPopover('.user-menu-wrapper', 220);
+function handleShortcutClickOutside(e: PointerEvent) {
   const target = e.target as HTMLElement;
-  if (!target.closest('.user-menu-wrapper')) showUserMenu.value = false;
+  if (!shortcutMenu.value?.contains(target)) closeShortcuts();
 }
-onMounted(() => document.addEventListener('pointerdown', handleUserMenuClickOutside));
-onUnmounted(() => document.removeEventListener('pointerdown', handleUserMenuClickOutside));
+onMounted(() => document.addEventListener('pointerdown', handleShortcutClickOutside));
+onUnmounted(() => document.removeEventListener('pointerdown', handleShortcutClickOutside));
 async function handleSignOut() {
   showUserMenu.value = false;
   try {
@@ -329,6 +430,19 @@ const appBuild = ref('');
 
 // Search modal
 const showSearch = ref(false);
+const mobileMenuButton = ref<{ $el: HTMLButtonElement } | null>(null);
+let searchReturnTarget: HTMLElement | null = null;
+
+function openSearch(event?: MouseEvent) {
+  const origin = event?.currentTarget ?? document.activeElement;
+  searchReturnTarget = isMobileMenuOpen.value
+    ? (mobileMenuButton.value?.$el ?? null)
+    : origin instanceof HTMLElement
+      ? origin
+      : null;
+  isMobileMenuOpen.value = false;
+  showSearch.value = true;
+}
 const searchQuery = ref('');
 const searchInput = ref<HTMLInputElement | null>(null);
 const searchActiveIndex = ref(0);
@@ -355,16 +469,9 @@ interface CurlHealthcheckOverrideSummary {
 }
 
 const LEGACY_KEY_PREVIEW_LIMIT = 6;
-const stackedBannerInlineStyle = {
-  position: 'static',
-  top: 'auto',
-  left: 'auto',
-  translate: 'none',
-  width: '100%',
-  maxWidth: 'none',
-} as const;
 const legacyInputSummary = ref<LegacyInputSummary | null>(null);
 const curlHealthcheckOverrideSummary = ref<CurlHealthcheckOverrideSummary | null>(null);
+const scannerBanner = useDeprecationBanner('dd-banner-trivy-worker-v1');
 const legacyConfigDeprecationBanner = useDeprecationBanner('dd-banner-legacy-config-v1');
 const legacyApiPathDeprecationBanner = useDeprecationBanner('dd-banner-legacy-api-paths-v1');
 const curlHealthcheckDeprecationBanner = useDeprecationBanner('dd-banner-curl-healthcheck-v1');
@@ -822,18 +929,15 @@ const showCurlHealthcheckDeprecationBanner = computed(
   () => curlHealthcheckDeprecationBanner.visible.value,
 );
 const legacyConfigBannerTitle = computed(() => {
-  const envCount = legacyInputSummary.value?.env.total ?? 0;
-  const labelCount = legacyInputSummary.value?.label.total ?? 0;
-  const total = envCount + labelCount;
+  const { env, label } = legacyInputSummary.value ?? {};
+  const total = (env?.keys.length || env?.total || 0) + (label?.keys.length || label?.total || 0);
   return total !== 1
     ? t('appShell.banners.legacyConfigTitlePlural', { total })
     : t('appShell.banners.legacyConfigTitleSingular', { total });
 });
 const legacyApiPathBannerTitle = computed(() => {
   const total = legacyInputSummary.value?.api?.total ?? 0;
-  return total !== 1
-    ? t('appShell.banners.legacyApiPathTitlePlural', { total })
-    : t('appShell.banners.legacyApiPathTitleSingular', { total });
+  return t('appShell.banners.legacyApiPathTitle', { total });
 });
 async function refreshLegacyInputSummary() {
   const serverData = await getServer().catch(() => null);
@@ -841,6 +945,12 @@ async function refreshLegacyInputSummary() {
   const curlHealthcheckOverride = normalizeCurlHealthcheckOverrideSummary(
     serverData?.compatibility?.curlHealthcheckOverride,
   );
+  const scannerKey = 'DD_SECURITY_SCANNER=trivy';
+  scannerBanner.detected.value = summary?.env.keys.includes(scannerKey) === true;
+  if (summary && scannerBanner.detected.value) {
+    summary.env.keys = summary.env.keys.filter((key) => key !== scannerKey);
+    summary.env.total = Math.max(0, summary.env.total - 1);
+  }
   legacyInputSummary.value = summary;
   curlHealthcheckOverrideSummary.value = curlHealthcheckOverride;
   legacyConfigDeprecationBanner.detected.value =
@@ -1089,6 +1199,7 @@ async function selectSearchResult(result: SearchResultItem | undefined) {
     return;
   }
   recordRecentSearchResult(result);
+  searchReturnTarget = null;
   showSearch.value = false;
   await router.push({
     path: result.route,
@@ -1129,15 +1240,13 @@ function handleSearchInputKeydown(event: KeyboardEvent) {
 function handleKeydown(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
     e.preventDefault();
-    showSearch.value = !showSearch.value;
+    if (showSearch.value) showSearch.value = false;
+    else openSearch();
   }
 }
 
 useKeyboardShortcuts({
-  onFocusSearch: () => {
-    isMobileMenuOpen.value = false;
-    showSearch.value = true;
-  },
+  onFocusSearch: () => openSearch(),
   onEscapeSearch: () => {
     showSearch.value = false;
   },
@@ -1154,6 +1263,10 @@ watch(showSearch, async (val) => {
     searchInput.value?.focus();
   } else {
     searchActiveIndex.value = 0;
+    const target = searchReturnTarget;
+    searchReturnTarget = null;
+    await nextTick();
+    target?.focus();
   }
 });
 
@@ -1424,10 +1537,6 @@ function handleSseEvent(event: string, payload?: unknown) {
     emitUiSseEvent('dd:sse-container-changed', payload);
     return;
   }
-  if (event === 'update-operation-changed') {
-    emitUiSseEvent('dd:sse-update-operation-changed', payload);
-    return;
-  }
   if (event === 'agent-status-changed') {
     emitUiSseEvent('dd:sse-agent-status-changed');
     return;
@@ -1438,18 +1547,6 @@ function handleSseEvent(event: string, payload?: unknown) {
         ? String((payload as Record<string, unknown>).reason || 'boot-mismatch')
         : 'boot-mismatch';
     emitUiSseEvent('dd:sse-resync-required', { reason });
-    return;
-  }
-  if (event === 'update-applied') {
-    emitUiSseEvent('dd:sse-update-applied', payload);
-    return;
-  }
-  if (event === 'update-failed') {
-    emitUiSseEvent('dd:sse-update-failed', payload);
-    return;
-  }
-  if (event === 'batch-update-completed') {
-    emitUiSseEvent('dd:sse-batch-update-completed', payload);
     return;
   }
   if (event === 'preferences-updated') {
@@ -1544,6 +1641,7 @@ onUnmounted(() => {
 
     <!-- SIDEBAR -->
     <aside
+      :inert="isMobile && !isMobileMenuOpen ? true : undefined"
       :class="[
         'sidebar-transition flex flex-col z-50 h-full',
         isMobile ? 'fixed top-0 start-0' : 'relative',
@@ -1579,7 +1677,7 @@ onUnmounted(() => {
 
       <!-- Nav groups -->
       <nav class="flex-1 overflow-y-auto overflow-x-hidden pt-1 pb-3 px-2 space-y-4">
-        <div v-for="group in navGroups" :key="group.label">
+        <div v-for="group in sidebarGroups" :key="group.label">
           <div v-if="group.label && !isCollapsed"
                class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider dd-text-muted">
             {{ group.label }}
@@ -1588,13 +1686,13 @@ onUnmounted(() => {
             <div class="w-1 h-1 rounded-full dd-bg-elevated" />
           </div>
 
-          <div v-for="item in group.items" :key="item.route"
-               class="nav-item-wrapper relative mt-0.5"
+          <AppButton size="none" variant="plain" weight="none" type="button" :aria-label="item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
+               class="nav-item-wrapper block w-full text-start relative mt-0.5"
                @click="navigateTo(item.route)">
             <div
               class="nav-item flex items-center gap-3 dd-rounded cursor-pointer relative py-[var(--dd-space-6)] px-[var(--dd-space-12)]"
               :class="[
-                route.path === item.route
+                sidebarPath === item.route
                   ? 'bg-drydock-secondary/10 dark:bg-drydock-secondary/15 text-drydock-secondary'
                   : 'dd-text-secondary hover:dd-bg-elevated hover:dd-text',
               ]">
@@ -1619,7 +1717,7 @@ onUnmounted(() => {
                  }">
               {{ item.label }}
             </div>
-          </div>
+          </AppButton>
         </div>
       </nav>
 
@@ -1629,7 +1727,7 @@ onUnmounted(() => {
                 class="w-full flex items-center dd-rounded text-xs transition-colors dd-bg-card dd-text-secondary hover:dd-bg-elevated hover:dd-text"
                 :class="isCollapsed ? 'justify-center py-2.5' : 'gap-2 px-3 py-2'"
                 :style="{ border: 'none' }"
-                @click="showSearch = true; isMobileMenuOpen = false">
+                @click="openSearch">
           <AppIcon name="search" :size="12" class="shrink-0" />
           <template v-if="!isCollapsed">
             <span class="sidebar-label">{{ t('appShell.layout.sidebar.searchButton') }}</span>
@@ -1671,14 +1769,13 @@ onUnmounted(() => {
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden" :style="{ backgroundColor: 'var(--dd-bg-sidebar)' }">
 
       <!-- TOP BAR -->
-      <header class="h-12 grid items-center px-4 shrink-0"
-              style="grid-template-columns: 1fr auto 1fr;"
+      <header class="workspace-header min-h-12 grid items-center px-1 min-[360px]:px-2 sm:px-4 py-1 shrink-0 gap-1 sm:gap-2"
               :style="{
                 backgroundColor: 'var(--dd-bg-sidebar)',
               }">
         <!-- Left: hamburger + breadcrumb -->
-        <div class="flex items-center gap-3">
-          <AppButton size="none" variant="plain" weight="none" v-if="isMobile"
+        <div class="flex min-w-0 items-center gap-1 min-[360px]:gap-2">
+          <AppButton size="none" variant="plain" weight="none" v-if="isMobile" ref="mobileMenuButton"
                   :tooltip="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
                   :aria-label="isMobileMenuOpen ? t('appShell.layout.topbar.closeMenu') : t('appShell.layout.topbar.openMenu')"
                   :aria-expanded="String(isMobileMenuOpen)"
@@ -1689,19 +1786,35 @@ onUnmounted(() => {
             <span class="hamburger-line block w-4 h-[2px] rounded-full" style="background: var(--dd-text-muted)" />
           </AppButton>
 
-          <nav class="flex items-center gap-1.5 text-xs-plus">
-            <AppIcon :name="currentPageIcon" :size="16" class="leading-none dd-text-muted" />
-            <component :is="topBarTitleTag" class="font-medium leading-none dd-text" data-test="topbar-title">
+          <nav class="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 text-xs-plus">
+            <AppIcon :name="currentPageIcon" :size="20" class="shrink-0 leading-none dd-text-muted" />
+            <component :is="topBarTitleTag" class="font-semibold text-[0.875rem] [overflow-wrap:anywhere] sm:truncate dd-text" data-test="topbar-title">
               {{ currentPageLabel }}
             </component>
-            <div id="breadcrumb-actions" class="flex items-center" />
+            <details v-if="shortcuts.length" ref="shortcutMenu" class="relative shrink-0" @keydown.esc.stop.prevent="closeShortcuts(true)">
+              <summary class="flex items-center justify-center w-7 h-[30px] cursor-pointer dd-rounded hover:dd-bg-elevated" :aria-label="t('appShell.layout.nav.shortcuts')">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <circle v-for="x in [3,8,13]" :key="x" :cx="x" cy="8" r="1.5" />
+                </svg>
+              </summary>
+              <div class="fixed start-3 lg:absolute lg:start-0 min-w-40 w-max max-w-[90vw] p-1 dd-rounded-lg shadow-lg dd-text" style="background:var(--dd-bg-card);z-index:var(--z-popover);border:1px solid var(--dd-border)">
+                <AppButton size="none" variant="plain" weight="none" v-for="link in shortcuts" :key="link.route" type="button" class="block w-full text-start px-3 py-2 hover:dd-bg-elevated dd-rounded" @click="closeShortcuts(true); navigateTo(link.route)">{{ link.label }}</AppButton>
+              </div>
+            </details>
+            <div id="breadcrumb-actions" class="flex items-center empty:hidden" />
           </nav>
         </div>
 
-        <div /><!-- empty center grid cell -->
+        <nav v-if="tabs.length" :aria-label="currentPageLabel" class="workspace-tabs flex flex-wrap gap-1 col-span-2 row-start-2">
+          <AppButton size="none" variant="plain" weight="none" v-for="tab in tabs" :key="tab.route" type="button"
+            :aria-current="activePath === tab.route ? 'page' : undefined"
+            class="px-2 py-1 dd-rounded text-[0.8125rem] font-medium hover:dd-bg-elevated"
+            :class="activePath === tab.route ? 'bg-drydock-secondary/10 text-drydock-secondary' : 'dd-text-secondary'"
+            @click="navigateTo(tab.route)">{{ tab.label }}</AppButton>
+        </nav>
 
         <!-- Right: theme, notifications, avatar -->
-        <div class="flex items-center gap-2 justify-end">
+        <div class="flex items-center min-[360px]:gap-1 sm:gap-2 justify-end">
           <ThemeToggle />
 
           <NotificationBell />
@@ -1709,17 +1822,17 @@ onUnmounted(() => {
           <div class="relative user-menu-wrapper">
             <AppButton size="none" variant="plain" weight="none" :tooltip="t('appShell.layout.topbar.userMenu')" :aria-label="t('appShell.layout.topbar.userMenu')"
                     :aria-expanded="String(showUserMenu)"
-                    class="flex items-center gap-2 dd-rounded px-1.5 py-1 transition-colors hover:dd-bg-elevated"
+                    class="flex items-center gap-2 dd-rounded px-1 sm:px-1.5 py-1 transition-colors hover:dd-bg-elevated"
                     @click="toggleUserMenu">
               <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold"
                    style="background: var(--dd-primary); color: var(--dd-primary-fg);">
                 {{ userInitials }}
               </div>
-              <AppIcon name="chevron-down" :size="12" class="dd-text-muted" />
+              <AppIcon v-if="!isMobile" name="chevron-down" :size="12" class="dd-text-muted" />
             </AppButton>
             <Transition name="menu-fade">
               <div v-if="showUserMenu"
-                   class="min-w-[160px] py-1 dd-rounded-lg shadow-lg"
+                   class="py-1 dd-rounded-lg shadow-lg"
                    :style="{ ...userMenuStyle, zIndex: 'var(--z-popover)', backgroundColor: 'var(--dd-bg-card)', border: '1px solid var(--dd-border-strong)', boxShadow: 'var(--dd-shadow-tooltip)' }">
                 <div
                   class="px-3 py-1.5 text-2xs font-semibold uppercase tracking-wider dd-text-muted max-w-[220px] truncate"
@@ -1731,6 +1844,10 @@ onUnmounted(() => {
                 <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2 dd-text" @click="showUserMenu = false; router.push({ path: ROUTES.CONFIG, query: { tab: 'profile' } })">
                   <AppIcon name="user" :size="11" class="dd-text-muted" />
                   {{ t('appShell.layout.topbar.profile') }}
+                </AppButton>
+                <AppButton v-if="showApiKeysMenuItem" size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2 dd-text" data-testid="user-menu-api-keys" @click="showUserMenu = false; router.push({ path: ROUTES.CONFIG, query: { tab: 'apiKeys' } })">
+                  <AppIcon name="key" :size="11" class="dd-text-muted" />
+                  {{ t('configView.tabs.apiKeys') }}
                 </AppButton>
                 <div class="my-0.5" :style="{ borderTop: '1px solid var(--dd-border)' }" />
                 <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2" style="color: var(--dd-danger);"
@@ -1745,11 +1862,26 @@ onUnmounted(() => {
       </header>
 
       <div
-        class="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-4xl flex flex-col gap-2"
+        class="shrink-0 max-h-[35dvh] overflow-y-auto overscroll-contain empty:hidden flex flex-col gap-1 px-3 pb-2 sm:px-5"
+        aria-live="polite"
       >
         <OfflineBanner />
 
         <InstallBanner />
+
+        <AnnouncementBanner
+          v-if="scannerBanner.visible.value"
+          data-testid="scanner-deprecation-banner"
+          tone="info"
+          icon="info"
+          collapsible
+          :title="t('appShell.banners.scannerTitle')"
+          :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
+          link-href="https://getdrydock.com/docs/deprecations#bundled-trivy-cosign"
+          @dismiss="scannerBanner.dismissForSession"
+          @dismiss-permanent="scannerBanner.dismissPermanently">
+          {{ t('appShell.banners.scannerBody') }}
+        </AnnouncementBanner>
 
         <AnnouncementBanner
           v-if="showLegacyConfigDeprecationBanner"
@@ -1758,7 +1890,7 @@ onUnmounted(() => {
           :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
           link-href="https://getdrydock.com/docs/deprecations#legacy-trigger-prefix"
           :link-label="t('appShell.announcementBanner.defaultLinkLabel')"
-          :style="stackedBannerInlineStyle"
+          collapsible
           @dismiss="legacyConfigDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyConfigDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyConfigBody" tag="span">
@@ -1769,11 +1901,11 @@ onUnmounted(() => {
             <template #actionLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.action.*</code></template>
             <template #notificationLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.notification.*</code></template>
           </i18n-t>
-          <span v-if="legacyEnvKeysPreview" class="block mt-1 truncate">
-            {{ t('appShell.banners.envKeysLabel', { count: legacyInputSummary?.env.total, keys: legacyEnvKeysPreview }) }}
+          <span v-if="legacyEnvKeysPreview" class="block mt-1 [overflow-wrap:anywhere]">
+            {{ t('appShell.banners.envKeysLabel', { count: legacyInputSummary?.env.keys.length, keys: legacyEnvKeysPreview }) }}
           </span>
-          <span v-if="legacyLabelKeysPreview" class="block mt-1 truncate">
-            {{ t('appShell.banners.labelKeysLabel', { count: legacyInputSummary?.label.total, keys: legacyLabelKeysPreview }) }}
+          <span v-if="legacyLabelKeysPreview" class="block mt-1 [overflow-wrap:anywhere]">
+            {{ t('appShell.banners.labelKeysLabel', { count: legacyInputSummary?.label.keys.length, keys: legacyLabelKeysPreview }) }}
           </span>
         </AnnouncementBanner>
 
@@ -1784,7 +1916,7 @@ onUnmounted(() => {
           :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
           link-href="https://getdrydock.com/docs/deprecations#unversioned-api-paths"
           :link-label="t('appShell.announcementBanner.defaultLinkLabel')"
-          :style="stackedBannerInlineStyle"
+          collapsible
           @dismiss="legacyApiPathDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyApiPathDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyApiBody" tag="span">
@@ -1798,7 +1930,7 @@ onUnmounted(() => {
               v-for="line in legacyApiCallerLines"
               :key="line"
               data-testid="legacy-api-path-caller"
-              class="block mt-1 truncate">
+              class="block mt-1 [overflow-wrap:anywhere]">
               {{ line }}
             </span>
             <span class="block mt-1">{{ t('appShell.banners.apiCallerLogHint') }}</span>
@@ -1812,13 +1944,13 @@ onUnmounted(() => {
           :permanent-dismiss-label="t('appShell.banners.dontShowAgain')"
           link-href="https://getdrydock.com/docs/deprecations#curl-healthcheck-override"
           :link-label="t('appShell.announcementBanner.defaultLinkLabel')"
-          :style="stackedBannerInlineStyle"
+          collapsible
           @dismiss="curlHealthcheckDeprecationBanner.dismissForSession"
           @dismiss-permanent="curlHealthcheckDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.curlHealthcheckBody" tag="span">
-            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/bin/healthcheck $${DD_SERVER_PORT:-3000}</code></template>
+            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/bin/healthcheck</code></template>
           </i18n-t>
-          <span v-if="curlHealthcheckOverrideSummary?.commandPreview" class="block mt-1 truncate">
+          <span v-if="curlHealthcheckOverrideSummary?.commandPreview" class="block mt-1 [overflow-wrap:anywhere]">
             {{ t('appShell.banners.healthcheckCommandLabel', { command: curlHealthcheckOverrideSummary.commandPreview }) }}
           </span>
         </AnnouncementBanner>
@@ -1900,12 +2032,12 @@ onUnmounted(() => {
       <div v-if="showSearch"
            class="fixed inset-0 z-overlay bg-black/50 backdrop-blur-sm"
            @pointerdown.self="showSearch = false">
-        <div class="flex items-start justify-center pt-[15vh] min-h-full px-4"
+        <div class="flex items-start justify-center pt-2 sm:pt-[12dvh] h-dvh px-2 sm:px-4"
              @pointerdown.self="showSearch = false">
           <div role="dialog"
                aria-modal="true"
                :aria-label="t('appShell.layout.search.ariaLabel')"
-               class="relative w-full max-w-[var(--dd-layout-search-max-width)] dd-rounded-lg overflow-hidden shadow-2xl"
+               class="relative flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[85dvh] w-full max-w-[var(--dd-layout-search-max-width)] dd-rounded-lg overflow-hidden shadow-2xl"
                :style="{ backgroundColor: 'var(--dd-bg-card)', border: '1px solid var(--dd-border-strong)' }">
             <div class="flex items-center gap-3 px-4 py-3"
                  :style="{ borderBottom: '1px solid var(--dd-border)' }">
@@ -1914,7 +2046,7 @@ onUnmounted(() => {
                      type="text"
                      :aria-label="t('appShell.layout.search.ariaLabel')"
                      :placeholder="t('appShell.layout.search.placeholder')"
-                     class="flex-1 bg-transparent text-sm dd-text font-mono outline-none placeholder:dd-text-muted"
+                     class="min-w-0 flex-1 bg-transparent text-sm dd-text font-mono outline-none placeholder:dd-text-muted"
                      @keydown.escape="showSearch = false"
                      @keydown="handleSearchInputKeydown" />
               <span v-if="scopePrefixLabel"
@@ -1923,7 +2055,7 @@ onUnmounted(() => {
               </span>
               <kbd class="px-1.5 py-0.5 dd-rounded-sm text-2xs font-medium dd-bg-elevated dd-text-muted">ESC</kbd>
             </div>
-            <div class="px-3 py-2 flex items-center gap-1.5"
+            <div class="px-3 py-2 flex flex-wrap items-center gap-1.5"
                  :style="{ borderBottom: '1px solid var(--dd-border)' }">
               <AppButton size="none" variant="plain" weight="none"
                 v-for="scopeOption in SEARCH_SCOPE_OPTIONS"
@@ -1939,7 +2071,7 @@ onUnmounted(() => {
                 {{ t('appShell.layout.search.shown', { count: searchResults.length }) }}
               </span>
             </div>
-            <div class="max-h-[360px] overflow-y-auto py-1">
+            <div class="min-h-0 max-h-[360px] overflow-y-auto py-1">
               <template v-for="(group, groupIndex) in groupedSearchResults" :key="group.id">
                 <div class="px-4 py-1.5 text-2xs font-bold uppercase tracking-[var(--dd-letter-spacing-section)] dd-text-muted"
                      :style="groupIndex > 0 ? { borderTop: '1px solid var(--dd-border)' } : {}">
@@ -2044,5 +2176,13 @@ onUnmounted(() => {
 @keyframes disconnect-bounce {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(var(--dd-motion-bounce-y)); }
+}
+</style>
+
+<style scoped>
+.workspace-header {grid-template-columns: minmax(0,1fr) auto;}
+@media (min-width: 72rem) {
+  .workspace-header:has(.workspace-tabs) {grid-template-columns:auto minmax(0,1fr) auto;}
+  .workspace-tabs {grid-column:2;grid-row:1;border-inline-start:1px solid var(--dd-border);padding-inline-start:0.5rem;}
 }
 </style>

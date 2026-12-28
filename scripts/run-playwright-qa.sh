@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 COMPOSE_FILE="$REPO_ROOT/test/qa-compose.yml"
+COMPOSE_WATCHER_FILE="$REPO_ROOT/test/qa-compose.file-watcher.yml"
 PROJECT_NAME="${DD_PLAYWRIGHT_PROJECT:-drydock-playwright-local}"
 QA_IMAGE="drydock:dev"
 USER_PROVIDED_PLAYWRIGHT_PORT="${DD_PLAYWRIGHT_PORT:-}"
@@ -58,7 +59,7 @@ remove_stale_playwright_containers() {
 	stale=$(
 		{
 			docker ps -a --filter "name=drydock-playwright-" --format '{{.Names}}' || true
-			docker ps -a --filter "label=com.docker.compose.project.config_files=$COMPOSE_FILE" --format '{{.Names}}' || true
+			docker ps -a --filter "label=com.docker.compose.project.config_files=$COMPOSE_FILE,$COMPOSE_WATCHER_FILE" --format '{{.Names}}' || true
 		} | awk 'NF' | sort -u
 	)
 	if [[ -z $stale ]]; then
@@ -99,10 +100,21 @@ export DD_PLAYWRIGHT_PORT
 PLAYWRIGHT_BASE_URL="${DD_PLAYWRIGHT_BASE_URL:-http://localhost:${DD_PLAYWRIGHT_PORT}}"
 HEALTH_URL="${DD_PLAYWRIGHT_HEALTH_URL:-${PLAYWRIGHT_BASE_URL}/health}"
 
+FILE_WATCHER_DIR=""
+
 cleanup() {
-	docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
+	docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
+	if [[ -n $FILE_WATCHER_DIR ]]; then
+		rm -rf "$FILE_WATCHER_DIR"
+	fi
 }
 trap cleanup EXIT
+
+# The file watcher override mounts this directory. A fresh copy of the fixture per
+# run keeps the watcher-images spec starting from the same list every time.
+FILE_WATCHER_DIR=$(mktemp -d)
+cp "$REPO_ROOT/test/fixtures/file-watcher-images.yml" "$FILE_WATCHER_DIR/images.yml"
+export DD_PLAYWRIGHT_FILE_WATCHER_DIR="$FILE_WATCHER_DIR"
 
 iso8601_to_epoch() {
 	local timestamp="$1"
@@ -170,7 +182,7 @@ should_build_qa_image() {
 }
 
 echo "Ensuring no stale Playwright QA stack is running..."
-docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
+docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
 
 if should_build_qa_image; then
 	echo "Building drydock QA image ($QA_IMAGE)..."
@@ -178,7 +190,7 @@ if should_build_qa_image; then
 fi
 
 echo "Starting Playwright QA stack..."
-docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" up -d
+docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE" up -d
 
 echo "Waiting for Playwright QA health: $HEALTH_URL"
 for _ in $(seq 1 60); do
@@ -191,8 +203,8 @@ done
 
 if ! curl -sf "$HEALTH_URL" >/dev/null 2>&1; then
 	echo "Playwright QA failed to become healthy after 120 seconds."
-	docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" ps || true
-	docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" logs --no-color --tail 80 || true
+	docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE" ps || true
+	docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" -f "$COMPOSE_WATCHER_FILE" logs --no-color --tail 80 || true
 	exit 1
 fi
 

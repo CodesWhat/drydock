@@ -1,3 +1,4 @@
+import type { ScannerProvenance } from '../provenance.js';
 import { hasValidCommandPath } from '../runtime.js';
 import type { ContainerVulnerability } from '../scan.js';
 import { readGrypePlatform } from '../scan-platform.js';
@@ -106,6 +107,21 @@ export interface GrypeReport {
   vulnerabilities: ContainerVulnerability[];
   /** `os/arch[/variant]` of the image Grype scanned, when it reports one. */
   reportedPlatform?: string;
+  /** Grype's own version and DB build, which its JSON carries for free. */
+  provenance?: ScannerProvenance;
+}
+
+function readGrypeProvenance(parsed: unknown): ScannerProvenance | undefined {
+  const descriptor = isRecord(parsed) && isRecord(parsed.descriptor) ? parsed.descriptor : {};
+  const db = isRecord(descriptor.db) ? descriptor.db : {};
+  const status = isRecord(db.status) ? db.status : db;
+  const version = toTrimmedString(descriptor.version);
+  const built = toTrimmedString(status.built);
+  if (!version || !built) {
+    return undefined;
+  }
+  const checksum = toTrimmedString(status.checksum);
+  return { scanner: 'grype', version, dbBuild: checksum ? `${built}#${checksum}` : built };
 }
 
 export function parseGrypeOutput(output: string, maxOutputBytes: number): ContainerVulnerability[] {
@@ -122,7 +138,11 @@ export function parseGrypeReport(output: string, maxOutputBytes: number): GrypeR
 
   const parsed = parseScannerJson(output, 'Grype', GRYPE_MAX_OUTPUT_ENV_VAR);
   if (!isRecord(parsed) || !Array.isArray(parsed.matches)) {
-    return { vulnerabilities: [], reportedPlatform: readGrypePlatform(parsed) };
+    return {
+      vulnerabilities: [],
+      reportedPlatform: readGrypePlatform(parsed),
+      provenance: readGrypeProvenance(parsed),
+    };
   }
 
   const vulnerabilities = parsed.matches.flatMap((match): ContainerVulnerability[] => {
@@ -145,7 +165,11 @@ export function parseGrypeReport(output: string, maxOutputBytes: number): GrypeR
       },
     ];
   });
-  return { vulnerabilities, reportedPlatform: readGrypePlatform(parsed) };
+  return {
+    vulnerabilities,
+    reportedPlatform: readGrypePlatform(parsed),
+    provenance: readGrypeProvenance(parsed),
+  };
 }
 
 function validateExtraArgs(value: unknown): string[] {
@@ -179,6 +203,25 @@ function validateExtraArgs(value: unknown): string[] {
   });
 }
 
+/**
+ * `grype db update` arguments. Only the config file flags carry over from the operator's extra
+ * arguments, so a `db.update-url` mirror set there is honoured by the update as well as the scan.
+ */
+export function buildGrypeWarmupArgs(extraArgs: unknown): string[] {
+  const validated = validateExtraArgs(extraArgs);
+  const configArgs: string[] = [];
+  for (let index = 0; index < validated.length; index += 1) {
+    const argument = validated[index];
+    if (argument.startsWith('--config=')) {
+      configArgs.push(argument);
+    } else if ((argument === '-c' || argument === '--config') && index + 1 < validated.length) {
+      configArgs.push(argument, validated[index + 1]);
+      index += 1;
+    }
+  }
+  return ['db', 'update', ...configArgs];
+}
+
 export function buildGrypeInvocation(
   options: GrypeInvocationOptions,
   configuration: GrypeInvocationConfiguration,
@@ -188,7 +231,9 @@ export function buildGrypeInvocation(
     throw new Error(`Grype command "${command}" is invalid; use a command name or absolute path`);
   }
 
-  const env = { ...process.env };
+  // The database is updated once by the warm-up. Grype takes no lock on it, so scans that each
+  // updated it would download and unpack a full copy apiece.
+  const env: NodeJS.ProcessEnv = { ...process.env, GRYPE_DB_AUTO_UPDATE: 'false' };
   if (options.auth?.password !== undefined && options.archivePath === undefined) {
     env.SYFT_REGISTRY_AUTH_USERNAME = options.auth.username ?? '';
     env.SYFT_REGISTRY_AUTH_PASSWORD = options.auth.password;

@@ -5,6 +5,11 @@ vi.mock('@/services/image-icon', () => ({
 import { computeSecurityDelta, mapApiContainer, mapApiContainers } from '@/utils/container-mapper';
 import { daysToMs } from '@/utils/maturity-policy';
 
+it('carries the watcher through so the volume browser can address its host', () => {
+  expect(mapApiContainer(makeApiContainer({ watcher: 'local' })).watcher).toBe('local');
+  expect(mapApiContainer(makeApiContainer({ watcher: '' })).watcher).toBeUndefined();
+});
+
 it('retains release maturity blockers when mapping API containers', () => {
   const c = mapApiContainer(
     makeApiContainer({
@@ -492,6 +497,48 @@ describe('container-mapper', () => {
       expect(c.portLabel).toBeUndefined();
     });
 
+    it('maps the doc, changelog and upstream links', () => {
+      const c = mapApiContainer(
+        makeApiContainer({
+          links: {
+            doc: ' https://docs.example.com ',
+            changelog: 'https://example.com/changes',
+            upstream: 'http://example.com/repo',
+          },
+        }),
+      );
+      expect(c.links).toEqual({
+        doc: 'https://docs.example.com',
+        changelog: 'https://example.com/changes',
+        upstream: 'http://example.com/repo',
+      });
+    });
+
+    it('drops link values that are not http(s) urls and leaves links undefined when none remain', () => {
+      const mixed = mapApiContainer(
+        makeApiContainer({
+          links: {
+            doc: 'javascript:alert(1)',
+            changelog: 42,
+            upstream: 'https://example.com/repo',
+          },
+        }),
+      );
+      expect(mixed.links).toEqual({ upstream: 'https://example.com/repo' });
+
+      const none = mapApiContainer(
+        makeApiContainer({ links: { doc: 'data:text/html,hi', changelog: '', upstream: null } }),
+      );
+      expect(none.links).toBeUndefined();
+    });
+
+    it('leaves links undefined when the payload has none or a non-object', () => {
+      expect(mapApiContainer(makeApiContainer()).links).toBeUndefined();
+      expect(mapApiContainer(makeApiContainer({ links: 'https://example.com' })).links).toBe(
+        undefined,
+      );
+    });
+
     it('maps stopped status', () => {
       const c = mapApiContainer(makeApiContainer({ status: 'exited' }));
       expect(c.status).toBe('stopped');
@@ -509,6 +556,32 @@ describe('container-mapper', () => {
         }),
       );
       expect((c as any).registryError).toBe('Registry request failed');
+    });
+
+    it('carries updateKind.baseImage through as baseImageUpdate', () => {
+      const flagged = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor', baseImage: true },
+        }),
+      );
+      expect(flagged.baseImageUpdate).toBe(true);
+
+      const off = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor', baseImage: false },
+        }),
+      );
+      expect(off.baseImageUpdate).toBeUndefined();
+
+      const absent = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor' },
+        }),
+      );
+      expect(absent.baseImageUpdate).toBeUndefined();
     });
 
     it('maps no-update reason from result.noUpdateReason', () => {
@@ -2548,4 +2621,35 @@ describe('container-mapper', () => {
       expect(c.softwareVersion).toBeUndefined();
     });
   });
+});
+
+it('maps GPU vendors from runtime details without deriving device counts', () => {
+  const mapped = mapApiContainer(
+    makeApiContainer({
+      details: {
+        gpuVendors: [' NVIDIA ', 'AMD', 'NVIDIA', '', null, 2],
+      },
+    }),
+  );
+  expect(mapped.details.gpuVendors).toEqual(['NVIDIA', 'AMD']);
+});
+
+it.each([undefined, null, 'NVIDIA', 2])('ignores malformed GPU vendor lists: %s', (gpuVendors) => {
+  expect(mapApiContainer(makeApiContainer({ details: { gpuVendors } })).details.gpuVendors).toEqual(
+    [],
+  );
+});
+
+it('maps GPU vendors from the legacy flat detail payload', () => {
+  expect(mapApiContainer(makeApiContainer({ gpuVendors: ['AMD'] })).details.gpuVendors).toEqual([
+    'AMD',
+  ]);
+});
+
+it('maps network names and preserves an explicit disconnect', () => {
+  for (const networks of [['front', 'back'], []]) {
+    expect(mapApiContainer(makeApiContainer({ details: { networks } })).details.networks).toEqual(
+      networks,
+    );
+  }
 });

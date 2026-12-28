@@ -36,6 +36,24 @@ describe('FleetHealthView', () => {
     expect(wrapper.get('[data-test="fleet-health-row"]').text()).toContain('1 container');
   });
 
+  it('expands only the containers belonging to the selected source', async () => {
+    vi.mocked(getAllContainers).mockResolvedValue([
+      { id: 'a', name: 'local-app' },
+      { id: 'b', name: 'remote-app', agent: 'edge' },
+    ] as never);
+    const wrapper = mountWithPlugins(FleetHealthView);
+    await flushPromises();
+    const source = wrapper.get('[data-test="fleet-source"]');
+    expect(source.attributes('aria-expanded')).toBe('false');
+    await source.trigger('click');
+    expect(source.attributes('aria-expanded')).toBe('true');
+    const members = wrapper.get('[data-test="fleet-members"]');
+    expect(members.text()).toContain('local-app');
+    expect(members.text()).not.toContain('remote-app');
+    await source.trigger('click');
+    expect(wrapper.find('[data-test="fleet-members"]').exists()).toBe(false);
+  });
+
   it('shows local counts as unavailable when the container list fails to load', async () => {
     vi.mocked(getAllContainers).mockRejectedValue(new Error('list unavailable'));
     const wrapper = mountWithPlugins(FleetHealthView);

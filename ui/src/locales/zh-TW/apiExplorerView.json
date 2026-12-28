@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API 瀏覽器",
+    "count": "共 {total} 個操作，顯示 {shown} 個",
+    "refresh": "重新整理",
+    "intro": "{title} {version}。瀏覽 Drydock 提供的操作，查看其結構描述，並嘗試唯讀請求。",
+    "loading": "正在載入 API 文件…",
+    "selectPrompt": "選擇一個操作以查看其參數、結構描述和回應。",
+    "untagged": "其他",
+    "search": {
+      "placeholder": "依路徑、摘要或操作 ID 篩選",
+      "empty": "沒有相符的操作。"
+    },
+    "errors": {
+      "load": "無法載入 API 文件 (HTTP {status})",
+      "invalid": "伺服器傳回的不是 OpenAPI 文件",
+      "fallback": "無法載入 API 文件",
+      "sameOriginOnly": "請求只能傳送到此伺服器"
+    },
+    "schema": {
+      "required": "必填",
+      "circular": "遞迴參照",
+      "unresolved": "未解析的參照",
+      "values": "可用值："
+    },
+    "detail": {
+      "deprecated": "已棄用",
+      "scope": "範圍：{scope}",
+      "minRole": "最低角色：{role}",
+      "parameters": "參數",
+      "columns": {
+        "name": "名稱",
+        "in": "位置",
+        "type": "類型",
+        "required": "必填",
+        "description": "說明"
+      },
+      "yes": "是",
+      "no": "否",
+      "requestBody": "請求本文",
+      "responses": "回應",
+      "curl": "curl 範例",
+      "copy": "複製",
+      "copied": "已複製",
+      "copyFailed": "複製失敗"
+    },
+    "tryIt": {
+      "heading": "試試看",
+      "hint": "使用目前的工作階段傳送唯讀 GET 請求。",
+      "send": "傳送請求",
+      "sending": "傳送中…",
+      "failed": "請求失敗",
+      "truncated": "為方便顯示，回應已截斷。"
+    }
+  }
+}

@@ -430,21 +430,35 @@ describe('input archive copy', () => {
       putArchive: ReturnType<typeof vi.fn>;
     };
     container.putArchive = vi.fn(async () => undefined);
+    const client = {
+      ...harness.client,
+      createVolume: vi.fn(async () => undefined),
+      getVolume: vi.fn(() => ({ remove: vi.fn(async () => undefined) })),
+      listContainers: vi.fn(async () => []),
+      getContainer: vi.fn(() => ({ remove: vi.fn(async () => undefined) })),
+    };
     const backend = createDockerScannerBackend({
-      client: harness.client as never,
+      client: client as never,
       cacheDir: '/var/lib/drydock/scanner-cache/trivy',
       hardening: { scratchTarget: '/scratch' },
     });
     return { ...harness, backend, container };
   }
 
+  const stageOptions = {
+    image: PINNED_IMAGE,
+    scanId: 'scan-1',
+    target: '/scratch',
+    timeoutMs: 1_000,
+  };
+
   test('a missing host file is reported as a failed copy and uploads nothing', async () => {
     const { backend, container } = createArchiveBackend();
 
     await expect(
-      backend.run({
-        ...runOptions,
-        inputArchive: {
+      backend.stageInput({
+        ...stageOptions,
+        archive: {
           hostPath: '/nonexistent-drydock-test-dir/local-image.tar',
           fileName: 'local-image.tar',
         },
@@ -469,10 +483,10 @@ describe('input archive copy', () => {
     const controller = new AbortController();
     const abortError = Object.assign(new Error('scan cancelled'), { name: 'AbortError' });
 
-    const run = backend.run({
-      ...runOptions,
+    const run = backend.stageInput({
+      ...stageOptions,
       signal: controller.signal,
-      inputArchive: { hostPath: '/tmp/drydock-test-local-image.tar', fileName: 'local-image.tar' },
+      archive: { hostPath: '/tmp/drydock-test-local-image.tar', fileName: 'local-image.tar' },
     });
     await vi.waitFor(() => expect(statSpy).toHaveBeenCalled());
     controller.abort(abortError);
@@ -522,6 +536,129 @@ describe('stream failures', () => {
     await expect(harness.backend.run(runOptions)).resolves.toMatchObject({
       exitCode: 0,
       stdout: '{"from":"attach"}',
+    });
+  });
+});
+
+describe('scan input names', () => {
+  function createStageBackend() {
+    const { client } = createHarness();
+    const volumeRemove = vi.fn(async () => undefined);
+    const stageClient = {
+      ...client,
+      createVolume: vi.fn(async () => undefined),
+      getVolume: vi.fn(() => ({ remove: volumeRemove })),
+      listContainers: vi.fn(async () => [] as Array<{ Id: string; Created?: number }>),
+      getContainer: vi.fn((_id: string) => ({ remove: vi.fn(async () => undefined) })),
+      listVolumes: vi.fn(async () => ({
+        Volumes: [] as Array<{
+          Name: string;
+          Labels: Record<string, string>;
+          CreatedAt: string;
+        }>,
+      })),
+    };
+    const backend = createDockerScannerBackend({
+      client: stageClient as never,
+      cacheDir: '/var/lib/drydock/scanner-cache/trivy',
+    });
+    return { backend, client: stageClient, volumeRemove };
+  }
+
+  const stageOptions = {
+    image: PINNED_IMAGE,
+    scanId: 'scan-1',
+    archive: { hostPath: '/tmp/drydock-test-local-image.tar', fileName: 'local-image.tar' },
+    target: '/scratch',
+    timeoutMs: 1_000,
+  };
+
+  test.each([
+    ['a path after a plain start', 'scan-1/../x'],
+    ['a space', 'scan 1'],
+    ['more than 64 characters', 'a'.repeat(65)],
+  ])('refuses a scan id with %s', async (_label, scanId) => {
+    const { backend, client } = createStageBackend();
+
+    await expect(backend.removeInput(scanId)).rejects.toThrow('scanId must be a plain identifier');
+    expect(client.listContainers).not.toHaveBeenCalled();
+    expect(client.getVolume).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a path after a plain start', 'image.tar/../../x'],
+    ['a space', 'local image.tar'],
+    ['more than 100 characters', 'a'.repeat(101)],
+  ])('refuses an archive file name with %s', async (_label, fileName) => {
+    const { backend, client } = createStageBackend();
+
+    await expect(
+      backend.stageInput({ ...stageOptions, archive: { ...stageOptions.archive, fileName } }),
+    ).rejects.toThrow('archive.fileName must be a plain file name');
+    expect(client.createVolume).not.toHaveBeenCalled();
+  });
+
+  test('a removal that rejects with nothing is rethrown as it came', async () => {
+    const { backend, volumeRemove } = createStageBackend();
+    volumeRemove.mockImplementationOnce(() => Promise.reject(undefined));
+
+    await expect(backend.removeInput('scan-1')).rejects.toBeUndefined();
+  });
+
+  test('an already cancelled stage never calls Docker, so it removes no volume', async () => {
+    const { backend, client } = createStageBackend();
+    const controller = new AbortController();
+    controller.abort('cancelled');
+
+    await expect(
+      backend.stageInput({ ...stageOptions, signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError', message: 'Scanner worker aborted' });
+
+    expect(client.getImage).not.toHaveBeenCalled();
+    expect(client.listContainers).not.toHaveBeenCalled();
+    expect(client.getVolume).not.toHaveBeenCalled();
+  });
+
+  describe('reaping', () => {
+    const NOW = Date.parse('2026-12-14T12:00:00Z');
+    const HOUR = 60 * 60 * 1000;
+
+    test('force-removes a stale container together with its anonymous volumes', async () => {
+      const { backend, client } = createStageBackend();
+      const remove = vi.fn(async () => undefined);
+      client.listContainers.mockResolvedValueOnce([
+        { Id: 'stale', Created: (NOW - 3 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+      ] as never);
+      client.getContainer.mockReturnValueOnce({ remove });
+
+      await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+        containers: 1,
+        volumes: 0,
+      });
+      expect(remove).toHaveBeenCalledWith({ force: true, v: true });
+    });
+
+    test('keeps a container and a volume that are exactly as old as the threshold', async () => {
+      const { backend, client } = createStageBackend();
+      client.listContainers.mockResolvedValueOnce([
+        { Id: 'boundary', Created: (NOW - 2 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+      ] as never);
+      client.listVolumes.mockResolvedValueOnce({
+        Volumes: [
+          {
+            Name: 'drydock-scan-input-a',
+            Labels: { 'dd.scan-input': 'a' },
+            CreatedAt: new Date(NOW - 2 * HOUR).toISOString(),
+          },
+        ],
+      });
+
+      await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+        containers: 0,
+        volumes: 0,
+      });
+      expect(client.getContainer).not.toHaveBeenCalled();
+      expect(client.getVolume).not.toHaveBeenCalled();
     });
   });
 });

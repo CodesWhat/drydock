@@ -3424,6 +3424,117 @@ test('performContainerUpdate refuses an env-mode pin the version variable cannot
   expect(dockerApi.listContainers).not.toHaveBeenCalled();
 });
 
+// The stack holds the pinned value from the moment it is redeployed, so the
+// saved recovery record has to name that value. With the plain tag, recovery
+// after a restart refused the env-mode stack Drydock had just written, and a
+// reissued redeploy lost the pin.
+describe('recovery of a pinned update after a restart', () => {
+  const pinnedTag = `2026.07.2@${IMAGE_A_DIGEST}`;
+  const targetReplica = makeRunningReplica({
+    ImageID: 'sha256:new',
+    Image: `pihole/pihole:${pinnedTag}`,
+  });
+
+  // Runs a pinned update and returns what it sent to Portainer and the record it saved.
+  async function runPinnedUpdate(resolved: ReturnType<typeof makeResolvedEnvUpdate>) {
+    const trigger = makeTrigger({ skipEndpointVerification: true });
+    trigger.configuration.digestPinning = true;
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    vi.spyOn(trigger, 'resolvePortainerUpdate').mockResolvedValue(resolved);
+    vi.spyOn(trigger, 'pullImage').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'waitForPortainerRedeploy').mockResolvedValue(undefined);
+    const redeploy = vi.spyOn(trigger, 'redeployPortainerStack').mockResolvedValue(undefined);
+    const save = vi
+      .spyOn(updateOperationStore, 'updateOperation')
+      .mockReturnValue(undefined as never);
+    const dockerApi = {
+      getImage: vi.fn().mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({
+          Id: 'sha256:new',
+          RepoDigests: [`pihole/pihole@${IMAGE_A_DIGEST}`],
+        }),
+      }),
+      listContainers: vi.fn().mockResolvedValue([makeRunningReplica()]),
+    };
+    await trigger.performContainerUpdate(
+      { dockerApi, auth: undefined, newImage: resolved.targetImage },
+      makeContainer(),
+      trigger.log,
+      { operationId: 'portainer-operation' },
+      vi.fn().mockResolvedValue(undefined),
+    );
+    const [, stackFile, env] = redeploy.mock.calls[0];
+    const portainerRecovery = save.mock.calls
+      .map(([, patch]) => (patch as { portainerRecovery?: unknown }).portainerRecovery)
+      .find(Boolean);
+    redeploy.mockClear();
+    return { trigger, redeploy, stackFile, env, portainerRecovery };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    ['env', () => makeResolvedEnvUpdate()],
+    ['compose', () => makeResolvedUpdate()],
+  ])('finishes a landed %s-mode update without another redeploy', async (_mode, resolve) => {
+    const { trigger, redeploy, stackFile, env, portainerRecovery } = await runPinnedUpdate(
+      resolve() as never,
+    );
+    const container = makeContainer();
+    mockPendingRecoveryOperation(container, { portainerRecovery });
+    vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+      ...BOUND_RECOVERY_STACK,
+      Env: env,
+    } as never);
+    vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(stackFile);
+    const markTerminal = vi
+      .spyOn(updateOperationStore, 'markOperationTerminal')
+      .mockReturnValue(undefined as never);
+
+    await trigger.reconcileInProgressContainerUpdateOperation(
+      { listContainers: vi.fn().mockResolvedValue([targetReplica]) },
+      container,
+      trigger.log,
+    );
+
+    expect(redeploy).not.toHaveBeenCalled();
+    expect(markTerminal).toHaveBeenCalledWith('portainer-operation', {
+      status: 'succeeded',
+      phase: 'succeeded',
+    });
+  });
+
+  test.each([
+    ['env', () => makeResolvedEnvUpdate()],
+    ['compose', () => makeResolvedUpdate()],
+  ])('keeps the pin when it reissues a %s-mode redeploy', async (_mode, resolve) => {
+    const resolved = resolve();
+    const { trigger, redeploy, stackFile, env, portainerRecovery } = await runPinnedUpdate(
+      resolved as never,
+    );
+    const container = makeContainer();
+    mockPendingRecoveryOperation(container, { portainerRecovery });
+    vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+      ...BOUND_RECOVERY_STACK,
+      Env: resolved.stack.Env,
+    } as never);
+    vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(resolved.stackFileContent);
+    vi.spyOn(updateOperationStore, 'markOperationTerminal').mockReturnValue(undefined as never);
+
+    await trigger.reconcileInProgressContainerUpdateOperation(
+      { listContainers: vi.fn().mockResolvedValue([makeRunningReplica()]) },
+      container,
+      trigger.log,
+    );
+
+    expect(redeploy).toHaveBeenCalledTimes(1);
+    expect(redeploy).toHaveBeenCalledWith(expect.anything(), stackFile, env);
+    expect(JSON.stringify([stackFile, env])).toContain(pinnedTag);
+  });
+});
+
 test('performContainerUpdate warns and redeploys unpinned when an env-mode pin cannot be expressed under an optional policy', async () => {
   const trigger = makeTrigger({ skipEndpointVerification: true });
   trigger.configuration.digestPinning = true;

@@ -70,6 +70,8 @@
       "container-exited": "Kontener zakończył działanie",
       "container-oom-killed": "Kontener zabity z powodu braku pamięci",
       "container-restart-loop": "Kontener w pętli restartów",
+      "autoheal-restart": "Restart automatycznej naprawy",
+      "autoheal-gave-up": "Automatyczna naprawa przerwana",
       "env-reveal": "Wyświetlono zmienne środowiskowe",
       "debug-dump": "Pobrano dane diagnostyczne",
       "config-read": "Odczytano konfigurację",
@@ -113,6 +115,7 @@
       "update-available": "Dostępna aktualizacja",
       "update-applied": "Aktualizacja zastosowana",
       "update-applied-dryrun": "Podgląd aktualizacji (dry run)",
+      "update-staged": "Aktualizacja przygotowana",
       "update-failed": "Aktualizacja nie powiodła się",
       "auto-update-blocked": "Automatyczna aktualizacja zablokowana",
       "security-fast-lane": "Szybka ścieżka bezpieczeństwa",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Utworzono kod rejestracyjny agenta",
       "agent-enroll-code-revoked": "Unieważniono kod rejestracyjny agenta",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "Aktualizacja oczekuje na zatwierdzenie",
         "description": "Gdy aktualizacja w trybie ręcznym trafia do kolejki zatwierdzeń"
+      },
+      "autoheal-gave-up": {
+        "name": "Automatyczna naprawa przerwana",
+        "description": "Gdy automatyczna naprawa przestaje restartować kontener, który nadal jest niezdrowy"
+      },
+      "container-rolled-back": {
+        "name": "Kontener cofnięty",
+        "description": "Gdy nieudana kontrola kondycji cofa kontener do poprzedniej wersji"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} naprawionych",
       "new": "{count} nowych",
       "both": "{fixed} naprawionych, {new} nowych"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "Aktualizacja naprawia {count} podatność",

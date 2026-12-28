@@ -85,6 +85,15 @@ const snapshotRequired = [
   'warnings',
 ] as const;
 
+/** The machine-readable `code` on a label override error: a subset of ErrorResponse's. */
+function errorCodeSchema(codes: string[]) {
+  return {
+    type: 'string',
+    enum: codes,
+    description: 'Machine-readable error code, as on ErrorResponse.',
+  } as const;
+}
+
 export const labelOverrideSchemas = {
   LabelOwnedSources: {
     ...fieldsOf({ type: 'string', enum: [...SOURCES] }),
@@ -260,6 +269,7 @@ export const labelOverrideSchemas = {
     type: 'object',
     properties: {
       error: { type: 'string' },
+      code: errorCodeSchema(['bad-request']),
       errors: {
         type: 'array',
         items: {
@@ -274,7 +284,7 @@ export const labelOverrideSchemas = {
         },
       },
     },
-    required: ['error', 'errors'],
+    required: ['error', 'code', 'errors'],
     additionalProperties: false,
   },
   LabelOverrideConflict: {
@@ -283,20 +293,22 @@ export const labelOverrideSchemas = {
       'A stale revision (with the current snapshot or row) or a read-only rollback container.',
     properties: {
       error: { type: 'string' },
+      code: errorCodeSchema(['stale-revision', 'conflict']),
       snapshot: { $ref: '#/components/schemas/LabelOverrideSnapshot' },
       current: { $ref: '#/components/schemas/LabelOverrideRow' },
       readOnlyReason: { type: 'string', enum: ['rollback-container'] },
     },
-    required: ['error'],
+    required: ['error', 'code'],
     additionalProperties: false,
   },
   LabelOverrideCycle: {
     type: 'object',
     properties: {
       error: { type: 'string' },
+      code: errorCodeSchema(['unprocessable']),
       cycle: { type: 'array', items: { type: 'string' }, description: 'Container names.' },
     },
-    required: ['error', 'cycle'],
+    required: ['error', 'code', 'cycle'],
     additionalProperties: false,
   },
 } as const;

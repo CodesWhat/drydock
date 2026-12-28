@@ -66,7 +66,6 @@
         "emptyMessage": "現在のフィルターに一致するログエントリがありません。",
         "lastFetched": "最終取得：{time}",
         "entries": "{count} 件",
-        "statusLive": "ライブ",
         "statusOffline": "オフライン",
         "loadError": "エージェントログの読み込みに失敗しました"
       },

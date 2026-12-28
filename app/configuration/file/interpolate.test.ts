@@ -50,10 +50,18 @@ describe('interpolateConfigTree', () => {
     );
   });
 
-  test('no partial substitution: a value that is not entirely a ${...} reference is left literally as is', () => {
-    const result = interpolateConfigTree({ server: { name: 'prefix-${SERVER_NAME}' } }, {});
-    expect(result.tree).toStrictEqual({ server: { name: 'prefix-${SERVER_NAME}' } });
-    expect(result.interpolatedKeys.size).toBe(0);
+  test.each(['prefix-${SERVER_NAME}', '${SERVER_NAME}-suffix'])(
+    'leaves a partial reference literal in %s',
+    (name) => {
+      const result = interpolateConfigTree({ server: { name } }, { SERVER_NAME: 'production' });
+      expect(result.tree).toStrictEqual({ server: { name } });
+      expect(result.interpolatedKeys.size).toBe(0);
+    },
+  );
+
+  test('does not turn a non-mapping YAML scalar into an empty mapping', () => {
+    const date = new Date('2026-01-02T00:00:00Z');
+    expect(interpolateConfigTree({ date }, {}).tree).toStrictEqual({ date });
   });
 
   test('a literal "${" inside a longer value is left untouched', () => {
@@ -121,6 +129,13 @@ describe('interpolateConfigTree', () => {
   test('a non-string _file value passes through untouched (flatten.ts owns rejecting it)', () => {
     const result = interpolateConfigTree({ token: { _file: 42 } }, {});
     expect(result.tree).toStrictEqual({ token: { _file: 42 } });
+    expect(result.interpolatedKeys.size).toBe(0);
+  });
+
+  test('does not resolve nested references inside a malformed file marker', () => {
+    const tree = { server: { name: { _File: { path: '${MISSING}' } } } };
+    const result = interpolateConfigTree(tree, {});
+    expect(result.tree).toStrictEqual(tree);
     expect(result.interpolatedKeys.size).toBe(0);
   });
 

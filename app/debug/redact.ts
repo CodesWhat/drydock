@@ -64,12 +64,14 @@ function getKeyTokens(key: string): string[] {
   return segments.map((segment) => segment.toLowerCase());
 }
 
+// Drydock reads its own variables in any letter case, so `DD_..._Url` is one too.
 function isEnvStyleKey(key: string): boolean {
-  return key.includes('_') && key === key.toUpperCase();
+  return key.includes('_') && (key === key.toUpperCase() || /^dd_/i.test(key));
 }
 
 function isProviderSpecificSensitiveEnvField(tokens: string[]): boolean {
   const field = tokens.at(-1);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with no tokens there is no field and `tokens.some` below is false anyway.
   if (field === undefined) {
     return false;
   }
@@ -79,7 +81,9 @@ function isProviderSpecificSensitiveEnvField(tokens: string[]): boolean {
 }
 
 function isSensitiveKey(key: string): boolean {
-  const tokens = getKeyTokens(key);
+  const envStyle = isEnvStyleKey(key);
+  // Uppercased first, or a variable spelled `..._uRL` splits into two words.
+  const tokens = getKeyTokens(envStyle ? key.toUpperCase() : key);
   const joinedTokens = tokens.join('');
   if (SENSITIVE_KEY_SUBSTRINGS.some((substring) => joinedTokens.includes(substring))) {
     return true;
@@ -92,7 +96,7 @@ function isSensitiveKey(key: string): boolean {
   if (isGitlabPipelineVariableKey(key)) {
     return true;
   }
-  if (!isEnvStyleKey(key)) {
+  if (!envStyle) {
     return false;
   }
   if (tokens.some((token) => ENV_SENSITIVE_KEY_SEGMENTS.has(token))) {
@@ -107,6 +111,7 @@ function isSensitiveKey(key: string): boolean {
  * the dump has to, or it is the laxer of the two views of the same data.
  */
 function hasEmbeddedCredentials(value: string): boolean {
+  // Stryker disable next-line StringLiteral: a value without `@` has no userinfo, so `hasUrlCredentials` rejects it whether or not this prefilter ran.
   return value.includes('@') && hasUrlCredentials(value);
 }
 

@@ -128,8 +128,22 @@ else
 	docker build -t drydock:ci --build-arg DD_VERSION=ci .
 fi
 
+# Retry registry failures before starting containers, then keep startup outside
+# the retry. The drydock:ci image built above is present, so it is never pulled.
+echo "Pulling load test fixture images..."
+pull_attempt=1
+until docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" pull --policy missing; do
+	if [ "${pull_attempt}" -ge 3 ]; then
+		echo "Failed to pull load test fixture images after ${pull_attempt} attempts"
+		exit 1
+	fi
+	echo "Fixture image pull failed; retrying in 30 seconds..."
+	sleep 30
+	pull_attempt=$((pull_attempt + 1))
+done
+
 echo "Starting load test services..."
-docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" up -d
+docker compose -p "${COMPOSE_PROJECT}" -f "${COMPOSE_FILE}" up -d --pull never
 
 echo "Waiting for drydock health endpoint..."
 for _ in $(seq 1 30); do

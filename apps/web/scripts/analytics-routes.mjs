@@ -27,6 +27,20 @@ function toRouteSegments(file, root) {
     .filter((segment) => !(segment.startsWith("(") && segment.endsWith(")")));
 }
 
+function addDocumentationRoutes(routes, resolvedRepoRoot) {
+  for (const version of versions) {
+    const sourceRoot = join(resolvedRepoRoot, "content", "docs", version.source);
+    for (const file of walkFiles(sourceRoot)) {
+      if (![".md", ".mdx"].includes(extname(file))) {
+        continue;
+      }
+      const segments = toRouteSegments(file, sourceRoot);
+      const suffix = segments.length === 0 ? "" : `/${segments.join("/")}`;
+      routes.add(`/docs/${version.slug}${suffix}`);
+    }
+  }
+}
+
 export function collectAnalyticsRoutes({ webRoot, repoRoot }) {
   const resolvedWebRoot = fileURLToPath(webRoot);
   const resolvedRepoRoot = fileURLToPath(repoRoot);
@@ -44,18 +58,7 @@ export function collectAnalyticsRoutes({ webRoot, repoRoot }) {
     routes.add(segments.length === 0 ? "/" : `/${segments.join("/")}`);
   }
 
-  for (const version of versions) {
-    const sourceRoot = join(resolvedRepoRoot, "content", "docs", version.source);
-    for (const file of walkFiles(sourceRoot)) {
-      if (![".md", ".mdx"].includes(extname(file))) {
-        continue;
-      }
-      const segments = toRouteSegments(file, sourceRoot);
-      const suffix = segments.length === 0 ? "" : `/${segments.join("/")}`;
-      routes.add(`/docs/${version.slug}${suffix}`);
-    }
-  }
-
+  addDocumentationRoutes(routes, resolvedRepoRoot);
   routes.add(`/docs/${versions[0].slug}/changelog`);
 
   return [...routes].sort();

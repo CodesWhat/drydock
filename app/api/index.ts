@@ -89,8 +89,22 @@ function configureSecurityHeaders(app) {
 
   const tlsEnabled = configuration.tls.enabled === true;
 
+  // Opt-in iframe embedding (DD_SERVER_FRAMEANCESTORS). Unset keeps helmet's
+  // defaults: CSP frame-ancestors 'self' plus X-Frame-Options: SAMEORIGIN.
+  const frameAncestors: string[] = Array.isArray(configuration.frameancestors)
+    ? configuration.frameancestors
+    : [];
+  const embeddingEnabled = frameAncestors.length > 0;
+  if (embeddingEnabled) {
+    log.info(`Embedding in iframes is allowed from: ${frameAncestors.join(', ')}`);
+  }
+
   app.use(
     helmet({
+      // X-Frame-Options can't express an allowlist (ALLOW-FROM is obsolete), and
+      // browsers that support CSP frame-ancestors prefer it when both are sent,
+      // so XFO is dropped rather than left to contradict the allowlist.
+      ...(embeddingEnabled ? { xFrameOptions: false as const } : {}),
       // Disable HSTS when not serving over TLS — browsers would otherwise
       // try to upgrade all future requests to HTTPS, breaking plain-HTTP
       // deployments (see #105).
@@ -107,6 +121,7 @@ function configureSecurityHeaders(app) {
           'img-src': ["'self'", 'data:'],
           'font-src': ["'self'", 'data:'],
           'connect-src': connectSources,
+          ...(embeddingEnabled ? { 'frame-ancestors': ["'self'", ...frameAncestors] } : {}),
           // Prevent browsers from upgrading HTTP sub-resource requests to
           // HTTPS when TLS is not configured (#105).
           // [] = include directive with no value; null = omit directive.

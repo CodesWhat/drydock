@@ -148,6 +148,42 @@ describe('useOperationStore', () => {
     });
   });
 
+  it('leaves the display batch counters to the view across update and batch completion events', () => {
+    const operations = useOperationStore();
+    operations.start();
+    operations.captureDisplayBatch('stack-a', 2);
+    const stream = useEventStreamStore();
+
+    stream.publish('update-applied', {
+      operationId: 'op-1',
+      containerId: 'c1',
+      containerName: 'web',
+      batchId: 'batch-1',
+      timestamp: '2026-04-29T12:00:00.000Z',
+    });
+    stream.publish('batch-update-completed', {
+      batchId: 'batch-1',
+      total: 2,
+      succeeded: 1,
+      failed: 1,
+      durationMs: 1_000,
+      timestamp: '2026-04-29T12:00:01.000Z',
+      items: [
+        { operationId: 'op-1', containerId: 'c1', containerName: 'web', status: 'succeeded' },
+        { operationId: 'op-2', containerId: 'c2', containerName: 'api', status: 'failed' },
+      ],
+    });
+
+    // Only the view ticks these, from per-container events, so nothing here may move them.
+    expect(operations.getDisplayBatch('stack-a')).toMatchObject({
+      frozenTotal: 2,
+      succeededCount: 0,
+      failedCount: 0,
+    });
+    expect(operations.batchSummaries['batch-1']).toMatchObject({ succeeded: 1, failed: 1 });
+    operations.stop();
+  });
+
   it('uses captured display batches as the live group progress source', () => {
     const operations = useOperationStore();
 

@@ -89,13 +89,37 @@ export function isLocalDockerWatcherApi(value: unknown): value is LocalDockerWat
   );
 }
 
+const HIGHEST_DOCKER_STREAM_TYPE = 3;
+
+/**
+ * Tell framed Docker log output from the raw text a TTY container produces,
+ * using the first bytes of the stream: a frame header opens with a stream type
+ * of 0 to 3 and three zero bytes. The Content-Type can't be used, since Docker
+ * before API 1.42 sent the same one for both.
+ *
+ * 'undecided' means fewer than four bytes have arrived and they all fit a header.
+ */
+export function detectDockerLogFormat(head: Buffer): 'framed' | 'raw' | 'undecided' {
+  const fitsHeader = head
+    .subarray(0, 4)
+    .every((byte, index) => (index === 0 ? byte <= HIGHEST_DOCKER_STREAM_TYPE : byte === 0));
+  if (!fitsHeader) {
+    return 'raw';
+  }
+  return head.length >= 4 ? 'framed' : 'undecided';
+}
+
 /**
  * Demultiplex Docker stream output.
  * Docker uses an 8-byte header per frame: [streamType(1), padding(3), size(4BE)].
- * This strips those headers and returns the raw log text.
+ * This strips those headers and returns the log text. Output without headers
+ * (a TTY container) is returned whole.
  */
 export function demuxDockerStream(buffer: Buffer | string | Uint8Array): string {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (detectDockerLogFormat(buf) === 'raw') {
+    return buf.toString('utf-8');
+  }
   const lines: string[] = [];
   let offset = 0;
   while (offset + 8 <= buf.length) {
@@ -108,9 +132,13 @@ export function demuxDockerStream(buffer: Buffer | string | Uint8Array): string 
   return lines.join('');
 }
 
-function parseSinceQueryParam(rawValue: unknown, fallback: number): number {
+// Date.parse reads a signed number such as "-5" as a date.
+const SIGNED_NUMBER_PATTERN = /^[+-][0-9]+(?:\.[0-9]+)?$/;
+
+/** A `since` value in Unix seconds, from a number of seconds or a date. */
+export function parseSinceQueryParam(rawValue: unknown, fallback: number): number {
   const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
-  if (typeof value !== 'string') {
+  if (typeof value !== 'string' || SIGNED_NUMBER_PATTERN.test(value.trim())) {
     return fallback;
   }
 

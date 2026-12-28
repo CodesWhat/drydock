@@ -16,6 +16,26 @@
       "securitydigesttitle": "セキュリティダイジェストのタイトル",
       "securitydigestbody": "セキュリティダイジェストの本文"
     },
+    "thresholds": {
+      "all": "すべての更新",
+      "major": "メジャー以下",
+      "minor": "マイナー以下",
+      "patch": "パッチ以下",
+      "majorOnly": "メジャーのみ",
+      "minorOnly": "マイナーのみ",
+      "digest": "ダイジェストの変更のみ",
+      "majorNoDigest": "メジャー以下、ダイジェストを除く",
+      "minorNoDigest": "マイナー以下、ダイジェストを除く",
+      "patchNoDigest": "パッチ以下、ダイジェストを除く",
+      "majorOnlyNoDigest": "メジャーのみ、ダイジェストを除く",
+      "minorOnlyNoDigest": "マイナーのみ、ダイジェストを除く"
+    },
+    "modes": {
+      "simple": "シンプル（更新ごとに1件）",
+      "batch": "バッチ（1つのリスト）",
+      "digest": "ダイジェスト（スケジュール）",
+      "batchDigest": "バッチとダイジェスト"
+    },
     "templateHelp": "テンプレートを削除すると、描画時に組み込みの既定値が使用されます。テンプレートは空にできません。テンプレートの編集ではセキュリティ配信モードは変わりません。",
     "templateUnavailable": "このサーバーはこのテンプレート項目を提供していません。",
     "templateEmpty": "テンプレートは空にできません。テキストを入力するか、ファイルの値を明示的に削除してください。",

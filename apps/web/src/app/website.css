@@ -259,6 +259,10 @@ html[data-product="drydock"] body {
 .website-sidebar-theme .website-themes > summary {
   width: 100%;
 }
+/* The drawer button is full width, so keep the label the narrow header hides. */
+.website-sidebar-theme .website-themes > summary > span {
+  display: inline;
+}
 .website-sidebar-theme .website-theme-families {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -282,7 +286,7 @@ html[data-product="drydock"] body {
   box-shadow: inset 2px 0 0 var(--dd-primary);
 }
 .website-hero {
-  padding-block: 64px 36px;
+  padding-block: 32px 16px;
 }
 .website-hero-grid {
   display: grid;
@@ -291,22 +295,19 @@ html[data-product="drydock"] body {
   align-items: center;
 }
 .website-version {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 22px;
-  padding: 2px 10px;
-  border: 1px solid var(--dd-border-strong);
-  border-radius: 3px;
-  background: var(--dd-bg-card);
-  font-size: 12px;
-  color: var(--tx-primary);
+  gap: 8px 18px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
-.website-version span {
-  color: var(--tx-sec);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.website-page-heading {
+  font: 400 clamp(2rem, 4.6vw, 4.25rem) / 1.05 var(--serif);
+  letter-spacing: -0.02em;
+  margin-bottom: 1rem;
+  overflow-wrap: anywhere;
 }
 .website-display {
   font-size: clamp(40px, 4.6vw, 68px);
@@ -330,6 +331,9 @@ html[data-product="drydock"] body {
   align-items: center;
 }
 .website-hero-mascot img {
+  position: relative;
+  z-index: 51;
+  pointer-events: none;
   width: clamp(320px, 26vw, 400px);
   height: auto;
 }
@@ -468,13 +472,43 @@ html[data-product="drydock"] body {
   padding-top: 20px;
   border-top: 1px solid var(--dd-border-strong);
 }
-.website-docs #nd-sidebar {
+.website-docs :is(#nd-sidebar, #nd-sidebar-mobile) {
   --color-fd-muted: var(--dd-bg-sidebar);
   --color-fd-secondary: var(--dd-bg-elevated);
   --color-fd-muted-foreground: var(--tx-sec);
 }
-html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active="true"] {
+html[data-product="drydock"]:not(.dark)
+  .website-docs
+  :is(#nd-sidebar, #nd-sidebar-mobile)
+  a[data-active="true"] {
   color: color-mix(in srgb, var(--dd-primary) 15%, var(--dd-text));
+}
+/* Phones: the docs bar and the "on this page" bar stack under the sticky site header.
+   fumadocs offsets both from --fd-banner-height. */
+@media (width < 768px) {
+  .website-docs {
+    --fd-banner-height: var(--fd-nav-height, 56px);
+  }
+  .website-docs .website-docs-bar {
+    border-bottom: 1px solid var(--dd-border-strong);
+    background: var(--dd-bg);
+  }
+  .website-docs-bar > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 7px 12px;
+    cursor: pointer;
+    border: 1px solid var(--dd-border-strong);
+    border-radius: 3px;
+    background: var(--dd-bg-card);
+    font-size: 12px;
+  }
+  /* The drawer and its overlay cover the sticky site header while they're showing. */
+  .website-docs:has(#nd-sidebar-mobile:not(.invisible)) .website-header {
+    z-index: 30;
+  }
 }
 .website-docs :where(#nd-page) h1 {
   font: 400 clamp(38px, 5.2vw, 58px) / 1 var(--serif);
@@ -487,6 +521,10 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
 .website-docs .prose {
   font-size: 15px;
   line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.website-docs .prose :where(table, pre) {
+  overflow-wrap: normal;
 }
 .website-docs :where(.prose) a {
   color: var(--tx-primary);
@@ -501,10 +539,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   max-width: 720px;
   margin: 0 auto;
   padding: 96px 24px 80px;
-}
-.website-not-found h1 {
-  font: 400 clamp(40px, 7vw, 76px) / 1 var(--serif);
-  overflow-wrap: anywhere;
 }
 .website-not-found > p {
   max-width: 34em;
@@ -652,11 +686,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.website-advisory h1 {
-  font: 400 clamp(34px, 6vw, 58px) / 1 var(--serif);
-  letter-spacing: -0.015em;
-  overflow-wrap: anywhere;
-}
 .website-advisory .prose {
   color: var(--dd-text);
   font-size: 15px;
@@ -791,24 +820,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   color: var(--tx-sec);
   font-size: 12px;
   line-height: 1.65;
-}
-.website-capability-icon {
-  padding: 6px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--dd-primary) 15%, transparent);
-  color: var(--tx-primary);
-}
-.website-capability[data-category="security"] .website-capability-icon {
-  color: var(--dd-danger);
-  background: color-mix(in srgb, var(--dd-danger) 15%, transparent);
-}
-.website-capability[data-category="integrations"] .website-capability-icon {
-  color: var(--dd-alt);
-  background: color-mix(in srgb, var(--dd-alt) 15%, transparent);
-}
-.website-capability[data-category="operations"] .website-capability-icon {
-  color: var(--dd-info);
-  background: color-mix(in srgb, var(--dd-info) 15%, transparent);
 }
 .website-capability-count {
   padding: 10px 14px;
@@ -953,7 +964,8 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   }
   .website-hero-mascot {
     grid-row: 1;
-    justify-content: flex-start;
+    justify-self: start;
+    width: fit-content;
   }
   .website-hero-mascot img {
     width: clamp(150px, 44vw, 220px);

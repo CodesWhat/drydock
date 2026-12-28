@@ -46,19 +46,22 @@ export function isOidcRoleMappingConfigured(configuration: OidcRoleMappingConfig
   return mappedGroupRoles(configuration).length > 0 || configuration.defaultrole !== undefined;
 }
 
-/**
- * Group variables are set, so the role depends on the group claim. A default
- * role alone does not, so it is not counted here.
- */
-export function isOidcGroupRoleMappingConfigured(
-  configuration: OidcRoleMappingConfiguration,
+/** A group option is set (the access policy's or a role mapping's), so a groups claim is needed. */
+export function usesOidcGroupClaim(
+  configuration: OidcRoleMappingConfiguration & { requiredgroup?: string },
 ): boolean {
-  return mappedGroupRoles(configuration).length > 0;
+  return (
+    (configuration.requiredgroup ?? '').trim() !== '' || mappedGroupRoles(configuration).length > 0
+  );
 }
 
-/** The claim role mapping reads groups from. */
-export function resolveOidcGroupClaimName(configuration: OidcRoleMappingConfiguration): string {
-  return (configuration.groupclaim ?? '').trim() || DEFAULT_OIDC_GROUP_CLAIM;
+/** The configured group claim is absent from the claims, whatever its value. */
+export function isOidcGroupClaimMissing(
+  configuration: OidcRoleMappingConfiguration,
+  claims: Record<string, unknown>,
+): boolean {
+  const claimName = (configuration.groupclaim ?? '').trim() || DEFAULT_OIDC_GROUP_CLAIM;
+  return !Object.hasOwn(claims, claimName);
 }
 
 function fallbackRole(configuration: OidcRoleMappingConfiguration): Role | 'none' {
@@ -99,7 +102,7 @@ export function resolveOidcRole(
   if (!isOidcRoleMappingConfigured(configuration)) {
     return undefined;
   }
-  const claimName = resolveOidcGroupClaimName(configuration);
+  const claimName = (configuration.groupclaim ?? '').trim() || DEFAULT_OIDC_GROUP_CLAIM;
   const groups = extractGroups(Object.hasOwn(claims, claimName) ? claims[claimName] : undefined);
   const match = mappedGroupRoles(configuration).find((mapped) =>
     mapped.groups.some((group) => groups.includes(group)),

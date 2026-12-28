@@ -2,7 +2,9 @@
   "version": "1.9.0",
   "scripts": {
     "prepare": "lefthook install",
+    "api:client:check": "node scripts/api-client-check.mjs",
     "release:precheck": "node scripts/release-precut-check.mjs",
+    "qa:cross-host": "bash scripts/qa-cross-host-e2e.sh",
     "test:workflows": "vitest run .github/tests --config .github/tests/vitest.config.mjs --maxWorkers=1 --fileParallelism=false"
   },
   "engines": {
@@ -12,6 +14,7 @@
     "@biomejs/biome": "2.6.10",
     "@types/node": "25.9.12",
     "lefthook": "2.2.4",
+    "openapi-typescript": "7.13.0",
     "vitest": "4.1.12",
     "yaml": "2.9.1"
   },

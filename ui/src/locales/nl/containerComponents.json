@@ -120,6 +120,10 @@
       "writableFileLabel": "Beschrijfbaar bestand:",
       "writesComposeFileLabel": "Schrijft Compose-bestand:",
       "patchPreviewLabel": "Patchvoorbeeld:",
+      "envTagLabel": "Wijziging in env-bestand:",
+      "envTagServicesLabel": "Services die het gebruiken:",
+      "envTagStageOnlyHint": "Alleen klaargezet: drydock bewerkt het env-bestand en maakt geen containers opnieuw aan. Voer docker compose up uit om toe te passen.",
+      "envTagRefusedLabel": "Update van env-bestand geweigerd:",
       "previewEmptyState": "Voer een preview uit om de geplande updatebewerkingen te inspecteren.",
       "associatedTriggers": "Bijbehorende triggers",
       "loadingTriggers": "Triggers laden...",
@@ -328,6 +332,50 @@
       "updateSingular": "bijwerken",
       "updatePlural": "updates"
     },
+    "volumeBrowser": {
+      "browse": "Bladeren",
+      "browseTooltip": "Bestanden in volume {name} bekijken",
+      "title": "Volume {name}",
+      "close": "Sluiten",
+      "pathLabel": "Pad in het volume",
+      "root": "Hoofdmap",
+      "columnName": "Naam",
+      "columnType": "Type",
+      "columnSize": "Grootte",
+      "columnModified": "Gewijzigd",
+      "typeFile": "Bestand",
+      "typeDir": "Map",
+      "typeSymlink": "Symlink",
+      "typeOther": "Speciaal",
+      "symlinkTarget": "Symlink naar {target}. Symlinks worden getoond maar nooit gevolgd.",
+      "unreadable": "Dit item kan niet worden gelezen",
+      "empty": "Deze map is leeg.",
+      "loading": "Bestanden laden",
+      "truncated": "Alleen de eerste {count} items worden getoond.",
+      "downloadFile": "{name} downloaden",
+      "downloadDir": "{name} downloaden als tar-archief",
+      "upload": "Bestand uploaden",
+      "uploadTooltip": "Een bestand naar deze map uploaden",
+      "uploading": "Bestand uploaden",
+      "uploaded": "{name} geüpload",
+      "inUse": "Een draaiende container gebruikt dit volume. Als je de bestanden wijzigt, kan die container kapotgaan.",
+      "overwriteTitle": "Bestand overschrijven?",
+      "overwriteMessage": "{name} bestaat al in deze map. Vervangen door het gekozen bestand?",
+      "overwrite": "Overschrijven",
+      "tooLarge": "Dat bestand is groter dan de uploadlimiet van {limit}.",
+      "tooLargeUnknown": "Dat bestand is groter dan de uploadlimiet.",
+      "notContainerized": "Volumes bekijken start een hulpcontainer vanuit de eigen image van Drydock, dus Drydock moet in een container op deze host draaien. Dat is hier niet zo.",
+      "agentUnsupported": "Volumes bekijken is nog niet beschikbaar voor hosts die door een agent worden beheerd.",
+      "notReady": "De Docker-verbinding van deze host is nog niet klaar. Probeer het zo opnieuw.",
+      "permissionDenied": "De helper mag dit pad niet lezen of schrijven.",
+      "forbidden": "Voor het bekijken van volumes is de beheerdersrol nodig.",
+      "rateLimited": "Te veel volumeverzoeken. Wacht een minuut en probeer het opnieuw.",
+      "volumeNotFound": "Dit volume bestaat niet meer op de host.",
+      "pathNotFound": "Die map bestaat niet meer.",
+      "failed": "Het volume kon niet worden bekeken: {message}",
+      "uploadFailed": "Uploaden mislukt: {message}",
+      "retry": "Opnieuw proberen"
+    },
     "groupDialog": {
       "title": "Containergroep instellen",
       "description": "Kies hoe {name} in deze browser wordt gegroepeerd. Dit overschrijft de server-, Compose- of Swarm-groep totdat je het wist.",
@@ -368,6 +416,13 @@
       "fleetUpdateProgressRunning": "Nu bezig: {names}",
       "fleetUpdateProgressRunningMore": "Nu bezig: {names} en nog {more}",
       "searchPlaceholder": "Zoek naam of image...",
+      "searchMore": "Zoeken of filteren",
+      "kindField": "Soort update",
+      "bouncerField": "Bouncer",
+      "serverField": "Host",
+      "endpointField": "Registry-eindpunt",
+      "pinnedField": "Vastgezette containers",
+      "fieldValue": "{field}: {value}",
       "allStatuses": "Alle statussen",
       "running": "Actief",
       "stopped": "Gestopt",
@@ -404,6 +459,7 @@
       "filtersLabel": "Filters",
       "filteredContainers": "Gefilterd naar {count} container | Gefilterd op {count} containers",
       "clearContainerIdFilter": "Containerid-filter wissen",
+      "removeFilter": "Filter verwijderen: {value}",
       "groupByDependencyTooltip": "Groeperen op afhankelijkheid"
     },
     "stats": {
@@ -434,6 +490,12 @@
       "badgeText": "zwevend label",
       "tooltip": "Deze tag kan ter plaatse door het register worden bijgewerkt. Schakel dd.watch.digest=true in of gebruik een volledige semver-tag voor volledige updatedetectie."
     },
+    "labelLinks": {
+      "containerProvided": "{label} ({host}), door de container aangeleverde link",
+      "doc": "Documentatie",
+      "changelog": "Wijzigingslogboek",
+      "upstream": "Upstream-project"
+    },
     "projectLink": {
       "viewProject": "Bekijk project"
     },
@@ -453,6 +515,10 @@
       "badgeText": "Voorgesteld",
       "tooltip": "Beste stabiele semver-tag die beschikbaar is – overweeg vastzetten",
       "tooltipWithTag": "Voorgesteld: {tag}\n{hint}"
+    },
+    "baseImageUpdate": {
+      "label": "Update van basisimage, herbouwen nodig",
+      "tooltip": "Deze container draait een lokaal gebouwd image. Een update van het basisimage wordt alleen gemeld; bouw het image opnieuw om die toe te passen."
     },
     "updateInsight": {
       "tooltip": "Nieuwere versie beschikbaar: {tag}. Deze Tag is vastgezet, drydock werkt hem niet automatisch bij."
@@ -609,6 +675,7 @@
         "waveList": "\n\nUpdatevolgorde:\n{list}",
         "cycleWarning": "\n\nWaarschuwing: er is een afhankelijkheidscyclus gedetecteerd ({cycles}). Containers in de cyclus kunnen in willekeurige volgorde worden bijgewerkt.",
         "unresolvedWarning": "\n\nWaarschuwing: sommige afhankelijkheidslabels verwijzen naar containers die niet konden worden gevonden. Deze worden overgeslagen.",
+        "ambiguousWarning": "\n\nWaarschuwing: {targets} komt overeen met meer dan één container op die host, dus de afhankelijkheid wordt overgeslagen. Geef de containers unieke namen zodat de verwijzing precies één container treft.",
         "acceptLabel": "Keten bijwerken",
         "previewFailedTitle": "Kan geen voorbeeld van de afhankelijkheidsketen tonen",
         "previewFailedDetail": "Kan het voorbeeld van de afhankelijkheidsketen voor {name} niet laden.",
@@ -639,6 +706,7 @@
       "scanTriggered": "Scan gestart: {name}",
       "scanFailedTitle": "Scan mislukt: {name}",
       "scanFailedDetail": "Scan mislukt voor {name}",
+      "scanBusy": "Een andere scan of SBOM-generatie is nog bezig. Probeer het zo meteen opnieuw.",
       "actionFailedDetail": "Actie mislukt voor {name}",
       "updateFailedTitle": "Update mislukt: {name}",
       "deleted": "Verwijderd: {name}",
@@ -726,6 +794,7 @@
         "pull-failed": "Downloaden van image mislukt",
         "prepare": "Update voorbereiden",
         "dryrun": "Proefuitvoering",
+        "staged": "Klaargezet in env-bestand",
         "renamed": "Container hernoemd",
         "new-created": "Nieuwe container aangemaakt",
         "old-stopped": "Oude container gestopt",
@@ -849,6 +918,8 @@
       "dependsOnCount": "Afhankelijk van {count}",
       "requiredByCount": "Vereist door {count}",
       "unresolved": "Ontbrekende afhankelijkheid: {targets}",
+      "ambiguous": "Dubbelzinnige afhankelijkheid: {targets} komt overeen met meer dan één container op die host en wordt overgeslagen. Geef de containers unieke namen zodat hij precies één container treft.",
+      "controllerHost": "controller",
       "dependentsNote": "{dependents} is afhankelijk van {name} en wordt niet samen met die container bijgewerkt of herstart. Gebruik Afhankelijkheidsgroep bijwerken om de hele keten in volgorde bij te werken. | {dependents} zijn afhankelijk van {name} en worden niet samen met die container bijgewerkt of herstart. Gebruik Afhankelijkheidsgroep bijwerken om de hele keten in volgorde bij te werken."
     },
     "selection": {

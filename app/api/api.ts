@@ -47,6 +47,7 @@ import {
 } from './rate-limit-key.js';
 import * as registryRouter from './registry.js';
 import { auditFailedMutations } from './request-failure-audit.js';
+import { restrictedKeyGuard } from './restricted-key-guard.js';
 import { mountRouter, scoped } from './route-scopes.js';
 import * as selfUpdateRouter from './self-update.js';
 import * as serverRouter from './server.js';
@@ -59,8 +60,10 @@ import * as triggerRouter from './trigger.js';
 import * as triggerRoutes from './trigger-routes.js';
 import * as updateOperationsRouter from './update-operations.js';
 import * as usersRouter from './users.js';
+import * as volumesRouter from './volumes.js';
 import * as watcherRouter from './watcher.js';
 import * as webhookRouter from './webhook.js';
+import { isJsonRequestBody } from './webhooks/distribution-content-type.js';
 import * as webhooksRouter from './webhooks.js';
 
 function shouldSkipOuterApiRateLimit(req: Request): boolean {
@@ -102,6 +105,7 @@ export function init(): express.Router {
 
   const mutationJsonBodyParser = express.json({
     limit: '256kb',
+    type: isJsonRequestBody,
     verify: (req, _res, buffer) => {
       (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
     },
@@ -187,6 +191,11 @@ export function init(): express.Router {
   router.use(bindAuditActor);
   router.use(auditFailedMutations);
 
+  // Default deny for a key restricted to some agents, watchers or groups: only
+  // the routes that apply the restrictions are reachable. After the failure
+  // audit so its refusals are recorded like any other failed request.
+  router.use(restrictedKeyGuard);
+
   // Mount app router (authenticated — exposes version info)
   mountRouter(router, '/app', appRouter.init());
 
@@ -239,6 +248,10 @@ export function init(): express.Router {
 
   // Mount cleanup policy router (scheduled and threshold cleanup, manual run)
   mountRouter(router, '/cleanup', cleanupRouter.init());
+
+  // Mount the read-only volume browser (list and download through a helper
+  // container, admin only, local watchers only)
+  mountRouter(router, '/volumes', volumesRouter.init());
 
   // Mount fleet-aggregate stats router (dashboard summary, sibling of /containers)
   mountRouter(router, '/stats', statsRouter.init());

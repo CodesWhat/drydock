@@ -154,7 +154,7 @@ test('does not notify when a store update does not persist a row', async () => {
   const pending = inventory.refresh('docker', 'local');
   frame('updated', remote('known', { status: 'exited' }));
   resolve(result());
-  await pending;
+  expect((await pending).errors).toEqual([]);
   expect(onMutation).not.toHaveBeenCalled();
   expect(store.getContainerRaw('known')?.status).toBe('running');
 });
@@ -654,7 +654,10 @@ test('does not remove a target whose inspection failed', async () => {
 
 test('rejects disconnected requests before contacting the agent', async () => {
   connected = false;
-  await expect(inventory.refresh('docker', 'local')).rejects.toMatchObject({ status: 503 });
+  await expect(inventory.refresh('docker', 'local')).rejects.toMatchObject({
+    status: 503,
+    message: 'Agent is disconnected',
+  });
   expect(request).not.toHaveBeenCalled();
 });
 
@@ -797,5 +800,276 @@ describe('label-owned overrides (spec 7.5)', () => {
     await next;
     expect(store.getContainerRaw('new')).toMatchObject({ status: 'exited' });
     expect(store.getContainerRaw('new')).not.toHaveProperty('labelOwned');
+  });
+});
+
+describe('agent response validation', () => {
+  test.each(['store', 'enumerate', 'inspect', 'labels', 'image', 'ownership', 'stale', 'persist'])(
+    'accepts an agent error in the %s phase',
+    async (phase) => {
+      const pending = inventory.refresh('docker', 'local');
+      resolve(result([], { authoritative: false, errors: [{ phase, message: 'detail' }] }));
+      const completed = await pending;
+      expect(completed.errors.map((error) => error.phase)).toEqual([phase]);
+      expect(completed.authoritative).toBe(false);
+    },
+  );
+
+  test.each([
+    ['another source type', { type: 'other', name: 'local' }],
+    ['another source name', { type: 'docker', name: 'other' }],
+    ['an agent of its own', { type: 'docker', name: 'local', agent: 'other' }],
+  ])('refuses a response whose context names %s', async (_label, source) => {
+    seed();
+    const pending = inventory.refresh('docker', 'local');
+    const failed = expect(pending).rejects.toMatchObject({
+      status: 500,
+      message: 'Invalid agent inventory response',
+    });
+    resolve(
+      result([remote('new', { name: 'other-service' })], {
+        context: { ...context(), source },
+        removedIds: ['known'],
+      }),
+    );
+    await failed;
+    expect(store.getContainersRaw().map(({ id }) => id)).toEqual(['known']);
+  });
+
+  test('refuses a response that lists an empty removed id', async () => {
+    const pending = inventory.refresh('docker', 'local');
+    const failed = expect(pending).rejects.toMatchObject({ status: 500 });
+    resolve(result([remote()], { removedIds: [''] }));
+    await failed;
+    expect(store.getContainersRaw()).toEqual([]);
+  });
+
+  test('accepts a container reported with an empty agent name', async () => {
+    const pending = inventory.refresh('docker', 'local');
+    resolve(result([remote('new', { agent: '' })]));
+    expect((await pending).errors).toEqual([]);
+    expect(store.getContainerRaw('new')?.agent).toBe('edge');
+  });
+
+  test('keeps a response the agent marked partial non-authoritative', async () => {
+    const pending = inventory.refresh('docker', 'local');
+    resolve(result([], { authoritative: false }));
+    expect(await pending).toMatchObject({ authoritative: false, errors: [] });
+  });
+
+  test('applies the rest of a response when an error names one container', async () => {
+    seed('gone', { name: 'gone' });
+    const pending = inventory.refresh('docker', 'local');
+    resolve(
+      result([remote('good', { name: 'good' })], {
+        removedIds: ['gone'],
+        authoritative: false,
+        errors: [{ phase: 'inspect', id: 'bad', message: 'detail' }],
+      }),
+    );
+    await pending;
+    expect(store.getContainerRaw('good')).toBeDefined();
+    expect(store.getContainerRaw('gone')).toBeUndefined();
+  });
+});
+
+const ownershipError = (id: string) => ({
+  phase: 'ownership',
+  id,
+  message: 'Container identity or ownership changed',
+});
+
+describe('ownership of stored containers', () => {
+  // A container stored after the refresh started has nothing to be compared with.
+  test.each(['removal', 'update'])(
+    'leaves a container stored after the refresh started alone on %s',
+    async (change) => {
+      const pending = inventory.refresh('docker', 'local');
+      seed('known', { status: 'running' });
+      resolve(
+        change === 'removal'
+          ? result([], { removedIds: ['known'] })
+          : result([remote('known', { status: 'exited' })]),
+      );
+      const completed = await pending;
+      expect(completed.errors).toEqual([ownershipError('known')]);
+      expect(completed.removedIds).toEqual([]);
+      expect(completed.authoritative).toBe(false);
+      expect(store.getContainerRaw('known')?.status).toBe('running');
+    },
+  );
+
+  // The identity key joins agent, watcher and name with "::", so two owners can share
+  // one. Only the stored agent and watcher tell them apart.
+  describe.each([
+    ['another agent', 'local::service', { agent: 'edge::local', watcher: 'local' }],
+    ['another watcher', 'extra::service', { agent: 'edge', watcher: 'local::extra' }],
+  ])('a row taken over by %s under the same identity key', (_label, name, owner) => {
+    test.each(['removal', 'update'])('is left alone on %s', async (change) => {
+      const previous = seed('known', { name, status: 'running' });
+      const pending = inventory.refresh('docker', 'local');
+      store.deleteContainer('known');
+      const successor = seed('known', { ...owner, name: 'service', status: 'running' });
+      expect(successor.identityKey).toBe(previous.identityKey);
+      resolve(
+        change === 'removal'
+          ? result([], { removedIds: ['known'] })
+          : result([remote('known', { name, status: 'exited' })]),
+      );
+      const completed = await pending;
+      expect(completed.errors).toEqual([ownershipError('known')]);
+      expect(completed.removedIds).toEqual([]);
+      expect(store.getContainerRaw('known')).toMatchObject({ ...owner, status: 'running' });
+    });
+  });
+
+  test('refuses an update that moves a container id to another image', async () => {
+    const previous = seed('known', { status: 'running' });
+    const pending = inventory.refresh('docker', 'local');
+    resolve(
+      result([
+        remote('known', { status: 'exited', image: { ...remote().image, id: 'other-image' } }),
+      ]),
+    );
+    expect((await pending).errors).toEqual([ownershipError('known')]);
+    expect(store.getContainerRaw('known')).toMatchObject({
+      status: 'running',
+      image: { id: previous.image.id },
+    });
+  });
+
+  test('ignores a removal for a container the store does not hold', async () => {
+    const pending = inventory.refresh('docker', 'local');
+    resolve(result([], { removedIds: ['never-stored'] }));
+    expect(await pending).toMatchObject({ authoritative: true, errors: [], removedIds: [] });
+  });
+});
+
+describe('failure reports and store writes', () => {
+  test('reports one failure once however often it recurs', async () => {
+    const pending = inventory.refresh('docker', 'local');
+    seed();
+    frame('removed', { id: 'known' });
+    frame('removed', { id: 'known' });
+    resolve(result([], { removedIds: ['known'] }));
+    expect((await pending).errors).toEqual([ownershipError('known')]);
+  });
+
+  test('reports every container that failed', async () => {
+    const pending = inventory.refresh('docker', 'local');
+    seed('a', { name: 'a' });
+    seed('b', { name: 'b' });
+    resolve(result([], { removedIds: ['a', 'b'] }));
+    expect((await pending).errors).toEqual([ownershipError('a'), ownershipError('b')]);
+  });
+
+  test('reports both kinds of failure for one container', async () => {
+    recordControllerLocalEnumeration({ getId: () => 'docker.controller' }, ['new']);
+    const pending = inventory.refresh('docker', 'local');
+    frame('added', remote());
+    forgetControllerLocalEnumeration({ getId: () => 'docker.controller' });
+    vi.spyOn(store, 'insertContainer').mockImplementationOnce(() => {
+      throw new Error('private-db-error');
+    });
+    resolve(result([remote()]));
+    expect((await pending).errors.map(({ phase, id }) => ({ phase, id }))).toEqual([
+      { phase: 'ownership', id: 'new' },
+      { phase: 'persist', id: 'new' },
+    ]);
+  });
+
+  test('does not write to the store when the report matches the stored container', async () => {
+    seed();
+    const update = vi.spyOn(store, 'updateContainerFields');
+    const pending = inventory.refresh('docker', 'local');
+    resolve(result([remote('known')]));
+    expect(await pending).toMatchObject({ authoritative: true, errors: [] });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test('still takes name, health and details when a concurrent scan changed the labels', async () => {
+    const details = { ports: [], volumes: [], env: [] };
+    seed('known', { labels: { a: '1' }, health: 'healthy', details, includeTags: 'stable' });
+    const pending = inventory.refresh('docker', 'local');
+    store.updateContainerFields('known', { labels: { a: '2' } });
+    resolve(
+      result([
+        remote('known', {
+          name: 'renamed',
+          health: 'unhealthy',
+          details: { ...details, ports: ['80/tcp'] },
+          includeTags: 'newer',
+        }),
+      ]),
+    );
+    await pending;
+    expect(store.getContainerRaw('known')).toMatchObject({
+      name: 'renamed',
+      health: 'unhealthy',
+      details: { ports: ['80/tcp'] },
+      includeTags: 'stable',
+    });
+  });
+});
+
+describe('superseded refreshes', () => {
+  test('does not carry the errors of a superseded response into its result', async () => {
+    let current = true;
+    const pending = inventory.refresh('docker', 'local', { isCurrent: () => current });
+    current = false;
+    resolve(result([], { errors: [{ phase: 'inspect', id: 'known', message: 'detail' }] }));
+    expect((await pending).errors.map(({ phase }) => phase)).toEqual(['stale']);
+  });
+
+  test.each(['response', 'transport failure'])(
+    'stays non-authoritative when a %s finds it superseded, even if the check then recovers',
+    async (outcome) => {
+      let reject!: (error: Error) => void;
+      request.mockImplementationOnce((_type, _name, supplied) => {
+        options = supplied;
+        return new Promise((done, fail) => {
+          resolve = done;
+          reject = fail;
+        });
+      });
+      let lapses = 0;
+      const pending = inventory.refresh('docker', 'local', { isCurrent: () => lapses-- <= 0 });
+      lapses = 1;
+      if (outcome === 'response') resolve(result());
+      else reject(new Error('connection lost'));
+      expect((await pending).authoritative).toBe(false);
+    },
+  );
+
+  test('lets only the latest refresh write when one starts while another is cancelled', async () => {
+    const calls: { options: InventoryRefreshOptions; resolve: (value: unknown) => void }[] = [];
+    let nested: ReturnType<AgentInventoryRefresh['refresh']> | undefined;
+    request.mockImplementation((_type, _name, supplied) => {
+      if (calls.length === 0) {
+        supplied.signal.addEventListener(
+          'abort',
+          () => {
+            nested = inventory.refresh('docker', 'local');
+          },
+          { once: true },
+        );
+      }
+      return new Promise((done) => calls.push({ options: supplied, resolve: done }));
+    });
+    const first = inventory.refresh('docker', 'local');
+    // Cancelling the first starts the nested refresh before this one registers itself.
+    const second = inventory.refresh('docker', 'local');
+    const answer = (index: number, containers: unknown[]) => {
+      options = calls[index].options;
+      calls[index].resolve(result(containers));
+    };
+
+    answer(1, [remote()]);
+    expect((await nested!).authoritative).toBe(false);
+    expect(store.getContainersRaw()).toEqual([]);
+
+    answer(0, []);
+    answer(2, []);
+    await Promise.all([first, second]);
   });
 });

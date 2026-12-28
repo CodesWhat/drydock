@@ -147,7 +147,7 @@ function downloadSbomDocument({
   triggerBlobDownload(
     json,
     'application/json',
-    `${toSafeFileName(selectedImage.image)}.${selectedSbomFormat}.sbom.json`,
+    `${toSafeFileName(selectedImage.label)}.${selectedSbomFormat}.sbom.json`,
   );
 }
 
@@ -242,7 +242,7 @@ export function useSbomDetail({ containerIdsByImage }: UseSbomDetailOptions) {
     triggerBlobDownload(
       content,
       mimeType,
-      `${toSafeFileName(selectedImage.value.image)}.vulnerabilities.${ext}`,
+      `${toSafeFileName(selectedImage.value.label)}.vulnerabilities.${ext}`,
     );
   }
 

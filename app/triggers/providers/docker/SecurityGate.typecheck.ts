@@ -9,6 +9,7 @@ const baseDependencies: NonNullable<ConstructorParameters<typeof SecurityGate>[0
     sbom: { enabled: false, formats: ['spdx-json'] },
     gate: { mode: 'on', allowNoWorse: false },
     prune: { onBlock: true },
+    scan: { concurrency: 4 },
   }),
   verifyImageSignature: async () => ({
     verifier: 'cosign',

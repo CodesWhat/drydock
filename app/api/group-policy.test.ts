@@ -361,6 +361,11 @@ describe('POST /group-policies', () => {
     ['a string min age', { group: 'g', updatePolicy: { maturityMinAgeDays: '3' } }],
     ['skip tags that are not a list', { group: 'g', updatePolicy: { skipTags: 'a' } }],
     [
+      'a skip tag that is not a Docker tag',
+      { group: 'g', updatePolicy: { skipTags: ['bad tag!'] } },
+    ],
+    ['a skip tag next to a valid one', { group: 'g', updatePolicy: { skipTags: ['1.0.0', '-x'] } }],
+    [
       'automatic updates, which a group can never grant',
       { group: 'g', actions: { updateMode: 'auto' } },
     ],
@@ -392,6 +397,38 @@ describe('POST /group-policies', () => {
     expectContract(result, 'post', '/api/v1/group-policies');
     expect(groupPolicyStore.getGroupPolicies()).toEqual([]);
     expect(auditRows('group-policy-set')).toEqual([]);
+  });
+
+  test('accepts valid Docker tags and major/minor line entries as skip tags', async () => {
+    const result = await call('POST', '', {
+      group: 'lines',
+      updatePolicy: { skipTags: ['1.0.0-rc.1', 'latest', 'major:3', 'minor:3.4'] },
+    });
+
+    expect(result.status).toBe(201);
+    expect(result.body.policy.updatePolicy.skipTags).toEqual([
+      '1.0.0-rc.1',
+      'latest',
+      'major:3',
+      'minor:3.4',
+    ]);
+  });
+
+  test('rejects an invalid skip tag on PUT with a clear message and keeps the policy', async () => {
+    const created = await call('POST', '', {
+      group: 'payments',
+      updatePolicy: { skipTags: ['1.0.0'] },
+    });
+    const id = created.body.policy.id;
+
+    const result = await call('PUT', `/${id}`, {
+      revision: 1,
+      updatePolicy: { skipTags: ['bad tag!'] },
+    });
+
+    expect(result.status).toBe(400);
+    expect(JSON.stringify(result.body)).toContain('bad tag!');
+    expect(groupPolicyStore.getGroupPolicies()[0].revision).toBe(1);
   });
 
   test('explains a policy that sets nothing and a bad group name', async () => {
@@ -751,6 +788,7 @@ describe('PUT /group-policies/:id', () => {
     expect(result.body.error).toBe(
       'Group policy was changed by someone else. Reload it and apply the change again',
     );
+    expect(result.body.code).toBe('stale-revision');
     expect(groupPolicyStore.getGroupPolicyById(policy.id)?.updatePolicy).toEqual({
       maturityMode: 'all',
     });
@@ -847,6 +885,7 @@ describe('DELETE /group-policies/:id', () => {
 
     expect(result.status).toBe(409);
     expectContract(result, 'delete', '/api/v1/group-policies/{id}');
+    expect(result.body.code).toBe('stale-revision');
     expect(groupPolicyStore.getGroupPolicies()).toHaveLength(1);
     expect(auditRows('group-policy-cleared')).toEqual([]);
   });

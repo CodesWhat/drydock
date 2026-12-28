@@ -13,6 +13,7 @@ import { vulnReportToCsv, vulnReportToJson } from '@/views/security/securityView
 function makeSummary(overrides: Partial<ImageSummaryWithVulns> = {}): ImageSummaryWithVulns {
   return {
     image: 'nginx',
+    label: 'nginx',
     critical: 1,
     high: 0,
     medium: 0,
@@ -341,7 +342,10 @@ describe('useSbomDetail', () => {
       const state = useSbomDetail({
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
-      state.selectedImage.value = makeSummary({ image: 'ghcr.io/org/image:1.2.3' });
+      state.selectedImage.value = makeSummary({
+        image: 'row-key',
+        label: 'ghcr.io/org/image:1.2.3',
+      });
       state.selectedSbomFormat.value = 'cyclonedx-json';
       state.showSbomDocument.value = true;
       state.detailSbomResult.value = {
@@ -556,7 +560,10 @@ describe('useSbomDetail', () => {
         const state = useSbomDetail({
           containerIdsByImage: ref({ 'ghcr.io/org/image:1.2.3': ['container-1'] }),
         });
-        state.selectedImage.value = makeSummary({ image: 'ghcr.io/org/image:1.2.3' });
+        state.selectedImage.value = makeSummary({
+          image: 'row-key',
+          label: 'ghcr.io/org/image:1.2.3',
+        });
 
         state.downloadVulnReport();
 
@@ -601,7 +608,10 @@ describe('useSbomDetail', () => {
         const state = useSbomDetail({
           containerIdsByImage: ref({ 'ghcr.io/org/image:1.2.3': ['container-1'] }),
         });
-        state.selectedImage.value = makeSummary({ image: 'ghcr.io/org/image:1.2.3' });
+        state.selectedImage.value = makeSummary({
+          image: 'row-key',
+          label: 'ghcr.io/org/image:1.2.3',
+        });
         state.selectedVulnExportFormat.value = 'json';
 
         state.downloadVulnReport();

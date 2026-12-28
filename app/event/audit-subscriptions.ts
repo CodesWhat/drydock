@@ -153,6 +153,7 @@ function shouldRecordContainerLifecycleUpdate(container: ContainerLifecycleEvent
   signature?: string;
 } {
   const identity = getContainerLifecycleAuditIdentity(container);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: falling through with an undefined identity returns { record: true, identity: undefined, signature }, and the caller only reads signature behind a truthy identity (the guard at the registerContainerUpdated handler), so the result is indistinguishable.
   if (!identity) {
     // Preserve the historical fail-open behavior for malformed event payloads.
     return { record: true };
@@ -185,6 +186,7 @@ function shouldRecordUpdateAvailableAudit(containerReport: ContainerReport): {
     return { record: false };
   }
 
+  // Stryker disable next-line OptionalChaining: container is always defined here, getUpdateAvailableAuditIdentity returns undefined for a missing container at its `!container?.name` guard and we returned above.
   if (!containerReport.container?.updateAvailable) {
     updateAvailableAuditState.delete(identity);
     return { record: false };
@@ -210,10 +212,12 @@ function getContainerUpdateAppliedEventContainerName(
     return payload || undefined;
   }
 
+  // Stryker disable next-line ConditionalExpression: a truthy non-object payload (number, boolean, function) has no string containerName, so the typeof check on the line below returns undefined for it anyway.
   if (!payload || typeof payload !== 'object') {
     return undefined;
   }
 
+  // Stryker disable next-line ConditionalExpression,StringLiteral: an empty containerName is returned as '' instead of undefined, and the registerContainerUpdateApplied handler's `!containerName` guard treats both the same.
   return typeof payload.containerName === 'string' && payload.containerName !== ''
     ? payload.containerName
     : undefined;
@@ -265,6 +269,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
         semverDiff: containerReport.container.updateKind?.semverDiff,
         status: 'info',
       });
+      // Stryker disable next-line ConditionalExpression,LogicalOperator: record is only true when shouldRecordUpdateAvailableAudit returned a truthy identity (`!identity` guard) and a non-empty JSON signature, so both operands are always truthy here.
       if (updateAvailableAudit.identity && updateAvailableAudit.signature) {
         updateAvailableAuditState.set(
           updateAvailableAudit.identity,
@@ -280,6 +285,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
     if (!containerName) {
       return;
     }
+    // Stryker disable next-line OptionalChaining: payload is a non-null object whenever it is not a string, because the `!containerName` guard above returns for null and undefined.
     const dryRun = typeof payload === 'object' && payload?.phase === 'dryrun';
     const action = dryRun ? 'update-applied-dryrun' : 'update-applied';
     auditStore.insertAudit({
@@ -420,6 +426,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
   }, AUDIT_HANDLER_OPTIONS);
 
   registrars.registerAgentDisconnected(async (payload) => {
+    // Stryker disable next-line StringLiteral: the fallback only has to be a stable stand-in for a missing reason, and no real reason equals the mutated text.
     const dedupeKey = `${payload.agentName}|${payload.reason || ''}`;
     if (
       isDuplicateAuditEvent(
@@ -452,6 +459,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
       containerImage: containerAdded.image?.name,
       status: 'info',
     });
+    // Stryker disable next-line ConditionalExpression: with no identity the state is stored under an undefined key that shouldRecordContainerLifecycleUpdate never reads (its `!identity` early return) and no stored entry is ever evicted early.
     if (containerIdentityKey) {
       setContainerLifecycleAuditState(
         containerIdentityKey,
@@ -478,6 +486,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
       status: 'info',
       details: containerUpdated.status ? `status: ${containerUpdated.status}` : undefined,
     });
+    // Stryker disable next-line ConditionalExpression,LogicalOperator: identity and signature are either both set or both unset (shouldRecordContainerLifecycleUpdate), and an undefined-key entry is never read.
     if (lifecycleUpdate.identity && lifecycleUpdate.signature) {
       setContainerLifecycleAuditState(lifecycleUpdate.identity, lifecycleUpdate.signature);
     }
@@ -486,6 +495,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
 
   registrars.registerContainerRemoved((containerRemoved) => {
     const containerIdentityKey = getContainerLifecycleAuditIdentity(containerRemoved);
+    // Stryker disable next-line ConditionalExpression: Map.delete(undefined) is a no-op, nothing is ever stored under an undefined key that is read back.
     if (containerIdentityKey) {
       containerLifecycleAuditState.delete(containerIdentityKey);
     }
@@ -495,6 +505,7 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
     // container's update-available state is actually forgotten, not orphaned.
     const updateAvailableIdentityKey =
       getContainerIdentityKey(containerRemoved) ?? containerRemoved.name;
+    // Stryker disable next-line ConditionalExpression: Map.delete(undefined) is a no-op, update-available state is only ever stored under a truthy identity.
     if (updateAvailableIdentityKey) {
       updateAvailableAuditState.delete(updateAvailableIdentityKey);
     }

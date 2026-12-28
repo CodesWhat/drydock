@@ -183,6 +183,15 @@ export function formatReport(pending, tag) {
   return `${pending.length} ${noun} still ${verb} a "shipped in ${tag}" reply:\n${items}\n\nPost replies + check the boxes in current-tracker.md,\nor re-run with --force to cut anyway.`;
 }
 
+function optionValue(argv, i) {
+  const arg = argv[i];
+  const next = argv[i + 1];
+  if (next === undefined || next.startsWith('--')) {
+    throw new Error(`Missing value for argument: ${arg}`);
+  }
+  return next;
+}
+
 function parseArgs(argv) {
   const args = { flags: {}, tag: null };
   for (let i = 0; i < argv.length; i += 1) {
@@ -191,19 +200,10 @@ function parseArgs(argv) {
       args.flags.force = true;
     } else if (arg === '--strict') {
       args.flags.strict = true;
-    } else if (arg === '--tag') {
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) {
-        throw new Error('Missing value for argument: --tag');
-      }
-      args.tag = next;
-      i += 1;
-    } else if (arg === '--tracker') {
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) {
-        throw new Error('Missing value for argument: --tracker');
-      }
-      args.flags.tracker = next;
+    } else if (arg === '--tag' || arg === '--tracker') {
+      const next = optionValue(argv, i);
+      if (arg === '--tag') args.tag = next;
+      else args.flags.tracker = next;
       i += 1;
     } else if (!arg.startsWith('--')) {
       if (args.tag === null) {

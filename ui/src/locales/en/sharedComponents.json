@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Sort direction: descending"
     },
     "detailPanel": {
+      "width": "Width",
       "openFullPage": "Open full page view",
       "closePanel": "Close details panel",
       "ariaLabel": "Detail panel",

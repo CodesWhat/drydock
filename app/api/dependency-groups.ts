@@ -1,6 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
-import { getServerConfiguration } from '../configuration/index.js';
+import { getCrossHostOrderingEnabled, getServerConfiguration } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   collectContainerIdsWithResolvedDependsOn,
@@ -20,6 +20,7 @@ import {
 import { getErrorMessage } from '../util/error.js';
 import { resolveDependencyChain } from './container-dependencies.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import { sendErrorResponse } from './error-response.js';
 import { scoped } from './route-scopes.js';
 
@@ -58,7 +59,9 @@ function annotateAcceptedWithWave(
   accepted: AcceptedContainerUpdateRequest[],
   dependencyContext: Container[],
 ): DependencyGroupAcceptedItem[] {
-  const { nodes, edges } = buildDependencyGraph(dependencyContext);
+  const { nodes, edges } = buildDependencyGraph(dependencyContext, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const { waves } = topologicalSort(nodes, edges);
   const waveIndexById = new Map<string, number>();
   waves.forEach((wave, index) => {
@@ -157,6 +160,7 @@ async function updateDependencyGroup(req: Request, res: Response) {
       const currentContainerIds = chainContainers.map((container) => container.id);
       if (!sameContainerIdSet(currentContainerIds, expectedContainerIds.ids)) {
         sendErrorResponse(res, 409, {
+          code: API_ERROR_CODES.DEPENDENCY_CHAIN_CHANGED,
           message: 'Dependency chain has changed since it was last previewed',
           details: { currentContainerIds: [...currentContainerIds].sort() },
         });

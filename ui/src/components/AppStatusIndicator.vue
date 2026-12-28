@@ -14,12 +14,14 @@ const props = withDefaults(
     marker?: Marker;
     icon?: string;
     uppercase?: boolean;
+    wrap?: boolean;
   }>(),
   {
     tone: 'neutral',
     size: 'sm',
     marker: 'dot',
     uppercase: false,
+    wrap: false,
   },
 );
 
@@ -64,7 +66,7 @@ const iconSizes: Record<IndicatorSize, number> = {
 };
 
 const indicatorClasses = computed(() => [
-  'inline-flex min-w-0 items-center gap-1.5 font-semibold',
+  'inline-flex min-w-0 max-w-full items-center gap-1.5 font-semibold',
   sizeClasses[props.size],
   textClasses[props.tone],
   props.uppercase ? 'uppercase tracking-wide' : '',
@@ -85,6 +87,6 @@ const indicatorClasses = computed(() => [
       :size="iconSizes[size]"
       class="shrink-0"
     />
-    <span class="min-w-0 truncate">{{ label }}</span>
+    <span class="min-w-0" :class="wrap ? 'whitespace-normal break-words text-left' : 'truncate'">{{ label }}</span>
   </span>
 </template>

@@ -331,6 +331,38 @@ describe('ContainerFullPageActionsTab', () => {
       expect(wrapper.get('pre').text()).toContain('+ image: nginx:1.1');
     });
 
+    it('renders the env-file tag change and its refusal from the compose preview', () => {
+      ctx.value.detailPreview.value = { currentImage: 'app:1.0.0', newImage: 'app:1.1.0' };
+      ctx.value.detailComposePreview.value = {
+        files: ['/stack/compose.yml'],
+        envTag: {
+          ok: true,
+          summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+          variable: 'TAG',
+          envFile: '/stack/.env',
+          currentValue: '1.0.0',
+          nextValue: '1.1.0',
+          services: ['app', 'migrate'],
+        },
+      };
+
+      const wrapper = mountComponent();
+      expect(wrapper.get('[data-test="compose-env-tag-summary"]').text()).toBe(
+        'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+      );
+      expect(wrapper.get('[data-test="compose-env-tag-services"]').text()).toBe('app, migrate');
+      wrapper.unmount();
+
+      ctx.value.detailComposePreview.value = {
+        files: ['/stack/compose.yml'],
+        envTag: { ok: false, code: 'variable-in-process-env', reason: 'TAG is set in the shell.' },
+      };
+      const refused = mountComponent();
+      expect(refused.get('[data-test="compose-env-tag-refusal"]').text()).toBe(
+        'TAG is set in the shell.',
+      );
+    });
+
     it('uses the singular compose file label and dashes for missing images', () => {
       ctx.value.detailPreview.value = { isRunning: false, updateKind: undefined };
       ctx.value.detailComposePreview.value = { files: ['/a/compose.yml'], willWrite: true };

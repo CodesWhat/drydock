@@ -69,7 +69,7 @@ const showSbomDocumentModel = computed({
     <template #header>
       <div class="flex items-center gap-2.5 min-w-0">
         <AppIcon name="security" :size="14" class="shrink-0 dd-text-secondary" />
-        <span class="text-sm font-bold truncate dd-text">{{ selectedImage?.image }}</span>
+        <span class="text-sm font-bold truncate dd-text">{{ selectedImage?.label }}</span>
       </div>
     </template>
 
@@ -86,6 +86,10 @@ const showSbomDocumentModel = computed({
         </AppBadge>
         <AppBadge v-if="selectedImage?.low" tone="info" size="xs">
           {{ selectedImage.low }} {{ t('securityView.badge.low') }}
+        </AppBadge>
+        <AppBadge v-if="selectedImage?.kev" tone="danger" size="xs" data-test="security-detail-kev-count"
+                  v-tooltip.top="t('securityView.kev.countTooltip', { count: selectedImage.kev })">
+          {{ selectedImage.kev }} {{ t('securityView.kev.badge') }}
         </AppBadge>
         <span class="text-2xs dd-text-muted ml-auto">{{ selectedImage?.total }} {{ t('securityView.card.total') }}</span>
       </div>
@@ -213,6 +217,10 @@ const showSbomDocumentModel = computed({
               {{ vuln.severity }}
             </AppBadge>
             <span class="min-w-0 font-mono text-2xs-plus font-semibold dd-text truncate">{{ vuln.id }}</span>
+            <AppBadge v-if="vuln.kev" tone="danger" size="xs" class="mt-0.5 shrink-0 px-1.5 py-0" data-test="security-vuln-kev-badge"
+                      v-tooltip.top="t('securityView.kev.findingTooltip')">
+              {{ t('securityView.kev.badge') }}
+            </AppBadge>
           </div>
           <div class="flex items-start gap-2 text-2xs-plus ml-5 min-w-0">
             <span class="font-medium dd-text">{{ vuln.package }}</span>

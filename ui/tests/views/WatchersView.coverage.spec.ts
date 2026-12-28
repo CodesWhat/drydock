@@ -70,6 +70,16 @@ async function mountView() {
   return wrapper;
 }
 
+async function clickViewContainers(wrapper: Awaited<ReturnType<typeof mountView>>) {
+  const label = i18n.global.t('watchersView.detail.viewContainers');
+  const button = wrapper
+    .get('.detail-content')
+    .findAll('button')
+    .find((candidate) => candidate.text().includes(label));
+  expect(button).toBeDefined();
+  await button!.trigger('click');
+}
+
 function makeWatcher(overrides: Record<string, unknown> = {}) {
   return {
     id: 'docker.local',
@@ -163,13 +173,7 @@ describe('WatchersView coverage', () => {
         await wrapper.get('.open').trigger('click');
         await flushPromises();
 
-        const label = i18n.global.t('watchersView.detail.viewContainers');
-        const button = wrapper
-          .get('.detail-content')
-          .findAll('button')
-          .find((candidate) => candidate.text().includes(label));
-        expect(button).toBeDefined();
-        await button?.trigger('click');
+        await clickViewContainers(wrapper);
 
         expect(mockRouterPush).toHaveBeenCalledWith({
           path: ROUTES.CONTAINERS,
@@ -237,24 +241,67 @@ describe('WatchersView coverage', () => {
       expect(bar.props('showFilters')).toBe(true);
     });
 
-    it('filters by name, clears from the filter bar and from the empty state', async () => {
+    it('counts local matches and restores both watchers from either clear control', async () => {
+      mockGetAllWatchers.mockResolvedValue([
+        makeWatcher(),
+        makeWatcher({ id: 'docker.docker-edge', name: 'docker-edge' }),
+      ]);
       const wrapper = await mountView();
-      const input = wrapper.get('input[type="text"]');
+      const input = wrapper.get<HTMLInputElement>('input[type="text"]');
+      const bar = wrapper.getComponent(dataViewStubs.DataFilterBar);
+      const visibleWatcherIds = () =>
+        wrapper.findAll('.row').map((row) => row.attributes('data-row-id'));
+
+      await input.setValue('EDGE');
+      expect(visibleWatcherIds()).toEqual(['docker.docker-edge']);
+      expect(bar.props()).toMatchObject({ filteredCount: 1, totalCount: 2, activeFilterCount: 1 });
 
       await input.setValue('zzz');
       expect(wrapper.find('.data-table').exists()).toBe(false);
+      expect(bar.props()).toMatchObject({ filteredCount: 0, totalCount: 2, activeFilterCount: 1 });
 
       await wrapper.get('.clear-empty').trigger('click');
-      expect((input.element as HTMLInputElement).value).toBe('');
-      expect(wrapper.get('.data-table').attributes('data-row-count')).toBe('1');
+      expect(input.element.value).toBe('');
+      expect(visibleWatcherIds()).toEqual(['docker.local', 'docker.docker-edge']);
+      expect(bar.props()).toMatchObject({ filteredCount: 2, totalCount: 2, activeFilterCount: 0 });
 
       await input.setValue('LOC');
-      expect(wrapper.get('.data-table').attributes('data-row-count')).toBe('1');
-      const clear = wrapper
+      expect(visibleWatcherIds()).toEqual(['docker.local']);
+      const clear = bar
         .findAll('button')
         .find((button) => button.text() === i18n.global.t('watchersView.clear'));
-      await clear?.trigger('click');
-      expect((input.element as HTMLInputElement).value).toBe('');
+      expect(clear).toBeDefined();
+      await clear!.trigger('click');
+      expect(input.element.value).toBe('');
+      expect(visibleWatcherIds()).toEqual(['docker.local', 'docker.docker-edge']);
+      expect(bar.props()).toMatchObject({ filteredCount: 2, totalCount: 2, activeFilterCount: 0 });
+      expect(mockGetAllWatchers).toHaveBeenCalledOnce();
+    });
+
+    it('filters Containers by agent after selecting a watcher from search results', async () => {
+      const edgeWatcher = makeWatcher({
+        id: 'docker.docker-edge',
+        name: 'docker-edge',
+        agent: 'edge-02',
+      });
+      mockGetAllWatchers.mockResolvedValue([makeWatcher(), edgeWatcher]);
+      mockGetWatcher.mockResolvedValue(edgeWatcher);
+      const wrapper = await mountView();
+      await wrapper.get('input[type="text"]').setValue('EDGE');
+      await wrapper.get('[data-row-id="docker.docker-edge"] .open').trigger('click');
+      await flushPromises();
+
+      expect(mockGetWatcher).toHaveBeenCalledExactlyOnceWith({
+        type: 'docker',
+        name: 'docker-edge',
+        agent: 'edge-02',
+      });
+      await clickViewContainers(wrapper);
+
+      expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith({
+        path: ROUTES.CONTAINERS,
+        query: { filterServer: 'edge-02' },
+      });
     });
   });
 });

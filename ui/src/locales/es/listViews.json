@@ -70,6 +70,8 @@
       "container-exited": "Contenedor finalizado",
       "container-oom-killed": "Contenedor terminado por falta de memoria",
       "container-restart-loop": "Contenedor en bucle de reinicio",
+      "autoheal-restart": "Reinicio por autorreparación",
+      "autoheal-gave-up": "Autorreparación abandonada",
       "env-reveal": "Variables de entorno reveladas",
       "debug-dump": "Volcado de depuración descargado",
       "config-read": "Configuración leída",
@@ -113,6 +115,7 @@
       "update-available": "Actualización disponible",
       "update-applied": "Actualización aplicada",
       "update-applied-dryrun": "Actualización previsualizada (Dry Run)",
+      "update-staged": "Actualización preparada",
       "update-failed": "Actualización fallida",
       "auto-update-blocked": "Actualización automática bloqueada",
       "security-fast-lane": "Vía rápida de seguridad",
@@ -138,6 +141,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Código de registro de agente creado",
       "agent-enroll-code-revoked": "Código de registro de agente revocado",
@@ -219,6 +225,14 @@
       "update-pending-approval": {
         "name": "Actualización pendiente de aprobación",
         "description": "Cuando una actualización en modo manual entra en la cola de aprobación"
+      },
+      "autoheal-gave-up": {
+        "name": "Autorreparación abandonada",
+        "description": "Cuando la autorreparación deja de reiniciar un contenedor que sigue en mal estado"
+      },
+      "container-rolled-back": {
+        "name": "Contenedor revertido",
+        "description": "Cuando una comprobación de estado fallida revierte un contenedor a su versión anterior"
       }
     },
     "columns": {
@@ -320,6 +334,11 @@
       "fixed": "{count} corregidas",
       "new": "{count} nuevas",
       "both": "{fixed} corregidas, {new} nuevas"
+    },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
     },
     "deltaTooltips": {
       "fixedSingle": "La actualización corrige {count} vulnerabilidad",

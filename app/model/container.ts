@@ -20,6 +20,12 @@ import type {
 } from './container-update-operation.js';
 import type { LabelOwnedState } from './label-owned.js';
 import {
+  leadingNumericComponents,
+  preserveComponent,
+  renderLinkTemplate,
+  toHttpLink,
+} from './link-template.js';
+import {
   getUpdateAgeMs,
   isMaturityGatePending,
   MATURITY_MIN_AGE_DAYS_MAX,
@@ -114,6 +120,13 @@ export interface MaturityAdmission {
   indexDigest?: string;
 }
 
+/** The candidate digest the controller dispatched to an agent (see `Container.dispatchedDigest`). */
+export interface DispatchedDigest {
+  digest: string;
+  /** Digest of the manifest list the platform digest was picked from. */
+  indexDigest?: string;
+}
+
 export interface ContainerResult {
   tag?: string;
   suggestedTag?: string;
@@ -165,6 +178,13 @@ export interface ContainerReleaseNotes {
   url: string;
   publishedAt: string;
   provider: 'github' | 'gitlab' | 'gitea';
+}
+
+/** The rendered `dd.link.doc`, `dd.link.changelog` and `dd.link.upstream` links; each is http(s). */
+export interface ContainerLinks {
+  doc?: string;
+  changelog?: string;
+  upstream?: string;
 }
 
 export interface ContainerUpdateKind {
@@ -251,6 +271,8 @@ export interface ContainerRuntimeDetails {
   ports: string[];
   volumes: string[];
   env: ContainerRuntimeEnv[];
+  networks?: string[];
+  gpuVendors?: string[];
   startedAt?: string;
 }
 
@@ -303,6 +325,11 @@ export interface Container {
   displayIcon: string;
   status: string;
   health?: 'starting' | 'healthy' | 'unhealthy';
+  /**
+   * Docker's consecutive failed healthcheck count from the observation that set `health`.
+   * Transient: the store reads it for the health-status event and never persists it.
+   */
+  healthFailingStreak?: number;
   watcher: string;
   agent?: string;
   identityKey?: string;
@@ -316,8 +343,16 @@ export interface Container {
   tagCeiling?: string;
   tagStops?: string;
   linkTemplate?: string;
+  /** Raw `dd.link.doc` template; `links.doc` is its rendered form. */
+  linkDocTemplate?: string;
+  /** Raw `dd.link.changelog` template; `links.changelog` is its rendered form. */
+  linkChangelogTemplate?: string;
+  /** Raw `dd.link.upstream` template; `links.upstream` is its rendered form. */
+  linkUpstreamTemplate?: string;
   portLabel?: string;
   link?: string;
+  /** Computed from the three link templates and the current tag; absent when none renders. */
+  links?: ContainerLinks;
   actionTriggerInclude?: string;
   actionTriggerExclude?: string;
   notificationTriggerInclude?: string;
@@ -358,6 +393,13 @@ export interface Container {
    * of the agent's own record.
    */
   maturityAdmission?: MaturityAdmission;
+  /**
+   * Transient, never stored: the candidate digest the controller dispatched to an agent,
+   * attached to the agent's in-flight copy. The agent re-reads its own record and pulls by tag,
+   * so the post-pull check binds the install to what the controller dispatched, not to
+   * whatever the tag points at by then. Absent from an older controller's dispatch.
+   */
+  dispatchedDigest?: DispatchedDigest;
   updateRollback?: ContainerUpdateRollbackState;
   image: ContainerImage;
   result?: ContainerResult;
@@ -380,6 +422,9 @@ export interface Container {
    */
   approvedDigest?: ApprovedDigest;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
+  // Attached by the container API only, never persisted: the auto-rollback settings once each
+  // dd.rollback.* label is resolved against its DD_ROLLBACK_* default.
+  effectiveRollback?: import('./rollback-auto.js').EffectiveRollback;
   // Attached by the container API only, never persisted: state of the optional background
   // download of this container's held update candidate (absent means none).
   imagePreload?: import('../updates/image-preload-state.js').ImagePreloadView;
@@ -407,9 +452,18 @@ export interface ContainerReport {
   superseded?: boolean;
 }
 
+const releaseMaturityEvidenceSchema = joi.object({
+  version: joi.string().max(256).required(),
+  family: joi.string().max(256).required(),
+  earlierReleases: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
+});
+
 const updateCandidateSchema = joi.object({
   tag: joi.string().min(1).required(),
   digest: joi.string(),
+  indexDigest: joi.string(),
+  releaseMaturity: releaseMaturityEvidenceSchema,
+  firstSeenAt: joi.string().isoDate(),
   semverDiff: joi.string().valid('major', 'minor', 'patch').required(),
 });
 
@@ -451,6 +505,13 @@ const containerSecurityScanSchema = joi.object({
     critical: joi.array().items(joi.string()).required(),
     high: joi.array().items(joi.string()).required(),
   }),
+  provenance: joi.array().items(
+    joi.object({
+      scanner: joi.string().valid('trivy', 'grype').required(),
+      version: joi.string().required(),
+      dbBuild: joi.string().required(),
+    }),
+  ),
   relativeGate: joi.object({
     decision: joi.string().valid('passed', 'blocked').required(),
     reason: joi
@@ -544,6 +605,7 @@ export const containerReleaseNotesSchema = joi.object({
 const releaseNotesUrlSchema = containerReleaseNotesSchema.extract('url');
 
 function hasSafeReleaseNotesUrl(notes: unknown): boolean {
+  // Stryker disable next-line ConditionalExpression: a non-object (string, number) has no `url`, so skipping the typeof check falls through to the same `url === undefined` return.
   if (!notes || typeof notes !== 'object') {
     return true;
   }
@@ -560,14 +622,15 @@ function hasSafeReleaseNotesUrl(notes: unknown): boolean {
  * than rejects; the notes are re-fetched on the next watch.
  */
 function stripUnsafeReleaseNotes(container: unknown): unknown {
+  // Stryker disable next-line ConditionalExpression: a primitive has no `result` or `currentReleaseNotes`, so nothing is dropped and the guard below returns the same value.
   if (!container || typeof container !== 'object') {
     return container;
   }
   const source = container as Record<string, unknown>;
   const result = source.result as Record<string, unknown> | undefined;
   const dropCurrent = !hasSafeReleaseNotesUrl(source.currentReleaseNotes);
-  const dropUpdate =
-    !!result && typeof result === 'object' && !hasSafeReleaseNotesUrl(result.releaseNotes);
+  const dropUpdate = !!result && !hasSafeReleaseNotesUrl(result.releaseNotes);
+  // Stryker disable next-line ConditionalExpression,BlockStatement: skipping this early return only rebuilds an equal copy of the container, and `validate()` clones it through joi anyway.
   if (!dropCurrent && !dropUpdate) {
     return container;
   }
@@ -585,6 +648,7 @@ const schema = joi.object({
   displayIcon: joi.string().default('mdi:docker'),
   status: joi.string().default('unknown'),
   health: joi.string().valid('starting', 'healthy', 'unhealthy').optional(),
+  healthFailingStreak: joi.number().integer().min(0).optional(),
   watcher: joi.string().min(1).required(),
   agent: joi.string().optional(),
   identityKey: joi.string().optional(),
@@ -597,6 +661,9 @@ const schema = joi.object({
   tagCeiling: joi.string(),
   tagStops: joi.string(),
   linkTemplate: joi.string(),
+  linkDocTemplate: joi.string(),
+  linkChangelogTemplate: joi.string(),
+  linkUpstreamTemplate: joi.string(),
   portLabel: joi.string(),
   link: joi.string(),
   actionTriggerInclude: joi.string(),
@@ -616,6 +683,7 @@ const schema = joi.object({
     fixedCount: joi.number().integer().min(1).required(),
     fixedCritical: joi.number().integer().min(0).required(),
     fixedHigh: joi.number().integer().min(0).required(),
+    fixedKev: joi.number().integer().min(1),
   }),
   updatePolicy: joi.object({
     skipTags: joi.array().items(joi.string()),
@@ -733,11 +801,7 @@ const schema = joi.object({
     indexDigest: joi.string(),
     created: joi.string().isoDate(),
     softwareVersion: joi.string().max(256),
-    releaseMaturity: joi.object({
-      version: joi.string().max(256).required(),
-      family: joi.string().max(256).required(),
-      earlierReleases: joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required(),
-    }),
+    releaseMaturity: releaseMaturityEvidenceSchema,
     channelMaturity: joi.object({
       source: joi.string().valid('channel').required(),
       channel: joi.string().max(1024).required(),
@@ -800,9 +864,60 @@ const schema = joi.object({
         }),
       )
       .required(),
+    networks: joi.array().items(joi.string()).optional(),
+    gpuVendors: joi.array().items(joi.string()).optional(),
     startedAt: joi.string().isoDate().optional(),
   }),
 });
+
+/** Map a `semver.diff()` result onto the update-kind vocabulary (pre* variants fold in). */
+function mapSemverDiff(semverDiff: string | null): ContainerUpdateKind['semverDiff'] {
+  switch (semverDiff) {
+    case 'major':
+    case 'premajor':
+      return 'major';
+    case 'minor':
+    case 'preminor':
+      return 'minor';
+    case 'patch':
+    case 'prepatch':
+      return 'patch';
+    case 'prerelease':
+      return 'prerelease';
+    default:
+      return 'unknown';
+  }
+}
+
+// A version label has to open with a number: semver coercion would otherwise read
+// "build-124" as 124.0.0 and report a bogus major bump.
+const VERSION_LABEL_PATTERN = /^v?\d/;
+
+/**
+ * Semver diff between the local and remote `org.opencontainers.image.version` values of a
+ * digest update. Unknown unless both sides parse as versions and the remote one is newer, so
+ * a floating tag that moved backwards is not reported as a bump.
+ */
+function getDigestSemverDiff(container: Container): ContainerUpdateKind['semverDiff'] {
+  const localVersion = container.image.softwareVersion;
+  const remoteVersion = container.result.softwareVersion;
+  // Stryker disable ConditionalExpression,LogicalOperator: an undefined or non-numeric label ends in 'unknown' either way, because the pattern test fails on `undefined` and `tag.isGreater` rejects a label it cannot read as a version.
+  if (
+    localVersion === undefined ||
+    remoteVersion === undefined ||
+    !VERSION_LABEL_PATTERN.test(localVersion) ||
+    !VERSION_LABEL_PATTERN.test(remoteVersion)
+  ) {
+    return 'unknown';
+  }
+  // Stryker restore ConditionalExpression,LogicalOperator
+  const localTransformed = transformTag(container.transformTags, localVersion);
+  const remoteTransformed = transformTag(container.transformTags, remoteVersion);
+  if (!tag.isGreater(remoteTransformed, localTransformed)) {
+    return 'unknown';
+  }
+  return mapSemverDiff(diffSemver(localTransformed, remoteTransformed));
+}
 
 function getRawTagUpdate(container: Container): ContainerUpdateKind {
   const updateKind = createUnknownUpdateKind();
@@ -813,6 +928,7 @@ function getRawTagUpdate(container: Container): ContainerUpdateKind {
     return updateKind;
   }
 
+  // Stryker disable all: `hasTagOrCreatedUpdate` only feeds a guard that returns the same `updateKind` as the `!hasTagUpdate` guard right after it, so every mutation of it, and of the created-date fallback, changes nothing observable. The two initial values are overwritten before they are read.
   let hasTagOrCreatedUpdate = false;
   let hasTagUpdate = false;
   const localTag = transformTag(container.transformTags, container.image.tag.value);
@@ -830,6 +946,7 @@ function getRawTagUpdate(container: Container): ContainerUpdateKind {
   if (!hasTagOrCreatedUpdate) {
     return updateKind;
   }
+  // Stryker restore all
   if (!hasTagUpdate) {
     // Created-date-only updates are considered updates, but they do not
     // carry a stable remote value to be skipped as a specific version.
@@ -839,29 +956,12 @@ function getRawTagUpdate(container: Container): ContainerUpdateKind {
   let semverDiffResult: ContainerUpdateKind['semverDiff'] = 'unknown';
   const isSemver = container.image.tag.semver;
   if (isSemver) {
-    const semverDiff = diffSemver(
-      transformTag(container.transformTags, container.image.tag.value),
-      transformTag(container.transformTags, container.result.tag),
+    semverDiffResult = mapSemverDiff(
+      diffSemver(
+        transformTag(container.transformTags, container.image.tag.value),
+        transformTag(container.transformTags, container.result.tag),
+      ),
     );
-    switch (semverDiff) {
-      case 'major':
-      case 'premajor':
-        semverDiffResult = 'major';
-        break;
-      case 'minor':
-      case 'preminor':
-        semverDiffResult = 'minor';
-        break;
-      case 'patch':
-      case 'prepatch':
-        semverDiffResult = 'patch';
-        break;
-      case 'prerelease':
-        semverDiffResult = 'prerelease';
-        break;
-      default:
-        break;
-    }
   }
 
   return {
@@ -888,7 +988,7 @@ function getRawDigestUpdate(container: Container): ContainerUpdateKind {
       kind: UPDATE_KIND_DIGEST_VALUE as ContainerUpdateKind['kind'],
       localValue: container.image.digest.value,
       remoteValue: container.result.digest,
-      semverDiff: UPDATE_KIND_UNKNOWN_VALUE as ContainerUpdateKind['semverDiff'],
+      semverDiff: getDigestSemverDiff(container),
     };
   }
   return updateKind;
@@ -907,6 +1007,7 @@ function getRawUpdateKind(container: Container): ContainerUpdateKind {
     return tagUpdate;
   }
 
+  // Stryker disable ConditionalExpression,LogicalOperator,BlockStatement: `getRawDigestUpdate` repeats this guard and returns an unknown kind when it fails, which equals the unknown `tagUpdate` returned below.
   if (
     container.image.digest?.watch &&
     container.image.digest.value !== undefined &&
@@ -917,6 +1018,7 @@ function getRawUpdateKind(container: Container): ContainerUpdateKind {
       return digestUpdate;
     }
   }
+  // Stryker restore ConditionalExpression,LogicalOperator,BlockStatement
 
   return tagUpdate;
 }
@@ -963,6 +1065,7 @@ function isUpdateSuppressed(container: Container, updateKind: ContainerUpdateKin
 
   // The security fast lane lifts exactly these two holds; skip lists below still apply.
   if (container.securityFastLane === undefined) {
+    // Stryker disable next-line ConditionalExpression: an absent `snoozeUntil` parses to an invalid Date, which the NaN check below already rejects.
     if (updatePolicy.snoozeUntil) {
       const snoozeUntilDate = new Date(updatePolicy.snoozeUntil);
       if (!Number.isNaN(snoozeUntilDate.getTime()) && snoozeUntilDate.getTime() > Date.now()) {
@@ -1039,16 +1142,13 @@ function getRawUpdateMaturityLevel(
 }
 
 /**
- * Render Link template.
- * @param container
- * @returns {undefined|*}
+ * The values a link template may use. `major`, `minor` and `patch` are the
+ * components as written in the tag, so `2024.03.07` keeps its zeros; they are
+ * empty when the tag isn't semver.
  */
-function getLink(container: Container, originalTagValue: string) {
-  if (!container?.linkTemplate) {
-    return undefined;
-  }
-
+function getLinkVariables(container: Container, originalTagValue: string): Record<string, string> {
   let transformedTagValue = originalTagValue;
+  // Stryker disable ConditionalExpression,BlockStatement: `transformTag` returns the original for an absent formula, and the throwing assignment never ran, so the catch restores a value that is already there.
   if (container.transformTags) {
     try {
       transformedTagValue = transformTag(container.transformTags, originalTagValue);
@@ -1056,6 +1156,7 @@ function getLink(container: Container, originalTagValue: string) {
       transformedTagValue = originalTagValue;
     }
   }
+  // Stryker restore ConditionalExpression,BlockStatement
 
   const vars: Record<string, string> = {};
   vars.raw = originalTagValue; // deprecated, kept for backward compatibility
@@ -1069,18 +1170,58 @@ function getLink(container: Container, originalTagValue: string) {
   if (container.image.tag.semver) {
     const versionSemver = parseSemver(vars.transformed);
     if (versionSemver) {
-      vars.major = String(versionSemver.major);
-      vars.minor = String(versionSemver.minor);
-      vars.patch = String(versionSemver.patch);
+      const written = leadingNumericComponents(vars.transformed);
+      vars.major = preserveComponent(written[0], versionSemver.major);
+      vars.minor = preserveComponent(written[1], versionSemver.minor);
+      vars.patch = preserveComponent(written[2], versionSemver.patch);
       vars.prerelease =
         versionSemver.prerelease && versionSemver.prerelease.length > 0
           ? String(versionSemver.prerelease[0])
           : '';
     }
   }
-  return container.linkTemplate.replaceAll(/\$\{(\w+)\}/g, (_, key) =>
-    key in vars ? vars[key] : '',
-  );
+  return vars;
+}
+
+/**
+ * Render Link template.
+ * @param container
+ * @returns {undefined|*}
+ */
+function getLink(container: Container, originalTagValue: string) {
+  if (!container?.linkTemplate) {
+    return undefined;
+  }
+  return renderLinkTemplate(container.linkTemplate, getLinkVariables(container, originalTagValue));
+}
+
+/**
+ * Render the doc, changelog and upstream link labels against the current tag.
+ * A link that doesn't render to an http(s) URL is left out; no template at all,
+ * or none that renders, gives undefined.
+ */
+function getLinks(container: Container): ContainerLinks | undefined {
+  const templates = {
+    doc: container.linkDocTemplate,
+    changelog: container.linkChangelogTemplate,
+    upstream: container.linkUpstreamTemplate,
+  };
+  let variables: Record<string, string> | undefined;
+  const links: ContainerLinks = {};
+  for (const [name, template] of Object.entries(templates) as [
+    keyof ContainerLinks,
+    string | undefined,
+  ][]) {
+    if (!template) {
+      continue;
+    }
+    variables ??= getLinkVariables(container, container.image.tag.value);
+    const link = toHttpLink(renderLinkTemplate(template, variables));
+    if (link) {
+      links[name] = link;
+    }
+  }
+  return Object.keys(links).length > 0 ? links : undefined;
 }
 
 function addSecurityFastLaneProperty(container: Container) {
@@ -1150,6 +1291,22 @@ function addLinkProperty(container: Container) {
         },
       });
     }
+  }
+}
+
+/**
+ * Computed links property, from the three link label templates.
+ *
+ * Materialized as plain data, like `tagPinned`: it is cloned on every store read, and
+ * a live getter would redo the tag transform for each clone. A `links` value that rode
+ * in on the input never survives, so a removed label doesn't leave a stale link behind.
+ * @param container
+ */
+function addLinksProperty(container: Container) {
+  delete container.links;
+  const links = getLinks(container);
+  if (links) {
+    container.links = links;
   }
 }
 
@@ -1308,15 +1465,21 @@ export function normalizeContainerHealth(value: unknown): Container['health'] {
 }
 
 /**
+ * Normalize Docker's `Health.FailingStreak` to a non-negative integer, or
+ * `undefined` when Docker did not report a usable count.
+ * @param value
+ */
+export function normalizeHealthFailingStreak(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/**
  * Apply validation to the container object.
  * @param container
  * @returns {*}
  */
 export function validate(container: unknown): Container {
-  const rawHealth =
-    container && typeof container === 'object'
-      ? (container as { health?: unknown }).health
-      : undefined;
+  const rawHealth = container ? (container as { health?: unknown }).health : undefined;
   const healthChecked =
     rawHealth !== undefined && normalizeContainerHealth(rawHealth) === undefined
       ? { ...(container as Record<string, unknown>), health: undefined }
@@ -1329,6 +1492,7 @@ export function validate(container: unknown): Container {
   const containerValidated = validation.value as Container;
 
   // Backward compatibility: old experimental branches persisted lookupUrl.
+  // Stryker disable OptionalChaining: the schema requires both `image` and `image.registry`, so validation has already thrown if either were missing.
   if (
     containerValidated.image?.registry?.lookupImage === undefined &&
     containerValidated.image?.registry?.lookupUrl !== undefined
@@ -1336,6 +1500,7 @@ export function validate(container: unknown): Container {
     containerValidated.image.registry.lookupImage = containerValidated.image.registry.lookupUrl;
   }
   delete containerValidated.image?.registry?.lookupUrl;
+  // Stryker restore OptionalChaining
 
   // Always derived from the canonical fields (agent, watcher, name, compose
   // labels) — recompute on every validate() so renames or label edits flow
@@ -1355,6 +1520,7 @@ export function validate(container: unknown): Container {
   addUpdateAgeProperty(containerValidated);
   addUpdateMaturityLevelProperty(containerValidated);
   addLinkProperty(containerValidated);
+  addLinksProperty(containerValidated);
 
   // Add computed functions
   addResultChangedFunction(containerValidated);
@@ -1531,8 +1697,9 @@ export function getCanonicalContainerName(name: string): string {
   return canonicalName;
 }
 
-// Production export: needed by store/container.ts to gate lifecycle timestamps
-// on raw-update presence rather than the suppression-aware updateAvailable getter.
+// Production exports: hasRawUpdate is needed by store/container.ts to gate lifecycle timestamps
+// on raw-update presence rather than the suppression-aware updateAvailable getter, and
+// isUpdateSuppressed by separate-update-types.ts to decide availability for a selected candidate.
 // The following exports are meant for testing only
 export {
   addLinkProperty as testable_addLinkProperty,
@@ -1544,6 +1711,7 @@ export {
   getRawUpdateKind as testable_getRawUpdateKind,
   hasRawUpdate,
   hasRawUpdate as testable_hasRawUpdate,
+  isUpdateSuppressed,
   isUpdateSuppressed as testable_isUpdateSuppressed,
   resultChangedFunction as testable_resultChangedFunction,
 };

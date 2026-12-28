@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "映像檔",
+    "boundary": "此檔案監看器讀取的映像檔清單。每次儲存都會寫入清單檔，監看器隨即重新讀取。註解與未變更的項目維持原樣。",
+    "open": "管理映像檔",
+    "path": "清單檔：{path}",
+    "empty": "清單中沒有映像檔。",
+    "listLabel": "清單中的映像檔",
+    "edit": "編輯",
+    "remove": "移除",
+    "confirmRemove": "要從清單中移除 {name} 嗎？",
+    "add": "新增映像檔",
+    "reload": "捨棄變更並重新載入",
+    "conflict": "映像檔清單在你載入之後已經變更，因此沒有儲存任何內容。請先重新載入以查看目前的清單，再繼續編輯。",
+    "saved": "已儲存。監看器已重新載入清單。",
+    "notApplied": "已儲存，但監看器未能正常重新載入清單。請檢查檔案與監看器記錄。",
+    "entryProblem": "項目 {entry}：{message}",
+    "fields": {
+      "image": "映像檔參照",
+      "name": "名稱（選填）",
+      "nameHelp": "為此映像檔的容器命名。留空則由映像檔推得名稱。",
+      "labels": "標籤（選填）",
+      "labelsHelp": "每行一個 key=value，例如 dd.watch=true。"
+    },
+    "formErrors": {
+      "imageRequired": "請輸入映像檔參照。",
+      "imageSpaces": "映像檔參照不可包含空格。",
+      "labelFormat": "請將每個標籤寫成 key=value，每行一個。"
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "清單檔位於唯讀檔案系統中，無法在此編輯。",
+      "fileNotWritable": "Drydock 無法寫入清單檔，因此無法在此編輯。",
+      "directoryNotWritable": "Drydock 無法在清單檔所在目錄中建立檔案，因此無法在此編輯。",
+      "fileNotReplaceable": "清單檔正在使用中，無法取代，因此無法在此編輯。",
+      "fileMissing": "清單檔尚不存在。請先在 Drydock 之外建立，再進行編輯。",
+      "fileTooLarge": "清單檔太大，無法在此編輯。",
+      "fileInvalid": "清單檔無效，因此無法在此編輯。請在檔案中修正下列問題。",
+      "other": "無法在此編輯該清單檔。"
+    },
+    "errors": {
+      "notFound": "沒有使用此名稱的檔案監看器。",
+      "accessDenied": "你的工作階段無權編輯此清單。",
+      "recoveryAssurance": "你使用復原碼登入，因此無法變更設定。請使用驗證器應用程式中的驗證碼登入。",
+      "apiUnavailable": "此伺服器未提供映像檔清單編輯器。",
+      "rateLimited": "編輯器要求過多。請等待一分鐘後再載入。",
+      "loadFailed": "無法載入映像檔清單。未送出任何變更。",
+      "saveUncertain": "無法確認儲存結果。請先重新載入，再進行其他變更。"
+    }
+  }
+}

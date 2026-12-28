@@ -144,6 +144,7 @@ describe('parseEnrollBlock', () => {
     ['a 19 character code', { code: 'a'.repeat(19), publicKey: key.base64 }],
     ['a 129 character code', { code: 'a'.repeat(129), publicKey: key.base64 }],
     ['a code with a bad character', { code: `${'a'.repeat(19)}!`, publicKey: key.base64 }],
+    ['a code starting with a bad character', { code: `!${'a'.repeat(19)}`, publicKey: key.base64 }],
   ])('rejects %s as enroll-code-invalid', (_name, value) => {
     expect(parseEnrollBlock(value)).toMatchObject({
       ok: false,
@@ -163,6 +164,10 @@ describe('parseEnrollBlock', () => {
       ok: false,
       rejection: { code: 'enroll-key-invalid' },
     });
+  });
+
+  test('accepts the shortest permitted code', () => {
+    expect(parseEnrollBlock({ code: 'a'.repeat(20), publicKey: key.base64 }).ok).toBe(true);
   });
 
   test('accepts the longest permitted code', () => {
@@ -201,6 +206,30 @@ describe('EnrollmentAttemptLimiter', () => {
     expect(limiter.isClientLimited('b', 3)).toBe(true);
     expect(limiter.isCodeLimited('c1', 3)).toBe(false);
     expect(limiter.isCodeLimited('c3', 3)).toBe(true);
+  });
+
+  test('a failure exactly one window old no longer counts', () => {
+    const limiter = new EnrollmentAttemptLimiter(1, 1000);
+    limiter.recordFailure('a', 'c1', 0);
+    expect(limiter.isClientLimited('a', 999)).toBe(true);
+    expect(limiter.isClientLimited('a', 1000)).toBe(false);
+    expect(limiter.isCodeLimited('c1', 1000)).toBe(false);
+  });
+
+  test('looking up a client with no failures does not push a real one out', () => {
+    const limiter = new EnrollmentAttemptLimiter(1, 1000, 2);
+    limiter.recordFailure('a', undefined, 0);
+    expect(limiter.isClientLimited('probe-1', 1)).toBe(false);
+    expect(limiter.isClientLimited('probe-2', 1)).toBe(false);
+    limiter.recordFailure('b', undefined, 2);
+    expect(limiter.isClientLimited('a', 3)).toBe(true);
+  });
+
+  test('failures with no code id do not push a real code id out', () => {
+    const limiter = new EnrollmentAttemptLimiter(1, 1000, 1);
+    limiter.recordFailure('a', 'c1', 0);
+    limiter.recordFailure('b', undefined, 1);
+    expect(limiter.isCodeLimited('c1', 2)).toBe(true);
   });
 
   test('clear forgets everything', () => {
@@ -272,6 +301,35 @@ describe('beginEnrollment', () => {
     expect(rejectionOf(begin(revoked.code).result).code).toBe('enroll-code-revoked');
     expect(rejectionOf(begin(used.code).result).code).toBe('enroll-code-used');
   });
+
+  test.each(['expired', 'revoked', 'used'])(
+    'logs the code id, never the code, for an %s code',
+    (state) => {
+      const minted = mint(state, 1);
+      let now = T0;
+      if (state === 'expired') {
+        now = new Date(T0.getTime() + 2 * HOUR);
+      } else if (state === 'revoked') {
+        enrollmentCodes.revokeEnrollmentCode(minted.record.codeId, 'user:admin', T0);
+      } else {
+        const winner = begin(minted.code);
+        commit(attemptOf(winner.result), winner.key);
+      }
+
+      // The store logs the same code id on revoke, which is not the line under test.
+      mockLog.info.mockClear();
+
+      begin(minted.code, newKey(), { now });
+
+      expect(mockLog.info).toHaveBeenCalledWith(
+        { codeId: minted.record.codeId },
+        expect.any(String),
+      );
+      const logged = JSON.stringify(mockLog.info.mock.calls);
+      expect(logged).not.toContain(minted.code);
+      expect(logged).not.toContain(minted.code.slice(17));
+    },
+  );
 
   test('treats a spent code presented by the same key as a retry of a lost welcome', () => {
     const minted = mint('prod-edge');
@@ -498,7 +556,11 @@ describe('commitEnrollment', () => {
     const minted = mint();
     const { key, attempt } = prepared(minted.code);
     enrollmentCodes.revokeEnrollmentCode(minted.record.codeId, 'user:a', T0);
-    expect(commit(attempt, key)).toMatchObject({ code: 'enroll-code-revoked', closeCode: 1008 });
+    expect(commit(attempt, key)).toMatchObject({
+      code: 'enroll-code-revoked',
+      message: 'Enrollment code is revoked',
+      closeCode: 1008,
+    });
     expect(agentKeys.getKey(key.keyId)).toBeNull();
   });
 
@@ -514,7 +576,10 @@ describe('commitEnrollment', () => {
     const minted = mint();
     const { key, attempt } = prepared(minted.code);
     db.prepare('DELETE FROM agent_enrollment_codes').run();
-    expect(commit(attempt, key)).toMatchObject({ code: 'enroll-code-invalid' });
+    expect(commit(attempt, key)).toMatchObject({
+      code: 'enroll-code-invalid',
+      message: 'Invalid enrollment code',
+    });
   });
 
   test('a key that is already registered is enroll-key-invalid and the code is not burned', () => {
@@ -541,6 +606,10 @@ describe('commitEnrollment', () => {
       closeCode: 1011,
     });
     expect(enrollmentCodes.listEnrollmentCodes(T0)[0].status).toBe('pending');
+    expect(mockLog.error).toHaveBeenCalledWith(
+      { codeId: minted.record.codeId },
+      expect.stringContaining('disk full'),
+    );
     expect(JSON.stringify(mockLog.error.mock.calls)).not.toContain(minted.code.slice(17));
   });
 });
@@ -615,6 +684,17 @@ describe('expiry sweeper', () => {
     mint('lapsed-again', 1);
     vi.advanceTimersByTime(2 * HOUR);
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('audit store down'));
+  });
+
+  test('starting twice leaves one timer, and it can be stopped and started again', () => {
+    vi.useFakeTimers();
+    startEnrollmentExpirySweeper();
+    startEnrollmentExpirySweeper();
+    expect(vi.getTimerCount()).toBe(1);
+    stopEnrollmentExpirySweeper();
+    expect(vi.getTimerCount()).toBe(0);
+    startEnrollmentExpirySweeper();
+    expect(vi.getTimerCount()).toBe(1);
   });
 
   test('stopping clears the timer and is safe to repeat', () => {

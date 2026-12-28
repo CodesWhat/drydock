@@ -29,6 +29,10 @@ interface HubRegistryConfiguration extends CustomRegistryConfiguration {
 class Hub extends Custom<HubRegistryConfiguration> {
   override readonly publishedAtIsPushDate = true;
 
+  protected override getDaemonMirrorUpstream(): string {
+    return 'https://registry-1.docker.io';
+  }
+
   protected getTrustedAuthHosts(): string[] {
     return ['auth.docker.io'];
   }

@@ -16,6 +16,26 @@
       "securitydigesttitle": "عنوان ملخص الأمان",
       "securitydigestbody": "نص ملخص الأمان"
     },
+    "thresholds": {
+      "all": "كل التحديثات",
+      "major": "رئيسي (major) وما دونه",
+      "minor": "ثانوي (minor) وما دونه",
+      "patch": "تصحيح (patch) وما دونه",
+      "majorOnly": "الرئيسي (major) فقط",
+      "minorOnly": "الثانوي (minor) فقط",
+      "digest": "تغييرات الملخص (digest) فقط",
+      "majorNoDigest": "رئيسي (major) وما دونه، من دون digest",
+      "minorNoDigest": "ثانوي (minor) وما دونه، من دون digest",
+      "patchNoDigest": "تصحيح (patch) وما دونه، من دون digest",
+      "majorOnlyNoDigest": "الرئيسي (major) فقط، من دون digest",
+      "minorOnlyNoDigest": "الثانوي (minor) فقط، من دون digest"
+    },
+    "modes": {
+      "simple": "بسيط (إشعار لكل تحديث)",
+      "batch": "دفعة (قائمة واحدة)",
+      "digest": "ملخص (حسب الجدول)",
+      "batchDigest": "دفعة وملخص"
+    },
     "templateHelp": "تؤدي إزالة القالب إلى استعادة القيم الافتراضية المدمجة عند العرض. لا يمكن أن تكون القوالب فارغة. لا يغيّر تعديل القالب وضع تسليم الأمان.",
     "templateUnavailable": "لا يوفر هذا الخادم حقل القالب هذا.",
     "templateEmpty": "لا يمكن أن تكون القوالب فارغة. أدخل نصًا أو أزل قيمة الملف صراحةً.",

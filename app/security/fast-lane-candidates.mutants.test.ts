@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   updateContainer: vi.fn(),
   cloneContainer: vi.fn((c: unknown) => c),
   scanImageForVulnerabilities: vi.fn(),
+  scanImageWithDedup: vi.fn(),
+  getTrivyDatabaseStatus: vi.fn(),
   resolveImage: vi.fn(
     (_container: unknown, _registries: unknown, ref: string) => `repo/app@${ref}`,
   ),
@@ -35,9 +37,14 @@ vi.mock('../api/container/shared.js', () => ({
 }));
 vi.mock('./scan.js', () => ({
   scanImageForVulnerabilities: mocks.scanImageForVulnerabilities,
+  scanImageWithDedup: mocks.scanImageWithDedup,
 }));
+vi.mock('./runtime.js', () => ({ getTrivyDatabaseStatus: mocks.getTrivyDatabaseStatus }));
 
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
 
 // Captured at import time, before any beforeEach clears the mock call history.
 const importTimeChildArgs = [...mocks.childArgs];
@@ -52,6 +59,7 @@ function digestFor(index: number): string {
 function runningScanAt(scannedAt: string) {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     status: 'blocked',
     image: `repo/app@${RUN}`,
     scannedRef: `repo/app@${RUN}`,
@@ -75,6 +83,7 @@ function candidate(id: string, digest = NEW, runningScannedAt = '2026-01-01T00:0
 function passedScanFor(image: string) {
   return {
     scanner: 'trivy',
+    provenance: [PROVENANCE],
     status: 'passed',
     image,
     scannedRef: image,
@@ -97,9 +106,21 @@ function serveContainers(containers: Array<{ id: string }>) {
 
 describe('fast lane candidates mutant killers', () => {
   beforeEach(() => {
+    resetScannerProvenance();
+    recordScannerProvenance(PROVENANCE);
     vi.clearAllMocks();
     resetFastLaneCandidateAttempts();
     mocks.getState.mockImplementation(() => ({ registry: {} }));
+    mocks.getTrivyDatabaseStatus.mockResolvedValue({ updatedAt: '2026-04-01T00:00:00.000Z' });
+    mocks.scanImageWithDedup.mockImplementation(
+      async (options: { image: string; signal?: AbortSignal }) => ({
+        scanResult: await mocks.scanImageForVulnerabilities({
+          image: options.image,
+          signal: options.signal,
+        }),
+        fromCache: false,
+      }),
+    );
     mocks.scanImageForVulnerabilities.mockImplementation(async ({ image }: { image: string }) =>
       passedScanFor(image),
     );

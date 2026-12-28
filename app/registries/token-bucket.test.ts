@@ -3,6 +3,7 @@
  * RED phase: all tests will fail until token-bucket is implemented.
  */
 
+import { getEventListeners } from 'node:events';
 import { acquireToken, getBucketForUrl } from './token-bucket.js';
 
 describe('getBucketForUrl', () => {
@@ -315,6 +316,98 @@ describe('acquireToken', () => {
     await vi.advanceTimersByTimeAsync(510);
     await pending;
     expect(resolved).toBe(true);
+  });
+});
+
+describe('acquireToken with an abort signal', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function drained(ratePerSec = 2, burst = 1) {
+    const config = { key: `test-signal-${Math.random()}`, ratePerSec, burst };
+    return {
+      config,
+      drain: () => Promise.all(Array.from({ length: burst }, () => acquireToken(config))),
+    };
+  }
+
+  test('an available token is acquired immediately with a live signal', async () => {
+    const { config } = drained(2, 3);
+    const controller = new AbortController();
+
+    await expect(acquireToken(config, controller.signal)).resolves.toBeUndefined();
+
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('an empty bucket settles at the deadline and spends nothing', async () => {
+    const { config, drain } = drained(2, 1);
+    await drain();
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(new Error('deadline')), 50);
+
+    let settledAt: number | undefined;
+    const startedAt = Date.now();
+    const pending = acquireToken(config, controller.signal).then(
+      () => 'resolved',
+      (error: Error) => {
+        settledAt = Date.now() - startedAt;
+        return error.message;
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await pending).toBe('deadline');
+    expect(settledAt).toBe(50);
+    clearTimeout(deadline);
+
+    // The wait slept a 500 ms refill; nothing is left running or listening.
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+
+    // 50 ms refilled 0.1 token and the aborted call debited none, so the next
+    // caller waits the remaining 450 ms rather than a full token's worth more.
+    let next = false;
+    const following = acquireToken(config).then(() => {
+      next = true;
+    });
+    await vi.advanceTimersByTimeAsync(449);
+    expect(next).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    await following;
+    expect(next).toBe(true);
+  });
+
+  test('an already-aborted signal rejects with its reason and does not spend a token', async () => {
+    const { config } = drained(1, 2);
+    const reason = new Error('already over');
+
+    await expect(acquireToken(config, AbortSignal.abort(reason))).rejects.toBe(reason);
+
+    // Both burst tokens are still there.
+    await acquireToken(config);
+    await acquireToken(config);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a wait that finishes before the signal aborts removes its listener', async () => {
+    const { config, drain } = drained(2, 1);
+    await drain();
+    const controller = new AbortController();
+
+    const pending = acquireToken(config, controller.signal);
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(510);
+    await pending;
+
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

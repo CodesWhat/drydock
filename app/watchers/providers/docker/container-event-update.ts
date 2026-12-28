@@ -2,6 +2,7 @@ import {
   type Container,
   getCanonicalContainerName,
   normalizeContainerHealth,
+  normalizeHealthFailingStreak,
 } from '../../../model/container.js';
 import { toDeclaredProjection } from '../../../model/label-owned.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -12,6 +13,7 @@ import {
   getContainerDisplayName,
   shouldUpdateDisplayNameFromContainerName,
 } from './docker-helpers.js';
+import { ddScanWorker, ddWatch } from './label.js';
 import { areRuntimeDetailsEqual, getRuntimeDetailsFromInspect } from './runtime-details.js';
 
 type UnknownRecord = Record<string, unknown>;
@@ -21,6 +23,7 @@ interface DockerContainerInspectLike {
     Status: string;
     Health?: {
       Status?: string;
+      FailingStreak?: number;
     };
   };
   Name?: string;
@@ -116,7 +119,13 @@ export async function processDockerEvent(
   dockerEvent: unknown,
   dependencies: ProcessDockerEventDependencies,
 ) {
-  const action = asUnknownRecord(dockerEvent)?.Action;
+  const event = asUnknownRecord(dockerEvent);
+  const attributes = asUnknownRecord(asUnknownRecord(event?.Actor)?.Attributes);
+  if (attributes?.[ddScanWorker] === 'true' && attributes[ddWatch] === 'false') {
+    return;
+  }
+
+  const action = event?.Action;
   const containerId = resolveContainerIdFromDockerEvent(dockerEvent);
 
   if (action === 'destroy' || action === 'create') {
@@ -209,6 +218,9 @@ const LABEL_DERIVED_PATCH_FIELDS = [
   'tagCeiling',
   'tagStops',
   'linkTemplate',
+  'linkDocTemplate',
+  'linkChangelogTemplate',
+  'linkUpstreamTemplate',
   'portLabel',
   'actionTriggerInclude',
   'actionTriggerExclude',
@@ -332,6 +344,12 @@ export function updateContainerFromInspect(
   if (oldHealth !== newHealth) {
     containerFound.health = newHealth;
     patch.health = newHealth;
+    const failingStreak = normalizeHealthFailingStreak(
+      dockerContainerInspect.State.Health?.FailingStreak,
+    );
+    if (failingStreak !== undefined) {
+      patch.healthFailingStreak = failingStreak;
+    }
     changed = true;
     dependencies.logInfo?.(`Health changed from ${oldHealth} to ${newHealth}`);
   }

@@ -1,5 +1,6 @@
 import { Archive, Bell, Check, Eye, Monitor, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
+import { STABLE_CAPABILITIES } from "../site-config";
 
 export const ouroborosComparisonRouteData = {
   slug: "ouroboros",
@@ -9,8 +10,8 @@ Language|Python|TypeScript|tie
 Web UI|None (CLI only)|Full dashboard|self
 Auto-update containers|Yes|Yes (optional, monitor-first)|self
 Docker Compose updates|No|Yes, pull & recreate|self
-Registry support|Docker Hub + private via Docker config|27 dedicated registry integrations|self
-Trigger integrations|Apprise passthrough (150+ platforms via Apprise URLs)|34 native trigger integrations|self
+Registry support|Docker Hub + private via Docker config|${STABLE_CAPABILITIES.registries} dedicated registry integrations|self
+Trigger integrations|Apprise passthrough (150+ platforms via Apprise URLs)|${STABLE_CAPABILITIES.triggers} native trigger integrations|self
 Security scanning|None|Trivy + SBOM + cosign verification|self
 OIDC authentication|None|Authelia, Auth0, Authentik|self
 REST API|None|Full REST API|self
@@ -31,9 +32,9 @@ License|MIT|MIT|tie
 monitor|Full Web Dashboard|Ouroboros is CLI-only with no built-in UI. Drydock ships with a full web dashboard for browsing containers, viewing update status, triggering actions, and inspecting logs.
 eye|Monitor-First Design|Drydock is monitor-first by design — it detects updates and notifies you, with dry-run preview before any changes are applied. Ouroboros auto-pulls and restarts containers with no preview option.
 shield|Security Scanning|Drydock integrates Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign image signature verification. Ouroboros has no security scanning.
-radio|27 Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more — far beyond Ouroboros's Docker-config-based approach.
+radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more — far beyond Ouroboros's Docker-config-based approach.
 rotate|Rollback & Backup|Pre-update image backups with configurable retention and automatic rollback on health check failure. Ouroboros has no rollback or backup mechanism.
-bell|34 Trigger Integrations|Drydock notifies across 28 native channels, Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, and more, plus Docker, Docker Compose, Portainer, Command, GitHub dispatch, and GitLab pipeline actions. Ouroboros delegates notifications to Apprise (any Apprise-compatible URL works), but has no native trigger system, no scheduling, templating, threshold filtering, or batch mode.
+bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Drydock notifies across ${STABLE_CAPABILITIES.notifications} native channels including Slack, Discord, Telegram, Teams, Matrix, SMTP and MQTT. Its ${STABLE_CAPABILITIES.actions} actions run updates and commands. Ouroboros delegates notifications to Apprise (any Apprise-compatible URL works), but has no native trigger system, no scheduling, templating, threshold filtering, or batch mode.
 `,
   highlightIconMap: {
     monitor: Monitor,

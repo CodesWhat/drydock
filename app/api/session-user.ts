@@ -14,7 +14,8 @@
 
 import joi from 'joi';
 import type { SessionUser } from './auth-types.js';
-import { ROLES, type Role } from './roles.js';
+import type { SessionIdentity } from './principal.js';
+import { ROLES } from './roles.js';
 
 const SUBJECT_ID_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -50,6 +51,16 @@ const v2OidcSchema = joi
     role: joi.string().valid(...ROLES),
     // Absent on a session minted before the provider was recorded.
     providerId: joi.string(),
+    // Absent on a session minted before OIDC identities were linked.
+    identityId: joi.string(),
+    // The provider's session id and subject, kept for back-channel logout.
+    // Absent when the provider sent none, and on older sessions.
+    idpSidHash: joi.string(),
+    idpSubHash: joi.string(),
+    idpIssHash: joi.string(),
+    idpClientIdHash: joi.string(),
+    // When the login completed. A back-channel logout only ends sessions at or before it.
+    issuedAt: joi.number().integer().min(0),
   })
   .required()
   .unknown(false);
@@ -66,6 +77,25 @@ function validate(schema: joi.ObjectSchema, value: unknown): ParsedObject {
   return validated.value as ParsedObject;
 }
 
+type OidcFields = Omit<Extract<SessionIdentity, { type: 'oidc' }>, 'type'>;
+
+const oidcKeys = [
+  'role',
+  'providerId',
+  'identityId',
+  'idpSidHash',
+  'idpSubHash',
+  'idpIssHash',
+  'idpClientIdHash',
+  'issuedAt',
+] as const satisfies readonly (keyof OidcFields)[];
+
+export function oidcSessionFields(source: OidcFields): OidcFields {
+  return Object.fromEntries(
+    oidcKeys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]),
+  );
+}
+
 /** Parse an already JSON-decoded session user into its typed shape. */
 function parseSessionUserValue(value: unknown): SessionUser {
   const version = (value as ParsedObject | null)?.v;
@@ -76,15 +106,9 @@ function parseSessionUserValue(value: unknown): SessionUser {
   const kind = (value as ParsedObject).kind;
   if (kind === 'oidc') {
     const oidc = validate(v2OidcSchema, value);
-    const role = oidc.role as Role | undefined;
-    const providerId = oidc.providerId as string | undefined;
     return {
       username: oidc.username as string,
-      identity: {
-        type: 'oidc',
-        ...(role === undefined ? {} : { role }),
-        ...(providerId === undefined ? {} : { providerId }),
-      },
+      identity: { type: 'oidc', ...oidcSessionFields(oidc) },
     };
   }
 
@@ -131,8 +155,7 @@ export function serializeSessionUser(user: SessionUser): string {
       v: 2,
       kind: 'oidc',
       username: user.username,
-      ...(identity.role === undefined ? {} : { role: identity.role }),
-      ...(identity.providerId === undefined ? {} : { providerId: identity.providerId }),
+      ...oidcSessionFields(identity),
     });
   }
   return JSON.stringify({
@@ -155,6 +178,10 @@ export function serializeSessionUser(user: SessionUser): string {
  * about whether the session is still valid.
  */
 export function readSessionUsername(rawUser: unknown): string | undefined {
+  return readSessionUser(rawUser)?.username;
+}
+
+function readSessionUser(rawUser: unknown): SessionUser | undefined {
   let value = rawUser;
   if (typeof rawUser === 'string') {
     try {
@@ -168,8 +195,33 @@ export function readSessionUsername(rawUser: unknown): string | undefined {
   }
 
   try {
-    return parseSessionUserValue(value).username;
+    return parseSessionUserValue(value);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The key a person's sessions are grouped under: the linked OIDC identity when
+ * the session recorded one, the username otherwise. A rename at the IdP keeps
+ * the identity, and a name handed to another subject starts a new group. The
+ * two forms are prefixed so an IdP-chosen username can never spell an identity.
+ */
+export function sessionSubjectKey(username: string, identityId?: string): string {
+  return identityId === undefined ? `user:${username}` : `identity:${identityId}`;
+}
+
+/**
+ * {@link sessionSubjectKey} of a stored session payload, for code that scans
+ * raw session rows. Undefined for anything that would not deserialize.
+ */
+export function readSessionSubjectKey(rawUser: unknown): string | undefined {
+  const user = readSessionUser(rawUser);
+  if (user === undefined) {
+    return undefined;
+  }
+  return sessionSubjectKey(
+    user.username,
+    user.identity?.type === 'oidc' ? user.identity.identityId : undefined,
+  );
 }

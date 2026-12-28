@@ -120,6 +120,10 @@
       "writableFileLabel": "Yazılabilir dosya:",
       "writesComposeFileLabel": "Compose dosyasını yazar:",
       "patchPreviewLabel": "Yama önizlemesi:",
+      "envTagLabel": "Env dosyası değişikliği:",
+      "envTagServicesLabel": "Onu kullanan hizmetler:",
+      "envTagStageOnlyHint": "Yalnızca hazırlama: drydock env dosyasını düzenler, kapsayıcıları yeniden oluşturmaz. Uygulamak için docker compose up çalıştırın.",
+      "envTagRefusedLabel": "Env dosyası güncellemesi reddedildi:",
       "previewEmptyState": "Planlanan güncelleme işlemlerini incelemek için bir önizleme çalıştırın.",
       "associatedTriggers": "İlişkili Tetikleyiciler",
       "loadingTriggers": "Tetikleyiciler yükleniyor...",
@@ -328,6 +332,50 @@
       "updateSingular": "güncelleme",
       "updatePlural": "güncellemeler"
     },
+    "volumeBrowser": {
+      "browse": "Gözat",
+      "browseTooltip": "{name} birimindeki dosyalara gözat",
+      "title": "Birim {name}",
+      "close": "Kapat",
+      "pathLabel": "Birimdeki yol",
+      "root": "Kök",
+      "columnName": "Ad",
+      "columnType": "Tür",
+      "columnSize": "Boyut",
+      "columnModified": "Değiştirilme",
+      "typeFile": "Dosya",
+      "typeDir": "Klasör",
+      "typeSymlink": "Sembolik bağlantı",
+      "typeOther": "Özel",
+      "symlinkTarget": "{target} hedefine sembolik bağlantı. Sembolik bağlantılar gösterilir ama hiçbir zaman izlenmez.",
+      "unreadable": "Bu girdi okunamıyor",
+      "empty": "Bu klasör boş.",
+      "loading": "Dosyalar yükleniyor",
+      "truncated": "Yalnızca ilk {count} girdi gösteriliyor.",
+      "downloadFile": "{name} dosyasını indir",
+      "downloadDir": "{name} klasörünü tar arşivi olarak indir",
+      "upload": "Dosya yükle",
+      "uploadTooltip": "Bu klasöre bir dosya yükle",
+      "uploading": "Dosya yükleniyor",
+      "uploaded": "{name} yüklendi",
+      "inUse": "Çalışan bir container bu birimi kullanıyor. Dosyalarını değiştirmek o container'ı bozabilir.",
+      "overwriteTitle": "Dosyanın üzerine yazılsın mı?",
+      "overwriteMessage": "{name} bu klasörde zaten var. Seçtiğin dosyayla değiştirilsin mi?",
+      "overwrite": "Üzerine yaz",
+      "tooLarge": "Bu dosya {limit} yükleme sınırından büyük.",
+      "tooLargeUnknown": "Bu dosya yükleme sınırından büyük.",
+      "notContainerized": "Birimlere gözatmak, Drydock'un kendi imajından bir yardımcı container başlatır; bu yüzden Drydock'un bu ana makinede bir container içinde çalışması gerekir. Burada çalışmıyor.",
+      "agentUnsupported": "Birimlere gözatma, bir ajan tarafından yönetilen ana makineler için henüz kullanılamıyor.",
+      "notReady": "Bu ana makinenin Docker bağlantısı henüz hazır değil. Biraz sonra tekrar dene.",
+      "permissionDenied": "Yardımcının bu yolu okuma veya yazma izni yok.",
+      "forbidden": "Birimlere gözatmak için yönetici rolü gerekir.",
+      "rateLimited": "Çok fazla birim isteği. Bir dakika bekleyip tekrar dene.",
+      "volumeNotFound": "Bu birim artık ana makinede yok.",
+      "pathNotFound": "Bu klasör artık yok.",
+      "failed": "Birime gözatılamadı: {message}",
+      "uploadFailed": "Yükleme başarısız: {message}",
+      "retry": "Tekrar dene"
+    },
     "groupDialog": {
       "title": "Container grubunu ayarla",
       "description": "{name} öğesinin bu tarayıcıda nasıl gruplandığını seçin. Bu, siz temizleyene kadar sunucu, Compose veya Swarm grubunu geçersiz kılar.",
@@ -368,6 +416,13 @@
       "fleetUpdateProgressRunning": "Şu anda güncellenen: {names}",
       "fleetUpdateProgressRunningMore": "Şu anda güncellenen: {names} ve {more} tane daha",
       "searchPlaceholder": "Ad veya görsel arayın...",
+      "searchMore": "Ara veya filtrele",
+      "kindField": "Güncelleme türü",
+      "bouncerField": "Bouncer",
+      "serverField": "Ana makine",
+      "endpointField": "Kayıt defteri uç noktası",
+      "pinnedField": "Sabitlenmiş konteynerler",
+      "fieldValue": "{field}: {value}",
       "allStatuses": "Tüm Durumlar",
       "running": "Çalışıyor",
       "stopped": "Durduruldu",
@@ -404,6 +459,7 @@
       "filtersLabel": "Filtreler",
       "filteredContainers": "{count} kapsayıcısına filtre uygulandı | {count} kapsayıcılara filtrelendi",
       "clearContainerIdFilter": "Konteyner kimliği filtresini temizle",
+      "removeFilter": "Filtreyi kaldır: {value}",
       "groupByDependencyTooltip": "Bağımlılığa göre grupla"
     },
     "stats": {
@@ -434,6 +490,12 @@
       "badgeText": "kayan etiket",
       "tooltip": "Bu etiket kayıt defteri tarafından yerinde güncellenebilir. Tam güncelleme tespiti için dd.watch.digest=true'u etkinleştirin veya tam bir semver etiketi kullanın."
     },
+    "labelLinks": {
+      "containerProvided": "{label} ({host}), konteyner tarafından sağlanan bağlantı",
+      "doc": "Belgeler",
+      "changelog": "Değişiklik günlüğü",
+      "upstream": "Upstream projesi"
+    },
     "projectLink": {
       "viewProject": "Projeyi görüntüle"
     },
@@ -453,6 +515,10 @@
       "badgeText": "Önerilen",
       "tooltip": "Mevcut en iyi kararlı semver etiketi — sabitlemeyi düşünün",
       "tooltipWithTag": "Önerilen: {tag}\n{hint}"
+    },
+    "baseImageUpdate": {
+      "label": "Temel imaj güncellemesi, yeniden derleme gerekli",
+      "tooltip": "Bu konteyner yerel olarak derlenmiş bir imaj çalıştırıyor. Temel imaj güncellemesi yalnızca bildirilir; uygulamak için imajı yeniden derleyin."
     },
     "updateInsight": {
       "tooltip": "Daha yeni sürüm mevcut: {tag}. Bu Tag sabitlendi, drydock onu otomatik olarak güncellemez."
@@ -609,6 +675,7 @@
         "waveList": "\n\nGüncelleme sırası:\n{list}",
         "cycleWarning": "\n\nUyarı: bir bağımlılık döngüsü tespit edildi ({cycles}). Döngüdeki kapsayıcılar rastgele bir sırayla güncellenebilir.",
         "unresolvedWarning": "\n\nUyarı: bazı bağımlılık etiketleri bulunamayan kapsayıcılara işaret ediyor. Bunlar atlanacaktır.",
+        "ambiguousWarning": "\n\nUyarı: {targets} o ana makinedeki birden fazla kapsayıcıyla eşleşiyor, bu yüzden bağımlılık atlanacak. Başvurunun tam olarak bir kapsayıcıyla eşleşmesi için kapsayıcılara benzersiz adlar verin.",
         "acceptLabel": "Zinciri Güncelle",
         "previewFailedTitle": "Güncelleme zinciri önizlenemiyor",
         "previewFailedDetail": "{name} için bağımlılık zinciri önizlemesi yüklenemedi.",
@@ -639,6 +706,7 @@
       "scanTriggered": "Tarama tetiklendi: {name}",
       "scanFailedTitle": "Tarama başarısız oldu: {name}",
       "scanFailedDetail": "{name} için tarama başarısız oldu",
+      "scanBusy": "Başka bir tarama veya SBOM oluşturma hâlâ çalışıyor. Birazdan tekrar deneyin.",
       "actionFailedDetail": "{name} için eylem başarısız oldu",
       "updateFailedTitle": "Güncelleme başarısız oldu: {name}",
       "deleted": "Silindi: {name}",
@@ -726,6 +794,7 @@
         "pull-failed": "İmaj indirilemedi",
         "prepare": "Güncelleme hazırlanıyor",
         "dryrun": "Deneme çalıştırması",
+        "staged": "Env dosyasında hazırlandı",
         "renamed": "Konteyner yeniden adlandırıldı",
         "new-created": "Yeni konteyner oluşturuldu",
         "old-stopped": "Eski konteyner durduruldu",
@@ -849,6 +918,8 @@
       "dependsOnCount": "{count} bağımlılığa sahip",
       "requiredByCount": "{count} kapsayıcı tarafından gerekli",
       "unresolved": "Eksik bağımlılık: {targets}",
+      "ambiguous": "Belirsiz bağımlılık: {targets} o ana makinedeki birden fazla kapsayıcıyla eşleşiyor ve atlanıyor. Tam olarak bir kapsayıcıyla eşleşmesi için kapsayıcılara benzersiz adlar verin.",
+      "controllerHost": "denetleyici",
       "dependentsNote": "{dependents}, {name} kapsayıcısına bağımlıdır ve onunla birlikte güncellenmez veya yeniden başlatılmaz. Tüm zinciri sırayla güncellemek için Bağımlılık grubunu güncelle seçeneğini kullanın. | {dependents}, {name} kapsayıcısına bağımlıdır ve onunla birlikte güncellenmez veya yeniden başlatılmaz. Tüm zinciri sırayla güncellemek için Bağımlılık grubunu güncelle seçeneğini kullanın."
     },
     "selection": {

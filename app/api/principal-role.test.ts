@@ -242,3 +242,19 @@ describe('roles for subjects an authenticator owns in bulk', () => {
     expect(resolveHumanRole(session('users.local|ghost'))).toBe('viewer');
   });
 });
+
+describe('a Basic principal that lost its subject', () => {
+  test('is never matched to a provider that owns no local subject', () => {
+    mockGetAuthenticators.mockReturnValue([
+      {
+        id: 'oidc.sso',
+        persistsSession: false,
+        grantedRole: { role: 'admin', explicit: false },
+        authenticate: () => Promise.resolve(undefined),
+      },
+      basicAuthenticator('basic.alice', 'alice', { role: 'viewer', explicit: true }),
+    ]);
+
+    expect(resolveHumanRole({ kind: 'basic', username: 'alice' } as never)).toBe('viewer');
+  });
+});

@@ -17,6 +17,8 @@ type RecordAuditEventArgs = {
   actor?: AuditEntry['actor'];
   /** The role `actor` held, recorded with an explicit actor so it can't inherit the request's. */
   actorRole?: AuditEntry['actorRole'];
+  /** The OIDC identity behind `actor`, recorded with an explicit actor for the same reason. */
+  actorIdentityId?: AuditEntry['actorIdentityId'];
 } & (
   | {
       container: {
@@ -53,6 +55,7 @@ export function recordAuditEvent({
   toVersion,
   actor,
   actorRole,
+  actorIdentityId,
 }: RecordAuditEventArgs) {
   const entry: AuditEntry = {
     id: '',
@@ -67,6 +70,7 @@ export function recordAuditEvent({
     ...(toVersion !== undefined ? { toVersion } : {}),
     ...(actor !== undefined ? { actor } : {}),
     ...(actorRole !== undefined ? { actorRole } : {}),
+    ...(actorIdentityId !== undefined ? { actorIdentityId } : {}),
   };
 
   auditStore.insertAudit(entry);

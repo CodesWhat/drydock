@@ -16,6 +16,26 @@
       "securitydigesttitle": "Заголовок зведення безпеки",
       "securitydigestbody": "Текст зведення безпеки"
     },
+    "thresholds": {
+      "all": "Усі оновлення",
+      "major": "Major і нижче",
+      "minor": "Minor і нижче",
+      "patch": "Patch і нижче",
+      "majorOnly": "Лише major",
+      "minorOnly": "Лише minor",
+      "digest": "Лише зміни digest",
+      "majorNoDigest": "Major і нижче, без digest",
+      "minorNoDigest": "Minor і нижче, без digest",
+      "patchNoDigest": "Patch і нижче, без digest",
+      "majorOnlyNoDigest": "Лише major, без digest",
+      "minorOnlyNoDigest": "Лише minor, без digest"
+    },
+    "modes": {
+      "simple": "Простий (одне на оновлення)",
+      "batch": "Пакетний (один список)",
+      "digest": "Зведення (за розкладом)",
+      "batchDigest": "Пакетний і зведення"
+    },
     "templateHelp": "Видалення шаблону відновлює вбудовані типові значення під час формування повідомлення. Шаблони не можуть бути порожніми. Редагування шаблону не змінює режим доставки сповіщень безпеки.",
     "templateUnavailable": "Цей сервер не надає цього поля шаблону.",
     "templateEmpty": "Шаблони не можуть бути порожніми. Введіть текст або явно видаліть значення з файлу.",

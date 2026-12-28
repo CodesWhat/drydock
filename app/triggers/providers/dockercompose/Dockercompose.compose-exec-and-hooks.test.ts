@@ -1785,6 +1785,9 @@ describe('Dockercompose Trigger', () => {
 
     test('skips the compose read when the container has no networks', async () => {
       const container = arrange(macSpec({}));
+      // The inline config capture reads the compose files too; this test is
+      // about the MAC read only.
+      vi.spyOn(trigger as any, 'captureInlineConfigsBeforeRemoval').mockResolvedValue(undefined);
       const readSpy = vi.spyOn(trigger, 'getComposeFileAsObject');
       mockDockerApi.createContainer.mockResolvedValue({ start: vi.fn() } as any);
 

@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "Images",
+    "boundary": "De image-lijst die deze bestandswatcher leest. Elke opslag schrijft het lijstbestand en de watcher leest het direct opnieuw in. Opmerkingen en ongewijzigde items blijven staan zoals ze zijn.",
+    "open": "Images beheren",
+    "path": "Lijstbestand: {path}",
+    "empty": "De lijst bevat geen images.",
+    "listLabel": "Images in de lijst",
+    "edit": "Bewerken",
+    "remove": "Verwijderen",
+    "confirmRemove": "{name} uit de lijst verwijderen?",
+    "add": "Image toevoegen",
+    "reload": "Wijzigingen verwerpen en opnieuw laden",
+    "conflict": "De image-lijst is gewijzigd sinds je hem laadde, dus er is niets opgeslagen. Laad opnieuw om de huidige lijst te zien voordat je weer bewerkt.",
+    "saved": "Opgeslagen. De watcher heeft de lijst opnieuw geladen.",
+    "notApplied": "Opgeslagen, maar de watcher heeft de lijst niet netjes opnieuw geladen. Controleer het bestand en de watcher-logs.",
+    "entryProblem": "Item {entry}: {message}",
+    "fields": {
+      "image": "Image-verwijzing",
+      "name": "Naam (optioneel)",
+      "nameHelp": "Geeft de container voor deze image een naam. Laat leeg om er een van de image af te leiden.",
+      "labels": "Labels (optioneel)",
+      "labelsHelp": "Eén key=value per regel, bijvoorbeeld dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Voer een image-verwijzing in.",
+      "imageSpaces": "Een image-verwijzing mag geen spaties bevatten.",
+      "labelFormat": "Schrijf elk label als key=value, één per regel."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "Het lijstbestand staat op een alleen-lezen bestandssysteem en kan hier niet worden bewerkt.",
+      "fileNotWritable": "Drydock mag het lijstbestand niet beschrijven, dus het kan hier niet worden bewerkt.",
+      "directoryNotWritable": "Drydock kan geen bestanden maken in de map van het lijstbestand, dus het kan hier niet worden bewerkt.",
+      "fileNotReplaceable": "Het lijstbestand is in gebruik en kan niet worden vervangen, dus het kan hier niet worden bewerkt.",
+      "fileMissing": "Het lijstbestand bestaat nog niet. Maak het buiten Drydock aan voordat je bewerkt.",
+      "fileTooLarge": "Het lijstbestand is te groot om hier te bewerken.",
+      "fileInvalid": "Het lijstbestand is ongeldig en kan hier niet worden bewerkt. Los de onderstaande problemen op in het bestand.",
+      "other": "Het lijstbestand kan hier niet worden bewerkt."
+    },
+    "errors": {
+      "notFound": "Geen bestandswatcher heeft deze naam.",
+      "accessDenied": "Je sessie is niet gemachtigd om deze lijst te bewerken.",
+      "recoveryAssurance": "Je bent ingelogd met een herstelcode en kunt daarom de configuratie niet wijzigen. Log in met een code uit je authenticator-app.",
+      "apiUnavailable": "Deze server biedt de editor voor image-lijsten niet aan.",
+      "rateLimited": "Te veel editorverzoeken. Wacht een minuut voordat je opnieuw laadt.",
+      "loadFailed": "De image-lijst kon niet worden geladen. Er zijn geen wijzigingen verstuurd.",
+      "saveUncertain": "Het resultaat van het opslaan kon niet worden bevestigd. Laad opnieuw voordat je nog een wijziging doorvoert."
+    }
+  }
+}

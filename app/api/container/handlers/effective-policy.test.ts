@@ -146,7 +146,7 @@ describe('GET /containers/:id/effective-policy', () => {
   test('is 404 for a container that does not exist', async () => {
     const result = await get('missing');
     expect(result.status).toBe(404);
-    expect(result.body).toEqual({ error: 'Container not found' });
+    expect(result.body).toEqual({ error: 'Container not found', code: 'not-found' });
   });
 
   test('a read key can fetch it and a key without read cannot', async () => {

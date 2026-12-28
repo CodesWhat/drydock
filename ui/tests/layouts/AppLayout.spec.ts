@@ -51,9 +51,10 @@ vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
 }));
 
+const mobile = vi.hoisted(() => ({ __v_isRef: true, value: false }));
 vi.mock('@/composables/useBreakpoints', () => ({
   useBreakpoints: () => ({
-    isMobile: { __v_isRef: true, value: false },
+    isMobile: mobile,
     windowNarrow: { __v_isRef: true, value: false },
   }),
 }));
@@ -133,6 +134,7 @@ function mountLayout(stubs: Record<string, unknown> = {}) {
     global: {
       stubs: {
         RouterLink: true,
+        AppButton: false,
         RouterView: true,
         NotificationBell: true,
         ThemeToggle: true,
@@ -150,9 +152,11 @@ describe('AppLayout', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mobile.value = false;
     mockRoute.path = '/';
     setI18nLocale('en');
     localStorage.clear();
+    sessionStorage.clear();
     mockFetch = vi.fn();
     vi.stubGlobal('fetch', mockFetch);
     mockGetAllContainers.mockResolvedValue([]);
@@ -451,8 +455,8 @@ describe('AppLayout', () => {
         setI18nLocale(locale);
         await flushPromises();
 
-        expect(wrapper.get('header nav > span.font-medium').text()).toBe(
-          i18n.global.t('appShell.layout.nav.dashboard'),
+        expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(
+          i18n.global.t('appShell.layout.nav.activity'),
         );
         expect(wrapper.get('.user-menu-wrapper .truncate').text()).toBe(user);
         expect(mockGetUser).toHaveBeenCalledTimes(1);
@@ -481,33 +485,145 @@ describe('AppLayout', () => {
     });
   });
 
+  describe('page shortcuts', () => {
+    afterEach(() => {
+      setCurrentAuthority(undefined);
+      Object.assign(mockRoute, { query: {} });
+    });
+
+    async function mountPage(path: string) {
+      mockRoute.path = path;
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      return wrapper;
+    }
+
+    const menuFor = (wrapper: VueWrapper) =>
+      wrapper.get('details:has(summary[aria-label="Page shortcuts"])');
+
+    it.each([
+      ['/notifications', 'Failed deliveries', '/notifications/outbox?status=dead-letter'],
+      ['/triggers', 'Failed deliveries', '/notifications/outbox?status=dead-letter'],
+      ['/watchers', 'Registries', '/registries'],
+      ['/registries', 'Watchers', '/watchers'],
+      ['/security', 'Images', '/images'],
+      ['/images', 'Security', '/security'],
+      ['/config', 'Auth', '/auth'],
+      ['/config', 'API Explorer', '/api-explorer'],
+      ['/auth', 'Profile', '/config?tab=profile'],
+    ])('offers %s a %s shortcut', async (path, label, destination) => {
+      const wrapper = await mountPage(path);
+      const menu = menuFor(wrapper);
+      menu.element.setAttribute('open', '');
+      const button = menu.findAll('button').find((option) => option.text() === label);
+      expect(button).toBeDefined();
+      await button!.trigger('click');
+      expect(mockRouterPush).toHaveBeenCalledWith(destination);
+      expect(menu.element.hasAttribute('open')).toBe(false);
+    });
+
+    it.each([
+      { role: 'admin', scopes: ['read', 'admin'], seesPolicies: true },
+      { role: 'viewer', scopes: ['read'], seesPolicies: false },
+    ])('offers approval shortcuts for a $role', async ({ role, scopes, seesPolicies }) => {
+      setCurrentAuthority({ role, scopes });
+      const wrapper = await mountPage('/approvals');
+      const menu = menuFor(wrapper);
+      const labels = menu.findAll('button').map((button) => button.text());
+      expect(labels).toEqual(
+        seesPolicies ? ['Group policies', 'Audit', 'Containers'] : ['Audit', 'Containers'],
+      );
+      if (seesPolicies) {
+        await menu.get('button').trigger('click');
+        expect(mockRouterPush).toHaveBeenCalledWith('/config?tab=groupPolicies');
+      }
+    });
+
+    it('offers an operator their keys from API Explorer', async () => {
+      setCurrentAuthority({ role: 'operator', scopes: ['read'] });
+      const wrapper = await mountPage('/api-explorer');
+      const button = menuFor(wrapper).get('button');
+      expect(button.text()).toBe('API Keys');
+      await button.trigger('click');
+      expect(mockRouterPush).toHaveBeenCalledWith('/config?tab=apiKeys');
+    });
+
+    it('has no key shortcut for a viewer in API Explorer', async () => {
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      const wrapper = await mountPage('/api-explorer');
+      expect(wrapper.find('summary[aria-label="Page shortcuts"]').exists()).toBe(false);
+    });
+
+    it.each([
+      ['apiKeys', 'API Keys'],
+      ['appearance', 'Appearance'],
+    ])('titles the %s settings tab', async (tab, title) => {
+      Object.assign(mockRoute, { query: { tab } });
+      const wrapper = await mountPage('/config');
+      expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(title);
+    });
+
+    it('dismisses an open menu outside and returns focus to its summary on Escape', async () => {
+      const wrapper = await mountPage('/watchers');
+      document.body.appendChild(wrapper.element);
+      const menu = menuFor(wrapper);
+      const summary = menu.get('summary');
+      try {
+        menu.element.setAttribute('open', '');
+        await menu.get('button').trigger('pointerdown');
+        expect(menu.element.hasAttribute('open')).toBe(true);
+        await wrapper.get('main').trigger('pointerdown');
+        expect(menu.element.hasAttribute('open')).toBe(false);
+
+        menu.element.setAttribute('open', '');
+        await menu.get('button').trigger('keydown', { key: 'Escape' });
+        expect(menu.element.hasAttribute('open')).toBe(false);
+        expect(document.activeElement).toBe(summary.element);
+      } finally {
+        wrapper.element.remove();
+      }
+    });
+  });
+
   describe('layout spacing', () => {
-    it('lists Fleet Health as its own top-level nav item (#1686)', async () => {
+    it('opens fleet health from the grouped Fleet entry', async () => {
       const wrapper = mountLayout();
       mountedWrappers.push(wrapper);
       await flushPromises();
 
       const navItem = wrapper
         .findAll('.nav-item-wrapper')
-        .find((candidate) => candidate.text().includes('Fleet Health'));
+        .find((candidate) => candidate.text().includes('Fleet'));
 
       expect(navItem).toBeDefined();
       await navItem?.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith('/fleet');
     });
 
-    it('labels the notification delivery queue as Outbox with an outbox icon', async () => {
-      const wrapper = mountLayout();
-      mountedWrappers.push(wrapper);
-      await flushPromises();
-
-      const navItem = wrapper
-        .findAll('.nav-item-wrapper')
-        .find((candidate) => candidate.text().includes('Outbox'));
-
-      expect(navItem).toBeDefined();
-      expect(navItem?.text()).not.toContain('Notification outbox');
-      expect(navItem?.find('.app-icon-stub').attributes('data-icon')).toBe('outbox');
+    it.each([
+      ['/notifications/outbox', 'Activity', 'Outbox'],
+      ['/agents', 'Fleet', 'Agents'],
+      ['/images', 'Inventory', 'Images'],
+      ['/triggers', 'Automation', 'Triggers'],
+      ['/containers/abc123/logs', 'Activity', 'System Logs'],
+    ])('groups %s and marks the active tab', async (path, group, tab) => {
+      const previous = mockRoute.path;
+      mockRoute.path = path;
+      try {
+        const wrapper = mountLayout();
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+        expect(wrapper.get('aside nav [aria-current]').text()).toContain(group);
+        expect(wrapper.get('.workspace-tabs [aria-current]').text()).toBe(tab);
+        expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(group);
+        const menu = wrapper.get('details');
+        menu.element.setAttribute('open', '');
+        await menu.trigger('keydown', { key: 'Escape' });
+        expect(menu.element.hasAttribute('open')).toBe(false);
+      } finally {
+        mockRoute.path = previous;
+      }
     });
 
     it('applies asymmetric horizontal padding on main: ps-6 start, pe-[9px] end', async () => {
@@ -634,6 +750,60 @@ describe('AppLayout', () => {
       expect(navRoutes(wrapper)).not.toContain('/config');
       expect(navRoutes(wrapper)).toContain('/containers');
       expect((wrapper.vm as unknown as { roleLabel: string }).roleLabel).toBe('Viewer');
+    });
+
+    describe('API keys entry in the user menu', () => {
+      async function openUserMenu() {
+        const wrapper = mountLayout({ AppButton: false });
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+        await wrapper.get('button[aria-label="User menu"]').trigger('click');
+        return wrapper;
+      }
+
+      it('gives an operator a way to their own keys, since they have no settings entry', async () => {
+        setCurrentAuthority({
+          role: 'operator',
+          scopes: ['read', 'containers:watch', 'containers:update'],
+        });
+        const wrapper = await openUserMenu();
+        expect(navRoutes(wrapper)).not.toContain('/config');
+
+        const item = wrapper.get('[data-testid="user-menu-api-keys"]');
+        expect(item.text()).toBe('API Keys');
+        await item.trigger('click');
+        expect(mockRouterPush).toHaveBeenCalledWith({
+          path: '/config',
+          query: { tab: 'apiKeys' },
+        });
+      });
+
+      it.each([
+        ['a viewer', { role: 'viewer', scopes: ['read'] }],
+        [
+          'an admin, who has the settings entry',
+          { role: 'admin', scopes: ['read', 'admin', 'api-keys:manage'] },
+        ],
+      ])('is not offered to %s', async (_label, authority) => {
+        setCurrentAuthority(authority);
+        const wrapper = await openUserMenu();
+        expect(wrapper.find('[data-testid="user-menu-api-keys"]').exists()).toBe(false);
+      });
+    });
+
+    it('keeps the API explorer in the nav for a viewer, who can read the API', async () => {
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+
+      expect(navRoutes(wrapper)).toContain('/api-explorer');
+      const navItem = wrapper
+        .findAll('.nav-item-wrapper')
+        .find((candidate) => candidate.text().includes('API Explorer'));
+      expect(navItem).toBeDefined();
+      await navItem?.trigger('click');
+      expect(mockRouterPush).toHaveBeenCalledWith('/api-explorer');
     });
 
     it('keeps the settings entry for an admin and when the role is unknown', async () => {
@@ -1017,6 +1187,33 @@ describe('AppLayout', () => {
     expect(wrapper.find('[data-testid="sha-hash-deprecation-banner"]').exists()).toBe(false);
   });
 
+  it.each([{ keys: [] }, { keys: ['dd.trigger.include'] }])(
+    'routes Trivy to worker guidance independently of labels %j',
+    async ({ keys }) => {
+      mockGetServer.mockResolvedValue({
+        compatibility: {
+          legacyInputs: {
+            total: 1 + keys.length,
+            env: { total: 1, keys: ['DD_SECURITY_SCANNER=trivy'] },
+            label: { total: keys.length, keys },
+          },
+        },
+      });
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const scanner = wrapper.get('[data-testid="scanner-deprecation-banner"]');
+      expect(scanner.text()).toContain('Trivy');
+      expect(scanner.get('a').attributes('href')).toContain('#bundled-trivy-cosign');
+      const legacy = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
+      expect(legacy.exists()).toBe(keys.length > 0);
+      if (keys.length) {
+        expect(legacy.text()).toContain(keys[0]);
+        expect(legacy.text()).not.toContain('DD_SECURITY_SCANNER');
+      }
+    },
+  );
+
   it('shows a legacy trigger env banner with truncated key preview', async () => {
     mockGetServer.mockResolvedValue({
       compatibility: {
@@ -1046,8 +1243,8 @@ describe('AppLayout', () => {
 
     const banner = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('20 legacy trigger inputs detected');
-    expect(banner.text()).toContain('Env keys (20):');
+    expect(banner.text()).toContain('8 legacy trigger inputs detected');
+    expect(banner.text()).toContain('Env keys (8):');
     expect(banner.text()).toContain('DD_TRIGGER_DOCKER_LOCAL_AUTO');
     expect(banner.text()).toContain('(+2 more)');
     expect(banner.text()).toContain('DD_ACTION_*');
@@ -1077,8 +1274,8 @@ describe('AppLayout', () => {
     await flushPromises();
 
     const banner = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
-    expect(banner.text()).toContain('2 Legacy-Konfigurationsaliasse erkannt');
-    expect(banner.text()).not.toContain('2 legacy trigger inputs detected');
+    expect(banner.text()).toContain('1 Legacy-Konfigurationsalias erkannt');
+    expect(banner.text()).not.toContain('1 legacy trigger input detected');
   });
 
   it('shows consolidated legacy config banner when only labels are detected', async () => {
@@ -1101,8 +1298,8 @@ describe('AppLayout', () => {
 
     const banner = wrapper.find('[data-testid="legacy-config-deprecation-banner"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('3 legacy trigger inputs detected');
-    expect(banner.text()).toContain('Label keys (3):');
+    expect(banner.text()).toContain('2 legacy trigger inputs detected');
+    expect(banner.text()).toContain('Label keys (2):');
     expect(banner.text()).toContain('dd.trigger.include');
   });
 
@@ -1127,7 +1324,7 @@ describe('AppLayout', () => {
 
     const banner = wrapper.find('[data-testid="legacy-api-path-deprecation-banner"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain('7 requests to the removed API path detected');
+    expect(banner.text()).toContain('Unversioned API requests (7)');
     expect(banner.text()).toContain('/api/containers');
     expect(banner.text()).toContain('/api/*');
     expect(banner.text()).toContain('410');
@@ -1250,7 +1447,7 @@ describe('AppLayout', () => {
       },
     });
 
-    const wrapper = mountLayout();
+    const wrapper = mountLayout({ AppButton: true });
     mountedWrappers.push(wrapper);
     await flushPromises();
 
@@ -1661,6 +1858,37 @@ describe('AppLayout', () => {
 
       expect((wrapper.vm as unknown as { isMobileMenuOpen: boolean }).isMobileMenuOpen).toBe(false);
       expect((wrapper.vm as unknown as { showSearch: boolean }).showSearch).toBe(true);
+    });
+
+    it('returns focus to the menu button when the drawer closes to show search', async () => {
+      mobile.value = true;
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const menu = wrapper.get('header button[aria-label="Open menu"]');
+      expect(wrapper.get('aside').attributes('inert')).toBeDefined();
+      await menu.trigger('click');
+      expect(wrapper.get('aside').attributes('inert')).toBeUndefined();
+      const focus = vi.spyOn(menu.element as HTMLButtonElement, 'focus');
+      await wrapper.get('aside button[aria-label="Search"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.get('aside').attributes('inert')).toBeDefined();
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(focus).toHaveBeenCalledOnce();
+    });
+
+    it('returns focus to the sidebar search control after Escape', async () => {
+      const wrapper = mountLayout();
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const trigger = wrapper.get('aside button[aria-label="Search"]');
+      const focus = vi.spyOn(trigger.element as HTMLButtonElement, 'focus');
+      await trigger.trigger('click');
+      await flushPromises();
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(focus).toHaveBeenCalledOnce();
     });
 
     it('pressing Escape closes the search overlay via the shortcuts composable', async () => {

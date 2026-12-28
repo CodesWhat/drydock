@@ -178,7 +178,7 @@ describe('Backup Router', () => {
       handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return backups for existing container', () => {
@@ -268,6 +268,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(428);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Confirmation required: X-DD-Confirm-Action=container-rollback',
+        code: 'precondition-required',
       });
     });
 
@@ -280,7 +281,7 @@ describe('Backup Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('should return 404 when no backups found', async () => {
@@ -295,6 +296,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No backups found'),
+        code: 'not-found',
       });
     });
 
@@ -309,7 +311,10 @@ describe('Backup Router', () => {
 
       expect(mockGetBackup).toHaveBeenCalledWith('missing-backup');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Backup not found for this container' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Backup not found for this container',
+        code: 'not-found',
+      });
     });
 
     test('should return 404 when backupId belongs to another container', async () => {
@@ -323,7 +328,10 @@ describe('Backup Router', () => {
 
       expect(mockGetBackup).toHaveBeenCalledWith('b2');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Backup not found for this container' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Backup not found for this container',
+        code: 'not-found',
+      });
     });
 
     test('should reject an explicit backupId from a same-named sibling identity before pull', async () => {
@@ -355,7 +363,10 @@ describe('Backup Router', () => {
       });
       expect(mockGetState).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Backup not found for this container' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Backup not found for this container',
+        code: 'not-found',
+      });
     });
 
     test('should reject a legacy backup that carries no identity key', async () => {
@@ -410,6 +421,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -450,6 +462,7 @@ describe('Backup Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error:
           'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+        code: 'conflict',
       });
     });
 
@@ -545,6 +558,7 @@ describe('Backup Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error:
           'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+        code: 'conflict',
       });
     });
 
@@ -574,6 +588,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -603,6 +618,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(404);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining('No docker trigger found'),
+        code: 'not-found',
       });
     });
 
@@ -632,6 +648,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining("container's agent connection"),
+        code: 'not-implemented',
       });
     });
 
@@ -671,6 +688,7 @@ describe('Backup Router', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: expect.stringContaining("container's agent connection"),
+        code: 'not-implemented',
       });
     });
 
@@ -931,6 +949,7 @@ describe('Backup Router', () => {
         expect(res.status).toHaveBeenCalledWith(404);
         expect(res.json).toHaveBeenCalledWith({
           error: expect.stringContaining('No backups found'),
+          code: 'not-found',
         });
       });
 
@@ -948,7 +967,10 @@ describe('Backup Router', () => {
 
         expect(trigger.pullImage).not.toHaveBeenCalled();
         expect(res.status).toHaveBeenCalledWith(404);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Backup not found for this container' });
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'Backup not found for this container',
+          code: 'not-found',
+        });
       });
 
       test('the container backup listing hides backups of a different image', () => {
@@ -969,7 +991,10 @@ describe('Backup Router', () => {
       await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container actions are disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container actions are disabled',
+        code: 'forbidden',
+      });
       expect(mockGetContainer).not.toHaveBeenCalled();
       expect(mockInsertOperation).not.toHaveBeenCalled();
     });
@@ -1405,6 +1430,7 @@ describe('Backup Router', () => {
         error: expect.stringContaining(
           'Cannot roll back library/nginx:1.24 to an immutable reference',
         ),
+        code: 'conflict',
       });
     });
 
@@ -1455,6 +1481,7 @@ describe('Backup Router', () => {
         error: expect.stringContaining(
           'Cannot roll back library/nginx:latest to an immutable reference',
         ),
+        code: 'conflict',
       });
     });
 
@@ -1797,6 +1824,48 @@ describe('Backup Router', () => {
       });
     });
 
+    test('restores a named backup whose image name the container registry resolves', async () => {
+      const handler = getHandler('post', '/:id/rollback');
+      const selectedBackup = {
+        id: 'b2',
+        containerName: 'nginx',
+        containerIdentityKey: '::local::nginx',
+        imageName: 'registry-1.docker.io/library/nginx',
+        imageTag: '1.25',
+      };
+      mockGetContainer.mockReturnValue({
+        id: 'c1',
+        name: 'nginx',
+        watcher: 'local',
+        image: { registry: { name: 'hub' }, name: 'library/nginx' },
+      });
+      mockGetBackup.mockReturnValue(selectedBackup);
+      const trigger = {
+        type: 'docker',
+        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        pullImage: vi.fn().mockResolvedValue(undefined),
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+        recreateContainer: vi.fn().mockResolvedValue(undefined),
+      };
+      mockGetState.mockReturnValue({
+        trigger: { 'docker.default': trigger },
+        registry: {
+          hub: {
+            getAuthPull: vi.fn().mockResolvedValue({}),
+            getImageFullName: vi.fn((_image, tag) => `registry-1.docker.io/library/nginx:${tag}`),
+          },
+        },
+      });
+
+      const res = createMockResponse();
+      await handler(createMockRequest({ params: { id: 'c1' }, body: { backupId: 'b2' } }), res);
+
+      expect(trigger.recreateContainer).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
     test('should roll back without registry credentials when the named registry does not serve the image', async () => {
       const handler = getHandler('post', '/:id/rollback');
       const container = {
@@ -1973,7 +2042,10 @@ describe('Backup Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found in Docker' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container not found in Docker',
+        code: 'internal-error',
+      });
     });
 
     test('should return 500 when rollback fails', async () => {
@@ -2008,7 +2080,10 @@ describe('Backup Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
 
     test('should stringify non-Error rollback failures', async () => {
@@ -2043,7 +2118,10 @@ describe('Backup Router', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
 
     test('cleans up an orphaned candidate attached to a recreateContainer failure', async () => {
@@ -2093,7 +2171,10 @@ describe('Backup Router', () => {
       expect(orphanCandidate.stop).toHaveBeenCalledTimes(1);
       expect(orphanCandidate.remove).toHaveBeenCalledWith({ force: true });
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
 
     test('warns but still reports rollback error when orphaned-candidate cleanup itself fails', async () => {
@@ -2147,7 +2228,10 @@ describe('Backup Router', () => {
         'Unable to remove orphaned replacement container nginx (remove exploded as string)',
       );
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
 
     test('recovers the orphan through the REAL Docker.recreateContainer create-then-start path when start fails', async () => {
@@ -2204,7 +2288,10 @@ describe('Backup Router', () => {
       expect(newContainerHandle.stop).toHaveBeenCalledTimes(1);
       expect(newContainerHandle.remove).toHaveBeenCalledWith({ force: true });
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to complete container action' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to complete container action',
+        code: 'internal-error',
+      });
     });
   });
 

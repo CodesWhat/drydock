@@ -35,6 +35,7 @@
       "sortDirectionDescending": "排序方向：降序"
     },
     "detailPanel": {
+      "width": "宽度",
       "openFullPage": "打开全页视图",
       "closePanel": "关闭详情面板",
       "ariaLabel": "详情面板",

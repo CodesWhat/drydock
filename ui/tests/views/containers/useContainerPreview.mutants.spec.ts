@@ -6,7 +6,10 @@ const { previewContainer, toastError } = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock('@/services/preview', () => ({ previewContainer }));
+vi.mock('@/services/preview', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/preview')>()),
+  previewContainer,
+}));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ error: toastError }) }));
 
@@ -51,6 +54,25 @@ describe('useContainerPreview mutant killers', () => {
       ['willWrite', { willWrite: false }, { files: [], willWrite: false }],
     ])('is not null when only %s is present', async (_name, compose, expected) => {
       expect(await composeFor(compose)).toStrictEqual(expected);
+    });
+
+    it('is not null when only a resolved env-file change is present', async () => {
+      const envTag = {
+        ok: true,
+        summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+        variable: 'TAG',
+        envFile: '/stack/.env',
+        currentValue: '1.0.0',
+        nextValue: '1.1.0',
+        services: ['app'],
+      };
+      expect(await composeFor({ envTag })).toStrictEqual({ files: [], envTag });
+    });
+
+    it('is not null when only an env-file refusal is present, and drops a malformed one', async () => {
+      const envTag = { ok: false, code: 'variable-not-in-env-file', reason: 'TAG is missing' };
+      expect(await composeFor({ envTag })).toStrictEqual({ files: [], envTag });
+      expect(await composeFor({ envTag: { ok: false } })).toBeNull();
     });
 
     it('is null when every field is empty or the wrong type', async () => {

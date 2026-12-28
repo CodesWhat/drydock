@@ -1,9 +1,11 @@
 import { STATUS_CODES } from 'node:http';
 import type { Response } from 'express';
+import { type ApiErrorCode, defaultErrorCodeForStatus } from './error-codes.js';
 
 type ErrorDetails = Record<string, unknown>;
 
 type SendErrorResponseOptions = {
+  code?: ApiErrorCode;
   details?: ErrorDetails;
   message?: string;
 };
@@ -22,10 +24,11 @@ export function sendErrorResponse(
   statusCode: number,
   messageOrOptions?: SendErrorResponseOptions | string | undefined,
 ): void {
-  const { details, message } = normalizeSendErrorResponseOptions(messageOrOptions);
+  const { code, details, message } = normalizeSendErrorResponseOptions(messageOrOptions);
   const resolvedMessage = message ?? STATUS_CODES[statusCode] ?? 'Error';
   res.status(statusCode).json({
     error: resolvedMessage,
+    code: code ?? defaultErrorCodeForStatus(statusCode),
     ...(details ? { details } : {}),
   });
 }

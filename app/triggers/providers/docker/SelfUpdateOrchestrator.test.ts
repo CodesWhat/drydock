@@ -511,7 +511,7 @@ describe('SelfUpdateOrchestrator', () => {
           'DD_SELF_UPDATE_OLD_CONTAINER_NAME=drydock',
         ]),
         HostConfig: {
-          AutoRemove: true,
+          RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
           Binds: ['/var/run/docker.sock:/var/run/docker.sock'],
         },
       }),

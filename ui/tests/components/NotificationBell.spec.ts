@@ -229,9 +229,10 @@ describe('NotificationBell', () => {
     const wrapper = factory();
     await flushPromises();
     await openBell(wrapper);
-    const className = findDropdown(wrapper).attributes('class');
-    expect(className).toContain('w-[calc(100vw-1rem)]');
-    expect(className).toContain('max-w-[380px]');
+    const style = (findDropdown(wrapper).element as HTMLElement).style;
+    expect(style.width).toContain('380px');
+    expect(style.width).toMatch(/100vw - 16px|-16px \+ 100vw/);
+    expect(style.position).toBe('fixed');
   });
 
   it('closes dropdown on second click', async () => {
@@ -379,6 +380,18 @@ describe('NotificationBell', () => {
     const rows = findEntryBodyButtons(wrapper);
     await rows[0].trigger('click');
     await nextTick();
+    expect(findDropdown(wrapper).exists()).toBe(false);
+  });
+
+  it('opens failed deliveries and closes the bell', async () => {
+    const wrapper = factory();
+    await flushPromises();
+    await openBell(wrapper);
+    await wrapper.get('[data-test="failed-deliveries"]').trigger('click');
+    expect(mockPush).toHaveBeenCalledWith({
+      path: '/notifications/outbox',
+      query: { status: 'dead-letter' },
+    });
     expect(findDropdown(wrapper).exists()).toBe(false);
   });
 
@@ -531,7 +544,7 @@ describe('NotificationBell', () => {
   });
 
   describe('lifecycle event subscriptions', () => {
-    it('triggers debounced fetchEntries on dd:sse-update-operation-changed', async () => {
+    it('triggers debounced fetchEntries on update-operation-changed', async () => {
       vi.useFakeTimers();
       try {
         factory();
@@ -550,7 +563,7 @@ describe('NotificationBell', () => {
       }
     });
 
-    it('triggers debounced fetchEntries on dd:sse-update-applied', async () => {
+    it('triggers debounced fetchEntries on update-applied', async () => {
       vi.useFakeTimers();
       try {
         factory();
@@ -590,7 +603,7 @@ describe('NotificationBell', () => {
       }
     });
 
-    it('removes dd:sse-update-operation-changed listener on unmount', async () => {
+    it('removes update-operation-changed listener on unmount', async () => {
       vi.useFakeTimers();
       try {
         const wrapper = factory();
@@ -608,7 +621,7 @@ describe('NotificationBell', () => {
       }
     });
 
-    it('removes dd:sse-update-applied listener on unmount', async () => {
+    it('removes update-applied listener on unmount', async () => {
       vi.useFakeTimers();
       try {
         const wrapper = factory();

@@ -1,6 +1,8 @@
 import { HttpResponse, http } from 'msw';
+import { demoApi } from '../data/openapi';
 
 export const appHandlers = [
+  http.get('/api/v1/openapi.json', () => HttpResponse.json(demoApi)),
   http.get('/api/v1/app', () =>
     HttpResponse.json({
       name: 'Drydock',

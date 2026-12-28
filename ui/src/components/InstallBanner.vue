@@ -9,18 +9,6 @@ import { useInstallPrompt } from '@/composables/useInstallPrompt';
 // who dismissed the old copy.
 const DISMISS_STORAGE_KEY = 'dd-banner-pwa-install-v1';
 
-// Overrides AnnouncementBanner's own `fixed` positioning so multiple banners
-// stack as normal flex items inside AppLayout's shared banner rail, matching
-// the other AnnouncementBanner usages there.
-const stackedBannerInlineStyle = {
-  position: 'static',
-  top: 'auto',
-  left: 'auto',
-  translate: 'none',
-  width: '100%',
-  maxWidth: 'none',
-};
-
 const { t } = useI18n();
 
 const installPrompt = useInstallPrompt();
@@ -47,7 +35,6 @@ async function handleInstall() {
     icon="updates"
     :title="t('appShell.banners.installTitle')"
     :action-label="t('appShell.banners.installAction')"
-    :style="stackedBannerInlineStyle"
     @action="handleInstall"
     @dismiss="dismissal.dismissPermanently">
     {{ t('appShell.banners.installBody') }}

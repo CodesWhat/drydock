@@ -35,15 +35,12 @@ export function normalizeHash(rawHash: string): string {
   return rawHash.trim();
 }
 
-function parsePositiveInteger(raw: string): number | undefined {
+function parseBoundedInteger(raw: string, min: number, max: number): number | undefined {
   if (!/^\d+$/.test(raw)) {
     return undefined;
   }
   const parsed = Number.parseInt(raw, 10);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    return undefined;
-  }
-  return parsed;
+  return isInRange(parsed, min, max) ? parsed : undefined;
 }
 
 function isInRange(value: number, min: number, max: number): boolean {
@@ -51,33 +48,18 @@ function isInRange(value: number, min: number, max: number): boolean {
 }
 
 function decodeBase64(raw: string): Buffer | undefined {
-  if (raw.length === 0) {
-    return undefined;
-  }
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(raw)) {
     return undefined;
   }
 
   const normalized = raw.replaceAll('-', '+').replaceAll('_', '/');
-  const firstPaddingIndex = normalized.indexOf('=');
-  if (firstPaddingIndex !== -1) {
-    if (!/^=+$/.test(normalized.substring(firstPaddingIndex)) || normalized.length % 4 !== 0) {
-      return undefined;
-    }
-  } else if (normalized.length % 4 === 1) {
+  const remainder = normalized.length % 4;
+  // Padded input must fill whole quads; unpadded input can't leave a lone trailing character.
+  if (normalized.includes('=') ? remainder !== 0 : remainder === 1) {
     return undefined;
   }
 
-  const padded =
-    firstPaddingIndex === -1
-      ? normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=')
-      : normalized;
-  const decoded = Buffer.from(padded, 'base64');
-  if (decoded.length === 0) {
-    return undefined;
-  }
-
-  return decoded;
+  return Buffer.from(normalized, 'base64');
 }
 
 function parseArgon2Parameters(
@@ -85,79 +67,33 @@ function parseArgon2Parameters(
   rawPasses: string,
   rawParallelism: string,
 ): Argon2Parameters | undefined {
-  const memory = parsePositiveInteger(rawMemory);
-  const passes = parsePositiveInteger(rawPasses);
-  const parallelism = parsePositiveInteger(rawParallelism);
+  const memory = parseBoundedInteger(rawMemory, MIN_ARGON2_MEMORY, MAX_ARGON2_MEMORY);
+  const passes = parseBoundedInteger(rawPasses, MIN_ARGON2_PASSES, MAX_ARGON2_PASSES);
+  const parallelism = parseBoundedInteger(
+    rawParallelism,
+    MIN_ARGON2_PARALLELISM,
+    MAX_ARGON2_PARALLELISM,
+  );
 
   if (memory === undefined || passes === undefined || parallelism === undefined) {
-    return undefined;
-  }
-
-  if (!isInRange(memory, MIN_ARGON2_MEMORY, MAX_ARGON2_MEMORY)) {
-    return undefined;
-  }
-  if (!isInRange(passes, MIN_ARGON2_PASSES, MAX_ARGON2_PASSES)) {
-    return undefined;
-  }
-  if (!isInRange(parallelism, MIN_ARGON2_PARALLELISM, MAX_ARGON2_PARALLELISM)) {
     return undefined;
   }
 
   return { memory, passes, parallelism };
 }
 
-// m=memory, t=time/passes, p=parallelism
-const PHC_ARGON2_PARAMETER_KEYS = ['m', 't', 'p'] as const;
-type PhcArgon2ParameterKey = (typeof PHC_ARGON2_PARAMETER_KEYS)[number];
-
-function isPhcArgon2ParameterKey(key: string): key is PhcArgon2ParameterKey {
-  return PHC_ARGON2_PARAMETER_KEYS.includes(key as PhcArgon2ParameterKey);
-}
-
-function parsePhcArgon2ParameterEntry(
-  entry: string,
-): { key: PhcArgon2ParameterKey; value: string } | undefined {
-  const parts = entry.split('=');
-  if (parts.length !== 2) {
-    return undefined;
-  }
-
-  const [key, value] = parts;
-  if (value === undefined || !isPhcArgon2ParameterKey(key)) {
-    return undefined;
-  }
-
-  return { key, value };
-}
+// Entries sorted by key read m (memory), p (parallelism), t (passes). Exactly the three
+// keys, once each, digits only: anything else (a missing, repeated or unknown key, an
+// empty or non-numeric value) misses the pattern.
+const PHC_ARGON2_SORTED_PARAMETERS = /^m=(\d+),p=(\d+),t=(\d+)$/;
 
 function parsePhcArgon2Parameters(rawParameters: string): Argon2Parameters | undefined {
-  const entries = rawParameters.split(',');
-  if (entries.length !== PHC_ARGON2_PARAMETER_KEYS.length) {
+  const match = PHC_ARGON2_SORTED_PARAMETERS.exec(rawParameters.split(',').sort().join(','));
+  if (!match) {
     return undefined;
   }
 
-  const parameters: Partial<Record<PhcArgon2ParameterKey, string>> = {};
-
-  for (const entry of entries) {
-    const parsed = parsePhcArgon2ParameterEntry(entry);
-    if (!parsed) {
-      return undefined;
-    }
-
-    if (parameters[parsed.key] !== undefined) {
-      return undefined;
-    }
-
-    parameters[parsed.key] = parsed.value;
-  }
-
-  const rawMemory = parameters.m;
-  const rawPasses = parameters.t;
-  const rawParallelism = parameters.p;
-  if (!rawMemory || !rawPasses || !rawParallelism) {
-    return undefined;
-  }
-
+  const [, rawMemory, rawParallelism, rawPasses] = match;
   return parseArgon2Parameters(rawMemory, rawPasses, rawParallelism);
 }
 
@@ -238,13 +174,7 @@ function deriveArgon2Password(password: string, parsedHash: ParsedArgon2Hash): P
   });
 }
 
-async function verifyArgon2Password(password: string, encodedHash: string): Promise<boolean> {
-  const parsed = parseArgon2Hash(encodedHash);
-  /* v8 ignore next 3 -- verifyPassword validates the normalized hash before dispatch. */
-  if (!parsed) {
-    return false;
-  }
-
+async function verifyArgon2Password(password: string, parsed: ParsedArgon2Hash): Promise<boolean> {
   try {
     const derived = await deriveArgon2Password(password, parsed);
     return timingSafeEqual(derived, parsed.hash);
@@ -254,8 +184,8 @@ async function verifyArgon2Password(password: string, encodedHash: string): Prom
 }
 
 export async function verifyPassword(password: string, encodedHash: string): Promise<boolean> {
-  const normalizedHash = normalizeHash(encodedHash);
-  return parseArgon2Hash(normalizedHash) ? verifyArgon2Password(password, normalizedHash) : false;
+  const parsed = parseArgon2Hash(encodedHash);
+  return parsed ? verifyArgon2Password(password, parsed) : false;
 }
 
 const HASH_MEMORY = 65536;

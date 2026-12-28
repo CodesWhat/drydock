@@ -207,6 +207,32 @@ describe('getNotificationRule', () => {
     });
   });
 
+  test('exposes the enabled autoheal-gave-up rule with an empty allow-list and no bell', () => {
+    notification.createCollections(db);
+
+    expect(notification.getNotificationRule('autoheal-gave-up')).toEqual({
+      id: 'autoheal-gave-up',
+      name: 'Auto-heal Gave Up',
+      description: 'When auto-heal stops restarting a container that is still unhealthy',
+      enabled: true,
+      triggers: [],
+      ...notificationPreferences(),
+    });
+  });
+
+  test('exposes the enabled container-rolled-back rule with an empty allow-list and no bell', () => {
+    notification.createCollections(db);
+
+    expect(notification.getNotificationRule('container-rolled-back')).toEqual({
+      id: 'container-rolled-back',
+      name: 'Container Rolled Back',
+      description: 'When a failed health check rolls a container back to its previous version',
+      enabled: true,
+      triggers: [],
+      ...notificationPreferences(),
+    });
+  });
+
   test('container unhealthy rule updates persist and round-trip', () => {
     notification.createCollections(db);
     notification.updateNotificationRule('container-unhealthy', {

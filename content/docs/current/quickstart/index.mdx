@@ -8,6 +8,8 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 **Before using these tags**, verify that [v1.9.0](https://github.com/CodesWhat/drydock/releases/tag/v1.9.0) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).
 
+For production, check the [GitHub releases](https://github.com/CodesWhat/drydock/releases) and your registry. If the newest stable image is missing, choose the most recent supported stable release available in both places. Replace the image tag in the Compose or Docker CLI example with that exact version, without the leading `v`. For example, if v1.9.0 is the latest available stable release, use `codeswhat/drydock:1.9.0` on Docker Hub, `ghcr.io/codeswhat/drydock:1.9.0` on GitHub Container Registry or `quay.io/codeswhat/drydock:1.9.0` on Quay.
+
 <Callout type="warn">**These examples pin the latest stable release (v1.9.0), `codeswhat/drydock:1.9.0`.** Stop Drydock and back up the complete store directory before upgrading. First startup imports JSON into SQLite. To downgrade to an older schema, restore the pre-upgrade snapshot. Changes made only in SQLite do not carry back. Read [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json) and the [release notes](/docs/updates).</Callout>
 
 ## Run the Docker image
@@ -138,6 +140,10 @@ Use the exact version tag when reporting a regression. The 1.9.0 GA image retain
 <Callout type="warn">Authentication is **required by default** on fresh installs. The examples above use Basic auth with username `admin` and password `password`. See the [auth docs](/docs/configuration/authentications) for OIDC, anonymous access, and other options.</Callout>
 
 <Callout type="warn">**Behind a reverse proxy?** If a TLS-terminating reverse proxy (Nginx Proxy Manager, Traefik, Caddy, Synology DSM, etc.) sits in front of Drydock, set `DD_SERVER_TRUSTPROXY=1` (the number of proxy hops) — otherwise every manual action in the UI fails with `403 CSRF validation failed`, and WebSocket log streaming (the dashboard log viewer, container logs) fails to connect too. See [the FAQ](/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy) for details.</Callout>
+
+## Hardened image
+
+From 1.10 there's also an opt-in `-hardened` tag for each release (for example `1.10.0-hardened`). It runs on a Docker Hardened Images Node 24 base with no shell, as UID 1000. It needs a `group_add` for direct socket mounts and doesn't support hooks or the command action. See the [Hardened Image guide](/docs/guides/hardened-image).
 
 ## Migrating from WUD
 

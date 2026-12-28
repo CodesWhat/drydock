@@ -38,8 +38,11 @@ function mountWidget(props: { editMode?: boolean; totalUpdates?: number } = {}) 
   });
 }
 
-async function resizeTo(height: number) {
-  observerCallback?.([{ contentRect: { height } } as ResizeObserverEntry], {} as ResizeObserver);
+async function resizeTo(height: number, width = 360) {
+  observerCallback?.(
+    [{ contentRect: { height, width } } as ResizeObserverEntry],
+    {} as ResizeObserver,
+  );
   await nextTick();
 }
 
@@ -112,6 +115,23 @@ describe('DashboardUpdateBreakdownWidget coverage', () => {
     const wrapper = mountWidget({ editMode: false });
     await resizeTo(10);
     expect(wrapper.find('.drag-handle').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('adds bars at wide widths and app names at greater heights', async () => {
+    const wrapper = mountWidget();
+    await wrapper.setProps({
+      updateBreakdownBuckets: [
+        { ...bucket('major', 'Major', 2), names: ['Grafana', 'Loki'] },
+        bucket('minor', 'Minor'),
+      ],
+    });
+    await resizeTo(250);
+    expect(wrapper.find('[data-kind-bar]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Grafana');
+    await resizeTo(350, 540);
+    expect(wrapper.findAll('li').map((row) => row.text())).toEqual(['Grafana', 'Loki']);
+    expect(wrapper.findAll('[data-kind-bar] > div')[1]!.attributes('style')).toContain('width: 0%');
     wrapper.unmount();
   });
 

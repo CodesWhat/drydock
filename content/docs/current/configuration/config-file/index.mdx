@@ -95,6 +95,8 @@ With no file, drydock keeps its historical tolerance: a component whose variable
 
 The v1.8 digest-watch default can be set as `defaults.watch.digest: false`, equivalent to `DD_DEFAULTS_WATCH_DIGEST=false`. Labels and matching image sets override it, and the environment overrides the file. This setting requires a restart and applies to watchers owned by the configured process; configure remote agents separately. See [Digest-watch default](/docs/configuration/watchers#digest-watch-default).
 
+The auto-rollback defaults can be set as `rollback.auto`, `rollback.window` and `rollback.interval`, equivalent to `DD_ROLLBACK_AUTO`, `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL`. Container labels override them one setting at a time. See [Environment defaults](/docs/configuration/rollback#environment-defaults).
+
 ## Discovery and `DD_CONFIG_FILE`
 
 | Setting | Value |
@@ -198,6 +200,8 @@ Every route below is under `/api/v1/config`, mounted after authentication.
 | `GET /api/v1/config/:section` | `SESSION_ONLY` | One section of the same response |
 | `GET /api/v1/config/editor/watchers` | `SESSION_ONLY` | Source-aware snapshot for the [watcher schedule editor](/docs/configuration/watchers#edit-a-watcher-schedule-in-the-ui) |
 | `PATCH /api/v1/config/editor/watchers` | `admin` | Revision-checked changes to the four editable watcher fields |
+| `GET /api/v1/config/editor/watchers/:name/images` | `SESSION_ONLY` | Snapshot of the YAML list behind a [`file` watcher](/docs/configuration/watchers/file#editing-the-list-from-the-ui) |
+| `PATCH /api/v1/config/editor/watchers/:name/images` | `admin` | Revision-checked `add`, `set` and `remove` changes to that list |
 | `GET /api/v1/config/editor/triggers` | `SESSION_ONLY` | Snapshot for [notification policy and security digest templates](/docs/configuration/triggers#edit-notification-delivery-policy-in-the-ui) |
 | `PATCH /api/v1/config/editor/triggers` | `admin` | Revision-checked notification policy and supported template changes |
 | `GET /api/v1/config/editor/actions` | `SESSION_ONLY` | Snapshot for the [three-field action policy editor](/docs/configuration/triggers#edit-action-policy-in-the-ui) |

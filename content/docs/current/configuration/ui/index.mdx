@@ -5,7 +5,7 @@ description: "Customize the drydock dashboard appearance with themes, icon libra
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-All UI preferences are configured in **Config > Appearance** and persisted in the browser's localStorage by default. No server-side environment variables are needed. Signed-in users can optionally turn on cross-device sync — see [Sync across devices](#sync-across-devices) below.
+All UI preferences are configured in **Settings > General > Appearance** and persisted in the browser's localStorage by default. No server-side environment variables are needed. Signed-in users can optionally turn on cross-device sync — see [Sync across devices](#sync-across-devices) below.
 
 ## Installable App (PWA)
 
@@ -45,7 +45,7 @@ Drydock ships with 6 color themes, each available in dark and light variants:
 | **Gruvbox** | Retro earthy warmth |
 | **Ayu** | Soft golden tones |
 
-Switch themes in **Config > Appearance**. A circle-reveal transition animation plays when changing themes.
+Switch themes in **Settings > General > Appearance**. A circle-reveal transition animation plays when changing themes.
 
 ## Icon Libraries
 
@@ -61,7 +61,7 @@ Switch themes in **Config > Appearance**. A circle-reveal transition animation p
 | **Iconoir** | |
 | **Font Awesome** | |
 
-An icon size slider in **Config > Appearance** adjusts icon scale across the UI.
+An icon size slider in **Settings > General > Appearance** adjusts icon scale across the UI.
 
 ## Font Families
 
@@ -80,7 +80,7 @@ All non-default fonts are served locally from the container's `/fonts/` director
 
 ## Font Size
 
-An adjustable font size slider in **Config > Appearance** scales semantic text tokens across the entire UI. Headings, table headers, card titles, labels, body copy, and metadata use separate tokens so relative hierarchy stays intact as the global scale changes. The setting is persisted in localStorage.
+An adjustable font size slider in **Settings > General > Appearance** scales semantic text tokens across the entire UI. Headings, table headers, card titles, labels, body copy, and metadata use separate tokens so relative hierarchy stays intact as the global scale changes. The setting is persisted in localStorage.
 
 ## Command Palette
 
@@ -110,7 +110,7 @@ Use arrow keys to navigate results, **Enter** to select, and **Escape** to close
 | **Soft** | Gentle rounding |
 | **Round** | Maximum rounding |
 
-Select a preset in **Config > Appearance**. The choice is persisted in localStorage.
+Select a preset in **Settings > General > Appearance**. The choice is persisted in localStorage.
 
 ## Dashboard
 
@@ -188,7 +188,7 @@ The container **Labels** tab always shows the labels exactly as Docker reports t
 
 ## Language / Locale
 
-Drydock ships with 17 locales in v1.5.0. Switch language in **Config > Appearance**.
+Drydock ships with 17 locales in v1.5.0. Switch language in **Settings > General > Appearance**.
 
 | Locale | Language |
 | --- | --- |
@@ -214,7 +214,7 @@ Translation strings are managed via [Crowdin](https://crowdin.com/project/drydoc
 
 ## Sync across devices
 
-Preferences are local to the browser by default. Signed-in users can turn on **Sync across devices**, a toggle at the top of **Config > Appearance**, to also store the full preference set (theme, icon library, font, font size, border radius, dashboard layout, data table column choices, container group overrides, view mode, language, and this toggle's own state) server-side, keyed to the signed-in account.
+Preferences are local to the browser by default. Signed-in users can turn on **Sync across devices**, a toggle at the top of **Settings > General > Appearance**, to also store the full preference set (theme, icon library, font, font size, border radius, dashboard layout, data table column choices, container group overrides, view mode, language, and this toggle's own state) server-side, keyed to the signed-in account.
 
 - **Off by default.** Nothing changes until the toggle is turned on.
 - **Live propagation.** Once enabled, changes push to the server and are pushed out to every other signed-in device or open tab in real time, so a change made on one device shows up on others without a manual refresh.
@@ -222,4 +222,4 @@ Preferences are local to the browser by default. Signed-in users can turn on **S
 - **Not available in anonymous mode.** With authentication disabled or an anonymous session, the toggle doesn't appear — there's no durable per-user identity to key a synced copy on.
 - **Conflict handling.** If two devices change preferences around the same time, the last write wins; there's no merge.
 
-<Callout type="info">UI preferences are stored in the browser's localStorage by default. Enable **Sync across devices** in Config > Appearance to also store them server-side and propagate changes to your other signed-in devices.</Callout>
+<Callout type="info">UI preferences are stored in the browser's localStorage by default. Enable **Sync across devices** in Settings > General > Appearance to also store them server-side and propagate changes to your other signed-in devices.</Callout>

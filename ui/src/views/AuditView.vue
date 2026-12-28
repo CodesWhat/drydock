@@ -38,6 +38,8 @@ const actionTypes = [
   'container-start',
   'container-stop',
   'container-restart',
+  'autoheal-restart',
+  'autoheal-gave-up',
   'webhook-watch',
   'webhook-watch-container',
   'webhook-update',
@@ -55,6 +57,7 @@ const actionTypes = [
   'label-override-cleared',
   'mqtt-command-update',
   'update-applied-dryrun',
+  'update-staged',
   'security-scan-skipped',
   'scanner-asset-pull-started',
   'scanner-asset-pull-succeeded',
@@ -108,6 +111,9 @@ const actionTypes = [
   'notification-outbox-updated',
   'operation-cancelled',
   'agent-key-changed',
+  'volume-browse',
+  'volume-download',
+  'volume-upload',
   'auth-denied',
   'request-failed',
 ];
@@ -179,6 +185,8 @@ const entries = ref<AuditEntry[]>([]);
 const retentionDays = ref(0);
 const loading = ref(true);
 const error = ref('');
+const loadFailed = ref(false);
+let requestId = 0;
 
 // Pagination
 const page = ref(parsePageQuery(route.query.page));
@@ -403,6 +411,8 @@ async function exportEntries(format: 'csv' | 'json') {
 }
 
 async function fetchAudit() {
+  const current = ++requestId;
+  loadFailed.value = false;
   if (dateRangeInvalid.value) {
     entries.value = [];
     total.value = 0;
@@ -419,13 +429,17 @@ async function fetchAudit() {
       ...buildServerFilters(),
     };
     const data = await getAuditLog(params);
+    if (current !== requestId) return;
     entries.value = data.entries ?? [];
     total.value = data.total ?? 0;
     retentionDays.value = typeof data.retentionDays === 'number' ? data.retentionDays : 0;
   } catch {
-    error.value = t('auditView.loadError');
+    if (current !== requestId) return;
+    entries.value = [];
+    total.value = 0;
+    loadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (current === requestId) loading.value = false;
   }
 }
 
@@ -478,7 +492,12 @@ onUnmounted(() => {
 
 <template>
   <DataViewLayout @content-width="contentWidth = $event">
-    <div v-if="error"
+    <div v-if="loadFailed" role="alert" class="mb-3 px-3 py-2 text-2xs-plus dd-rounded flex items-center justify-between gap-2"
+         :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
+      <span>{{ t('auditView.loadError') }}</span>
+      <AppButton size="xs" variant="outlined" data-test="audit-retry" @click="fetchAudit">{{ t('common.retry') }}</AppButton>
+    </div>
+    <div v-if="error" role="alert"
          class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
       {{ error }}
@@ -641,7 +660,7 @@ onUnmounted(() => {
       @row-click="openDetail($event)"
     >
       <template #cell-timestamp="{ row }">
-        <span class="whitespace-nowrap text-2xs font-mono dd-text-secondary">{{ formatTimestamp(row.timestamp) }}</span>
+        <time :datetime="row.timestamp" class="whitespace-normal text-2xs tabular-nums dd-text-secondary">{{ formatTimestamp(row.timestamp) }}</time>
       </template>
       <template #cell-action="{ row }">
         <div class="flex items-center gap-2">
@@ -720,6 +739,15 @@ onUnmounted(() => {
       </template>
     </DataTable>
 
+    <!-- Empty state -->
+    <EmptyState
+      v-if="filteredEntries.length === 0 && !loading && !loadFailed && !dateRangeInvalid"
+      icon="audit"
+      :message="t('auditView.emptyFiltered')"
+      :show-clear="activeFilterCount > 0"
+      @clear="clearFilters"
+    />
+
     <!-- Pagination -->
     <div v-if="total > limit" class="flex items-center justify-between px-4 py-2.5"
          :style="{ borderTop: '1px solid var(--dd-border)' }">
@@ -743,15 +771,6 @@ onUnmounted(() => {
     <p v-if="retentionDays > 0" data-test="audit-retention" class="px-4 py-2 text-2xs-plus dd-text-muted">
       {{ t('auditView.retention', { days: retentionDays }) }}
     </p>
-
-    <!-- Empty state -->
-    <EmptyState
-      v-if="filteredEntries.length === 0 && !loading"
-      icon="audit"
-      :message="t('auditView.emptyFiltered')"
-      :show-clear="activeFilterCount > 0"
-      @clear="clearFilters"
-    />
 
     <template #panel>
       <DetailPanel

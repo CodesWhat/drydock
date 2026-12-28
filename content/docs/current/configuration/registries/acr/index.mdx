@@ -15,6 +15,11 @@ The `acr` registry lets you configure [ACR](https://azure.microsoft.com/services
 | --- | :---: | --- | --- | --- |
 | `DD_REGISTRY_ACR_{REGISTRY_NAME}_CLIENTID` | 🔴 | Service Principal Client ID | See [Service Principal Auth](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-auth-service-principal) | |
 | `DD_REGISTRY_ACR_{REGISTRY_NAME}_CLIENTSECRET` | 🔴 | Service Principal Secret | See [Service Principal Auth](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-auth-service-principal) | |
+| `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` | ⚪ | Login server of this registry, used to scope registry webhooks to it | A host inside `azurecr.io`, for example `myregistry.azurecr.io` | Any `azurecr.io` host |
+
+### Webhook scoping
+
+A registry webhook for `acr` can only refresh containers on the registries the configured `acr` components cover. With `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` set, a component covers exactly that login server. Without it the component covers every `azurecr.io` host, which is the previous behavior, and drydock logs a warning naming the option the first time an ACR webhook arrives. Set it on each `acr` component to keep a webhook from reaching another Azure registry instance.
 
 ## Examples
 

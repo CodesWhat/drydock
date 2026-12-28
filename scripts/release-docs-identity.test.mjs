@@ -766,6 +766,22 @@ test('release notes explain the v1.8.0 Portwing workaround and when to remove it
   assert.match(release('1.8.1'), /DD_EXPERIMENTAL_PORTWING=false[^\n]*remove it after upgrading/u);
 });
 
+test('Quickstart gives a registry-aware stable tag fallback for Compose and Docker CLI', () => {
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const fallback =
+    quickstart
+      .split('\n\n')
+      .find((paragraph) => paragraph.includes('(https://github.com/CodesWhat/drydock/releases)')) ??
+    '';
+  assert.match(fallback, /supported stable release available in both places/u);
+  assert.match(fallback, /\b(?:replace|substitute)\b/iu);
+  assert.match(fallback, /\bCompose\b/u);
+  assert.match(fallback, /\bDocker CLI\b/u);
+  assert.match(fallback, /`codeswhat\/drydock:1\.9\.0`/u);
+  assert.match(fallback, /`ghcr\.io\/codeswhat\/drydock:1\.9\.0`/u);
+  assert.match(fallback, /`quay\.io\/codeswhat\/drydock:1\.9\.0`/u);
+});
+
 test('current and archived release examples use consistent tags, filenames, dates, and anchors', () => {
   for (const root of DOC_ROOTS) {
     const verification = read(`${root}/guides/verifying-releases/index.mdx`);

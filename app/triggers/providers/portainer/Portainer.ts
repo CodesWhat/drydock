@@ -94,6 +94,8 @@ interface ResolvedPortainerUpdate {
   prePutRunningReplicas?: number;
   updatedStackFileContent: string;
   updatedEnv: PortainerStackEnv[];
+  /** What the pin wrote to the stack: a full image reference, or the tag half in env mode. */
+  pinnedValue?: string;
 }
 
 interface PortainerRecoveryDescriptor {
@@ -1264,6 +1266,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         return;
       }
       resolved.updatedEnv = upsertStackEnv(resolved.updatedEnv, versionVar, pinnedTagValue);
+      resolved.pinnedValue = pinnedTagValue;
       logContainer.info(
         `Pin Portainer stack ${stackLabel} env variable ${versionVar} to ${pinnedTagValue}`,
       );
@@ -1275,6 +1278,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       resolved.service,
       pinnedImageIdentity,
     );
+    resolved.pinnedValue = pinnedImageIdentity;
     logContainer.info(`Pin Portainer stack ${stackLabel} image to ${pinnedImageIdentity}`);
   }
 
@@ -1470,7 +1474,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         resolved.mode === 'env'
           ? (resolved.stack.Env?.find((item) => item.name === resolved.versionVar)?.value ?? null)
           : resolved.serviceImage || resolved.originalImage,
-      targetValue: resolved.mode === 'env' ? resolved.targetTag || '' : resolved.targetImage,
+      // Recovery compares this with what the stack holds, and sends it again on a reissue.
+      targetValue:
+        resolved.pinnedValue ??
+        (resolved.mode === 'env' ? resolved.targetTag || '' : resolved.targetImage),
       originalImage: resolved.originalImage,
       originalImageId: resolved.originalImageId,
       targetImage: resolved.targetImage,

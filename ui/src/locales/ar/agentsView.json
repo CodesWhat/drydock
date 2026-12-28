@@ -66,7 +66,6 @@
         "emptyMessage": "لا توجد إدخالات سجل للفلاتر الحالية.",
         "lastFetched": "آخر جلب: {time}",
         "entries": "{count} إدخال",
-        "statusLive": "مباشر",
         "statusOffline": "غير متصل",
         "loadError": "فشل تحميل سجلات الوكيل"
       },

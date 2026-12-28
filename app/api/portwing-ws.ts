@@ -250,9 +250,11 @@ function pruneStaleNameBindings(nowMs: number, keyStore: typeof agentKeys): void
  * a name that is not the current one and does not back a live or in-flight
  * connection. The key already owns every one of these names, so releasing them
  * hands nothing to anyone else; the name only becomes claimable by another key
- * once the agent that held it has moved on under its own key.
+ * once the agent that held it has moved on under its own key. Returns the
+ * released names.
  */
-function releaseRenamedBindings(keyId: string, agentId: string, currentName: string): void {
+function releaseRenamedBindings(keyId: string, agentId: string, currentName: string): Set<string> {
+  const released = new Set<string>();
   for (const [name, binding] of nameToKeyId.entries()) {
     if (
       name !== currentName &&
@@ -263,8 +265,29 @@ function releaseRenamedBindings(keyId: string, agentId: string, currentName: str
     ) {
       nameToKeyId.delete(name);
       nameBindingsStore.deleteBinding(name);
+      released.add(name);
     }
   }
+  return released;
+}
+
+/**
+ * Whether `name` is one this agent used before a rename: released by its hello,
+ * or still bound to its key (renamed while the controller was down, so the old
+ * hello.agentId is unknown). A name another key holds, or one with a live or
+ * in-flight connection, never is.
+ */
+function isFormerAgentName(
+  name: string,
+  currentName: string,
+  keyId: string,
+  released: Set<string>,
+): boolean {
+  if (name === currentName || getAgent(name) || inFlightAgents.has(name)) {
+    return false;
+  }
+  const binding = nameToKeyId.get(name);
+  return binding ? binding.keyId === keyId : released.has(name);
 }
 
 /**
@@ -813,6 +836,21 @@ function handleConnection(
   });
 }
 
+/** A string as sent; anything else by its kind, so nothing is converted to text. */
+function describeHelloValue(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (value === null) {
+    return 'null';
+  }
+  return Array.isArray(value) ? 'array' : typeof value;
+}
+
+function isPlainObject(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 async function processHello(
   ws: WebSocketLike,
   raw: unknown,
@@ -829,9 +867,19 @@ async function processHello(
     return;
   }
 
+  if (!isPlainObject(envelope)) {
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Failed to parse hello frame', 1008);
+    return;
+  }
+
   // Step 2: Expect type === 'hello'
   if (envelope.type !== 'hello') {
-    sendErrorAndClose(ws, 'expected-hello', `Expected hello, got ${String(envelope.type)}`, 1008);
+    sendErrorAndClose(
+      ws,
+      'expected-hello',
+      `Expected hello, got ${describeHelloValue(envelope.type)}`,
+      1008,
+    );
     return;
   }
 
@@ -853,6 +901,12 @@ async function processHello(
     !/^[a-zA-Z0-9_-]+$/.test(hello.agentId)
   ) {
     rejectUnauthenticatedHello(ws, context, 'parse-error', 'Invalid agentId', 1008);
+    return;
+  }
+
+  // version is logged and parsed later, so only a string or nothing gets through.
+  if (hello.version !== undefined && typeof hello.version !== 'string') {
+    rejectUnauthenticatedHello(ws, context, 'parse-error', 'Invalid version', 1008);
     return;
   }
 
@@ -886,7 +940,7 @@ async function processHello(
     sendErrorAndClose(
       ws,
       'protocol-mismatch',
-      `Unsupported protocol: ${String(hello.protocol)}. Expected ${PROTOCOL_STRING}`,
+      `Unsupported protocol: ${describeHelloValue(hello.protocol)}. Expected ${PROTOCOL_STRING}`,
       1008,
     );
     return;
@@ -1222,7 +1276,7 @@ async function processHello(
 
   // Step 10d: an agent that came back under a new display name no longer needs
   // the binding for the old one. See releaseRenamedBindings().
-  releaseRenamedBindings(pubKeyId, hello.agentId, agentName);
+  const releasedNames = releaseRenamedBindings(pubKeyId, hello.agentId, agentName);
 
   // Step 11: Send WELCOME
   const pollInterval = getPortwingPollInterval();
@@ -1272,6 +1326,7 @@ async function processHello(
       ? hello.capabilities.filter((value): value is string => typeof value === 'string')
       : [],
   });
+  client.isFormerName = (name) => isFormerAgentName(name, agentName, pubKeyId, releasedNames);
   // activate() calls addAgent() — release the in-flight reservation immediately
   // after so the slot is held by the manager instead.
   adapter.activate();

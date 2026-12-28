@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, onUnmounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
+import NetworkTopology from '../components/NetworkTopology.vue';
 import ContainerFullPageDetail from '../components/containers/ContainerFullPageDetail.vue';
 import ContainerGroupDialog from '../components/containers/ContainerGroupDialog.vue';
 import ContainerSideDetail from '../components/containers/ContainerSideDetail.vue';
@@ -62,13 +63,25 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 
 const containers = ref<Container[]>([]);
+const showTopology = ref(false);
+const topologyContainers = computed(() =>
+  liveActionContainers.value.map(({ id, name, agent, watcher, labels, details }) => ({
+    id,
+    name,
+    agent,
+    watcher,
+    networks: details?.networks,
+    labels: Object.fromEntries(
+      Object.entries(labels ?? {}).filter(
+        (pair): pair is [string, string] => typeof pair[1] === 'string',
+      ),
+    ),
+  })),
+);
 const containerIdMap = ref<Record<string, string>>({});
 const containerMetaMap = ref<Record<string, unknown>>({});
-const {
-  clearAllOperationDisplayHolds,
-  projectContainerDisplayState,
-  reconcileHoldsAgainstContainers: reconcileHolds,
-} = useOperationDisplayHold();
+const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
+  useOperationDisplayHold();
 const operationStore = useOperationStore();
 
 // The store lookup ignores the display hold, otherwise every held container
@@ -183,6 +196,8 @@ function containerRowFingerprint(c: Container): string {
       c.imageTagSemver,
       c.isDigestPinned,
       c.labels,
+      c.details?.networks,
+      c.details?.gpuVendors,
       c.updateEligibility,
       c.securitySummary,
       c.updateSecuritySummary,
@@ -578,7 +593,7 @@ const {
   filterRegistry,
   filterBouncer,
   filterServer,
-  filterKind,
+  filterKinds,
   filterHidePinned,
   showFilters,
   activeFilterCount,
@@ -625,9 +640,9 @@ const VALID_FILTER_KIND_VALUES = [
   'minor',
   'patch',
   'digest',
+  'blocked',
 ] as const;
 type FilterKindQueryValue = (typeof VALID_FILTER_KIND_VALUES)[number];
-const DEFAULT_FILTER_KIND: FilterKindQueryValue = 'all';
 const VALID_FILTER_KINDS: ReadonlySet<FilterKindQueryValue> = new Set(VALID_FILTER_KIND_VALUES);
 const DEFAULT_FILTER_VALUE = 'all';
 const QUERY_SYNC_KEYS = new Set([
@@ -657,7 +672,7 @@ type ContainerSortKey = (typeof VALID_CONTAINER_SORT_KEYS)[number];
 const DEFAULT_CONTAINER_SORT_KEY: ContainerSortKey = 'name';
 const DEFAULT_CONTAINER_SORT_ASC = true;
 const VALID_CONTAINER_SORT_KEYS_SET = new Set<string>(VALID_CONTAINER_SORT_KEYS);
-const isSyncingRouteFromState = ref(false);
+let pendingFilterQuery: Record<string, string> | undefined;
 
 function isFilterKindQueryValue(value: string): value is FilterKindQueryValue {
   return VALID_FILTER_KINDS.has(value as FilterKindQueryValue);
@@ -714,16 +729,26 @@ function encodeSortQueryValue(key: string, asc: boolean): string | undefined {
   return asc ? key : `${key}-desc`;
 }
 
+// `?filterKind=patch,minor` — a comma-separated list; a lone value (the old
+// single-select form, `?filterKind=any`) is a one-element list.
+function parseFilterKindsQuery(raw: string): string[] {
+  const kinds = raw
+    .split(',')
+    .map((kind) => kind.trim())
+    .filter((kind) => kind !== 'all' && isFilterKindQueryValue(kind));
+  return [...new Set(kinds)];
+}
+
 function applyFilterKindFromQuery(queryValue: unknown) {
   const raw = firstQueryValue(queryValue);
   if (raw === undefined) {
     return;
   }
-  if (!raw) {
-    filterKind.value = DEFAULT_FILTER_KIND;
-    return;
+  const kinds = parseFilterKindsQuery(raw);
+  const current = filterKinds.value;
+  if (kinds.length !== current.length || kinds.some((kind, index) => kind !== current[index])) {
+    filterKinds.value = kinds;
   }
-  filterKind.value = isFilterKindQueryValue(raw) ? raw : DEFAULT_FILTER_KIND;
 }
 
 function applyFilterSearchFromQuery(
@@ -743,7 +768,7 @@ function applyFilterSearchFromQuery(
     filterRegistry.value = DEFAULT_FILTER_VALUE;
     filterBouncer.value = DEFAULT_FILTER_VALUE;
     filterServer.value = DEFAULT_FILTER_VALUE;
-    filterKind.value = DEFAULT_FILTER_KIND;
+    filterKinds.value = [];
   }
 }
 
@@ -833,7 +858,7 @@ let hadGroupLabelQuery = false;
 function applyGroupLabelFromQuery(queryValue: unknown, stackQueryValue: unknown) {
   const previouslyPresent = hadGroupLabelQuery;
   hadGroupLabelQuery = Object.hasOwn(route.query, 'group-by-label');
-  if (isSyncingRouteFromState.value || (!hadGroupLabelQuery && !previouslyPresent)) return;
+  if (pendingFilterQuery || (!hadGroupLabelQuery && !previouslyPresent)) return;
   const stack = firstQueryValue(stackQueryValue);
   if (stack === 'true' || stack === '1') return;
   const label = firstQueryValue(queryValue) ?? '';
@@ -870,7 +895,7 @@ watch(
     querySort,
   ]) => {
     applyFilterSearchFromQuery(querySearch, {
-      clearDropdownFilters: !isSyncingRouteFromState.value,
+      clearDropdownFilters: !pendingFilterQuery,
     });
     applyFilterKindFromQuery(queryFilterKind);
     applyOptionalFilterValueFromQuery(
@@ -935,8 +960,8 @@ function buildSyncedRouteQuery(): Record<string, string> {
   if (filterSearch.value) {
     nextQuery.q = filterSearch.value;
   }
-  if (filterKind.value !== DEFAULT_FILTER_KIND) {
-    nextQuery.filterKind = filterKind.value;
+  if (filterKinds.value.length > 0) {
+    nextQuery.filterKind = filterKinds.value.join(',');
   }
   if (filterStatus.value !== DEFAULT_FILTER_VALUE) {
     nextQuery.filterStatus = filterStatus.value;
@@ -974,21 +999,23 @@ function areQueriesEqual(left: Record<string, string>, right: Record<string, str
 async function syncRouteQueryFromState() {
   const currentQuery = normalizeQueryRecord(route.query as Record<string, unknown>);
   const nextQuery = buildSyncedRouteQuery();
-  if (areQueriesEqual(currentQuery, nextQuery)) {
+  // A quick edit can return to the current URL while the previous replacement
+  // is still in a navigation guard. Supersede that pending filter too.
+  if (areQueriesEqual(pendingFilterQuery ?? currentQuery, nextQuery)) {
     return;
   }
-  isSyncingRouteFromState.value = true;
+  pendingFilterQuery = nextQuery;
   try {
     await router.replace({ query: nextQuery });
   } finally {
-    isSyncingRouteFromState.value = false;
+    if (pendingFilterQuery === nextQuery) pendingFilterQuery = undefined;
   }
 }
 
 watch(
   [
     filterSearch,
-    filterKind,
+    filterKinds,
     filterStatus,
     filterRegistry,
     filterBouncer,
@@ -1601,7 +1628,6 @@ onMounted(() => {
   document.addEventListener('scroll', handleGlobalScroll, true);
 });
 onUnmounted(() => {
-  clearAllOperationDisplayHolds();
   document.removeEventListener('click', handleGlobalClick);
   document.removeEventListener('scroll', handleGlobalScroll, true);
 });
@@ -1656,7 +1682,7 @@ provide(containersViewTemplateContextKey, {
   filterRegistry,
   filterServer,
   serverNames,
-  filterKind,
+  filterKinds,
   filterHidePinned,
   clearFilters,
   allColumns,
@@ -1834,7 +1860,17 @@ provide(containersViewTemplateContextKey, {
 
 <template>
   <DataViewLayout v-if="!containerFullPage" @content-width="handleContentWidth">
-    <ContainersListContent />
+    <ContainersListContent>
+      <template #view-switch>
+        <div class="inline-flex shrink-0 dd-rounded dd-bg-elevated p-0.5">
+          <AppButton size="xs" :variant="showTopology?'plain':'outlined'" :aria-pressed="!showTopology" data-test="show-list" @click="showTopology=false">{{ t('networkTopology.list') }}</AppButton>
+          <AppButton size="xs" :variant="showTopology?'outlined':'plain'" :aria-pressed="showTopology" data-test="toggle-topology" @click="showTopology=true">{{ t('networkTopology.networkFilter') }}</AppButton>
+        </div>
+      </template>
+      <template v-if="showTopology" #alternate>
+        <NetworkTopology :containers="topologyContainers" />
+      </template>
+    </ContainersListContent>
     <template #panel>
       <ContainerSideDetail />
     </template>

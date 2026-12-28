@@ -105,17 +105,20 @@ export class SseEventBuffer {
     while (i < this.ring.length && this.ring[i].timestamp < cutoff) {
       i += 1;
     }
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: splice(0, 0) removes nothing, so running it for i === 0 changes nothing.
     if (i > 0) {
       this.ring.splice(0, i);
     }
   }
 
   private evictOverflow(): void {
+    // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: for a zero or negative maxEntries the overflow below is at least ring.length, and splice(0, overflow) empties the ring the same way.
     if (this.maxEntries <= 0) {
       this.ring.length = 0;
       return;
     }
     const overflow = this.ring.length - this.maxEntries;
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: splice(0, overflow) with an overflow of zero or less removes nothing.
     if (overflow > 0) {
       this.ring.splice(0, overflow);
     }

@@ -1209,12 +1209,31 @@ describe('ConfigView', () => {
       mockGetServer.mockResolvedValue({ configuration: {} });
     });
 
+    afterEach(() => {
+      setCurrentAuthority(undefined);
+    });
+
     it('offers the tab alongside the others', async () => {
       const w = factory();
       await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
       await nextTick();
 
       expect(w.findAll('button').some((b) => b.text().includes('API Keys'))).toBe(true);
+    });
+
+    it.each([
+      { role: 'admin', scopes: ['read', 'admin', 'api-keys:manage'], visible: true },
+      { role: 'operator', scopes: ['read', 'containers:update'], visible: true },
+      { role: 'viewer', scopes: ['read'], visible: false },
+    ])('sets API Keys tab visibility for $role', async ({ role, scopes, visible }) => {
+      setCurrentAuthority({ role, scopes });
+      const w = factory();
+      await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
+      await nextTick();
+
+      const labels = w.findAll('button').map((button) => button.text());
+      expect(labels).toContain('Profile');
+      expect(labels.includes('API Keys')).toBe(visible);
     });
 
     it('selects the api keys tab from the query param and loads the keys', async () => {
@@ -1278,6 +1297,18 @@ describe('ConfigView', () => {
       await nextTick();
 
       expect(w.findAll('button').some((b) => b.text() === 'Users')).toBe(false);
+    });
+
+    it('removes admin forms when authority changes while viewing Users', async () => {
+      setCurrentAuthority({ role: 'admin', scopes: ['read', 'admin'] });
+      mockRouteQuery.value = { tab: 'users' };
+      const w = factory();
+      await vi.waitFor(() => expect(w.text()).toContain('No users yet'));
+      setCurrentAuthority({ role: 'viewer', scopes: ['read'] });
+      await nextTick();
+      expect(w.text()).not.toContain('No users yet');
+      expect(w.findAll('button').map((b) => b.text())).not.toContain('Group policies');
+      expect(w.findAll('button').map((b) => b.text())).not.toContain('API Keys');
     });
 
     it('renders the users tab from the query param and loads the users', async () => {

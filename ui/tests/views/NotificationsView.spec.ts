@@ -637,8 +637,13 @@ describe('NotificationsView', () => {
 
     const wrapper = await mountNotificationsView();
 
-    expect(wrapper.text()).toContain('boom');
-    expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('0');
+    expect(wrapper.get('[role="alert"]').text()).toContain('boom');
+    expect(wrapper.find('.data-table').exists()).toBe(false);
+    mockGetAllNotificationRules.mockResolvedValue([makeRule()]);
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.get('.data-table').attributes('data-row-count')).toBe('1');
   });
 
   it('applies search query from the route', async () => {

@@ -34,14 +34,24 @@ type ButtonVariant =
   | 'info-subtle';
 type ButtonWeight = 'none' | 'medium' | 'semibold' | 'bold';
 
+// xs, compact, sm, icon-xs and icon-sm reach the 44 px touch minimum below `md` (touch layouts)
+// and keep their compact desktop footprint at `md` and up, which is pointer-driven. Same pattern
+// as appIconButtonSizes.ts.
+//
+// Accepted desktop risk (DR-94): at `md` and up xs/compact/sm keep their padding-only height
+// (about 24-28 px) and icon-xs/icon-sm stay 36/40 px, below 44 px. The text sizes only gain
+// height below `md`, never width, so dense rows (tables, chips, toolbars, action clusters,
+// pagination) cannot overflow horizontally at phone width. icon-xs and icon-sm grow in both
+// axes, but no call site uses them today. md keeps its padding-only height and is not part of
+// this change. icon-md and icon-lg are already >= 44 px.
 const sizeClasses: Record<ButtonSize, string> = {
   none: '',
-  xs: 'px-2 py-1 dd-text-button-sm',
-  compact: 'px-2 py-1.5 dd-text-button-sm',
-  sm: 'px-2.5 py-1.5 dd-text-button-sm',
+  xs: 'px-2 py-1 dd-text-button-sm min-h-11 md:min-h-0',
+  compact: 'px-2 py-1.5 dd-text-button-sm min-h-11 md:min-h-0',
+  sm: 'px-2.5 py-1.5 dd-text-button-sm min-h-11 md:min-h-0',
   md: 'px-3 py-1.5 dd-text-button',
-  'icon-xs': 'inline-flex items-center justify-center w-9 h-9',
-  'icon-sm': 'inline-flex items-center justify-center w-10 h-10 dd-text-button',
+  'icon-xs': 'inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9',
+  'icon-sm': 'inline-flex items-center justify-center w-11 h-11 md:w-10 md:h-10 dd-text-button',
   'icon-md': 'inline-flex items-center justify-center w-11 h-11 dd-text-button',
   'icon-lg': 'inline-flex items-center justify-center w-12 h-12 dd-text-button',
 };

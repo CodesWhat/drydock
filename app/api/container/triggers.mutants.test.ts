@@ -242,6 +242,7 @@ describe('api/container/triggers mutation guards', () => {
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith({
           error: `Cannot execute local ${triggerType} trigger on remote container agent-1.c1`,
+          code: 'bad-request',
         });
         expect(harness.deps.getTriggers).not.toHaveBeenCalled();
       },
@@ -258,7 +259,7 @@ describe('api/container/triggers mutation guards', () => {
       });
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Trigger not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Trigger not found', code: 'not-found' });
     });
   });
 

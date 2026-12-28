@@ -15,6 +15,8 @@ import UpdateCandidatesList from './UpdateCandidatesList.vue';
 import FloatingTagBadge from './FloatingTagBadge.vue';
 import ContainerLinkActions from './ContainerLinkActions.vue';
 import ContainerPortEntry from './ContainerPortEntry.vue';
+import ContainerVolumeRow from './ContainerVolumeRow.vue';
+import BaseImageUpdateBadge from './BaseImageUpdateBadge.vue';
 import NoUpdateReasonBadge from './NoUpdateReasonBadge.vue';
 import { hasTrackedContainerAction } from '../../utils/container-action-key';
 import { revealContainerEnv } from '../../services/container';
@@ -32,6 +34,7 @@ import {
 } from '../../views/containers/useContainerTriggers';
 import { enrichContainerPorts } from '../../utils/ports';
 import { useAgentHosts } from '../../composables/useAgentHosts';
+import ContainerComposeEnvTagPreview from './ContainerComposeEnvTagPreview.vue';
 
 const revealedEnvCache = reactive(new Map<string, Map<string, string>>());
 const revealedKeys = reactive(new Set<string>());
@@ -111,6 +114,8 @@ const {
   previewLoading,
   runContainerPreview,
   actionInProgress,
+  isContainerUpdateInProgress,
+  isContainerUpdateQueued,
   policyInProgress,
   skipCurrentForSelected,
   snoozeSelected,
@@ -199,8 +204,12 @@ function openUpdateStatusTab(tab: string, section?: string) {
 const { t, locale } = useI18n();
 const operationStore = useOperationStore();
 
-function isActionInProgress(container: { id?: unknown; name?: unknown }) {
-  return hasTrackedContainerAction(actionInProgress.value, container);
+function isActionInProgress(container: Container) {
+  return (
+    hasTrackedContainerAction(actionInProgress.value, container) ||
+    isContainerUpdateInProgress(container) ||
+    isContainerUpdateQueued(container)
+  );
 }
 
 function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility }) {
@@ -221,6 +230,11 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
 
           <!-- Overview tab -->
           <div v-if="activeDetailTab === 'overview'" class="space-y-5">
+          <div v-if="selectedContainer.details.gpuVendors?.length" data-test="gpu-requests"
+               class="dd-rounded p-4" :style="{ backgroundColor: 'var(--dd-bg-card)' }">
+            <div class="dd-text-label mb-2 dd-text-muted">{{ t('dockerTools.gpuRequests') }}</div>
+            <div class="text-2xs-plus">{{ selectedContainer.details.gpuVendors.join(', ') }}</div>
+          </div>
             <!-- Ports -->
             <div v-if="selectedContainer.details.ports.length > 0">
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageOverview.ports') }}</div>
@@ -238,12 +252,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
             <div v-if="selectedContainer.details.volumes.length > 0">
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageOverview.volumes') }}</div>
               <div class="space-y-1">
-                <div v-for="vol in selectedContainer.details.volumes" :key="vol"
-                     class="flex items-center gap-2 px-2.5 py-1.5 dd-rounded text-2xs-plus font-mono"
-                     :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <AppIcon name="hard-drive" :size="11" class="dd-text-muted" />
-                  <span class="truncate dd-text">{{ vol }}</span>
-                </div>
+                <ContainerVolumeRow v-for="vol in selectedContainer.details.volumes" :key="vol"
+                                    :volume="vol" :container="selectedContainer" compact />
               </div>
             </div>
 
@@ -308,6 +318,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 <span class="dd-text-secondary shrink-0">{{ t('containerComponents.fullPageOverview.softwareVersion') }}</span>
                 <span class="dd-text-muted truncate" v-tooltip.top="selectedContainer.softwareVersion">{{ selectedContainer.softwareVersion }}</span>
               </div>
+              <BaseImageUpdateBadge v-if="selectedContainer.baseImageUpdate" variant="inline" class="mt-2" />
               <NoUpdateReasonBadge
                 v-if="!selectedContainer.newTag && !selectedContainer.newDigest && selectedContainer.noUpdateReason"
                 :reason="selectedContainer.noUpdateReason"
@@ -373,6 +384,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                   :release-notes="selectedContainer.releaseNotes"
                   :current-release-notes="selectedContainer.currentReleaseNotes"
                   :release-link="selectedContainer.releaseLink"
+                  :links="selectedContainer.links"
                   :container-id="selectedContainer.id"
                   :from-tag="selectedContainer.currentTag"
                   :to-tag="selectedContainer.newTag"
@@ -704,12 +716,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
             <div>
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageEnvironment.volumes') }}</div>
               <div v-if="selectedContainer.details.volumes.length > 0" class="space-y-1">
-                <div v-for="vol in selectedContainer.details.volumes" :key="vol"
-                     class="flex items-center gap-2 px-2.5 py-1.5 dd-rounded text-2xs-plus font-mono"
-                     :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <AppIcon name="hard-drive" :size="11" class="dd-text-muted" />
-                  <span class="truncate dd-text">{{ vol }}</span>
-                </div>
+                <ContainerVolumeRow v-for="vol in selectedContainer.details.volumes" :key="vol"
+                                    :volume="vol" :container="selectedContainer" compact />
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageEnvironment.noVolumes') }}</p>
             </div>
@@ -946,6 +954,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                       <pre class="mt-1 p-2 dd-rounded whitespace-pre-wrap break-all text-2xs dd-text font-mono"
                            :style="{ backgroundColor: 'var(--dd-bg)' }">{{ detailComposePreview.patch }}</pre>
                     </div>
+                    <ContainerComposeEnvTagPreview v-if="detailComposePreview?.envTag" :env-tag="detailComposePreview.envTag" />
                   </template>
                 </div>
                 <div v-else class="px-2.5 py-2 dd-rounded text-2xs-plus dd-text-muted italic"

@@ -194,6 +194,20 @@ describe('DashboardRecentUpdatesWidget', () => {
     mockIsMobile.value = false;
   });
 
+  it('keeps the version change with the app when the widget is narrow on desktop', async () => {
+    const wrapper = mountWidget();
+    triggerResize(400);
+    await nextTick();
+    const version = wrapper.get('[data-test="inline-version"]');
+    expect(version.text()).toContain('1.0.0');
+    expect(version.text()).toContain('2.0.0');
+    expect((wrapper.vm as any).tableColumns.map((column: { key: string }) => column.key)).toEqual([
+      'container',
+      'type',
+      'actions',
+    ]);
+  });
+
   it('uses the i18n type/actions labels for mobile columns instead of empty strings', () => {
     mockIsMobile.value = true;
     const wrapper = mountWidget();
@@ -545,5 +559,45 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(
       wrapper.find('[data-test="dashboard-update-all-btn"]').attributes('disabled'),
     ).toBeDefined();
+  });
+
+  it.each([
+    ['major', 'Major'],
+    ['minor', 'Minor'],
+    ['patch', 'Patch'],
+    ['digest', 'Image update'],
+  ] as const)('spells out the %s update type when the widget is narrow', async (kind, label) => {
+    const wrapper = mountWidget({ recentUpdates: [makeRecentUpdate({ updateKind: kind })] });
+    triggerResize(400);
+    await nextTick();
+    const type = wrapper.get('[data-slot="type"]');
+    expect(type.findAll('[data-test="status-indicator"]')).toHaveLength(1);
+    expect(type.text()).toBe(label);
+  });
+
+  it('gives the narrow type column room for a word', async () => {
+    const wrapper = mountWidget();
+    triggerResize(400);
+    await nextTick();
+    const column = (wrapper.vm as any).tableColumns.find((c: any) => c.key === 'type');
+    expect(column.size).toBeGreaterThanOrEqual(130);
+  });
+
+  it('wraps the update type label when the widget is narrow', async () => {
+    const wrapper = mountWidget();
+    triggerResize(400);
+    await nextTick();
+    const indicator = wrapper
+      .get('[data-slot="type"]')
+      .findComponent({ name: 'AppStatusIndicator' });
+    expect(indicator.props('wrap')).toBe(true);
+  });
+
+  it('does not wrap the update type label when the widget is wide', () => {
+    const wrapper = mountWidget();
+    const indicator = wrapper
+      .get('[data-slot="type"]')
+      .findComponent({ name: 'AppStatusIndicator' });
+    expect(indicator.props('wrap')).toBe(false);
   });
 });

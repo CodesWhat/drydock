@@ -1,10 +1,16 @@
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { agentHandlers } from './handlers/agents';
 import { fontHandlers } from './handlers/fonts';
 import { notificationHandlers } from './handlers/notifications';
 import { settingsHandlers } from './handlers/settings';
 
-const server = setupServer(...settingsHandlers, ...notificationHandlers, ...fontHandlers);
+const server = setupServer(
+  ...agentHandlers,
+  ...settingsHandlers,
+  ...notificationHandlers,
+  ...fontHandlers,
+);
 
 beforeAll(() => {
   Object.defineProperty(globalThis, 'location', {
@@ -21,6 +27,13 @@ async function readJson(response: Response) {
 }
 
 describe('demo mock contracts', () => {
+  test.each(['keys', 'enrollment-codes'])('marks Edge %s unavailable in the demo', async (path) => {
+    const response = await fetch(`http://localhost/api/v1/portwing/${path}`);
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: expect.stringContaining('in the demo') });
+  });
+
   test('rejects malformed and non-object JSON request bodies', async () => {
     const requests = [
       ['PATCH', 'http://localhost/api/v1/settings'],
@@ -165,4 +178,13 @@ describe('demo route table', () => {
     expect(seen.get('DELETE /api/v1/icons/cache')).toBe(1);
     expect(seen.get('GET /api/v1/agents/:name/log')).toBe(1);
   }, 30_000);
+});
+
+test('agent log snapshots are arrays and support filters', async () => {
+  for (const path of ['log', 'log/entries']) {
+    const url = 'http://localhost/api/v1/agents/local/' + path;
+    expect(await readJson(await fetch(url))).toHaveLength(5);
+    const filtered = await readJson(await fetch(url + '?component=registry'));
+    expect(filtered).toEqual([expect.objectContaining({ component: 'registry' })]);
+  }
 });

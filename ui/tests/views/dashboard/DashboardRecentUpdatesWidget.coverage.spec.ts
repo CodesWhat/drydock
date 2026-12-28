@@ -222,7 +222,9 @@ describe('DashboardRecentUpdatesWidget coverage', () => {
     const cells = wrapper.findAll('[data-slot="container"]');
     expect(cells[0].find('.app-icon-stub[data-icon="spinner"]').exists()).toBe(true);
     expect(cells[1].find('.app-icon-stub[data-icon="clock"]').exists()).toBe(true);
-    expect(cells[2].find('.app-icon-stub').exists()).toBe(false);
+    expect(cells[2].findAll('.app-icon-stub').map((icon) => icon.attributes('data-icon'))).toEqual([
+      'arrow-right',
+    ]);
     expect(wrapper.find('.mobile-updates-table').exists()).toBe(true);
   });
 });

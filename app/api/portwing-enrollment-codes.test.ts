@@ -135,6 +135,8 @@ describe('POST /', () => {
     ['a string lifetime', { label: 'x', expiresInHours: '24' }, 'expiresInHours'],
     ['an array body', [], 'label'],
     ['no body', undefined, 'label'],
+    ['a null body', null, 'label'],
+    ['a string body', 'label', 'label'],
   ])('answers 400 for %s', (_name, body, message) => {
     const res = post(body);
     expect(res.status).toHaveBeenCalledWith(400);
@@ -240,6 +242,14 @@ describe('DELETE /:codeId', () => {
     expect(revoke('nope').status).toHaveBeenCalledWith(400);
     expect(revoke('ffffffffffff').status).toHaveBeenCalledWith(404);
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['one character too long', 'f'.repeat(13)],
+    ['a leading extra character', `z${'f'.repeat(12)}`],
+    ['a trailing extra character', `${'f'.repeat(12)}z`],
+  ])('answers 400 for an id with %s', (_name, codeId) => {
+    expect(revoke(codeId).status).toHaveBeenCalledWith(400);
   });
 
   test('answers 409 for a code that was already revoked or used', () => {
