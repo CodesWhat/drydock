@@ -360,6 +360,15 @@ export const iconMap: Record<string, Record<IconLibrary, string>> = {
     heroicons: 'heroicons:server-stack',
     iconoir: 'iconoir:network-right',
   },
+  topology: {
+    'fa6-solid': 'fa6-solid:diagram-project',
+    ph: 'ph:graph',
+    'ph-duotone': 'ph:graph-duotone',
+    lucide: 'lucide:waypoints',
+    tabler: 'tabler:topology-star-3',
+    heroicons: 'heroicons:share',
+    iconoir: 'iconoir:network-alt',
+  },
   'hard-drive': {
     'fa6-solid': 'fa6-solid:hard-drive',
     ph: 'ph:hard-drives',

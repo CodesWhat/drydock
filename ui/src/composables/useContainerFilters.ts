@@ -2,6 +2,7 @@ import { computed, type Ref, ref, watch } from 'vue';
 import { preferences } from '../preferences/store';
 import { normalizeKindFilter } from '../preferences/validators';
 import type { Container } from '../types/container';
+import { createNetworkResolver, getContainerStack } from '../utils/container-membership';
 import { matchesHidePinnedFilter } from '../utils/hide-pinned';
 import { useFleetDimensions } from './useFleetDimensions';
 
@@ -13,6 +14,11 @@ interface ContainerFilterCriteria {
   registry: string;
   bouncer: string;
   server: string;
+  /** '' means all. */
+  stack: string;
+  network: string;
+  /** A container's networks, including ones borrowed from another container. */
+  networksOf: (container: Container) => string[] | undefined;
   /** Selected update kinds; empty means all containers. */
   kinds: string[];
   hidePinned: boolean;
@@ -25,6 +31,8 @@ interface PersistedFilterRefs {
   registry: Ref<string>;
   bouncer: Ref<string>;
   server: Ref<string>;
+  stack: Ref<string>;
+  network: Ref<string>;
   kinds: Ref<string[]>;
 }
 
@@ -33,6 +41,8 @@ interface PersistedFilterValues {
   registry: string;
   bouncer: string;
   server: string;
+  stack: string;
+  network: string;
   kinds: string[];
 }
 
@@ -42,6 +52,8 @@ function getPersistedFilterValues(filters: PersistedFilterRefs): PersistedFilter
     registry: filters.registry.value,
     bouncer: filters.bouncer.value,
     server: filters.server.value,
+    stack: filters.stack.value,
+    network: filters.network.value,
     kinds: [...filters.kinds.value],
   };
 }
@@ -51,6 +63,8 @@ function persistFilterValues(values: PersistedFilterValues): void {
   preferences.containers.filters.registry = values.registry;
   preferences.containers.filters.bouncer = values.bouncer;
   preferences.containers.filters.server = values.server;
+  preferences.containers.filters.stack = values.stack;
+  preferences.containers.filters.network = values.network;
   preferences.containers.filters.kind = values.kinds;
 }
 
@@ -59,6 +73,8 @@ function clearPersistedFilterRefs(filters: PersistedFilterRefs): void {
   filters.registry.value = DEFAULT_FILTER_VALUE;
   filters.bouncer.value = DEFAULT_FILTER_VALUE;
   filters.server.value = DEFAULT_FILTER_VALUE;
+  filters.stack.value = '';
+  filters.network.value = '';
   filters.kinds.value = [];
 }
 
@@ -74,6 +90,14 @@ function matchesSearchFilter(container: Container, search: string): boolean {
 
 function matchesExactFilter(selected: string, candidate: string): boolean {
   return selected === DEFAULT_FILTER_VALUE || selected === candidate;
+}
+
+function matchesStackFilter(container: Container, stack: string): boolean {
+  return !stack || getContainerStack(container, preferences.containers.manualGroups) === stack;
+}
+
+function matchesNetworkFilter(container: Container, criteria: ContainerFilterCriteria): boolean {
+  return !criteria.network || !!criteria.networksOf(container)?.includes(criteria.network);
 }
 
 function matchesSingleKind(container: Container, selectedKind: string): boolean {
@@ -105,6 +129,8 @@ const CONTAINER_FILTER_MATCHERS: readonly ContainerFilterMatcher[] = [
   (container, criteria) => matchesExactFilter(criteria.registry, container.registry),
   (container, criteria) => matchesExactFilter(criteria.bouncer, container.bouncer),
   (container, criteria) => matchesExactFilter(criteria.server, container.server),
+  (container, criteria) => matchesStackFilter(container, criteria.stack),
+  matchesNetworkFilter,
   (container, criteria) => matchesKindFilter(container, criteria.kinds),
   (container, criteria) => matchesHidePinnedFilter(container, criteria.hidePinned),
 ];
@@ -120,6 +146,8 @@ export function useContainerFilters(containers: Ref<Container[]>) {
   const filterRegistry = ref(preferences.containers.filters.registry);
   const filterBouncer = ref(preferences.containers.filters.bouncer);
   const filterServer = ref(preferences.containers.filters.server);
+  const filterStack = ref(preferences.containers.filters.stack);
+  const filterNetwork = ref(preferences.containers.filters.network);
   // Normalised on read so a legacy string value (older saved preferences) still works.
   const filterKinds = ref<string[]>(normalizeKindFilter(preferences.containers.filters.kind));
   const filterHidePinned = ref(preferences.containers.filters.hidePinned);
@@ -129,10 +157,12 @@ export function useContainerFilters(containers: Ref<Container[]>) {
     registry: filterRegistry,
     bouncer: filterBouncer,
     server: filterServer,
+    stack: filterStack,
+    network: filterNetwork,
     kinds: filterKinds,
   };
 
-  watch([filterStatus, filterRegistry, filterBouncer, filterServer, filterKinds], () => {
+  watch(Object.values(persistedFilterRefs), () => {
     persistFilterValues(getPersistedFilterValues(persistedFilterRefs));
   });
 
@@ -146,6 +176,8 @@ export function useContainerFilters(containers: Ref<Container[]>) {
     ).length;
     return (
       dropdownCount +
+      (filterStack.value ? 1 : 0) +
+      (filterNetwork.value ? 1 : 0) +
       (filterKinds.value.length > 0 ? 1 : 0) +
       (filterHidePinned.value ? 1 : 0) +
       fleet.activeFilterCount.value
@@ -153,12 +185,16 @@ export function useContainerFilters(containers: Ref<Container[]>) {
   });
 
   const filteredContainers = computed(() => {
+    const resolve = createNetworkResolver(containers.value);
     const criteria: ContainerFilterCriteria = {
       search: filterSearch.value,
       status: filterStatus.value,
       registry: filterRegistry.value,
       bouncer: filterBouncer.value,
       server: filterServer.value,
+      stack: filterStack.value,
+      network: filterNetwork.value,
+      networksOf: (container) => resolve(container).networks,
       kinds: filterKinds.value,
       hidePinned: filterHidePinned.value,
     };
@@ -181,6 +217,8 @@ export function useContainerFilters(containers: Ref<Container[]>) {
     filterRegistry,
     filterBouncer,
     filterServer,
+    filterStack,
+    filterNetwork,
     filterKinds,
     filterHidePinned,
     showFilters,

@@ -422,6 +422,8 @@
       "serverField": "호스트",
       "endpointField": "레지스트리 엔드포인트",
       "pinnedField": "고정된 컨테이너",
+      "stackField": "스택",
+      "networkField": "네트워크",
       "fieldValue": "{field}: {value}",
       "allStatuses": "전체 상태",
       "running": "실행 중",

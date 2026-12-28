@@ -272,6 +272,8 @@ export interface ContainerRuntimeDetails {
   volumes: string[];
   env: ContainerRuntimeEnv[];
   networks?: string[];
+  /** Id or name of the container whose network this one uses (`container:<ref>`). */
+  networkParent?: string;
   gpuVendors?: string[];
   startedAt?: string;
 }
@@ -865,6 +867,7 @@ const schema = joi.object({
       )
       .required(),
     networks: joi.array().items(joi.string()).optional(),
+    networkParent: joi.string().optional(),
     gpuVendors: joi.array().items(joi.string()).optional(),
     startedAt: joi.string().isoDate().optional(),
   }),

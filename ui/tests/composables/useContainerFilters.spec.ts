@@ -484,4 +484,91 @@ describe('useContainerFilters', () => {
       expect(filters.filterHidePinned.value).toBe(false);
     });
   });
+
+  describe('stack and network filters', () => {
+    const fleet = () =>
+      ref<Container[]>([
+        makeContainer({
+          id: 'web',
+          identityKey: 'web',
+          name: 'web',
+          labels: { 'com.docker.compose.project': 'shop' },
+          details: { ports: [], volumes: [], env: [], labels: [], networks: ['proxy', 'shop'] },
+        }),
+        makeContainer({
+          id: 'graf',
+          identityKey: 'graf',
+          name: 'graf',
+          labels: { 'com.docker.compose.project': 'metrics' },
+          details: { ports: [], volumes: [], env: [], labels: [], networks: ['proxy'] },
+        }),
+        makeContainer({ id: 'old', identityKey: 'old', name: 'old' }),
+      ]);
+    const names = (list: Container[]) => list.map((container) => container.name);
+
+    async function load() {
+      const mod = await import('@/composables/useContainerFilters');
+      return mod.useContainerFilters(fleet());
+    }
+
+    it('narrows by stack and by network, and clears both', async () => {
+      const filters = await load();
+      filters.filterNetwork.value = 'proxy';
+      expect(names(filters.filteredContainers.value)).toEqual(['web', 'graf']);
+      filters.filterStack.value = 'shop';
+      expect(names(filters.filteredContainers.value)).toEqual(['web']);
+      expect(filters.activeFilterCount.value).toBe(2);
+      filters.clearFilters();
+      expect(filters.filterStack.value).toBe('');
+      expect(filters.filterNetwork.value).toBe('');
+      expect(filters.filteredContainers.value).toHaveLength(3);
+    });
+
+    it('matches a container that borrows the network of another', async () => {
+      const list = fleet();
+      list.value.push(
+        makeContainer({
+          id: 'dependent',
+          identityKey: 'dependent',
+          name: 'dependent',
+          details: {
+            ports: [],
+            volumes: [],
+            env: [],
+            labels: [],
+            networks: [],
+            networkParent: 'graf',
+          },
+        }),
+      );
+      const mod = await import('@/composables/useContainerFilters');
+      const filters = mod.useContainerFilters(list);
+      filters.filterNetwork.value = 'proxy';
+      expect(names(filters.filteredContainers.value)).toEqual(['web', 'graf', 'dependent']);
+    });
+
+    it('follows manual groups for the stack', async () => {
+      const { preferences } = await import('@/preferences/store');
+      preferences.containers.manualGroups = { old: 'shop' };
+      const filters = await load();
+      filters.filterStack.value = 'shop';
+      expect(names(filters.filteredContainers.value)).toEqual(['web', 'old']);
+    });
+
+    it('persists and restores both', async () => {
+      const filters = await load();
+      const { flushPreferences } = await import('@/preferences/store');
+      filters.filterStack.value = 'shop';
+      filters.filterNetwork.value = 'proxy';
+      await nextTick();
+      flushPreferences();
+      const raw = JSON.parse(localStorage.getItem('dd-preferences') ?? '{}');
+      expect(raw.containers.filters).toMatchObject({ stack: 'shop', network: 'proxy' });
+
+      vi.resetModules();
+      const restored = await load();
+      expect(restored.filterStack.value).toBe('shop');
+      expect(restored.filterNetwork.value).toBe('proxy');
+    });
+  });
 });

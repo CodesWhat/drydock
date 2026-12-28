@@ -165,6 +165,20 @@ If a link contains both `groupByStack=true` (or `1`) and `group-by-label`, expli
 
 Containers, Agents, and Security cards include a sort-field and ascending/descending control in the toolbar when in card mode, so cards can be ordered the same way table rows can.
 
+## Network view
+
+Switch the Containers page from **List** to **Network** to see which containers share a Docker network. The view is part of the address (`/containers?view=network`), so reload, back, forward and shared links keep it. It needs no extra Docker permission: Drydock reads network names and `NetworkMode` from the container data it already collects. An agent too old to report networks gets a plain note asking you to update it.
+
+- Stacks are on the left and networks on the right, one diagram per agent and watcher. On narrow screens the view is a list of networks with their containers under each one.
+- Hover or focus a container, stack or network to trace its connections. The open container stays traced while its detail panel is open, and **Escape** clears the trace.
+- Select a container to open its detail panel. Select a network to trace it, or use its filter button to show only containers on that network. Use the up and down arrows to move within a diagram column. Use the left and right arrows to move between a network node and its filter.
+- Rows show state (including unhealthy), the pending update kind, the first published port, and the list's snoozed, skipped, waiting, blocked and pinned marks.
+- A container using `network_mode: container:<name>` sits under that container and says whose network it uses. `host` shows as **Host network**, the default `bridge` notes that containers on it can't look each other up by name, and `none` shows as **No network**.
+- **Shared networks only** hides networks used by a single stack and says how many it hid.
+- On hosts with more than 60 visible containers, stacks start collapsed and networks used by a single stack are grouped behind a Show button. Disconnected agents show their last known inventory and last seen time when available.
+
+The search filters apply to both views. Filter by **Stack**, **Network** or **Label** (`key` or `key=value`) from the filter chips, or in the address with `filterStack`, `filterNetwork` and `filterLabel`.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |

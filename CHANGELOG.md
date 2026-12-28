@@ -10,7 +10,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
-- Containers can show a network graph for filtered rows, grouped by agent and watcher. Container details show GPU vendors inferred from Docker requests and device mappings.
+- Containers can show a network graph as a second view next to the list (`?view=network`), grouped by agent and watcher and by stack, with traceable connections, shared network namespaces, health, pending updates and published ports, and a network-first list on phones. Stack, network and label filters apply to both views. Container details show GPU vendors inferred from Docker requests and device mappings.
 - Images can edit and download a Dockerfile or a local Compose template. Both editors run in the browser. They do not build, push or deploy.
 - `node dist/index.js kubernetes-images` converts a Kubernetes workload list on stdin into file watcher YAML.
 - `node dist/index.js --require-fips` stops startup if Node FIPS mode is off or SHA-256 or TLS initialization fails. It does not enable FIPS or establish compliance.

@@ -107,6 +107,8 @@ function makeTemplateContext(
     filterBouncer: ref('all'),
     filterRegistry: ref('all'),
     filterServer: ref('all'),
+    filterStack: ref(''),
+    filterNetwork: ref(''),
     serverNames: computed(() => []),
     filterKinds: ref<string[]>([]),
     filterHidePinned: ref(false),
@@ -443,6 +445,102 @@ describe('ContainersListContent', () => {
     await removeChip('Hidden: Pinned');
     expect(filters.filterHidePinned.value).toBe(false);
     expect(wrapper.findAll('[data-test="active-filter-chip"]')).toHaveLength(0);
+  });
+
+  it('offers stack, network and label values from the containers and removes their chips', async () => {
+    const containers = ref([
+      mapApiContainer({
+        id: 'web',
+        name: 'web',
+        labels: { 'com.docker.compose.project': 'shop', tier: 'front' },
+        details: { networks: ['proxy', 'shop_default'] },
+        image: { name: 'web', registry: { name: 'hub', url: '' } },
+      }),
+    ]);
+    const filters = useContainerFilters(containers);
+    const view = mountWithContext(makeTemplateContext({ ...filters, containers }));
+    wrapper = view;
+    const search = view.getComponent(ContainerFilterSearch);
+    const values = (key: string) =>
+      search
+        .props('fields')
+        .find((field) => field.key === key)
+        ?.options.map((option) => option.value);
+
+    expect(values('stack')).toEqual(['shop']);
+    expect(values('network')).toEqual(['proxy', 'shop_default']);
+    expect(values('label')).toEqual([
+      'com.docker.compose.project',
+      'com.docker.compose.project=shop',
+      'tier',
+      'tier=front',
+    ]);
+
+    search.vm.$emit('select', 'stack', 'shop');
+    search.vm.$emit('select', 'network', 'proxy');
+    search.vm.$emit('select', 'label', 'tier=front');
+    await nextTick();
+    expect(filters.filterStack.value).toBe('shop');
+    expect(filters.filterNetwork.value).toBe('proxy');
+    expect(filters.fleet.labelKey.value).toBe('tier');
+    expect(filters.fleet.labelMatch.value).toBe('equals');
+    expect(filters.fleet.labelValue.value).toBe('front');
+    expect(view.findAll('[data-test="active-filter-chip"]').map((chip) => chip.text())).toEqual([
+      'Stack: shop',
+      'Network: proxy',
+      'Equals: tier=front',
+    ]);
+
+    await view.get('[aria-label="Remove filter: Stack: shop"]').trigger('click');
+    await view.get('[aria-label="Remove filter: Network: proxy"]').trigger('click');
+    expect(filters.filterStack.value).toBe('');
+    expect(filters.filterNetwork.value).toBe('');
+
+    search.vm.$emit('select', 'label', 'tier');
+    await nextTick();
+    expect(filters.fleet.labelMatch.value).toBe('exists');
+    expect(filters.fleet.labelValue.value).toBe('');
+  });
+
+  it('keeps only the view switch of the view controls while another view is shown', () => {
+    const Parent = defineComponent({
+      setup() {
+        provide(
+          containersViewTemplateContextKey,
+          makeTemplateContext({ containerCardReflowForced: ref(true) }),
+        );
+        return () =>
+          h(ContainersListContent, null, {
+            alternate: () => h('div', { 'data-test': 'alternate' }),
+            'view-switch': () => h('div', { 'data-test': 'switch' }),
+          });
+      },
+    });
+    const view = mountWithPlugins(Parent, {
+      global: {
+        stubs: {
+          DataFilterBar: DataFilterBarStub,
+          DataTableColumnPicker: DataTableColumnPickerStub,
+          ContainersGroupedViews: { template: '<div data-test="grouped-views-stub" />' },
+          ContainerSelectionBar: true,
+          FleetBulkActionsToolbar: true,
+          AppIconButton: {
+            props: ['icon'],
+            template: '<button type="button" :data-icon="icon" />',
+          },
+        },
+      },
+    });
+    wrapper = view;
+
+    expect(view.find('[data-test="alternate"]').exists()).toBe(true);
+    expect(view.find('[data-test="switch"]').exists()).toBe(true);
+    expect(view.find('[data-test="grouped-views-stub"]').exists()).toBe(false);
+    expect(view.getComponent(DataFilterBarStub).props('hideViewToggle')).toBe(true);
+    expect(view.find('[data-test="data-table-column-picker"]').exists()).toBe(false);
+    expect(view.find('[data-icon="stack"]').exists()).toBe(false);
+    expect(view.find('[data-test="group-by-dependency"]').exists()).toBe(false);
+    expect(view.find('[data-icon="restart"]').exists()).toBe(true);
   });
 
   it('clears a partial field and returns focus to the empty search', async () => {

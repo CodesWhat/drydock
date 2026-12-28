@@ -422,6 +422,8 @@
       "serverField": "Host",
       "endpointField": "Punto de conexión del registro",
       "pinnedField": "Contenedores fijados",
+      "stackField": "Stack",
+      "networkField": "Red",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Todos los estados",
       "running": "En ejecución",

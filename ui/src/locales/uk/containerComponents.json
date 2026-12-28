@@ -422,6 +422,8 @@
       "serverField": "Хост",
       "endpointField": "Кінцева точка реєстру",
       "pinnedField": "Закріплені контейнери",
+      "stackField": "Стек",
+      "networkField": "Мережа",
       "fieldValue": "{field}: {value}",
       "allStatuses": "Всі статуси",
       "running": "Запущено",

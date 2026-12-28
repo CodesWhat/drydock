@@ -4126,3 +4126,22 @@ test('model should accept details with GPU vendors', async () => {
   });
   expect(containerValidated.details.gpuVendors).toEqual(['NVIDIA', 'AMD']);
 });
+
+test('model should accept the container whose network is used', () => {
+  const containerValidated = container.validate({
+    id: 'container-namespace-test',
+    name: 'namespace-test',
+    watcher: 'test',
+    image: {
+      id: 'image-namespace-test',
+      registry: { name: 'hub', url: 'https://hub' },
+      name: 'organization/image',
+      tag: { value: '1.0.0', semver: true },
+      digest: { watch: false },
+      architecture: 'arch',
+      os: 'os',
+    },
+    details: { ports: [], volumes: [], env: [], networks: [], networkParent: 'abc123' },
+  });
+  expect(containerValidated.details.networkParent).toBe('abc123');
+});

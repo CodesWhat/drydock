@@ -422,6 +422,8 @@
       "serverField": "Hôte",
       "endpointField": "Point de terminaison du registre",
       "pinnedField": "Conteneurs épinglés",
+      "stackField": "Stack",
+      "networkField": "Réseau",
       "fieldValue": "{field} : {value}",
       "allStatuses": "Tous les états",
       "running": "En cours",

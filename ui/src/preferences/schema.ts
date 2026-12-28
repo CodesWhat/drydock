@@ -73,6 +73,9 @@ export interface PreferencesSchema {
       registry: string;
       bouncer: string;
       server: string;
+      /** Stack and network names; '' means all. */
+      stack: string;
+      network: string;
       /** Selected update kinds; empty means all containers. */
       kind: string[];
       hidePinned: boolean;
@@ -190,6 +193,8 @@ export const DEFAULTS: PreferencesSchema = {
       registry: 'all',
       bouncer: 'all',
       server: 'all',
+      stack: '',
+      network: '',
       kind: [],
       hidePinned: false,
     },

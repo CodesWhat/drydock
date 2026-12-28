@@ -229,6 +229,11 @@ function sanitizeContainers(data: Record<string, unknown>): void {
     if (isRecord(c.filters) && 'kind' in c.filters) {
       c.filters.kind = normalizeKindFilter(c.filters.kind);
     }
+    if (isRecord(c.filters)) {
+      for (const key of ['stack', 'network']) {
+        if (typeof c.filters[key] !== 'string') delete c.filters[key];
+      }
+    }
     // dropMalformedSections already removed a fleet or manualGroups that is not a plain object.
     if ('fleet' in c) {
       const fleet = c.fleet as Record<string, unknown>;
