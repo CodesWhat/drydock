@@ -225,6 +225,8 @@ If any step fails, the helper rolls back to the previous container automatically
 
 <Callout type="warn">Infrastructure update mode requires the target container to have `/var/run/docker.sock` bind-mounted (which socket proxies do by default). Drydock must also be able to find its own container on that Docker host, so don't set a custom `hostname` on it when a proxy is its only Docker connection.</Callout>
 
+If the Docker socket belongs to group 0 (root), the helper needs `DD_RUN_AS_ROOT=true` and `DD_ALLOW_INSECURE_ROOT=true`, which you can set on the proxy container so Drydock itself stays unprivileged. On the hardened image it needs `group_add` with the socket's group, which can also go on the proxy container.
+
 <Callout type="info">This works in both standalone and [agent](/docs/configuration/agents) deployments. Agents handle their own infrastructure updates automatically — no controller-side coordination is needed.</Callout>
 
 ## Examples

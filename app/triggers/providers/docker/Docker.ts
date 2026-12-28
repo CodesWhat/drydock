@@ -93,7 +93,10 @@ import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import type { SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
-import { RetainSelfUpdateLifecycleError } from './SelfUpdateTransitionShared.js';
+import {
+  pickHelperAccessSpec,
+  RetainSelfUpdateLifecycleError,
+} from './SelfUpdateTransitionShared.js';
 import { recreateSharedNamespaceDependents } from './SharedNamespaceDependents.js';
 import {
   markSelfUpdateOperationFailed as markSelfUpdateOperationFailedFromStore,
@@ -223,6 +226,64 @@ function isTcpDockerWatcher(
   return (
     !normalizeNonEmptyString(candidate.agent) &&
     !!normalizeNonEmptyString(candidate.configuration?.host)
+  );
+}
+
+/** The parts of the controller's own inspect that its helper is built from. */
+type ControllerInspect = {
+  Image?: unknown;
+  Config?: { Image?: string; Env?: unknown[] };
+  HostConfig?: { GroupAdd?: unknown };
+};
+
+type ControllerHelperSettings = Pick<
+  SelfUpdateObservedHelperRuntime,
+  'helperImage' | 'controllerSpec'
+>;
+
+type InfrastructureTargetInspect = {
+  Id?: unknown;
+  Name?: unknown;
+  NetworkSettings?: { Networks?: Record<string, { Aliases?: unknown } | undefined> };
+};
+
+const CONTROLLER_NOT_FOUND_MESSAGE =
+  'Infrastructure helper update could not find the running Drydock container on the Docker host behind this watcher. Remove any custom hostname from the Drydock container and recreate it, or update this container with Docker Compose';
+
+function readControllerHelperSettings(inspected: ControllerInspect): ControllerHelperSettings {
+  const helperImage = normalizeNonEmptyString(inspected.Image);
+  const controllerSpec = pickHelperAccessSpec(inspected);
+  return {
+    ...(helperImage ? { helperImage } : {}),
+    ...(controllerSpec ? { controllerSpec } : {}),
+  };
+}
+
+function isDrydockImageReference(reference: unknown): boolean {
+  if (typeof reference !== 'string') {
+    return false;
+  }
+  const { path } = parse(reference);
+  return path === 'drydock' || path?.endsWith('/drydock') === true;
+}
+
+/** Renaming a container drops its name from Docker DNS, while its network aliases stay. */
+function assertWatcherHostSurvivesRename(
+  host: unknown,
+  targetName: string,
+  target: InfrastructureTargetInspect,
+): void {
+  if (normalizeNonEmptyString(host) !== targetName) {
+    return;
+  }
+  const networks = Object.values(target.NetworkSettings?.Networks ?? {});
+  if (
+    networks.some((network) => (network?.Aliases as string[] | undefined)?.includes(targetName))
+  ) {
+    return;
+  }
+  throw new Error(
+    `Infrastructure helper update would cut Drydock off, because the watcher host "${targetName}" is only the container's name. Add it as a network alias on that container, or connect through its Docker Compose service name`,
   );
 }
 
@@ -2406,24 +2467,32 @@ class Docker<
     return `container:${localRuntime.identity.id}`;
   }
 
-  /**
-   * The image ID the controller itself runs. Its tag can be moved to an older
-   * build, whose helper would skip checks this controller counts on.
-   */
-  private async resolveControllerImageId(
+  private async inspectController(
     dockerApi: SelfUpdateDockerApi,
     controllerId: string,
-  ): Promise<string | undefined> {
+  ): Promise<ControllerInspect> {
+    const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
+      inspect: () => Promise<ControllerInspect>;
+    };
+    return handle.inspect();
+  }
+
+  /**
+   * The image ID the controller itself runs, and its access to the socket. The
+   * image tag can be moved to an older build, whose helper would skip checks
+   * this controller counts on.
+   */
+  private async resolveControllerHelperSettings(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<ControllerHelperSettings> {
     try {
-      const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
-        inspect: () => Promise<{ Image?: unknown }>;
-      };
-      return normalizeNonEmptyString((await handle.inspect()).Image);
+      return readControllerHelperSettings(await this.inspectController(dockerApi, controllerId));
     } catch (error: unknown) {
       this.log.warn(
         `Unable to resolve the controller image ID, using its tag for the helper (${getErrorMessage(error)})`,
       );
-      return undefined;
+      return {};
     }
   }
 
@@ -2433,9 +2502,11 @@ class Docker<
    * proven to run on that daemon. The helper itself uses the target's socket,
    * so it keeps working while the proxy is down.
    */
-  private async resolveTcpWatcherLocalRuntime(
-    watcher: DirectLocalDockerWatcher,
-  ): Promise<Pick<AuthoritativeLocalDockerRuntime, 'dockerApi' | 'identity'>> {
+  private async resolveTcpWatcherLocalRuntime(watcher: DirectLocalDockerWatcher): Promise<
+    Pick<AuthoritativeLocalDockerRuntime, 'dockerApi' | 'identity'> & {
+      controllerSettings: ControllerHelperSettings;
+    }
+  > {
     if (!normalizeNonEmptyString(watcher.configuration?.host)) {
       throw new Error('Infrastructure helper update requires one direct local Docker watcher');
     }
@@ -2449,11 +2520,40 @@ class Docker<
       throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
     }
     if (probe.status === 'unknown') {
+      throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
+    }
+    // With `network_mode: service:X` the hostname is X's, so the probe can find X.
+    const controller = await this.inspectController(
+      watcher.dockerApi as SelfUpdateDockerApi,
+      probe.identity.id,
+    ).catch(() => undefined);
+    if (!isDrydockImageReference(controller?.Config?.Image)) {
+      throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
+    }
+    return {
+      dockerApi: watcher.dockerApi,
+      identity: probe.identity,
+      controllerSettings: readControllerHelperSettings(controller),
+    };
+  }
+
+  private async inspectInfrastructureTarget(
+    dockerApi: SelfUpdateDockerApi,
+    targetId: string,
+  ): Promise<InfrastructureTargetInspect> {
+    try {
+      const targetHandle = (await Promise.resolve(dockerApi.getContainer(targetId))) as {
+        inspect?: () => Promise<InfrastructureTargetInspect>;
+      };
+      if (typeof targetHandle?.inspect !== 'function') {
+        throw new Error('stable Docker target handle is not inspectable');
+      }
+      return await targetHandle.inspect();
+    } catch (error: unknown) {
       throw new Error(
-        'Infrastructure helper update could not find the running Drydock container on the Docker host behind this watcher. Remove any custom hostname from the Drydock container and recreate it, or update this container with Docker Compose',
+        `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
       );
     }
-    return { dockerApi: watcher.dockerApi, identity: probe.identity };
   }
 
   async resolveObservedHelperRuntime(context, container): Promise<SelfUpdateObservedHelperRuntime> {
@@ -2476,9 +2576,11 @@ class Docker<
     ) {
       throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
     }
-    const localRuntime =
-      (await this.resolveAuthoritativeLocalDockerRuntime()) ??
-      (await this.resolveTcpWatcherLocalRuntime(targetWatcherRuntime));
+    const directRuntime = await this.resolveAuthoritativeLocalDockerRuntime();
+    const proxyRuntime = directRuntime
+      ? undefined
+      : await this.resolveTcpWatcherLocalRuntime(targetWatcherRuntime);
+    const localRuntime = directRuntime ?? proxyRuntime!;
     const stableDockerApi = localRuntime.dockerApi as SelfUpdateDockerApi;
     if (
       typeof stableDockerApi.createContainer !== 'function' ||
@@ -2488,33 +2590,26 @@ class Docker<
     }
     const targetId = context.currentContainerSpec?.Id;
     const targetName = context.currentContainerSpec?.Name?.replace(/^\/+/, '');
-    let targetInspect: { Id?: unknown; Name?: unknown };
-    try {
-      const targetHandle = (await Promise.resolve(stableDockerApi.getContainer(targetId))) as {
-        inspect?: () => Promise<{ Id?: unknown; Name?: unknown }>;
-      };
-      if (typeof targetHandle?.inspect !== 'function') {
-        throw new Error('stable Docker target handle is not inspectable');
-      }
-      targetInspect = await targetHandle.inspect();
-    } catch (error: unknown) {
-      throw new Error(
-        `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
-      );
-    }
+    const targetInspect = await this.inspectInfrastructureTarget(stableDockerApi, targetId);
     const inspectedName =
       typeof targetInspect.Name === 'string' ? targetInspect.Name.replace(/^\/+/, '') : '';
     if (targetInspect.Id !== targetId || inspectedName !== targetName) {
       throw new Error('Infrastructure target identity does not match the local Docker daemon');
     }
-    const helperImage = await this.resolveControllerImageId(
-      stableDockerApi,
-      localRuntime.identity.id,
-    );
+    if (proxyRuntime) {
+      assertWatcherHostSurvivesRename(
+        targetWatcherRuntime.configuration?.host,
+        inspectedName,
+        targetInspect,
+      );
+    }
+    const controllerSettings =
+      proxyRuntime?.controllerSettings ??
+      (await this.resolveControllerHelperSettings(stableDockerApi, localRuntime.identity.id));
     return {
       dockerApi: stableDockerApi,
       networkMode: `container:${localRuntime.identity.id}`,
-      ...(helperImage ? { helperImage } : {}),
+      ...controllerSettings,
     };
   }
 

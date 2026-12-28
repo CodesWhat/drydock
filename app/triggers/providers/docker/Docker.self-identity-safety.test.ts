@@ -738,6 +738,14 @@ describe('Drydock self identity safety boundary', () => {
       Config: { Hostname: 'proxy-host' },
     };
     const socketBind = { Binds: ['/var/run/docker.sock:/var/run/docker.sock:ro'] };
+    const self = {
+      Id: selfId,
+      Name: '/drydock',
+      Image: 'sha256:controller',
+      Config: { Image: 'codeswhat/drydock:1.10.0' },
+    };
+    const notFound =
+      'could not find the running Drydock container on the Docker host behind this watcher';
 
     function useProxyOnly(inspections: Record<string, unknown>) {
       const dockerApi = { ...createInspectingDockerApi(inspections), createContainer: vi.fn() };
@@ -757,10 +765,7 @@ describe('Drydock self identity safety boundary', () => {
       );
 
     test('uses the proxy connection when Drydock itself runs on that daemon (#2015)', async () => {
-      const dockerApi = useProxyOnly({
-        [selfId]: { Id: selfId, Name: '/drydock', Image: 'sha256:controller' },
-        [target.Id]: target,
-      });
+      const dockerApi = useProxyOnly({ [selfId]: self, [target.Id]: target });
 
       await expect(resolve()).resolves.toEqual({
         dockerApi,
@@ -782,9 +787,7 @@ describe('Drydock self identity safety boundary', () => {
         renamed: { Id: 'renamed', Name: '/drydock', Config: { Hostname: selfHostname } },
       });
 
-      await expect(resolve()).rejects.toThrow(
-        'could not find the running Drydock container on the Docker host behind this watcher',
-      );
+      await expect(resolve()).rejects.toThrow(notFound);
       expect(dockerApi.createContainer).not.toHaveBeenCalled();
     });
 
@@ -798,20 +801,121 @@ describe('Drydock self identity safety boundary', () => {
     });
 
     test('still checks that the target is the container on that daemon', async () => {
-      useProxyOnly({
-        [selfId]: { Id: selfId, Name: '/drydock' },
-        [target.Id]: { ...target, Name: '/something-else' },
-      });
+      useProxyOnly({ [selfId]: self, [target.Id]: { ...target, Name: '/something-else' } });
 
       await expect(resolve()).rejects.toThrow('does not match the local Docker daemon');
     });
 
     test('still needs the target to mount the Docker socket', async () => {
-      useProxyOnly({ [selfId]: { Id: selfId, Name: '/drydock' }, [target.Id]: target });
+      useProxyOnly({ [selfId]: self, [target.Id]: target });
 
       await expect(resolve({ HostConfig: { Binds: [] } })).rejects.toThrow(
         'unsupported for remote Docker watchers',
       );
+    });
+
+    test('carries only the access settings of the controller to the helper', async () => {
+      useProxyOnly({
+        [selfId]: {
+          ...self,
+          Config: {
+            ...self.Config,
+            Env: ['DD_RUN_AS_ROOT=true', 'SECRET=hunter2', 'DD_ALLOW_INSECURE_ROOT=true'],
+          },
+          HostConfig: { GroupAdd: ['999'] },
+        },
+        [target.Id]: target,
+      });
+
+      await expect(resolve()).resolves.toMatchObject({
+        controllerSpec: {
+          Config: { Env: ['DD_RUN_AS_ROOT=true', 'DD_ALLOW_INSECURE_ROOT=true'] },
+          HostConfig: { GroupAdd: ['999'] },
+        },
+      });
+      await expect(resolve()).resolves.not.toHaveProperty('controllerSpec.Config.Env.2');
+    });
+
+    test('inspects the controller once', async () => {
+      const dockerApi = useProxyOnly({ [selfId]: self, [target.Id]: target });
+
+      await resolve();
+
+      expect(dockerApi.getContainer.mock.calls.filter(([id]) => id === selfId)).toHaveLength(1);
+    });
+
+    test.each([
+      'drydock',
+      'ghcr.io/codeswhat/drydock',
+      'registry.example.com:5000/mirror/drydock:1.10.0',
+      `codeswhat/drydock:1.10.0@sha256:${'a'.repeat(64)}`,
+    ])('accepts a controller running %s', async (image) => {
+      useProxyOnly({ [selfId]: { ...self, Config: { Image: image } }, [target.Id]: target });
+
+      await expect(resolve()).resolves.toMatchObject({ networkMode: `container:${selfId}` });
+    });
+
+    test.each([
+      ['the proxy itself', 'lscr.io/linuxserver/socket-proxy:latest'],
+      ['a look-alike name', 'codeswhat/notdrydock:1.0.0'],
+      ['a bare image ID', `sha256:${'b'.repeat(64)}`],
+      ['no image reference', undefined],
+    ])('refuses when the probe finds %s', async (_description, image) => {
+      const dockerApi = useProxyOnly({
+        [selfId]: { ...self, Config: { Image: image } },
+        [target.Id]: target,
+      });
+
+      await expect(resolve()).rejects.toThrow(notFound);
+      expect(dockerApi.createContainer).not.toHaveBeenCalled();
+    });
+
+    test('refuses when the controller cannot be inspected', async () => {
+      const dockerApi = useProxyOnly({ [selfId]: self, [target.Id]: target });
+      dockerApi.getContainer.mockImplementation(() => ({
+        inspect: vi.fn().mockRejectedValue(new Error('proxy down')),
+      }));
+
+      await expect(resolve()).rejects.toThrow(notFound);
+      expect(dockerApi.createContainer).not.toHaveBeenCalled();
+    });
+
+    const namedHost = { ...target, Name: '/docker-socket-proxy' };
+    const resolveNamedHost = () => resolve({ Name: '/docker-socket-proxy' });
+
+    test.each([
+      ['has no networks', undefined],
+      ['has no aliases', { Networks: { proxy: {} } }],
+      ['has other aliases', { Networks: { proxy: { Aliases: ['socket-proxy'] } } }],
+    ])(
+      'refuses a watcher host that is only the container name when the target %s',
+      async (_description, networkSettings) => {
+        const dockerApi = useProxyOnly({
+          [selfId]: self,
+          [target.Id]: { ...namedHost, NetworkSettings: networkSettings },
+        });
+
+        await expect(resolveNamedHost()).rejects.toThrow(
+          'Infrastructure helper update would cut Drydock off, because the watcher host "docker-socket-proxy" is only the container\'s name. Add it as a network alias on that container, or connect through its Docker Compose service name',
+        );
+        expect(dockerApi.createContainer).not.toHaveBeenCalled();
+      },
+    );
+
+    test('accepts a watcher host that is also a network alias', async () => {
+      useProxyOnly({
+        [selfId]: self,
+        [target.Id]: {
+          ...namedHost,
+          NetworkSettings: {
+            Networks: { front: {}, proxy: { Aliases: ['docker-socket-proxy'] } },
+          },
+        },
+      });
+
+      await expect(resolveNamedHost()).resolves.toMatchObject({
+        networkMode: `container:${selfId}`,
+      });
     });
   });
 
