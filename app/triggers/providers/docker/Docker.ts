@@ -7,6 +7,7 @@ import {
   getServerConfiguration,
   getStoreConfiguration,
 } from '../../../configuration/index.js';
+import { findPullStreamError, getPullStreamError } from '../../../docker/pull-stream-error.js';
 import {
   type ContainerRollbackTrigger,
   emitContainerUpdateApplied,
@@ -1218,11 +1219,15 @@ class Docker<
                     if (Array.isArray(output) && output.length > 0) {
                       pullProgressLogger.onDone(output.at(-1));
                     }
-                    settle(error);
+                    settle(error ?? findPullStreamError(output));
                   },
                   (progressEvent) => {
                     if (!settled) {
                       pullProgressLogger.onProgress(progressEvent);
+                      const streamError = getPullStreamError(progressEvent);
+                      if (streamError) {
+                        settle(streamError);
+                      }
                     }
                   },
                 );

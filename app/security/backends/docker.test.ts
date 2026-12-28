@@ -443,6 +443,16 @@ describe('createDockerScannerBackend', () => {
     );
   });
 
+  test('rejects a pull whose output carries a daemon error', async () => {
+    const { backend, followProgress } = createHarness();
+    followProgress.mockImplementationOnce((_stream, callback) =>
+      callback(null, [{ status: 'Pulling' }, { errorDetail: { message: 'manifest unknown' } }]),
+    );
+
+    await expect(backend.pullImage(PINNED_IMAGE)).rejects.toThrow('manifest unknown');
+    await expect(backend.pullImage(PINNED_IMAGE)).resolves.toBeUndefined();
+  });
+
   test('reports synchronous followProgress failures', async () => {
     const { backend, followProgress } = createHarness();
     followProgress.mockImplementationOnce(() => {

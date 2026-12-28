@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
+import { findPullStreamError } from '../../docker/pull-stream-error.js';
 import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
@@ -728,9 +729,10 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
             return;
           }
           try {
-            options.client.modem.followProgress(stream, (progressError) => {
-              if (progressError) {
-                reject(progressError);
+            options.client.modem.followProgress(stream, (progressError, output) => {
+              const pullError = progressError ?? findPullStreamError(output);
+              if (pullError) {
+                reject(pullError);
                 return;
               }
               resolve();

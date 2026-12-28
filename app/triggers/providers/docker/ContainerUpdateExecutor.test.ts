@@ -1089,6 +1089,28 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
+  test('execute leaves the container untouched when the pull fails', async () => {
+    const stopContainer = vi.fn();
+    const removeContainer = vi.fn();
+    const createReplacement = vi.fn();
+    const executor = createExecutor({
+      pullImage: vi.fn().mockRejectedValue(new Error('manifest unknown')),
+      stopContainer,
+      removeContainer,
+      createContainer: createReplacement,
+    });
+    const context = createContext();
+
+    await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
+      'manifest unknown',
+    );
+
+    expect(context.currentContainer.rename).not.toHaveBeenCalled();
+    expect(stopContainer).not.toHaveBeenCalled();
+    expect(removeContainer).not.toHaveBeenCalled();
+    expect(createReplacement).not.toHaveBeenCalled();
+  });
+
   test('execute updates a pre-created queued operation when runtime context provides an operation id', async () => {
     mockGetOperationById.mockReturnValue({
       id: 'queued-op',
