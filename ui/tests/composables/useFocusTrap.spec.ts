@@ -316,4 +316,53 @@ describe('useFocusTrap', () => {
     expect(document.activeElement).toBe(container);
     scope.stop();
   });
+
+  it('wraps Shift+Tab from the container to the last focusable element', async () => {
+    const container = createContainer('<button>One</button><button id="last">Two</button>');
+    const scope = effectScope();
+    scope.run(() => useFocusTrap(ref<HTMLElement | null>(container), ref(true)));
+    await nextTick();
+
+    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, cancelable: true });
+    document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement?.id).toBe('last');
+    scope.stop();
+  });
+
+  it('does not take focus back from an element outside the trap', async () => {
+    const trigger = document.body.appendChild(document.createElement('button'));
+    const elsewhere = document.body.appendChild(document.createElement('button'));
+    trigger.focus();
+    const container = createContainer('<button>One</button>');
+    const active = ref(true);
+    const scope = effectScope();
+    scope.run(() => useFocusTrap(ref<HTMLElement | null>(container), active));
+    await nextTick();
+
+    elsewhere.focus();
+    active.value = false;
+    await nextTick();
+
+    expect(document.activeElement).toBe(elsewhere);
+    scope.stop();
+  });
+
+  it('restores focus when focus has fallen back to the body', async () => {
+    const trigger = document.body.appendChild(document.createElement('button'));
+    trigger.focus();
+    const container = createContainer();
+    const active = ref(true);
+    const scope = effectScope();
+    scope.run(() => useFocusTrap(ref<HTMLElement | null>(container), active));
+    await nextTick();
+
+    container.blur();
+    active.value = false;
+    await nextTick();
+
+    expect(document.activeElement).toBe(trigger);
+    scope.stop();
+  });
 });

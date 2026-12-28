@@ -10,6 +10,7 @@ import DataTable, { type DataTableColumn } from '@/components/DataTable.vue';
 import DataViewLayout from '@/components/DataViewLayout.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { isFromControl } from '@/utils/interactive-target';
 import { isTextEntryTarget } from '@/composables/useKeyboardShortcuts';
 import { useToast } from '@/composables/useToast';
 import { useUpdateMode } from '@/composables/useUpdateMode';
@@ -630,7 +631,7 @@ function handleKeydown(event: KeyboardEvent) {
     confirmDefer(row);
     return;
   }
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' && !isFromControl(event.target)) {
     event.preventDefault();
     toggleExpanded(row);
   }

@@ -19,7 +19,8 @@ const FOCUSABLE_SELECTOR = [
  * of escaping it. On deactivation (`active` transitions to `false`, or the
  * enclosing effect scope is disposed while still active), the keydown
  * listener is removed and focus is restored to the previously focused
- * element — but only if it is still attached to the document.
+ * element — but only if it is still attached to the document and nothing
+ * outside the container has taken focus in the meantime.
  *
  * Do not use this for non-modal UI (e.g. a sticky sidebar the user keeps
  * open while clicking through rows) — stealing focus on every activation
@@ -44,6 +45,7 @@ export function useFocusTrap(
 ) {
   let previouslyFocused: HTMLElement | null = null;
   let trapEngaged = false;
+  let trapElement: HTMLElement | null = null;
 
   function getFocusableElements(): HTMLElement[] {
     return Array.from(containerRef.value?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []);
@@ -64,7 +66,11 @@ export function useFocusTrap(
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
 
-    if (event.shiftKey && document.activeElement === first) {
+    // The container itself holds focus on activation; going backwards from it must wrap too.
+    if (
+      event.shiftKey &&
+      (document.activeElement === first || document.activeElement === containerRef.value)
+    ) {
       event.preventDefault();
       last.focus();
       return;
@@ -79,16 +85,21 @@ export function useFocusTrap(
   function activate() {
     previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    containerRef.value?.focus();
+    trapElement = containerRef.value;
+    trapElement?.focus();
     document.addEventListener('keydown', handleKeydown);
   }
 
   function deactivate() {
     document.removeEventListener('keydown', handleKeydown);
-    if (previouslyFocused?.isConnected) {
+    // Leave focus alone if something outside the trap has already claimed it.
+    const focused = document.activeElement;
+    const claimed = !!trapElement && focused !== document.body && !trapElement.contains(focused);
+    if (!claimed && previouslyFocused?.isConnected) {
       previouslyFocused.focus();
     }
     previouslyFocused = null;
+    trapElement = null;
   }
 
   watchEffect(

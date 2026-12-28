@@ -958,6 +958,18 @@ describe('ApprovalsView', () => {
       expect(wrapper.find('[data-testid="approval-detail-row"]').exists()).toBe(true);
     });
 
+    it('leaves Enter on a button to the button', async () => {
+      const wrapper = await mountView();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+      const button = document.body.appendChild(document.createElement('button'));
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      await flushPromises();
+      button.remove();
+      expect(event.defaultPrevented).toBe(false);
+      expect(wrapper.find('[data-testid="approval-detail-row"]').exists()).toBe(false);
+    });
+
     it('triggers reject via the r shortcut on the focused row', async () => {
       const wrapper = await mountView();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));

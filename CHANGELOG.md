@@ -70,6 +70,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Enter and Space on a button or link inside a table row, card or group header now press that control, so keyboard users can stop, update and delete containers from the list instead of opening the details.
+- Pressing Enter on **Cancel** or a link in a confirmation dialog no longer runs the action, and the dialog now takes focus, keeps Tab inside it and returns focus when it closes.
 - A bare IPv6 address in `NO_PROXY` that ends in digits, such as `::1` or `fd00::10`, now bypasses the proxy. Its last group was read as a port, so it never matched.
 - Drydock can update its own socket proxy again when the proxy is its only connection to Docker. Since 1.8.0, a container labeled `dd.update.mode=infrastructure` needed a watcher with a direct Docker socket, so the setup in the docs failed with `requires one direct local Docker watcher` ([#2015](https://github.com/CodesWhat/drydock/issues/2015)). Drydock first checks that it runs on the Docker host behind the proxy.
 - When the helper that updates an infrastructure container can't start, Drydock now puts the old container's name back within seconds instead of leaving it renamed.
