@@ -59,6 +59,7 @@ vi.mock('./file-container.js', async (importOriginal) => {
 import * as event from '../../../event/index.js';
 import { type Container, isFileSourcedContainer } from '../../../model/container.js';
 import * as storeContainer from '../../../store/container.js';
+import * as labelOverride from '../../../store/label-override.js';
 import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
 import File from './File.js';
 import { getFileContainerId } from './file-container.js';
@@ -116,6 +117,7 @@ beforeEach(() => {
   storeContainer._resetContainerStoreStateForTests();
   db = createMigratedMemoryDatabase();
   storeContainer.createCollections(db);
+  labelOverride.createCollections(db);
   registryTags.tags = ['1.25.0', '1.25.3', '1.26.0', '2.0.0'];
   registryTags.error = undefined;
   mocks.getState.mockReturnValue({ registry: { 'hub.public': hub }, trigger: {}, watcher: {} });
@@ -259,6 +261,39 @@ describe('reload', () => {
     expect(watcher.getMetadata().lastLoadError).toBeUndefined();
   });
 
+  test('describes the bad edit again when the same bad file comes back after a deletion', async () => {
+    writeList('not: a list');
+    const watcher = await createWatcher();
+    await watcher.reload();
+    fs.rmSync(listPath);
+    await watcher.reload();
+    expect(watcher.getMetadata().lastLoadError).toContain('Unable to read');
+
+    writeList('not: a list');
+    await watcher.reload();
+
+    expect(watcher.getMetadata().lastLoadError).toContain('is invalid');
+    expect(watcher.log.error).toHaveBeenCalledTimes(3);
+  });
+
+  test('reports each different bad edit and each different read failure', async () => {
+    writeList('not: a list');
+    const watcher = await createWatcher();
+    await watcher.reload();
+    writeList('- image: ""\n- image: ""\n');
+    await watcher.reload();
+    expect(watcher.log.error).toHaveBeenCalledTimes(2);
+    expect(watcher.log.error).toHaveBeenLastCalledWith(
+      expect.stringMatching(/entry 1: .+; entry 2: /),
+    );
+
+    fs.rmSync(listPath);
+    await watcher.reload();
+    fs.mkdirSync(listPath);
+    await watcher.reload();
+    expect(watcher.log.error).toHaveBeenCalledTimes(4);
+  });
+
   test('does not parse an unchanged file again', async () => {
     writeList('- nginx:1.25.0\n');
     const watcher = await createWatcher();
@@ -268,6 +303,7 @@ describe('reload', () => {
 
     expect(mocks.parseImageListFile).toHaveBeenCalledTimes(1);
     expect(watcher.log.info).toHaveBeenCalledTimes(1);
+    expect(watcher.log.info).toHaveBeenCalledWith(`Loaded 1 image(s) from ${listPath}`);
   });
 
   test('reports an unexpected parser failure the same way', async () => {
@@ -301,7 +337,46 @@ describe('reload', () => {
   });
 });
 
+describe('pruning', () => {
+  test('leaves the records of other watchers alone', async () => {
+    writeList('- redis:7\n');
+    const other = await createWatcher();
+    other.name = 'other';
+    await other.watch();
+    writeList('- nginx:1.25.0\n- redis:7\n');
+    const watcher = await createWatcher();
+    await watcher.watch();
+
+    writeList('- nginx:1.25.0\n');
+    await watcher.reload();
+
+    expect(storeContainer.getContainers({ watcher: 'other' }).map((c) => c.name)).toEqual([
+      'redis',
+    ]);
+    expect(watcher.log.debug).toHaveBeenCalledWith('staging_redis - Removed from the list');
+  });
+});
+
 describe('getContainers', () => {
+  test('keeps a display name override and still tracks the declared one', async () => {
+    writeList('- image: nginx:1.25.0\n  labels:\n    dd.display.name: Web\n');
+    const watcher = await createWatcher();
+    await watcher.watch();
+    const [stored] = storeContainer.getContainers({ watcher: 'staging' });
+    storeContainer.mutateLabelOverrides(
+      stored,
+      [{ field: 'displayName', op: 'set', value: 'Mine' }],
+      'user:admin',
+    );
+
+    writeList('- image: nginx:1.25.0\n  labels:\n    dd.display.name: Web 2\n');
+    await watcher.reload();
+    const [refreshed] = await watcher.getContainers();
+
+    expect(refreshed.displayName).toBe('Mine');
+    expect(refreshed.labelOwned?.declared.displayName).toBe('Web 2');
+  });
+
   test('skips an entry whose container cannot be built', async () => {
     writeList('- nginx:1.25.0\n- redis:7\n');
     const watcher = await createWatcher();
@@ -418,6 +493,17 @@ describe('watch', () => {
     expect(loose.reports[0].container.updateAvailable).toBe(true);
   });
 
+  test('leaves out the pinned tag notice when dd.tag.pin.info is off', async () => {
+    registryTags.tags = ['1.25.0-alpine', '1.25.3-alpine'];
+
+    const { reports } = await scan(
+      '- image: nginx:1.25.0-alpine\n  labels:\n    dd.tag.pin.info: "false"\n',
+    );
+
+    expect(reports[0].container.updateAvailable).toBe(false);
+    expect(reports[0].container.result?.updateInsight).toBeUndefined();
+  });
+
   test('carries trigger routing labels to the stored container', async () => {
     await scan(
       `- image: nginx:1.25.0
@@ -494,6 +580,32 @@ describe('watch', () => {
 
     expect(await watcher.watch()).toEqual([]);
     expect(event.emitContainerReports).not.toHaveBeenCalled();
+  });
+
+  test('stores nothing when the watcher is deregistered during a registry lookup', async () => {
+    writeList('- nginx:1.25.0\n');
+    const watcher = await createWatcher();
+    hub.getTags.mockImplementationOnce(async () => {
+      await watcher.deregister();
+      return registryTags.tags;
+    });
+
+    expect(await watcher.watch()).toEqual([]);
+    expect(storeContainer.getContainers({ watcher: 'staging' })).toEqual([]);
+  });
+
+  test('uses the registry cache only for a full scan and emits one batch', async () => {
+    writeList('- nginx:1.25.0\n');
+    const watcher = await createWatcher();
+    const findNewVersion = vi.spyOn(watcher, 'findNewVersion');
+
+    const [report] = await watcher.watch();
+    expect(findNewVersion.mock.lastCall?.[2]).toMatchObject({ useRegistryPollCache: true });
+    expect(event.emitContainerReports).toHaveBeenCalledTimes(1);
+
+    await watcher.watchContainer(report.container);
+    expect(findNewVersion.mock.lastCall?.[2]).toMatchObject({ useRegistryPollCache: false });
+    expect(event.emitContainerReports).toHaveBeenCalledTimes(1);
   });
 
   test('discards the results when the watcher is deregistered while emitting them', async () => {
@@ -573,6 +685,7 @@ describe('watchFromCron', () => {
     await watcher.deregister();
 
     expect(await watcher.watchFromCron({ reason: 'late' })).toEqual([]);
+    expect(event.emitWatcherStart).not.toHaveBeenCalled();
   });
 
   test('coalesces requests made during a scan into one follow-up', async () => {
@@ -650,6 +763,7 @@ describe('init and deregister', () => {
     await watcher.init();
 
     expect(watcher.getMetadata().imageCount).toBe(1);
+    expect(watcher.log.info).toHaveBeenCalledWith('Cron scheduled (0 */6 * * *)');
     expect(schedule).toHaveBeenCalledWith('0 */6 * * *', expect.any(Function), {
       maxRandomDelay: 5,
     });
@@ -711,22 +825,25 @@ describe('init and deregister', () => {
     expect(watch).toHaveBeenCalledTimes(1);
   });
 
-  test('treats a missing file name in a change event as a change to the file', async () => {
-    vi.useFakeTimers();
-    writeList('- nginx:1.25.0\n');
-    vi.spyOn(cron, 'schedule').mockReturnValue({ stop: vi.fn() } as never);
-    fakeFsWatcher();
-    const watcher = await createWatcher();
-    const watch = vi.spyOn(watcher, 'watch').mockResolvedValue([]);
-    await watcher.init();
-    await vi.advanceTimersByTimeAsync(1000);
-    watch.mockClear();
+  test.each([null, undefined])(
+    'treats file name %s in a change event as a change to the file',
+    async (changedName) => {
+      vi.useFakeTimers();
+      writeList('- nginx:1.25.0\n');
+      vi.spyOn(cron, 'schedule').mockReturnValue({ stop: vi.fn() } as never);
+      fakeFsWatcher();
+      const watcher = await createWatcher();
+      const watch = vi.spyOn(watcher, 'watch').mockResolvedValue([]);
+      await watcher.init();
+      await vi.advanceTimersByTimeAsync(1000);
+      watch.mockClear();
 
-    lastFsListener()('change', undefined as never);
-    await vi.advanceTimersByTimeAsync(1000);
+      lastFsListener()('change', changedName as never);
+      await vi.advanceTimersByTimeAsync(1000);
 
-    expect(watch).toHaveBeenCalledTimes(1);
-  });
+      expect(watch).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test('ignores a file change that lands after deregistration and swallows scan failures', async () => {
     vi.useFakeTimers();

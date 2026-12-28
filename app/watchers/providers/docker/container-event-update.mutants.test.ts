@@ -336,6 +336,20 @@ describe('container event update mutation pins', () => {
       });
     });
 
+    test('clears the health of a container that no longer has a health check', () => {
+      const container = createStoredContainer({ health: 'healthy' });
+      const dependencies = createUpdateDependencies();
+
+      updateContainerFromInspect(
+        container,
+        { Name: '/web', State: { Status: 'running' } },
+        dependencies,
+      );
+
+      const [, patch] = dependencies.updateContainer.mock.calls[0];
+      expect(patch).toStrictEqual({ health: undefined });
+    });
+
     test('persists changed runtime details on their own', () => {
       const container = createStoredContainer();
       const dependencies = createUpdateDependencies();
