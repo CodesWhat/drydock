@@ -38,8 +38,8 @@
     "downloadFailed": "تعذّر تنزيل الملف. حاول مجددًا."
   },
   "networkTopology": {
-    "shownCount": "عرض {shown} من أصل {count} حاوية",
-    "sharesWith": "{name} يشارك شبكة مع {count} حاوية",
+    "shownCount": "الحاويات المعروضة: {shown} من أصل {count}",
+    "sharesWith": "{name} يشارك شبكة. عدد الحاويات الأخرى: {count}",
     "foldedNetworks": "عرض شبكات إضافية، يستخدم كلًا منها مكدس واحد ({count})",
     "networkUsers": "عدد الحاويات التي تستخدم هذه الشبكة: {count}",
     "fromStacks": "{containers}, مشتركة بين المكدسات: {count}",

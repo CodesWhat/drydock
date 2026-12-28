@@ -422,6 +422,11 @@ describe('container-mapper', () => {
       expect(c.status).toBe('running');
     });
 
+    it('keeps the Docker name beside a display name', () => {
+      const c = mapApiContainer(makeApiContainer({ name: 'nginx', displayName: 'My Nginx' }));
+      expect(c.dockerName).toBe('nginx');
+    });
+
     it('uses displayName over name when set', () => {
       const c = mapApiContainer(makeApiContainer({ displayName: 'My Nginx' }));
       expect(c.name).toBe('My Nginx');

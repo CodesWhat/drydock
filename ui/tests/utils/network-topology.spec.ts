@@ -17,6 +17,7 @@ function container(name: string, overrides: Record<string, unknown> = {}): Conta
     id: name,
     identityKey: `::local::${name}`,
     name,
+    dockerName: name,
     icon: 'docker',
     status: 'running',
     server: 'Local',

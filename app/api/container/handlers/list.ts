@@ -372,6 +372,19 @@ function attachPreloadedActiveUpdateOperation(
   return createProjectionView(container, [['updateOperation', operation]]);
 }
 
+// The store matches stored values, including network owners a restricted key may not see.
+// Matching nothing for that key keeps a right guess and a wrong one alike.
+function narrowToKeyScope(
+  containers: Container[],
+  query: Record<string, unknown>,
+  scopeFilter?: ContainerScopeFilter,
+): Container[] {
+  if (!scopeFilter) {
+    return containers;
+  }
+  return Object.hasOwn(query, 'details.networkParent') ? [] : containers.filter(scopeFilter);
+}
+
 /**
  * @param scopeFilter - set for a key restricted to some containers. The list is
  *   narrowed to it before sorting, paging and counting, so `total` and the page
@@ -428,7 +441,7 @@ export function buildContainerListResponse(
       limit: 0,
       offset: 0,
     });
-    const containersToSort = scopeFilter ? storedContainers.filter(scopeFilter) : storedContainers;
+    const containersToSort = narrowToKeyScope(storedContainers, filteredQuery, scopeFilter);
     const watchedKindFilteredContainers = applyContainerWatchedKindFilter(
       containersToSort,
       watchedKindFilter,

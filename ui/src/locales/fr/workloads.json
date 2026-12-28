@@ -40,7 +40,7 @@
   "networkTopology": {
     "shownCount": "Conteneurs visibles : {shown} sur {count}",
     "sharesWith": "{name} partage un réseau avec {count} conteneur | {name} partage un réseau avec {count} conteneurs",
-    "foldedNetworks": "Afficher {count} autre réseau utilisé par une seule pile | Afficher {count} autres réseaux utilisés chacun par une seule pile",
+    "foldedNetworks": "Afficher {count} autre réseau utilisé par un seul stack | Afficher {count} autres réseaux utilisés chacun par un seul stack",
     "networkUsers": "{count} conteneur utilise ce réseau | {count} conteneurs utilisent ce réseau",
     "fromStacks": "{containers}, partagé par {count} stacks",
     "title": "Carte réseau",

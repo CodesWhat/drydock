@@ -198,6 +198,8 @@ export interface Container {
   id: string;
   identityKey: string;
   name: string;
+  /** The name Docker knows it by; `name` may be a display name. */
+  dockerName?: string;
   image: string;
   icon: string;
   currentTag: string;

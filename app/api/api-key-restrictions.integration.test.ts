@@ -457,6 +457,73 @@ describe('API key restrictions', () => {
       expect(
         await (await call({ key: mintKey(['read']) }, '/containers/n1')).json(),
       ).toHaveProperty('details.networkParent', 'a2');
+
+      const control = mintKey(['containers:control'], { groups: ['media'] });
+      for (const action of ['start', 'stop', 'restart']) {
+        const hidden = await call({ key: control }, `/containers/n1/${action}`, { method: 'POST' });
+        expect(hidden.status).toBe(200);
+        const body = await hidden.json();
+        expect(body).toHaveProperty('result.details');
+        expect(body).not.toHaveProperty('result.details.networkParent');
+      }
+      const visible = await call({ key: control }, '/containers/n2/restart', { method: 'POST' });
+      expect(await visible.json()).toHaveProperty('result.details.networkParent', 'a1');
+      const unrestricted = await call(
+        { key: mintKey(['containers:control']) },
+        '/containers/n1/restart',
+        { method: 'POST' },
+      );
+      expect(await unrestricted.json()).toHaveProperty('result.details.networkParent', 'a2');
+    });
+
+    test.each([
+      (guess: string) => `details.networkParent=${guess}`,
+      (guess: string) => `details%2EnetworkParent=${guess}`,
+      (guess: string) => `details[networkParent]=${guess}`,
+      (guess: string) => `details[networkParent][$eq]=${guess}`,
+      (guess: string) => `details.networkParent=${guess}&details.networkParent=${guess}`,
+      (guess: string) => `Details.NetworkParent=${guess}`,
+      (guess: string) => `details.networkparent=${guess}`,
+      (guess: string) => `details.networkParent=${guess}&limit=1`,
+    ])('a restricted key cannot test a guess at a hidden network owner: %#', async (query) => {
+      insert({
+        id: 'n1',
+        name: 'borrower',
+        watcher: 'prod',
+        agent: 'edge-a',
+        labels: { 'dd.group': 'media' },
+        details: { ports: [], volumes: [], env: [], networkParent: 'a2' },
+      });
+      const key = mintKey(['read'], { groups: ['media'] });
+      const answer = async (guess: string) => {
+        const response = await call({ key }, `/containers?${query(guess)}`);
+        const { data, total, hasMore } = (await response.json()) as {
+          data: { id: string }[];
+          total: number;
+          hasMore: boolean;
+        };
+        return { status: response.status, ids: data.map((row) => row.id), total, hasMore };
+      };
+
+      expect(await answer('a2')).toEqual(await answer('wrong'));
+    });
+
+    test('an unrestricted key can still filter by network owner', async () => {
+      insert({
+        id: 'n1',
+        name: 'borrower',
+        watcher: 'prod',
+        agent: 'edge-a',
+        details: { ports: [], volumes: [], env: [], networkParent: 'a2' },
+      });
+      const key = mintKey(['read']);
+
+      expect(await idsOf(await call({ key }, '/containers?details.networkParent=a2'))).toEqual([
+        'n1',
+      ]);
+      expect(await idsOf(await call({ key }, '/containers?details.networkParent=wrong'))).toEqual(
+        [],
+      );
     });
 
     test('a group restriction sees the containers filed under that group', async () => {

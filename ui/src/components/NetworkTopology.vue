@@ -185,6 +185,14 @@ function scopeCounts(scope: TopologyScope) {
   return counts;
 }
 
+/** The header of the container's stack, for when the stack is collapsed over its row. */
+function findStackHeader(within: Element, key: string) {
+  const group = scopes.value
+    .flatMap((scope) => scope.groups)
+    .find((candidate) => candidate.rows.some((row) => row.key === key));
+  return group && findTopologyNode(within, group.key);
+}
+
 let opener: { element: HTMLElement; key: string; node: string } | undefined;
 
 function select(container: Container, event: MouseEvent) {
@@ -209,7 +217,8 @@ watch(
       : (findTopologyNode(root.value, node) ??
         Array.from(root.value.querySelectorAll<HTMLElement>('[data-container-key]')).find(
           (candidate) => candidate.dataset.containerKey === key,
-        ));
+        ) ??
+        findStackHeader(root.value, key));
     target?.focus({ preventScroll: true });
   },
 );

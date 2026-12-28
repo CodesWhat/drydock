@@ -1014,6 +1014,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     id,
     identityKey: buildContainerIdentityKey(apiContainer) || id || name,
     name: displayName ?? name,
+    dockerName: name,
     image: imageName,
     icon: getEffectiveDisplayIcon(displayIcon, imageName),
     currentTag,

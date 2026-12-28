@@ -152,7 +152,9 @@ function scopeNetworkParents(res: Response, restrictions: ApiKeyRestrictions): v
   }
   res.json = (body) => {
     if (Array.isArray(body?.data)) return send({ ...body, data: body.data.map(project) });
-    return send(body?.details ? project(body) : body);
+    if (body?.details) return send(project(body));
+    // Start, stop and restart wrap the container in `result`.
+    return send(body?.result?.details ? { ...body, result: project(body.result) } : body);
   };
 }
 

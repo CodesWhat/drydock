@@ -38,8 +38,7 @@ export function getContainerNetworks(container: {
 
 type NetworkSource = {
   id: string;
-  identityKey?: string;
-  name: string;
+  dockerName?: string;
   agent?: string;
   watcher?: string;
   details?: { networks?: readonly string[]; networkParent?: string };
@@ -77,11 +76,8 @@ export function createNetworkResolver<T extends NetworkSource>(containers: reado
     const members = hosts.get(getContainerNetworkScope(child)) ?? [];
     return (
       members.find((container) => container.id === reference) ??
-      members.find((container) => container.identityKey?.endsWith(`::${reference}`)) ??
-      members.find((container) => reference.length >= 12 && container.id.startsWith(reference)) ??
-      members.find(
-        (container) => !container.identityKey?.includes('::') && container.name === reference,
-      )
+      members.find((container) => container.dockerName === reference) ??
+      members.find((container) => reference.length >= 12 && container.id.startsWith(reference))
     );
   };
 
