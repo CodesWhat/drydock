@@ -121,6 +121,18 @@ function getBorrowedReferences(hostConfig: HostConfigLike | undefined): string[]
   return references;
 }
 
+/**
+ * Every reference that breaks when its owner is replaced. A shared PID or IPC
+ * namespace dies with the owner too, though the cascade after an ordinary update
+ * only follows the network and volumes.
+ */
+function getOwnerDependentReferences(hostConfig: HostConfigLike): string[] {
+  const namespaces = [hostConfig.PidMode, hostConfig.IpcMode]
+    .map(getNetworkNamespaceReference)
+    .filter((reference): reference is string => reference !== undefined);
+  return [...getBorrowedReferences(hostConfig), ...namespaces];
+}
+
 /** Explicit recreation must never restart a borrower outside its selection. */
 export async function assertNoSharedNamespaceDependents(
   dockerApi: SharedNamespaceInspectApi<{ Id?: string; HostConfig?: HostConfigLike }> &
@@ -142,10 +154,12 @@ export async function assertNoSharedNamespaceDependents(
       throw new Error('Unable to verify dependency information for another container');
     }
     if (
-      getBorrowedReferences(spec.HostConfig).some((reference) => matchesContainer(reference, owner))
+      getOwnerDependentReferences(spec.HostConfig).some((reference) =>
+        matchesContainer(reference, owner),
+      )
     ) {
       throw new Error(
-        "Build recreation is unavailable while another container shares this container's namespace or volumes",
+        "Build recreation is unavailable while another container shares this container's network, PID or IPC namespace, or its volumes",
       );
     }
   }

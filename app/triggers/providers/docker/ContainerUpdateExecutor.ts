@@ -309,12 +309,18 @@ export interface BuiltImageUpdateRequest {
   /** Verify and scan the pinned image on the target daemon, then prepare the update.
    * Refuse if the configured policy requires evidence this local image cannot supply. */
   verifyAndPrepare: (operationId: string, imageId: string) => Promise<void>;
+  /** Refuse, under the update lock, what policy no longer allows since the request was accepted. */
+  recheck: () => Promise<void>;
+  /** Follow-up work for the replacement, run before the update lock is given up. */
+  afterReplace: (replacementId: string) => Promise<void>;
 }
 
 type BuiltImageExecution = {
   tag: string;
   imageId: string;
   validate: () => Promise<void>;
+  /** Set once the replacement has been inspected. */
+  replacementId?: string;
 };
 
 type PreparedContainerUpdateExecution = {
@@ -329,7 +335,7 @@ type PreparedContainerUpdateExecution = {
   shouldHealthGate: boolean;
   healthGateTimeoutMs?: number;
   operationId: string;
-  builtImageTag?: string;
+  builtImage?: BuiltImageExecution;
   /** Compose inline config files read out of the old container, for the replacement. */
   inlineConfigs?: InlineConfigSnapshot;
 };
@@ -1543,6 +1549,7 @@ class ContainerUpdateExecutor {
       ) {
         throw new Error('A local image ID cannot satisfy the required registry digest policy');
       }
+      await request.recheck();
       const validate = async () => {
         const fresh = await request.validate(buildId, [container.id], dockerApi);
         const target = fresh.targets[0];
@@ -1584,23 +1591,28 @@ class ContainerUpdateExecutor {
           'Build recreation is unavailable for Compose, Swarm or auto-remove containers',
         );
       }
+      // Asked before the hook, prune and backup, so a refusal costs nothing, and again
+      // right before the stop.
+      await assertNoSharedNamespaceDependents(dockerApi, currentContainerSpec);
+      const builtImage: BuiltImageExecution = {
+        tag,
+        imageId,
+        validate: async () => {
+          await assertNoSharedNamespaceDependents(dockerApi, currentContainerSpec);
+          await validate();
+        },
+      };
       const updated = await this.executeUpdate(
         { dockerApi, auth: undefined, newImage: tag, currentContainer, currentContainerSpec },
         container as unknown as ContainerForUpdate,
         logContainer,
         runtimeContext,
         (operationId) => request.verifyAndPrepare(operationId, imageId),
-        {
-          tag,
-          imageId,
-          validate: async () => {
-            await assertNoSharedNamespaceDependents(dockerApi, currentContainerSpec);
-            await validate();
-          },
-        },
+        builtImage,
       );
       if (updated) {
         cancelRollbackMonitor(container);
+        await request.afterReplace(builtImage.replacementId!);
       }
       return updated;
     });
@@ -1748,10 +1760,15 @@ class ContainerUpdateExecutor {
     const wasRunning = currentContainerSpec.State.Running;
     const rollbackConfig = this.getRollbackConfig(container);
     const shouldHealthGate = wasRunning && this.hasHealthcheckConfigured(currentContainerSpec);
-    const healthGateTimeoutMs = shouldHealthGate
-      ? getHealthGateTimeoutMs(rollbackConfig)
-      : undefined;
+    // A new build decides for itself once it is created, so it needs the timeout either way.
+    const healthGateTimeoutMs =
+      shouldHealthGate || builtImage ? getHealthGateTimeoutMs(rollbackConfig) : undefined;
 
+    // The row was queued with the build marker, which this container copy does not carry.
+    const buildRecreate =
+      builtImage && requestedOperationId
+        ? updateOperationStore.getOperationById(requestedOperationId)?.container?.buildRecreate
+        : undefined;
     const operationFields: ContainerUpdateOperationStartFields = {
       containerId: container.id,
       containerName: container.name,
@@ -1767,7 +1784,10 @@ class ContainerUpdateExecutor {
       ),
       status: 'in-progress' as const,
       phase: builtImage ? 'prepare' : 'pulling',
-      container: container as unknown as import('../../../model/container.js').Container,
+      container: {
+        ...container,
+        ...(buildRecreate ? { buildRecreate } : {}),
+      } as unknown as import('../../../model/container.js').Container,
     };
 
     // If an operation was pre-created by the API handler, always reuse that row
@@ -1947,7 +1967,7 @@ class ContainerUpdateExecutor {
       shouldHealthGate,
       healthGateTimeoutMs,
       operationId: operation.id,
-      builtImageTag: builtImage?.tag,
+      builtImage,
       inlineConfigs,
     };
   }
@@ -1971,11 +1991,12 @@ class ContainerUpdateExecutor {
       preparedExecution.cloneRuntimeConfigOptions,
     );
 
-    if (preparedExecution.builtImageTag) {
+    const { builtImage } = preparedExecution;
+    if (builtImage) {
       const config = containerToCreateInspect as { Labels?: Record<string, string> };
       config.Labels = {
         ...config.Labels,
-        [BUILT_IMAGE_REFERENCE_LABEL]: `${preparedExecution.newImage} ${preparedExecution.builtImageTag}`,
+        [BUILT_IMAGE_REFERENCE_LABEL]: `${preparedExecution.newImage} ${builtImage.tag}`,
       };
     }
     const newContainer = await this.createContainer(
@@ -1986,8 +2007,7 @@ class ContainerUpdateExecutor {
     );
     attemptState.newContainer = newContainer;
 
-    let builtContainerId: string | undefined;
-    if (preparedExecution.builtImageTag) {
+    if (builtImage) {
       const builtContainer = await readWithDeadline(
         newContainer.inspect(),
         'Inspect of built replacement',
@@ -1995,7 +2015,14 @@ class ContainerUpdateExecutor {
       if (!builtContainer.Id || builtContainer.Image !== preparedExecution.newImage) {
         throw new Error('The replacement does not use the recorded build image');
       }
-      builtContainerId = builtContainer.Id;
+      if (!builtContainer.Config) {
+        throw new Error('The replacement container configuration could not be read');
+      }
+      builtImage.replacementId = builtContainer.Id;
+      // A build can add or drop a healthcheck, so the old container's says nothing here.
+      preparedExecution.shouldHealthGate =
+        preparedExecution.wasRunning &&
+        this.hasHealthcheckConfigured({ Config: builtContainer.Config } as ContainerSpecLike);
     }
 
     // Between create and start, while the old container still exists.
@@ -2006,7 +2033,7 @@ class ContainerUpdateExecutor {
     });
 
     const newContainerId =
-      builtContainerId ??
+      builtImage?.replacementId ??
       (await this.getContainerIdBestEffort(newContainer, preparedExecution.oldName, logContainer));
     updateOperationStore.updateOperation(preparedExecution.operationId, {
       phase: 'new-created',
@@ -2275,7 +2302,7 @@ class ContainerUpdateExecutor {
         rollbackReason: attemptState.failureReason,
         lastError: getErrorMessage(error),
       });
-      if (!preparedExecution.builtImageTag) {
+      if (!preparedExecution.builtImage) {
         this.persistRollbackState?.(container.id, 'rolled-back', {
           reason: attemptState.failureReason,
           lastError: getErrorMessage(error),

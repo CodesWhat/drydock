@@ -5,6 +5,10 @@
 import { randomUUID } from 'node:crypto';
 import type Dockerode from 'dockerode';
 import { recordAuditEvent } from '../api/audit-events.js';
+import {
+  areContainerActionsEnabled,
+  CONTAINER_ACTIONS_DISABLED_MESSAGE,
+} from '../api/container-update-dispatch.js';
 import { API_ERROR_CODES } from '../api/error-codes.js';
 import { readPullStream } from '../docker/pull-stream.js';
 import logger from '../log/index.js';
@@ -1198,6 +1202,18 @@ export class BuildManager {
       }
       return hostReason ?? (present ? running : 'The built image is no longer on the host');
     };
+    // The tag can have been superseded or be waiting on a conflict, and every recreation
+    // would then be refused.
+    const tagged =
+      present &&
+      (await inspectImage(watcher?.dockerApi as Dockerode, build.tag).catch(() => undefined))
+        ?.Id === build.imageId;
+    const recreateReason = () => {
+      if (!areContainerActionsEnabled()) {
+        return CONTAINER_ACTIONS_DISABLED_MESSAGE;
+      }
+      return imageReason() ?? (tagged ? null : 'The tag no longer points to the built image');
+    };
     const decide = (reason: string | null): Allowed => {
       if (!enabled) {
         return refuse(MESSAGES.disabled);
@@ -1214,7 +1230,7 @@ export class BuildManager {
       ),
       delete: decide(running),
       rebuild: decide(rebuildReason(build, host, hostReason)),
-      recreate: decide(imageReason()),
+      recreate: decide(recreateReason()),
     };
   }
 

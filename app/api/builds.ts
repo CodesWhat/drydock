@@ -22,6 +22,10 @@ import { sanitizeLogParam } from '../log/sanitize.js';
 import * as registry from '../registry/index.js';
 import { getErrorMessage } from '../util/error.js';
 import { streamBuildLog } from './builds-stream.js';
+import {
+  areContainerActionsEnabled,
+  CONTAINER_ACTIONS_DISABLED_MESSAGE,
+} from './container-update-dispatch.js';
 import { sendErrorResponse } from './error-response.js';
 import { getPrincipal } from './principal.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
@@ -193,6 +197,10 @@ export function init(): express.Router {
   router.post(
     '/:id/recreate',
     sessionOnly('recreate the containers', async (req, res) => {
+      if (!areContainerActionsEnabled()) {
+        sendErrorResponse(res, 403, CONTAINER_ACTIONS_DISABLED_MESSAGE);
+        return;
+      }
       const outcomes = await getManager().recreate(
         id(req),
         readRecreateRequest(req.body),

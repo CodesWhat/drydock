@@ -68,6 +68,8 @@ function createHarness() {
     .mockImplementation(async (_dockerApi, _container, _log, request) => {
       await request.verifyAndPrepare('op-1', IMAGE);
       calls.push('replace');
+      await request.afterReplace('replacement-id');
+      calls.push('unlock');
       return true;
     });
   const resolveRegistry = vi
@@ -98,9 +100,10 @@ function createHarness() {
     return 0;
   });
   const validate = vi.fn();
+  const recheck = vi.fn();
   const container = createContainer();
   const run = (target = container, runtimeContext: unknown = { operationId: 'op-1' }) =>
-    docker.recreateFromBuild(target as never, { plan, validate }, runtimeContext);
+    docker.recreateFromBuild(target as never, { plan, validate, recheck }, runtimeContext);
 
   return {
     log,
@@ -121,6 +124,7 @@ function createHarness() {
     rollbackConfig,
     monitor,
     validate,
+    recheck,
     container,
     run,
   };
@@ -149,12 +153,19 @@ describe('recreateFromBuild', () => {
       'post-hook',
       'monitor',
       'old-backups',
+      'unlock',
     ]);
     expect(harness.execute).toHaveBeenCalledWith(
       harness.dockerApi,
       harness.container,
       expect.anything(),
-      { plan, validate: harness.validate, verifyAndPrepare: expect.any(Function) },
+      {
+        plan,
+        validate: harness.validate,
+        recheck: harness.recheck,
+        verifyAndPrepare: expect.any(Function),
+        afterReplace: expect.any(Function),
+      },
       { operationId: 'op-1' },
     );
     const securityContext = harness.scan.mock.calls[0][0];
@@ -198,6 +209,7 @@ describe('recreateFromBuild', () => {
       view,
       harness.rollbackConfig,
       expect.anything(),
+      'replacement-id',
     );
   });
 
@@ -326,6 +338,16 @@ describe('recreateFromBuild', () => {
     await harness.run();
     expect(harness.execute).toHaveBeenCalledOnce();
   });
+});
+
+test('answers whether updates are gated from the gate that runs them', async () => {
+  const container = createContainer();
+  const active = vi.fn().mockResolvedValue(false);
+  vi.spyOn(docker, 'getSecurityGate').mockReturnValue({ isScanGateActive: active } as never);
+
+  await expect(docker.isScanGateActive(container as never)).resolves.toBe(false);
+
+  expect(active).toHaveBeenCalledExactlyOnceWith(container, docker.log);
 });
 
 describe('pruneImages', () => {

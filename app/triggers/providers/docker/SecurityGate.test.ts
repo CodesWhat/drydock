@@ -113,6 +113,18 @@ function createContext(overrides = {}) {
   };
 }
 
+test.each([
+  ['scanning on and no gate setting', {}, undefined, true],
+  ['the global gate off', { gate: { mode: 'off' } }, undefined, false],
+  ['scanning off', { enabled: false }, undefined, false],
+  ['the container label turning the gate on', { gate: { mode: 'off' } }, 'on', true],
+])('reports whether an update is gated with %s', async (_name, configuration, label, gated) => {
+  const harness = createGateHarness({ securityConfiguration: configuration });
+  const container = createContainer(label ? { labels: { 'dd.security.gate': label } } : {});
+
+  await expect(harness.gate.isScanGateActive(container, createLog())).resolves.toBe(gated);
+});
+
 test('scanner availability warn policy allows update after an unavailable scan', async () => {
   const harness = createGateHarness({
     securityConfiguration: { availabilityPolicy: 'warn' },

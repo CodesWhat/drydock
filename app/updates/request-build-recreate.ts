@@ -1,35 +1,29 @@
 import crypto from 'node:crypto';
-import { recordAuditEvent } from '../api/audit-events.js';
+import { getCrossHostOrderingEnabled } from '../configuration/index.js';
+import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
 import type { BuildRecreatePlan } from '../image-builds/recreate.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
-import type { AuditEntry } from '../model/audit.js';
-import type { Container } from '../model/container.js';
+import { type Container, hasRegistryCopy } from '../model/container.js';
 import { getContainer } from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import type { BuiltImageUpdateRequest } from '../triggers/providers/docker/ContainerUpdateExecutor.js';
 import type Docker from '../triggers/providers/docker/Docker.js';
 import { getErrorMessage } from '../util/error.js';
+import { auditBuildRecreate } from './build-recreate-audit.js';
 import {
   type AcceptedContainerUpdateRequest,
   admitContainerForSource,
   assertNoHardUpdateBlocker,
   createAcceptedContainerUpdateRequest,
   type ResolvedUpdateTrigger,
+  rejectDependentsOfRejected,
   resolveUpdateTrigger,
   runAcceptedContainerUpdates,
   UpdateRequestError,
 } from './request-update.js';
 
 const log = logger.child({ component: 'updates.request-build-recreate' });
-
-const AUDIT_STATUS: Record<string, AuditEntry['status']> = {
-  accepted: 'info',
-  succeeded: 'success',
-  dryrun: 'info',
-  queued: 'info',
-  'in-progress': 'info',
-};
 
 export type BuildRecreateOutcome =
   | { containerId: string; name: string; operationId: string }
@@ -41,27 +35,8 @@ interface BuildRecreateRequest {
   actor: string;
 }
 
-type RecreateTrigger = ResolvedUpdateTrigger & Pick<Docker, 'recreateFromBuild'>;
-
-/** One audit row per container for each step of a recreation from a build. */
-export function auditBuildRecreate(
-  container: Container,
-  operationId: string,
-  result: string,
-  actor?: string,
-): void {
-  const marker = container.buildRecreate!;
-  recordAuditEvent({
-    action: 'container-update',
-    status: AUDIT_STATUS[result] ?? 'error',
-    container,
-    containerImage: marker.tag,
-    fromVersion: container.image.id,
-    toVersion: marker.imageId,
-    details: `build=${marker.buildId} operation=${operationId} result=${result}`,
-    ...(actor ? { actor } : {}),
-  });
-}
+type RecreateTrigger = ResolvedUpdateTrigger &
+  Pick<Docker, 'recreateFromBuild' | 'getRollbackConfig' | 'isScanGateActive'>;
 
 function resolveRecreateTrigger(container: Container): RecreateTrigger {
   const selected = resolveUpdateTrigger(container, {});
@@ -75,32 +50,99 @@ function resolveRecreateTrigger(container: Container): RecreateTrigger {
   return resolveUpdateTrigger(container, { trigger: selected }) as RecreateTrigger;
 }
 
+/** Whether this recreation scans the built image, which then stands on its own verdict. */
+async function isBuiltImageScanned(containerId: string): Promise<boolean> {
+  const stored = getContainer(containerId);
+  if (!stored?.security) {
+    return false;
+  }
+  try {
+    return await resolveRecreateTrigger(stored).isScanGateActive(stored);
+  } catch (error: unknown) {
+    if (!(error instanceof UpdateRequestError)) {
+      throw error;
+    }
+    // No usable action: admission refuses the container and says why.
+    return false;
+  }
+}
+
+/** A watch that would be skipped without a word is refused instead. */
+function assertRollbackWatchHonoured(container: Container, trigger: RecreateTrigger): void {
+  if (hasRegistryCopy(container)) {
+    return;
+  }
+  const { autoRollback, livenessWindow = 0 } = trigger.getRollbackConfig(container);
+  const watches = [
+    ...(autoRollback ? [['dd.rollback.auto', 'false']] : []),
+    ...(livenessWindow > 0 ? [['dd.rollback.liveness', '0']] : []),
+  ];
+  if (watches.length === 0) {
+    return;
+  }
+  const labels = watches.map(([label]) => label).join(' and ');
+  const remedy = watches.map(([label, off]) => `${label}=${off}`).join(' and ');
+  throw new UpdateRequestError(
+    409,
+    `Can't honour ${labels}: the image this container runs has no registry copy, so there is nothing to roll back to. Set ${remedy} on the container to recreate it without that watch`,
+  );
+}
+
 /** The manual update gates, with the finished build as the candidate. */
-function prepareBuildRecreate(plan: BuildRecreatePlan, containerId: string) {
+function prepareBuildRecreate(
+  plan: BuildRecreatePlan,
+  containerId: string,
+  scanned: boolean,
+  ownOperationId?: string,
+) {
   const stored = getContainer(containerId);
   if (!stored) {
     throw new UpdateRequestError(404, 'The selected container no longer exists');
   }
-  const container = admitContainerForSource(stored, 'manual');
-  // Blockers about the registry candidate say nothing about this image, which gets its own
-  // security gate once it is pinned. The container's own blockers still hold.
+  const container = admitContainerForSource(stored, 'manual', ownOperationId);
+  // Blockers about the registry candidate say nothing about this image. Scan results are
+  // set aside only when this image gets its own security gate once it is pinned.
   assertNoHardUpdateBlocker({
     ...container,
     result: { tag: plan.imageId },
-    security: undefined,
+    ...(scanned ? { security: undefined } : {}),
     updateRollback: undefined,
   });
   const trigger = resolveRecreateTrigger(container);
-  const { buildId, imageId, tag } = plan;
-  return {
-    container: { ...container, buildRecreate: { buildId, imageId, tag } },
-    trigger,
-  };
+  assertRollbackWatchHonoured(container, trigger);
+  return { container, trigger };
 }
 
-function checkTarget(plan: BuildRecreatePlan, target: BuildRecreatePlan['targets'][number]) {
+/** Run under the update lock: what allowed the request may have changed while it waited. */
+async function recheckBuildRecreate(
+  plan: BuildRecreatePlan,
+  containerId: string,
+  operationId: string,
+  triggerId: string,
+): Promise<void> {
+  const scanned = await isBuiltImageScanned(containerId);
   try {
-    return { target, prepared: prepareBuildRecreate(plan, target.id) };
+    const { trigger } = prepareBuildRecreate(plan, containerId, scanned, operationId);
+    if (trigger.getId() !== triggerId) {
+      throw new Error('The update action for this container changed after it was accepted');
+    }
+  } catch (error: unknown) {
+    // A plain error, so a refusal is recorded as a failure and not as a duplicate update.
+    throw new Error(getErrorMessage(error));
+  }
+}
+
+function checkTarget(
+  plan: BuildRecreatePlan,
+  target: BuildRecreatePlan['targets'][number],
+  actor: string,
+  scanned: boolean,
+) {
+  try {
+    const { container, trigger } = prepareBuildRecreate(plan, target.id, scanned);
+    const { buildId, imageId, tag } = plan;
+    const marked = { ...container, buildRecreate: { buildId, imageId, tag, actor } };
+    return { target, prepared: { container: marked, trigger } };
   } catch (error: unknown) {
     if (!(error instanceof UpdateRequestError)) {
       throw error;
@@ -109,55 +151,108 @@ function checkTarget(plan: BuildRecreatePlan, target: BuildRecreatePlan['targets
   }
 }
 
+/** Check the whole selection, then drop what depends on a selected container that failed. */
+function checkSelection(plan: BuildRecreatePlan, actor: string, scanned: boolean[]) {
+  const checked = plan.targets.map((target, index) =>
+    checkTarget(plan, target, actor, scanned[index]),
+  );
+  const { edges } = buildDependencyGraph(
+    plan.targets.flatMap(({ id }) => getContainer(id) ?? []),
+    { crossHostOrdering: getCrossHostOrderingEnabled() },
+  );
+  const { blocked } = rejectDependentsOfRejected(
+    checked.flatMap(({ prepared }) => prepared ?? []),
+    checked.flatMap(({ target, error }) => (error ? (getContainer(target.id) ?? []) : [])),
+    edges,
+    (upstream) => upstream.name,
+  );
+  const blockedById = new Map(blocked.map(({ container, message }) => [container.id, message]));
+  return checked.map((entry) => {
+    const error = blockedById.get(entry.target.id);
+    return error ? { target: entry.target, error } : entry;
+  });
+}
+
+/** Close the rows of a selection that could not be recorded in full, so it can be retried. */
+function abandonAccepted(accepted: AcceptedContainerUpdateRequest[], cause: unknown): void {
+  const lastError = `The recreation could not be recorded: ${getErrorMessage(cause)}`;
+  for (const { operationId } of accepted) {
+    try {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'failed',
+        phase: 'failed',
+        lastError,
+      });
+    } catch (error: unknown) {
+      log.warn(
+        `Unable to close recreation ${sanitizeLogParam(operationId)}: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
+      );
+    }
+  }
+}
+
 /**
  * Admit each selected container and recreate the accepted ones in dependency order. The
  * caller has already validated the whole selection against the build.
  */
-export function requestBuildRecreate({
+export async function requestBuildRecreate({
   plan,
   validate,
   actor,
-}: BuildRecreateRequest): BuildRecreateOutcome[] {
-  const checked = plan.targets.map((target) => checkTarget(plan, target));
-  const queueTotal = checked.filter(({ prepared }) => prepared).length;
+}: BuildRecreateRequest): Promise<BuildRecreateOutcome[]> {
+  // Asked first: nothing below awaits, so no other request can admit one of these
+  // containers between its checks and its operation row.
+  const scanned = await Promise.all(plan.targets.map(({ id }) => isBuiltImageScanned(id)));
+  const checked = checkSelection(plan, actor, scanned);
+  const queueTotal = checked.filter((entry) => 'prepared' in entry).length;
   const batchId = queueTotal > 1 ? crypto.randomUUID() : undefined;
   const accepted: AcceptedContainerUpdateRequest[] = [];
 
-  const outcomes = checked.map(({ target, prepared, error }): BuildRecreateOutcome => {
-    const identity = { containerId: target.id, name: target.name };
-    if (!prepared) {
-      return { ...identity, error: error! };
+  const admit = (entry: (typeof checked)[number]): BuildRecreateOutcome => {
+    const identity = { containerId: entry.target.id, name: entry.target.name };
+    if (!('prepared' in entry)) {
+      return { ...identity, error: entry.error };
     }
+    const { prepared } = entry;
     const request = createAcceptedContainerUpdateRequest(
       prepared,
       batchId ? { batchId, queuePosition: accepted.length + 1, queueTotal } : undefined,
     );
+    const { operationId } = request;
+    const recheck = () =>
+      recheckBuildRecreate(plan, entry.target.id, operationId, prepared.trigger.getId());
     accepted.push({
       ...request,
       alwaysRecreate: true,
       trigger: {
         type: 'docker',
-        trigger: (container, runtimeContext) =>
-          prepared.trigger.recreateFromBuild(container, { plan, validate }, runtimeContext),
+        // The marker names the admin, so it stays on the operation row and out of the
+        // container copy that hooks, alerts and notifications see.
+        trigger: ({ buildRecreate: _marker, ...container }, runtimeContext) =>
+          prepared.trigger.recreateFromBuild(
+            container,
+            { plan, validate, recheck },
+            runtimeContext,
+          ),
       },
     });
-    auditBuildRecreate(request.container, request.operationId, 'accepted', actor);
-    return { ...identity, operationId: request.operationId };
-  });
+    auditBuildRecreate(request.container, operationId, 'accepted');
+    return { ...identity, operationId };
+  };
 
-  void runAcceptedContainerUpdates(accepted)
-    .catch((error: unknown) => {
-      log.warn(
-        `Recreation from build ${sanitizeLogParam(plan.buildId)} failed: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
-      );
-    })
-    .finally(() => {
-      for (const { container, operationId } of accepted) {
-        const operation = updateOperationStore.getOperationById(operationId);
-        const result = operation?.phase === 'dryrun' ? 'dryrun' : operation?.status;
-        auditBuildRecreate(container, operationId, result ?? 'unknown', actor);
-      }
-    });
+  let outcomes: BuildRecreateOutcome[];
+  try {
+    outcomes = checked.map(admit);
+  } catch (error: unknown) {
+    abandonAccepted(accepted, error);
+    throw error;
+  }
+
+  void runAcceptedContainerUpdates(accepted).catch((error: unknown) => {
+    log.warn(
+      `Recreation from build ${sanitizeLogParam(plan.buildId)} failed: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
+    );
+  });
 
   return outcomes;
 }

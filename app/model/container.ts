@@ -64,6 +64,11 @@ export function isLocalBuildContainer(container: Pick<Container, 'image'> | unde
   return container?.image?.isLocalImage === true;
 }
 
+/** Whether the image a container runs can be pulled again from a registry. */
+export function hasRegistryCopy(container: Pick<Container, 'image'>): boolean {
+  return container.image.isLocalImage !== true && Boolean(container.image.digest?.repo);
+}
+
 export const LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE =
   'This container runs a locally built image. A base image update is notification-only; rebuild the image to apply it.';
 
@@ -343,6 +348,8 @@ export interface BuildRecreateMarker {
   buildId: string;
   imageId: string;
   tag: string;
+  /** The admin who asked, for the audit row written when the operation ends. */
+  actor: string;
 }
 
 export interface Container {

@@ -8,6 +8,7 @@ import {
 import { attachCreatedContainerCandidate } from './created-container-candidate.js';
 import Docker from './Docker.js';
 import { cancelRollbackMonitor, registerRollbackMonitor } from './rollback-monitor-registry.js';
+import { assertNoSharedNamespaceDependents } from './SharedNamespaceDependents.js';
 
 const {
   mockGetInProgressOperationByContainerIdentity,
@@ -209,6 +210,8 @@ function builtImageFixture(runtimeOverrides = {}, containerOverrides = {}, execu
     plan,
     validate: vi.fn().mockResolvedValue(plan),
     verifyAndPrepare: vi.fn().mockResolvedValue(undefined),
+    recheck: vi.fn().mockResolvedValue(undefined),
+    afterReplace: vi.fn().mockResolvedValue(undefined),
   };
   return {
     container,
@@ -260,6 +263,30 @@ describe('ContainerUpdateExecutor', () => {
   });
 
   describe('local build recreation', () => {
+    test('keeps the build marker of the queued row when it starts', async () => {
+      const buildRecreate = { buildId: 'build-1', imageId: BUILD_IMAGE, tag: 't', actor: 'ann' };
+      const { container, context, executor, request } = builtImageFixture();
+      mockGetOperationById.mockReturnValue({
+        id: 'op-1',
+        status: 'queued',
+        container: { ...container, buildRecreate },
+      });
+      mockUpdateOperation.mockReturnValue({ id: 'op-1' });
+
+      await executor.executeBuiltImage(
+        context.dockerApi,
+        container as never,
+        createLog(),
+        request,
+        { operationId: 'op-1' },
+      );
+
+      expect(mockUpdateOperation).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({ container: { ...container, buildRecreate } }),
+      );
+    });
+
     test('holds the normal update lock and verifies the pinned image before stop and start', async () => {
       const harness = builtImageFixture({}, {}, { hasHealthcheckConfigured: vi.fn(() => true) });
       const { container, context, executor, request, execute } = harness;
@@ -343,24 +370,172 @@ describe('ContainerUpdateExecutor', () => {
       expect(request.validate).not.toHaveBeenCalled();
     });
 
-    test.each([{ NetworkMode: 'container:container-id' }, { VolumesFrom: ['web:ro'] }])(
-      'refuses owners of unselected borrowers (%j)',
-      async (HostConfig) => {
-        const { executor, execute, context, container } = builtImageFixture();
+    test.each([
+      { NetworkMode: 'container:container-id' },
+      { VolumesFrom: ['web:ro'] },
+      { PidMode: 'container:container-id' },
+      { PidMode: 'container:web' },
+      { IpcMode: 'container:container-id' },
+      { IpcMode: 'container:web' },
+    ])('refuses owners of unselected borrowers before any side effect (%j)', async (HostConfig) => {
+      const { executor, execute, context, container, request } = builtImageFixture();
+      context.dockerApi.listContainers.mockResolvedValue([{ Id: container.id }, { Id: 'sidecar' }]);
+      context.dockerApi.getContainer.mockImplementation((id) =>
+        id === 'sidecar'
+          ? { inspect: async () => ({ Id: id, HostConfig }) }
+          : context.currentContainer,
+      );
+      await expect(execute()).rejects.toThrow('shares this container');
+      expect(request.verifyAndPrepare).not.toHaveBeenCalled();
+      expect(mockInsertOperation).not.toHaveBeenCalled();
+      expect(context.currentContainer.rename).not.toHaveBeenCalled();
+      expect(executor.startContainer).not.toHaveBeenCalled();
+    });
+
+    test('matches a borrower by an abbreviated ID and ignores other namespace modes', async () => {
+      const id = 'f'.repeat(64);
+      const owner = { Id: id, Name: '/web' };
+      const borrower = (HostConfig: object) => ({
+        listContainers: async () => [{ Id: 'sidecar' }],
+        getContainer: () => ({ inspect: async () => ({ Id: 'sidecar', HostConfig }) }),
+      });
+
+      await expect(
+        assertNoSharedNamespaceDependents(
+          borrower({ PidMode: `container:${id.slice(0, 12)}` }),
+          owner,
+        ),
+      ).rejects.toThrow('network, PID or IPC namespace');
+      await expect(
+        assertNoSharedNamespaceDependents(
+          borrower({ PidMode: 'host', IpcMode: 'shareable', NetworkMode: 'bridge' }),
+          owner,
+        ),
+      ).resolves.toBeUndefined();
+    });
+
+    test('keeps the late borrower check for one that appears while the image is gated', async () => {
+      const { execute, request, context, executor, container } = builtImageFixture();
+      context.dockerApi.getContainer.mockImplementation((id) =>
+        id === 'sidecar'
+          ? { inspect: async () => ({ Id: id, HostConfig: { IpcMode: 'container:web' } }) }
+          : context.currentContainer,
+      );
+      request.verifyAndPrepare.mockImplementation(async () => {
         context.dockerApi.listContainers.mockResolvedValue([
           { Id: container.id },
           { Id: 'sidecar' },
         ]);
-        context.dockerApi.getContainer.mockImplementation((id) =>
-          id === 'sidecar'
-            ? { inspect: async () => ({ Id: id, HostConfig }) }
-            : context.currentContainer,
+      });
+
+      await expect(execute()).rejects.toThrow('shares this container');
+      expect(context.currentContainer.rename).not.toHaveBeenCalled();
+      expect(executor.stopContainer).not.toHaveBeenCalled();
+    });
+
+    const realHealthcheckDetection = {
+      hasHealthcheckConfigured: (spec) =>
+        Boolean(spec.State?.Health) || Boolean(spec.Config?.Healthcheck?.Test),
+    };
+
+    function replacementWith(harness, Config) {
+      harness.context.newContainer.inspect.mockResolvedValue({
+        Id: 'new-container-id',
+        Image: BUILD_IMAGE,
+        Config,
+        State: { Running: true },
+      });
+    }
+
+    test('health gates a healthcheck that only the new build declares', async () => {
+      const harness = builtImageFixture(
+        {},
+        {},
+        {
+          ...realHealthcheckDetection,
+          waitForContainerHealthy: vi.fn().mockRejectedValue(new Error('reported unhealthy')),
+        },
+      );
+      replacementWith(harness, { Healthcheck: { Test: ['CMD', 'false'] } });
+
+      await expect(harness.execute()).rejects.toThrow('reported unhealthy');
+
+      expect(harness.executor.waitForContainerHealthy).toHaveBeenCalledWith(
+        harness.context.newContainer,
+        'web',
+        expect.anything(),
+        expect.any(Number),
+      );
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({ status: 'rolled-back' }),
+      );
+      expect(harness.request.afterReplace).not.toHaveBeenCalled();
+    });
+
+    test('does not wait for health when the new build drops the old healthcheck', async () => {
+      const harness = builtImageFixture(
+        { State: { Running: true, Health: { Status: 'healthy' } } },
+        {},
+        realHealthcheckDetection,
+      );
+      replacementWith(harness, {});
+
+      await expect(harness.execute()).resolves.toBe(true);
+
+      expect(harness.executor.waitForContainerHealthy).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['has no configuration', { Id: 'new-container-id', Image: BUILD_IMAGE }],
+      ['cannot be inspected', new Error('inspect refused')],
+    ])('keeps the old container running when the replacement %s', async (_name, result) => {
+      const { execute, context, executor } = builtImageFixture();
+      context.newContainer.inspect.mockImplementation(async () => {
+        if (result instanceof Error) throw result;
+        return result;
+      });
+
+      await expect(execute()).rejects.toThrow(
+        result instanceof Error ? 'inspect refused' : 'configuration could not be read',
+      );
+
+      expect(executor.stopContainer).not.toHaveBeenCalled();
+    });
+
+    test('runs the follow-up work under the lock, bound to the replacement', async () => {
+      const { execute, request, container } = builtImageFixture();
+      const lockKey = buildContainerLockKey(container);
+      request.afterReplace.mockImplementation(async () => {
+        expect(getUpdateLockSnapshot().held).toContain(lockKey);
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+          'op-1',
+          expect.objectContaining({ status: 'succeeded' }),
         );
-        await expect(execute()).rejects.toThrow('shares this container');
-        expect(context.currentContainer.rename).not.toHaveBeenCalled();
-        expect(executor.startContainer).not.toHaveBeenCalled();
-      },
-    );
+      });
+
+      await expect(execute()).resolves.toBe(true);
+
+      expect(request.afterReplace).toHaveBeenCalledExactlyOnceWith('new-container-id');
+      expect(getUpdateLockSnapshot().held).not.toContain(lockKey);
+    });
+
+    test('rechecks policy under the lock before anything is touched', async () => {
+      const { execute, request, context, container } = builtImageFixture();
+      request.recheck.mockImplementation(async () => {
+        expect(getUpdateLockSnapshot().held).toContain(buildContainerLockKey(container));
+        throw new Error('Updates are set to notify only');
+      });
+
+      await expect(execute()).rejects.toThrow('notify only');
+
+      expect(request.validate).not.toHaveBeenCalled();
+      expect(context.currentContainer.inspect).not.toHaveBeenCalled();
+      expect(request.verifyAndPrepare).not.toHaveBeenCalled();
+      expect(mockInsertOperation).not.toHaveBeenCalled();
+      expect(mockUpdateOperation).not.toHaveBeenCalled();
+      expect(context.currentContainer.rename).not.toHaveBeenCalled();
+    });
 
     test('requires live inventory and does not cascade to other containers', async () => {
       const cascade = vi.fn();
@@ -535,7 +710,7 @@ describe('ContainerUpdateExecutor', () => {
     });
 
     test('dry run does not cancel the existing rollback monitor or replace the container', async () => {
-      const { execute, executor, container } = builtImageFixture(
+      const { execute, executor, container, request } = builtImageFixture(
         {},
         {},
         {
@@ -548,6 +723,7 @@ describe('ContainerUpdateExecutor', () => {
         await expect(execute()).resolves.toBe(false);
         expect(monitor.signal.aborted).toBe(false);
         expect(executor.createContainer).not.toHaveBeenCalled();
+        expect(request.afterReplace).not.toHaveBeenCalled();
       } finally {
         cancelRollbackMonitor(container);
       }

@@ -68,7 +68,10 @@ function createManager() {
 beforeEach(async () => {
   mocks.role = 'admin';
   mocks.manager = createManager();
-  mocks.configuration.mockReturnValue({ feature: { imagebuilds: true }, imagebuilds: {} });
+  mocks.configuration.mockReturnValue({
+    feature: { imagebuilds: true, containeractions: true },
+    imagebuilds: {},
+  });
   mocks.stream.mockImplementation((_req, res) => res.status(200).end('stream'));
   principal = { kind: 'session', username: 'ann' };
   const app = express();
@@ -186,6 +189,21 @@ describe('routes', () => {
     imageId: `sha256:${'a'.repeat(64)}`,
     containers: ['b'.repeat(64)],
   };
+
+  test('refuses a recreation while container actions are disabled', async () => {
+    mocks.configuration.mockReturnValue({
+      feature: { imagebuilds: true, containeractions: false },
+      imagebuilds: {},
+    });
+
+    const refused = await call('POST', '/b1/recreate', recreateBody);
+
+    expect(refused.status).toBe(403);
+    await expect(refused.json()).resolves.toMatchObject({
+      error: 'Container actions are disabled',
+    });
+    expect(mocks.manager.recreate).not.toHaveBeenCalled();
+  });
 
   test('recreates the confirmed containers as the signed-in user, one result each', async () => {
     const accepted = await call('POST', '/b1/recreate', recreateBody);

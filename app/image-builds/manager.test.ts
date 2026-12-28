@@ -1,5 +1,6 @@
 import { PassThrough } from 'node:stream';
 import { recordAuditEvent } from '../api/audit-events.js';
+import { areContainerActionsEnabled } from '../api/container-update-dispatch.js';
 import type { Database } from '../store/db/driver.js';
 import * as store from '../store/image-build.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
@@ -40,6 +41,10 @@ vi.mock('./docker-api.js', () => ({
 vi.mock('./session.js', () => ({ openBuildSession: vi.fn() }));
 vi.mock('./recreate.js', () => ({ validateBuildRecreate: vi.fn() }));
 vi.mock('../updates/request-build-recreate.js', () => ({ requestBuildRecreate: vi.fn() }));
+vi.mock('../api/container-update-dispatch.js', () => ({
+  areContainerActionsEnabled: vi.fn(() => true),
+  CONTAINER_ACTIONS_DISABLED_MESSAGE: 'Container actions are disabled',
+}));
 
 const IMAGE = `sha256:${'a'.repeat(64)}`;
 const OTHER = `sha256:${'b'.repeat(64)}`;
@@ -171,6 +176,53 @@ test('recreate preflight resolves the persisted build and its configured host', 
   await expect(manager.validateRecreate(record.id, ids)).rejects.toMatchObject({ status: 404 });
 });
 
+test.each([
+  ['the tag was moved to another image', OTHER],
+  ['the tag was removed', undefined],
+])('recreate is not offered once %s', async (_name, tagged) => {
+  const record = await build();
+  images.set('me/app:kept', IMAGE);
+  if (tagged) {
+    images.set(record.tag, tagged);
+  } else {
+    images.delete(record.tag);
+  }
+
+  await expect(manager.view(record.id)).resolves.toMatchObject({
+    actions: {
+      push: { allowed: true },
+      recreate: { allowed: false, reason: 'The tag no longer points to the built image' },
+    },
+  });
+});
+
+test('recreate is not offered when the tag cannot be read', async () => {
+  const record = await build();
+  const inspect = vi.mocked(dockerApi.inspectImage).getMockImplementation()!;
+  vi.mocked(dockerApi.inspectImage).mockImplementation(async (docker, name) => {
+    if (name === record.tag) throw new Error('down');
+    return inspect(docker, name);
+  });
+
+  await expect(manager.view(record.id)).resolves.toMatchObject({
+    actions: {
+      recreate: { allowed: false, reason: 'The tag no longer points to the built image' },
+    },
+  });
+});
+
+test('recreate is not offered while container actions are disabled', async () => {
+  const record = await build();
+  vi.mocked(areContainerActionsEnabled).mockReturnValueOnce(false);
+
+  await expect(manager.view(record.id)).resolves.toMatchObject({
+    actions: {
+      push: { allowed: true },
+      recreate: { allowed: false, reason: 'Container actions are disabled' },
+    },
+  });
+});
+
 test('recreate validates the whole selection against the confirmed image before admission', async () => {
   const record = await build();
   const containers = ['a'.repeat(64), 'b'.repeat(64)];
@@ -183,7 +235,7 @@ test('recreate validates the whole selection against the confirmed image before 
   };
   const outcomes = [{ containerId: containers[0], name: 'web', operationId: 'op-1' }];
   vi.mocked(validateBuildRecreate).mockResolvedValue(plan);
-  vi.mocked(requestBuildRecreate).mockReturnValue(outcomes);
+  vi.mocked(requestBuildRecreate).mockResolvedValue(outcomes);
 
   await expect(
     manager.recreate(record.id, { imageId: IMAGE, containers }, 'admin'),

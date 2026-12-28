@@ -11,9 +11,7 @@ const {
   mockFindDockerTriggerForContainer,
   mockIsTriggerCompatibleWithContainer,
   mockDispatchAcceptedGroups,
-  mockAuditBuildRecreate,
 } = vi.hoisted(() => ({
-  mockAuditBuildRecreate: vi.fn(),
   mockListActiveOperations: vi.fn(),
   mockGetOperationById: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
@@ -45,10 +43,6 @@ vi.mock('../registry/index.js', () => ({
 vi.mock('../api/docker-trigger.js', () => ({
   findDockerTriggerForContainer: mockFindDockerTriggerForContainer,
   isTriggerCompatibleWithContainer: mockIsTriggerCompatibleWithContainer,
-}));
-
-vi.mock('./request-build-recreate.js', () => ({
-  auditBuildRecreate: mockAuditBuildRecreate,
 }));
 
 vi.mock('./request-update.js', () => ({
@@ -110,11 +104,6 @@ describe('recoverQueuedOperationsOnStartup', () => {
       lastError:
         'Recovery abandoned: a recreation from a build does not continue after a restart. Recreate the container from the build again.',
     });
-    expect(mockAuditBuildRecreate).toHaveBeenCalledExactlyOnceWith(
-      container,
-      'op-recreate',
-      'failed',
-    );
     expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
   });
 

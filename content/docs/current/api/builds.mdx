@@ -103,13 +103,17 @@ Building never restarts anything by itself. To put a finished image into service
 { "imageId": "sha256:...", "containers": ["<container id>"] }
 ```
 
-`imageId` is the build's image ID as you confirmed it, and `containers` takes 1 to 100 full container IDs. Drydock never takes an image reference here. Each container has to be running the image it had under the build's tag, and the tag has to still point at the built image. If any one of them doesn't, the request is refused before anything restarts.
+`imageId` is the build's image ID as you confirmed it, and `containers` takes 1 to 100 full container IDs. Drydock never takes an image reference here. Each container has to be running the image it had under the build's tag, and the tag has to still point at the built image. If any one of them doesn't, the request is refused before anything restarts. With `DD_SERVER_FEATURE_CONTAINERACTIONS=false` the request gets the same `403` an update does.
 
-After that, each container goes through the gates a manual update does: update mode, action include and exclude rules, hooks, and the security gate on the exact built image. The `202` answer has one `operationId` or `error` per container, and `409` means none were accepted. Follow each operation like any update. A recreation that's still queued when Drydock restarts is closed as failed and isn't replayed.
+After that, each container goes through the gates a manual update does: update mode, action include and exclude rules, hooks, and the security gate on the exact built image. The `202` answer has one `operationId` or `error` per container, and `409` means none were accepted. If a selected container is refused, the selected containers that depend on it are refused too. Update mode, group policy, action rules and blockers are checked again when a queued recreation starts, and one that's no longer allowed fails without touching the container. Follow each operation like any update. A recreation that's still queued when Drydock restarts is closed as failed and isn't replayed.
 
-A local image has no registry signature, so a container that requires signature verification is refused. When the old image came from a registry, Drydock keeps it as a rollback backup. When it didn't, there's no backup entry to roll back to later, but a replacement that fails to start is still swapped back for the old container.
+A security blocker from an earlier scan is set aside only when the built image is going to be scanned. If scanning or the security gate is off for the container, the blocker holds, the same as for a manual update.
 
-Not supported: Compose and Swarm containers, auto-remove containers, containers on agents, containers whose network namespace or volumes another container shares, Drydock and its supporting infrastructure, and containers updated by anything other than a native Docker action.
+Whether Drydock waits for a healthy status depends on the `HEALTHCHECK` of the new container, so one that the build adds is enforced. Without a `HEALTHCHECK`, the new container is only checked for an immediate exit, 2 seconds after it starts, which is the same limit ordinary updates have. One that exits after that, say at 3 seconds, is still reported as succeeded. Set `DD_UPDATE_POST_START_LIVENESS_GRACE_MS` to wait longer. See [Post-start liveness check](/docs/configuration/actions#post-start-liveness-check).
+
+A local image has no registry signature, so a container that requires signature verification is refused. When the old image came from a registry, Drydock keeps it as a rollback backup. When it didn't, there's no backup entry to roll back to later, but a replacement that fails to start is still swapped back for the old container. A rollback watch can't work without that backup, so such a container is refused if `dd.rollback.auto` or `dd.rollback.liveness` is configured for it, by label or by setting. Set `dd.rollback.auto=false` or `dd.rollback.liveness=0` on the container to recreate it without the watch.
+
+Not supported: Compose and Swarm containers, auto-remove containers, containers on agents, containers whose network, PID or IPC namespace or volumes another container shares, Drydock and its supporting infrastructure, and containers updated by anything other than a native Docker action.
 
 ## Base images and rebuilds
 

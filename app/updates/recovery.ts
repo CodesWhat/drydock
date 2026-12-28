@@ -11,7 +11,6 @@ import * as containerStore from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
-import { auditBuildRecreate } from './request-build-recreate.js';
 import type { AcceptedContainerUpdateRequest } from './request-update.js';
 import { dispatchAcceptedGroups } from './request-update.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
@@ -328,7 +327,6 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
         lastError:
           'Recovery abandoned: a recreation from a build does not continue after a restart. Recreate the container from the build again.',
       });
-      auditBuildRecreate(operation.container as Container, operation.id, 'failed');
       closedRecreations++;
       continue;
     }

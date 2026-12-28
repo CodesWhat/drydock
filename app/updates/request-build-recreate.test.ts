@@ -36,7 +36,7 @@ vi.mock('./dependency-restart.js', () => ({
   restartDependentContainer: mocks.restartDependentContainer,
 }));
 
-import { auditBuildRecreate, requestBuildRecreate } from './request-build-recreate.js';
+import { requestBuildRecreate } from './request-build-recreate.js';
 
 const IMAGE = `sha256:${'a'.repeat(64)}`;
 const PREVIOUS = `sha256:${'b'.repeat(64)}`;
@@ -48,6 +48,8 @@ function createTrigger(overrides: Record<string, unknown> = {}) {
     getId: () => 'docker.update',
     trigger: vi.fn(),
     recreateFromBuild: vi.fn().mockResolvedValue(undefined),
+    getRollbackConfig: vi.fn().mockReturnValue({ autoRollback: false }),
+    isScanGateActive: vi.fn().mockResolvedValue(true),
     ...overrides,
   };
 }
@@ -57,7 +59,12 @@ function createContainer(id: string, overrides: Record<string, unknown> = {}) {
     id,
     name: `web-${id}`,
     watcher: 'local',
-    image: { id: PREVIOUS, name: 'me/web', tag: { value: 'stable' } },
+    image: {
+      id: PREVIOUS,
+      name: 'me/web',
+      tag: { value: 'stable' },
+      digest: { repo: 'sha256:previous' },
+    },
     updateAvailable: false,
     updateKind: { kind: 'unknown' },
     ...overrides,
@@ -123,7 +130,7 @@ describe('requestBuildRecreate', () => {
     setup([createContainer('c1')]);
     finishWith({ status: 'succeeded', phase: 'succeeded' });
 
-    const [outcome] = request(['c1']);
+    const [outcome] = await request(['c1']);
     await settle();
 
     expect(outcome).toStrictEqual({
@@ -132,7 +139,7 @@ describe('requestBuildRecreate', () => {
       operationId: expect.any(String),
     });
     const { operationId } = outcome as { operationId: string };
-    const marker = { buildId: 'build-1', imageId: IMAGE, tag: 'me/web:stable' };
+    const marker = { buildId: 'build-1', imageId: IMAGE, tag: 'me/web:stable', actor: 'admin' };
     expect(mocks.insertOperation).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         id: operationId,
@@ -144,76 +151,39 @@ describe('requestBuildRecreate', () => {
     );
     expect(mocks.insertOperation.mock.calls[0][0]).not.toHaveProperty('batchId');
     expect(trigger.recreateFromBuild).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'c1', buildRecreate: marker }),
-      { plan: createPlan(['c1']), validate },
+      expect.objectContaining({ id: 'c1' }),
+      { plan: createPlan(['c1']), validate, recheck: expect.any(Function) },
       { operationId },
     );
+    // Hooks, alerts and notifications get this copy, so it does not name the admin.
+    expect(trigger.recreateFromBuild.mock.calls[0][0]).not.toHaveProperty('buildRecreate');
     expect(trigger.trigger).not.toHaveBeenCalled();
-    const entry = {
-      action: 'container-update',
-      container: expect.objectContaining({ id: 'c1' }),
-      containerImage: 'me/web:stable',
-      fromVersion: PREVIOUS,
-      toVersion: IMAGE,
-    };
+    // The final result is recorded by the store, when the operation ends.
     expect(audits()).toStrictEqual([
       {
-        ...entry,
+        action: 'container-update',
         status: 'info',
+        container: expect.objectContaining({ id: 'c1' }),
+        containerImage: 'me/web:stable',
+        fromVersion: PREVIOUS,
+        toVersion: IMAGE,
         details: `build=build-1 operation=${operationId} result=accepted`,
-        actor: 'admin',
-      },
-      {
-        ...entry,
-        status: 'success',
-        details: `build=build-1 operation=${operationId} result=succeeded`,
         actor: 'admin',
       },
     ]);
   });
 
-  test.each([
-    [{ status: 'succeeded', phase: 'dryrun' }, 'dryrun', 'info'],
-    [{ status: 'in-progress', phase: 'rollback-deferred' }, 'in-progress', 'info'],
-    [{ status: 'rolled-back', phase: 'rolled-back' }, 'rolled-back', 'error'],
-  ])('audits the outcome %j', async (patch, result, status) => {
-    setup([createContainer('c1')]);
-    finishWith(patch);
-
-    request(['c1']);
-    await settle();
-
-    expect(audits()[1]).toMatchObject({
-      status,
-      details: expect.stringContaining(`result=${result}`),
-    });
-  });
-
-  test('audits an outcome whose operation is gone', async () => {
-    setup([createContainer('c1')]);
-    trigger.recreateFromBuild.mockImplementation(async () => operations.clear());
-
-    request(['c1']);
-    await settle();
-
-    expect(audits()[1]).toMatchObject({
-      status: 'error',
-      details: expect.stringContaining('result=unknown'),
-    });
-  });
-
-  test('closes the operation and audits a failure the action did not record', async () => {
+  test('closes the operation of a failure the action did not record', async () => {
     setup([createContainer('c1')]);
     trigger.recreateFromBuild.mockRejectedValue(new Error('engine unreachable'));
 
-    request(['c1']);
+    await request(['c1']);
     await settle();
 
     expect(mocks.markOperationTerminal).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ status: 'failed', lastError: 'engine unreachable' }),
     );
-    expect(audits()[1]).toMatchObject({ status: 'error' });
     expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('engine unreachable'));
   });
 
@@ -224,7 +194,7 @@ describe('requestBuildRecreate', () => {
     ]);
     finishWith({ status: 'succeeded', phase: 'succeeded' });
 
-    request(['c2', 'c1']);
+    await request(['c2', 'c1']);
     await settle();
     await settle();
 
@@ -250,7 +220,7 @@ describe('requestBuildRecreate', () => {
       }),
     ]);
 
-    const [outcome] = request(['c1']);
+    const [outcome] = await request(['c1']);
 
     expect(outcome).toHaveProperty('operationId');
   });
@@ -269,7 +239,7 @@ describe('requestBuildRecreate', () => {
     }
     setup([createContainer('c1', overrides)]);
 
-    const [outcome] = request(['c1']);
+    const [outcome] = await request(['c1']);
     await settle();
 
     expect(outcome).toStrictEqual({
@@ -288,13 +258,15 @@ describe('requestBuildRecreate', () => {
     mocks.getActiveOperationByContainerId.mockReturnValue(active);
     setup([createContainer('c1')]);
 
-    expect(request(['c1'])).toStrictEqual([{ containerId: 'c1', name: 'web-c1', error: message }]);
+    await expect(request(['c1'])).resolves.toStrictEqual([
+      { containerId: 'c1', name: 'web-c1', error: message },
+    ]);
   });
 
   test('rejects only the containers that fail and still runs the rest', async () => {
     setup([createContainer('c1')]);
 
-    const outcomes = request(['gone', 'c1']);
+    const outcomes = await request(['gone', 'c1']);
     await settle();
 
     expect(outcomes).toStrictEqual([
@@ -317,7 +289,7 @@ describe('requestBuildRecreate', () => {
       }),
     });
 
-    expect(request(['c1'])).toStrictEqual([
+    await expect(request(['c1'])).resolves.toStrictEqual([
       {
         containerId: 'c1',
         name: 'web-c1',
@@ -330,30 +302,261 @@ describe('requestBuildRecreate', () => {
   test('rejects a container with no update action', async () => {
     setup([createContainer('c1')], {});
 
-    const [outcome] = request(['c1']);
+    const [outcome] = await request(['c1']);
 
     expect(outcome).toHaveProperty('error', expect.any(String));
   });
 
-  test('does not turn an unexpected failure into a per-container rejection', () => {
+  test('does not turn an unexpected failure into a per-container rejection', async () => {
     setup([createContainer('c1')]);
     mocks.getActiveOperationByContainerId.mockImplementation(() => {
       throw new Error('store closed');
     });
 
-    expect(() => request(['c1'])).toThrow('store closed');
+    await expect(request(['c1'])).rejects.toThrow('store closed');
   });
 });
 
-describe('auditBuildRecreate', () => {
-  test('leaves the actor to the request context when none is given', () => {
-    const container = createContainer('c1', {
-      buildRecreate: { buildId: 'build-1', imageId: IMAGE, tag: 'me/web:stable' },
+const SCAN_BLOCKED = { updateScan: { status: 'blocked' }, scan: { status: 'blocked' } };
+
+describe('the security blocker', () => {
+  test('holds when the built image will not be scanned', async () => {
+    trigger = createTrigger({ isScanGateActive: vi.fn().mockResolvedValue(false) });
+    setup([createContainer('c1', { security: SCAN_BLOCKED })]);
+
+    await expect(request(['c1'])).resolves.toStrictEqual([
+      { containerId: 'c1', name: 'web-c1', error: expect.stringMatching(/Security scan/) },
+    ]);
+    expect(mocks.insertOperation).not.toHaveBeenCalled();
+  });
+
+  test('is left to the gate when the built image will be scanned', async () => {
+    setup([createContainer('c1', { security: SCAN_BLOCKED })]);
+
+    const [outcome] = await request(['c1']);
+
+    expect(outcome).toHaveProperty('operationId');
+    expect(trigger.isScanGateActive).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
+  });
+
+  test('asks nothing about a container with no scan results', async () => {
+    setup([createContainer('c1')]);
+
+    await request(['c1']);
+    await settle();
+
+    expect(trigger.isScanGateActive).not.toHaveBeenCalled();
+  });
+
+  test('leaves a container with no usable action to the admission refusal', async () => {
+    setup([createContainer('c1', { security: SCAN_BLOCKED })], {});
+
+    const [outcome] = await request(['c1']);
+
+    expect(outcome).toHaveProperty('error', expect.stringMatching(/Security scan/));
+  });
+
+  test('passes on an unexpected failure while asking', async () => {
+    trigger = createTrigger({
+      isScanGateActive: vi.fn().mockRejectedValue(new Error('inspect refused')),
+    });
+    setup([createContainer('c1', { security: SCAN_BLOCKED })]);
+
+    await expect(request(['c1'])).rejects.toThrow('inspect refused');
+    expect(mocks.insertOperation).not.toHaveBeenCalled();
+  });
+});
+
+describe('a previous image with no registry copy', () => {
+  const localImage = {
+    image: { id: PREVIOUS, name: 'me/web', tag: { value: 'stable' }, isLocalImage: true },
+  };
+
+  test.each([
+    [{ autoRollback: true }, 'dd.rollback.auto', 'dd.rollback.auto=false'],
+    [
+      { autoRollback: false, livenessWindow: 1000 },
+      'dd.rollback.liveness',
+      'dd.rollback.liveness=0',
+    ],
+    [
+      { autoRollback: true, livenessWindow: 1000 },
+      'dd.rollback.auto and dd.rollback.liveness',
+      'dd.rollback.auto=false and dd.rollback.liveness=0',
+    ],
+  ])('is refused while a rollback watch is configured (%j)', async (config, labels, remedy) => {
+    trigger = createTrigger({ getRollbackConfig: vi.fn().mockReturnValue(config) });
+    setup([createContainer('c1', localImage)]);
+
+    await expect(request(['c1'])).resolves.toStrictEqual([
+      {
+        containerId: 'c1',
+        name: 'web-c1',
+        error: `Can't honour ${labels}: the image this container runs has no registry copy, so there is nothing to roll back to. Set ${remedy} on the container to recreate it without that watch`,
+      },
+    ]);
+    expect(mocks.insertOperation).not.toHaveBeenCalled();
+    expect(audits()).toStrictEqual([]);
+  });
+
+  test.each([{ autoRollback: false }, { autoRollback: false, livenessWindow: 0 }])(
+    'is accepted when no watch is configured (%j)',
+    async (config) => {
+      trigger = createTrigger({ getRollbackConfig: vi.fn().mockReturnValue(config) });
+      setup([createContainer('c1', localImage)]);
+
+      const [outcome] = await request(['c1']);
+
+      expect(outcome).toHaveProperty('operationId');
+    },
+  );
+
+  test('does not matter to a container that can be rolled back from a registry', async () => {
+    trigger = createTrigger({
+      getRollbackConfig: vi.fn().mockReturnValue({ autoRollback: true }),
+    });
+    setup([createContainer('c1')]);
+
+    const [outcome] = await request(['c1']);
+
+    expect(outcome).toHaveProperty('operationId');
+  });
+});
+
+describe('selected dependents of a rejected container', () => {
+  test('are rejected too, by name, before any operation is created', async () => {
+    setup([
+      createContainer('c1', { actionTriggerExclude: 'update' }),
+      createContainer('c2', { dependsOn: ['web-c1'] }),
+      createContainer('c3', { dependsOn: ['web-c2'] }),
+      createContainer('c4'),
+    ]);
+
+    const outcomes = await request(['c3', 'c2', 'c1', 'c4']);
+    await settle();
+
+    const blocked = 'Required upstream dependency web-c1 was not admitted';
+    expect(outcomes).toStrictEqual([
+      { containerId: 'c3', name: 'web-c3', error: blocked },
+      { containerId: 'c2', name: 'web-c2', error: blocked },
+      { containerId: 'c1', name: 'web-c1', error: expect.stringMatching(/excluded/) },
+      { containerId: 'c4', name: 'web-c4', operationId: expect.any(String) },
+    ]);
+    expect(mocks.insertOperation).toHaveBeenCalledOnce();
+    expect(mocks.insertOperation.mock.calls[0][0]).not.toHaveProperty('batchId');
+  });
+});
+
+describe('recording the accepted selection', () => {
+  function expectFailed(count: number, reason: string) {
+    const ids = mocks.insertOperation.mock.calls.slice(0, count).map(([operation]) => operation.id);
+    expect(mocks.markOperationTerminal.mock.calls).toStrictEqual(
+      ids.map((id) => [id, { status: 'failed', phase: 'failed', lastError: reason }]),
+    );
+    expect(trigger.recreateFromBuild).not.toHaveBeenCalled();
+  }
+
+  test('fails the rows already inserted when a later insert throws', async () => {
+    setup([createContainer('c1'), createContainer('c2')]);
+    mocks.insertOperation
+      .mockImplementationOnce((operation) => operations.set(operation.id, { ...operation }))
+      .mockImplementationOnce(() => {
+        throw new Error('disk full');
+      });
+
+    await expect(request(['c1', 'c2'])).rejects.toThrow('disk full');
+    await settle();
+
+    expectFailed(1, 'The recreation could not be recorded: disk full');
+  });
+
+  test('fails every inserted row when an accepted audit write throws', async () => {
+    setup([createContainer('c1'), createContainer('c2')]);
+    mocks.recordAuditEvent
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error('audit closed');
+      });
+
+    await expect(request(['c1', 'c2'])).rejects.toThrow('audit closed');
+    await settle();
+
+    expectFailed(2, 'The recreation could not be recorded: audit closed');
+  });
+
+  test('closes the other rows and keeps the first error when closing one fails', async () => {
+    setup([createContainer('c1'), createContainer('c2')]);
+    mocks.recordAuditEvent
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error('audit closed');
+      });
+    mocks.markOperationTerminal.mockImplementationOnce(() => {
+      throw new Error('store closed');
     });
 
-    auditBuildRecreate(container as never, 'op-1', 'failed');
+    await expect(request(['c1', 'c2'])).rejects.toThrow('audit closed');
 
-    expect(audits()[0]).toMatchObject({ status: 'error' });
-    expect(audits()[0]).not.toHaveProperty('actor');
+    expect(mocks.markOperationTerminal).toHaveBeenCalledTimes(2);
+    expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('store closed'));
+  });
+});
+
+describe('the recheck under the update lock', () => {
+  async function accept(overrides: Record<string, unknown> = {}) {
+    const containers = [createContainer('c1', overrides)];
+    setup(containers);
+    finishWith({ status: 'succeeded', phase: 'succeeded' });
+    const [outcome] = await request(['c1']);
+    await settle();
+    const { operationId } = outcome as { operationId: string };
+    const { recheck } = trigger.recreateFromBuild.mock.calls[0][1];
+    mocks.getActiveOperationByContainerId.mockReturnValue({ id: operationId, status: 'queued' });
+    return { containers, recheck: recheck as () => Promise<void> };
+  }
+
+  test('passes while nothing changed, its own active row aside', async () => {
+    const { recheck } = await accept();
+
+    await expect(recheck()).resolves.toBeUndefined();
+  });
+
+  test.each([
+    ['updates were set to notify', () => mocks.getUpdateMode.mockReturnValue('notify'), /notify/],
+    [
+      'another operation is active',
+      () => mocks.getActiveOperationByContainerId.mockReturnValue({ id: 'x', status: 'queued' }),
+      /already queued/,
+    ],
+    ['the container is gone', () => setup([]), /no longer exists/],
+    [
+      'the action policy now excludes it',
+      (containers) => Object.assign(containers[0], { actionTriggerExclude: 'update' }),
+      /excluded/,
+    ],
+    [
+      'a hard blocker appeared',
+      (containers) => Object.assign(containers[0], { name: 'web-old-1700000000000' }),
+      /rollback container/,
+    ],
+    [
+      'another action now updates it',
+      (containers) =>
+        setup(containers, { 'docker.other': createTrigger({ getId: () => 'docker.other' }) }),
+      /action for this container changed/,
+    ],
+  ])('refuses when %s', async (_name, change, message) => {
+    const { containers, recheck } = await accept();
+    change(containers);
+
+    await expect(recheck()).rejects.toThrow(message);
+  });
+
+  test('reads the scan setting again', async () => {
+    const { containers, recheck } = await accept();
+    Object.assign(containers[0], { security: SCAN_BLOCKED });
+    trigger.isScanGateActive.mockResolvedValue(false);
+
+    await expect(recheck()).rejects.toThrow('Security scan');
   });
 });

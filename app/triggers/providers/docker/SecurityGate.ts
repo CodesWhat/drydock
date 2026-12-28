@@ -422,6 +422,18 @@ class SecurityGate {
     return securityConfiguration.gate?.mode ?? 'on';
   }
 
+  /** Whether an update of this container is scanned and held to the scan's verdict. */
+  async isScanGateActive(
+    container: SecurityContainer,
+    logContainer?: SecurityGateLogger,
+  ): Promise<boolean> {
+    const securityConfiguration = this.securityConfig.getSecurityConfiguration();
+    return (
+      this.shouldRunSecurityGate(securityConfiguration) &&
+      (await this.getEffectiveGateMode(container, securityConfiguration, logContainer)) === 'on'
+    );
+  }
+
   getGateDisabledAuditDetails(
     labelMode: 'on' | 'off' | undefined,
     securityConfiguration: SecurityConfiguration,

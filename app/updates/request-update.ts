@@ -13,6 +13,7 @@ import {
   buildDependentsByDependency,
   collectContainerIdsWithResolvedDependsOn,
   collectTransitiveDependents,
+  type DependencyEdge,
   resolveDependencyActionKind,
   topologicalSort,
 } from '../dependencies/dependency-graph.js';
@@ -355,6 +356,8 @@ function formatAcceptedDispatchContext(accepted: AcceptedContainerUpdateRequest[
 export function admitContainerForSource(
   requested: Container,
   source: 'automatic' | 'manual',
+  /** The caller's own operation, when it rechecks an admission it already holds. */
+  ownOperationId?: string,
 ): Container {
   // Every source reads the group rule live, as the global mode is. A container handed in
   // (a scan's, or a stored member) carries a group snapshot that lags whenever a policy
@@ -364,7 +367,7 @@ export function admitContainerForSource(
   // Active-operation gate first — preserves the original error wording for callers that
   // distinguish "queued" vs "in progress" by message text.
   const activeOperation = getActiveUpdateOperationForContainer(container);
-  if (activeOperation) {
+  if (activeOperation && (!ownOperationId || activeOperation.id !== ownOperationId)) {
     throw new UpdateRequestError(
       409,
       `Container update already ${activeOperation.status === 'queued' ? 'queued' : 'in progress'}`,
@@ -605,6 +608,41 @@ export async function enqueueContainerUpdate(
   );
 }
 
+/**
+ * Reject everything downstream of a rejected container, directly or through others: it must
+ * not be updated without the upstream it depends on.
+ */
+export function rejectDependentsOfRejected<T extends { container: Container }>(
+  prepared: T[],
+  rejected: readonly Container[],
+  edges: DependencyEdge[],
+  nameUpstream: (upstream: Container) => string = (upstream) => upstream.id,
+): { admitted: T[]; blocked: RejectedContainerUpdateRequest[] } {
+  const dependentsByDependency = buildDependentsByDependency(edges);
+  const upstreamByContainerId = new Map<string, Container>();
+  for (const upstream of rejected) {
+    for (const dependentId of collectTransitiveDependents(upstream.id, dependentsByDependency)) {
+      upstreamByContainerId.set(dependentId, upstream);
+    }
+  }
+
+  const admitted: T[] = [];
+  const blocked: RejectedContainerUpdateRequest[] = [];
+  for (const entry of prepared) {
+    const upstream = upstreamByContainerId.get(entry.container.id);
+    if (!upstream) {
+      admitted.push(entry);
+      continue;
+    }
+    blocked.push({
+      container: entry.container,
+      message: `Required upstream dependency ${nameUpstream(upstream)} was not admitted`,
+      statusCode: 409,
+    });
+  }
+  return { admitted, blocked };
+}
+
 export async function enqueueContainerUpdates(
   containers: Container[],
   options: EnqueueContainerUpdateOptions = {},
@@ -680,37 +718,15 @@ export async function enqueueContainerUpdates(
     preparedAccepted = reachable;
   }
 
-  if (rejected.length > 0 && preparedAccepted.length > 0) {
-    const dependentsByDependency = buildDependentsByDependency(edges);
-    const blockingRejectionByContainerId = new Map<string, RejectedContainerUpdateRequest>();
-
-    for (const blockingRejection of rejected) {
-      if (noWorkRejections.has(blockingRejection)) {
-        continue;
-      }
-      for (const dependentId of collectTransitiveDependents(
-        blockingRejection.container.id,
-        dependentsByDependency,
-      )) {
-        blockingRejectionByContainerId.set(dependentId, blockingRejection);
-      }
-    }
-
-    const stillAccepted: PreparedContainerUpdateRequest[] = [];
-    for (const prepared of preparedAccepted) {
-      const blockingRejection = blockingRejectionByContainerId.get(prepared.container.id);
-      if (!blockingRejection) {
-        stillAccepted.push(prepared);
-        continue;
-      }
-      rejected.push({
-        container: prepared.container,
-        message: `Required upstream dependency ${blockingRejection.container.id} was not admitted`,
-        statusCode: 409,
-      });
-    }
-    preparedAccepted = stillAccepted;
-  }
+  const dependencyAdmission = rejectDependentsOfRejected(
+    preparedAccepted,
+    rejected
+      .filter((rejection) => !noWorkRejections.has(rejection))
+      .map((rejection) => rejection.container),
+    edges,
+  );
+  preparedAccepted = dependencyAdmission.admitted;
+  rejected.push(...dependencyAdmission.blocked);
 
   // A restart-only dependent has no work of its own: keep it only when an
   // upstream in this batch will actually run (an update, or a restart that is

@@ -20,6 +20,7 @@ import {
   type Container,
   deriveContainerIdentityKey,
   fullName,
+  hasRegistryCopy,
   isLocalBuildContainer,
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../../../model/container.js';
@@ -2755,6 +2756,10 @@ class Docker<
     await this.getSecurityGate().maybeScanAndGateUpdate(context, container, logContainer);
   }
 
+  async isScanGateActive(container): Promise<boolean> {
+    return this.getSecurityGate().isScanGateActive(container, this.log);
+  }
+
   async verifySignaturePreUpdate(context, container, logContainer) {
     await this.getSecurityGate().verifySignaturePreUpdate(context, container, logContainer);
   }
@@ -3349,8 +3354,20 @@ class Docker<
     );
   }
 
-  async maybeStartAutoRollbackMonitor(dockerApi, container, rollbackConfig, logContainer) {
-    return this.rollbackMonitor.start(dockerApi, container, rollbackConfig, logContainer);
+  async maybeStartAutoRollbackMonitor(
+    dockerApi,
+    container,
+    rollbackConfig,
+    logContainer,
+    ...replacement: [expectedContainerId?: string]
+  ) {
+    return this.rollbackMonitor.start(
+      dockerApi,
+      container,
+      rollbackConfig,
+      logContainer,
+      ...replacement,
+    );
   }
 
   /**
@@ -3582,7 +3599,7 @@ class Docker<
    */
   async recreateFromBuild(
     container: Container,
-    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate'>,
+    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate' | 'recheck'>,
     runtimeContext?: unknown,
   ): Promise<void> {
     await this.runWithUpdatePermit(container, runtimeContext, async () => {
@@ -3601,7 +3618,7 @@ class Docker<
 
   private async runBuildRecreate(
     container: Container,
-    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate'>,
+    recreate: Pick<BuiltImageUpdateRequest, 'plan' | 'validate' | 'recheck'>,
     runtimeContext: unknown,
   ): Promise<void> {
     const logContainer = this.log.child({ container: fullName(container) });
@@ -3621,8 +3638,7 @@ class Docker<
     };
     // A backup row names an image to pull back later. A previous image with no
     // registry copy gets none; the in-place rollback still covers this update.
-    const hasRegistryCopy =
-      container.image.isLocalImage !== true && Boolean(container.image.digest?.repo);
+    const keepsBackup = hasRegistryCopy(container);
     let hookConfig: Awaited<ReturnType<Docker['buildHookConfig']>>;
     const verifyAndPrepare = async (operationId: string) => {
       hookConfig = await this.buildHookConfig(change, { dockerApi });
@@ -3640,7 +3656,7 @@ class Docker<
         },
       });
       await this.runPreUpdateHook(change, hookConfig, logContainer);
-      if (hasRegistryCopy) {
+      if (keepsBackup) {
         const registry = this.resolveRegistryManager(container, logContainer, {
           allowAnonymousFallback: true,
         });
@@ -3657,28 +3673,31 @@ class Docker<
         this.configuration.backupcount,
       );
 
-    try {
-      const updated = await this.containerUpdateExecutor.executeBuiltImage(
-        dockerApi,
-        container,
-        logContainer,
-        { plan: recreate.plan, validate: recreate.validate, verifyAndPrepare },
-        runtimeContext,
-      );
-      if (!updated) {
-        return;
-      }
+    // Run under the update lock: a later recreation must not replace the container
+    // between the hook, the monitor and the prune.
+    const afterReplace = async (replacementId: string) => {
       await this.runPostUpdateHook(change, hookConfig, logContainer);
       // No old image cleanup: it goes by tag, and the tag now names the new image.
-      if (hasRegistryCopy) {
+      if (keepsBackup) {
         await this.maybeStartAutoRollbackMonitor(
           dockerApi,
           change,
           this.getRollbackConfig(container),
           logContainer,
+          replacementId,
         );
       }
       pruneOldBackups();
+    };
+
+    try {
+      await this.containerUpdateExecutor.executeBuiltImage(
+        dockerApi,
+        container,
+        logContainer,
+        { ...recreate, verifyAndPrepare, afterReplace },
+        runtimeContext,
+      );
     } catch (error: unknown) {
       try {
         pruneOldBackups();
