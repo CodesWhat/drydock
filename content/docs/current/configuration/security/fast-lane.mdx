@@ -34,6 +34,7 @@ Drydock compares two scans that already exist: the latest scan of the running im
 - the running image's scan is for the digest that's running, and was taken by digest as well. Each scan records the reference it actually scanned, and it has to be a digest reference for the digest being claimed, so a scan of a tag, a copy of one, or an older record with no reference never counts. Both digests have to be real `sha256:` content digests. If a registry doesn't return one and Drydock falls back to the tag, there's no fast lane for it;
 - both scans are complete: neither carries an error, even a partial one from one of two scanners, and both recorded their full critical and high ID lists before the stored list was cut off;
 - the candidate scan is by the same scanner and is not older than the running scan, so a stale candidate scan can't be credited against a fresh running scan;
+- both scans name the scanner version and vulnerability database that are current now. Drydock can't see which database a Trivy server uses, or one chosen by a Trivy config file, so the fast lane never applies to those setups;
 - at least one critical or high vulnerability ID (a CVE or GHSA) in the running image's scan is missing from the candidate's critical and high IDs;
 - the candidate has no critical ID that the running image didn't already list as critical or high.
 
