@@ -202,8 +202,6 @@ type RecoveryContext = {
   pending: PendingContainerUpdateOperation;
   container: ContainerForUpdate;
   logContainer: ContainerUpdateLogger;
-  /** The replacement was seen not to have been started, which the row cannot say. */
-  replacementNeverStarted?: boolean;
 };
 
 type InspectedContainer = { container: DockerContainerHandle; inspection: ContainerInspection };
@@ -693,6 +691,8 @@ const NEVER_STARTED_PHASES = new Set([...BEFORE_START_PHASES, 'old-stopped']);
  */
 const RESUMABLE_PHASES = new Set(['new-created', 'old-stopped', 'health-gate-passed']);
 const ROLLBACK_PHASES = new Set(['rollback-started', 'rollback-deferred']);
+/** Phases in which the old container's stop may have been sent and not yet heard back about. */
+const STOP_UNCONFIRMED_PHASES = new Set(['new-created', ...ROLLBACK_PHASES]);
 const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
 /**
  * Recorded when startup recovery finds the original container untouched and
@@ -715,6 +715,15 @@ function getHealthGateTimeoutMs(rollbackConfig: RollbackConfig): number {
   return Number.isFinite(rollbackConfig.rollbackWindow) && rollbackConfig.rollbackWindow > 0
     ? rollbackConfig.rollbackWindow
     : DEFAULT_HEALTH_GATE_TIMEOUT_MS;
+}
+
+/** The old container was running and the row never heard that its stop, if sent, was done. */
+function isStopUnrecorded(pending: PendingContainerUpdateOperation): boolean {
+  return (
+    pending.oldContainerWasRunning === true &&
+    pending.oldContainerStopped === false &&
+    STOP_UNCONFIRMED_PHASES.has(pending.phase)
+  );
 }
 
 function getStopGraceMs(spec: ContainerSpecLike): number {
@@ -777,6 +786,12 @@ class ContainerUpdateExecutor {
 
   /** What a deferred update pulled, which its operation row does not carry. */
   private readonly deferredPulledImages = new Map<string, string>();
+
+  /** Replacements seen not to have been started, which the operation row cannot say. */
+  private readonly neverStartedReplacements = new Set<string>();
+
+  /** Operations whose later look already leaves a stop the time to finish. */
+  private readonly stopGraceWaited = new Set<string>();
 
   /** What the deferred reconciliation runs if it has to start the old container. */
   private readonly deferredPostStartHooks = new Map<string, () => Promise<void>>();
@@ -881,6 +896,8 @@ class ContainerUpdateExecutor {
     this.deferredSharerRecords.delete(operationId);
     this.deferredPulledImages.delete(operationId);
     this.deferredPostStartHooks.delete(operationId);
+    this.neverStartedReplacements.delete(operationId);
+    this.stopGraceWaited.delete(operationId);
   }
 
   /** A scheduled reconciliation must never pick up a later update of the same container. */
@@ -950,6 +967,20 @@ class ContainerUpdateExecutor {
       return this.deferReconciliation(pending, logContainer, tempByRenamedName.unknownError);
     }
 
+    const stopGraceMs = this.getUnwaitedStopGraceMs(
+      pending,
+      tempByRenamedName ?? activeByOriginalName,
+    );
+    if (stopGraceMs !== undefined) {
+      this.stopGraceWaited.add(pending.id);
+      return this.deferReconciliation(
+        pending,
+        logContainer,
+        'the old container may still be stopping',
+        stopGraceMs,
+      );
+    }
+
     if (activeByOriginalName && tempByRenamedName) {
       return this.reconcileWithActiveAndTempContainers(
         context,
@@ -996,13 +1027,37 @@ class ContainerUpdateExecutor {
     this.reconcileWithMissingContainers(pending, container);
   }
 
+  /**
+   * How long a stop this operation never heard back about can still take, when the old
+   * container is running and nothing has waited for it yet. A process that restarted cannot
+   * tell whether Docker is still stopping it, so seeing it run says nothing until then.
+   */
+  private getUnwaitedStopGraceMs(
+    pending: PendingContainerUpdateOperation,
+    old: InspectedContainer | undefined,
+  ): number | undefined {
+    if (
+      !this.scheduleDeferredReconciliation ||
+      this.stopGraceWaited.has(pending.id) ||
+      !isStopUnrecorded(pending)
+    ) {
+      return undefined;
+    }
+    const found =
+      old && isRecordedOldContainer(pending, old.inspection) ? old.inspection : undefined;
+    return found?.State?.Running
+      ? getStopGraceMs(found as unknown as ContainerSpecLike)
+      : undefined;
+  }
+
   private deferReconciliation(
     pending: PendingContainerUpdateOperation,
     logContainer: ContainerUpdateLogger,
     reason: string,
+    extraDelayMs = 0,
   ): 'deferred' {
     logContainer.warn(
-      `Unable to check the containers of update operation ${pending.id}; leaving it in progress (${reason})`,
+      `Unable to settle update operation ${pending.id} yet; leaving it in progress (${reason})`,
     );
     const attempts = this.deferredReconciliationAttempts.get(pending.id) ?? 0;
     if (attempts < MAX_DEFERRED_RECONCILIATION_ATTEMPTS) {
@@ -1010,7 +1065,7 @@ class ContainerUpdateExecutor {
       this.scheduleDeferredReconciliation?.(
         pending.oldName,
         pending.id,
-        DEFERRED_RECONCILIATION_DELAY_MS,
+        DEFERRED_RECONCILIATION_DELAY_MS + extraDelayMs,
       );
     }
     return 'deferred';
@@ -1059,13 +1114,12 @@ class ContainerUpdateExecutor {
       return this.deferReconciliation(pending, logContainer, verdict.reason);
     }
     if (verdict.action === 'reject') {
+      // A start is only recorded once it answered, so Docker is asked too.
+      if (pending.phase === 'old-stopped' && active.inspection.State?.Status === 'created') {
+        this.neverStartedReplacements.add(pending.id);
+      }
       return this.restoreInterruptedUpdate(
-        // A start is only recorded once it answered, so Docker is asked too.
-        {
-          ...context,
-          replacementNeverStarted:
-            pending.phase === 'old-stopped' && active.inspection.State?.Status === 'created',
-        },
+        context,
         temp,
         async () => {
           await this.removeRecoveredReplacement(
@@ -1528,7 +1582,7 @@ class ContainerUpdateExecutor {
   }
 
   private recordRestored(
-    { pending, container, replacementNeverStarted }: RecoveryContext,
+    { pending, container }: RecoveryContext,
     cause?: string,
     followUp?: string,
   ): void {
@@ -1552,9 +1606,11 @@ class ContainerUpdateExecutor {
     // A version whose replacement never started has not failed, so nothing holds it back. No
     // start comes before a stop the row records as done. An image ID target is a local build,
     // and its rollback says nothing about the registry candidate the stored record gates.
+    // Nor has one whose update the operator cancelled.
     if (
       pending.oldContainerStopped !== false &&
-      !replacementNeverStarted &&
+      !this.neverStartedReplacements.has(pending.id) &&
+      !updateOperationStore.isOperationCancelRequested(pending.id) &&
       (!pending.targetImage || !IMAGE_ID.test(pending.targetImage))
     ) {
       this.persistRollbackState?.(container, 'rolled-back', {
@@ -2403,6 +2459,7 @@ class ContainerUpdateExecutor {
     if (afterStart) {
       this.deferredPostStartHooks.set(operationId, afterStart);
     }
+    this.stopGraceWaited.add(operationId);
     this.scheduleDeferredReconciliation(
       oldName,
       operationId,
@@ -2823,7 +2880,12 @@ class ContainerUpdateExecutor {
         rollbackReason: attemptState.failureReason,
         lastError: [getErrorMessage(error), sharerFailures].filter(Boolean).join('; '),
       });
-      if (!preparedExecution.builtImage) {
+      // A cancelled update says nothing against its version, however far it had got.
+      if (
+        !preparedExecution.builtImage &&
+        attemptState.failureReason !== 'cancelled' &&
+        !updateOperationStore.isOperationCancelRequested(preparedExecution.operationId)
+      ) {
         this.persistRollbackState?.(container, 'rolled-back', {
           reason: attemptState.failureReason,
           lastError: getErrorMessage(error),

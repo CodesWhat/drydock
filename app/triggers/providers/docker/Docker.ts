@@ -3684,7 +3684,8 @@ class Docker<
       const pulledImage = (error as { composeRollbackOutcome: { attemptedImage?: string } })
         .composeRollbackOutcome.attemptedImage;
       updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
-      if (composeRollbackPatch.status === 'rolled-back') {
+      // A cancelled update says nothing against its version.
+      if (composeRollbackPatch.status === 'rolled-back' && !operation.cancelRequested) {
         const rollbackContainerId = getRollbackStateContainerId(operation, container);
         if (rollbackContainerId) {
           const { name, watcher, agent } = container;

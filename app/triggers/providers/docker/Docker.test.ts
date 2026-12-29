@@ -6332,6 +6332,45 @@ describe('extracted lifecycle delegation', () => {
       }
     });
 
+    test('does not hold back the version of a cancelled compose update', async () => {
+      const originalUpdateLifecycleExecutor = docker.updateLifecycleExecutor;
+      const composeRollbackError = Object.assign(new Error('Cancelled by operator'), {
+        composeRollbackOutcome: {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+        },
+      });
+      docker.updateLifecycleExecutor = { run: vi.fn().mockRejectedValue(composeRollbackError) };
+      const container = createTriggerContainer({ id: 'compose-container-id', name: 'web' });
+      const persist = vi.spyOn(docker.containerUpdateExecutor, 'persistRollbackState');
+      mockGetOperationById.mockReturnValue({
+        id: 'op-compose-cancelled',
+        containerId: 'compose-container-id',
+        containerName: 'web',
+        status: 'in-progress',
+        phase: 'rollback-started',
+        cancelRequested: true,
+      });
+
+      try {
+        await expect(
+          docker.runContainerUpdateLifecycle(container, { operationId: 'op-compose-cancelled' }),
+        ).rejects.toThrow('Cancelled by operator');
+
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-compose-cancelled', {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+          lastError: 'Cancelled by operator',
+        });
+        expect(persist).not.toHaveBeenCalled();
+      } finally {
+        persist.mockRestore();
+        docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
+      }
+    });
+
     test('keeps duplicate-style failure failed when only another agent has a recent success', async () => {
       const originalUpdateLifecycleExecutor = docker.updateLifecycleExecutor;
       const docker404Error = Object.assign(new Error('No such container: web'), {

@@ -3401,9 +3401,11 @@ describe('ContainerUpdateExecutor', () => {
       .mockReturnValueOnce(true)
       .mockReturnValue(false);
 
+    const persistRollbackState = vi.fn();
     const executor = createExecutor({
       createContainer: vi.fn().mockResolvedValue(context.newContainer),
       hasHealthcheckConfigured: vi.fn(() => false),
+      persistRollbackState,
     });
 
     await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
@@ -3425,6 +3427,39 @@ describe('ContainerUpdateExecutor', () => {
         rollbackReason: 'cancelled',
       }),
     );
+    // The operator stopped it, so the version did nothing wrong.
+    expect(persistRollbackState).not.toHaveBeenCalled();
+  });
+
+  test('does not hold back a version when the cancel came too late to stop the failure', async () => {
+    const context = createContext({
+      currentContainerSpec: createCurrentContainerSpec({
+        State: { Running: true },
+        HostConfig: { AutoRemove: false },
+      }),
+    });
+    let cancelRequested = false;
+    mockIsOperationCancelRequested.mockImplementation(() => cancelRequested);
+    const persistRollbackState = vi.fn();
+    const executor = createExecutor({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      startContainer: vi.fn(async () => {
+        cancelRequested = true;
+        throw new Error('port is already allocated');
+      }),
+      hasHealthcheckConfigured: vi.fn(() => false),
+      persistRollbackState,
+    });
+
+    await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
+      'port is already allocated',
+    );
+
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'op-1',
+      expect.objectContaining({ status: 'rolled-back', rollbackReason: 'start_new_failed' }),
+    );
+    expect(persistRollbackState).not.toHaveBeenCalled();
   });
 
   test('execute rolls back with rollbackReason cancelled when cancel detected before runReplacementContainerTransition', async () => {

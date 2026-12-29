@@ -73,7 +73,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 - A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image.
 - Cancelling a Docker Compose update while its image is pulling now stops it before the container is touched, and the compose file is put back. It used to carry on and recreate the container.
-- When an update is interrupted and the old container is restored, a new version that never started is no longer held back. It was recorded as rolled back, so auto-updates skipped it.
+- A new version is no longer held back when you cancel its update, or when an interrupted update is restored before that version started. It was recorded as rolled back, so auto-updates skipped it.
 - A failed update on an agent now keeps the agent's reason on the controller. The operation could end with no reason, and the failure notification just said "Update failed".
 - `DD_SECURITY_SCAN_CONCURRENCY` now limits all image scans together. Scheduled scans, Scan all, single scans and update checks each had their own limit, so several times as many scans could run at once. Update checks and single scans go first when scans are waiting.
 - Scanner containers left behind when Drydock is killed are now removed, including ones that scanned an image straight from a registry. Cleanup only removes containers more than 2 hours old, or twice your longest scan timeout. It runs at startup, once more after that long so a restart right after a kill is covered, and before each scheduled scan.

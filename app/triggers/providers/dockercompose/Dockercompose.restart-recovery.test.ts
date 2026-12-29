@@ -398,7 +398,20 @@ async function recover(snapshot: Snapshot) {
   const { trigger } = createTrigger(docker.dockerApi);
   // What blocks the version from being offered again.
   const blocked = vi.spyOn(trigger.containerUpdateExecutor, 'persistRollbackState');
+  const later: number[] = [];
+  trigger.containerUpdateExecutor.scheduleDeferredReconciliation = (_name, _id, delayMs) => {
+    later.push(delayMs);
+  };
   await recoverInProgressOperationsOnStartup();
+  if (later.length > 0) {
+    // The later look a running container with an unconfirmed stop gets.
+    await trigger.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+      docker.dockerApi,
+      composeContainer(),
+      trigger.log,
+      'op-1',
+    );
+  }
   return { docker, operation: updateOperationStore.getOperationById('op-1') as any, blocked };
 }
 
@@ -519,6 +532,44 @@ describe('Dockercompose compose refresh across a restart', () => {
         expect.anything(),
       );
     }
+  });
+
+  test.each([
+    ['has stopped the container by then', true],
+    ['never did', false],
+  ])('a restart during an ordinary stop waits it out, when Docker %s', async (_when, stops) => {
+    const { snapshots } = await runUpdate();
+    // Cut between sending the stop and hearing that it was done.
+    const cut = snapshots.findLast(
+      ({ operation, containers }) =>
+        operation.phase === 'new-created' && containers.some(({ running }) => running),
+    )!;
+    openStore();
+    updateOperationStore.insertOperation(structuredClone(cut.operation) as never);
+    const docker = createFakeDocker(structuredClone(cut.containers));
+    const { trigger } = createTrigger(docker.dockerApi);
+    const later = vi.fn();
+    trigger.containerUpdateExecutor.scheduleDeferredReconciliation = later;
+
+    await recoverInProgressOperationsOnStartup();
+
+    expect(later).toHaveBeenCalledWith('nginx', 'op-1', 20_000);
+    expect(updateOperationStore.getOperationById('op-1')).toMatchObject({ status: 'in-progress' });
+    expect(docker.calls).toEqual([]);
+
+    if (stops) {
+      docker.containers.find(({ image }) => image === OLD_IMAGE)!.running = false;
+    }
+    await trigger.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+      docker.dockerApi,
+      composeContainer(),
+      trigger.log,
+      'op-1',
+    );
+
+    expect(docker.containers).toMatchObject([{ id: 'old-id', name: 'nginx', running: true }]);
+    expect(updateOperationStore.getOperationById('op-1')).toMatchObject({ status: 'rolled-back' });
+    expect(later).toHaveBeenCalledTimes(1);
   });
 
   test('a restart during a restore finishes the restore', async () => {
@@ -1287,6 +1338,40 @@ describe('Dockercompose compose refresh operation records', () => {
       expect(emitContainerUpdateFailed).toHaveBeenCalledTimes(1);
       // The new version never started.
       expect(recordRollback).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['before the old container stops', 'create'],
+      ['while a start that fails is under way', 'start'],
+    ])('does not block a version whose update was cancelled %s', async (_when, step) => {
+      const { docker, trigger } = arrangeBatch();
+      const blocked = vi.spyOn(trigger.containerUpdateExecutor, 'persistRollbackState');
+      const cancel = () => updateOperationStore.requestOperationCancellation('op-1');
+      if (step === 'create') {
+        const create = docker.dockerApi.createContainer;
+        docker.dockerApi.createContainer = async (spec: { name: string; Image: string }) => {
+          const created = await create(spec);
+          cancel();
+          return created;
+        };
+      } else {
+        docker.failures.startOfNewImage = dockerError(500, 'port is already allocated');
+        const start = trigger.containerUpdateExecutor.startReplacement.bind(
+          trigger.containerUpdateExecutor,
+        );
+        vi.spyOn(trigger.containerUpdateExecutor, 'startReplacement').mockImplementation(
+          async (...args) => {
+            cancel();
+            return start(...args);
+          },
+        );
+      }
+
+      await expect(update(trigger)).rejects.toThrow();
+
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation()).toMatchObject({ status: 'rolled-back', cancelRequested: true });
+      expect(blocked).not.toHaveBeenCalled();
     });
 
     test('blocks the version a put-off rollback of a failed start had pulled', async () => {

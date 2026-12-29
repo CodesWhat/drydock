@@ -10,7 +10,9 @@ const {
   mockStartHealthGateHeartbeat,
   mockCancelHeartbeat,
   mockGetOperationById,
+  mockIsOperationCancelRequested,
 } = vi.hoisted(() => ({
+  mockIsOperationCancelRequested: vi.fn(),
   mockGetInProgressOperationByContainerId: vi.fn(),
   mockGetInProgressOperationByContainerIdentity: vi.fn(),
   mockInsertOperation: vi.fn(),
@@ -29,7 +31,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   insertOperation: mockInsertOperation,
   updateOperation: mockUpdateOperation,
   markOperationTerminal: mockMarkOperationTerminal,
-  isOperationCancelRequested: vi.fn(() => false),
+  isOperationCancelRequested: mockIsOperationCancelRequested,
   getRecentTerminalSucceededOperationByContainerIdentity: vi.fn(),
   hasOtherActiveOperationByContainerIdentity: vi.fn(() => false),
   OperationCancelledError: class OperationCancelledError extends Error {},
@@ -61,6 +63,7 @@ type FakeContainer = {
   image: string;
   state: State;
   restarts?: number;
+  stopTimeout?: number;
   /** Errors thrown by the next calls of an operation, in order; `undefined` lets one through. */
   errors: Partial<Record<Operation, unknown[]>>;
   /** Errors thrown after the daemon applied the operation: the response was lost. */
@@ -113,7 +116,7 @@ function createDaemon(...containers: FakeContainer[]) {
         return {
           Id: target.id,
           Name: `/${target.name}`,
-          Config: { Image: target.image },
+          Config: { Image: target.image, StopTimeout: target.stopTimeout },
           State: { ...target.state },
           RestartCount: target.restarts ?? 0,
         };
@@ -264,6 +267,7 @@ beforeEach(() => {
   mockGetInProgressOperationByContainerIdentity.mockReset();
   mockGetOperationById.mockReset();
   mockUpdateOperation.mockReset();
+  mockIsOperationCancelRequested.mockReset().mockReturnValue(false);
   mockStartHealthGateHeartbeat.mockReturnValue(mockCancelHeartbeat);
   mockInsertOperation.mockReturnValue({ id: 'op-new' });
 });
@@ -2105,5 +2109,122 @@ describe('what recovery in the same process knows about sharers', () => {
       record,
     });
     expect(records(executor).size).toBe(0);
+  });
+});
+
+describe('recovery when the stop of the old container was never confirmed', () => {
+  const unconfirmed = (phase = 'new-created') =>
+    pendingOperation({ phase, oldContainerStopped: false });
+  const stillRunning = (overrides: Partial<FakeContainer> = {}) =>
+    createDaemon(
+      oldContainer({ state: running(), ...overrides }),
+      replacement({ state: created() }),
+    );
+
+  test.each(['new-created', 'rollback-started', 'rollback-deferred'])(
+    'waits out the stop grace time once before settling a running container, phase %s',
+    async (phase) => {
+      const daemon = stillRunning();
+      const pending = unconfirmed(phase);
+
+      const { executor, outcome } = await reconcile(daemon, pending);
+
+      expect(outcome).toBe('deferred');
+      expect(daemon.calls).toEqual([]);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+      expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledWith('web', 'op-1', 20_000);
+
+      // The stop Docker was still carrying out.
+      daemon.find('old-id')!.state = exited();
+      await reconcile(daemon, pending, executor);
+
+      expectRestored(daemon);
+      expect(daemon.calls).toContain('start old-id');
+      expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test('settles on the next look a container that is still running then', async () => {
+    const daemon = stillRunning();
+    const pending = unconfirmed();
+    const { executor } = await reconcile(daemon, pending);
+
+    await reconcile(daemon, pending, executor);
+
+    expectRestored(daemon);
+    expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledTimes(1);
+  });
+
+  test('waits for the container’s own stop timeout', async () => {
+    const { executor } = await reconcile(stillRunning({ stopTimeout: 120 }), unconfirmed());
+
+    expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledWith('web', 'op-1', 130_000);
+  });
+
+  test('goes on at once when the old container is not running', async () => {
+    const daemon = stillRunning({ state: exited() });
+
+    const { executor } = await reconcile(daemon, unconfirmed());
+
+    expectRestored(daemon);
+    expect(executor.scheduleDeferredReconciliation).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['no container', () => createDaemon()],
+    ['only the replacement', () => createDaemon(replacement())],
+  ])('goes on at once when it finds %s', async (_found, build) => {
+    const { executor, outcome } = await reconcile(build(), unconfirmed());
+
+    expect(outcome).not.toBe('deferred');
+    expect(executor.scheduleDeferredReconciliation).not.toHaveBeenCalled();
+  });
+
+  test('settles at once with nothing to schedule a later look', async () => {
+    const daemon = stillRunning();
+
+    await reconcile(
+      daemon,
+      unconfirmed(),
+      createExecutor({ scheduleDeferredReconciliation: undefined }),
+    );
+
+    expectRestored(daemon);
+  });
+});
+
+describe('what a restore says about the new version', () => {
+  test('does not block a cancelled update’s version', async () => {
+    mockIsOperationCancelRequested.mockReturnValue(true);
+    const daemon = createDaemon(oldContainer(), replacement());
+
+    const { executor } = await reconcile(
+      daemon,
+      pendingOperation({ phase: 'rollback-started', rollbackReason: 'cancelled' }),
+    );
+
+    expectRestored(daemon);
+    expect(executor.persistRollbackState).not.toHaveBeenCalled();
+  });
+
+  test('remembers a replacement that never started when the restore is put off', async () => {
+    const daemon = createDaemon(
+      oldContainer({
+        errors: {
+          start: [Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
+        },
+      }),
+      replacement({ state: created() }),
+    );
+    const pending = pendingOperation({ phase: 'old-stopped' });
+    const { executor, outcome } = await reconcile(daemon, pending);
+    expect(outcome).toBe('deferred');
+
+    // What the interrupted restore had written.
+    pending.phase = 'rollback-started';
+    await reconcile(daemon, pending, executor);
+
+    expect(terminalPatch()).toMatchObject({ status: 'rolled-back' });
+    expect(executor.persistRollbackState).not.toHaveBeenCalled();
   });
 });
