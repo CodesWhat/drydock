@@ -7,7 +7,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 This page lists every deprecated feature, the version it is removed in, and how to migrate. Removals in v1.5.0, v1.6.0, v1.7.0 and v1.8.0 have shipped; v1.9.0 is the latest stable release (GA 2026-12-27). Until a removal ships, deprecated features continue to work. Detection methods and warning behavior vary by feature; check the applicable **Detection** row and the [detection summary](#detection-summary).
 
-<Callout type="warn">Features listed under a removal version stopped working in that release, and features still marked for a pending version (API v2) will **stop working** in that release. The v1.8.0 changes shipped in v1.8.0. Migrate before upgrading.</Callout>
+<Callout type="warn">Features listed under a removal version stopped working in that release, and features still marked for a pending version (API v2) will **stop working** in that release. Migrate before upgrading.</Callout>
 
 ## Removal in v1.5.0
 
@@ -36,7 +36,7 @@ Older drydock releases allowed `DD_SERVER_CORS_ENABLED=true` without `DD_SERVER_
 
 ### Unversioned API paths (`/api/*`) {#unversioned-api-paths}
 
-The unversioned `/api/*` path was a backward-compatible alias for `/api/v1/*`. As of v1.6.0, `/api/*` requests return **`410 Gone`** with a JSON body pointing at the `/api/v1/` equivalent, except the four whitelisted [wud-card compatibility](/docs/configuration/server#wud-card-compatibility) endpoints — those keep working at `/api/*` when `DD_COMPAT_WUDCARD=true`, served by their own router rather than by falling through to the removed alias, so they're unaffected by this removal (three return WUD's bare-array response shape instead of drydock's envelope; the fourth passes through unmodified). `GET /api/auth/status` is unaffected for the same reason, unconditionally: it's registered directly on the app, a permanent compatibility alias for `GET /api/v1/auth/status` with no removal scheduled. [`GET /api/auth/methods`](#api-auth-methods) used to be unaffected the same way, but its own registration was removed in v1.7.0, so it now falls through to this same tombstone like the rest of the unversioned surface.
+The unversioned `/api/*` path was a backward-compatible alias for `/api/v1/*`. As of v1.6.0, `/api/*` requests return **`410 Gone`** with a JSON body pointing at the `/api/v1/` equivalent, except the four whitelisted [wud-card compatibility](/docs/configuration/server#wud-card-compatibility) endpoints. Those keep working at `/api/*` when `DD_COMPAT_WUDCARD=true`, served by their own router rather than by falling through to the removed alias, so they're unaffected by this removal (three return WUD's bare-array response shape instead of drydock's envelope; the fourth passes through unmodified). `GET /api/auth/status` is unaffected for the same reason, unconditionally: it's registered directly on the app, a permanent compatibility alias for `GET /api/v1/auth/status` with no removal scheduled. [`GET /api/auth/methods`](#api-auth-methods) used to be unaffected the same way, but its own registration was removed in v1.7.0, so it now falls through to this same tombstone like the rest of the unversioned surface.
 
 | | |
 | --- | --- |
@@ -88,7 +88,7 @@ Simple template aliases (`id`, `name`, `watcher`, `kind`, `semver`, `local`, `re
 
 ### `PUT /api/v1/settings` {#put-api-settings}
 
-The `PUT` method on `/api/v1/settings` is a compatibility alias for `PATCH`. Responses include a `Deprecation` HTTP header. The unversioned `/api/settings` path is not a working alias for this endpoint — like the rest of the unversioned surface, it returns `410 Gone` (see [Unversioned API paths](#unversioned-api-paths)); settings is not among the four wud-card compatibility endpoints exempted from that tombstone.
+The `PUT` method on `/api/v1/settings` is a compatibility alias for `PATCH`. Responses include a `Deprecation` HTTP header. The unversioned `/api/settings` path is not a working alias for this endpoint. Like the rest of the unversioned surface, it returns `410 Gone` (see [Unversioned API paths](#unversioned-api-paths)); settings is not among the four wud-card compatibility endpoints exempted from that tombstone.
 
 | | |
 | --- | --- |
@@ -184,7 +184,7 @@ Agent mode's secret lookup no longer falls back to `WUD_AGENT_SECRET` / `WUD_AGE
 
 ### `DD_TRIGGER_*` environment variable prefix {#legacy-trigger-prefix}
 
-The `DD_TRIGGER_*` prefix has been replaced by semantic prefixes that distinguish action triggers from notification triggers. As of v1.7.0, any detected `DD_TRIGGER_*` environment variable fails startup outright — the error lists every offending variable next to its exact replacement, so a config can be fixed in one pass.
+The `DD_TRIGGER_*` prefix has been replaced by semantic prefixes that distinguish action triggers from notification triggers. As of v1.7.0, any detected `DD_TRIGGER_*` environment variable fails startup outright. The error lists every offending variable next to its exact replacement, so a config can be fixed in one pass.
 
 | | |
 | --- | --- |
@@ -195,7 +195,7 @@ The `DD_TRIGGER_*` prefix has been replaced by semantic prefixes that distinguis
 
 ### `dd.trigger.include` / `dd.trigger.exclude` container labels {#legacy-trigger-labels}
 
-These labels have been replaced by semantic equivalents. As of v1.7.0, `dd.trigger.include` / `dd.trigger.exclude` no longer resolve to anything — only the scoped `dd.action.*` / `dd.notification.*` labels are read for include/exclude filtering.
+These labels have been replaced by semantic equivalents. As of v1.7.0, `dd.trigger.include` / `dd.trigger.exclude` no longer resolve to anything. Only the scoped `dd.action.*` / `dd.notification.*` labels are read for include/exclude filtering.
 
 | | |
 | --- | --- |
@@ -204,13 +204,13 @@ These labels have been replaced by semantic equivalents. As of v1.7.0, `dd.trigg
 | **Detection** | Error-level log during container initialization (once per label key); Prometheus counter `dd_legacy_input_total{source="label"}` |
 | **Migration** | Replace `dd.trigger.include` with `dd.action.include` or `dd.notification.include`. Replace `dd.trigger.exclude` with `dd.action.exclude` or `dd.notification.exclude`. `config migrate --source trigger` splits a mixed value into one label per category |
 
-A container still carrying either legacy label is detected and logged (so an unmigrated fleet stays visible in monitoring), but the label itself is never consulted for filtering — only the scoped labels affect trigger routing.
+A container still carrying either legacy label is detected and logged (so an unmigrated fleet stays visible in monitoring), but the label itself is never consulted for filtering. Only the scoped labels affect trigger routing.
 
 ### Manual updates bypass `dd.action.include` / `dd.action.exclude` {#action-include-exclude-soft-blocker}
 
 In v1.5.x–v1.6.x, the `trigger-not-included` and `trigger-excluded` eligibility reasons were **soft** blockers: the UI showed a *Trigger filtered* / *Trigger excluded* pill, but clicking the per-row Update button still queued the update after a confirmation step. As of v1.7.0, both reasons are **hard** blockers, shipping together with the per-action execution policy (`dd.action.auto` / `AUTO=onauto`) that separates action authorization from automatic promotion, so the manual-only escape hatch isn't removed on its own. The Update button is now locked when the labels filter out the action trigger, and the API rejects manual update requests with the blocker's message.
 
-This does not change `AUTO=oninclude`'s meaning — a matching `dd.action.include` label still grants both manual and automatic access under that mode, exactly as before. Only the *default-deny* and *explicit-exclude* outcomes (no matching include/auto label, or an explicit `dd.action.exclude` match) flip from soft to hard.
+This does not change `AUTO=oninclude`'s meaning. A matching `dd.action.include` label still grants both manual and automatic access under that mode, exactly as before. Only the *default-deny* and *explicit-exclude* outcomes (no matching include/auto label, or an explicit `dd.action.exclude` match) flip from soft to hard.
 
 | | |
 | --- | --- |
@@ -221,15 +221,15 @@ This does not change `AUTO=oninclude`'s meaning — a matching `dd.action.includ
 
 ### Agent-less Home Assistant MQTT topic layout (multi-agent) {#hass-agent-topic-layout}
 
-Through v1.6.x, the Home Assistant MQTT topic layout (`<topic>/<watcher>/<container>` and the watcher-level sensor topics) had no agent segment. In a multi-agent deployment where the controller and one or more agents all used the default watcher name `local`, two containers with the same name on different agents published to — and overwrote — the same MQTT topic, and watcher-level sensor counts summed across all agents. As of v1.7.0, `DD_NOTIFICATION_MQTT_<name>_HASS_AGENTTOPICSEGMENT` defaults to `true`: an `agent/<name>` segment is inserted into every Home Assistant topic for containers owned by a remote agent, watcher running-status topics and watcher-level sensor counts are scoped per agent, and discovery-entity cleanup is scoped per agent. Controller-local container topics are unchanged.
+Through v1.6.x, the Home Assistant MQTT topic layout (`<topic>/<watcher>/<container>` and the watcher-level sensor topics) had no agent segment. In a multi-agent deployment where the controller and one or more agents all used the default watcher name `local`, two containers with the same name on different agents published to, and overwrote, the same MQTT topic, and watcher-level sensor counts summed across all agents. As of v1.7.0, `DD_NOTIFICATION_MQTT_<name>_HASS_AGENTTOPICSEGMENT` defaults to `true`: an `agent/<name>` segment is inserted into every Home Assistant topic for containers owned by a remote agent, watcher running-status topics and watcher-level sensor counts are scoped per agent, and discovery-entity cleanup is scoped per agent. Controller-local container topics are unchanged.
 
-Agent-owned container and watcher entities move to new topic paths (new entity IDs) the first time drydock starts under v1.7.0 without the opt-out set. **The old, pre-v1.7.0 discovery entities are not retroactively removed** — cleanup only clears topics drydock currently tracks, and that tracking starts empty on every process restart, so the pre-upgrade entities stay retained on the broker and appear in Home Assistant as orphaned, frozen-at-last-state duplicates until manually removed.
+Agent-owned container and watcher entities move to new topic paths (new entity IDs) the first time drydock starts under v1.7.0 without the opt-out set. **The old, pre-v1.7.0 discovery entities are not retroactively removed**, because cleanup only clears topics drydock currently tracks, and that tracking starts empty on every process restart, so the pre-upgrade entities stay retained on the broker and appear in Home Assistant as orphaned, frozen-at-last-state duplicates until manually removed.
 
 | | |
 | --- | --- |
 | **Deprecated since** | v1.5.0 |
 | **Default flipped since** | v1.7.0 |
-| **Detection** | Manual — affects multi-agent Home Assistant MQTT deployments where more than one node uses the default watcher name `local` |
+| **Detection** | Manual. Affects multi-agent Home Assistant MQTT deployments where more than one node uses the default watcher name `local` |
 | **Migration** | Update Home Assistant automations/dashboards/templates that reference the old (agent-less) entity IDs for agent-owned containers, and manually remove the orphaned old-path discovery entities once the new ones are confirmed working. Set `DD_NOTIFICATION_MQTT_<name>_HASS_AGENTTOPICSEGMENT=false` to keep the pre-v1.7.0 layout temporarily. See [MQTT trigger](/docs/configuration/triggers/mqtt) |
 
 ### `curl` in Docker image {#curl-healthcheck-override}
@@ -255,7 +255,7 @@ The official Docker image kept `curl` available in v1.5.x and v1.6.x for backwar
 
 ## Removal in v1.8.0
 
-These changes first appeared in the v1.8.0-rc.1 test candidate and shipped in v1.8.0 (GA 2026-12-07).
+These changes first appeared in the v1.8.0 release candidates and shipped in v1.8.0 (GA 2026-12-07).
 
 ### SQLite replaces the live JSON store
 
@@ -350,7 +350,7 @@ These behaviors were removed immediately rather than going through a grace perio
 
 | | |
 | --- | --- |
-| **Removed since** | v1.8.1 (bearer path off by default since v1.8) |
+| **Removed since** | v1.8.0 (audience check since v1.8.0-rc.3, bearer path off by default since v1.8.0-rc.6) |
 | **Migration** | Set `DD_AUTH_OIDC_{name}_BEARER=true` to restore bearer authentication and request the access token for the Drydock client. If your IdP puts a separate API audience on it, list that audience in `DD_AUTH_OIDC_{name}_BEARERAUDIENCES`. See [OIDC bearer tokens](/docs/configuration/authentications/oidc#bearer-tokens) |
 
 Before this change, Drydock accepted any access token the configured IdP would answer a userinfo call for, whichever client it was issued to. A token minted for an unrelated application on the same IdP therefore authenticated against the Drydock API. Drydock now verifies the token (JWT signature through the IdP's JWKS, or RFC 7662 introspection for opaque tokens) and requires it to be issued for this client: `aud` contains the client ID, or `azp` or `client_id` equals it. A token that can't be verified is rejected, and the browser login flow is unaffected.
@@ -368,7 +368,7 @@ Before this change, an email that arrived without an `email_verified` claim was 
 
 | | |
 | --- | --- |
-| **Removed since** | v1.9.0-rc.4 |
+| **Removed since** | v1.8.0 (first in v1.8.0-rc.18) |
 | **Migration** | Sign in with a user session to create keys, register Edge agent keys, edit the configuration or reveal an environment. If you ran with `DD_ANONYMOUS_AUTH_CONFIRM=true` on an earlier version, review your API keys and Edge agent keys and revoke any you don't recognise. |
 
 API key creation, Edge agent key registration and configuration file writes (`PUT /api/v1/config/:section` and the watcher, notification and action editors) now return `403` with `details.reason` set to `anonymous-enrollment` when the request comes from anonymous access, so a credential that outlives a switch to authenticated access needs a named issuer. `POST /api/v1/containers/:id/env/reveal` also needs a signed-in user and returns `403` under anonymous access. Listing and revoking keys, and reading the configuration, are unchanged.
@@ -377,7 +377,7 @@ API key creation, Edge agent key registration and configuration file writes (`PU
 
 | | |
 | --- | --- |
-| **Removed since** | v1.9.0-rc.4 |
+| **Removed since** | v1.8.0 (first in v1.8.0-rc.18) |
 | **Migration** | Make those writes from a user session. Edit the file directly if you manage it as code. |
 
 `PUT /api/v1/config/auth` answers `403` with `details.reason` set to `api-key-auth-configuration` for any API key, whatever its scopes. A write that sets a command action (`action.command.*`), a scanner `command` (`security.<provider>.command`) or scanner `args` (`security.<provider>.args`) answers `403` with `details.reason` set to `api-key-command-configuration`. Other keys in those sections, and other sections within the `admin` scope, are unchanged. Trivy and Syft extra arguments also refuse a short flag with its value attached (`-ftemplate`, `-o/path`), and Trivy refuses `--template` and `-t`.
@@ -386,7 +386,7 @@ API key creation, Edge agent key registration and configuration file writes (`PU
 
 | | |
 | --- | --- |
-| **Removed since** | v1.9.0-rc.4 |
+| **Removed since** | v1.8.0 (first in v1.8.0-rc.18) |
 | **Migration** | Move the credentials to the dedicated options and rotate any credential that was ever embedded in a URL. |
 
 The `url` option of the custom, Artifactory, Codeberg, Forgejo, Gitea, Harbor and Nexus registries, and the `url` and `authurl` options of the GitLab and Mau registries, now reject a `user:password@` section and name the login, password, auth and token options as the place for credentials. Registry configuration is also stripped of any URL credentials before it is logged at startup, returned by the registry and debug APIs, or kept in the browser's last-known cache.
@@ -425,7 +425,7 @@ Drydock provides multiple channels for discovering deprecated feature usage:
 | Channel | Covers |
 | --- | --- |
 | **Startup log warnings** | All runtime-detectable deprecations |
-| **UI deprecation banners** | Active `dd.trigger.*` container-label usage (the `DD_TRIGGER_*` env var prefix now fails startup instead, so there is no running instance left to surface a banner for) |
-| **Prometheus counters** | `dd_legacy_input_total{source,key}` for active `dd.trigger.*` label usage, API tombstones, and historical observations |
+| **UI deprecation banners** | Active `dd.trigger.*` container-label usage, unversioned API requests, custom curl healthcheck overrides and the Trivy worker fallback. The `DD_TRIGGER_*` env var prefix fails startup, so it has no running instance to show a banner |
+| **Prometheus counters** | `dd_legacy_input_total{source,key}` for active `dd.trigger.*` label usage, the Trivy worker fallback, API tombstones, and historical observations |
 | **HTTP response headers** | `Deprecation` on `PUT /api/v1/settings`; `Deprecation` and `Link` on the combined `/api/v1/triggers` routes |
 | **Migration CLI** | `node dist/index.js config migrate --dry-run` previews all env var and label renames |

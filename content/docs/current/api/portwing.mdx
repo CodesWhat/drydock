@@ -13,7 +13,7 @@ Edge mode inverts the normal drydock connection model. In the standard setup the
 
 ---
 
-## Standard Mode Ed25519 request signing
+## Standard mode Ed25519 request signing
 
 Standard Mode can authenticate each controller request with a shared
 `X-Dd-Agent-Secret` token or with Portwing's per-request Ed25519 scheme. With
@@ -71,7 +71,7 @@ for the upgrade, rollback lock and agent replacement steps.
 
 Edge connections use public-key authentication; no session cookie or shared secret is involved.
 
-1. The operator generates an Ed25519 keypair on the agent host and registers the **public key** with drydock via the [key registry REST API](#key-registry) below (or preloads it at startup — see [preloading keys](#preloading-keys-at-startup)).
+1. The operator generates an Ed25519 keypair on the agent host and registers the **public key** with drydock via the [key registry REST API](#key-registry) below (or [preloads it at startup](#preloading-keys-at-startup)).
 2. drydock stores the raw 32-byte public key (as standard base64) and derives a **key ID**: `hex(SHA-256(raw 32-byte pubkey)[0:8])`, yielding exactly 16 lowercase hex characters.
 3. When the agent connects it sends a signed **hello frame** as the first WebSocket message. The frame includes the `pubKeyId`, a Unix timestamp (seconds), a random 32-hex-char nonce, and an Ed25519 signature.
 4. drydock verifies the timestamp is within **±60 seconds** of server time and that the nonce has not been seen before in that window. Both checks guard against replay attacks.
@@ -87,17 +87,17 @@ GET
 <nonce>
 ```
 
-The body hash is the SHA-256 of an empty body (`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`), and the path segment is always the literal `/api/portwing/ws` — see [the WebSocket endpoint](#websocket-endpoint) note on the versioned alias.
+The body hash is the SHA-256 of an empty body (`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`), and the path segment is always the literal `/api/portwing/ws`. See the note on the versioned alias under [the WebSocket endpoint](#websocket-endpoint).
 
 ---
 
 ## Key registry
 
-The key registry is mounted at `/api/v1/portwing/keys`. Unlike the WebSocket endpoint below, there's no unversioned alias here: the bare `/api/*` prefix was removed in v1.6.0 — the unversioned path now fails fast with a 410-style rejection instead of routing anywhere (see [Deprecations](/docs/deprecations#unversioned-api-paths)). All routes require an authenticated drydock session (same-origin or equivalent).
+The key registry is mounted at `/api/v1/portwing/keys`. Unlike the WebSocket endpoint below, there's no unversioned alias here: the bare `/api/*` prefix was removed in v1.6.0. The unversioned path now fails fast with a 410-style rejection instead of routing anywhere (see [Deprecations](/docs/deprecations#unversioned-api-paths)). All routes need a signed-in drydock session with the admin role. API keys get `403`.
 
 ### List keys
 
-Returns all registered keys — both active and revoked.
+Returns all registered keys, both active and revoked.
 
 ```bash
 curl http://drydock:3000/api/v1/portwing/keys
@@ -117,7 +117,7 @@ Each record has the shape:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `keyId` | string | 16 lowercase hex chars — `hex(SHA-256(raw pubkey)[0:8])` |
+| `keyId` | string | 16 lowercase hex chars, `hex(SHA-256(raw pubkey)[0:8])` |
 | `pubkey` | string | Base64-standard encoded raw 32-byte Ed25519 public key (44 chars) |
 | `label` | string | Human-readable name supplied at registration |
 | `createdAt` | string | ISO-8601 UTC timestamp |
@@ -155,7 +155,7 @@ HTTP/1.1 201 Created
 | --- | --- |
 | `201` | Key registered; response body contains `keyId`, `label`, `createdAt` |
 | `400` | Missing or malformed fields (non-string, empty string, invalid base64, wrong key length) |
-| `403` | The caller is an API key, the session signed in with a two-factor recovery code (`details.reason` is `recovery-assurance`), or the caller is anonymous (`details.reason` is `anonymous-enrollment`). See [what a recovery login can't do](/docs/api#what-a-recovery-login-cant-do) |
+| `403` | The caller is an API key, the session lacks the admin role or signed in with a two-factor recovery code (`details.reason` is `recovery-assurance`), or the caller is anonymous (`details.reason` is `anonymous-enrollment`). See [what a recovery login can't do](/docs/api#what-a-recovery-login-cant-do) |
 | `409` | A non-revoked key with this `keyId` is already registered |
 
 ### Revoke a key
@@ -173,7 +173,7 @@ HTTP/1.1 204 No Content
 | Code | Meaning |
 | --- | --- |
 | `204` | Key revoked |
-| `400` | Invalid `keyId` format — must be exactly 16 lowercase hex characters |
+| `400` | Invalid `keyId` format. It must be exactly 16 lowercase hex characters |
 | `404` | No key with this `keyId` found |
 
 ### Preloading keys at startup
@@ -185,7 +185,7 @@ Set `DD_PORTWING_AUTHORIZED_KEYS` to the path of an `authorized_keys`-style file
 ed25519 kPGd2xqT8vWzN4cRfYbLmJhQ5sUaE7nVwXyZ0AB1CdE= prod-agent-us-east
 ```
 
-Blank lines and `#`-prefixed comments are skipped. The file must not be world-readable — drydock refuses to load it and logs a warning otherwise (edge connections then require manual key registration). Loading is idempotent: a `keyId` that's already active is skipped, and a `keyId` present in the file but already revoked is left revoked (with a warning) rather than silently reactivated.
+Blank lines and `#`-prefixed comments are skipped. The file must not be world-readable. Drydock refuses to load it and logs a warning otherwise (edge connections then require manual key registration). Loading is idempotent: a `keyId` that's already active is skipped, and a `keyId` present in the file but already revoked is left revoked (with a warning) rather than silently reactivated.
 
 ---
 
@@ -205,7 +205,7 @@ A code looks like `dde_<codeId>_<secret>`: a fixed `dde_` prefix for secret scan
 
 ### Manage codes
 
-These routes are session-only, like the key registry: an API key gets `403` whatever its scopes, and a session that signed in with a two-factor recovery code cannot mint (an enrolled key outlives a factor reset). It can still list and revoke. Drydock has no per-role grid on this line, so "may manage agents" means an authenticated session, the same bar as registering a key.
+These routes are session-only, like the key registry: an API key gets `403` whatever its scopes, and a session that signed in with a two-factor recovery code cannot mint (an enrolled key outlives a factor reset). It can still list and revoke. Both need the admin role, the same as registering a key.
 
 | Endpoint | Description |
 | --- | --- |
@@ -297,14 +297,14 @@ Edge agents connect to:
 wss://drydock/api/portwing/ws
 ```
 
-A versioned alias `/api/v1/portwing/ws` is also accepted and is signature-equivalent — the canonical path `/api/portwing/ws` is always used in signature computation regardless of which path the agent actually dialed. This dual-path acceptance is intentional protocol behavior (unlike the unversioned `/api/log/stream` WebSocket alias, which was removed in v1.6.0): adding or removing the `/v1` prefix never forces a key rotation.
+A versioned alias `/api/v1/portwing/ws` is also accepted and is signature-equivalent. The canonical path `/api/portwing/ws` is always used in signature computation regardless of which path the agent actually dialed. This dual-path acceptance is intentional protocol behavior (unlike the unversioned `/api/log/stream` WebSocket alias, which was removed in v1.6.0): adding or removing the `/v1` prefix never forces a key rotation.
 
 **Subprotocol:** `portwing/1.0`
 
 ### Connection flow
 
 1. The agent opens a WebSocket upgrade to `wss://drydock/api/portwing/ws` with the `portwing/1.0` subprotocol header. The upgrade is rejected before any WebSocket frame is read if the `Origin` header doesn't match the server (`403`) or the connection is rate-limited (`429`).
-2. The agent sends a **hello frame** as the first message, within 30 seconds — otherwise the connection is closed (code `1008`, no error frame). The frame carries `pubKeyId`, `timestamp`, `nonce`, and `signature` as described under [Ed25519 authentication model](#ed25519-authentication-model) above, plus `agentId`, `protocol` (must be `portwing/1.0`), and `version`.
+2. The agent sends a **hello frame** as the first message, within 30 seconds. Otherwise the connection is closed (code `1008`, no error frame). The frame carries `pubKeyId`, `timestamp`, `nonce`, and `signature` as described under [Ed25519 authentication model](#ed25519-authentication-model) above, plus `agentId`, `protocol` (must be `portwing/1.0`), and `version`.
 3. drydock verifies the hello. On success it replies with a **welcome frame** carrying poll configuration and server version information.
 4. The connection is then live: the agent multiplexes container-sync, exec, logs, deletes, and controller-owned Docker watcher/update calls over correlated request-response-stream frames on the same WebSocket. The server also sends a `ping` frame every 30 seconds; an agent that misses two consecutive pongs (60 seconds of silence) is force-disconnected (close code `1001`, reason `ping timeout`).
 
@@ -326,9 +326,9 @@ A versioned alias `/api/v1/portwing/ws` is also accepted and is signature-equiva
 }
 ```
 
-`agentId` must match `^[a-zA-Z0-9_-]+$` (max 64 chars). `agentName`, if present, must be a string no longer than 256 raw characters — a non-string or oversized value is rejected with `invalid-agent-name` (close code `1008`) before it is ever sanitized or logged. A valid `agentName` is then sanitized to a safe slug (lowercase, `a-z0-9-`, max 63 chars) and used as the agent's display/registry name; an empty, missing, or all-invalid-chars name falls back to `portwing-edge-<agentId>`.
+`agentId` must match `^[a-zA-Z0-9_-]+$` (max 64 chars). `agentName`, if present, must be a string no longer than 256 raw characters. A non-string or oversized value is rejected with `invalid-agent-name` (close code `1008`) before it is ever sanitized or logged. A valid `agentName` is then sanitized to a safe slug (lowercase, `a-z0-9-`, max 63 chars) and used as the agent's display/registry name; an empty, missing, or all-invalid-chars name falls back to `portwing-edge-<agentId>`.
 
-**Identity binding (anti-squat/anti-theft).** A sanitized or fallback name has no cryptographic meaning of its own, so drydock binds each name to the `pubKeyId` that first authenticates a hello under it. A later hello that reuses the same name is admitted only if it authenticates under that *same* key; a hello for a name already bound to a *different* key is rejected with `agent-name-claimed`. The binding is not released on a plain disconnect — it persists across restarts so a reconnecting agent keeps its name — but it *is* released the moment the owning key is [revoked](#revoke-a-key), freeing the name for a legitimately re-provisioned agent to reclaim. The only other way a binding goes away is the cap handling below. The binding registry is capped at 10,000 distinct names; only when admitting a brand-new name at that cap does drydock try evicting bindings that are idle 24+ hours, not backing a live connection, and owned by a key that is revoked or no longer known. A binding whose key is still valid is never evicted by that global pass, so no other key can claim its name. If eviction doesn't free up room, drydock rejects the hello with `registry-full`.
+**Identity binding (anti-squat/anti-theft).** A sanitized or fallback name has no cryptographic meaning of its own, so drydock binds each name to the `pubKeyId` that first authenticates a hello under it. A later hello that reuses the same name is admitted only if it authenticates under that *same* key; a hello for a name already bound to a *different* key is rejected with `agent-name-claimed`. The binding is not released on a plain disconnect. It persists across restarts so a reconnecting agent keeps its name, but it *is* released the moment the owning key is [revoked](#revoke-a-key), freeing the name for a legitimately re-provisioned agent to reclaim. The only other way a binding goes away is the cap handling below. The binding registry is capped at 10,000 distinct names; only when admitting a brand-new name at that cap does drydock try evicting bindings that are idle 24+ hours, not backing a live connection, and owned by a key that is revoked or no longer known. A binding whose key is still valid is never evicted by that global pass, so no other key can claim its name. If eviction doesn't free up room, drydock rejects the hello with `registry-full`.
 
 Each key is also capped at 100 bound names, so one compromised or churning key can't fill the registry and lock other agents out. A key at its cap that presents a 101st name can reclaim only its *own* oldest binding that has been idle 24+ hours and isn't backing a live connection; that binding is released on age alone, even when the registry is far below 10,000. If the key has no such binding, the hello is rejected with `key-name-limit` (close code `1008`). Other keys' bindings are never touched.
 
@@ -352,7 +352,7 @@ A name collision with an already-connected agent under the same key (or the in-f
 }
 ```
 
-`serverCompatLevel` is `1.4.0` — the compatibility level actually implemented by this server, not a target for a future release. If the hello's `drydockCompat` field has a different major version, the connection is still accepted; drydock only logs a warning so operators can check the compat matrix.
+`serverCompatLevel` is `1.4.0`, the compatibility level actually implemented by this server, not a target for a future release. If the hello's `drydockCompat` field has a different major version, the connection is still accepted; drydock only logs a warning so operators can check the compat matrix.
 
 ### Controller-owned Docker watcher, updates, and lifecycle actions
 
@@ -436,7 +436,7 @@ Mixed-version fleets remain compatible. An older Portwing agent ignores `stream`
 
 ### Exec session protocol
 
-<Callout type="warn">This section is a protocol reference for agent implementers, not a usable end-user feature. drydock's controller implements the exec transport described below, but v1.6 exposes no exec UI or API for end users to actually open a session — nothing in the product calls it yet. Exec is Edge-only: it rides the same `portwing/1.0` WebSocket as everything else on this page, and there is no equivalent on the [standard inbound-agent](/docs/api/agent) HTTP protocol.</Callout>
+<Callout type="warn">This section is a protocol reference for agent implementers, not a usable end-user feature. drydock's controller implements the exec transport described below, but Drydock exposes no exec UI or API for end users to open a session. Nothing in the product calls it yet. Exec is Edge-only: it rides the same `portwing/1.0` WebSocket as everything else on this page, and there is no equivalent on the [standard inbound-agent](/docs/api/agent) HTTP protocol.</Callout>
 
 Like container-log streaming, exec sessions are multiplexed over the same authenticated connection. drydock starts a session with:
 
@@ -467,7 +467,7 @@ The agent confirms the process started with `exec_ready` (`execId`), then stream
 }
 ```
 
-drydock sends stdin the same way with `exec_input` (`execId`, base64 `data`) and terminal resizes with `exec_resize` (`execId`, `cols`, `rows`). Either side ends the session with `exec_end` (`execId`, optional `reason`); drydock's current handler tears down the local session on receipt but does not yet inspect the `reason` field. Up to `MAX_EXEC_SESSIONS` (100) concurrent exec sessions are tracked per edge connection — `startExec` rejects once that limit is reached.
+drydock sends stdin the same way with `exec_input` (`execId`, base64 `data`) and terminal resizes with `exec_resize` (`execId`, `cols`, `rows`). Either side ends the session with `exec_end` (`execId`, optional `reason`); drydock's current handler tears down the local session on receipt but does not yet inspect the `reason` field. Up to `MAX_EXEC_SESSIONS` (100) concurrent exec sessions are tracked per edge connection, and `startExec` rejects once that limit is reached.
 
 ### Protocol limits
 
@@ -514,7 +514,7 @@ Error codes: `parse-error`, `expected-hello`, `invalid-agent-name`, `protocol-mi
 
    The last command prints the 44-character base64 public key to register.
 
-2. **Register the public key** with drydock from the UI (Agents view, **Edge agent keys**, **Register key**), using `POST /api/v1/portwing/keys`, or by adding it to the file pointed at by `DD_PORTWING_AUTHORIZED_KEYS`. Save the returned `keyId` — the agent needs it in its configuration.
+2. **Register the public key** with drydock from the UI (Agents view, **Edge agent keys**, **Register key**), using `POST /api/v1/portwing/keys`, or by adding it to the file pointed at by `DD_PORTWING_AUTHORIZED_KEYS`. Save the returned `keyId`, because the agent needs it in its configuration.
 
 3. **Configure and start the agent.** Point `portwing` at:
 
@@ -528,7 +528,7 @@ Or skip steps 1 and 2 with an [enrollment code](#enrollment-codes): mint one in 
 
 ### Registering and revoking keys from the UI
 
-The Agents view has an **Edge agent keys** panel that wraps the key registry API above. It needs a signed-in session. API keys and sessions that signed in with a two-factor recovery code get a `403`, and the panel then shows a notice and hides its write controls.
+The Agents view has an **Edge agent keys** panel that wraps the key registry API above. It needs a signed-in admin session. API keys and sessions that signed in with a two-factor recovery code get a `403`, and the panel then shows a notice and hides its write controls.
 
 - **Register key** takes a label and the public key. Paste the 44-character base64 key or the full `ed25519 <key> <comment>` line that `portwing keygen -pub-from` prints. If you leave the label empty, the line's comment fills it in.
 - The key list shows the label, key ID, creation time and status. A key is either active or revoked. Keys have no expiry and are not single-use, and a key stays registered until you revoke it.
