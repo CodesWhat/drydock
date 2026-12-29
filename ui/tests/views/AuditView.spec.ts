@@ -217,6 +217,40 @@ function findButtonByIcon(wrapper: any, icon: string) {
 }
 
 describe('AuditView', () => {
+  it('says there are no audit entries yet when the log is empty and unfiltered', async () => {
+    vi.mocked(getAuditLog).mockResolvedValue({ entries: [], total: 0, page: 1, limit: 50 });
+    const wrapper = await mountAuditView();
+    expect(wrapper.find('.empty-state').text()).toContain('No audit entries yet');
+
+    await wrapper.find('input[name="container-name"]').setValue('redis');
+    await flushPromises();
+    expect(wrapper.find('.empty-state').text()).toContain('No audit entries match your filters');
+    wrapper.unmount();
+  });
+
+  it('keeps long event and detail text inside their cells', async () => {
+    vi.mocked(getAuditLog).mockResolvedValue({
+      entries: [
+        {
+          id: 'long-1',
+          timestamp: '2026-08-07T18:00:00.000Z',
+          action: 'config-written',
+          containerName: 'drydock',
+          status: 'success',
+          details: 'Updated poll interval to every six hours for the local watcher',
+        },
+      ],
+      total: 1,
+    });
+    const wrapper = await mountAuditView();
+    const detail = wrapper.findAll('span').find((s) => s.text().startsWith('Updated poll'));
+    expect(detail?.classes()).toContain('max-w-full');
+    const action = wrapper.get('[data-test="audit-event-label"]');
+    expect(action.classes()).toContain('truncate');
+    expect(action.attributes('title')).toBe('Configuration Written');
+    wrapper.unmount();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     resetPreferences();

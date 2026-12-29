@@ -28,16 +28,16 @@ function authTypeBadge(type: string) {
   if (type === 'basic')
     return {
       bg: 'var(--dd-neutral-muted)',
-      text: 'var(--dd-neutral)',
+      text: 'var(--dd-neutral-text)',
       label: t('authView.badge.basic'),
     };
   if (type === 'oidc')
     return {
       bg: 'var(--dd-primary-muted)',
-      text: 'var(--dd-primary)',
+      text: 'var(--dd-primary-text)',
       label: t('authView.badge.oidc'),
     };
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)', label: type };
+  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral-text)', label: type };
 }
 
 function authStatusLabel(status: string): string {
@@ -229,7 +229,7 @@ onMounted(async () => {
           </div>
         </template>
         <template #empty>
-          <EmptyState icon="filter" :message="t('authView.emptyFiltered')" :show-clear="activeFilterCount > 0" @clear="searchQuery = ''" />
+          <EmptyState v-if="!error" :icon="activeFilterCount > 0 ? 'filter' : 'auth'" :message="activeFilterCount > 0 ? t('authView.emptyFiltered') : t('authView.emptyUnfiltered')" :show-clear="activeFilterCount > 0" @clear="searchQuery = ''" />
         </template>
       </DataTable>
 

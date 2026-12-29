@@ -488,7 +488,7 @@ describe('ImagesView', () => {
       .find((option) => option.text() === 'Blocked (edge)');
     expect(blockedOption).toBeDefined();
     expect(blockedOption?.attributes('disabled')).toBeDefined();
-    expect(wrapper.text()).toContain('does not expose the Docker API');
+    expect(wrapper.text()).toContain('expose the Docker API to the controller');
     expect(wrapper.text()).toContain('Blocked (edge)');
   });
 
@@ -497,7 +497,7 @@ describe('ImagesView', () => {
 
     const wrapper = await mountImagesView();
 
-    expect(wrapper.text()).not.toContain('does not expose the Docker API');
+    expect(wrapper.text()).not.toContain('expose the Docker API to the controller');
   });
 
   it('keys rows per host so the same image id on two hosts stays distinct', async () => {
@@ -530,10 +530,43 @@ describe('ImagesView', () => {
     expect(wrapper.text()).toContain('Could not list images on local: agent unreachable');
   });
 
-  it('shows the empty state when no images match', async () => {
+  it('says there are no images yet when the inventory is empty and unfiltered', async () => {
     mockGetImages.mockResolvedValue({ images: [], hosts: [makeHost()] });
 
     const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).toContain('No images yet');
+    expect(wrapper.text()).not.toContain('No images match the current filters.');
+  });
+
+  it.each([
+    ['a host failed', [makeHost(), makeHost({ id: 'docker.b', error: 'agent unreachable' })]],
+    ['a host is unsupported', [makeHost(), makeHost({ id: 'docker.b', supported: false })]],
+  ])('does not say there are no images yet when %s', async (_name, hosts) => {
+    mockGetImages.mockResolvedValue({ images: [], hosts });
+
+    const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).not.toContain('No images yet');
+    expect(wrapper.find('.empty-state').exists()).toBe(false);
+  });
+
+  it('says there are no images yet when there are no hosts', async () => {
+    mockGetImages.mockResolvedValue({ images: [], hosts: [] });
+
+    const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).toContain('No images yet');
+  });
+
+  it('blames the filter when unused-only leaves no images', async () => {
+    mockGetImages.mockResolvedValue({
+      images: [makeImage({ id: 'sha256:used', containers: 2 })],
+      hosts: [makeHost()],
+    });
+
+    const wrapper = await mountImagesView();
+    await wrapper.find('input[type="checkbox"]').setValue(true);
 
     expect(wrapper.text()).toContain('No images match the current filters.');
   });

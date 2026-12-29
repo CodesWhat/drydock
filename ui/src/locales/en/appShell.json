@@ -83,10 +83,10 @@
         "security": "Security",
         "approvals": "Approvals",
         "audit": "Audit",
-        "systemLogs": "System Logs",
+        "systemLogs": "System logs",
         "manageGroup": "Manage",
         "hosts": "Hosts",
-        "fleetHealth": "Fleet Health",
+        "fleetHealth": "Fleet health",
         "registries": "Registries",
         "watchers": "Watchers",
         "images": "Images",
@@ -120,7 +120,7 @@
       },
       "about": {
         "title": "Drydock",
-        "subtitle": "Docker Container Update Manager",
+        "subtitle": "Docker container update manager",
         "build": "Build",
         "documentation": "Documentation",
         "github": "GitHub",
@@ -169,16 +169,16 @@
           "configuration": "Configuration"
         },
         "settings": {
-          "appearanceTitle": "Appearance Settings",
+          "appearanceTitle": "Appearance settings",
           "appearanceSubtitle": "Config · Appearance",
-          "profileTitle": "Profile Settings",
+          "profileTitle": "Profile settings",
           "profileSubtitle": "Config · Profile",
-          "apiKeysTitle": "API Keys",
+          "apiKeysTitle": "API keys",
           "apiKeysSubtitle": "Create and revoke scoped keys"
         }
       },
       "connection": {
-        "applyingUpdateTitle": "Applying Update",
+        "applyingUpdateTitle": "Applying update",
         "restartingMessage": "Drydock is restarting after a self-update{opId}. Reconnecting when the service is back...",
         "restartingService": "Restarting service"
       },

@@ -20,6 +20,7 @@
       "nextPage": "Nächste Seite"
     },
     "emptyFiltered": "Keine Audit-Einträge passen zu deinen Filtern",
+    "emptyUnfiltered": "Noch keine Audit-Einträge",
     "systemActor": "System",
     "exportError": "Audit-Protokoll konnte nicht exportiert werden",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Benachrichtigungsregel umschalten",
     "emptyFiltered": "Keine Benachrichtigungsregeln passen zu deinen Filtern",
+    "emptyUnfiltered": "Noch keine Benachrichtigungsregeln konfiguriert",
     "detail": {
       "ruleStatusLabel": "Regelstatus",
       "ruleStatusAriaLabel": "Regelstatus",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Nach Name oder Typ filtern...",
     "clear": "Löschen",
     "emptyFiltered": "Keine Registries passen zu deinen Filtern",
+    "emptyUnfiltered": "Noch keine Registries konfiguriert",
     "columns": {
       "registry": "Registry",
       "type": "Typ",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Nach Name oder Adresse filtern...",
     "clear": "Löschen",
     "emptyFiltered": "Keine Hosts passen zu deinen Filtern",
+    "emptyUnfiltered": "Noch keine Hosts konfiguriert",
     "justNow": "Gerade eben",
     "never": "Nie",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Nach Name filtern...",
     "clear": "Löschen",
     "emptyFiltered": "Keine Trigger passen zu deinen Filtern",
+    "emptyUnfiltered": "Noch keine Trigger konfiguriert",
     "testContainerName": "Testcontainer",
     "columns": {
       "trigger": "Trigger",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Nach Name filtern...",
     "clear": "Löschen",
     "emptyFiltered": "Keine Watcher passen zu deinen Filtern",
+    "emptyUnfiltered": "Noch keine Watcher konfiguriert",
     "columns": {
       "watcher": "Watcher",
       "status": "Status",

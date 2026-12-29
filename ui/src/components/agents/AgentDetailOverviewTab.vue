@@ -89,13 +89,13 @@ const { t } = useI18n();
         >
           <div
             class="text-lg font-bold"
-            :style="{ color: props.agent.containers.stopped > 0 ? 'var(--dd-danger)' : 'var(--dd-text-muted)' }"
+            :style="{ color: props.agent.containers.stopped > 0 ? 'var(--dd-danger-text)' : 'var(--dd-text-muted)' }"
           >
             {{ props.agent.containers.stopped }}
           </div>
           <div
             class="text-2xs"
-            :style="{ color: props.agent.containers.stopped > 0 ? 'var(--dd-danger)' : 'var(--dd-text-muted)' }"
+            :style="{ color: props.agent.containers.stopped > 0 ? 'var(--dd-danger-text)' : 'var(--dd-text-muted)' }"
           >
             {{ t('agentsView.detail.overview.containerStopped') }}
           </div>

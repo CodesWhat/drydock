@@ -68,32 +68,32 @@
       "emptyValue": "Empty value"
     },
     "fullPageActions": {
-      "updateWorkflow": "Update Workflow",
+      "updateWorkflow": "Update workflow",
       "actionsGroup": "Actions",
       "previewing": "Previewing...",
-      "previewUpdate": "Preview Update",
-      "forceUpdate": "Force Update",
-      "updateNow": "Update Now",
+      "previewUpdate": "Preview update",
+      "forceUpdate": "Force update",
+      "updateNow": "Update now",
       "previewOnly": "Preview only",
-      "dryRunUpdateTooltip": "This trigger is in dry-run mode — clicking will pull the new image but not replace the container.",
-      "dryRunCondition": "Action trigger {trigger} is in dry-run mode — updates are previewed only and containers are not replaced.",
-      "scanNow": "Scan Now",
-      "recheckNow": "Recheck for Updates",
+      "dryRunUpdateTooltip": "This trigger is in dry-run mode. Clicking will pull the new image but not replace the container.",
+      "dryRunCondition": "Action trigger {trigger} is in dry-run mode. Updates are previewed only and containers are not replaced.",
+      "scanNow": "Scan now",
+      "recheckNow": "Recheck for updates",
       "rechecking": "Rechecking…",
-      "skipSnoozeGroup": "Skip & Snooze",
-      "skipThisUpdate": "Skip This Update",
+      "skipSnoozeGroup": "Skip & snooze",
+      "skipThisUpdate": "Skip this update",
       "snooze1d": "Snooze 1d",
       "snooze7d": "Snooze 7d",
-      "snoozeUntil": "Snooze Until",
+      "snoozeUntil": "Snooze until",
       "unsnooze": "Unsnooze",
       "maturityGroup": "Maturity",
-      "allowNewMature": "Allow New + Mature",
-      "matureOnly": "Mature Only",
-      "applyMaturity": "Apply Maturity",
-      "clearMaturity": "Clear Maturity",
+      "allowNewMature": "Allow new + mature",
+      "matureOnly": "Mature only",
+      "applyMaturity": "Apply maturity",
+      "clearMaturity": "Clear maturity",
       "resetGroup": "Reset",
-      "clearSkips": "Clear Skips",
-      "clearPolicy": "Clear Policy",
+      "clearSkips": "Clear skips",
+      "clearPolicy": "Clear policy",
       "overridden": "Overridden",
       "groupSource": "Group: {group}",
       "revert": "Revert",
@@ -125,12 +125,12 @@
       "envTagStageOnlyHint": "Stage only: drydock edits the env file and does not recreate containers. Run docker compose up to apply.",
       "envTagRefusedLabel": "Env file update refused:",
       "previewEmptyState": "Run a preview to inspect the planned update operations.",
-      "associatedTriggers": "Associated Triggers",
+      "associatedTriggers": "Associated triggers",
       "loadingTriggers": "Loading triggers...",
       "runningButton": "Running...",
       "runButton": "Run",
       "noTriggersAssociated": "No triggers associated with this container",
-      "unavailableTriggers": "Unavailable Triggers",
+      "unavailableTriggers": "Unavailable triggers",
       "unavailableTriggerReason": {
         "agentOwnership": "Belongs to a different agent than this container.",
         "structuralIncompatibility": "Compose project, service, or file doesn't match this container.",
@@ -146,14 +146,14 @@
         "digest-buffered": "Held for the next digest."
       },
       "notificationSkipAt": "Last skipped {date}",
-      "backupsRollback": "Backups & Rollback",
+      "backupsRollback": "Backups & rollback",
       "rollingBack": "Rolling back...",
-      "rollbackLatest": "Rollback Latest",
+      "rollbackLatest": "Rollback latest",
       "loadingBackups": "Loading backups...",
       "rollingButton": "Rolling...",
       "useButton": "Use",
       "noBackupsAvailable": "No backups available yet",
-      "updateOperationHistory": "Update Operation History",
+      "updateOperationHistory": "Update operation history",
       "loadingOperationHistory": "Loading operation history...",
       "phaseLabel": "Phase:",
       "versionLabel": "Version:",
@@ -189,7 +189,7 @@
       "deleteButton": "Delete"
     },
     "fullPageEnvironment": {
-      "environmentVariables": "Environment Variables",
+      "environmentVariables": "Environment variables",
       "hideValueTooltip": "Hide value",
       "revealValueTooltip": "Reveal value",
       "volumes": "Volumes",
@@ -203,28 +203,28 @@
     "fullPageOverview": {
       "ports": "Ports",
       "volumes": "Volumes",
-      "composeFiles": "Compose Files",
+      "composeFiles": "Compose files",
       "version": "Version",
-      "softwareVersion": "Software Version",
+      "softwareVersion": "Software version",
       "currentLabel": "Current:",
       "latestLabel": "Latest:",
       "digestLabel": "Digest:",
       "upToDate": "Up to date",
-      "tagFilters": "Tag Filters",
+      "tagFilters": "Tag filters",
       "includeLabel": "Include:",
       "excludeLabel": "Exclude:",
       "transformLabel": "Transform:",
       "notSet": "Not set",
-      "triggerFilters": "Trigger Filters",
+      "triggerFilters": "Trigger filters",
       "registry": "Registry",
-      "runtimeProcess": "Runtime Process",
+      "runtimeProcess": "Runtime process",
       "entrypoint": "Entrypoint",
       "cmd": "Cmd",
-      "lifecycleHooks": "Lifecycle Hooks",
+      "lifecycleHooks": "Lifecycle hooks",
       "preUpdate": "Pre-update",
       "postUpdate": "Post-update",
       "timeout": "Timeout",
-      "templateVariables": "Template Variables",
+      "templateVariables": "Template variables",
       "autoRollback": "Auto-Rollback",
       "status": "Status",
       "window": "Window",
@@ -253,7 +253,7 @@
       "uptimeAriaLabel": "Container uptime"
     },
     "containerLogs": {
-      "title": "Container Logs",
+      "title": "Container logs",
       "download": "Download",
       "allLevels": "All Levels",
       "downloadError": "Unable to download logs",
@@ -300,9 +300,10 @@
       "ariaSkippedUpdates": "Skipped updates",
       "ariaMaturityBlocked": "Maturity-blocked updates",
       "ariaPinnedTag": "Pinned tag",
-      "pinnedTagTooltip": "This tag is pinned to an exact version — drydock won't climb to newer versions automatically. Set dd.tag.family=loose or add a dd.tag.include filter to allow it.",
+      "pinnedTagTooltip": "This tag is pinned to an exact version, so drydock won't climb to newer versions automatically. Set dd.tag.family=loose or add a dd.tag.include filter to allow it.",
       "unknownKindLabel": "Unknown",
       "emptyState": "No containers match your filters",
+      "emptyStateUnfiltered": "No containers watched yet",
       "currentLabel": "Current",
       "latestLabel": "Latest",
       "blockedByBouncer": "Security hold",
@@ -314,7 +315,7 @@
       "blockedTagWithCriticals": "Blocked: {tag} ({count} critical CVE)",
       "blockedTagWithCriticalsCVEs": "Blocked: {tag} ({count} critical CVEs)",
       "manualUpdateOnly": "Manual update only",
-      "manualUpdateOnlyWithMessage": "Manual update only — {message}",
+      "manualUpdateOnlyWithMessage": "Manual update only: {message}",
       "updateBtnTooltipDefault": "Update",
       "cancelButton": "Cancel",
       "blockedButton": "Blocked",
@@ -391,7 +392,7 @@
       "restartTooltip": "Restart",
       "scanTooltip": "Scan",
       "recheckTooltip": "Recheck for updates",
-      "blockedForceUpdateTooltip": "Blocked — Force Update",
+      "blockedForceUpdateTooltip": "Blocked: force update",
       "updateTooltip": "Update",
       "deleteTooltip": "Delete",
       "statusUpdating": "Updating",
@@ -406,7 +407,7 @@
       "digest": "Digest",
       "created": "Created",
       "unknown": "Unknown",
-      "imageMetadata": "Image Metadata",
+      "imageMetadata": "Image metadata",
       "imageAge": "Image age",
       "revealFailed": "Failed to reveal value"
     },
@@ -479,7 +480,7 @@
       "loadFailed": "Failed to load container stats"
     },
     "updateDialog": {
-      "title": "Update Container",
+      "title": "Update container",
       "thisContainer": "this container",
       "confirmTagChange": "Update {name}? This will change the image tag from :{currentTag} to :{newTag}{kind}.",
       "confirmDigestChange": "Update {name}? A newer build of :{currentTag} is available (digest change).",
@@ -515,7 +516,7 @@
     },
     "suggestedTag": {
       "badgeText": "Suggested",
-      "tooltip": "Best stable semver tag available — consider pinning",
+      "tooltip": "Best stable semver tag available. Consider pinning.",
       "tooltipWithTag": "Suggested: {tag}\n{hint}"
     },
     "baseImageUpdate": {
@@ -523,7 +524,7 @@
       "tooltip": "This container runs a locally built image. A base image update is notification-only; rebuild the image to apply it."
     },
     "updateInsight": {
-      "tooltip": "Newer version available: {tag}. This tag is pinned — drydock won't update it automatically."
+      "tooltip": "Newer version available: {tag}. This tag is pinned, so drydock won't update it automatically."
     },
     "updateCandidates": {
       "title": "Candidates by update type"
@@ -549,8 +550,8 @@
       "title": "Update status",
       "showDetails": "Show conditions",
       "liftCountdown": "{countdown} · unlocks {date}",
-      "maturityClockPublished": "Candidate published {date} — {count} more day until the {minDays}-day minimum | Candidate published {date} — {count} more days until the {minDays}-day minimum",
-      "maturityClockDetected": "Candidate detected {date} — {count} more day until the {minDays}-day minimum | Candidate detected {date} — {count} more days until the {minDays}-day minimum",
+      "maturityClockPublished": "Candidate published {date}: {count} more day until the {minDays}-day minimum | Candidate published {date}: {count} more days until the {minDays}-day minimum",
+      "maturityClockDetected": "Candidate detected {date}: {count} more day until the {minDays}-day minimum | Candidate detected {date}: {count} more days until the {minDays}-day minimum",
       "groupManualOnly": "Group policy '{group}' allows manual updates only. Drydock won't apply this one automatically.",
       "securityFastLane": "Fixes {count} critical or high vulnerabilities in the running image ({ids}). Snooze, maturity and maintenance window holds don't apply.",
       "updateAvailableRuleDisabled": "The Update Available notification rule is off, and it also gates automatic updates. Turn it on in Settings > Notifications > Update Available to let Drydock apply this update on its own.",
@@ -563,21 +564,21 @@
         "blocked": "Blocked"
       },
       "actionPolicyTooltip": {
-        "auto": "Drydock will apply this update automatically once it's detected — no manual click needed.",
+        "auto": "Drydock will apply this update automatically once it's detected. No manual click needed.",
         "manual": "This update can be applied manually, but won't fire automatically.",
-        "blocked": "No action trigger currently authorizes this container — check the dd.action.include / dd.action.exclude / dd.action.auto labels."
+        "blocked": "No action trigger currently authorizes this container. Check the dd.action.include / dd.action.exclude / dd.action.auto labels."
       },
       "summary": {
         "upToDate": "Up to date.",
         "unknown": "Update status unknown. The last check could not complete.",
-        "insight": "Newer version available — this tag is pinned.",
+        "insight": "Newer version available. This tag is pinned.",
         "inProgress": "Update in progress.",
-        "hardBlocked": "Update blocked — fix required.",
-        "notify": "Notifications only — Drydock won't apply updates.",
-        "autoFiltered": "Update available — auto-dispatch is filtered (manual works).",
-        "manualFiltered": "Update available — a policy condition will require confirmation.",
-        "autoReady": "Update available — eligible for automatic dispatch.",
-        "manualReady": "Update available — ready to apply manually."
+        "hardBlocked": "Update blocked. Fix required.",
+        "notify": "Notifications only. Drydock won't apply updates.",
+        "autoFiltered": "Update available. Auto-dispatch is filtered (manual works).",
+        "manualFiltered": "Update available. A policy condition will require confirmation.",
+        "autoReady": "Update available, eligible for automatic dispatch.",
+        "manualReady": "Update available, ready to apply manually."
       },
       "conditions": {
         "no-update-available": "No update available",
@@ -628,24 +629,24 @@
     "confirmDialogs": {
       "cancel": "Cancel",
       "stop": {
-        "header": "Stop Container",
+        "header": "Stop container",
         "message": "Stop {name}?",
         "acceptLabel": "Stop",
         "successMessage": "Stopped: {name}"
       },
       "restart": {
-        "header": "Restart Container",
+        "header": "Restart container",
         "message": "Restart {name}?",
         "acceptLabel": "Restart",
         "successMessage": "Restarted: {name}"
       },
       "forceUpdate": {
-        "header": "Force Update",
+        "header": "Force update",
         "message": "Force update {name}? This clears skip/snooze policy before attempting update.",
-        "acceptLabel": "Force Update"
+        "acceptLabel": "Force update"
       },
       "update": {
-        "header": "Update Container",
+        "header": "Update container",
         "messageLatest": "Update {name} now? This will apply the latest discovered image.",
         "messageTagChange": "Update {name}? This will change the image tag from :{currentTag} to :{newTag}{kind}.",
         "messageDigestChange": "Update {name}? A newer build of :{currentTag} is available (digest change).",
@@ -655,23 +656,23 @@
         "acceptLabelOverride": "Update anyway"
       },
       "delete": {
-        "header": "Delete Container",
+        "header": "Delete container",
         "message": "Delete {name}? This will remove it from Drydock tracking until rediscovered.",
         "acceptLabel": "Delete"
       },
       "clearPolicy": {
-        "header": "Clear Update Policy",
+        "header": "Clear update policy",
         "message": "Clear all update policy for {name}? This removes skips, snooze, and maturity settings.",
-        "acceptLabel": "Clear Policy"
+        "acceptLabel": "Clear policy"
       },
       "rollback": {
-        "header": "Rollback Container",
+        "header": "Rollback container",
         "messageSelected": "Rollback {name} to the selected backup image? This will replace the running container image.",
         "messageLatest": "Rollback {name} to the latest backup image? This will replace the running container image.",
         "acceptLabel": "Rollback"
       },
       "dependencyGroup": {
-        "header": "Update Dependency Chain",
+        "header": "Update dependency chain",
         "message": "Update {name} and its dependency chain? This will update {count} other container in dependency order. | Update {name} and its dependency chain? This will update {count} other containers in dependency order.",
         "messageSingle": "Update {name}? No other containers depend on it, so only {name} will be updated.",
         "waveList": "\n\nUpdate order:\n{list}",
@@ -777,7 +778,7 @@
       "resolvedStateTooltip": {
         "auto": "Runs automatically for this container when a qualifying update is detected.",
         "manual": "Can be run manually for this container, but will not fire automatically.",
-        "blocked": "Blocked for this container — check the dd.action.include / dd.action.exclude / dd.action.auto labels."
+        "blocked": "Blocked for this container. Check the dd.action.include / dd.action.exclude / dd.action.auto labels."
       },
       "toasts": {
         "ran": "Trigger ran: {key}",

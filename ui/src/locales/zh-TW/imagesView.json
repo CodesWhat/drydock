@@ -25,7 +25,8 @@
     "hostError": "無法列出 {host} 上的映像檔：{message}",
     "empty": {
       "title": "沒有映像檔",
-      "description": "沒有映像檔符合目前的篩選條件。"
+      "description": "沒有映像檔符合目前的篩選條件。",
+      "none": "尚無映像檔"
     },
     "prune": {
       "previewLoadFailed": "無法載入清理預覽",

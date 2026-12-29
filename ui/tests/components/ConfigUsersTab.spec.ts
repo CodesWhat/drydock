@@ -127,7 +127,7 @@ describe('ConfigUsersTab listing', () => {
 describe('ConfigUsersTab creation', () => {
   async function openForm() {
     const wrapper = await mountTab();
-    await buttonByText(wrapper, 'Create User').trigger('click');
+    await buttonByText(wrapper, 'Create user').trigger('click');
     return wrapper;
   }
 
@@ -221,7 +221,7 @@ describe('ConfigUsersTab creation', () => {
     await fill(wrapper, 'alice', 'correct horse 12');
     await buttonByText(wrapper, 'Create').trigger('click');
     await buttonByText(wrapper, 'Cancel').trigger('click');
-    await buttonByText(wrapper, 'Create User').trigger('click');
+    await buttonByText(wrapper, 'Create user').trigger('click');
     await fill(wrapper, 'bob', 'another password');
 
     pending.resolve(user() as never);

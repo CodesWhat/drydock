@@ -20,6 +20,7 @@
       "nextPage": "Наступна сторінка"
     },
     "emptyFiltered": "Записи аудиту не відповідають вашим фільтрам",
+    "emptyUnfiltered": "Записів аудиту ще немає",
     "systemActor": "Система",
     "exportError": "Не вдалося експортувати журнал аудиту",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Перемкнути правило сповіщення",
     "emptyFiltered": "Правила сповіщень не відповідають вашим фільтрам",
+    "emptyUnfiltered": "Правил сповіщень ще не налаштовано",
     "detail": {
       "ruleStatusLabel": "Статус правила",
       "ruleStatusAriaLabel": "Статус правила",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Фільтр за назвою або типом...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден реєстр не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Реєстрів ще не налаштовано",
     "columns": {
       "registry": "Реєстр",
       "type": "Тип",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Фільтр за назвою або адресою...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден хост не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Хостів ще не налаштовано",
     "justNow": "Щойно",
     "never": "Ніколи",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Фільтр за назвою...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден тригер не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Тригерів ще не налаштовано",
     "testContainerName": "Тестовий контейнер",
     "columns": {
       "trigger": "Тригер",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Фільтр за назвою...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден спостерігач не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Спостерігачів ще не налаштовано",
     "columns": {
       "watcher": "Спостерігач",
       "status": "Статус",

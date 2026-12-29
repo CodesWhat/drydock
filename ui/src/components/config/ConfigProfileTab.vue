@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppButton from '@/components/AppButton.vue';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
@@ -14,11 +14,7 @@ const { addToast } = useToast();
 interface ProfileData {
   username: string;
   displayName: string;
-  email: string;
   role: string;
-  provider: string;
-  lastLogin: string;
-  sessions: number;
   /** True when the caller is signed in with a session rather than a key or header. */
   sessionLogin?: boolean;
 }
@@ -32,6 +28,10 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ refresh: [] }>();
+
+const roleLabel = computed(() =>
+  props.profileData.role ? t(`usersTab.roles.${props.profileData.role}`) : '',
+);
 
 const signingOut = ref(false);
 const signOutError = ref('');
@@ -79,15 +79,12 @@ async function performSignOutOthers() {
         </div>
         <div class="min-w-0">
           <div class="dd-text-heading-section dd-text truncate">{{ props.profileDisplayName }}</div>
-          <div class="dd-text-card-description truncate">
-            {{ props.profileData.email || props.profileData.username || '—' }}
-          </div>
           <span
-            v-if="props.profileData.role"
+            v-if="roleLabel"
             class="badge dd-text-badge-xs mt-1 inline-flex"
             :style="{ backgroundColor: 'var(--dd-primary-muted)', color: 'var(--dd-primary-badge)' }"
           >
-            {{ props.profileData.role }}
+            {{ roleLabel }}
           </span>
         </div>
       </div>
@@ -104,29 +101,13 @@ async function performSignOutOthers() {
           {{ props.profileError }}
         </div>
         <template v-else>
-          <div class="flex items-center justify-between py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+          <div data-test="profile-row" class="flex items-center justify-between py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
             <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.username') }}</span>
             <span class="dd-text-value font-medium dd-text">{{ props.profileData.username || '—' }}</span>
           </div>
-          <div class="flex items-center justify-between py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
-            <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.email') }}</span>
-            <span class="dd-text-value font-medium dd-text">{{ props.profileData.email || '—' }}</span>
-          </div>
-          <div class="flex items-center justify-between py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
+          <div data-test="profile-row" class="flex items-center justify-between py-2">
             <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.role') }}</span>
-            <span class="dd-text-value font-medium dd-text">{{ props.profileData.role || '—' }}</span>
-          </div>
-          <div class="flex items-center justify-between py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
-            <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.provider') }}</span>
-            <span class="dd-text-value font-medium dd-text">{{ props.profileData.provider || '—' }}</span>
-          </div>
-          <div class="flex items-center justify-between py-2" :style="{ borderBottom: '1px solid var(--dd-border)' }">
-            <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.lastLogin') }}</span>
-            <span class="dd-text-value font-medium dd-text">{{ props.profileData.lastLogin || '—' }}</span>
-          </div>
-          <div class="flex items-center justify-between py-2">
-            <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.activeSessions') }}</span>
-            <span class="dd-text-value font-medium dd-text">{{ props.profileData.sessions }}</span>
+            <span class="dd-text-value font-medium dd-text">{{ roleLabel || '—' }}</span>
           </div>
           <div v-if="props.profileData.sessionLogin" class="space-y-2">
             <AppButton

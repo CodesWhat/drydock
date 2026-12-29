@@ -243,6 +243,6 @@ async function cancel(build: BuildSummary) {
 <style scoped>
 .build-main-link {
   background: var(--color-drydock-secondary);
-  color: var(--dd-text-on-secondary, #fff);
+  color: var(--dd-primary-fg);
 }
 </style>

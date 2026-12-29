@@ -10,6 +10,7 @@
       "filterPlaceholder": "Lọc theo tên...",
       "clearFilter": "Xóa",
       "emptyFiltered": "Không có agent nào khớp với bộ lọc của bạn",
+      "emptyUnfiltered": "Chưa có agent nào được cấu hình",
       "loadError": "Không thể tải agent",
       "status": {
         "connected": "Đã kết nối",

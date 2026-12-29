@@ -14,28 +14,28 @@ function toneStyles(tone: ToastTone) {
       return {
         bg: 'color-mix(in srgb, var(--dd-danger) 15%, var(--dd-bg-card))',
         border: 'var(--dd-danger)',
-        text: 'var(--dd-danger)',
+        text: 'var(--dd-danger-text)',
         iconName: 'warning',
       };
     case 'success':
       return {
         bg: 'color-mix(in srgb, var(--dd-success) 15%, var(--dd-bg-card))',
         border: 'var(--dd-success)',
-        text: 'var(--dd-success)',
+        text: 'var(--dd-success-text)',
         iconName: 'up-to-date',
       };
     case 'warning':
       return {
         bg: 'color-mix(in srgb, var(--dd-warning) 15%, var(--dd-bg-card))',
         border: 'var(--dd-warning)',
-        text: 'var(--dd-warning)',
+        text: 'var(--dd-warning-text)',
         iconName: 'warning',
       };
     default:
       return {
         bg: 'color-mix(in srgb, var(--dd-primary) 15%, var(--dd-bg-card))',
         border: 'var(--dd-primary)',
-        text: 'var(--dd-primary)',
+        text: 'var(--dd-primary-text)',
         iconName: 'info',
       };
   }

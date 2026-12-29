@@ -32,13 +32,13 @@ test.describe('Config and management views', () => {
     await page.goto('/config?tab=appearance');
     await dismissAnnouncementBanners(page);
     await expect(page).toHaveURL(/\/config\?tab=appearance/);
-    await expect(page.locator('main')).toContainText('Color Theme');
+    await expect(page.locator('main')).toContainText('Color theme');
 
     await dismissAnnouncementBanners(page);
     await page.locator('main').getByRole('button', { name: 'Profile' }).click({ force: true });
     await expect(page).toHaveURL(/\/config\?tab=profile/);
     await expect(page.locator('main')).toContainText(
-      /Active Sessions|Loading profile|Failed to load profile/i,
+      /Username|Loading profile|Failed to load profile/i,
     );
 
     await dismissAnnouncementBanners(page);
@@ -66,14 +66,14 @@ test.describe('Config and management views', () => {
     });
 
     for (const [name, tab, open, field] of [
-      ['API Keys', 'apiKeys', button('Create Key'), main.getByPlaceholder('CI pipeline')],
+      ['API keys', 'apiKeys', button('Create key'), main.getByPlaceholder('CI pipeline')],
       [
         'Group policies',
         'groupPolicies',
         main.getByTestId('group-policies-new'),
         main.getByTestId('group-policy-name'),
       ],
-      ['Users', 'users', button('Create User'), main.getByTestId('user-form-username')],
+      ['Users', 'users', button('Create user'), main.getByTestId('user-form-username')],
     ] as const) {
       await button(name).click();
       await expect(page).toHaveURL(`/config?tab=${tab}`);

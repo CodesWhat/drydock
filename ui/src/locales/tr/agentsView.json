@@ -10,6 +10,7 @@
       "filterPlaceholder": "Ada göre filtrele...",
       "clearFilter": "Temizle",
       "emptyFiltered": "Filtrelerinizle eşleşen aracı yok",
+      "emptyUnfiltered": "Henüz yapılandırılmış aracı yok",
       "loadError": "Aracılar yüklenemedi",
       "status": {
         "connected": "Bağlı",

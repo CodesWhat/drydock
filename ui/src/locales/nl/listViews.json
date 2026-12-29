@@ -20,6 +20,7 @@
       "nextPage": "Volgende pagina"
     },
     "emptyFiltered": "Er zijn geen auditgegevens die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen auditgegevens",
     "systemActor": "Systeem",
     "exportError": "Auditlog exporteren mislukt",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Schakel de meldingsregel in",
     "emptyFiltered": "Er zijn geen meldingsregels die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen meldingsregels geconfigureerd",
     "detail": {
       "ruleStatusLabel": "Regelstatus",
       "ruleStatusAriaLabel": "Regelstatus",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Filter op naam of type...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen registers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen registers geconfigureerd",
     "columns": {
       "registry": "Register",
       "type": "Typ",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Filter op naam of adres...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen hosts die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen hosts geconfigureerd",
     "justNow": "Zojuist",
     "never": "Nooit",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Filter op naam...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen triggers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen triggers geconfigureerd",
     "testContainerName": "Testcontainer",
     "columns": {
       "trigger": "Trigger",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Filter op naam...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen kijkers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen kijkers geconfigureerd",
     "columns": {
       "watcher": "Waarnemer",
       "status": "Status",

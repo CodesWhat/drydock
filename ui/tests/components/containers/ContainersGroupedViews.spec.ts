@@ -329,6 +329,7 @@ function makeContext(overrides: Record<string, unknown> = {}) {
         : registry,
     activeFilterCount,
     filterSearch,
+    containers: ref<Container[]>([]),
     clearFilters: spies.clearFilters,
   } as any;
 
@@ -1466,9 +1467,9 @@ describe('ContainersGroupedViews', () => {
     expect(updateState.find('[data-test="update-insight-kind-badge"]').exists()).toBe(false);
     const pill = updateState.get('.font-semibold');
     expect(pill.attributes('title')).toBe(
-      "Newer version available: v1.46.1. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v1.46.1. This tag is pinned, so drydock won't update it automatically.",
     );
-    expect(pill.attributes('style')).toContain('var(--dd-info)');
+    expect(pill.attributes('style')).toContain('var(--dd-info-text)');
     expect(updateState.text()).not.toContain('v1.46.1');
     expect(row.text()).toContain('v1.46.1');
   });
@@ -1498,9 +1499,9 @@ describe('ContainersGroupedViews', () => {
     expect(stateBadge.text()).not.toContain('Current');
     expect(stateBadge.text()).not.toContain('Pinned');
     expect(stateBadge.attributes('title')).toBe(
-      "Newer version available: v1.46.1. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v1.46.1. This tag is pinned, so drydock won't update it automatically.",
     );
-    expect(stateBadge.attributes('style')).toContain('var(--dd-info)');
+    expect(stateBadge.attributes('style')).toContain('var(--dd-info-text)');
   });
 
   it('keeps the stacked pinned-tag insight visible beside an actionable digest update (#498)', async () => {
@@ -1574,7 +1575,7 @@ describe('ContainersGroupedViews', () => {
     const stateBadge = card.get('[data-test="container-card-update-state"]');
     expect(stateBadge.text()).toContain('Minor');
     expect(stateBadge.text()).not.toContain('Current');
-    expect(stateBadge.attributes('style')).toContain('var(--dd-info)');
+    expect(stateBadge.attributes('style')).toContain('var(--dd-info-text)');
     expect(card.text()).toContain('v1.46.1');
     const reasonText = card.get('[data-test="no-update-reason-badge"]').attributes('aria-label');
     expect(reasonText).toContain('no actionable update detection is running');
@@ -1621,7 +1622,7 @@ describe('ContainersGroupedViews', () => {
     expect(updateState.text()).toContain('Minor');
     expect(updateState.text()).not.toContain('Current');
     const pill = updateState.get('.font-semibold');
-    expect(pill.attributes('style')).toContain('var(--dd-info)');
+    expect(pill.attributes('style')).toContain('var(--dd-info-text)');
     expect(updateState.find('[data-test="update-insight-kind-badge"]').exists()).toBe(false);
     expect(row.text()).toContain('v1.46.1');
 
@@ -1715,7 +1716,7 @@ describe('ContainersGroupedViews', () => {
     expect(pinnedState.text()).not.toContain('Current');
     expect(pinnedState.text()).not.toContain('Pinned');
     const pinnedLabel = pinnedState.find('.font-semibold');
-    expect(pinnedLabel.attributes('style')).toContain('var(--dd-info)');
+    expect(pinnedLabel.attributes('style')).toContain('var(--dd-info-text)');
   });
 
   it('renders the pin glyph for a pinned tag and omits it for an unpinned one in table mode (#display-honesty)', () => {
@@ -1744,7 +1745,7 @@ describe('ContainersGroupedViews', () => {
     const glyph = pinnedRow.get('[data-test="container-tag-pinned-glyph"]');
     expect(glyph.attributes('aria-label')).toBe('Pinned tag');
     expect(glyph.attributes('title')).toBe(
-      "This tag is pinned to an exact version — drydock won't climb to newer versions automatically. Set dd.tag.family=loose or add a dd.tag.include filter to allow it.",
+      "This tag is pinned to an exact version, so drydock won't climb to newer versions automatically. Set dd.tag.family=loose or add a dd.tag.include filter to allow it.",
     );
 
     const unpinnedRow = rowByName(wrapper, 'beta');
@@ -2064,6 +2065,63 @@ describe('ContainersGroupedViews', () => {
     expect(dataTable.props('maxHeight')).toBeUndefined();
     expect(dataTable.props('rowHeight')).toBeUndefined();
   });
+
+  it('does not blame filters when the container list failed to load', () => {
+    const { context } = makeContext({});
+    mocked.context = { ...context, error: ref('Failed to load containers'), containers: ref([]) };
+
+    const wrapper = mountSubject();
+
+    expect(wrapper.find('.empty-state-stub').exists()).toBe(false);
+  });
+
+  it.each([0, 1])(
+    'shows no empty message while the first load is running (%i filters)',
+    async (filterCount) => {
+      const { context, refs } = makeContext();
+      refs.filteredContainers.value = [];
+      refs.activeFilterCount.value = filterCount;
+      const loading = ref(true);
+      mocked.context = { ...context, containers: ref([]), loading };
+
+      const wrapper = mountSubject();
+      expect(wrapper.find('.empty-state-stub').exists()).toBe(false);
+
+      loading.value = false;
+      await nextTick();
+      expect(wrapper.find('.empty-state-stub').exists()).toBe(true);
+    },
+  );
+
+  it.each(['table', 'cards'])(
+    'fills status dots with base tones and keeps labels in text colours (%s)',
+    async (mode) => {
+      const { context, refs } = makeContext();
+      const rows = [makeContainer({ updateKind: null, status: 'running' })];
+      refs.containerViewMode.value = mode as 'table' | 'cards';
+      refs.filteredContainers.value = rows;
+      refs.displayContainers.value = rows;
+      refs.renderGroups.value = [{ key: '__flat__', name: null, containers: rows }] as never;
+      mocked.context = {
+        ...context,
+        tableColumns: ref([
+          { key: 'name', label: 'Container' },
+          { key: 'kind', label: 'Update' },
+          { key: 'status', label: 'Status' },
+        ]),
+      };
+
+      const wrapper = mountSubjectWithRealDataTable(mode === 'cards' ? 800 : 1400);
+      await nextTick();
+
+      const dots = wrapper.findAll('span.rounded-full.h-2.w-2');
+      expect(dots.length).toBeGreaterThan(0);
+      for (const dot of dots) {
+        expect(dot.attributes('style')).not.toMatch(/-(text|badge)\)/);
+      }
+      expect(wrapper.html()).toContain('color: var(--dd-success-text)');
+    },
+  );
 
   it('shows empty state and clears filters', async () => {
     const { context, refs, spies } = makeContext();
@@ -4363,6 +4421,12 @@ describe('ContainersGroupedViews', () => {
       );
 
       expect(rowKeydownSpy).not.toHaveBeenCalled();
+
+      // Escape still has to get through, or the open detail panel can't be closed from here.
+      checkbox.element.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      expect(rowKeydownSpy).toHaveBeenCalledOnce();
     });
 
     it('renders the checkbox in the card header and toggles selection without selecting the card', async () => {

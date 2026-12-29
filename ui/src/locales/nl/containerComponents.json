@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "Deze tag is vastgezet op een exacte versie — drydock stapt niet automatisch over naar nieuwere versies. Stel dd.tag.family=loose in of voeg een dd.tag.include-filter toe om dit toe te staan.",
       "unknownKindLabel": "Onbekend",
       "emptyState": "Er zijn geen containers die overeenkomen met uw filters",
+      "emptyStateUnfiltered": "Er worden nog geen containers bewaakt",
       "currentLabel": "Huidig",
       "latestLabel": "Nieuwste",
       "blockedByBouncer": "Geblokkeerd door Bouncer",

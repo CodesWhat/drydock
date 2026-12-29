@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "Цей тег закріплено на точній версії — drydock не переходитиме автоматично на новіші версії. Встановіть dd.tag.family=loose або додайте фільтр dd.tag.include, щоб дозволити це.",
       "unknownKindLabel": "Невідомо",
       "emptyState": "Жоден контейнер не відповідає вашим фільтрам",
+      "emptyStateUnfiltered": "Жоден контейнер ще не відстежується",
       "currentLabel": "Поточний",
       "latestLabel": "Останній",
       "blockedByBouncer": "Заблоковано Bouncer",

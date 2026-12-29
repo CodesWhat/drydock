@@ -108,4 +108,16 @@ describe('StatusDot', () => {
 
     expect(wrapper.get('span').attributes('role')).toBe('presentation');
   });
+
+  it.each([
+    ['var(--dd-success-text)', 'var(--dd-success)'],
+    ['var(--dd-warning-badge)', 'var(--dd-warning)'],
+    ['var(--dd-neutral-text)', 'var(--dd-neutral)'],
+    ['var(--dd-text-muted)', 'var(--dd-text-muted)'],
+    ['var(--dd-log-text)', 'var(--dd-log-text)'],
+  ])('fills the dot for %s with %s', (color, fill) => {
+    const wrapper = mount(StatusDot, { props: { color } });
+
+    expect(wrapper.get('span').attributes('style')).toContain(`background-color: ${fill};`);
+  });
 });

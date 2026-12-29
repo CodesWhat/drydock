@@ -123,17 +123,17 @@ describe('Trigger Service', () => {
     it('returns tinted badges for known tints and neutral with the label otherwise', () => {
       expect(getTriggerTypeBadge('slack')).toEqual({
         bg: 'var(--dd-info-muted)',
-        text: 'var(--dd-info)',
+        text: 'var(--dd-info-text)',
         label: 'Slack',
       });
       expect(getTriggerTypeBadge('dockercompose')).toEqual({
         bg: 'var(--dd-info-muted)',
-        text: 'var(--dd-info)',
+        text: 'var(--dd-info-text)',
         label: 'Docker Compose',
       });
       expect(getTriggerTypeBadge('pagerduty')).toEqual({
         bg: 'var(--dd-neutral-muted)',
-        text: 'var(--dd-neutral)',
+        text: 'var(--dd-neutral-text)',
         label: 'PagerDuty',
       });
     });

@@ -14,6 +14,7 @@ import { useBreakpoints } from '@/composables/useBreakpoints';
 import { useCan } from '@/composables/useCan';
 import { useConnectivity } from '@/composables/useConnectivity';
 import { useDeprecationBanner } from '@/composables/useDeprecationBanner';
+import { useFocusTrap } from '@/composables/useFocusTrap';
 import { useHeaderPopover } from '@/composables/useHeaderPopover';
 import { useIcons } from '@/composables/useIcons';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
@@ -281,17 +282,25 @@ const sidebarGroups = computed(() => [
     ),
   },
 ]);
-const currentPageLabel = computed(() =>
-  route.path === ROUTES.CONFIG && route.query?.tab === 'apiKeys'
-    ? t('configView.tabs.apiKeys')
-    : route.path === ROUTES.CONFIG && route.query?.tab === 'appearance'
-      ? t('configView.tabs.appearance')
-      : (workspace.value?.label ??
-        pages.value.get(route.path)?.label ??
-        (route.path === ROUTES.CONFIG
-          ? t('appShell.layout.topbar.profile')
-          : t('appShell.layout.nav.dashboardFallback'))),
-);
+const SETTINGS_TAB_TITLES: Record<string, string> = {
+  apiKeys: 'configView.tabs.apiKeys',
+  appearance: 'configView.tabs.appearance',
+  profile: 'configView.tabs.profile',
+  groupPolicies: 'groupPolicyEditor.tab',
+  users: 'usersTab.tab',
+};
+const currentPageLabel = computed(() => {
+  const tabTitle =
+    route.path === ROUTES.CONFIG ? SETTINGS_TAB_TITLES[String(route.query?.tab)] : undefined;
+  if (tabTitle) return t(tabTitle);
+  return (
+    workspace.value?.label ??
+    pages.value.get(route.path)?.label ??
+    (route.path === ROUTES.CONFIG
+      ? t('appShell.layout.topbar.profile')
+      : t('appShell.layout.nav.dashboardFallback'))
+  );
+});
 const currentPageIcon = computed(
   () =>
     pages.value.get(sidebarPath.value)?.icon ??
@@ -439,6 +448,8 @@ async function handleSignOut() {
 
 // About modal
 const showAbout = ref(false);
+const aboutDialog = ref<HTMLElement | null>(null);
+useFocusTrap(aboutDialog, showAbout);
 const appVersion = ref('');
 const appBuild = ref('');
 
@@ -1260,12 +1271,27 @@ function handleKeydown(e: KeyboardEvent) {
   }
 }
 
-useKeyboardShortcuts({
+const { shortcutsOverlay } = useKeyboardShortcuts({
   onFocusSearch: () => openSearch(),
-  onEscapeSearch: () => {
-    showSearch.value = false;
-  },
 });
+
+// Closes the topmost open layer. The user menu handles its own Escape.
+function closeOverlay(): boolean {
+  if (shortcutsOverlay.visible.value) shortcutsOverlay.close();
+  else if (showSearch.value) showSearch.value = false;
+  else if (showAbout.value) showAbout.value = false;
+  else if (shortcutMenu.value?.open) closeShortcuts(true);
+  else if (isMobile.value && isMobileMenuOpen.value) isMobileMenuOpen.value = false;
+  else return false;
+  return true;
+}
+
+// Capture phase, so an open panel underneath never sees the same Escape.
+function handleOverlayEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !closeOverlay()) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
 
 watch(showSearch, async (val) => {
   if (val) {
@@ -1614,6 +1640,7 @@ async function refreshApprovalCount() {
 
 onMounted(async () => {
   globalThis.addEventListener('keydown', handleKeydown);
+  globalThis.addEventListener('keydown', handleOverlayEscape, true);
   sseService.connect({
     emit: (event, payload) => handleSseEvent(event, payload),
   });
@@ -1639,6 +1666,7 @@ onMounted(async () => {
 onUnmounted(() => {
   clearTimeout(sidebarRefreshDebounceTimer);
   globalThis.removeEventListener('keydown', handleKeydown);
+  globalThis.removeEventListener('keydown', handleOverlayEscape, true);
   stopConnectivityPolling();
   sseService.disconnect();
 });
@@ -1691,7 +1719,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Nav groups -->
-      <nav class="flex-1 overflow-y-auto overflow-x-hidden pt-1 pb-3 px-2 space-y-4">
+      <nav :aria-label="t('appShell.layout.search.group.navigation')" class="flex-1 overflow-y-auto overflow-x-hidden pt-1 pb-3 px-2 space-y-4">
         <div v-for="group in sidebarGroups" :key="group.label">
           <div v-if="group.label && !isCollapsed"
                class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider dd-text-muted">
@@ -1701,7 +1729,7 @@ onUnmounted(() => {
             <div class="w-1 h-1 rounded-full dd-bg-elevated" />
           </div>
 
-          <AppButton size="none" variant="plain" weight="none" type="button" :aria-label="item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
+          <AppButton size="none" variant="plain" weight="none" type="button" :aria-label="item.badge ? `${item.label} ${item.badge}` : item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
                class="nav-item-wrapper block w-full text-start relative mt-0.5"
                @click="navigateTo(item.route)">
             <div
@@ -1868,7 +1896,7 @@ onUnmounted(() => {
                   {{ t('configView.tabs.apiKeys') }}
                 </AppButton>
                 <div class="my-0.5" :style="{ borderTop: '1px solid var(--dd-border)' }" />
-                <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2" style="color: var(--dd-danger);"
+                <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2" style="color: var(--dd-danger-text);"
                         @click="handleSignOut">
                   <AppIcon name="sign-out" :size="11" />
                   {{ t('appShell.layout.topbar.signOut') }}
@@ -1912,12 +1940,12 @@ onUnmounted(() => {
           @dismiss="legacyConfigDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyConfigDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyConfigBody" tag="span">
-            <template #triggerEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_TRIGGER_*</code></template>
-            <template #actionEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_ACTION_*</code></template>
-            <template #notificationEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_NOTIFICATION_*</code></template>
-            <template #triggerLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.trigger.*</code></template>
-            <template #actionLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.action.*</code></template>
-            <template #notificationLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.notification.*</code></template>
+            <template #triggerEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_TRIGGER_*</code></template>
+            <template #actionEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_ACTION_*</code></template>
+            <template #notificationEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_NOTIFICATION_*</code></template>
+            <template #triggerLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">dd.trigger.*</code></template>
+            <template #actionLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">dd.action.*</code></template>
+            <template #notificationLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">dd.notification.*</code></template>
           </i18n-t>
           <span v-if="legacyEnvKeysPreview" class="block mt-1 [overflow-wrap:anywhere]">
             {{ t('appShell.banners.envKeysLabel', { count: legacyInputSummary?.env.keys.length, keys: legacyEnvKeysPreview }) }}
@@ -1938,10 +1966,10 @@ onUnmounted(() => {
           @dismiss="legacyApiPathDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyApiPathDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyApiBody" tag="span">
-            <template #oldPrefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/api/*</code></template>
-            <template #statusCode><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">410</code></template>
-            <template #v1Prefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/api/v1/*</code></template>
-            <template #compatFlag><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_COMPAT_WUDCARD=true</code></template>
+            <template #oldPrefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">/api/*</code></template>
+            <template #statusCode><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">410</code></template>
+            <template #v1Prefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">/api/v1/*</code></template>
+            <template #compatFlag><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_COMPAT_WUDCARD=true</code></template>
           </i18n-t>
           <template v-if="legacyApiCallerLines.length > 0">
             <span
@@ -1966,7 +1994,7 @@ onUnmounted(() => {
           @dismiss="curlHealthcheckDeprecationBanner.dismissForSession"
           @dismiss-permanent="curlHealthcheckDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.curlHealthcheckBody" tag="span">
-            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/bin/healthcheck</code></template>
+            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">/bin/healthcheck</code></template>
           </i18n-t>
           <span v-if="curlHealthcheckOverrideSummary?.commandPreview" class="block mt-1 [overflow-wrap:anywhere]">
             {{ t('appShell.banners.healthcheckCommandLabel', { command: curlHealthcheckOverrideSummary.commandPreview }) }}
@@ -1990,7 +2018,9 @@ onUnmounted(() => {
            @pointerdown.self="showAbout = false">
         <div class="flex items-start justify-center pt-[20vh] min-h-full px-4"
              @pointerdown.self="showAbout = false">
-          <div role="dialog"
+          <div ref="aboutDialog"
+               role="dialog"
+               tabindex="-1"
                aria-modal="true"
                aria-labelledby="about-dialog-title"
                class="relative w-full max-w-[var(--dd-layout-about-max-width)] dd-rounded-lg overflow-hidden shadow-2xl"
@@ -2083,7 +2113,7 @@ onUnmounted(() => {
                 :style="searchScopeChipStyles(scopeOption.id, scopeOption.id === effectiveSearchScope)"
                 @click="applySearchScope(scopeOption.id)">
                 {{ scopeOption.label }}
-                <span class="text-3xs opacity-80">{{ searchScopeCounts[scopeOption.id] }}</span>
+                <span class="text-3xs">{{ searchScopeCounts[scopeOption.id] }}</span>
               </AppButton>
               <span class="ms-auto text-2xs dd-text-muted">
                 {{ t('appShell.layout.search.shown', { count: searchResults.length }) }}

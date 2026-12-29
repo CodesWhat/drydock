@@ -19,11 +19,7 @@ vi.mock('@/services/auth', async (importOriginal) => {
 const profileData = {
   username: 'eve',
   displayName: 'Eve',
-  email: '',
   role: 'admin',
-  provider: 'basic',
-  lastLogin: '',
-  sessions: 1,
 };
 
 describe('ConfigProfileTab', () => {

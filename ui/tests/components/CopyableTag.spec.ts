@@ -93,7 +93,7 @@ describe('CopyableTag', () => {
 
     const innerSpan = wrapper.find('span > span');
     expect(innerSpan.exists()).toBe(true);
-    expect(innerSpan.attributes('style')).toContain('color: var(--dd-danger)');
+    expect(innerSpan.attributes('style')).toContain('color: var(--dd-danger-text)');
   });
 
   it('shows the default clickToCopy text in the idle state when idleTooltip is not provided', () => {

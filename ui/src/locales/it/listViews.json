@@ -20,6 +20,7 @@
       "nextPage": "Pagina successiva"
     },
     "emptyFiltered": "Nessuna voce audit corrisponde ai filtri",
+    "emptyUnfiltered": "Ancora nessuna voce audit",
     "systemActor": "Sistema",
     "exportError": "Impossibile esportare il registro di audit",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Attiva/disattiva regola notifica",
     "emptyFiltered": "Nessuna regola notifica corrisponde ai filtri",
+    "emptyUnfiltered": "Nessuna regola notifica ancora configurata",
     "detail": {
       "ruleStatusLabel": "Stato regola",
       "ruleStatusAriaLabel": "Stato regola",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Filtra per nome o tipo...",
     "clear": "Cancella",
     "emptyFiltered": "Nessun registry corrisponde ai filtri",
+    "emptyUnfiltered": "Nessun registry ancora configurato",
     "columns": {
       "registry": "Registry",
       "type": "Tipo",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Filtra per nome o indirizzo...",
     "clear": "Cancella",
     "emptyFiltered": "Nessun host corrisponde ai filtri",
+    "emptyUnfiltered": "Nessun host ancora configurato",
     "justNow": "Ora",
     "never": "Mai",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Filtra per nome...",
     "clear": "Cancella",
     "emptyFiltered": "Nessun trigger corrisponde ai filtri",
+    "emptyUnfiltered": "Nessun trigger ancora configurato",
     "testContainerName": "Container di prova",
     "columns": {
       "trigger": "Trigger",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Filtra per nome...",
     "clear": "Cancella",
     "emptyFiltered": "Nessun watcher corrisponde ai filtri",
+    "emptyUnfiltered": "Nessun watcher ancora configurato",
     "columns": {
       "watcher": "Watcher",
       "status": "Stato",

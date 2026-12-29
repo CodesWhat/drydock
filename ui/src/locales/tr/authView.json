@@ -5,6 +5,7 @@
     "filterPlaceholder": "Ada göre filtrele...",
     "clearFilter": "Temizle",
     "emptyFiltered": "Filtrelerinizle eşleşen sağlayıcı yok",
+    "emptyUnfiltered": "Henüz yapılandırılmış kimlik doğrulama sağlayıcısı yok",
     "detailRefreshing": "Kimlik doğrulama ayrıntıları yenileniyor...",
     "detailLoadError": "En son kimlik doğrulama ayrıntıları yüklenemiyor",
     "noConfig": "Yapılandırma özelliği yok",

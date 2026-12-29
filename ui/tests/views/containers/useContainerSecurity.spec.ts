@@ -563,19 +563,19 @@ describe('useContainerSecurity', () => {
 
     expect(composable.severityStyle('CRITICAL')).toEqual({
       bg: 'var(--dd-danger-muted)',
-      text: 'var(--dd-danger)',
+      text: 'var(--dd-danger-text)',
     });
     expect(composable.severityStyle('HIGH')).toEqual({
       bg: 'var(--dd-warning-muted)',
-      text: 'var(--dd-warning)',
+      text: 'var(--dd-warning-text)',
     });
     expect(composable.severityStyle('MEDIUM')).toEqual({
       bg: 'var(--dd-caution-muted)',
-      text: 'var(--dd-caution)',
+      text: 'var(--dd-caution-text)',
     });
     expect(composable.severityStyle('LOW')).toEqual({
       bg: 'var(--dd-info-muted)',
-      text: 'var(--dd-info)',
+      text: 'var(--dd-info-text)',
     });
 
     expect(composable.runtimeOriginLabel('inherited')).toBe('Inherited');

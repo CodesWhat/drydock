@@ -20,6 +20,7 @@
       "nextPage": "Następna strona"
     },
     "emptyFiltered": "Żadne wpisy audytu nie pasują do wybranych filtrów",
+    "emptyUnfiltered": "Brak wpisów audytu",
     "systemActor": "System",
     "exportError": "Nie udało się wyeksportować dziennika audytu",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Przełącz regułę powiadamiania",
     "emptyFiltered": "Żadne reguły powiadomień nie pasują do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych reguł powiadomień",
     "detail": {
       "ruleStatusLabel": "Stan reguły",
       "ruleStatusAriaLabel": "Stan reguły",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Filtruj według nazwy lub typu...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żadne rejestry nie pasują do wybranych filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych rejestrów",
     "columns": {
       "registry": "Rejestr",
       "type": "Wpisz",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Filtruj według nazwy lub adresu...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żaden host nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych hostów",
     "justNow": "Właśnie teraz",
     "never": "Nigdy",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żadne wyzwalacze nie pasują do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych wyzwalaczy",
     "testContainerName": "Kontener testowy",
     "columns": {
       "trigger": "Wyzwalacz",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żaden obserwator nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych obserwatorów",
     "columns": {
       "watcher": "Obserwator",
       "status": "Stan",

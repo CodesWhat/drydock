@@ -10,6 +10,7 @@
       "filterPlaceholder": "Filtra per nome...",
       "clearFilter": "Cancella",
       "emptyFiltered": "Nessun agent corrisponde ai filtri",
+      "emptyUnfiltered": "Nessun agente ancora configurato",
       "loadError": "Impossibile caricare gli agent",
       "status": {
         "connected": "Connesso",

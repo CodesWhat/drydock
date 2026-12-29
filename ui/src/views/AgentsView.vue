@@ -171,12 +171,12 @@ async function fetchAgents() {
             }
           : { total: 0, running: 0, stopped: 0 },
       images: Number.isFinite(a.images) ? Number(a.images) : undefined,
-      lastSeen:
-        typeof a.lastSeen === 'string'
+      // A connected agent's stamp ages until the next load, so it reads as current.
+      lastSeen: a.connected
+        ? t('serversView.justNow')
+        : typeof a.lastSeen === 'string'
           ? a.lastSeen
-          : a.connected
-            ? undefined
-            : t('agentsView.detail.fields.never'),
+          : t('agentsView.detail.fields.never'),
       version: typeof a.version === 'string' ? a.version : undefined,
       build: distinctBuild(a.version, a.build),
       hookLabelsTrusted: a.warnings?.includes('hook-labels-trusted') ?? false,
@@ -626,7 +626,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               </AppBadge>
             </template>
             <template #cell-containers="{ row }">
-              <span class="font-bold" style="color: var(--dd-success);">{{ row.containers.running }}</span>
+              <span class="font-bold" style="color: var(--dd-success-text);">{{ row.containers.running }}</span>
               <span class="dd-text-muted">/{{ row.containers.total }}</span>
             </template>
             <template #cell-os="{ row }">
@@ -657,7 +657,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                   </div>
                   <span
                     class="inline-flex items-center gap-1.5 shrink-0 text-2xs-plus font-semibold"
-                    :style="{ color: row.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }"
+                    :style="{ color: row.status === 'connected' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)' }"
                   >
                     <span class="h-2 w-2 shrink-0 rounded-full"
                           :style="{ backgroundColor: row.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }"></span>
@@ -669,7 +669,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                   <div class="field flex items-baseline justify-between gap-3">
                     <span class="dd-text-label dd-text-muted shrink-0">{{ t('agentsView.list.columns.containers') }}</span>
                     <span class="text-2xs-plus">
-                      <span class="font-bold" style="color: var(--dd-success);">{{ row.containers.running }}</span><span class="dd-text-muted">/{{ row.containers.total }}</span>
+                      <span class="font-bold" style="color: var(--dd-success-text);">{{ row.containers.running }}</span><span class="dd-text-muted">/{{ row.containers.total }}</span>
                     </span>
                   </div>
                   <div class="field flex items-baseline justify-between gap-3">
@@ -695,8 +695,9 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               </div>
             </template>
             <template #empty>
-              <EmptyState icon="filter"
-                          :message="t('agentsView.list.emptyFiltered')"
+              <EmptyState v-if="!error"
+                          :icon="activeFilterCount > 0 ? 'filter' : 'agents'"
+                          :message="activeFilterCount > 0 ? t('agentsView.list.emptyFiltered') : t('agentsView.list.emptyUnfiltered')"
                           :show-clear="activeFilterCount > 0"
                           @clear="searchQuery = ''" />
             </template>

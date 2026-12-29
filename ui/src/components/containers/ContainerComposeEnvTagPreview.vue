@@ -30,6 +30,6 @@ const refusal = computed(() => (props.envTag.ok ? undefined : (props.envTag as R
   </div>
   <div v-else-if="refusal" class="dd-text-muted" data-test="compose-env-tag">
     {{ t('containerComponents.fullPageActions.envTagRefusedLabel') }}
-    <span data-test="compose-env-tag-refusal" :data-code="refusal.code" style="color: var(--dd-danger);">{{ refusal.reason }}</span>
+    <span data-test="compose-env-tag-refusal" :data-code="refusal.code" style="color: var(--dd-danger-text);">{{ refusal.reason }}</span>
   </div>
 </template>

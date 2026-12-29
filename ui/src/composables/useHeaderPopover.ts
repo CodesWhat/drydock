@@ -38,6 +38,7 @@ export function useHeaderPopover(wrapper: string, width: number, onClose?: () =>
   function handleEscape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !open.value) return;
     event.preventDefault();
+    event.stopPropagation();
     close();
     trigger?.focus();
   }
@@ -45,13 +46,14 @@ export function useHeaderPopover(wrapper: string, width: number, onClose?: () =>
   onMounted(() => {
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
-    document.addEventListener('keydown', handleEscape);
+    // Capture phase, so an open panel underneath never sees the same Escape.
+    document.addEventListener('keydown', handleEscape, true);
     window.addEventListener('resize', close);
   });
   onUnmounted(() => {
     document.removeEventListener('pointerdown', outside);
     document.removeEventListener('focusin', outside);
-    document.removeEventListener('keydown', handleEscape);
+    document.removeEventListener('keydown', handleEscape, true);
     window.removeEventListener('resize', close);
   });
   return { open, style, toggle, close };

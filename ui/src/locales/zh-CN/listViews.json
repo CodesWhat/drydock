@@ -20,6 +20,7 @@
       "nextPage": "下一页"
     },
     "emptyFiltered": "没有审计记录匹配您的筛选条件",
+    "emptyUnfiltered": "暂无审计记录",
     "systemActor": "系统",
     "exportError": "导出审计日志失败",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "切换通知规则",
     "emptyFiltered": "没有通知规则匹配您的筛选条件",
+    "emptyUnfiltered": "尚未配置任何通知规则",
     "detail": {
       "ruleStatusLabel": "规则状态",
       "ruleStatusAriaLabel": "规则状态",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "按名称或类型筛选...",
     "clear": "清除",
     "emptyFiltered": "没有仓库匹配您的筛选条件",
+    "emptyUnfiltered": "尚未配置任何仓库",
     "columns": {
       "registry": "仓库",
       "type": "类型",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "按名称或地址筛选...",
     "clear": "清除",
     "emptyFiltered": "没有主机匹配您的筛选条件",
+    "emptyUnfiltered": "尚未配置任何主机",
     "justNow": "刚刚",
     "never": "从未",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "按名称筛选...",
     "clear": "清除",
     "emptyFiltered": "没有触发器匹配您的筛选条件",
+    "emptyUnfiltered": "尚未配置任何触发器",
     "testContainerName": "测试容器",
     "columns": {
       "trigger": "触发器",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "按名称筛选...",
     "clear": "清除",
     "emptyFiltered": "没有监视器匹配您的筛选条件",
+    "emptyUnfiltered": "尚未配置任何监视器",
     "columns": {
       "watcher": "监视器",
       "status": "状态",

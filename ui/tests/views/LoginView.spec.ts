@@ -543,7 +543,7 @@ describe('LoginView', () => {
 
     it('does not show connection lost overlay initially', async () => {
       const wrapper = await mountLogin([{ type: 'basic', name: 'basic' }]);
-      expect(wrapper.text()).not.toContain('Connection Lost');
+      expect(wrapper.text()).not.toContain('Connection lost');
     });
 
     it('does not poll when initial strategy fetch succeeds', async () => {
@@ -567,7 +567,7 @@ describe('LoginView', () => {
       const wrapper = trackWrapper(mountWithPlugins(LoginView));
       await flushPromises();
       expect(wrapper.text()).toContain('Too many requests. Try again in 2 minutes.');
-      expect(wrapper.text()).not.toContain('Connection Lost');
+      expect(wrapper.text()).not.toContain('Connection lost');
 
       await vi.advanceTimersByTimeAsync(89_999);
       await flushPromises();
@@ -588,17 +588,17 @@ describe('LoginView', () => {
       const wrapper = trackWrapper(mountWithPlugins(LoginView));
       await flushPromises();
       expect(wrapper.text()).toContain('Too many requests. Try again later.');
-      expect(wrapper.text()).not.toContain('Connection Lost');
+      expect(wrapper.text()).not.toContain('Connection lost');
 
       await vi.advanceTimersByTimeAsync(5_000);
       await flushPromises();
       expect(mockGetStrategies).toHaveBeenCalledTimes(2);
       expect(wrapper.text()).toContain('Too many requests. Try again later.');
-      expect(wrapper.text()).not.toContain('Connection Lost');
+      expect(wrapper.text()).not.toContain('Connection lost');
 
       await vi.advanceTimersByTimeAsync(10_000);
       await flushPromises();
-      expect(wrapper.text()).toContain('Connection Lost');
+      expect(wrapper.text()).toContain('Connection lost');
       wrapper.unmount();
     });
 
@@ -611,7 +611,7 @@ describe('LoginView', () => {
       const wrapper = trackWrapper(mountWithPlugins(LoginView));
       await flushPromises();
       expect(mockGetStrategies).toHaveBeenCalledTimes(1);
-      expect(wrapper.text()).toContain('Connection Lost');
+      expect(wrapper.text()).toContain('Connection lost');
 
       await vi.advanceTimersByTimeAsync(4_999);
       await flushPromises();
@@ -620,7 +620,7 @@ describe('LoginView', () => {
       await vi.advanceTimersByTimeAsync(1);
       await flushPromises();
       expect(mockGetStrategies).toHaveBeenCalledTimes(2);
-      expect(wrapper.text()).toContain('Connection Lost');
+      expect(wrapper.text()).toContain('Connection lost');
 
       await vi.advanceTimersByTimeAsync(9_999);
       await flushPromises();
@@ -629,7 +629,7 @@ describe('LoginView', () => {
       await vi.advanceTimersByTimeAsync(1);
       await flushPromises();
       expect(mockGetStrategies).toHaveBeenCalledTimes(3);
-      expect(wrapper.text()).not.toContain('Connection Lost');
+      expect(wrapper.text()).not.toContain('Connection lost');
 
       await vi.advanceTimersByTimeAsync(30_000);
       await flushPromises();

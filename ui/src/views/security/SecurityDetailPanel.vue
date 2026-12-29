@@ -202,7 +202,7 @@ const showSbomDocumentModel = computed({
         </div>
 
         <pre v-if="sbomState.showDocument && sbomState.documentJson"
-             class="p-2 dd-rounded text-2xs overflow-auto max-h-64 font-mono"
+             class="p-2 dd-rounded text-2xs overflow-auto max-h-64 font-mono dd-bg-code dd-text"
              :style="{ backgroundColor: 'var(--dd-bg-code)' }">{{ sbomState.documentJson }}</pre>
       </div>
 
@@ -248,7 +248,7 @@ const showSbomDocumentModel = computed({
               target="_blank"
               rel="noopener noreferrer"
               class="inline-flex text-2xs underline hover:no-underline break-all"
-              style="color: var(--dd-info);"
+              style="color: var(--dd-info-text);"
             >
               {{ vuln.primaryUrl }}
             </a>

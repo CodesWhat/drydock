@@ -5,6 +5,7 @@
     "filterPlaceholder": "Filtra per nome...",
     "clearFilter": "Cancella",
     "emptyFiltered": "Nessun provider corrisponde ai filtri",
+    "emptyUnfiltered": "Nessun provider di autenticazione ancora configurato",
     "detailRefreshing": "Aggiornamento dettagli autenticazione...",
     "detailLoadError": "Impossibile caricare gli ultimi dettagli di autenticazione",
     "noConfig": "Nessuna proprieta di configurazione",

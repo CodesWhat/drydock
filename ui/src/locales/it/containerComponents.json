@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "Questo tag è bloccato su una versione esatta — drydock non salirà automaticamente a versioni più recenti. Imposta dd.tag.family=loose o aggiungi un filtro dd.tag.include per consentirlo.",
       "unknownKindLabel": "Sconosciuto",
       "emptyState": "Nessun container corrisponde ai filtri",
+      "emptyStateUnfiltered": "Nessun container ancora monitorato",
       "currentLabel": "Corrente",
       "latestLabel": "Ultima",
       "blockedByBouncer": "Bloccato da Bouncer",

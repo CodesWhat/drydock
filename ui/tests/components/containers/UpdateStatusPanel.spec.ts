@@ -53,7 +53,7 @@ describe('UpdateStatusPanel', () => {
     });
 
     expect(wrapper.get('[data-test="update-status-summary"]').text()).toContain(
-      'Update available — ready to apply manually.',
+      'Update available, ready to apply manually.',
     );
     await wrapper.get('[data-test="update-status-manual-cta"]').trigger('click');
     expect(wrapper.emitted('update')).toHaveLength(1);
@@ -62,6 +62,18 @@ describe('UpdateStatusPanel', () => {
     expect(wrapper.find('details').exists()).toBe(false);
     // No actionPolicy on this eligibility payload — no badge.
     expect(wrapper.find('[data-test="update-status-action-policy-badge"]').exists()).toBe(false);
+  });
+
+  it('paints panel and condition text with the text colours, not the fills', () => {
+    const wrapper = mount(UpdateStatusPanel, {
+      props: { container: container('snoozed'), mode: 'manual' },
+      global: { stubs: { AppIcon: { template: '<span />' } } },
+    });
+
+    const panel = wrapper.get('[data-test="update-status-panel"]').attributes('style');
+    expect(panel).toMatch(/[^-]color: var\(--dd-[a-z]+-badge\)/);
+    const condition = wrapper.get('[data-reason="snoozed"]').attributes('style');
+    expect(condition).toMatch(/color: var\(--dd-[a-z]+-text\)/);
   });
 
   it('shows the Auto badge when the eligibility payload resolves to auto', () => {
@@ -126,12 +138,12 @@ describe('UpdateStatusPanel', () => {
       'insight',
     );
     expect(wrapper.get('[data-test="update-status-summary"]').text()).toBe(
-      'Newer version available — this tag is pinned.',
+      'Newer version available. This tag is pinned.',
     );
     const insightRow = wrapper.get('[data-reason="update-insight"]');
     expect(insightRow.attributes('data-tone')).toBe('info');
     expect(insightRow.text()).toBe(
-      "Newer version available: v3.0.2-openvino. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v3.0.2-openvino. This tag is pinned, so drydock won't update it automatically.",
     );
     expect(wrapper.find('[data-test="update-status-manual-cta"]').exists()).toBe(false);
   });
