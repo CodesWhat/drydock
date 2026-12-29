@@ -52,7 +52,7 @@ beforeEach(() => {
     enabled: true,
     scanner: 'grype',
     blockSeverities: ['CRITICAL'],
-    grype: { command: 'grype', timeout: 600_000 },
+    grype: { command: 'grype', commandExplicit: true, timeout: 600_000 },
     trivy: { command: 'trivy', timeout: 600_000, server: '' },
     signature: { verify: false },
     sbom: { enabled: false, formats: [] },
