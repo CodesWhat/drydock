@@ -45,7 +45,7 @@
       "username": "Nome utente",
       "usernameHint": "Da 1 a 64 caratteri: lettere (A-Z, a-z), cifre e . _ {'@'} -",
       "password": "Password",
-      "passwordHint": "Da 12 a 1024 caratteri, senza due punti",
+      "passwordHint": "Da 12 a 1024 caratteri",
       "role": "Ruolo",
       "submit": "Crea",
       "resetTitle": "Reimposta la password di {name}",

@@ -45,7 +45,7 @@
       "username": "Kullanıcı adı",
       "usernameHint": "1 ile 64 karakter: harfler (A-Z, a-z), rakamlar ve . _ {'@'} -",
       "password": "Parola",
-      "passwordHint": "12 ile 1024 karakter, iki nokta üst üste yok",
+      "passwordHint": "12 ile 1024 karakter",
       "role": "Rol",
       "submit": "Oluştur",
       "resetTitle": "{name} için parolayı sıfırla",
