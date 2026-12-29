@@ -402,11 +402,10 @@ type ComposeReplacement = ContainerReplacement & {
 };
 
 type ComposePostStartHook = {
-  run: () => Promise<void>;
+  /** Resolves to whether any hook ran. */
+  run: () => Promise<boolean>;
   /** The run against the replacement; a failure is reported once the refresh is done. */
-  replacementRun?: Promise<void>;
-  /** Whether the service has hooks for a restart to know about. */
-  declared: boolean;
+  replacementRun?: Promise<boolean>;
 };
 
 /**
@@ -2547,7 +2546,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     );
 
     const postStartHook: ComposePostStartHook = {
-      declared: declaresPostStartHooks(requiredComposeCtx.serviceDefinition),
       run: () =>
         this.runServicePostStartHooks(
           container,
@@ -4948,11 +4946,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     return (
       hook &&
       (() =>
-        hook.run().catch((error: unknown) => {
-          logContainer.warn(
-            `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
-          );
-        }))
+        hook.run().then(
+          () => undefined,
+          (error: unknown) => {
+            logContainer.warn(
+              `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
+            );
+          },
+        ))
     );
   }
 
@@ -5325,8 +5326,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     if (postStartHook) {
       postStartHook.replacementRun = postStartHook.run();
       await postStartHook.replacementRun.then(
-        () => {
-          if (postStartHook.declared) {
+        (ran) => {
+          if (ran) {
             this.containerUpdateExecutor.recordPostStartHooksRan(replacement.operationId);
           }
         },
@@ -5470,7 +5471,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   override async resolveRecoveryPostStartHook(
     container,
     image: string | undefined,
-  ): Promise<(() => Promise<void>) | undefined> {
+  ): Promise<(() => Promise<boolean>) | undefined> {
     // The compose files of an agent's workload are on the agent's host.
     if (this.configuration.dryrun || this.isRemoteWorkload(container)) {
       return undefined;

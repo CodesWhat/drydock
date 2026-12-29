@@ -428,6 +428,8 @@ type RestoreOptions = {
   stopWaitMs?: number;
   /** Runs once the old container has been started again, before it is watched. */
   afterStart?: () => Promise<void>;
+  /** Runs before the watch when there was no need to start it. */
+  whenAlreadyRunning?: () => Promise<void>;
 };
 
 type PreparedContainerUpdateExecution = {
@@ -497,8 +499,10 @@ type OldContainerRestore = {
 type RecoveredPostStart = {
   /** A hook failed, which fails the update on the replacement. */
   failure?: string;
-  /** The hooks are not known to have run: they could not be read, or had not finished. */
+  /** Why they are not known to have run, when that is worth reporting. */
   note?: string;
+  /** There are hooks, or may be, and nothing says they ran. */
+  unrun?: boolean;
 };
 
 /** How long recovery waits for a service's post_start hooks. The API starts after it. */
@@ -636,7 +640,7 @@ type ContainerUpdateExecutorDependencies = {
   resolveRecoveryPostStartHook?: (
     container: ContainerForUpdate,
     image: string | undefined,
-  ) => Promise<(() => Promise<void>) | undefined>;
+  ) => Promise<(() => Promise<boolean>) | undefined>;
   /**
    * Create a container Docker deleted when it stopped (AutoRemove) again from its spec and
    * start it. Returns the containers sharing its namespace that could not follow. Optional.
@@ -1327,7 +1331,7 @@ class ContainerUpdateExecutor {
   private async readRecoveryPostStartHook(
     { pending, container, logContainer }: Omit<RecoveryContext, 'dockerApi'>,
     image: string | undefined,
-  ): Promise<{ run?: () => Promise<void>; unread?: string }> {
+  ): Promise<{ run?: () => Promise<unknown>; unread?: string }> {
     try {
       return {
         run: await this.resolveRecoveryPostStartHook?.(
@@ -1343,22 +1347,23 @@ class ContainerUpdateExecutor {
   }
 
   /**
-   * Run a service's hooks, leaving a slow one running so that startup goes on. Returns what
-   * to report when the wait ran out. Throws for a hook that failed in time.
+   * Run a service's hooks, leaving a slow one running so that startup goes on. `ran` is
+   * false when they were skipped or the wait ran out, which `note` reports. Throws for a
+   * hook that failed in time.
    */
   private async waitForRecoveryPostStartHooks(
-    run: () => Promise<void>,
+    run: () => Promise<unknown>,
     name: string,
     logContainer: ContainerUpdateLogger,
-  ): Promise<string | undefined> {
+  ): Promise<{ ran: boolean; note?: string }> {
     const hooks = run();
     let wait: AbortSignal;
     try {
-      await withDeadline(RECOVERY_POST_START_WAIT_MS, (signal) => {
+      const ran = await withDeadline(RECOVERY_POST_START_WAIT_MS, (signal) => {
         wait = signal;
         return hooks;
       });
-      return undefined;
+      return { ran: ran === true };
     } catch (error: unknown) {
       if (!wait!.aborted) {
         throw error;
@@ -1371,25 +1376,25 @@ class ContainerUpdateExecutor {
     });
     const note = `the post_start hooks of ${name} were still running after ${RECOVERY_POST_START_WAIT_MS / 1000} seconds and recovery went on without waiting for them`;
     logContainer.warn(note);
-    return note;
+    return { ran: false, note };
   }
 
   /**
    * An interrupted update may not have run the hooks on the replacement. Unless the row says
-   * it did, they run, which can be a second time.
+   * it did, they run, which can be a second time. True when they were run here.
    */
   private async runReplacementPostStartHooks(
     pending: PendingContainerUpdateOperation,
     container: ContainerForUpdate,
     inspection: ContainerInspection,
     logContainer: ContainerUpdateLogger,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (
       this.replacementPostStarts.has(pending.id) ||
       pending.phase === 'health-gate' ||
       pending.oldContainerWasRunning === false
     ) {
-      return;
+      return false;
     }
     const { run, unread } = await this.readRecoveryPostStartHook(
       { pending, container, logContainer },
@@ -1397,18 +1402,27 @@ class ContainerUpdateExecutor {
     );
     let failure: string | undefined;
     let note = unread;
+    let unrun = unread !== undefined;
     if (run) {
       try {
-        note = await this.waitForRecoveryPostStartHooks(run, pending.oldName!, logContainer);
-        if (!note) {
+        const waited = await this.waitForRecoveryPostStartHooks(
+          run,
+          pending.oldName!,
+          logContainer,
+        );
+        note = waited.note;
+        unrun = !waited.ran;
+        if (waited.ran) {
           this.recordPostStartHooksRan(pending.id);
         }
       } catch (error: unknown) {
         failure = getErrorMessage(error);
+        unrun = true;
         logContainer.warn(`Compose post_start hook for ${pending.oldName} failed (${failure})`);
       }
     }
-    this.replacementPostStarts.set(pending.id, { failure, note });
+    this.replacementPostStarts.set(pending.id, { failure, note, unrun });
+    return run !== undefined;
   }
 
   /** As in an update's own undo, a failing hook on the restored container only warns. */
@@ -1430,7 +1444,11 @@ class ContainerUpdateExecutor {
     this.restoredPostStarts.set(pending.id, { note: unread });
     try {
       if (run) {
-        const note = await this.waitForRecoveryPostStartHooks(run, pending.oldName!, logContainer);
+        const { note } = await this.waitForRecoveryPostStartHooks(
+          run,
+          pending.oldName!,
+          logContainer,
+        );
         this.restoredPostStarts.set(pending.id, { note });
       }
     } catch (error: unknown) {
@@ -1514,12 +1532,20 @@ class ContainerUpdateExecutor {
       return rejectReplacement('the replacement is unhealthy');
     }
     // Before the checks, as after a start: the service may need its hook to stay up.
-    await this.runReplacementPostStartHooks(pending, container, inspection, logContainer);
-    if (!this.hasHealthcheckConfigured(inspection as unknown as ContainerSpecLike)) {
-      return this.checkReplacementStaysUp(pending, replacement, logContainer);
+    if (await this.runReplacementPostStartHooks(pending, container, inspection, logContainer)) {
+      // The hooks can take a while, so it is judged again as it is now.
+      let current: ContainerInspection;
+      try {
+        current = await inspectWithDeadline(replacement);
+      } catch (error: unknown) {
+        return this.judgeInspectError(error);
+      }
+      return this.judgeLiveReplacement(pending, container, replacement, current, logContainer);
     }
-    return health === 'healthy'
-      ? FORWARD
+    // Docker still calls a container healthy for a moment while it dies, so that isn't enough.
+    return health === 'healthy' ||
+      !this.hasHealthcheckConfigured(inspection as unknown as ContainerSpecLike)
+      ? this.checkReplacementStaysUp(pending, replacement, logContainer)
       : this.waitForRecoveredReplacement(pending, container, replacement, logContainer);
   }
 
@@ -1602,11 +1628,8 @@ class ContainerUpdateExecutor {
     const watched: DockerContainerHandle = { ...replacement, inspect: samples.inspect };
     const markWaiting = (operationId: string) => {
       // That phase says the post_start hooks ran, which they may not have.
-      const postStart = this.replacementPostStarts.get(operationId);
-      updateOperationStore.updateOperation(
-        operationId,
-        postStart?.failure || postStart?.note ? {} : { phase: 'health-gate' },
-      );
+      const unrun = this.replacementPostStarts.get(operationId)?.unrun;
+      updateOperationStore.updateOperation(operationId, unrun ? {} : { phase: 'health-gate' });
     };
     markWaiting(pending.id);
     const cancelHeartbeat = startHealthGateHeartbeat(pending.id, markWaiting);
@@ -1664,7 +1687,12 @@ class ContainerUpdateExecutor {
     containerName: string,
     start: () => Promise<void>,
     logContainer: ContainerUpdateLogger,
-    { graceMs = this.postStartLivenessGraceMs, stopWaitMs, afterStart }: RestoreOptions = {},
+    {
+      graceMs = this.postStartLivenessGraceMs,
+      stopWaitMs,
+      afterStart,
+      whenAlreadyRunning,
+    }: RestoreOptions = {},
   ): Promise<void> {
     const looksRunning = async () => {
       try {
@@ -1685,7 +1713,9 @@ class ContainerUpdateExecutor {
       await this.sleep(ROLLBACK_SETTLE_MS);
       running = await looksRunning();
     }
-    if (!running) {
+    if (running) {
+      await whenAlreadyRunning?.();
+    } else {
       await startUnlessAlreadyStarted(start);
       await afterStart?.();
     }
@@ -1780,23 +1810,18 @@ class ContainerUpdateExecutor {
         // With the update's hook still held, this process knows what has run.
         const restartedEarlier =
           !this.deferredPostStartHooks.has(pending.id) && wasStartedAgain(pending, old.inspection);
-        let started = false;
+        const runHooks = () => this.runRestoredPostStartHooks(context, old.inspection);
         await this.ensureContainerRunning(
           restored,
           pending.oldName!,
           () => restored.start(),
           logContainer,
           {
-            afterStart: async () => {
-              started = true;
-              await this.runRestoredPostStartHooks(context, old.inspection);
-            },
+            afterStart: runHooks,
+            // Started before this look, with nothing to say its hooks ran after that.
+            whenAlreadyRunning: restartedEarlier ? runHooks : undefined,
           },
         );
-        // Started before this look, with nothing to say its hooks ran after that.
-        if (!started && restartedEarlier) {
-          await this.runRestoredPostStartHooks(context, old.inspection);
-        }
       }
     } catch (error: unknown) {
       if (isOutcomeUnknown(error)) {

@@ -139,7 +139,7 @@ async function inspectStartedContainer(
       // A 404 is the daemon saying no container has the id or name that was asked for.
       if (!args.requireInspection && getErrorStatusCode(error) === 404) {
         throw new PostStartLivenessFailedError(
-          `Container ${args.containerName} was removed within ${args.graceMs}ms of start (an AutoRemove container is removed when it exits)`,
+          `Container ${args.containerName} was removed within ${args.graceMs}ms of start (an AutoRemove container that exits is removed too)`,
         );
       }
       const message = `Unable to verify post-start liveness for container ${args.containerName} (${getErrorMessage(error)})`;
