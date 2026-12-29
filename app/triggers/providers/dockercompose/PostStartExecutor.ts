@@ -237,14 +237,14 @@ class PostStartExecutor {
     container: { name?: string },
     serviceKey: string,
     hook: PostStartHook,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const hookConfiguration = this.normalizePostStartHookConfiguration(
       hook,
       `${container.name}`,
       serviceKey,
     );
     if (!hookConfiguration) {
-      return;
+      return false;
     }
 
     const execOptions = this.buildPostStartHookExecOptions(hookConfiguration);
@@ -263,30 +263,36 @@ class PostStartExecutor {
       `Inspect of post_start hook exec for ${container.name}`,
     );
     this.ensurePostStartHookExecSucceeded(execResult, `${container.name}`, serviceKey);
+    return true;
   }
 
+  /** Whether any hook ran. False when they were all skipped or there are none. */
   async runServicePostStartHooks(
     container: { name?: string },
     serviceKey: string,
     service: { post_start?: unknown } | null | undefined,
-  ) {
+  ): Promise<boolean> {
     if (this.isDryRun() || !service?.post_start) {
-      return;
+      return false;
     }
 
     const hooks = normalizePostStartHooks(service.post_start);
     if (hooks.length === 0) {
-      return;
+      return false;
     }
 
     const containerToUpdate = await this.resolvePostStartHooksContainer(container, serviceKey);
     if (!containerToUpdate) {
-      return;
+      return false;
     }
 
+    let ran = false;
     for (const hook of hooks) {
-      await this.runPostStartHook(containerToUpdate, container, serviceKey, hook);
+      if (await this.runPostStartHook(containerToUpdate, container, serviceKey, hook)) {
+        ran = true;
+      }
     }
+    return ran;
   }
 }
 

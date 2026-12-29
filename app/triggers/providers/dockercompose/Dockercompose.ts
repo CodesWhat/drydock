@@ -28,7 +28,7 @@ import {
   buildComposeProjectLockKey,
   withContainerUpdateLocks,
 } from '../../../updates/update-locks.js';
-import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
+import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import {
   buildContainerUpdateVersionFields,
@@ -402,9 +402,10 @@ type ComposeReplacement = ContainerReplacement & {
 };
 
 type ComposePostStartHook = {
-  run: () => Promise<void>;
+  /** Resolves to whether any hook ran. */
+  run: () => Promise<boolean>;
   /** The run against the replacement; a failure is reported once the refresh is done. */
-  replacementRun?: Promise<void>;
+  replacementRun?: Promise<boolean>;
 };
 
 /**
@@ -1143,6 +1144,11 @@ function buildComposePatchPreview(composeFile, service, currentImage, updateImag
       `+  image: ${updateImage}`,
     ].join('\n'),
   };
+}
+
+function declaresPostStartHooks(service: unknown): boolean {
+  const definition = service as { post_start?: unknown } | undefined;
+  return normalizePostStartHooks(definition?.post_start).length > 0;
 }
 
 /**
@@ -2640,17 +2646,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
 
     return composeUpdateOptions;
-  }
-
-  /**
-   * Keep compose dry-run side-effect free: no prune and no backup records.
-   */
-  async runPreRuntimeUpdateLifecycle(context, container, logContainer, _composeContext) {
-    if (this.configuration.dryrun) {
-      logContainer.info('Skip prune/backup in compose dry-run mode');
-      return;
-    }
-    await super.runPreRuntimeUpdateLifecycle(context, container, logContainer, _composeContext);
   }
 
   /**
@@ -4951,11 +4946,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     return (
       hook &&
       (() =>
-        hook.run().catch((error: unknown) => {
-          logContainer.warn(
-            `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
-          );
-        }))
+        hook.run().then(
+          () => undefined,
+          (error: unknown) => {
+            logContainer.warn(
+              `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
+            );
+          },
+        ))
     );
   }
 
@@ -4985,44 +4983,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       logContainer,
       { container, record: sharerRecord, restored: true },
     );
-  }
-
-  /**
-   * A same-tag pull moves the original reference to the candidate, so restoring
-   * from it would recreate the build that just failed. Returns options that pin
-   * the restore to the old image ID unless the reference is known to still name
-   * it. An ID Docker cannot create from then fails the restore.
-   */
-  private async resolveRestoreRuntimeConfig(
-    dockerApi,
-    originalContainerSpec,
-    originalImage: string,
-    logContainer,
-  ) {
-    const originalImageId: string | undefined = originalContainerSpec.Image;
-    if (!originalImageId || originalImage.includes('@')) {
-      return undefined;
-    }
-    try {
-      const original = await readWithDeadline(
-        dockerApi.getImage(originalImage).inspect(),
-        `Inspect of image ${originalImage}`,
-      );
-      if (original.Id === originalImageId) {
-        return undefined;
-      }
-    } catch {
-      // The reference no longer resolves locally: pin by ID.
-    }
-    const runtimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
-      dockerApi,
-      originalContainerSpec,
-      originalImageId,
-      logContainer,
-      // The old container is gone by now, so carry on as after any failed read.
-      { pinTargetImage: true, tolerateReadTimeout: true },
-    );
-    return { ...runtimeConfig, targetImageId: originalImageId };
   }
 
   /**
@@ -5365,11 +5325,18 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const postStartHook = this._pendingPostStartHooks.get(container);
     if (postStartHook) {
       postStartHook.replacementRun = postStartHook.run();
-      await postStartHook.replacementRun.catch((error: unknown) => {
-        logContainer.warn(
-          `Compose post_start hook for ${container.name} failed (${getErrorMessage(error)})`,
-        );
-      });
+      await postStartHook.replacementRun.then(
+        (ran) => {
+          if (ran) {
+            this.containerUpdateExecutor.recordPostStartHooksRan(replacement.operationId);
+          }
+        },
+        (error: unknown) => {
+          logContainer.warn(
+            `Compose post_start hook for ${container.name} failed (${getErrorMessage(error)})`,
+          );
+        },
+      );
     }
     await verifyContainerStillRunning({
       container: newContainer,
@@ -5420,7 +5387,17 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         sharerRecord,
       );
     const stopMayHaveLanded = progress.oldContainerStopped || stopUnanswered;
-    if (autoRemove && (await this.isOldContainerRemoved(replacement, stopMayHaveLanded))) {
+    const isRemoved = (mayHaveLanded: boolean) =>
+      executor.isContainerRemoved(
+        {
+          handle: replacement.currentContainer,
+          name: replacement.tempName,
+          id: replacement.currentContainerSpec.Id,
+          stopMayHaveLanded: mayHaveLanded,
+        },
+        logContainer,
+      );
+    if (autoRemove && (await isRemoved(stopMayHaveLanded))) {
       return rebuild();
     }
 
@@ -5438,7 +5415,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       },
     );
     // It can also disappear while it is being restored.
-    if (restored !== 'restored' && autoRemove && (await this.isOldContainerRemoved(replacement))) {
+    if (restored !== 'restored' && autoRemove && (await isRemoved(false))) {
       return rebuild();
     }
     if (
@@ -5490,33 +5467,22 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     };
   }
 
-  /** Whether Docker has removed the old container. One that cannot be read is not gone. */
-  private async isOldContainerRemoved(
-    replacement: ComposeReplacement,
-    stopMayHaveLanded = false,
-  ): Promise<boolean> {
-    const { currentContainer, currentContainerSpec, tempName, logContainer } = replacement;
-    const waitForRemoval = () =>
-      this.waitContainerRemoved(currentContainer, tempName, currentContainerSpec.Id, logContainer);
-    if (stopMayHaveLanded) {
-      // A wait that answers has seen it go. One that does not says nothing either way.
-      try {
-        await waitForRemoval();
-        return true;
-      } catch {
-        // Ask for the container itself.
-      }
+  /** The hooks of the container's service, read from the compose files as an update does. */
+  override async resolveRecoveryPostStartHook(
+    container,
+    image: string | undefined,
+  ): Promise<(() => Promise<boolean>) | undefined> {
+    // The compose files of an agent's workload are on the agent's host.
+    if (this.configuration.dryrun || this.isRemoteWorkload(container)) {
+      return undefined;
     }
-    try {
-      const { State } = await readWithDeadline(currentContainer.inspect(), 'inspect');
-      if (State?.Status !== 'removing') {
-        return false;
-      }
-      await waitForRemoval();
-      return true;
-    } catch (error: unknown) {
-      return getErrorStatusCode(error) === 404;
-    }
+    const { compose, service } = await this.resolveComposeServiceContext(container, image, {
+      allowInterpolatedImage: true,
+    });
+    const definition = (compose as ComposeFileWithServices).services![service];
+    return declaresPostStartHooks(definition)
+      ? () => this.runServicePostStartHooks(container, service, definition)
+      : undefined;
   }
 
   /** The file is changed before the container, so say so when the container stayed behind. */
@@ -5576,10 +5542,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       logContainer.warn(
         `Do not refresh compose service ${service} from ${composeFile} because dry-run mode is enabled`,
       );
-      if (postPullHook) {
-        await postPullHook(getRequestedOperationId(container, options.runtimeContext) ?? '');
+      // An update lifecycle passes the hook, and its preview still pulls and gates below.
+      if (!postPullHook) {
+        return;
       }
-      return;
     }
 
     const runtimeContext = options.runtimeContext || {};
@@ -5722,6 +5688,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       } else {
         await postPullHook(operationId);
       }
+    }
+    if (this.configuration.dryrun) {
+      return;
     }
     if (forceRecreate) {
       logContainer.debug(

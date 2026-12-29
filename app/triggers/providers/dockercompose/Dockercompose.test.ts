@@ -4769,15 +4769,22 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.0.0' } }),
     );
-    const { scanAndGateSpy, preHookSpy, postHookSpy, rollbackMonitorSpy } =
+    const { scanAndGateSpy, preHookSpy, postHookSpy, composeUpdateSpy, rollbackMonitorSpy } =
       spyOnProcessComposeHelpers(trigger);
+    // The real refresh and pre-update step, down to the hook runner and the pull.
+    preHookSpy.mockRestore();
+    composeUpdateSpy.mockRestore();
+    const hookRunSpy = vi.spyOn(trigger.hookExecutor, 'runPreUpdateHook');
+    const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
+    const createContainerSpy = vi.spyOn(trigger, 'createContainer');
 
     await trigger.processComposeFile('/opt/drydock/test/stack.yml', [container]);
 
+    expect(pullImageSpy).toHaveBeenCalledTimes(1);
+    expect(createContainerSpy).not.toHaveBeenCalled();
     // Security scanning runs even in dryrun (matches Docker behavior)
     expect(scanAndGateSpy).toHaveBeenCalledTimes(1);
-    // Pre-update hook still runs (can abort before dryrun pull)
-    expect(preHookSpy).toHaveBeenCalledTimes(1);
+    expect(hookRunSpy).not.toHaveBeenCalled();
     // Post-update hook skipped (performContainerUpdate returns false in dryrun)
     expect(postHookSpy).not.toHaveBeenCalled();
     // Rollback monitoring does not start because runtime update returns false in dryrun

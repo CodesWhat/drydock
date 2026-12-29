@@ -500,7 +500,7 @@ describe('post_start hook inspects that never answer', () => {
 
     await vi.advanceTimersByTimeAsync(30_000);
 
-    await expect(run).resolves.toBeUndefined();
+    await expect(run).resolves.toBe(true);
     expect(mocks.recreatedContainer.exec).toHaveBeenCalledOnce();
   });
 
@@ -523,7 +523,7 @@ describe('post_start hook inspects that never answer', () => {
 
     await vi.advanceTimersByTimeAsync(30_000);
 
-    await expect(run).resolves.toBeUndefined();
+    await expect(run).resolves.toBe(true);
     expect(mocks.mockExec.inspect).toHaveBeenCalledTimes(2);
     expect(mocks.mockExec.start).toHaveBeenCalledOnce();
   });
@@ -539,5 +539,59 @@ describe('post_start hook inspects that never answer', () => {
 
     await refused;
     expect(mocks.mockExec.start).toHaveBeenCalledOnce();
+  });
+});
+
+describe('PostStartExecutor says whether the hooks ran', () => {
+  const hooks = { post_start: ['echo hello'] };
+  const run = (
+    service: { post_start?: unknown },
+    {
+      dryRun = false,
+      watcher,
+      running = true,
+    }: {
+      dryRun?: boolean;
+      watcher?: () => unknown;
+      running?: boolean;
+    } = {},
+  ) => {
+    const { recreatedContainer } = makeExecMocks();
+    recreatedContainer.inspect.mockResolvedValue({ State: { Running: running } });
+    const executor = new PostStartExecutor({
+      isDryRun: () => dryRun,
+      getWatcher:
+        watcher ??
+        (() => ({ dockerApi: { getContainer: vi.fn().mockReturnValue(recreatedContainer) } })),
+    });
+    return executor.runServicePostStartHooks({ name: 'web' }, 'web', service);
+  };
+
+  test('true when a hook was run', async () => {
+    await expect(run(hooks)).resolves.toBe(true);
+  });
+
+  test('true when one of them was run and another was invalid', async () => {
+    await expect(run({ post_start: [{ user: 'root' }, 'echo hello'] })).resolves.toBe(true);
+  });
+
+  test.each([
+    ['in dry-run mode', hooks, { dryRun: true }],
+    ['with no post_start', {}, {}],
+    ['with an empty list', { post_start: [] }, {}],
+    ['when every hook is invalid', { post_start: [{ user: 'root' }] }, {}],
+    [
+      'when the watcher cannot be found',
+      hooks,
+      {
+        watcher: () => {
+          throw new Error('no watcher');
+        },
+      },
+    ],
+    ['when the watcher has no Docker API', hooks, { watcher: () => ({}) }],
+    ['when the container is stopped', hooks, { running: false }],
+  ])('false %s', async (_when, service, options) => {
+    await expect(run(service, options)).resolves.toBe(false);
   });
 });

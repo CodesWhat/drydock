@@ -27,7 +27,13 @@ import {
   type UpgradeRequest,
   writeUpgradeError,
 } from '../ws-upgrade-utils.js';
-import { detectDockerLogFormat, isLocalDockerWatcherApi, parseSinceQueryParam } from './logs.js';
+import {
+  asksForNoLogStream,
+  detectDockerLogFormat,
+  isLocalDockerWatcherApi,
+  NO_LOG_STREAM_MESSAGE,
+  parseSinceQueryParam,
+} from './logs.js';
 
 const STREAM_ROUTE_PATTERN = /^\/api(?:\/v1)?\/containers\/([^/]+)\/logs\/stream$/;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -88,6 +94,8 @@ interface ContainerLogStreamGatewayDependencies {
               since?: string | number;
               follow?: boolean;
               timestamps?: boolean;
+              stdout?: boolean;
+              stderr?: boolean;
             },
             handlers: ContainerLogStreamHandlers,
           ) => ContainerLogStreamHandle;
@@ -399,6 +407,8 @@ function streamEdgeAgentLogsToWebSocket({
     handle = agent.edgeAdapter.streamContainerLogs(
       container.id,
       {
+        stdout: query.stdout,
+        stderr: query.stderr,
         tail: query.tail,
         since: query.since,
         follow: query.follow,
@@ -622,6 +632,24 @@ async function streamContainerLogsToWebSocket({
   viewer.onGone(cleanup);
 }
 
+/** Why an upgrade with an allowed origin and a readable session is still refused. */
+function getAdmissionRejection(
+  rateLimited: boolean,
+  authenticated: boolean,
+  query: ParsedContainerLogStreamQuery,
+): [statusCode: number, message: string] | undefined {
+  if (rateLimited) {
+    return [429, 'Too Many Requests'];
+  }
+  if (!authenticated) {
+    return [401, 'Unauthorized'];
+  }
+  if (asksForNoLogStream(query)) {
+    return [400, NO_LOG_STREAM_MESSAGE];
+  }
+  return undefined;
+}
+
 export function createContainerLogStreamGateway(
   dependencies: ContainerLogStreamGatewayDependencies,
 ) {
@@ -676,12 +704,13 @@ export function createContainerLogStreamGateway(
         anonymousAuthActive: registry.isAnonymousAuthenticationActive(),
       });
       const rateLimitKey = getRateLimitKey(upgradeRequest, identityAuthenticated);
-      if (isRateLimited(rateLimitKey)) {
-        writeUpgradeError(socket, 429, 'Too Many Requests');
-        return;
-      }
-      if (!gateAuthenticated) {
-        writeUpgradeError(socket, 401, 'Unauthorized');
+      const rejection = getAdmissionRejection(
+        isRateLimited(rateLimitKey),
+        gateAuthenticated,
+        parsedRequest.query,
+      );
+      if (rejection) {
+        writeUpgradeError(socket, ...rejection);
         return;
       }
 

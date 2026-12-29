@@ -186,6 +186,95 @@ describe('ContainerLogs', () => {
     expect(mocks.handle.update).toHaveBeenCalled();
   });
 
+  describe('with both stream toggles off', () => {
+    async function mountWithBothOff() {
+      const wrapper = mountComponent();
+      mocks.getLatestOptions()?.onStatus?.('connected');
+      for (const type of ['stdout', 'stderr'] as const) {
+        mocks.getLatestOptions()?.onMessage({
+          type,
+          ts: '2026-03-15T00:00:10Z',
+          displayTs: '00:00:10',
+          line: `${type} line`,
+        });
+      }
+      await toggle(wrapper, 'stderr');
+      mocks.handle.update.mockClear();
+      await toggle(wrapper, 'stdout');
+      return wrapper;
+    }
+
+    async function toggle(wrapper: ReturnType<typeof mountComponent>, label: string) {
+      const button = wrapper.findAll('button').find((candidate) => candidate.text() === label);
+      await button?.trigger('click');
+    }
+
+    it('keeps the connection and its status and hides every line', async () => {
+      const wrapper = await mountWithBothOff();
+
+      expect(mocks.handle.update).not.toHaveBeenCalled();
+      expect(mocks.handle.close).not.toHaveBeenCalled();
+      expect(mocks.createConnection).toHaveBeenCalledTimes(1);
+      expect(wrapper.text()).toContain('Live');
+      expect(wrapper.text()).not.toContain('stdout line');
+      expect(wrapper.text()).not.toContain('stderr line');
+      wrapper.unmount();
+    });
+
+    it('updates the stream with the chosen streams once one is turned back on', async () => {
+      const wrapper = await mountWithBothOff();
+
+      await toggle(wrapper, 'stderr');
+
+      expect(mocks.handle.update).toHaveBeenCalledTimes(1);
+      expect(mocks.handle.update).toHaveBeenCalledWith(
+        expect.objectContaining({ stdout: false, stderr: true, since: 1773532810 }),
+      );
+      expect(wrapper.text()).toContain('stderr line');
+      wrapper.unmount();
+    });
+
+    it.each(['tail size', 'container'])(
+      'asks for both streams when the %s changes, and still hides the lines',
+      async (change) => {
+        const wrapper = await mountWithBothOff();
+
+        if (change === 'container') {
+          await wrapper.setProps({ containerId: 'container-2' });
+        } else {
+          await wrapper.find('select').setValue('500');
+        }
+        mocks.getLatestOptions()?.onMessage({
+          type: 'stdout',
+          ts: '2026-03-15T00:00:20Z',
+          displayTs: '00:00:20',
+          line: 'later line',
+        });
+        await nextTick();
+
+        expect(mocks.createConnection).toHaveBeenCalledTimes(2);
+        expect(mocks.getLatestOptions()?.query).toMatchObject({ stdout: true, stderr: true });
+        expect(wrapper.text()).not.toContain('later line');
+        wrapper.unmount();
+      },
+    );
+
+    it('disables the download', async () => {
+      const wrapper = await mountWithBothOff();
+      const download = wrapper.get('[data-test="container-log-download"]');
+
+      expect(download.attributes('disabled')).toBeDefined();
+      expect(download.classes()).toContain('opacity-50');
+      await download.trigger('click');
+      expect(mocks.downloadLogs).not.toHaveBeenCalled();
+
+      await toggle(wrapper, 'stdout');
+      expect(download.attributes('disabled')).toBeUndefined();
+      expect(download.classes()).not.toContain('opacity-50');
+      wrapper.unmount();
+    });
+  });
+
   it('supports regex search, match navigation, and pause/resume controls', async () => {
     const wrapper = mountComponent();
     const latestOptions = mocks.getLatestOptions();

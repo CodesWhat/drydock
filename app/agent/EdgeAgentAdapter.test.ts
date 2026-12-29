@@ -1413,6 +1413,44 @@ describe('EdgeAgentAdapter — requestContainerLogs', () => {
     expect((error as Error).message).toBe('boom');
   });
 
+  test.each([
+    [{}, {}],
+    [{ stdout: true, stderr: true }, {}],
+    [{ stdout: false, stderr: true }, { stdout: false }],
+    [{ stdout: true, stderr: false }, { stderr: false }],
+  ])('puts only the streams left out by %o on both log request frames', (streams, sent) => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+    const handlers = { onChunk: vi.fn(), onEnd: vi.fn(), onError: vi.fn() };
+
+    adapter.requestContainerLogs('c1', { tail: 5, ...streams }).catch(() => {});
+    const oneShot = ws.sentMessages.at(-1) as string;
+    adapter.streamContainerLogs('c1', { tail: 5, ...streams }, handlers);
+    const live = ws.sentMessages.at(-1) as string;
+    const requestIdOf = (frame: string) =>
+      (JSON.parse(frame) as { data: { requestId: string } }).data.requestId;
+
+    expect(oneShot).toBe(
+      JSON.stringify({
+        type: 'dd:container_log_request',
+        data: { containerId: 'c1', requestId: requestIdOf(oneShot), tail: 5, ...sent },
+      }),
+    );
+    expect(live).toBe(
+      JSON.stringify({
+        type: 'dd:container_log_request',
+        data: {
+          containerId: 'c1',
+          requestId: requestIdOf(live),
+          tail: 5,
+          ...sent,
+          follow: true,
+          stream: true,
+        },
+      }),
+    );
+  });
+
   test('requestContainerLogs rejects after 30s timeout', async () => {
     vi.useFakeTimers();
     const { adapter } = createAdapter();

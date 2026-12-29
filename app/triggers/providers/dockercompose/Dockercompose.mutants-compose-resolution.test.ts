@@ -187,7 +187,7 @@ describe('Dockercompose mutation hardening: configuration and compose file resol
       trigger.configuration = undefined;
       await expect(
         trigger.runServicePostStartHooks({ name: 'web', watcher: 'local' }, 'web', {}),
-      ).resolves.toBeUndefined();
+      ).resolves.toBe(false);
     });
   });
 

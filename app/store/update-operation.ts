@@ -2047,7 +2047,8 @@ export interface OperationOutcomeSummary {
 /**
  * Terminal status to outcome. `expired` (a stale active row swept by the TTL) and
  * `skipped-dependency` (never started) are not update outcomes and stay out of the
- * counts, as do the active `queued` and `in-progress` rows.
+ * counts, as do the active `queued` and `in-progress` rows. A dry run or a staged
+ * write ends `succeeded` but replaced no container, so the query leaves it out too.
  */
 const OPERATION_OUTCOME_BY_STATUS: Readonly<Record<string, keyof OperationOutcomeCounts>> = {
   succeeded: 'applied',
@@ -2065,6 +2066,7 @@ const UPDATE_OPERATION_OUTCOMES_BY_DAY_SQL = `SELECT date(COALESCE(completed_at,
   status, agent, COUNT(*) AS n
 FROM update_operations
 WHERE status IN ('succeeded', 'failed', 'rolled-back')
+  AND phase NOT IN ('dryrun', 'staged')
   AND updated_at >= ?
   AND COALESCE(completed_at, updated_at) >= ?
 GROUP BY day, status, agent`;

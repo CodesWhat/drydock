@@ -409,7 +409,7 @@ describe('OpenAPI document', () => {
     });
     expect(openApiDocument.paths['/api/v1/containers/{id}/rollback'].post.responses[409]).toEqual(
       errorResponse(
-        'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+        'Rollback refused and nothing changed. For example, the only compatible update action is in dry-run mode, or the backup came from a Portainer action, which does not support manual rollback.',
       ),
     );
     expect(openApiDocument.paths['/api/v1/containers/{id}/rollback'].post.responses[403]).toEqual(

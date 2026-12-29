@@ -51,6 +51,8 @@ import { scoped } from './route-scopes.js';
 const log = logger.child({ component: 'backup' });
 const PORTAINER_ROLLBACK_UNSUPPORTED_ERROR =
   'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.';
+const DRY_RUN_ROLLBACK_UNSUPPORTED_ERROR =
+  "This container's update action is in dry-run mode, so it can't be rolled back. Turn off DRYRUN on the action to roll back.";
 
 function isPortainerOriginatedBackup(backup: { triggerName?: string }): boolean {
   return typeof backup.triggerName === 'string' && /(^|\.)portainer\./i.test(backup.triggerName);
@@ -264,10 +266,24 @@ async function rollbackContainer(req: Request, res: Response) {
     sendErrorResponse(res, 409, PORTAINER_ROLLBACK_UNSUPPORTED_ERROR);
     return;
   }
-  const trigger = findDockerTriggerForContainer(triggers, container, {
+  // A dry-run action must change nothing, and a Compose one would rewrite the file
+  // and leave the container running, so only a live action can roll back.
+  const liveTriggers = Object.fromEntries(
+    Object.entries(triggers).filter(
+      ([, candidate]) => !(candidate.configuration as { dryrun?: boolean } | undefined)?.dryrun,
+    ),
+  );
+  const trigger = findDockerTriggerForContainer(liveTriggers, container, {
     triggerTypes: ['docker', 'dockercompose'],
   });
   if (!trigger) {
+    const dryRunTrigger = findDockerTriggerForContainer(triggers, container, {
+      triggerTypes: ['docker', 'dockercompose'],
+    });
+    if (dryRunTrigger) {
+      sendErrorResponse(res, 409, DRY_RUN_ROLLBACK_UNSUPPORTED_ERROR);
+      return;
+    }
     const portainerTrigger = findDockerTriggerForContainer(triggers, container, {
       triggerTypes: ['portainer'],
     });

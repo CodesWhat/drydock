@@ -117,7 +117,8 @@ Simple positional arguments and environment variable references that do not use 
 - Combined stdout and stderr output is capped at **10 KB**
 - An exit code of `0` is treated as success; any non-zero code is a failure
 - If a hook exceeds its timeout, it is killed and treated as a failure (exit code 1)
-- Hooks are NOT executed during [self-update](/docs/configuration/self-update)
+- A [self-update](/docs/configuration/self-update) runs `dd.hook.pre` and never `dd.hook.post`
+- A [dry run](/docs/configuration/actions#dry-run-mode) runs no hooks
 
 ## Threat model (label-sourced commands)
 
