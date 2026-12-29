@@ -374,7 +374,7 @@ type PreparedContainerUpdateExecution = {
   tempName: string;
   wasRunning: boolean;
   shouldHealthGate: boolean;
-  healthGateTimeoutMs?: number;
+  healthGateTimeoutMs: number;
   operationId: string;
   builtImage?: BuiltImageExecution;
   /** Compose inline config files read out of the old container, for the replacement. */
@@ -1779,9 +1779,8 @@ class ContainerUpdateExecutor {
     const wasRunning = currentContainerSpec.State.Running;
     const rollbackConfig = this.getRollbackConfig(container);
     const shouldHealthGate = wasRunning && this.hasHealthcheckConfigured(currentContainerSpec);
-    // A new build decides for itself once it is created, so it needs the timeout either way.
-    const healthGateTimeoutMs =
-      shouldHealthGate || builtImage ? getHealthGateTimeoutMs(rollbackConfig) : undefined;
+    // The replacement can turn the gate on, so the timeout is needed either way.
+    const healthGateTimeoutMs = getHealthGateTimeoutMs(rollbackConfig);
 
     // The row was queued with the build marker, which this container copy does not carry.
     const buildRecreate =
@@ -2041,10 +2040,7 @@ class ContainerUpdateExecutor {
         throw new Error('The replacement container configuration could not be read');
       }
       builtImage.replacementId = builtContainer.Id;
-      // A build can add or drop a healthcheck, so the old container's says nothing here.
-      preparedExecution.shouldHealthGate =
-        preparedExecution.wasRunning &&
-        this.hasHealthcheckConfigured({ Config: builtContainer.Config } as ContainerSpecLike);
+      this.decideHealthGate(preparedExecution, builtContainer.Config);
     }
 
     // Between create and start, while the old container still exists.
@@ -2056,7 +2052,12 @@ class ContainerUpdateExecutor {
 
     const newContainerId =
       builtImage?.replacementId ??
-      (await this.getContainerIdBestEffort(newContainer, preparedExecution.oldName, logContainer));
+      (await this.getContainerIdBestEffort(
+        newContainer,
+        preparedExecution.oldName,
+        logContainer,
+        (config) => this.decideHealthGate(preparedExecution, config),
+      ));
     updateOperationStore.updateOperation(preparedExecution.operationId, {
       phase: 'new-created',
       newContainerId,
@@ -2074,13 +2075,28 @@ class ContainerUpdateExecutor {
     return newContainer;
   }
 
+  /** A new image can add or drop a healthcheck. Unread, the old container's answer stands. */
+  private decideHealthGate(
+    preparedExecution: PreparedContainerUpdateExecution,
+    replacementConfig: unknown,
+  ) {
+    if (replacementConfig) {
+      preparedExecution.shouldHealthGate =
+        preparedExecution.wasRunning &&
+        this.hasHealthcheckConfigured({ Config: replacementConfig } as ContainerSpecLike);
+    }
+  }
+
   private async getContainerIdBestEffort(
     container: DockerContainerHandle,
     containerName: string,
     logContainer: ContainerUpdateLogger,
+    onConfig?: (config: unknown) => void,
   ) {
     try {
-      return (await inspectWithDeadline(container))?.Id;
+      const inspection = await inspectWithDeadline(container);
+      onConfig?.(inspection?.Config);
+      return inspection?.Id;
     } catch (inspectError: unknown) {
       logContainer.warn(
         `Unable to inspect candidate container ${containerName} after creation (${getErrorMessage(

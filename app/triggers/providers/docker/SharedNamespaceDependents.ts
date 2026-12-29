@@ -7,13 +7,14 @@ import { readWithDeadline } from './docker-read-deadline.js';
 
 /**
  * Containers that borrow another container's namespace or volumes
- * (`network_mode: container:<id>` / `service:<name>`, or `volumes_from`) hold
- * a reference to the owner's container ID. Recreating the owner mints a new
- * ID, so the borrower keeps pointing at the removed container: it loses its
- * network (the namespace died with the owner and a plain restart fails with
- * "joining network namespace of container: No such container") or keeps the
- * old container's volume mounts. The borrower has to be recreated with the
- * reference rewritten to the new owner.
+ * (network, PID or IPC mode `container:<id>`, which Compose writes for
+ * `service:<name>`, or `volumes_from`) hold a reference to the owner's
+ * container ID. Recreating the owner mints a new ID, so the borrower keeps
+ * pointing at the removed container: it loses the namespace (which died with
+ * the owner, so a plain restart fails with "joining network namespace of
+ * container: No such container") or keeps the old container's volume mounts.
+ * The borrower has to be recreated with the reference rewritten to the new
+ * owner.
  */
 
 type SharedNamespaceLogger = {
@@ -21,8 +22,12 @@ type SharedNamespaceLogger = {
   warn: (message: string) => void;
 };
 
+const NAMESPACE_MODES = ['NetworkMode', 'PidMode', 'IpcMode'] as const;
+
 type HostConfigLike = {
   NetworkMode?: string;
+  PidMode?: string;
+  IpcMode?: string;
   VolumesFrom?: string[] | null;
   [key: string]: unknown;
 };
@@ -106,12 +111,14 @@ async function inspectListedContainer<T>(
   }
 }
 
-/** Every container reference in a host config: the shared namespace and each volumes_from entry. */
+/** Every container reference in a host config: the shared namespaces and each volumes_from entry. */
 function getBorrowedReferences(hostConfig: HostConfigLike | undefined): string[] {
   const references: string[] = [];
-  const namespace = getNetworkNamespaceReference(hostConfig?.NetworkMode);
-  if (namespace) {
-    references.push(namespace);
+  for (const mode of NAMESPACE_MODES) {
+    const namespace = getNetworkNamespaceReference(hostConfig?.[mode]);
+    if (namespace) {
+      references.push(namespace);
+    }
   }
   if (Array.isArray(hostConfig?.VolumesFrom)) {
     for (const entry of hostConfig.VolumesFrom) {
@@ -119,18 +126,6 @@ function getBorrowedReferences(hostConfig: HostConfigLike | undefined): string[]
     }
   }
   return references;
-}
-
-/**
- * Every reference that breaks when its owner is replaced. A shared PID or IPC
- * namespace dies with the owner too, though the cascade after an ordinary update
- * only follows the network and volumes.
- */
-function getOwnerDependentReferences(hostConfig: HostConfigLike): string[] {
-  const namespaces = [hostConfig.PidMode, hostConfig.IpcMode]
-    .map(getNetworkNamespaceReference)
-    .filter((reference): reference is string => reference !== undefined);
-  return [...getBorrowedReferences(hostConfig), ...namespaces];
 }
 
 /** Explicit recreation must never restart a borrower outside its selection. */
@@ -154,9 +149,7 @@ export async function assertNoSharedNamespaceDependents(
       throw new Error('Unable to verify dependency information for another container');
     }
     if (
-      getOwnerDependentReferences(spec.HostConfig).some((reference) =>
-        matchesContainer(reference, owner),
-      )
+      getBorrowedReferences(spec.HostConfig).some((reference) => matchesContainer(reference, owner))
     ) {
       throw new Error(
         "Build recreation is unavailable while another container shares this container's network, PID or IPC namespace, or its volumes",
@@ -182,12 +175,12 @@ export function buildFollowOwnerHostConfig(
   let borrows = false;
   const rewritten: HostConfigLike = { ...hostConfig };
 
-  const namespace = getNetworkNamespaceReference(hostConfig.NetworkMode);
-  if (namespace) {
-    const match = resolve(namespace);
+  for (const mode of NAMESPACE_MODES) {
+    const namespace = getNetworkNamespaceReference(hostConfig[mode]);
+    const match = namespace ? resolve(namespace) : undefined;
     if (match) {
       borrows = true;
-      rewritten.NetworkMode = `${NETWORK_NAMESPACE_PREFIX}${match.newId}`;
+      rewritten[mode] = `${NETWORK_NAMESPACE_PREFIX}${match.newId}`;
     }
   }
 
@@ -211,7 +204,7 @@ export function buildFollowOwnerHostConfig(
  * container that borrows its namespace or volumes, directly or through another
  * borrower, so it follows the new owner. The affected set is computed up front
  * and recreated in dependency order. Every reference a borrower holds (its
- * network and each volumes_from entry) is rewritten through one old-to-new id
+ * namespaces and each volumes_from entry) is rewritten through one old-to-new id
  * map before it is created, so a borrower of several recreated containers never
  * gets a stale id. A borrower whose own dependency failed is skipped. Failures
  * are returned and logged, never thrown: the owner's update already succeeded.

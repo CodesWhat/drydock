@@ -177,6 +177,14 @@ By default an update's image is pulled when the update runs. With `PRELOAD` set 
 - Containers excluded with `dd.action.exclude`, locally built images, containers without a Docker watcher and agent containers are never preloaded from the controller. An agent preloads on its own host when its own action sets `PRELOAD`; that state is not reported back to the controller.
 - Preload state is kept in memory, so it resets on restart. The container API reports it as `imagePreload` with `status` (`pending`, `done` or `failed`), `image`, `digest` and `updatedAt`. No `imagePreload` means none.
 
+## Health gate
+
+When a Docker action updates a running container and the new container has a healthcheck, it waits for `healthy` before it removes the old one. The new container decides whether there's a wait. Drydock reads it after creating it, so a `HEALTHCHECK` that the new image adds is waited on, even if the old one had none, and a healthcheck the new image drops isn't waited on. A healthcheck you set on the container yourself is carried over, and a disabled one counts as none. If Drydock can't read the new container's configuration, the old container's healthcheck decides. Docker Compose and Portainer actions have no update-time health gate.
+
+## Containers that share a namespace or volumes
+
+When a Docker or Docker Compose action replaces a running container, it also recreates the containers that use its network, PID or IPC namespace (`network_mode`, `pid` or `ipc` set to `container:<name>` or `service:<name>`) or its volumes (`volumes_from`), so they follow the new container. They keep the image they were running. A container with `AutoRemove` set can't be recreated this way, so Drydock reports it for you to recreate.
+
 ## Health-gate SSE heartbeat
 
 When drydock waits for a new container to pass its health gate (images with long healthcheck intervals, like vaultwarden's 60 s check), the UI receives no SSE events between the `health-gate` phase (start of wait) and `health-gate-passed` (end of wait). The health-gate heartbeat fixes this by re-emitting the same `health-gate` phase event at a configurable interval, keeping the UI informed in near-real-time without relying on REST reconciliation.
@@ -230,7 +238,7 @@ A restart policy can hide a crash, because Docker reports a restarting container
 
 A failed inspect is logged and tolerated, since Drydock can't prove the container died, and fields the Docker API leaves out (some proxies and Podman) are ignored. Containers that pass the check continue to the health gate as normal. Differences by action:
 
-- **Docker Compose** restores the previous container when the check fails. `post_start` hooks run right after start, before the check, and run again on a restored container. Containers that borrow the service's network or volumes are pointed at the restored container. Services that were stopped stay stopped and aren't checked. There's no health gate on this path. Every container that is recreated adds the grace period to the update.
+- **Docker Compose** restores the previous container when the check fails. `post_start` hooks run right after start, before the check, and run again on a restored container. Containers that borrow the service's network, PID or IPC namespace or volumes are pointed at the restored container. Services that were stopped stay stopped and aren't checked. There's no health gate on this path. Every container that is recreated adds the grace period to the update.
 - **Portainer** lists the service again after the grace period and expects the same containers to still be running. It reads restart counts when the Docker API allows inspect. If the containers changed or restarted it keeps waiting until `REDEPLOYTIMEOUT`, then restores the previous stack. The waits end at that timeout, and a listing that fails is retried until then. A redeploy picked up again after a Drydock restart is checked the same way.
 - **Self-update** checks containers without a `HEALTHCHECK` before it removes the old one. There a failed inspect is retried, and if it keeps failing the old container is restored. The grace period is capped at a quarter of the helper completion timeout, and the check stops early enough to leave time for the rollback. The helper for an infrastructure container runs the same image as the Drydock that starts it, even if the tag has moved since.
 

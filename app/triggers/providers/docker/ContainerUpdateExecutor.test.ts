@@ -2226,6 +2226,127 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
+  describe('health gate decided by the replacement', () => {
+    function setup({ oldHealthcheck, replacement, running = true, executorOverrides = {} }) {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({
+          State: { Running: running },
+          Config: {
+            Image: 'ghcr.io/acme/web:1.0.0',
+            ...(oldHealthcheck ? { Healthcheck: { Test: ['CMD', 'true'] } } : {}),
+          },
+        }),
+      });
+      context.newContainer.inspect.mockResolvedValue({ Id: 'new-container-id', ...replacement });
+      const executor = createExecutor({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        hasHealthcheckConfigured: Docker.prototype.hasHealthcheckConfigured,
+        ...executorOverrides,
+      });
+      return {
+        context,
+        executor,
+        execute: () => executor.execute(context, createContainer(), createLog()),
+      };
+    }
+
+    test.each([
+      ['CMD', ['CMD', 'false']],
+      ['CMD-SHELL', ['CMD-SHELL', 'exit 1']],
+    ])('gates a %s healthcheck that only the replacement has', async (_name, Test) => {
+      const harness = setup({
+        oldHealthcheck: false,
+        replacement: { Config: { Healthcheck: { Test } } },
+      });
+
+      await expect(harness.execute()).resolves.toBe(true);
+
+      // Counted first: formatting a matcher calls the handle's inspect() again.
+      expect(harness.context.newContainer.inspect).toHaveBeenCalledTimes(1);
+      expect(harness.executor.waitForContainerHealthy).toHaveBeenCalledWith(
+        harness.context.newContainer,
+        'web',
+        expect.anything(),
+        120_000,
+      );
+      expect(mockUpdateOperation).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({ phase: 'health-gate-passed' }),
+      );
+    });
+
+    test('keeps the old container when a newly added healthcheck fails', async () => {
+      const harness = setup({
+        oldHealthcheck: false,
+        replacement: { Config: { Healthcheck: { Test: ['CMD', 'false'] } } },
+        executorOverrides: {
+          waitForContainerHealthy: vi.fn().mockRejectedValue(new Error('reported unhealthy')),
+        },
+      });
+
+      await expect(harness.execute()).rejects.toThrow('reported unhealthy');
+
+      expect(harness.executor.removeContainer).not.toHaveBeenCalled();
+    });
+
+    test('gives a newly added healthcheck the rollback window', async () => {
+      const harness = setup({
+        oldHealthcheck: false,
+        replacement: { Config: { Healthcheck: { Test: ['CMD', 'true'] } } },
+        executorOverrides: {
+          getRollbackConfig: vi.fn(() => ({ autoRollback: true, rollbackWindow: 300_000 })),
+        },
+      });
+
+      await harness.execute();
+
+      expect(harness.executor.waitForContainerHealthy).toHaveBeenCalledWith(
+        harness.context.newContainer,
+        'web',
+        expect.anything(),
+        300_000,
+      );
+    });
+
+    test.each([
+      ['no healthcheck', {}],
+      ['a disabled healthcheck', { Healthcheck: { Test: ['NONE'] } }],
+      ['an empty healthcheck', { Healthcheck: { Test: [] } }],
+    ])('does not gate a replacement with %s', async (_name, Config) => {
+      const harness = setup({ oldHealthcheck: true, replacement: { Config } });
+
+      await expect(harness.execute()).resolves.toBe(true);
+
+      expect(harness.executor.waitForContainerHealthy).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      [true, 1],
+      [false, 0],
+    ])(
+      'keeps the old answer (%s) when the replacement has no readable config',
+      async (oldHealthcheck, gated) => {
+        const harness = setup({ oldHealthcheck, replacement: {} });
+
+        await expect(harness.execute()).resolves.toBe(true);
+
+        expect(harness.executor.waitForContainerHealthy).toHaveBeenCalledTimes(gated);
+      },
+    );
+
+    test('does not gate a stopped container', async () => {
+      const harness = setup({
+        oldHealthcheck: false,
+        running: false,
+        replacement: { Config: { Healthcheck: { Test: ['CMD', 'true'] } } },
+      });
+
+      await expect(harness.execute()).resolves.toBe(true);
+
+      expect(harness.executor.waitForContainerHealthy).not.toHaveBeenCalled();
+    });
+  });
+
   test('execute passes rollback window to health gate when auto-rollback is enabled', async () => {
     const context = createContext({
       currentContainerSpec: createCurrentContainerSpec({

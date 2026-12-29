@@ -71,6 +71,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- A Docker action update now decides its health gate from the new container. A new image that adds a failing `HEALTHCHECK` is rolled back instead of being reported as updated, and one that drops its `HEALTHCHECK` is no longer rolled back after waiting for a health status that never comes.
+- After a Docker or Docker Compose update, containers that share the replaced container's PID or IPC namespace are recreated to follow the new one, like containers that share its network or volumes. Before, they kept pointing at the removed container.
 - The update dialog on the Security page takes keyboard focus when it opens, keeps Tab inside and gives focus back when it closes. On the Approvals page, row shortcuts no longer act on the row behind an open dialog. After you confirm an action such as Stop, focus returns to its button once the action finishes.
 - A Docker daemon or socket proxy that accepts a request and never answers no longer leaves an update stuck before it touches the old container, blocking later ones. If the update needs the answer it fails with a message naming the read and the old container keeps running, otherwise it warns and goes on. A stalled image export fails the security scan. While a scanner worker's database can't be checked, earlier scan results are no longer reused.
 - A failed cleanup of old update history no longer makes a saved update look like an error or drops its notifications and audit row, and the dashboard no longer pairs an image ID with a registry tag while an update or recreation is running.

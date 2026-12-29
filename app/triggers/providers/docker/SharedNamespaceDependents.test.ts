@@ -46,6 +46,38 @@ describe('buildFollowOwnerHostConfig', () => {
       ),
     ).toEqual({ VolumesFrom: [`${NEW_ID}:ro`, 'vpn:rw', 'other'] });
   });
+
+  test.each(['PidMode', 'IpcMode'])('repoints a %s reference by id or by name', (mode) => {
+    for (const reference of [OLD_ID, OLD_ID.slice(0, 12), 'vpn']) {
+      expect(
+        buildFollowOwnerHostConfig({ [mode]: `container:${reference}` }, resolveOwner),
+      ).toEqual({ [mode]: `container:${NEW_ID}` });
+    }
+  });
+
+  test('repoints every namespace borrowed at once', () => {
+    const borrowed = `container:${OLD_ID}`;
+    const followed = `container:${NEW_ID}`;
+    expect(
+      buildFollowOwnerHostConfig(
+        { NetworkMode: borrowed, PidMode: borrowed, IpcMode: borrowed },
+        resolveOwner,
+      ),
+    ).toEqual({ NetworkMode: followed, PidMode: followed, IpcMode: followed });
+  });
+
+  test.each([
+    { IpcMode: 'shareable' },
+    { IpcMode: 'private' },
+    { IpcMode: 'host' },
+    { PidMode: 'host' },
+    { PidMode: '', IpcMode: '' },
+  ])('does not take %o for a reference', (hostConfig) => {
+    const resolve = vi.fn(() => ({ kind: 'id' as const, newId: NEW_ID }));
+
+    expect(buildFollowOwnerHostConfig(hostConfig, resolve)).toBeUndefined();
+    expect(resolve).not.toHaveBeenCalled();
+  });
 });
 
 type Spec = SharedNamespaceContainerSpec;
@@ -122,6 +154,74 @@ describe('recreateSharedNamespaceDependents', () => {
       ['/sidecar', { VolumesFrom: ['vpn'] }],
     ]);
     expect(log.info).toHaveBeenCalledWith(expect.stringContaining('Recreate app'));
+  });
+
+  test.each(['PidMode', 'IpcMode'])('recreates a container borrowing through %s', async (mode) => {
+    const api = createApi({
+      [NEW_ID]: owner,
+      d1: { Id: 'd1', Name: '/app', HostConfig: { [mode]: `container:${OLD_ID}` } },
+      d2: { Id: 'd2', Name: '/unrelated', HostConfig: { PidMode: 'host', IpcMode: 'private' } },
+    });
+    const calls: Array<[string, unknown]> = [];
+
+    await recreateSharedNamespaceDependents({
+      dockerApi: api,
+      previousContainerId: OLD_ID,
+      containerName: 'vpn',
+      logContainer: createLog(),
+      recreateDependent: createRecreate(api, calls),
+    });
+
+    expect(calls).toEqual([['/app', { [mode]: `container:${NEW_ID}` }]]);
+  });
+
+  test('orders and rewrites namespaces borrowed from different owners', async () => {
+    const api = createApi({
+      [NEW_ID]: owner,
+      // Listed first, so it has to wait for both containers it borrows from.
+      leaf: {
+        Id: 'leaf',
+        Name: '/leaf',
+        HostConfig: {
+          NetworkMode: `container:${OLD_ID}`,
+          PidMode: 'container:pid-owner',
+          IpcMode: 'container:ipc-owner',
+        },
+      },
+      pid: {
+        Id: 'pid-owner',
+        Name: '/pid',
+        HostConfig: { PidMode: `container:${OLD_ID}` },
+      },
+      ipc: {
+        Id: 'ipc-owner',
+        Name: '/ipc',
+        HostConfig: { IpcMode: `container:${OLD_ID}` },
+      },
+    });
+    const calls: Array<[string, unknown]> = [];
+
+    const result = await recreateSharedNamespaceDependents({
+      dockerApi: api,
+      previousContainerId: OLD_ID,
+      containerName: 'vpn',
+      logContainer: createLog(),
+      recreateDependent: createRecreate(api, calls),
+    });
+
+    expect(result.failures).toEqual([]);
+    expect(calls).toEqual([
+      ['/pid', { PidMode: `container:${NEW_ID}` }],
+      ['/ipc', { IpcMode: `container:${NEW_ID}` }],
+      [
+        '/leaf',
+        {
+          NetworkMode: `container:${NEW_ID}`,
+          PidMode: 'container:new-pid-owner',
+          IpcMode: 'container:new-ipc-owner',
+        },
+      ],
+    ]);
   });
 
   test('recurses into borrowers of a recreated borrower with the new id', async () => {
