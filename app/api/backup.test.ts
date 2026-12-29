@@ -19,6 +19,7 @@ const {
   mockServerConfiguration,
   mockInsertOperation,
   mockMarkOperationTerminal,
+  mockUpdateOperation,
 } = vi.hoisted(() => {
   const getBackupsByName = vi.fn();
   return {
@@ -40,6 +41,7 @@ const {
     mockServerConfiguration: vi.fn(),
     mockInsertOperation: vi.fn(),
     mockMarkOperationTerminal: vi.fn(),
+    mockUpdateOperation: vi.fn(),
   };
 });
 
@@ -52,6 +54,7 @@ vi.mock('../store/update-operation.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/update-operation.js')>()),
   insertOperation: mockInsertOperation,
   markOperationTerminal: mockMarkOperationTerminal,
+  updateOperation: mockUpdateOperation,
 }));
 
 vi.mock('express', () => ({
@@ -831,7 +834,7 @@ describe('Backup Router', () => {
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
         stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
         recreateContainer: vi.fn().mockResolvedValue(undefined),
-        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
+        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue(['no vpn']),
       };
       mockGetState.mockReturnValue({
         trigger: { 'docker.default': mockTrigger },
@@ -872,8 +875,15 @@ describe('Backup Router', () => {
         mockContainerSpec.Id,
         'nginx',
         expect.anything(),
-        { container, record: expect.objectContaining({ sharers: expect.any(Map) }) },
+        {
+          container,
+          record: expect.objectContaining({ sharers: expect.any(Map) }),
+          restored: true,
+        },
       );
+      expect(mockUpdateOperation).toHaveBeenCalledWith('rollback-op-1', {
+        lastError: 'dependents_recreate_failed: no vpn',
+      });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({
         message: 'Container rolled back successfully',

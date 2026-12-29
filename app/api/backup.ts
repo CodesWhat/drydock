@@ -14,6 +14,7 @@ import {
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
+  recordDependentFailures,
   startRollbackOperation,
 } from '../triggers/providers/docker/rollback-operation.js';
 import {
@@ -276,13 +277,14 @@ async function rollbackContainer(req: Request, res: Response) {
           undefined,
           rollbackRuntimeConfig,
         );
-        await trigger.recreateSharedNamespaceDependents?.(
+        const sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,
           currentContainerSpec.Id,
           container.name,
           log,
-          { container, record: sharerRecord },
+          { container, record: sharerRecord, restored: true },
         );
+        recordDependentFailures(operationId, sharerFailures);
         return true;
       },
       { bypassGlobalCap: true },

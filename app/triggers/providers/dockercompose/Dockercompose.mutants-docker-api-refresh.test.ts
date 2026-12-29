@@ -1,6 +1,7 @@
 import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import { getState } from '../../../registry/index.js';
+import * as updateOperationStore from '../../../store/update-operation.js';
 import Docker from '../docker/Docker.js';
 import Dockercompose from './Dockercompose.js';
 import {
@@ -1040,6 +1041,32 @@ describe('Dockercompose post_start hooks and restored containers', () => {
   });
 
   test.each([
+    ['its own', {}, 'op-update'],
+    ['the rollback it is part of', { rollingBack: true }, 'op-rollback'],
+  ])('records borrowers that did not follow on %s operation', async (_name, how, operationId) => {
+    vi.spyOn(trigger, 'createContainer').mockResolvedValue(
+      candidateInspecting(vi.fn().mockResolvedValue({ State: { Running: true } })) as never,
+    );
+    vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'recreateSharedNamespaceDependents').mockResolvedValue(['no vpn']);
+    const record = vi.spyOn(updateOperationStore, 'updateOperation').mockReturnValue(undefined);
+    vi.spyOn(updateOperationStore, 'getInProgressOperationByContainerId').mockReturnValue(
+      'rollingBack' in how ? ({ id: 'op-rollback' } as never) : undefined,
+    );
+
+    await trigger.updateContainerWithCompose(
+      '/opt/drydock/test/stack.yml',
+      'nginx',
+      makeContainer({ name: 'nginx', id: 'nginx-id' }),
+      'rollingBack' in how ? {} : { runtimeContext: { operationId: 'op-update' } },
+    );
+
+    expect(record).toHaveBeenCalledWith(operationId, {
+      lastError: 'dependents_recreate_failed: no vpn',
+    });
+  });
+
+  test.each([
     ['follow it', [], 'create failed'],
     ['cannot follow it', ['no vpn'], 'create failed; dependents_recreate_failed: no vpn'],
   ])('reattaches borrowers to the restored container when they %s', async (_l, failed, message) => {
@@ -1056,6 +1083,7 @@ describe('Dockercompose post_start hooks and restored containers', () => {
     expect(dependents).toHaveBeenCalledWith(mockDockerApi, 'old', 'nginx', expect.anything(), {
       container: expect.objectContaining({ name: 'nginx' }),
       record: expect.objectContaining({ sharers: expect.any(Map) }),
+      restored: true,
     });
     expect(failure.composeRollbackOutcome).toMatchObject({
       status: 'rolled-back',

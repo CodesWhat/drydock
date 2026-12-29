@@ -82,3 +82,32 @@ export function finishRollbackOperation(
     );
   }
 }
+
+/**
+ * Note on an operation which borrowers did not follow, leaving its outcome
+ * alone. A caller with no id of its own names the container whose open
+ * operation it is part of.
+ */
+export function recordDependentFailures(
+  operationId: string | undefined,
+  failures: string[] | undefined,
+  containerId?: string,
+): void {
+  if (!failures?.length) {
+    return;
+  }
+  try {
+    const id =
+      operationId ??
+      (containerId
+        ? updateOperationStore.getInProgressOperationByContainerId(containerId)?.id
+        : undefined);
+    if (id) {
+      updateOperationStore.updateOperation(id, {
+        lastError: `dependents_recreate_failed: ${failures.join('; ')}`,
+      });
+    }
+  } catch {
+    // Only a record of what happened; the active-TTL sweep may have closed the row.
+  }
+}

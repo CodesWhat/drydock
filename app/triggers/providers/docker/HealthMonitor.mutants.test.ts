@@ -9,6 +9,7 @@ const {
   mockGetAuditCounter,
   mockWithLocks,
   mockStartOperation,
+  mockRecordDependentFailures,
   mockFinishOperation,
 } = vi.hoisted(() => ({
   mockInsertAudit: vi.fn(),
@@ -17,6 +18,7 @@ const {
   mockGetAuditCounter: vi.fn(),
   mockWithLocks: vi.fn(),
   mockStartOperation: vi.fn(),
+  mockRecordDependentFailures: vi.fn(),
   mockFinishOperation: vi.fn(),
 }));
 
@@ -30,6 +32,7 @@ vi.mock('../../../prometheus/audit.js', () => ({ getAuditCounter: mockGetAuditCo
 vi.mock('./rollback-operation.js', () => ({
   startRollbackOperation: mockStartOperation,
   finishRollbackOperation: mockFinishOperation,
+  recordDependentFailures: mockRecordDependentFailures,
 }));
 vi.mock('../../../updates/update-locks.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../updates/update-locks.js')>();
@@ -65,7 +68,7 @@ function createTrigger(overrides: Record<string, unknown> = {}) {
   return {
     pullRollbackImage: vi.fn().mockResolvedValue(undefined),
     getCurrentContainer: vi.fn().mockResolvedValue({ id: 'current' }),
-    inspectContainer: vi.fn().mockResolvedValue({ Id: 'abc123', State: { Running: true } }),
+    inspectContainer: vi.fn().mockResolvedValue({ Id: 'container-123', State: { Running: true } }),
     stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
     recreateContainer: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -390,7 +393,7 @@ describe('HealthMonitor restored-container check', () => {
     const trigger = createTrigger({
       inspectContainer: vi
         .fn()
-        .mockResolvedValueOnce({ Id: 'abc123', State: { Running: false } })
+        .mockResolvedValueOnce({ Id: 'container-123', State: { Running: false } })
         .mockResolvedValueOnce({}),
     });
     const { abortController } = start({
@@ -405,6 +408,46 @@ describe('HealthMonitor restored-container check', () => {
         details: 'Auto-rollback failed: restored container web is not running after the rollback',
       }),
     );
+    abortController.abort();
+  });
+});
+
+describe('a container recreated while its rollback waited', () => {
+  test('is left alone, with no operation opened', async () => {
+    const trigger = createTrigger({
+      inspectContainer: vi.fn().mockResolvedValue({ Id: 'recreated', State: { Running: true } }),
+    });
+    const log = createLog();
+    const { abortController } = start({
+      inspect: vi.fn().mockResolvedValue(UNHEALTHY),
+      trigger,
+      log,
+    });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(trigger.recreateContainer).not.toHaveBeenCalled();
+    expect(mockStartOperation).not.toHaveBeenCalled();
+    expect(mockInsertAudit).not.toHaveBeenCalled();
+    expect(log.info).toHaveBeenCalledWith(
+      'Auto-rollback of container web skipped: it has been recreated since it was monitored',
+    );
+    abortController.abort();
+  });
+});
+
+describe('sharers that did not follow a rollback', () => {
+  test('are recorded on its operation', async () => {
+    const trigger = createTrigger({
+      recreateSharedNamespaceDependents: vi.fn().mockResolvedValue(['Unable to recreate db (x)']),
+    });
+    const { abortController } = start({ inspect: vi.fn().mockResolvedValue(UNHEALTHY), trigger });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mockRecordDependentFailures).toHaveBeenCalledWith('op-1', ['Unable to recreate db (x)']);
+    expect(mockFinishOperation).toHaveBeenCalledWith('op-1', {});
     abortController.abort();
   });
 });

@@ -13,7 +13,11 @@ import {
 } from './created-container-candidate.js';
 import { readWithDeadline } from './docker-read-deadline.js';
 import { announceRollbackOutcome } from './rollback-events.js';
-import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
+import {
+  finishRollbackOperation,
+  recordDependentFailures,
+  startRollbackOperation,
+} from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
 import { recordSharedNamespaceSharers, type SharerFollowUp } from './SharedNamespaceDependents.js';
 
@@ -79,7 +83,7 @@ interface TriggerInstanceLike {
     containerName: string,
     log: LoggerLike,
     followUp?: SharerFollowUp<ContainerRef>,
-  ): Promise<unknown>;
+  ): Promise<string[] | undefined>;
   /**
    * Same post-pull identity binder the update path and the manual rollback
    * API (`app/util/backup.ts`) use, exposed here so auto-rollback can resolve
@@ -399,6 +403,14 @@ async function runRollback(context: RollbackContext): Promise<void> {
     }
 
     const currentContainerSpec = await triggerInstance.inspectContainer(currentContainer, log);
+    // A dependency's update can recreate this container while the rollback waits
+    // for the lock. The lookup then finds the replacement, which never failed.
+    if ((currentContainerSpec as { Id: string }).Id !== containerRef.id) {
+      log.info(
+        `Auto-rollback of container ${containerName} skipped: it has been recreated since it was monitored`,
+      );
+      return;
+    }
     // Opened just before the container is stopped: state alerts hold off while
     // an operation covers the container, so Drydock's own stop isn't reported.
     operationId = startRollbackOperation(containerRef, {
@@ -440,13 +452,14 @@ async function runRollback(context: RollbackContext): Promise<void> {
     if (wasRunning) {
       await assertRestoredContainerRunning(context, containerName);
     }
-    await triggerInstance.recreateSharedNamespaceDependents?.(
+    const sharerFailures = await triggerInstance.recreateSharedNamespaceDependents?.(
       dockerApi,
       (currentContainerSpec as { Id: string }).Id,
       containerName,
       log,
-      { container: containerRef, record: sharerRecord },
+      { container: containerRef, record: sharerRecord, restored: true },
     );
+    recordDependentFailures(operationId, sharerFailures);
 
     recordUpdateRollback(
       {

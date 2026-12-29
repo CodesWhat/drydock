@@ -119,6 +119,7 @@ function createRecreate(api: ReturnType<typeof createApi>, calls: Array<[string,
       Id: `new-${spec.Id}`,
       HostConfig: hostConfig as Spec['HostConfig'],
     });
+    return { id: `new-${spec.Id}` };
   });
 }
 
@@ -541,7 +542,12 @@ describe('a recreated dependent that cannot be read back', () => {
     vi.useFakeTimers();
     const api = createApi({
       [NEW_ID]: owner,
-      d1: { Id: 'd1', Name: '/app', HostConfig: { NetworkMode: `container:${OLD_ID}` } },
+      d1: {
+        Id: 'd1',
+        Name: '/app',
+        HostConfig: { NetworkMode: `container:${OLD_ID}` },
+        State: { Running: true },
+      },
     });
     const inspect = api.getContainer.getMockImplementation()!;
     let recreated = false;
@@ -556,9 +562,11 @@ describe('a recreated dependent that cannot be read back', () => {
       logContainer: createLog(),
       recreateDependent: vi.fn(async () => {
         recreated = true;
+        return { id: 'new-d1' };
       }),
     });
-    await vi.advanceTimersByTimeAsync(30_000);
+    // Three tries of 30 s each.
+    await vi.advanceTimersByTimeAsync(91_000);
 
     await expect(pending).resolves.toMatchObject({
       failures: [expect.stringContaining('did not answer within 30000ms')],
@@ -630,6 +638,7 @@ function createStartingRecreate(api: ReturnType<typeof createApi>, down: string[
           (spec.State?.Running === true || spec.startAfterRecreate === true),
       },
     });
+    return { id: `new-${spec.Id}` };
   });
 }
 
@@ -999,6 +1008,20 @@ describe('a sharer that is this Drydock', () => {
         { ...up, Config: { Image: 'registry.local/tools/updater:1', Hostname: SELF_HOST } },
       ),
     ],
+    [
+      'its environment is that of a Drydock image, on a renamed one',
+      sharer(
+        'self',
+        { NetworkMode: borrowed },
+        {
+          ...up,
+          Config: {
+            Image: 'registry.local/dd:1',
+            Env: ['PATH=/bin', 'WORKDIR=/home/node/app', 'DD_VERSION=1.10.0'],
+          },
+        },
+      ),
+    ],
   ];
 
   const stack = (self: Spec) => ({
@@ -1006,10 +1029,11 @@ describe('a sharer that is this Drydock', () => {
     behind: sharer('behind', { NetworkMode: `container:${self.Id}` }),
     other: sharer('other', { IpcMode: borrowed }),
     // On the owner's network, so its hostname is the owner's and says nothing about it.
+    // Datadog has its users set DD_VERSION on their own containers.
     neighbour: sharer(
       'neighbour',
       { NetworkMode: borrowed },
-      { ...up, Config: { Image: 'nginx:1', Hostname: SELF_HOST } },
+      { ...up, Config: { Image: 'nginx:1', Hostname: SELF_HOST, Env: ['DD_VERSION=2.0'] } },
     ),
   });
 
@@ -1135,6 +1159,211 @@ describe('a chain of sharers, and sharers stopped during the update', () => {
     const replaced = vi.fn();
 
     await follow(api, createStartingRecreate(api), undefined, replaced);
+
+    expect(replaced).toHaveBeenCalledWith('net', 'new-net');
+  });
+});
+
+describe('sharers watched after they are started', () => {
+  const restartedOwner = oldOwner({ State: { Running: true, StartedAt: AFTER } });
+  const dies = { State: { Running: false, ExitCode: 1, StartedAt: AFTER } };
+  const loops = {
+    State: { Running: true, Restarting: true, ExitCode: 1, StartedAt: AFTER },
+    RestartCount: 3,
+  };
+
+  /** What inspecting `id` answers from `afterMs` on. */
+  function later(api: ReturnType<typeof createApi>, id: string, change: object, afterMs: number) {
+    setTimeout(() => api.specs.set(id, { ...api.specs.get(id)!, ...change }), afterMs);
+  }
+  const watch = (api: unknown, recreateDependent: unknown, onReplaced?: () => void) =>
+    recreateSharedNamespaceDependents({
+      dockerApi: api as never,
+      previousContainerId: OLD_ID,
+      containerName: 'vpn',
+      logContainer: createLog(),
+      recreateDependent: recreateDependent as never,
+      graceMs: 1000,
+      onReplaced,
+    });
+  const rewatch = (api: unknown) =>
+    restartSharedNamespaceSharers({
+      dockerApi: api,
+      ownerId: OLD_ID,
+      containerName: 'vpn',
+      logContainer: createLog(),
+      graceMs: 1000,
+    });
+  async function settle<T>(run: Promise<T>, ms: number): Promise<T | 'pending'> {
+    let result: T | 'pending' = 'pending';
+    void run.then((value) => {
+      result = value;
+    });
+    await vi.advanceTimersByTimeAsync(ms);
+    return result;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test.each([
+    ['exits a moment after its start', dies],
+    ['crash-loops under its restart policy', loops],
+  ])('names a recreated sharer that %s', async (_name, change) => {
+    const api = createSharerApi({ [NEW_ID]: owner, net: sharer('net', { NetworkMode: borrowed }) });
+    const recreate = createStartingRecreate(api);
+
+    const run = watch(api, recreate);
+    later(api, 'new-net', change, 500);
+
+    await expect(settle(run, 10_000)).resolves.toMatchObject({
+      failures: ['net was running before but is not running after being recreated'],
+    });
+  });
+
+  test.each([
+    ['exits a moment after its restart', dies],
+    ['crash-loops under its restart policy', loops],
+  ])('names a restarted sharer that %s', async (_name, change) => {
+    const api = createSharerApi({
+      [OLD_ID]: restartedOwner,
+      net: sharer('net', { NetworkMode: borrowed }),
+    });
+
+    const run = rewatch(api);
+    later(api, 'net', change, 500);
+
+    await expect(settle(run, 10_000)).resolves.toEqual([
+      'Unable to restart net (it is not running after the restart)',
+    ]);
+  });
+
+  const siblings = () => ({
+    a: sharer('a', { NetworkMode: borrowed }),
+    b: sharer('b', { NetworkMode: borrowed }),
+    c: sharer('c', { NetworkMode: borrowed }),
+  });
+
+  test('watches recreated sharers side by side', async () => {
+    const api = createSharerApi({ [NEW_ID]: owner, ...siblings() });
+
+    const result = await settle(watch(api, createStartingRecreate(api)), 1000);
+
+    expect(result).toEqual({ failures: [], unchecked: [] });
+  });
+
+  test('watches restarted sharers side by side', async () => {
+    const api = createSharerApi({ [OLD_ID]: restartedOwner, ...siblings() });
+
+    await expect(settle(rewatch(api), 1000)).resolves.toEqual([]);
+  });
+
+  const chain = () => ({
+    net: sharer('net', { NetworkMode: borrowed }),
+    deep: sharer('deep', { PidMode: 'container:net' }),
+  });
+
+  test('starts a borrower only once what it borrows from has stayed up', async () => {
+    const api = createSharerApi({ [NEW_ID]: owner, ...chain() });
+    const recreate = createStartingRecreate(api);
+
+    const run = watch(api, recreate);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(recreate).toHaveBeenCalledTimes(1);
+
+    await expect(settle(run, 2000)).resolves.toEqual({ failures: [], unchecked: [] });
+    expect(recreate).toHaveBeenCalledTimes(2);
+  });
+
+  test('leaves a borrower alone when what it borrows from did not stay up', async () => {
+    const api = createSharerApi({ [NEW_ID]: owner, ...chain() });
+    const recreate = createStartingRecreate(api);
+
+    const run = watch(api, recreate);
+    later(api, 'new-net', dies, 500);
+
+    await expect(settle(run, 10_000)).resolves.toMatchObject({
+      failures: [
+        'net was running before but is not running after being recreated',
+        "Skipped deep because a container it shares a namespace with isn't running",
+      ],
+    });
+    expect(recreate).toHaveBeenCalledTimes(1);
+  });
+
+  test('restarts a borrower only if what it borrows from stayed up', async () => {
+    const api = createSharerApi({ [OLD_ID]: restartedOwner, ...chain() });
+
+    const run = rewatch(api);
+    later(api, 'net', dies, 500);
+
+    await expect(settle(run, 10_000)).resolves.toEqual([
+      'Unable to restart net (it is not running after the restart)',
+      "Skipped deep because a container it shares a namespace with isn't running",
+    ]);
+    expect(api.restarted).toEqual(['net']);
+  });
+
+  /** `id` can be listed and read until it is replaced, and never after. */
+  function unreadableAfterStart(api: ReturnType<typeof createSharerApi>, id: string) {
+    const readable = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((reference: string) => {
+      const handle = readable(reference);
+      return reference === id
+        ? { ...handle, inspect: vi.fn().mockRejectedValue(new Error('proxy down')) }
+        : handle;
+    });
+  }
+
+  test('keeps the new id and goes on to the borrowers when the check cannot be made', async () => {
+    const api = createSharerApi({ [NEW_ID]: owner, ...chain() });
+    const recreate = createStartingRecreate(api);
+    unreadableAfterStart(api, 'new-net');
+    const replaced = vi.fn();
+
+    const result = await settle(watch(api, recreate, replaced), 20_000);
+
+    expect(result).toMatchObject({
+      failures: [
+        expect.stringMatching(/^net was recreated, but .*couldn't be checked.*proxy down/),
+      ],
+    });
+    expect(replaced).toHaveBeenCalledWith('net', 'new-net');
+    expect(recreate).toHaveBeenCalledTimes(2);
+  });
+
+  test('goes on to the borrowers when a restart cannot be checked', async () => {
+    const api = createSharerApi({ [OLD_ID]: restartedOwner, ...chain() });
+    const readable = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((reference: string) => {
+      const handle = readable(reference);
+      return reference === 'net' && api.restarted.includes('net')
+        ? { ...handle, inspect: vi.fn().mockRejectedValue(new Error('proxy down')) }
+        : handle;
+    });
+
+    await expect(settle(rewatch(api), 20_000)).resolves.toEqual([
+      expect.stringMatching(/^Restarted net, but .*couldn't be checked.*proxy down/),
+    ]);
+    expect(api.restarted).toEqual(['net', 'deep']);
+  });
+
+  test('takes the new id from what was created, not from whatever holds the name', async () => {
+    const api = createSharerApi({ [NEW_ID]: owner, net: sharer('net', { NetworkMode: borrowed }) });
+    const recreate = createStartingRecreate(api);
+    recreate.mockImplementationOnce(async (spec: Spec) => {
+      api.specs.delete(spec.Id);
+      api.specs.set('impostor', { ...spec, Id: 'impostor' });
+      api.specs.set('new-net', { ...spec, Id: 'new-net', Name: '/net-moved' });
+      return { id: 'new-net' };
+    });
+    const replaced = vi.fn();
+
+    await settle(watch(api, recreate, replaced), 2000);
 
     expect(replaced).toHaveBeenCalledWith('net', 'new-net');
   });

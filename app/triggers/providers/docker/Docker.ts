@@ -1896,7 +1896,7 @@ class Docker<
     previousContainerId,
     containerName,
     logContainer,
-    { container, record }: SharerFollowUp<any> = {},
+    { container, record, restored }: SharerFollowUp<any> = {},
   ): Promise<string[]> {
     const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
@@ -1904,6 +1904,7 @@ class Docker<
       containerName,
       logContainer,
       record,
+      graceMs: this.postStartLivenessGraceMs,
       onReplaced: (oldId, newId) => {
         const replaced = replacedContainerIds.get(dockerApi) ?? new Map<string, string>();
         replacedContainerIds.set(dockerApi, replaced.set(oldId, newId));
@@ -1924,7 +1925,7 @@ class Docker<
         'container-update',
         container,
         'error',
-        `Updated ${containerName}, but ${problems.join('. Also, ')}`,
+        `${restored ? 'Restored' : 'Updated'} ${containerName}, but ${problems.join('. Also, ')}`,
       );
     }
     return [...unchecked, ...failures];
@@ -1948,6 +1949,7 @@ class Docker<
       containerName,
       logContainer,
       record,
+      graceMs: this.postStartLivenessGraceMs,
     });
     if (failures.length > 0 && container?.image) {
       this.recordAudit(
@@ -1995,7 +1997,12 @@ class Docker<
    * AutoRemove containers are refused up front: stopping one deletes it, which
    * would leave nothing to fall back to.
    */
-  async recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer) {
+  async recreateSharedNamespaceDependent(
+    dockerApi,
+    dependentSpec,
+    hostConfig,
+    logContainer,
+  ): Promise<{ id: string }> {
     const dependentName = dependentSpec.Name.replace(/^\//, '');
     if (dependentSpec.HostConfig?.AutoRemove === true) {
       throw new Error(
@@ -2011,6 +2018,7 @@ class Docker<
 
     logContainer.info(`Rename container ${dependentName} to ${tempName}`);
     await oldContainer.rename({ name: tempName });
+    let replacement: unknown;
     try {
       if (wasRunning) {
         try {
@@ -2030,7 +2038,7 @@ class Docker<
       }
       // Always the plain Docker recreate: a compose-managed dependent must not
       // go through Dockercompose.recreateContainer, which rewrites the compose file.
-      await Docker.prototype.recreateContainer.call(
+      replacement = await Docker.prototype.recreateContainer.call(
         this,
         dockerApi,
         {
@@ -2060,7 +2068,15 @@ class Docker<
       }
       throw error;
     }
-    await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+    try {
+      await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+    } catch (error: unknown) {
+      // The replacement is in place, so what borrows from it can still follow.
+      logContainer.warn(
+        `${dependentName} was recreated, but the old container is left as ${tempName} (${getErrorMessage(error)})`,
+      );
+    }
+    return replacement as { id: string };
   }
 
   /**
@@ -2176,7 +2192,7 @@ class Docker<
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
     inlineConfigs?: InlineConfigSnapshot,
-  ) {
+  ): Promise<unknown> {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
     // of passing logContainer as the runtime-config options. Without this,
@@ -2239,6 +2255,7 @@ class Docker<
         throw e;
       }
     }
+    return newContainer;
   }
 
   /**

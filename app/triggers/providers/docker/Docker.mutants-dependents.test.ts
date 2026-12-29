@@ -39,6 +39,21 @@ describe('recreateSharedNamespaceDependents', () => {
     );
   });
 
+  test('after a restore it says restored', async () => {
+    mockRecreateDependents.mockResolvedValue({ failures: ['db: boom'], unchecked: [] });
+
+    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {
+      container: createTriggerContainer(),
+      restored: true,
+    });
+
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.stringMatching(/^Restored web, but containers sharing its namespace/),
+      }),
+    );
+  });
+
   test('a container that could not be checked is not called a failed recreate', async () => {
     mockRecreateDependents.mockResolvedValue({ failures: [], unchecked: ['x: unread'] });
     await expect(
@@ -136,6 +151,7 @@ describe('restartSharedNamespaceSharers', () => {
     ).resolves.toEqual(['Unable to restart db (boom)']);
 
     expect(mockRestartSharers).toHaveBeenCalledWith({
+      graceMs: docker.postStartLivenessGraceMs,
       dockerApi: {},
       ownerId: 'old-id',
       containerName: 'web',
@@ -232,6 +248,32 @@ describe('recreateSharedNamespaceDependent', () => {
     );
     expect(recreate.mock.contexts[0]).toBe(docker);
     expect(remove).toHaveBeenCalledWith(oldContainer, 'dep-old-1234', 'dep-id', logContainer);
+  });
+
+  test('returns what was created', async () => {
+    const { dockerApi, dependentSpec, recreate } = setup();
+    recreate.mockResolvedValue({ id: 'created-id' } as never);
+
+    await expect(
+      docker.recreateSharedNamespaceDependent(dockerApi, dependentSpec, {}, logs()),
+    ).resolves.toEqual({ id: 'created-id' });
+  });
+
+  test('counts as recreated when only the old one could not be removed', async () => {
+    const { dockerApi, dependentSpec, oldContainer, recreate, remove } = setup();
+    vi.spyOn(Date, 'now').mockReturnValue(1234);
+    recreate.mockResolvedValue({ id: 'created-id' } as never);
+    remove.mockRejectedValue(new Error('removal in progress'));
+    const logContainer = logs();
+
+    await expect(
+      docker.recreateSharedNamespaceDependent(dockerApi, dependentSpec, {}, logContainer),
+    ).resolves.toEqual({ id: 'created-id' });
+
+    expect(oldContainer.rename).toHaveBeenCalledTimes(1);
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      'dep was recreated, but the old container is left as dep-old-1234 (removal in progress)',
+    );
   });
 
   test('a dependent that stopped since it was read is still recreated and started', async () => {

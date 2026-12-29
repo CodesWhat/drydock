@@ -97,6 +97,9 @@ export class PostStartLivenessFailedError extends Error {
   }
 }
 
+/** The check itself could not be made, so nothing is known about the container. */
+export class PostStartUninspectableError extends PostStartLivenessFailedError {}
+
 interface LivenessCheckArgs {
   container: ContainerHandleLike;
   containerName: string;
@@ -140,7 +143,7 @@ async function inspectStartedContainer(
         continue;
       }
       if (args.requireInspection) {
-        throw new PostStartLivenessFailedError(message);
+        throw new PostStartUninspectableError(message);
       }
       args.logger.warn(message);
       return undefined;

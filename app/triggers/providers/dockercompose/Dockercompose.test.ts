@@ -6732,6 +6732,7 @@ describe('Dockercompose Trigger', () => {
         shouldStart: true,
         skipPull: true,
         forceRecreate: true,
+        restoring: true,
         composeFiles: ['/opt/drydock/test/stack.yml', '/opt/drydock/test/stack.override.yml'],
         // The image the caller asked for, so the refresh cannot re-derive the
         // container's update candidate instead of it.

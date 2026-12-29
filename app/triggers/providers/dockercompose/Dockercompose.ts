@@ -47,6 +47,7 @@ import {
   retryStalledRead,
 } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
+import { recordDependentFailures } from '../docker/rollback-operation.js';
 import {
   recordSharedNamespaceSharers,
   type SharerRecord,
@@ -360,6 +361,8 @@ type ComposeRuntimeRefreshOptions = {
   forceRecreate?: boolean;
   composeFiles?: string[];
   runtimeContext?: ComposeRuntimeContext;
+  /** The refresh is part of a rollback. */
+  restoring?: boolean;
   postPullHook?: (
     operationId: string,
     imageIdentity?: string,
@@ -4765,7 +4768,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       previousContainerId,
       container.name,
       logContainer,
-      { container, record: sharerRecord },
+      { container, record: sharerRecord, restored: true },
     );
   }
 
@@ -5110,6 +5113,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       shouldStart = undefined,
       skipPull = false,
       forceRecreate = false,
+      restoring,
       postPullHook,
     } = options;
 
@@ -5357,12 +5361,19 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       if (serviceShouldStart) {
         // Never throws: the replacement is already running, so a dependent that
         // cannot follow it is logged rather than rolled back.
-        await this.recreateSharedNamespaceDependents(
+        const sharerFailures = await this.recreateSharedNamespaceDependents(
           dockerApi,
           currentContainerSpec.Id,
           container.name,
           logContainer,
-          { container, record: sharerRecord },
+          { container, record: sharerRecord, restored: restoring },
+        );
+        // A rollback through here has no operation id to pass: it is the one open
+        // on the container.
+        recordDependentFailures(
+          getRequestedOperationId(container, runtimeContext),
+          sharerFailures,
+          container.id,
         );
       }
       if (keptMovedTagAudit) {
@@ -5470,6 +5481,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       shouldStart: currentContainerSpec?.State?.Running === true,
       skipPull: true,
       forceRecreate: true,
+      restoring: true,
       // The caller names the image this recreates from, and the compose file
       // was just rewritten to it above. Without handing it to the runtime
       // refresh, that refresh re-derives its own target from the container's
