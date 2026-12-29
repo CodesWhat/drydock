@@ -850,17 +850,22 @@ class Docker<
         }
         // The store can hold a newer candidate by now than the one rolled back.
         const attempted = rollbackInfo?.attempted?.result;
-        const source =
-          attempted?.digest || attempted?.tag
-            ? rollbackInfo!.attempted!
-            : storeContainer.getContainer(target.id!);
+        const namesCandidate = Boolean(attempted?.digest || attempted?.tag);
+        const source = namesCandidate
+          ? rollbackInfo!.attempted!
+          : storeContainer.getContainer(target.id!);
         if (!source) {
           return;
         }
         // The stored row can already have the restored container's new id.
         recordUpdateRollback(target, {
           // The rollback gate compares against this on the next update attempt.
-          ...getRollbackCandidateTarget(source, undefined),
+          // A stored row can name a newer candidate than the one that was pulled.
+          ...getRollbackCandidateTarget(
+            source,
+            undefined,
+            namesCandidate ? rollbackInfo!.pulledImage : undefined,
+          ),
           reason: rollbackInfo?.reason ?? '',
           lastError: rollbackInfo?.lastError ?? '',
         });
@@ -976,7 +981,7 @@ class Docker<
         runPreRuntimeUpdateLifecycle: updateLifecycleCallbacks.runPreRuntimeUpdateLifecycle,
         performContainerUpdate: updateLifecycleCallbacks.performContainerUpdate,
         setOperationPhase: (operationId: string, phase: 'scanning' | 'sbom-generating') => {
-          updateOperationStore.updateOperation(operationId, { phase });
+          this.setOperationPhaseIfOpen(operationId, phase);
         },
       },
       postUpdate: {
@@ -3621,6 +3626,15 @@ class Docker<
     return [buildContainerLockKey(container)];
   }
 
+  /** A cancel closes an operation that is still queued; the update stops further on. */
+  setOperationPhaseIfOpen(operationId: string, phase: 'scanning' | 'sbom-generating') {
+    const status = updateOperationStore.getOperationById(operationId)?.status;
+    if (status && status !== 'queued' && status !== 'in-progress') {
+      return;
+    }
+    updateOperationStore.updateOperation(operationId, { phase });
+  }
+
   /**
    * Close the requested operation after a failed update, unless something else
    * owns closing it. The caller rethrows the error.
@@ -3667,6 +3681,8 @@ class Docker<
     // notification).
     const composeRollbackPatch = getComposeRollbackTerminalPatch(error);
     if (composeRollbackPatch) {
+      const pulledImage = (error as { composeRollbackOutcome: { attemptedImage?: string } })
+        .composeRollbackOutcome.attemptedImage;
       updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
       if (composeRollbackPatch.status === 'rolled-back') {
         const rollbackContainerId = getRollbackStateContainerId(operation, container);
@@ -3679,6 +3695,7 @@ class Docker<
               reason: composeRollbackPatch.rollbackReason ?? '',
               lastError: composeRollbackPatch.lastError,
               attempted: container,
+              pulledImage,
             },
           );
         }

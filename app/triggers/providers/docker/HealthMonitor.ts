@@ -288,12 +288,12 @@ function recordRollbackError(containerName: string, message: string): void {
  * monitor cancelled while it waited (a newer update or a manual rollback took
  * over) stands down once it holds the lock.
  */
-async function performRollback(context: RollbackContext): Promise<void> {
+async function performRollback(context: RollbackContext): Promise<string | undefined> {
   const { triggerInstance, containerRef } = context;
   const lockKeys = triggerInstance.getUpdateLockKeys?.(containerRef) ?? [
     buildContainerLockKey(containerRef),
   ];
-  await withContainerUpdateLocks(lockKeys, () => runRollback(context), {
+  return withContainerUpdateLocks(lockKeys, () => runRollback(context), {
     bypassGlobalCap: true,
   });
 }
@@ -326,7 +326,12 @@ async function assertRestoredContainerRunning(
   });
 }
 
-async function runRollback(context: RollbackContext): Promise<void> {
+/**
+ * Returns why the rollback was put off, when a container this one joins was
+ * down or had restarted by the time it could start. The monitor then keeps
+ * watching.
+ */
+async function runRollback(context: RollbackContext): Promise<string | undefined> {
   const {
     dockerApi,
     triggerInstance,
@@ -434,18 +439,17 @@ async function runRollback(context: RollbackContext): Promise<void> {
     // reads above.
     const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
     if (outage?.state === 'restarted') {
-      log.info(
-        `Auto-rollback of container ${containerName} skipped: ${describeNamespaceOwnerOutage(outage)}`,
-      );
-      context.endMonitor();
-      return;
+      const description = describeNamespaceOwnerOutage(outage);
+      log.info(`Auto-rollback of container ${containerName} skipped: ${description}`);
+      return description;
     }
     if (outage) {
-      const reason = `${describeNamespaceOwnerOutage(outage)}, so the old version could not be started`;
+      const description = describeNamespaceOwnerOutage(outage);
+      const reason = `${description}, so the old version could not be started`;
       log.warn(`Cannot auto-rollback container ${containerName}: ${reason}`);
       recordRollbackError(containerName, reason);
       announce('failed', reason);
-      return;
+      return description;
     }
     // Opened just before the container is stopped: state alerts hold off while
     // an operation covers the container, so Drydock's own stop isn't reported.
@@ -504,7 +508,11 @@ async function runRollback(context: RollbackContext): Promise<void> {
         agent: monitoredContainer.agent,
       },
       {
-        ...getRollbackCandidateTarget(monitoredContainer, backupImageTag),
+        ...getRollbackCandidateTarget(
+          monitoredContainer,
+          backupImageTag,
+          (currentContainerSpec as { Config?: { Image?: string } }).Config?.Image,
+        ),
         reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
       },
     );
@@ -725,6 +733,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
   const abortController = new AbortController();
   const { signal } = abortController;
   const timers: MonitorTimers = {};
+  const expiresAt = Date.now() + monitorWindow;
   const containerRef = createContainerRef(containerId, containerName, container);
 
   const cleanup = () => cleanupTimers(timers);
@@ -738,8 +747,8 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     containerName,
     signal,
     cleanup,
-    onUnhealthy: (failureReason) =>
-      performRollback({
+    onUnhealthy: async (failureReason) => {
+      const deferredBecause = await performRollback({
         dockerApi,
         triggerInstance,
         containerRef,
@@ -754,17 +763,27 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
         mode,
         failureReason,
         log,
-      }),
+      });
+      // The timers were cleared for the rollback. One that was put off leaves
+      // this monitor watching for the rest of its window.
+      if (deferredBecause !== undefined && !signal.aborted) {
+        outcome.ownerOutage = deferredBecause;
+        watch();
+      }
+    },
     mode,
     baselineRestartCount,
     log,
   });
 
-  timers.pollTimer = setInterval(checkHealth, interval);
-  timers.windowTimer = setTimeout(
-    () => handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome),
-    monitorWindow,
-  );
+  const watch = () => {
+    timers.pollTimer = setInterval(checkHealth, interval);
+    timers.windowTimer = setTimeout(
+      () => handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome),
+      Math.max(0, expiresAt - Date.now()),
+    );
+  };
+  watch();
 
   return abortController;
 }

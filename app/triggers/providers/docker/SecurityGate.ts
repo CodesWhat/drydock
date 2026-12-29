@@ -35,7 +35,6 @@ const DEFAULT_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
  * active-operation TTL when that is configured shorter.
  */
 const MAX_OPERATION_TOUCH_INTERVAL_MS = 30_000;
-const MIN_OPERATION_TOUCH_INTERVAL_MS = 100;
 const GATE_LABEL = SECURITY_GATE_LABEL;
 
 type SecurityContainer = Container;
@@ -894,7 +893,7 @@ class SecurityGate {
       return () => undefined;
     }
     const intervalMs = Math.max(
-      MIN_OPERATION_TOUCH_INTERVAL_MS,
+      1,
       Math.min(MAX_OPERATION_TOUCH_INTERVAL_MS, this.getOperationActiveTtlMs() / 2),
     );
     const timer = setInterval(() => {

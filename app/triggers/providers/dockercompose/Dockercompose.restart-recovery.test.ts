@@ -1,4 +1,5 @@
 import { watch } from 'node:fs';
+import { emitContainerUpdateFailed } from '../../../event/index.js';
 import { isRollbackContainerName } from '../../../model/container.js';
 import { getState } from '../../../registry/index.js';
 import type { Database } from '../../../store/db/driver.js';
@@ -87,6 +88,9 @@ interface FakeContainer {
   running: boolean;
   started: boolean;
   networks?: string[];
+  autoRemove?: boolean;
+  /** Docker is deleting it: it is gone once the removal is waited for. */
+  removing?: boolean;
 }
 
 interface Snapshot {
@@ -102,8 +106,20 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
   const containers = structuredClone(initial);
   const calls: string[] = [];
   const removals: unknown[] = [];
-  const failures: { startOfNewImage?: Error; stopOfOldImage?: Error } = {};
+  const failures: {
+    startOfNewImage?: Error;
+    stopOfOldImage?: Error;
+    /** The stop happens and its answer is lost. */
+    afterStopOfOldImage?: Error;
+    /** The rename happens and its answer is lost. */
+    afterRenameAway?: Error;
+    renameBack?: Error;
+    inspectRenamed?: Error;
+    /** The old container disappears as it gets its name back. */
+    vanishOnRenameBack?: boolean;
+  } = {};
   let created = 0;
+  const vanish = (container: FakeContainer) => containers.splice(containers.indexOf(container), 1);
 
   const find = (reference: string) => {
     const found = containers.find(({ id, name }) => id === reference || name === reference);
@@ -123,33 +139,56 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
     inspect: () =>
       observed(() => {
         const container = find(reference);
+        if (isRollbackContainerName(container.name) && failures.inspectRenamed) {
+          throw failures.inspectRenamed;
+        }
         return {
           Id: container.id,
           Name: `/${container.name}`,
           Image: `sha256:${container.image}`,
           Config: { Image: container.image, Env: [], Labels: {} },
-          HostConfig: { AutoRemove: false, NetworkMode: container.networks?.[0] },
+          HostConfig: {
+            AutoRemove: container.autoRemove === true,
+            NetworkMode: container.networks?.[0],
+          },
           NetworkSettings: {
             Networks: Object.fromEntries((container.networks ?? []).map((name) => [name, {}])),
           },
           RestartCount: 0,
           State: {
             Running: container.running,
-            Status: container.running ? 'running' : container.started ? 'exited' : 'created',
+            Status: container.removing
+              ? 'removing'
+              : container.running
+                ? 'running'
+                : container.started
+                  ? 'exited'
+                  : 'created',
             ExitCode: 0,
           },
         };
       }),
     rename: ({ name }: { name: string }) =>
       observed(() => {
-        calls.push(`rename ${find(reference).name} to ${name}`);
-        find(reference).name = name;
+        const container = find(reference);
+        const away = isRollbackContainerName(name);
+        calls.push(`rename ${container.name} to ${name}`);
+        if (!away && failures.renameBack) {
+          throw failures.renameBack;
+        }
+        container.name = name;
+        if (away && failures.afterRenameAway) {
+          throw failures.afterRenameAway;
+        }
+        if (!away && failures.vanishOnRenameBack) {
+          vanish(container);
+        }
       }),
     start: () =>
       observed(() => {
         const container = find(reference);
         calls.push(`start ${container.name} ${container.image}`);
-        if (container.image === NEW_IMAGE && failures.startOfNewImage) {
+        if (container.image.startsWith(NEW_IMAGE) && failures.startOfNewImage) {
           throw failures.startOfNewImage;
         }
         if (container.running) {
@@ -166,6 +205,14 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
           throw failures.stopOfOldImage;
         }
         container.running = false;
+        if (container.image === OLD_IMAGE) {
+          if (container.autoRemove) {
+            vanish(container);
+          }
+          if (failures.afterStopOfOldImage) {
+            throw failures.afterStopOfOldImage;
+          }
+        }
       }),
     remove: (options?: unknown) =>
       observed(() => {
@@ -174,7 +221,13 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
         calls.push(`remove ${container.name} ${container.image}`);
         containers.splice(containers.indexOf(container), 1);
       }),
-    wait: async () => {},
+    wait: async () => {
+      const container = find(reference);
+      if (!container.removing) {
+        throw new Error('This operation was aborted');
+      }
+      vanish(container);
+    },
     restart: async () => {},
   });
 
@@ -259,6 +312,7 @@ function createTrigger(dockerApi: unknown) {
   trigger.type = 'dockercompose';
   trigger.name = 'test';
   trigger.configuration.dryrun = false;
+  trigger.configuration.autoremovetimeout = 10_000;
   trigger.postStartLivenessGraceMs = 0;
   vi.spyOn(trigger, 'getWatcher').mockReturnValue({ dockerApi } as any);
   vi.spyOn(trigger, 'pullImage').mockResolvedValue(undefined);
@@ -293,13 +347,19 @@ const queueOperation = () =>
 async function runUpdate(
   { running = true, fail }: { running?: boolean; fail?: 'start' | 'stop' } = {},
   runtimeContext: Record<string, unknown> = { operationId: 'op-1' },
+  { queued = true } = {},
 ) {
   openStore();
-  queueOperation();
+  if (queued) {
+    queueOperation();
+  }
   const snapshots: Snapshot[] = [];
   const seen = new Set<string>();
   const docker = createFakeDocker([oldContainer(running)], () => {
     const operation = updateOperationStore.getOperationById('op-1') as Record<string, any>;
+    if (!operation) {
+      return;
+    }
     const snapshot = {
       operation: structuredClone(operation),
       containers: structuredClone(docker.containers),
@@ -457,6 +517,54 @@ describe('Dockercompose compose refresh across a restart', () => {
     expect(outcomes).not.toContain('succeeded');
   });
 
+  test('the row inserted for an agent holds enough to recover from', async () => {
+    const { snapshots, error } = await runUpdate({}, undefined, { queued: false });
+
+    expect(error).toBeUndefined();
+    expect(snapshots.at(-1)!.operation).toMatchObject({
+      id: 'op-1',
+      containerId: 'old-id',
+      containerName: 'nginx',
+      triggerName: 'dockercompose.test',
+      container: expect.objectContaining({ id: 'old-id', name: 'nginx' }),
+    });
+
+    const outcomes = await expectEveryRestartToRecover(snapshots, true);
+
+    expect([...outcomes].sort()).toEqual(['failed', 'rolled-back', 'succeeded']);
+  });
+
+  test.each([
+    ['the stop had not reached Docker yet', true],
+    ['the stop had gone through', false],
+  ])('a restart while the rollback is put off restores it, when %s', async (_when, running) => {
+    openStore();
+    queueOperation();
+    const docker = createFakeDocker([oldContainer(true)]);
+    docker.failures.stopOfOldImage = new Error('socket hang up');
+    const { trigger } = createTrigger(docker.dockerApi);
+    trigger.containerUpdateExecutor.scheduleDeferredReconciliation = vi.fn();
+    await trigger
+      .updateContainerWithCompose(COMPOSE_FILE, 'nginx', composeContainer(), {
+        runtimeContext: {
+          dockerApi: docker.dockerApi,
+          auth: {},
+          newImage: NEW_IMAGE,
+          operationId: 'op-1',
+        },
+      })
+      .catch(() => {});
+    const operation = structuredClone(updateOperationStore.getOperationById('op-1')) as any;
+    expect(operation).toMatchObject({ status: 'in-progress', phase: 'rollback-deferred' });
+
+    const outcomes = await expectEveryRestartToRecover(
+      [{ operation, containers: [oldContainer(running)] }],
+      true,
+    );
+
+    expect([...outcomes]).toEqual(['rolled-back']);
+  });
+
   test('a container that was stopped stays stopped wherever the restart comes', async () => {
     const { docker, snapshots, error } = await runUpdate({ running: false });
 
@@ -537,6 +645,23 @@ describe('Dockercompose compose refresh operation records', () => {
       'start',
       'remove',
     ]);
+  });
+
+  test('reports the pinned image a rolled-back replacement ran', async () => {
+    const { docker, trigger } = arrange();
+    docker.failures.startOfNewImage = dockerError(500, 'port is already allocated');
+    queueOperation();
+    const pinned = `${NEW_IMAGE}@sha256:abc`;
+
+    const error = await refresh(trigger, docker.dockerApi, composeContainer(), {
+      operationId: 'op-1',
+      imageIdentity: pinned,
+    }).catch((failure) => failure);
+
+    expect(error.composeRollbackOutcome).toMatchObject({
+      status: 'rolled-back',
+      attemptedImage: pinned,
+    });
   });
 
   test.each([
@@ -623,7 +748,7 @@ describe('Dockercompose compose refresh operation records', () => {
     expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
   });
 
-  test('goes on without recording when the operation already ended', async () => {
+  test('changes nothing when the operation was cancelled before the refresh', async () => {
     const { docker, trigger } = arrange();
     queueOperation();
     updateOperationStore.requestOperationCancellation('op-1');
@@ -631,8 +756,95 @@ describe('Dockercompose compose refresh operation records', () => {
 
     await refresh(trigger, docker.dockerApi);
 
+    expect(before).toMatchObject({ status: 'failed', lastError: 'Cancelled by operator' });
     expect(operation()).toEqual(before);
-    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+    expect(docker.calls).toEqual([]);
+    expect(docker.containers).toEqual([oldContainer(true)]);
+  });
+
+  test('closes a running operation that was cancelled during the reads', async () => {
+    const { docker, trigger } = arrange();
+    updateOperationStore.insertOperation({
+      id: 'op-1',
+      containerName: 'nginx',
+      containerId: 'old-id',
+      status: 'in-progress',
+      phase: 'pulling',
+    } as never);
+    vi.mocked(trigger.pullImage).mockImplementation(async () => {
+      updateOperationStore.requestOperationCancellation('op-1');
+    });
+
+    await refresh(trigger, docker.dockerApi);
+
+    expect(operation()).toMatchObject({
+      status: 'failed',
+      phase: 'failed',
+      lastError: 'Cancelled by operator',
+    });
+    expect(docker.calls).toEqual([]);
+  });
+
+  test('reopens an operation that expired before the replacement', async () => {
+    const { docker, trigger } = arrange();
+    queueOperation();
+    updateOperationStore.markOperationTerminal('op-1', { status: 'expired', lastError: 'expired' });
+
+    await refresh(trigger, docker.dockerApi);
+
+    expect(operation()).toMatchObject({
+      status: 'in-progress',
+      oldContainerId: 'old-id',
+      triggerName: 'dockercompose.test',
+      tempName: expect.stringMatching(/^nginx-old-\d+$/),
+    });
+    expect(operation().lastError).toBeUndefined();
+  });
+
+  test('leaves another container’s ended operation closed', async () => {
+    const { docker, trigger } = arrange();
+    updateOperationStore.insertOperation({
+      id: 'op-1',
+      containerName: 'redis',
+      containerId: 'redis-id',
+      status: 'queued',
+      phase: 'queued',
+    } as never);
+    updateOperationStore.markOperationTerminal('op-1', { status: 'expired' });
+    const before = operation();
+
+    await refresh(trigger, docker.dockerApi);
+
+    expect(operation()).toEqual(before);
+    expect(docker.containers).toMatchObject([{ id: 'new-1' }]);
+  });
+
+  test('inserts no operation for a restoring refresh', async () => {
+    const { docker, trigger } = arrange();
+
+    await trigger.refreshComposeServiceWithDockerApi(COMPOSE_FILE, 'nginx', composeContainer(), {
+      restoring: true,
+      runtimeContext: {
+        dockerApi: docker.dockerApi,
+        auth: {},
+        newImage: NEW_IMAGE,
+        operationId: 'op-1',
+      },
+    });
+
+    expect(operation()).toBeUndefined();
+    expect(docker.containers).toMatchObject([{ id: 'new-1' }]);
+  });
+
+  test('writes no phase on an operation a cancel already closed', () => {
+    const { trigger } = arrange();
+    queueOperation();
+    updateOperationStore.requestOperationCancellation('op-1');
+    const before = operation();
+
+    trigger.updateLifecycleExecutor.runtimeUpdate.setOperationPhase('op-1', 'scanning');
+
+    expect(operation()).toEqual(before);
   });
 
   test.each([
@@ -734,6 +946,404 @@ describe('Dockercompose compose refresh operation records', () => {
       });
     }
     expect(docker.containers.map(({ name }) => name).sort()).toEqual(['web-1', 'web-2']);
+  });
+
+  describe('through a compose file batch', () => {
+    const scheduler = vi.fn();
+
+    function arrangeBatch(initial = [oldContainer(true)], services = ['nginx']) {
+      const { docker, trigger } = arrange(initial);
+      const images = Object.fromEntries(
+        services.map((service) => [service, { image: `${service}:1.0.0` }]),
+      );
+      vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(
+        Buffer.from(
+          `services:\n${services.map((service) => `  ${service}:\n    image: ${service}:1.0.0\n`).join('')}`,
+        ),
+      );
+      vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(makeCompose(images));
+      const writes = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue(undefined);
+      const monitor = vi
+        .spyOn(trigger, 'maybeStartAutoRollbackMonitor')
+        .mockResolvedValue(undefined);
+      scheduler.mockReset();
+      trigger.containerUpdateExecutor.scheduleDeferredReconciliation = scheduler;
+      const lastFile = () => writes.mock.calls.at(-1)?.[1] as string;
+      return { docker, trigger, writes, monitor, lastFile };
+    }
+
+    const member = (service = 'nginx', name = service, id = 'old-id') =>
+      makeContainer({
+        id,
+        name,
+        imageName: service,
+        updateAvailable: true,
+        labels: { 'com.docker.compose.service': service },
+      });
+
+    const update = (trigger, containers = [member()], runtimeContext: object = {}) =>
+      trigger.processComposeFile(COMPOSE_FILE, containers, undefined, {
+        operationId: 'op-1',
+        ...runtimeContext,
+      });
+
+    test('ends an inserted operation succeeded', async () => {
+      const { docker, trigger } = arrangeBatch();
+
+      await update(trigger);
+
+      expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+      expect(operation()).toMatchObject({
+        status: 'succeeded',
+        containerId: 'old-id',
+        triggerName: 'dockercompose.test',
+      });
+    });
+
+    test('ends an inserted operation rolled back', async () => {
+      const { docker, trigger } = arrangeBatch();
+      docker.failures.startOfNewImage = dockerError(500, 'port is already allocated');
+
+      await expect(update(trigger)).rejects.toThrow('port is already allocated');
+
+      expect(operation()).toMatchObject({ status: 'rolled-back', containerId: 'old-id' });
+    });
+
+    test('puts one container of a shared operation id on the row', async () => {
+      const { docker, trigger } = arrangeBatch(
+        [
+          { ...oldContainer(true), id: 'web-id', name: 'web' },
+          { ...oldContainer(true), id: 'api-id', name: 'api' },
+        ],
+        ['web', 'api'],
+      );
+
+      await update(trigger, [member('web', 'web', 'web-id'), member('api', 'api', 'api-id')]);
+
+      expect(docker.containers).toHaveLength(2);
+      expect(operation().status).toBe('succeeded');
+      // The row stays with whichever was replaced first.
+      const [, first] = docker.calls[0].split(' ');
+      expect(operation()).toMatchObject({ containerId: `${first}-id`, oldName: first });
+    });
+
+    test('stops at a cancellation made during the pull and restores the file', async () => {
+      const { docker, trigger, writes, monitor, lastFile } = arrangeBatch();
+      queueOperation();
+      vi.mocked(trigger.pullImage).mockImplementation(async () => {
+        updateOperationStore.requestOperationCancellation('op-1');
+      });
+      const postStart = vi.spyOn(trigger, 'runServicePostStartHooks');
+
+      await update(trigger);
+
+      expect(docker.calls).toEqual([]);
+      expect(writes).toHaveBeenCalledTimes(2);
+      expect(lastFile()).toContain('image: nginx:1.0.0');
+      expect(postStart).not.toHaveBeenCalled();
+      expect(monitor).not.toHaveBeenCalled();
+      expect(operation()).toMatchObject({ status: 'failed', lastError: 'Cancelled by operator' });
+    });
+
+    test('keeps the file change of the service that was not cancelled', async () => {
+      const { docker, trigger, lastFile } = arrangeBatch(
+        [
+          { ...oldContainer(true), id: 'web-id', name: 'web' },
+          { ...oldContainer(true), id: 'api-id', name: 'api' },
+        ],
+        ['web', 'api'],
+      );
+      for (const name of ['web', 'api']) {
+        updateOperationStore.insertOperation({
+          id: `op-${name}`,
+          containerName: name,
+          containerId: `${name}-id`,
+          status: 'queued',
+          phase: 'queued',
+        } as never);
+      }
+      vi.mocked(trigger.pullImage).mockImplementation(async (_api, _auth, image) => {
+        if (String(image).startsWith('api:')) {
+          updateOperationStore.requestOperationCancellation('op-api');
+        }
+      });
+
+      await trigger.processComposeFile(
+        COMPOSE_FILE,
+        [member('web', 'web', 'web-id'), member('api', 'api', 'api-id')],
+        undefined,
+        {
+          operationIds: new Map([
+            ['web-id', 'op-web'],
+            ['api-id', 'op-api'],
+          ]),
+        },
+      );
+
+      expect(lastFile()).toContain('image: web:1.1.0');
+      expect(lastFile()).toContain('image: api:1.0.0');
+      expect(operation('op-web').status).toBe('succeeded');
+      expect(operation('op-api').status).toBe('failed');
+      expect(docker.containers.map(({ image }) => image).sort()).toEqual([OLD_IMAGE, 'web:1.1.0']);
+    });
+
+    test.each([
+      ['its answer is lost', { afterRenameAway: new Error('socket hang up') }],
+      ['Docker answers 504', { afterRenameAway: dockerError(504, 'gateway timeout') }],
+    ])('renames the container back when the rename happens but %s', async (_why, failures) => {
+      const { docker, trigger } = arrangeBatch();
+      Object.assign(docker.failures, failures);
+
+      await expect(update(trigger)).rejects.toBe(failures.afterRenameAway);
+
+      expect(docker.calls.map((call) => call.split(' ')[0])).toEqual(['rename', 'rename']);
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation().status).toBe('failed');
+      expect(scheduler).not.toHaveBeenCalled();
+    });
+
+    test('renames the container back when recording the rename fails', async () => {
+      const { docker, trigger } = arrangeBatch();
+      const real = updateOperationStore.updateOperation;
+      vi.spyOn(updateOperationStore, 'updateOperation').mockImplementation((id, patch) => {
+        if (patch?.phase === 'renamed') {
+          throw new Error('database is locked');
+        }
+        return real(id, patch);
+      });
+
+      await expect(update(trigger)).rejects.toThrow('database is locked');
+
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation().status).toBe('failed');
+    });
+
+    test.each([
+      ['it cannot be renamed back', { renameBack: dockerError(500, 'daemon is busy') }],
+      ['it cannot be read', { inspectRenamed: new Error('connect ECONNREFUSED') }],
+    ])('leaves the operation to a later check when %s', async (_why, failures) => {
+      const { docker, trigger, lastFile } = arrangeBatch();
+      Object.assign(docker.failures, {
+        afterRenameAway: new Error('socket hang up'),
+        ...failures,
+      });
+
+      await expect(update(trigger)).rejects.toThrow('socket hang up');
+
+      expect(operation()).toMatchObject({
+        status: 'in-progress',
+        phase: 'rollback-deferred',
+        rollbackReason: 'rename_failed',
+      });
+      expect(scheduler).toHaveBeenCalledWith('nginx', 'op-1', 10_000);
+      expect(lastFile()).toContain('image: nginx:1.0.0');
+
+      docker.failures.renameBack = undefined;
+      docker.failures.inspectRenamed = undefined;
+      await trigger.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+        docker.dockerApi,
+        member(),
+        trigger.log,
+        'op-1',
+      );
+
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation().status).toBe('rolled-back');
+    });
+
+    test('names the container and where it was left when nothing can check later', async () => {
+      const { docker, trigger } = arrangeBatch();
+      docker.failures.afterRenameAway = new Error('socket hang up');
+      docker.failures.renameBack = dockerError(500, 'daemon is busy');
+      trigger.containerUpdateExecutor.scheduleDeferredReconciliation = undefined;
+
+      await expect(update(trigger)).rejects.toThrow(
+        /socket hang up; container nginx may still be named nginx-old-\d+, rename it back to nginx/,
+      );
+
+      expect(operation().status).toBe('failed');
+    });
+
+    test.each([
+      [
+        'refused the rename and cannot be read',
+        dockerError(409, 'name is already in use'),
+        { inspectRenamed: new Error('read timeout') },
+      ],
+      ['lost the answer and no longer has the container', new Error('socket hang up'), {}],
+    ])('keeps the error alone when Docker %s', async (_why, answer, failures) => {
+      const { docker, trigger } = arrangeBatch();
+      const message = answer.message;
+      Object.assign(docker.failures, { afterRenameAway: answer, ...failures });
+      if (!('inspectRenamed' in failures)) {
+        const handle = docker.dockerApi.getContainer;
+        docker.dockerApi.getContainer = (reference: string) => {
+          const container = handle(reference);
+          return {
+            ...container,
+            rename: async (options: { name: string }) => {
+              await container.rename(options).catch((error) => {
+                docker.containers.length = 0;
+                throw error;
+              });
+            },
+          };
+        };
+      }
+
+      await expect(update(trigger)).rejects.toBe(answer);
+      expect(answer.message).toBe(message);
+
+      expect(scheduler).not.toHaveBeenCalled();
+    });
+
+    test('keeps the operation open while an unanswered stop may still land', async () => {
+      const { docker, trigger, lastFile } = arrangeBatch();
+      docker.failures.stopOfOldImage = new Error('socket hang up');
+      const recordRollback = vi.spyOn(trigger.containerUpdateExecutor, 'persistRollbackState');
+
+      await expect(update(trigger)).rejects.toThrow('socket hang up');
+
+      expect(operation()).toMatchObject({
+        status: 'in-progress',
+        phase: 'rollback-deferred',
+        oldContainerStopped: false,
+        rollbackReason: 'compose_runtime_refresh_failed',
+      });
+      expect(scheduler).toHaveBeenCalledWith('nginx', 'op-1', 20_000);
+      expect(lastFile()).toContain('image: nginx:1.0.0');
+      expect(emitContainerUpdateFailed).not.toHaveBeenCalled();
+
+      docker.containers[0].running = false;
+      await trigger.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+        docker.dockerApi,
+        member(),
+        trigger.log,
+        'op-1',
+      );
+
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation().status).toBe('rolled-back');
+      expect(emitContainerUpdateFailed).toHaveBeenCalledTimes(1);
+      expect(recordRollback).toHaveBeenCalledWith(
+        expect.anything(),
+        'rolled-back',
+        expect.objectContaining({ pulledImage: NEW_IMAGE }),
+      );
+    });
+
+    test('still reports the failure when the operation closed before it could be put off', async () => {
+      const { docker, trigger } = arrangeBatch();
+      docker.failures.stopOfOldImage = new Error('socket hang up');
+      const real = updateOperationStore.updateOperation;
+      vi.spyOn(updateOperationStore, 'updateOperation').mockImplementation((id, patch) => {
+        if (patch?.phase === 'rollback-deferred') {
+          throw new Error('updateOperation cannot modify terminal operations');
+        }
+        return real(id, patch);
+      });
+
+      await expect(update(trigger)).rejects.toThrow('socket hang up');
+
+      expect(scheduler).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['the stop answer is lost', { afterStopOfOldImage: new Error('socket hang up') }],
+      [
+        'it disappears while it is being restored',
+        { stopOfOldImage: new Error('socket hang up'), vanishOnRenameBack: true },
+      ],
+    ])('rebuilds an AutoRemove container when %s', async (_when, failures) => {
+      const { docker, trigger } = arrangeBatch([{ ...oldContainer(true), autoRemove: true }]);
+      Object.assign(docker.failures, failures);
+
+      await expect(update(trigger)).rejects.toThrow('socket hang up');
+
+      expect(docker.containers).toMatchObject([
+        { id: 'new-2', name: 'nginx', image: OLD_IMAGE, running: true },
+      ]);
+      expect(operation().status).toBe('rolled-back');
+      expect(scheduler).not.toHaveBeenCalled();
+    });
+
+    test('rebuilds an AutoRemove container Docker is still removing', async () => {
+      const { docker, trigger } = arrangeBatch([{ ...oldContainer(true), autoRemove: true }]);
+      docker.failures.stopOfOldImage = dockerError(500, 'stop failed');
+      const handle = docker.dockerApi.getContainer;
+      docker.dockerApi.getContainer = (reference: string) => {
+        const container = handle(reference);
+        return {
+          ...container,
+          stop: async () => {
+            docker.containers.find(({ id }) => id === 'old-id')!.removing = true;
+            await container.stop();
+          },
+        };
+      };
+
+      await expect(update(trigger)).rejects.toThrow('stop failed');
+
+      expect(docker.containers).toMatchObject([{ id: 'new-2', image: OLD_IMAGE, running: true }]);
+    });
+
+    test('does not take an AutoRemove container it cannot read for gone', async () => {
+      const { docker, trigger } = arrangeBatch([{ ...oldContainer(true), autoRemove: true }]);
+      docker.failures.stopOfOldImage = dockerError(500, 'stop failed');
+      docker.failures.inspectRenamed = new Error('read failed');
+
+      await expect(update(trigger)).rejects.toThrow('stop failed');
+
+      expect(docker.containers).toEqual([{ ...oldContainer(true), autoRemove: true }]);
+    });
+  });
+
+  test.each([
+    [undefined, 12_000],
+    [30, 32_000],
+    [86_400, 62_000],
+  ])('a rollback waits out an unanswered stop, StopTimeout %s', async (stopTimeout, waited) => {
+    const { docker, trigger } = arrange();
+    vi.mocked(trigger.resolveComposeServiceContext).mockRestore();
+    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(
+      Buffer.from(`services:\n  nginx:\n    image: ${OLD_IMAGE}\n`),
+    );
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
+      makeCompose({ nginx: { image: OLD_IMAGE } }),
+    );
+    vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue(undefined);
+    docker.failures.stopOfOldImage = new Error('socket hang up');
+    const spec = await docker.dockerApi.getContainer('old-id').inspect();
+    const getContainer = docker.dockerApi.getContainer;
+    docker.dockerApi.getContainer = (reference: string) => {
+      const handle = getContainer(reference);
+      return {
+        ...handle,
+        inspect: async () => {
+          const inspection = await handle.inspect();
+          return { ...inspection, Config: { ...inspection.Config, StopTimeout: stopTimeout } };
+        },
+      };
+    };
+    // The stop lands during the wait.
+    vi.mocked(trigger.containerUpdateExecutor.sleep).mockImplementation(async (milliseconds) => {
+      if (milliseconds === waited) {
+        docker.containers[0].running = false;
+      }
+    });
+
+    await expect(
+      trigger.recreateContainer(
+        docker.dockerApi,
+        spec,
+        'nginx:0.9.0',
+        composeContainer(),
+        trigger.log,
+      ),
+    ).rejects.toThrow('socket hang up');
+
+    expect(trigger.containerUpdateExecutor.sleep).toHaveBeenCalledWith(waited);
+    expect(docker.containers).toEqual([oldContainer(true)]);
   });
 
   describe('compose file left naming the new image', () => {

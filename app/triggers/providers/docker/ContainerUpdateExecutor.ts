@@ -412,6 +412,8 @@ export type ReplacementProgress = {
 type RestoreOptions = {
   /** How long the restored container has to stay up. */
   graceMs?: number;
+  /** How long a running container is left before it is taken to be staying up. */
+  settleMs?: number;
   /** Runs once the old container has been started again, before it is watched. */
   afterStart?: () => Promise<void>;
 };
@@ -637,6 +639,8 @@ type ContainerUpdateExecutorDependencies = {
             lastError: string;
             /** The container as the update attempted it, with its candidate. */
             attempted?: RollbackCandidateSource;
+            /** The reference the replacement ran, pinned to the pulled digest when known. */
+            pulledImage?: string;
           },
         ]
   ) => void;
@@ -675,6 +679,8 @@ const MAX_DEFERRED_RECONCILIATION_ATTEMPTS = 180;
 const ROLLBACK_SETTLE_MS = 2_000;
 /** Docker's stop grace period when the container sets none. */
 const DEFAULT_STOP_GRACE_SECONDS = 10;
+/** The most a rollback waits inline for a stop it got no answer to. */
+const MAX_STOP_GRACE_WAIT_MS = 60_000;
 /** Phases written before the replacement is ever started. */
 const BEFORE_START_PHASES = new Set(['renamed', 'new-created']);
 /** Phases in which the replacement had not been started yet. */
@@ -767,6 +773,9 @@ class ContainerUpdateExecutor {
   /** By operation id, for the reconciliation that finishes a deferred rollback. */
   private readonly deferredSharerRecords = new Map<string, SharerRecord>();
 
+  /** What a deferred update pulled, which its operation row does not carry. */
+  private readonly deferredPulledImages = new Map<string, string>();
+
   constructor(options: ContainerUpdateExecutorConstructorOptions) {
     const dependencies = resolveFunctionDependencies<ContainerUpdateExecutorDependencies>(options, {
       requiredKeys: REQUIRED_CONTAINER_UPDATE_EXECUTOR_DEPENDENCY_KEYS,
@@ -855,6 +864,7 @@ class ContainerUpdateExecutor {
     );
     if (outcome !== 'deferred') {
       this.deferredSharerRecords.delete(pending.id);
+      this.deferredPulledImages.delete(pending.id);
     }
     return outcome;
   }
@@ -1340,7 +1350,11 @@ class ContainerUpdateExecutor {
     containerName: string,
     start: () => Promise<void>,
     logContainer: ContainerUpdateLogger,
-    { graceMs = this.postStartLivenessGraceMs, afterStart }: RestoreOptions = {},
+    {
+      graceMs = this.postStartLivenessGraceMs,
+      settleMs = ROLLBACK_SETTLE_MS,
+      afterStart,
+    }: RestoreOptions = {},
   ): Promise<void> {
     const looksRunning = async () => {
       try {
@@ -1355,7 +1369,7 @@ class ContainerUpdateExecutor {
     let running = await looksRunning();
     if (running) {
       // It may be on its way down from the update's own stop.
-      await this.sleep(ROLLBACK_SETTLE_MS);
+      await this.sleep(settleMs);
       running = await looksRunning();
     }
     if (!running) {
@@ -1492,6 +1506,7 @@ class ContainerUpdateExecutor {
         reason: pending.rollbackReason ?? '',
         lastError: pending.lastError ?? cause ?? '',
         attempted: pending.container,
+        pulledImage: this.deferredPulledImages.get(pending.id),
       });
     }
     this.recordRollbackTelemetry({
@@ -1845,7 +1860,7 @@ class ContainerUpdateExecutor {
     }
   }
 
-  private resolveOrCreateOperation(
+  resolveOrCreateOperation(
     requestedOperationId: string | undefined,
     operationFields: ContainerUpdateOperationStartFields,
   ): ContainerUpdateOperation | undefined {
@@ -2096,10 +2111,14 @@ class ContainerUpdateExecutor {
       updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
 
       await this.renameForReplacement(
-        { currentContainer, oldName, tempName, operationId: operation.id },
+        { currentContainer, oldName, tempName, operationId: operation.id, sharerRecord },
         logContainer,
       );
     } catch (tailError: unknown) {
+      // A rename that could not be settled is closed by the reconciliation it scheduled.
+      if (updateOperationStore.getOperationById(operation.id)?.phase === 'rollback-deferred') {
+        throw tailError;
+      }
       // Issue #410 Part B / #421 (Docker-native path): classify the rename error
       // as expired (benign duplicate) or failed (genuine failure) via the shared
       // classifier.  Note: rename errors here are dockerode-shaped (statusCode,
@@ -2167,12 +2186,156 @@ class ContainerUpdateExecutor {
       oldName,
       tempName,
       operationId,
-    }: Pick<ContainerReplacement, 'currentContainer' | 'oldName' | 'tempName' | 'operationId'>,
+      sharerRecord,
+    }: Pick<ContainerReplacement, 'currentContainer' | 'oldName' | 'tempName' | 'operationId'> & {
+      sharerRecord?: SharerRecord;
+    },
     logContainer: ContainerUpdateLogger,
   ) {
     logContainer.info(`Rename container ${oldName} to ${tempName}`);
-    await currentContainer.rename({ name: tempName });
-    this.recordPhase(operationId, { phase: 'renamed' });
+    try {
+      await currentContainer.rename({ name: tempName });
+      this.recordPhase(operationId, { phase: 'renamed' });
+    } catch (error: unknown) {
+      await this.revertUnconfirmedRename(
+        { currentContainer, oldName, tempName, operationId, sharerRecord },
+        logContainer,
+        error,
+      );
+      throw error;
+    }
+  }
+
+  /** A rename can go through with its answer lost, so look, and put the name back. */
+  private async revertUnconfirmedRename(
+    {
+      currentContainer,
+      oldName,
+      tempName,
+      operationId,
+      sharerRecord,
+    }: Pick<ContainerReplacement, 'currentContainer' | 'oldName' | 'tempName' | 'operationId'> & {
+      sharerRecord?: SharerRecord;
+    },
+    logContainer: ContainerUpdateLogger,
+    error: unknown,
+  ) {
+    // A refusal means nothing moved, unless the container says otherwise.
+    let renamed = !isDaemonRefusal(error);
+    try {
+      const { Name } = await inspectWithDeadline(currentContainer);
+      renamed = String(Name).replace(/^\//, '') === tempName;
+      if (renamed) {
+        await currentContainer.rename({ name: oldName });
+        logContainer.warn(
+          `Container ${oldName} was renamed although the rename failed; gave it its name back`,
+        );
+      }
+    } catch (revertError: unknown) {
+      if (!renamed || this.isContainerNotFoundError(revertError)) {
+        return;
+      }
+      logContainer.warn(
+        `Unable to give container ${oldName} its name back (${getErrorMessage(revertError)})`,
+      );
+      const deferred = this.deferRollbackReconciliation(
+        { operationId, oldName, sharerRecord },
+        {
+          oldContainerStopped: false,
+          rollbackReason: 'rename_failed',
+          lastError: getErrorMessage(error),
+        },
+      );
+      if (!deferred) {
+        // Changed in place, so callers still classify the original error.
+        Object.assign(error as Error, {
+          message: `${getErrorMessage(error)}; container ${oldName} may still be named ${tempName}, rename it back to ${oldName}`,
+        });
+      }
+    }
+  }
+
+  /** A stop nobody answered may still be shutting the old container down. */
+  isStopUnanswered(wasRunning: boolean, progress: ReplacementProgress, error: unknown): boolean {
+    return (
+      wasRunning &&
+      progress.oldContainerStopAttempted &&
+      !progress.oldContainerStopped &&
+      isOutcomeUnknown(error)
+    );
+  }
+
+  /** How long to leave a restored container, with no later check to catch a late stop. */
+  getUnansweredStopSettleMs(spec: ContainerSpecLike): number {
+    return ROLLBACK_SETTLE_MS + Math.min(getStopGraceMs(spec), MAX_STOP_GRACE_WAIT_MS);
+  }
+
+  /**
+   * Leave the operation to a later reconciliation when Docker has not settled how the rollback
+   * went: seeing the old container run now does not answer for a stop still on its way.
+   */
+  deferUnsettledRollback(
+    replacement: ContainerReplacement & { sharerRecord?: SharerRecord; newImage?: string },
+    progress: ReplacementProgress,
+    restored: RestoreResult,
+    error: unknown,
+    rollbackReason: string,
+  ): boolean {
+    const stopUnanswered = this.isStopUnanswered(replacement.wasRunning, progress, error);
+    if (
+      !stopUnanswered &&
+      restored !== 'unknown' &&
+      !(restored === 'failed' && isConnectionError(error))
+    ) {
+      return false;
+    }
+    return this.deferRollbackReconciliation(
+      replacement,
+      {
+        oldContainerStopped: progress.oldContainerStopped,
+        rollbackReason,
+        lastError: getErrorMessage(error),
+      },
+      stopUnanswered ? getStopGraceMs(replacement.currentContainerSpec) : 0,
+    );
+  }
+
+  /** False when there is no open operation, or nothing to reconcile it with. */
+  private deferRollbackReconciliation(
+    {
+      operationId,
+      oldName,
+      sharerRecord,
+      newImage,
+    }: { operationId?: string; oldName: string; sharerRecord?: SharerRecord; newImage?: string },
+    patch: { oldContainerStopped: boolean; rollbackReason: string; lastError: string },
+    extraDelayMs = 0,
+  ): boolean {
+    if (!operationId || !this.scheduleDeferredReconciliation) {
+      return false;
+    }
+    try {
+      updateOperationStore.updateOperation(operationId, {
+        status: 'in-progress',
+        phase: 'rollback-deferred',
+        ...patch,
+      });
+    } catch {
+      // The active-TTL sweep may have closed the row.
+      return false;
+    }
+    if (sharerRecord) {
+      this.deferredSharerRecords.set(operationId, sharerRecord);
+    }
+    if (newImage) {
+      this.deferredPulledImages.set(operationId, newImage);
+    }
+    this.scheduleDeferredReconciliation(
+      oldName,
+      operationId,
+      DEFERRED_RECONCILIATION_DELAY_MS + extraDelayMs,
+    );
+    return true;
   }
 
   /** Recorded once the replacement is complete, so recovery may start it. */
@@ -2555,18 +2718,13 @@ class ContainerUpdateExecutor {
       logContainer,
     );
 
-    // A stop that went unanswered may still be shutting the old container down,
-    // so seeing it run now does not settle the rollback.
-    const stopUnanswered =
-      preparedExecution.wasRunning &&
-      attemptState.oldContainerStopAttempted &&
-      !attemptState.oldContainerStopped &&
-      isOutcomeUnknown(error);
-    const shouldDeferReconciliation =
-      this.scheduleDeferredReconciliation !== undefined &&
-      (stopUnanswered ||
-        restored === 'unknown' ||
-        (restored === 'failed' && isConnectionError(error)));
+    const shouldDeferReconciliation = this.deferUnsettledRollback(
+      preparedExecution,
+      attemptState,
+      restored,
+      error,
+      attemptState.failureReason,
+    );
     const rollbackSucceeded = !shouldDeferReconciliation && restored === 'restored';
 
     // The old container keeps its id but has new namespaces once it was stopped.
@@ -2584,27 +2742,7 @@ class ContainerUpdateExecutor {
           )
         : undefined;
 
-    if (shouldDeferReconciliation) {
-      if (preparedExecution.sharerRecord) {
-        this.deferredSharerRecords.set(
-          preparedExecution.operationId,
-          preparedExecution.sharerRecord,
-        );
-      }
-      updateOperationStore.updateOperation(preparedExecution.operationId, {
-        status: 'in-progress',
-        phase: 'rollback-deferred',
-        oldContainerStopped: attemptState.oldContainerStopped,
-        rollbackReason: attemptState.failureReason,
-        lastError: getErrorMessage(error),
-      });
-      this.scheduleDeferredReconciliation!(
-        preparedExecution.oldName,
-        preparedExecution.operationId,
-        DEFERRED_RECONCILIATION_DELAY_MS +
-          (stopUnanswered ? getStopGraceMs(preparedExecution.currentContainerSpec) : 0),
-      );
-    } else if (rollbackSucceeded) {
+    if (rollbackSucceeded) {
       updateOperationStore.markOperationTerminal(preparedExecution.operationId, {
         status: 'rolled-back',
         phase: 'rolled-back',
@@ -2617,9 +2755,10 @@ class ContainerUpdateExecutor {
           reason: attemptState.failureReason,
           lastError: getErrorMessage(error),
           attempted: container,
+          pulledImage: preparedExecution.newImage,
         });
       }
-    } else {
+    } else if (!shouldDeferReconciliation) {
       updateOperationStore.markOperationTerminal(preparedExecution.operationId, {
         status: 'failed',
         phase: 'rollback-failed',

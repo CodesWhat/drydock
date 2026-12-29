@@ -8,7 +8,7 @@ export interface RollbackCandidateSource {
     tag?: { value?: string };
     digest?: { watch?: boolean; value?: string; repoDigests?: string[] };
   };
-  result?: { digest?: string; tag?: string };
+  result?: { digest?: string; indexDigest?: string; tag?: string };
 }
 
 export interface StoredContainerReference {
@@ -37,13 +37,21 @@ interface RecordUpdateRollbackOptions extends RollbackTarget {
  * keeps its tag as well: without digest watch a candidate's digest is only
  * looked up while the fast lane or the relative gate needs it, so a later check
  * may have none.
+ *
+ * `pulledImage` is the pinned reference the update ran, when there is one. A tag
+ * can move between discovery and the pull, so a digest the candidate doesn't
+ * report replaces the discovered one. Its list digest keeps the discovered one,
+ * which the gate matches either way.
  */
 export function getRollbackCandidateTarget(
   container: RollbackCandidateSource,
   fallback: string | undefined,
+  pulledImage?: string,
 ): RollbackTarget {
   const tag = container.result?.tag;
-  const digest = container.result?.digest;
+  const pulled = pulledImage?.split('@')[1];
+  const digest =
+    pulled && pulled !== container.result?.indexDigest ? pulled : container.result?.digest;
   if (digest && tag !== undefined && tag !== container.image?.tag?.value) {
     return { targetDigest: digest, targetTag: tag };
   }

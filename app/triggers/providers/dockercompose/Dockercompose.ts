@@ -3,7 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'yaml';
 import { getCrossHostOrderingEnabled } from '../../../configuration/index.js';
-import { buildDependencyGraph, topologicalSort } from '../../../dependencies/dependency-graph.js';
+import {
+  buildDependencyGraph,
+  buildDependentsByDependency,
+  collectTransitiveDependents,
+  topologicalSort,
+} from '../../../dependencies/dependency-graph.js';
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   type Container,
@@ -12,7 +17,6 @@ import {
   isLocalBuildContainer,
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../../../model/container.js';
-import { isActiveContainerUpdateOperationStatus } from '../../../model/container-update-operation.js';
 import type Registry from '../../../registries/Registry.js';
 import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
@@ -24,7 +28,7 @@ import {
   buildComposeProjectLockKey,
   withContainerUpdateLocks,
 } from '../../../updates/update-locks.js';
-import { getErrorMessage } from '../../../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import {
   buildContainerUpdateVersionFields,
@@ -340,6 +344,8 @@ type ComposeUpdateLifecycleContext = {
   composeFiles?: string[];
   composeFileOnceApplied?: boolean;
   onRuntimeUpdateApplied?: () => void;
+  /** The operator cancelled before anything was replaced. */
+  onRuntimeUpdateCancelled?: () => void;
   skipPull?: boolean;
   runtimeContext?: ComposeRuntimeContext;
   postPullGateCompleted?: boolean;
@@ -423,6 +429,8 @@ type ComposeRollbackOutcome = {
   phase: 'rolled-back' | 'rollback-failed';
   rollbackReason: typeof COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON;
   lastError: string;
+  /** The reference the replacement was created from. */
+  attemptedImage?: string;
 };
 
 type StoredUpdateOperation = NonNullable<ReturnType<typeof updateOperationStore.getOperationById>>;
@@ -543,6 +551,52 @@ function getComposeFileOncePreflightBlockingContext(
   ] as ComposeFileOncePreflightBlockingContext;
 }
 
+/** The dependency graph over a batch's mappings, each under an id of its own. */
+function buildMappingDependencyGraph(mappings: ComposeRuntimeUpdateMapping[]) {
+  const mappingById = new Map<string, ComposeRuntimeUpdateMapping>();
+  const graphContainers = mappings.map((mapping, index) => {
+    const id = `mapping-${index}`;
+    mappingById.set(id, mapping);
+    return {
+      id,
+      name: mapping.container.name ?? mapping.service,
+      watcher: mapping.container.watcher,
+      labels: mapping.container.labels,
+      dependsOn: mapping.container.dependsOn,
+      dependsOnSource: mapping.container.dependsOnSource,
+      dependsOnAction: mapping.container.dependsOnAction,
+    };
+  });
+  const { nodes, edges } = buildDependencyGraph(graphContainers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
+  return { mappingById, nodes, edges };
+}
+
+/**
+ * Block every service that depends on this one and is not blocked yet, and
+ * return the first mapping found for each.
+ */
+function blockDependentServices(
+  service: string,
+  mappingById: Map<string, ComposeRuntimeUpdateMapping>,
+  dependentsByDependency: ReturnType<typeof buildDependentsByDependency>,
+  blocked: Set<string>,
+): ComposeRuntimeUpdateMapping[] {
+  const skipped: ComposeRuntimeUpdateMapping[] = [];
+  const ids = [...mappingById].filter(([, mapping]) => mapping.service === service);
+  for (const [id] of ids) {
+    for (const dependentId of collectTransitiveDependents(id, dependentsByDependency)) {
+      const dependent = mappingById.get(dependentId)!;
+      if (!blocked.has(dependent.service)) {
+        blocked.add(dependent.service);
+        skipped.push(dependent);
+      }
+    }
+  }
+  return skipped;
+}
+
 /**
  * Re-order `mappingsNeedingRuntimeUpdate` into dependency-graph topological
  * order before `runRuntimeUpdatesForComposeMappings`'s sequential loop
@@ -564,23 +618,7 @@ function sortMappingsByDependencyOrder(
     return mappings;
   }
 
-  const mappingById = new Map<string, ComposeRuntimeUpdateMapping>();
-  const graphContainers = mappings.map((mapping, index) => {
-    const id = `mapping-${index}`;
-    mappingById.set(id, mapping);
-    return {
-      id,
-      name: mapping.container.name ?? mapping.service,
-      watcher: mapping.container.watcher,
-      labels: mapping.container.labels,
-      dependsOn: mapping.container.dependsOn,
-      dependsOnSource: mapping.container.dependsOnSource,
-      dependsOnAction: mapping.container.dependsOnAction,
-    };
-  });
-  const { nodes, edges } = buildDependencyGraph(graphContainers, {
-    crossHostOrdering: getCrossHostOrderingEnabled(),
-  });
+  const { mappingById, nodes, edges } = buildMappingDependencyGraph(mappings);
   const { waves } = topologicalSort(nodes, edges);
 
   const ordered: ComposeRuntimeUpdateMapping[] = [];
@@ -2444,7 +2482,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       ComposeRuntimeRefreshOptions,
       'composeFiles' | 'skipPull' | 'runtimeContext' | 'postPullHook'
     >,
-  ): Promise<void> {
+  ): Promise<'cancelled' | undefined> {
     if (composeCtx.composeFileOnceApplied === true) {
       const logContainer = this.log.child({
         container: container.name,
@@ -2454,7 +2492,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
     }
 
-    await this.updateContainerWithCompose(
+    return this.updateContainerWithCompose(
       composeCtx.composeFile,
       composeCtx.service,
       container,
@@ -2510,14 +2548,19 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         ),
     };
     this._pendingPostStartHooks.set(container, postStartHook);
+    let refreshOutcome: 'cancelled' | undefined;
     try {
-      await this.maybeRunPerServiceComposeRefresh(
+      refreshOutcome = await this.maybeRunPerServiceComposeRefresh(
         requiredComposeCtx,
         container,
         composeUpdateOptions,
       );
     } finally {
       this._pendingPostStartHooks.delete(container);
+    }
+    if (refreshOutcome === 'cancelled') {
+      requiredComposeCtx.onRuntimeUpdateCancelled?.();
+      return false;
     }
     if (!this.configuration.dryrun) {
       requiredComposeCtx.onRuntimeUpdateApplied?.();
@@ -3153,7 +3196,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         operationId,
         setPhase: (phase) => {
           if (operationId) {
-            updateOperationStore.updateOperation(operationId, { phase });
+            this.setOperationPhaseIfOpen(operationId, phase);
           }
         },
       });
@@ -3719,12 +3762,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       NonNullable<ComposeRuntimeRefreshOptions['runtimeContext']>
     > = new Map(),
     hookConfigByContainer: Map<object, ComposeHookConfig> = new Map(),
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const requestedRuntimeContext =
       runtimeContext && typeof runtimeContext === 'object'
         ? (runtimeContext as Record<string, unknown>)
         : undefined;
     const composeFileOnceHandledServices = new Set<string>();
+    const cancelledServices = new Set<string>();
     const composeFileOnceEnabled = this.isComposeFileOnceEnabled();
     const orderedMappings = sortMappingsByDependencyOrder(mappingsNeedingRuntimeUpdate);
 
@@ -3786,6 +3830,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         });
       };
       composeContext.onRuntimeUpdateApplied = recordRuntimeUpdate;
+      composeContext.onRuntimeUpdateCancelled = () => {
+        cancelledServices.add(service);
+        // Nothing was replaced, so the call below has nothing to record.
+        runtimeUpdateRecorded = true;
+      };
       const selfUpdateOperationIdHandler =
         lifecycleClassifications?.get(container) === 'current'
           ? onSelfUpdateOperationId
@@ -3804,6 +3853,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         composeFileOnceHandledServices.add(service);
       }
     }
+    return cancelledServices;
   }
 
   async applyComposeMutationsAndRuntimeUpdates(
@@ -3852,8 +3902,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       mappingsNeedingComposeUpdate,
     );
     const completedRuntimeUpdates: ComposeRuntimeUpdateCompletion[] = [];
+    let cancelledServices: Set<string> | undefined;
     try {
-      await this.runRuntimeUpdatesForComposeMappings(
+      cancelledServices = await this.runRuntimeUpdatesForComposeMappings(
         composeFile,
         composeFileChain,
         compose,
@@ -3915,12 +3966,24 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       }
       throw runtimeError;
     }
+    if (cancelledServices?.size) {
+      // A cancelled service goes back to the image it still runs.
+      const completed = new Set(completedRuntimeUpdates.map((update) => update.service));
+      await this.restoreComposeFileMutations(mutationSnapshots, {
+        composeFileChain,
+        composeByFile,
+        mappingsToPreserve: mappingsNeedingComposeUpdate.filter(
+          ({ service }) => completed.has(service) || !cancelledServices.has(service),
+        ),
+      });
+    }
     return true;
   }
 
   /**
    * Leave out every service whose update would kill a Drydock, before anything
-   * is pulled or written, and close its operations as failed. The rest of the
+   * is pulled or written, and close its operations as failed. What depends on
+   * one is left out too and closed as `skipped-dependency`. The rest of the
    * batch goes on; with nothing left, the refusal is thrown.
    */
   private async withoutUpdatesThatKillDrydock(
@@ -3944,18 +4007,38 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         refused.set(service, refusal);
       }
     }
-    for (const mapping of runtimeMappings) {
-      const refusal = refused.get(mapping.service);
-      if (refusal) {
+    const blocked = new Set(refused.keys());
+    if (refused.size > 0) {
+      const { mappingById, edges } = buildMappingDependencyGraph(runtimeMappings);
+      const dependentsByDependency = buildDependentsByDependency(edges);
+      for (const [service, refusal] of refused) {
         this.log.warn(refusal.message);
+        const upstream = runtimeMappings.filter((mapping) => mapping.service === service);
+        const skipped = blockDependentServices(
+          service,
+          mappingById,
+          dependentsByDependency,
+          blocked,
+        );
+        for (const { container } of skipped) {
+          this.log.warn(
+            `Skipping the update of ${container.name}: ${upstream[0].container.name}, which it depends on, is not updated`,
+          );
+        }
+        const dependents = skipped.flatMap((dependent) =>
+          runtimeMappings.filter((other) => other.service === dependent.service),
+        );
         this.terminalizeComposeFileOncePreflightOperations(
-          [mapping],
+          [...upstream, ...dependents],
           runtimeContext as Record<string, unknown> | undefined,
-          refusal,
+          tagComposeFileOncePreflightError(refusal, {
+            service,
+            containerId: upstream[0].container.id as string | undefined,
+          }),
         );
       }
     }
-    const allowed = ({ service }: ComposeRuntimeUpdateMapping) => !refused.has(service);
+    const allowed = ({ service }: ComposeRuntimeUpdateMapping) => !blocked.has(service);
     const allowedRuntimeMappings = runtimeMappings.filter(allowed);
     if (allowedRuntimeMappings.length === 0) {
       throw refused.values().next().value;
@@ -4233,7 +4316,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         operationId,
         setPhase: (phase) => {
           if (operationId) {
-            updateOperationStore.updateOperation(operationId, { phase });
+            this.setOperationPhaseIfOpen(operationId, phase);
           }
         },
       });
@@ -4554,7 +4637,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   async updateContainerWithCompose(composeFile, service, container, options = {}) {
-    await this.refreshComposeServiceWithDockerApi(composeFile, service, container, options);
+    return this.refreshComposeServiceWithDockerApi(composeFile, service, container, options);
   }
 
   async createContainer(dockerApi, containerToCreate, containerName, logContainer) {
@@ -5124,14 +5207,17 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   /**
-   * The id of the operation a restart can finish this replacement on. A rollback
-   * has none, and a batch sharing one id records only the container it is for.
+   * The id of the operation a restart can finish this replacement on. An agent has no row yet for
+   * its controller's id. A rollback has none, and a batch sharing one id records only the
+   * container it is for.
    */
-  private findReplacementOperation(container, runtimeContext: unknown) {
-    const operationId = getRequestedOperationId(container, runtimeContext);
+  private findReplacementOperationId(
+    container,
+    operationId: string | undefined,
+  ): string | undefined {
     const operation = operationId ? updateOperationStore.getOperationById(operationId) : undefined;
-    if (!operation || !isActiveContainerUpdateOperationStatus(operation.status)) {
-      return undefined;
+    if (!operation) {
+      return operationId;
     }
     // Recovery leaves these two kinds to someone else.
     if (operation.kind === 'self-update' || operation.kind === 'rollback') {
@@ -5140,20 +5226,23 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const isOwn = operation.containerId
       ? operation.containerId === container.id
       : operation.containerName === container.name;
-    return isOwn ? operation : undefined;
+    return isOwn ? operationId : undefined;
   }
 
   /**
-   * Take the operation out of `queued`, so a restart no longer replays it, and
-   * record what startup recovery needs: the docker action's fields.
+   * Take the operation out of `queued`, so a restart no longer replays it, and record what
+   * startup recovery needs: the docker action's fields. As there, an expired row is reopened
+   * and a missing one inserted.
    */
   private recordReplacementStart(
     replacement: ComposeReplacement,
-    operation: StoredUpdateOperation,
+    operationId: string,
     recordedImage: string,
   ): void {
     const { container, currentContainerSpec, oldName, tempName, wasRunning } = replacement;
-    updateOperationStore.updateOperation(operation.id, {
+    const queued = updateOperationStore.getOperationById(operationId)?.container;
+    // A cancelled row, the one case with nothing to return, stopped the refresh earlier.
+    replacement.operationId = this.containerUpdateExecutor.resolveOrCreateOperation(operationId, {
       status: 'in-progress',
       phase: 'prepare',
       containerId: container.id,
@@ -5164,13 +5253,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       tempName,
       oldContainerWasRunning: wasRunning,
       oldContainerStopped: false,
-      newContainerId: undefined,
-      lastError: undefined,
-      rollbackReason: undefined,
       ...buildContainerUpdateVersionFields(container, recordedImage),
       // The queued snapshot carries what was approved, and recovery reads it.
-      ...(operation.container ? {} : { container }),
-    });
+      container: queued ?? container,
+    })!.id;
   }
 
   /**
@@ -5231,7 +5317,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     } catch (error: unknown) {
       const rollbackOutcome = await this.undoComposeReplacement(replacement, progress, error);
       if (rollbackOutcome) {
-        Dockercompose.attachComposeRollbackOutcome(error, rollbackOutcome);
+        Dockercompose.attachComposeRollbackOutcome(error, {
+          ...rollbackOutcome,
+          attemptedImage: newImage,
+        });
       }
       throw error;
     }
@@ -5286,18 +5375,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       logContainer,
     );
 
-    // Docker deletes an AutoRemove container when it stops, so only its spec is left.
-    if (
+    const stopUnanswered = executor.isStopUnanswered(wasRunning, progress, error);
+    // Docker deletes an AutoRemove container when it stops, so only its spec may be left.
+    const autoRemove =
       replacement.currentContainerSpec.HostConfig?.AutoRemove === true &&
-      progress.oldContainerStopped
-    ) {
-      await this.waitContainerRemoved(
-        replacement.currentContainer,
-        replacement.tempName,
-        replacement.currentContainerSpec.Id,
-        logContainer,
-      ).catch(() => {});
-      return this.attemptRollbackRestoreOldContainer(
+      progress.oldContainerStopAttempted;
+    const rebuild = () =>
+      this.attemptRollbackRestoreOldContainer(
         dockerApi,
         replacement.currentContainerSpec,
         replacement.originalImage,
@@ -5308,6 +5392,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         replacement.inlineConfigs,
         sharerRecord,
       );
+    const stopMayHaveLanded = progress.oldContainerStopped || stopUnanswered;
+    if (autoRemove && (await this.isOldContainerRemoved(replacement, stopMayHaveLanded))) {
+      return rebuild();
     }
 
     const restored = await executor.restoreOriginalContainerState(
@@ -5317,8 +5404,30 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       {
         graceMs: this.postStartLivenessGraceMs,
         afterStart: () => this.runRestoredPostStartHook(container, logContainer),
+        // With no operation to check later, the stop has to land before the container is judged.
+        ...(stopUnanswered && !replacement.operationId
+          ? { settleMs: executor.getUnansweredStopSettleMs(replacement.currentContainerSpec) }
+          : {}),
       },
     );
+    // It can also disappear while it is being restored.
+    if (restored !== 'restored' && autoRemove && (await this.isOldContainerRemoved(replacement))) {
+      return rebuild();
+    }
+    if (
+      executor.deferUnsettledRollback(
+        replacement,
+        progress,
+        restored,
+        error,
+        COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
+      )
+    ) {
+      logContainer.warn(
+        `Docker has not confirmed how the rollback of ${container.name} went; checking again later`,
+      );
+      return undefined;
+    }
     if (restored !== 'restored') {
       logContainer.warn(
         `Failed to restore original container ${container.name} after failed update. Manual intervention may be required.`,
@@ -5351,6 +5460,35 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       rollbackReason: COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
       lastError: [lastError, sharerFailures].filter(Boolean).join('; '),
     };
+  }
+
+  /** Whether Docker has removed the old container. One that cannot be read is not gone. */
+  private async isOldContainerRemoved(
+    replacement: ComposeReplacement,
+    stopMayHaveLanded = false,
+  ): Promise<boolean> {
+    const { currentContainer, currentContainerSpec, tempName, logContainer } = replacement;
+    const waitForRemoval = () =>
+      this.waitContainerRemoved(currentContainer, tempName, currentContainerSpec.Id, logContainer);
+    if (stopMayHaveLanded) {
+      // A wait that answers has seen it go. One that does not says nothing either way.
+      try {
+        await waitForRemoval();
+        return true;
+      } catch {
+        // Ask for the container itself.
+      }
+    }
+    try {
+      const { State } = await readWithDeadline(currentContainer.inspect(), 'inspect');
+      if (State?.Status !== 'removing') {
+        return false;
+      }
+      await waitForRemoval();
+      return true;
+    } catch (error: unknown) {
+      return getErrorStatusCode(error) === 404;
+    }
   }
 
   /** The file is changed before the container, so say so when the container stayed behind. */
@@ -5392,7 +5530,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     service,
     container,
     options: ComposeRuntimeRefreshOptions = {},
-  ) {
+  ): Promise<'cancelled' | undefined> {
     const logContainer = this.log.child({
       container: container.name,
     });
@@ -5613,9 +5751,24 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       logContainer,
     );
 
-    // Read after the reads above, which can outlast an operation.
-    const operation = this.findReplacementOperation(container, runtimeContext);
+    // Read after the reads above, which an operator can cancel and which can outlast an operation.
+    const requestedOperationId = restoring
+      ? undefined
+      : getRequestedOperationId(container, runtimeContext);
     const oldName = (currentContainerSpec.Name as string).replace(/^\//, '');
+    if (updateOperationStore.isOperationCancelRequested(requestedOperationId)) {
+      logContainer.info(
+        `Cancellation requested for ${oldName} before rename; aborting cleanly without rollback`,
+      );
+      // The cancel closed a queued operation itself; this closes a running one.
+      updateOperationStore.markOperationTerminal(requestedOperationId!, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: 'Cancelled by operator',
+      });
+      return 'cancelled';
+    }
+    const operationId = this.findReplacementOperationId(container, requestedOperationId);
     const replacement: ComposeReplacement = {
       dockerApi,
       container,
@@ -5625,7 +5778,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       oldName,
       tempName: `${oldName}-old-${Date.now()}`,
       wasRunning: currentContainerSpec.State.Running,
-      operationId: operation?.id,
       shouldStart: serviceShouldStart,
       newImage: pinnedImage,
       cloneRuntimeConfigOptions,
@@ -5636,8 +5788,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       inlineConfigs,
       sharerRecord,
     };
-    if (operation) {
-      this.recordReplacementStart(replacement, operation, newImage);
+    if (operationId) {
+      this.recordReplacementStart(replacement, operationId, newImage);
     }
     const keptMovedTagAudit = await this.replaceComposeContainer(replacement);
     if (serviceShouldStart) {

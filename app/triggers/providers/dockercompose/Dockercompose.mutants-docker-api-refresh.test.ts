@@ -736,6 +736,7 @@ describe('Dockercompose mutation hardening: Docker Engine API refresh', () => {
     });
 
     const failStartAfterAutoRemove = () => {
+      vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
       spies.createContainer.mockResolvedValue({} as any);
       vi.spyOn(trigger, 'startContainer').mockRejectedValue(new Error('start failed'));
     };
@@ -1115,6 +1116,7 @@ describe('Dockercompose post_start hooks and restored containers', () => {
   });
 
   test('reports borrowers that could not follow a container rebuilt after Docker deleted it', async () => {
+    vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
     mockDockerApi.getContainer.mockReturnValue(makeDockerContainerHandle({ autoRemove: true }));
     vi.spyOn(trigger, 'createContainer').mockResolvedValue(candidateInspecting(vi.fn()) as never);
     vi.spyOn(trigger, 'startContainer')

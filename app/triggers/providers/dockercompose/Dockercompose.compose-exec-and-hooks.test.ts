@@ -1592,6 +1592,7 @@ describe('Dockercompose Trigger', () => {
       phase: 'rolled-back',
       rollbackReason: 'compose_runtime_refresh_failed',
       lastError: 'start failed',
+      attemptedImage: 'nginx:1.1.0',
     });
     expect(failedCandidate.remove).toHaveBeenCalledWith({ force: true });
     expect(failedCandidate.remove.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1601,6 +1602,7 @@ describe('Dockercompose Trigger', () => {
   });
 
   test('updateContainerWithCompose should stop and force-remove the orphan created by a failed rollback-restore attempt', async () => {
+    vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
     vi.spyOn(trigger, 'getCurrentContainer').mockResolvedValue(
@@ -1642,6 +1644,7 @@ describe('Dockercompose Trigger', () => {
       phase: 'rollback-failed',
       rollbackReason: 'compose_runtime_refresh_failed',
       lastError: 'replacement start failed',
+      attemptedImage: 'nginx:1.1.0',
     });
     expect(orphanedRestoreCandidate.stop).toHaveBeenCalledTimes(1);
     expect(orphanedRestoreCandidate.remove).toHaveBeenCalledWith({ force: true });
@@ -1755,6 +1758,7 @@ describe('Dockercompose Trigger', () => {
     });
 
     test('restores the original container with the same explicit MAC when Docker deleted it on stop', async () => {
+      vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
       const spec = macSpec({ stack_front: {}, stack_back: {} });
       spec.HostConfig.AutoRemove = true;
       const container = arrange(spec);
@@ -1874,6 +1878,7 @@ describe('Dockercompose Trigger', () => {
   });
 
   test('[#391] updateContainerWithCompose should rethrow original error even when rollback restore also fails', async () => {
+    vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
@@ -1905,6 +1910,7 @@ describe('Dockercompose Trigger', () => {
   });
 
   test('[#391] updateContainerWithCompose should fall back to newImage when currentContainerSpec has no Config.Image', async () => {
+    vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
@@ -2569,6 +2575,7 @@ describe('Dockercompose Trigger', () => {
       phase: 'rolled-back',
       rollbackReason: 'compose_runtime_refresh_failed',
       lastError: 'runtime refresh failed',
+      attemptedImage: 'nginx:1.0.0',
     });
     expect(createContainerSpy).toHaveBeenCalledTimes(1);
     expect(writeComposeFileSpy.mock.calls).toEqual([

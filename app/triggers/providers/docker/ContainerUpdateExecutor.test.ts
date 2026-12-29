@@ -3778,6 +3778,26 @@ describe('ContainerUpdateExecutor', () => {
       );
     });
 
+    test('hands persistRollbackState the image that was pulled and pinned', async () => {
+      const persistRollbackState = vi.fn();
+      const pinned = 'ghcr.io/acme/web:1.0.1@sha256:abc';
+      const executor = createExecutor({
+        createContainer: vi.fn().mockRejectedValue(new Error('start failed')),
+        bindPulledImageIdentity: vi.fn().mockResolvedValue({ imageIdentity: pinned }),
+        persistRollbackState,
+      });
+
+      await expect(
+        executor.execute(createContext(), createContainer(), createLog()),
+      ).rejects.toThrow('start failed');
+
+      expect(persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'container-id' }),
+        'rolled-back',
+        expect.objectContaining({ pulledImage: pinned }),
+      );
+    });
+
     test('persistRollbackState is optional — execute works without it', async () => {
       const context = createContext();
       // No persistRollbackState provided
@@ -3873,6 +3893,7 @@ describe('ContainerUpdateExecutor', () => {
           reason: 'health_gate_failed',
           lastError: 'Health gate timed out',
           attempted: container,
+          pulledImage: 'ghcr.io/acme/web:1.0.1',
         },
       );
     });
@@ -4080,6 +4101,32 @@ describe('ContainerUpdateExecutor', () => {
           lastError: 'runtime config exploded',
         }),
       );
+    });
+
+    test('leaves the operation open when a rename cannot be settled', async () => {
+      const context = createContext();
+      const lost = new Error('socket hang up');
+      let name = 'web';
+      context.currentContainer.rename = vi.fn(async (options: { name: string }) => {
+        if (name !== 'web') {
+          throw new Error('daemon is busy');
+        }
+        name = options.name;
+        throw lost;
+      });
+      context.currentContainer.inspect = vi.fn(async () => ({ Name: `/${name}` }));
+      let phase: string | undefined;
+      mockUpdateOperation.mockImplementation((_id, patch) => {
+        phase = patch.phase ?? phase;
+      });
+      mockGetOperationById.mockImplementation(() => (phase ? { phase } : undefined));
+      const scheduleDeferredReconciliation = vi.fn();
+      const executor = createExecutor({ scheduleDeferredReconciliation });
+
+      await expect(executor.execute(context, createContainer(), createLog())).rejects.toBe(lost);
+
+      expect(scheduleDeferredReconciliation).toHaveBeenCalledWith('web', 'op-1', 10_000);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
     });
 
     test('operation is marked terminal (failed) when currentContainer.rename throws in post-pull tail', async () => {

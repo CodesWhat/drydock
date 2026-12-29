@@ -2882,7 +2882,8 @@ describe('an update operation that waits for its scan', () => {
     ['half a short active limit', 40_000, 20_000],
     ['at most half a minute', 30 * 60_000, 30_000],
     ['in time for a very short one', 500, 250],
-    ['no sooner than a tenth of a second', 100, 100],
+    ['inside a limit under a fifth of a second', 50, 25],
+    ['every millisecond at the shortest limit', 1, 1],
   ])('is refreshed after %s', async (_name, activeLimitMs, intervalMs) => {
     const waiting = createWaitingScan({ getOperationActiveTtlMs: () => activeLimitMs });
     const run = waiting.run({ operationId: 'op-1' });

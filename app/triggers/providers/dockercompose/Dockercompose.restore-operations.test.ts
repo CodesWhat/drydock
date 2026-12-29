@@ -238,14 +238,17 @@ describe('Dockercompose compose restore operation records', () => {
     expect(emitContainerUpdateFailed).toHaveBeenCalledTimes(1);
   });
 
-  test('an unknown operation id is skipped instead of throwing over the restore failure', async () => {
+  test('an operation an agent had no row for is inserted and records the restore failure', async () => {
     const { container } = arrangeRestoreFailure();
 
     const thrownError = await runComposeUpdate(container, 'op-missing');
 
     expect(thrownError.message).toBe(restoreFailureError);
-    expect(updateOperationStore.getOperationById('op-missing')).toBeUndefined();
-    expect(emitContainerUpdateFailed).not.toHaveBeenCalled();
+    expect(updateOperationStore.getOperationById('op-missing')).toMatchObject({
+      status: 'failed',
+      phase: 'rollback-failed',
+      lastError: restoreFailureError,
+    });
   });
 
   /**

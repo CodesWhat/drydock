@@ -287,6 +287,7 @@ describe('Dockercompose Compose inline configs', () => {
   });
 
   test('restores the files into a container rebuilt because Docker deleted it on stop', async () => {
+    vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
     const container = arrange();
     vi.mocked(trigger.inspectContainer).mockResolvedValue({
       ...spec,
