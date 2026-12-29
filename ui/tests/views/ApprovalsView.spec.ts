@@ -942,6 +942,82 @@ describe('ApprovalsView', () => {
     });
   });
 
+  describe('cards when the table does not fit', () => {
+    let width: { mockRestore: () => void } | undefined;
+
+    afterEach(() => width?.mockRestore());
+
+    async function mountAt(pixels: number) {
+      width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(pixels);
+      const wrapper = mountWithPlugins(ApprovalsView, {
+        global: { stubs: { ...stubs, DataTable: false } },
+      });
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      return wrapper;
+    }
+
+    it('keeps the table, with select all in its header, when it fits', async () => {
+      const wrapper = await mountAt(1150);
+      expect(wrapper.find('table').exists()).toBe(true);
+      expect(wrapper.find('thead [data-testid="approval-select-all"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="approval-select-all"]')).toHaveLength(1);
+    });
+
+    it('switches to cards with the checkbox on the container name line', async () => {
+      const wrapper = await mountAt(812);
+      expect(wrapper.find('table').exists()).toBe(false);
+      const titleRow = wrapper.get('[data-test="dd-card-title-row"]');
+      expect(titleRow.find('[data-testid="approval-select"]').exists()).toBe(true);
+      expect(titleRow.find('[data-testid="approval-container-name"]').exists()).toBe(true);
+      expect(wrapper.get('[data-test="dd-card-subtitle"]').find('input').exists()).toBe(false);
+    });
+
+    it('keeps select all reachable above the cards', async () => {
+      const wrapper = await mountAt(812);
+      const selectAll = wrapper.get('[data-testid="approval-select-all"]');
+      expect(selectAll.element.closest('label')?.textContent?.trim()).toBe(
+        'Select all visible approvals',
+      );
+      await selectAll.trigger('click');
+      expect(wrapper.find('[data-testid="approval-selection-bar"]').exists()).toBe(true);
+      expect(
+        (wrapper.get('[data-testid="approval-select"]').element as HTMLInputElement).checked,
+      ).toBe(true);
+    });
+
+    // 1150px is the table's room at 1440 with the sidebar open.
+    it('gives long Scan and Age headers room to wrap without losing the table at 1440', async () => {
+      const wrapper = await mountAt(1150);
+      for (const key of ['scan', 'age']) {
+        expect(wrapper.get(`col[data-col-key="${key}"]`).attributes('style')).toContain(
+          'width: 130px',
+        );
+        const header = wrapper.get(`th[data-col-key="${key}"]`);
+        expect(header.classes()).toContain('px-2');
+        expect(header.get('span').classes()).toContain('whitespace-normal');
+      }
+      const version = wrapper.get('td[data-col-key="version"]');
+      expect(version.classes()).toContain('px-2');
+      expect(version.get('.app-badge').classes()).toContain('whitespace-normal');
+    });
+
+    it('offers no select all on the decided tab', async () => {
+      mockRoute.query = { status: 'decided' };
+      const wrapper = await mountAt(812);
+      expect(wrapper.find('[data-testid="approval-select-all"]').exists()).toBe(false);
+    });
+
+    it('outlines the keyboard focused card', async () => {
+      const wrapper = await mountAt(812);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+      await flushPromises();
+      expect(wrapper.get('[data-test="dd-card"]').classes()).toContain(
+        'dd-data-table-card-selected',
+      );
+    });
+  });
+
   describe('refresh button', () => {
     it('re-fetches approvals and the summary when clicked', async () => {
       const wrapper = await mountView();

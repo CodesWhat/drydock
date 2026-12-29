@@ -1,4 +1,3 @@
-import { Bell, Eye, Lock, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { STABLE_CAPABILITIES } from "../site-config";
 
@@ -30,21 +29,10 @@ Audit log|Yes|Yes, with REST API|tie
 License|GPL-3.0|MIT|tie
 `,
   highlightsTable: `
-rotate|Update Safety Controls|Drydock adds automatic rollback on health check failure, and maintenance windows that limit when auto-updates run. Komodo's maintenance windows mute alerts, and its update timing is a scheduled Procedure.
-shield|Security Scanning|Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign image signature verification, built in. Komodo has no integrated security scanning.
-eye|Prometheus Metrics|A /metrics endpoint and an importable Grafana dashboard template. We found no Prometheus endpoint in Komodo.
-radio|${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. Komodo works with any Docker-compatible registry through accounts.
-bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more. Komodo includes built-in alerters for Slack, Discord, Ntfy, and Pushover; anything beyond those requires a self-hosted custom alerter integration.
-lock|Fully Open Source|Every Drydock feature is free and open source. Drydock is MIT licensed and Komodo is GPL-3.0 licensed.
+Security Scanning|Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign image signature verification, built in.
+${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
+${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more. Komodo includes built-in alerters for Slack, Discord, Ntfy, and Pushover; anything beyond those requires a self-hosted custom alerter integration.
 `,
-  highlightIconMap: {
-    rotate: RotateCcw,
-    shield: Shield,
-    eye: Eye,
-    radio: Radio,
-    bell: Bell,
-    lock: Lock,
-  },
   metadataTitle: "Komodo vs Drydock: Container Update Comparison",
   metadataDescription:
     "Komodo is a broader DevOps platform. Drydock adds automatic rollback, vulnerability scanning and MQTT for Home Assistant.",

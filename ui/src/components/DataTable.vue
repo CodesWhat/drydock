@@ -103,6 +103,11 @@ const props = withDefaults(
      */
     preferCards?: boolean;
     /**
+     * Also render cards when the columns can't shrink enough to fit the measured width, so
+     * nothing (actions included) ends up behind a sideways scroll.
+     */
+    cardsWhenOverflowing?: boolean;
+    /**
      * Suppress the built-in card-mode sort bar because an ancestor toolbar (DataFilterBar)
      * is hosting the sort control instead. Views that render a DataSortControl in their
      * filter bar set this so sorting isn't duplicated. Leave false when DataTable is the
@@ -130,6 +135,7 @@ const props = withDefaults(
     isMobile: false,
     hiddenColumnKeys: () => [],
     preferCards: false,
+    cardsWhenOverflowing: false,
     hoistCardSort: false,
     cardMinWidth: '320px',
   },
@@ -140,7 +146,8 @@ const emit = defineEmits<{
   'update:sortAsc': [asc: boolean];
   'row-click': [row: Row];
   /**
-   * Fires when the measured-width card reflow (< 640px container) toggles. Distinct from
+   * Fires when the measured-width card reflow (< 640px container, or an overflow with
+   * `cardsWhenOverflowing`) toggles. Distinct from
    * `preferCards` (the desktop toggle): this is true ONLY when the width forces cards, so an
    * ancestor can hide a table/cards switch that would be a dead control at this width.
    */
@@ -153,6 +160,7 @@ defineSlots<{
   actions?(props: { row: Row; cardMode: boolean }): unknown;
   'full-row'?(props: { row: Row; index: number; cardMode: boolean }): unknown;
   card?(props: { row: Row; index: number; selected: boolean }): unknown;
+  'card-toolbar'?(): unknown;
   empty?(): unknown;
 }>();
 
@@ -465,13 +473,26 @@ const hasHorizontalOverflow = computed(
 // renders first, then self-corrects once onMounted's syncTableViewportWidth() measures it.
 // `preferCards` (desktop table/cards toggle) only ever forces cards ON at >=640px — the
 // automatic <640px reflow always wins regardless of the toggle's value.
-const isCardMode = computed(
-  () => viewportWidth.value > 0 && (viewportWidth.value < CARD_MODE_MAX_WIDTH || props.preferCards),
+// Narrowest the table can get. Judged on minimum widths, not resolved ones, so dragging a
+// column wider never flips the view.
+const tableMinWidth = computed(
+  () =>
+    normalizedColumns.value.reduce((acc, { sizing }) => acc + sizing.minSize, 0) +
+    (props.showActions ? actionsColumn.value.sizing.minSize : 0),
 );
 // True only when the measured width (not the desktop toggle) forces cards. Surfaced so an
 // ancestor toolbar can hide a table/cards switch that can't do anything at this width.
 const cardReflowForced = computed(
-  () => viewportWidth.value > 0 && viewportWidth.value < CARD_MODE_MAX_WIDTH,
+  () =>
+    viewportWidth.value > 0 &&
+    (viewportWidth.value < CARD_MODE_MAX_WIDTH ||
+      (props.cardsWhenOverflowing && viewportWidth.value < tableMinWidth.value)),
+);
+// Full-width rows of a table that reflows on overflow are details of the card above, so the
+// next card fills the gap beside it. Elsewhere they are group headings and order matters.
+const cardGridAutoFlow = computed(() => (props.cardsWhenOverflowing ? 'dense' : undefined));
+const isCardMode = computed(
+  () => cardReflowForced.value || (viewportWidth.value > 0 && props.preferCards),
 );
 watch(cardReflowForced, (value) => emit('update:cardReflowForced', value), { immediate: true });
 
@@ -1078,7 +1099,11 @@ function handleCardSortChange(event: Event): void {
 
 <template>
   <div class="dd-rounded overflow-hidden"
-       :class="{ 'border dd-border': !isCardMode }"
+       :class="{
+         'border dd-border': !isCardMode,
+         // Same box in both modes, or the 2px difference could flip the switch back and forth.
+         'border border-transparent': isCardMode && cardsWhenOverflowing,
+       }"
        :style="{ backgroundColor: isCardMode ? 'transparent' : (hasFullWidthRows ? 'var(--dd-bg)' : 'var(--dd-bg-card)') }">
     <div
       ref="scrollViewportRef"
@@ -1116,10 +1141,13 @@ function handleCardSortChange(event: Event): void {
             <span aria-hidden="true">{{ sortAsc === false ? '▼' : '▲' }}</span>
           </AppButton>
         </div>
+        <div v-if="rows.length > 0 && $slots['card-toolbar']" class="pb-2">
+          <slot name="card-toolbar" />
+        </div>
         <ul role="list"
             class="gap-3 pb-3"
             :class="virtualScroll ? 'flex flex-col' : 'grid'"
-            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}), 1fr))`, gridAutoRows: cardGridAutoRows }">
+            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}), 1fr))`, gridAutoRows: cardGridAutoRows, gridAutoFlow: cardGridAutoFlow }">
           <li
             v-if="topSpacerHeight > 0"
             aria-hidden="true"

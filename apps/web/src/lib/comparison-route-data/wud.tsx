@@ -1,4 +1,3 @@
-import { Bell, GitBranch, Network, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { ROLE_DESCRIPTION, STABLE_CAPABILITIES } from "../site-config";
 
@@ -46,21 +45,12 @@ Security gate|No scan gate. A pre-update hook can act as one|Yes, a scan result 
 Release-count maturity|Separate tag cool-down and candidate digest options|One maturity clock, by release count or age|self
 `,
   highlightsTable: `
-git-branch|Migration Command|A built-in config migrate command previews, then rewrites your WUD_* variables and the supported wud.* labels to DD_* and dd.*. Review any wud.* label it leaves in place, such as wud.rollback.enable.
-shield|Security Scanning|Trivy or Grype vulnerability scanning, SBOM generation (CycloneDX & SPDX), cosign signature verification, and Update Bouncer to block vulnerable deploys. WUD has no scanner.
-network|Distributed Agents|Monitor remote Docker hosts via lightweight SSE-based agents with a centralized dashboard, with no need to expose the Docker API over TCP. WUD supports multiple Docker hosts too, through each host's remote Docker API (TLS, an SSH tunnel or a socket proxy).
-radio|${STABLE_CAPABILITIES.registries} Registry Providers|Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more, each with its own auth. WUD lists ${wudRegistryCount} providers (as of December 2026).
-rotate|Retained Image Backups|Drydock keeps backups of the images it replaces, with configurable retention, so you can roll back later by hand. WUD rolls back automatically too (opt-in), but keeps no image backup.
-bell|Trigger Services|${STABLE_CAPABILITIES.triggers} trigger integrations including Google Chat, Matrix, Mattermost, and Microsoft Teams (Adaptive Cards). WUD lists ${wudTriggerCount} (as of December 2026).
+Security Scanning|Trivy or Grype vulnerability scanning, SBOM generation (CycloneDX & SPDX), cosign signature verification, and Update Bouncer to block vulnerable deploys.
+Distributed Agents|Monitor remote Docker hosts via lightweight SSE-based agents with a centralized dashboard, with no need to expose the Docker API over TCP. WUD supports multiple Docker hosts too, through each host's remote Docker API (TLS, an SSH tunnel or a socket proxy).
+${STABLE_CAPABILITIES.registries} Registry Providers|Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more, each with its own auth.
+Retained Image Backups|Drydock keeps backups of the images it replaces, with configurable retention, so you can roll back later by hand.
+Trigger Services|${STABLE_CAPABILITIES.triggers} trigger integrations including Google Chat, Matrix, Mattermost, and Microsoft Teams (Adaptive Cards).
 `,
-  highlightIconMap: {
-    "git-branch": GitBranch,
-    shield: Shield,
-    network: Network,
-    radio: Radio,
-    rotate: RotateCcw,
-    bell: Bell,
-  },
   metadataTitle: "WUD Alternative: Drydock vs WUD",
   metadataDescription:
     "Drydock and WUD compared. Drydock adds vulnerability scanning, an approval queue and image backups. Both have a one-shot CI mode.",

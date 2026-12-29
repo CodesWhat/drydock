@@ -5,6 +5,7 @@ import { i18n } from '@/boot/i18n';
 import NotificationBell from '@/components/NotificationBell.vue';
 import { tooltip as tooltipDirective } from '@/directives/tooltip';
 import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
+import { useNotificationStore } from '@/stores/notifications';
 
 const mockPush = vi.fn();
 vi.mock('vue-router', () => ({
@@ -147,15 +148,15 @@ describe('NotificationBell', () => {
       'nginx',
       'redis',
     ]);
-    expect(wrapper.find('.badge-pulse').text()).toBe('2');
+    expect(wrapper.find('[data-test="notification-badge"]').text()).toBe('2');
     expect(mockGetAuditLog).not.toHaveBeenCalled();
 
     await rows[0].find('[data-test="notification-dismiss"]').trigger('click');
     expect(findEntryRows(wrapper)).toHaveLength(1);
     expect(findEntryRows(wrapper)[0].text()).toContain('redis');
-    expect(wrapper.find('.badge-pulse').text()).toBe('1');
+    expect(wrapper.find('[data-test="notification-badge"]').text()).toBe('1');
     await wrapper.find('[data-test="mark-all-read-btn"]').trigger('click');
-    expect(wrapper.find('.badge-pulse').exists()).toBe(false);
+    expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(false);
   });
 
   it('fetches entries on mount with actionable action filter', async () => {
@@ -184,7 +185,7 @@ describe('NotificationBell', () => {
   it('shows badge with unread count when no lastSeen', async () => {
     const wrapper = factory();
     await flushPromises();
-    const badge = wrapper.find('.badge-pulse');
+    const badge = wrapper.find('[data-test="notification-badge"]');
     expect(badge.exists()).toBe(true);
     expect(badge.text()).toBe('2');
   });
@@ -200,13 +201,13 @@ describe('NotificationBell', () => {
     mockGetAuditLog.mockResolvedValue({ entries: manyEntries });
     const wrapper = factory();
     await flushPromises();
-    expect(wrapper.find('.badge-pulse').text()).toBe('9+');
+    expect(wrapper.find('[data-test="notification-badge"]').text()).toBe('9+');
   });
 
   it('keeps the badge inside the button bounds and widens for the 9+ label', async () => {
     const wrapper = factory();
     await flushPromises();
-    const badge = wrapper.find('.badge-pulse');
+    const badge = wrapper.find('[data-test="notification-badge"]');
     expect(badge.classes()).toEqual(expect.arrayContaining(['min-w-4', 'px-1', 'top-0.5']));
     expect(badge.classes()).not.toContain('-top-0.5');
     expect(badge.classes()).not.toContain('w-4');
@@ -216,7 +217,7 @@ describe('NotificationBell', () => {
     localStorage.setItem('dd-bell-last-seen', JSON.stringify(new Date().toISOString()));
     const wrapper = factory();
     await flushPromises();
-    expect(wrapper.find('.badge-pulse').exists()).toBe(false);
+    expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(false);
   });
 
   it('opens dropdown on click', async () => {
@@ -436,11 +437,11 @@ describe('NotificationBell', () => {
   it('mark all read clears unread badge', async () => {
     const wrapper = factory();
     await flushPromises();
-    expect(wrapper.find('.badge-pulse').exists()).toBe(true);
+    expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(true);
     await openBell(wrapper);
     await wrapper.find('[data-test="mark-all-read-btn"]').trigger('click');
     await nextTick();
-    expect(wrapper.find('.badge-pulse').exists()).toBe(false);
+    expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(false);
   });
 
   it('shows empty state when no entries', async () => {
@@ -648,7 +649,7 @@ describe('NotificationBell', () => {
       const wrapper = factory();
       await flushPromises();
 
-      expect(wrapper.find('.badge-pulse').exists()).toBe(true);
+      expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(true);
 
       // Open then close the panel
       await openBell(wrapper);
@@ -665,7 +666,7 @@ describe('NotificationBell', () => {
       const wrapper = factory();
       await flushPromises();
 
-      expect(wrapper.find('.badge-pulse').exists()).toBe(true);
+      expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(true);
 
       // Open the panel
       await openBell(wrapper);
@@ -677,7 +678,7 @@ describe('NotificationBell', () => {
       // Re-open: all existing entries are now older than lastSeen
       await openBell(wrapper);
 
-      expect(wrapper.find('.badge-pulse').exists()).toBe(false);
+      expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(false);
     });
 
     it('does not advance lastSeen when nothing was ever opened', async () => {
@@ -699,7 +700,7 @@ describe('NotificationBell', () => {
 
       const stored = JSON.parse(localStorage.getItem('dd-bell-last-seen') ?? 'null');
       expect(new Date(stored).getTime()).toBeGreaterThanOrEqual(before);
-      expect(wrapper.find('.badge-pulse').exists()).toBe(false);
+      expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(false);
     });
 
     it('badge reflects only new entries received after the last panel close', async () => {
@@ -725,7 +726,7 @@ describe('NotificationBell', () => {
       await openBell(wrapper);
 
       // Only the new future-timestamped entry should be unread
-      const badge = wrapper.find('.badge-pulse');
+      const badge = wrapper.find('[data-test="notification-badge"]');
       expect(badge.exists()).toBe(true);
       expect(badge.text()).toBe('1');
     });
@@ -818,7 +819,7 @@ describe('NotificationBell', () => {
     mockGetAuditLog.mockRejectedValue(new Error('network'));
     const wrapper = factory();
     await flushPromises();
-    expect(wrapper.find('.badge-pulse').exists()).toBe(false);
+    expect(wrapper.find('[data-test="notification-badge"]').exists()).toBe(false);
   });
 
   it('falls back to empty array when audit log response has no entries property', async () => {
@@ -1127,6 +1128,75 @@ describe('NotificationBell', () => {
       await new Promise((r) => setTimeout(r, 200));
 
       expect(localStorage.getItem('dd-bell-last-seen')).toBeNull();
+    });
+  });
+
+  describe('badge pulse', () => {
+    const entry = (id: string) => ({
+      id,
+      timestamp: new Date().toISOString(),
+      action: 'update-applied',
+      containerName: `container-${id}`,
+      status: 'success' as const,
+    });
+    const badge = (wrapper: ReturnType<typeof mount>) =>
+      wrapper.find('[data-test="notification-badge"]');
+
+    async function refetch(ids: string[]) {
+      mockGetAuditLog.mockResolvedValue({ entries: ids.map(entry) });
+      await useNotificationStore().fetchEntries();
+      await nextTick();
+    }
+
+    async function mountWith(ids: string[]) {
+      mockGetAuditLog.mockResolvedValue({ entries: ids.map(entry) });
+      const wrapper = factory();
+      await flushPromises();
+      return wrapper;
+    }
+
+    it('stays still on page load', async () => {
+      const wrapper = await mountWith(['1', '2']);
+      expect(badge(wrapper).classes()).not.toContain('badge-pulse');
+    });
+
+    it('stays still when the first load fails and a later one succeeds', async () => {
+      mockGetAuditLog.mockRejectedValueOnce(new Error('offline'));
+      const wrapper = factory();
+      await flushPromises();
+      await refetch(['1']);
+      expect(badge(wrapper).classes()).not.toContain('badge-pulse');
+    });
+
+    it('pulses when the count goes up, and again on the next increase', async () => {
+      const wrapper = await mountWith(['1']);
+      await refetch(['1', '2']);
+      expect(badge(wrapper).classes()).toContain('badge-pulse');
+      const first = badge(wrapper).element;
+
+      await refetch(['1', '2', '3']);
+      expect(badge(wrapper).classes()).toContain('badge-pulse');
+      // A fresh element is what makes the browser run the animation again.
+      expect(badge(wrapper).element).not.toBe(first);
+    });
+
+    it('pulses when the first unread entry arrives after an empty load', async () => {
+      const wrapper = await mountWith([]);
+      expect(badge(wrapper).exists()).toBe(false);
+      await refetch(['1']);
+      expect(badge(wrapper).classes()).toContain('badge-pulse');
+    });
+
+    it('does not replay when the count stays the same or goes down', async () => {
+      const wrapper = await mountWith(['1', '2']);
+      const still = badge(wrapper).element;
+      await refetch(['1', '2']);
+      expect(badge(wrapper).element).toBe(still);
+      expect(badge(wrapper).classes()).not.toContain('badge-pulse');
+
+      await refetch(['1']);
+      expect(badge(wrapper).element).toBe(still);
+      expect(badge(wrapper).classes()).not.toContain('badge-pulse');
     });
   });
 });

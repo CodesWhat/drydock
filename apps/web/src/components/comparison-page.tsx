@@ -1,11 +1,11 @@
-import type { LucideIcon } from "lucide-react";
-import { AlertTriangle, Check, Clock, Minus, X } from "lucide-react";
+// biome-ignore-all lint/a11y/noRedundantRoles: the stacked narrow layout changes the table's display, which can drop its roles.
+// biome-ignore-all lint/a11y/useSemanticElements: the stacked narrow layout changes the table's display, which can drop its roles.
+import { AlertTriangle, Check, X } from "lucide-react";
+import { Fragment } from "react";
 import { CtaButtons } from "@/components/cta-buttons";
 import { DockerRunSnippet } from "@/components/docker-run-snippet";
 import { JsonLd } from "@/components/json-ld";
 import { MarketingShell } from "@/components/marketing-shell";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { SITE_CONFIG } from "@/lib/site-config";
 
 export type ComparisonRow = {
@@ -16,23 +16,15 @@ export type ComparisonRow = {
 };
 
 export type Highlight = {
-  icon: LucideIcon;
   title: string;
   description: string;
-};
-
-type CompetitorBadge = {
-  icon: LucideIcon;
-  label: string;
-  className: string;
 };
 
 type Props = {
   competitorName: string;
   heroTitle: string;
   heroDescription: React.ReactNode;
-  competitorBadge: CompetitorBadge;
-  selfBadge: CompetitorBadge;
+  heroNotes?: React.ReactNode;
   comparisonData: ComparisonRow[];
   highlights: Highlight[];
   migrationTitle: string;
@@ -41,19 +33,47 @@ type Props = {
   jsonLd: Record<string, unknown>;
 };
 
-function VerdictIcon({ verdict }: { verdict: ComparisonRow["verdict"] }) {
-  if (verdict === "self" || verdict === "competitor") {
-    return <Check className="h-4 w-4 text-emerald-500" />;
+function VerdictIcon({ row, side }: { row: ComparisonRow; side: "competitor" | "self" }) {
+  // A tie has no winner, so neither side gets an icon. The spacer keeps the text aligned.
+  if (row.verdict === "tie") {
+    return <span aria-hidden="true" className="h-4 w-4 shrink-0" />;
   }
-  return <Minus className="h-4 w-4 text-[var(--tx-sec)]" />;
+  if (row.verdict === side) {
+    return (
+      <>
+        <Check aria-hidden="true" className="website-versus-better h-4 w-4 shrink-0" />
+        <span className="sr-only">Better: </span>
+      </>
+    );
+  }
+  const answer = row[side];
+  if (answer === "No" || answer === "None") {
+    return <X aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--tx-sec)]" />;
+  }
+  return (
+    <>
+      <AlertTriangle aria-hidden="true" className="website-versus-behind h-4 w-4 shrink-0" />
+      <span className="sr-only">Behind: </span>
+    </>
+  );
+}
+
+// Lets a narrow cell wrap after a slash or colon, so "Start/stop/restart" and
+// "containers:control" aren't split inside a word.
+function wordBreaks(text: string) {
+  return text.split(/(?<=[/:])/).map((part) => (
+    <Fragment key={part}>
+      {part}
+      <wbr />
+    </Fragment>
+  ));
 }
 
 export function ComparisonPage({
   competitorName,
   heroTitle,
   heroDescription,
-  competitorBadge,
-  selfBadge,
+  heroNotes,
   comparisonData,
   highlights,
   migrationTitle,
@@ -66,96 +86,78 @@ export function ComparisonPage({
       <JsonLd data={jsonLd} />
       <MarketingShell>
         {/* Hero */}
-        <section className="px-4 pt-16 pb-16">
-          <div className="mx-auto max-w-4xl text-center">
+        <section className="px-4 pt-16 pb-8">
+          <div className="mx-auto max-w-5xl">
             <h1 className="website-page-heading">{heroTitle}</h1>
-
-            <div className="mx-auto mb-8 max-w-2xl text-lg text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-              {heroDescription}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <Badge className={competitorBadge.className}>
-                <competitorBadge.icon className="mr-1.5 h-3.5 w-3.5" />
-                {competitorBadge.label}
-              </Badge>
-              <Badge className={selfBadge.className}>
-                <selfBadge.icon className="mr-1.5 h-3.5 w-3.5" />
-                {selfBadge.label}
-              </Badge>
-            </div>
+            <div className="max-w-[65ch] text-lg text-[var(--tx-sec)]">{heroDescription}</div>
           </div>
         </section>
 
         {/* Comparison Table */}
-        <section className="px-4 py-16">
+        <section className="px-4 pb-16">
           <div className="mx-auto max-w-5xl">
-            <div className="mb-12 text-center">
-              <h2 className="mb-4 text-3xl font-bold tracking-tight text-[var(--dd-text)] sm:text-4xl dark:text-[var(--dd-text)]">
-                Feature Comparison
-              </h2>
-              <p className="mx-auto max-w-2xl text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-                Here's how we compare on the features that matter most.
-              </p>
-            </div>
+            <h2 className="sr-only">Feature Comparison</h2>
 
             <section
               aria-label="Detailed feature comparison"
               // biome-ignore lint/a11y/noNoninteractiveTabindex: This overflow region needs focus for keyboard scrolling.
               tabIndex={0}
-              className="relative overflow-x-auto rounded-[4px] border border-[var(--dd-border-strong)] bg-[var(--dd-bg-card)]"
+              className="website-versus-scroll relative overflow-x-auto rounded-[4px] border border-[var(--dd-border-strong)] bg-[var(--dd-bg-card)]"
             >
-              <table className="w-full min-w-[600px] text-sm">
-                <thead>
-                  <tr className="border-b border-[var(--dd-border-strong)]">
-                    <th className="px-4 py-3 text-left font-semibold text-[var(--dd-text)] sm:px-6 dark:text-[var(--dd-text)]">
+              <table role="table" className="website-versus w-full min-w-[600px] text-sm">
+                <thead role="rowgroup">
+                  <tr role="row" className="border-b border-[var(--dd-border-strong)]">
+                    <th
+                      role="columnheader"
+                      className="px-4 py-3 text-left font-semibold text-[var(--dd-text)] sm:px-6 dark:text-[var(--dd-text)]"
+                    >
                       Feature
                     </th>
-                    <th className="px-4 py-3 text-left font-semibold text-[var(--tx-sec)] sm:px-6 dark:text-[var(--tx-sec)]">
+                    <th
+                      role="columnheader"
+                      className="px-4 py-3 text-left font-semibold text-[var(--tx-sec)] sm:px-6 dark:text-[var(--tx-sec)]"
+                    >
                       {competitorName}
                     </th>
-                    <th className="px-4 py-3 text-left font-semibold text-[var(--dd-text)] sm:px-6 dark:text-[var(--dd-text)]">
+                    <th
+                      role="columnheader"
+                      className="px-4 py-3 text-left font-semibold text-[var(--dd-text)] sm:px-6 dark:text-[var(--dd-text)]"
+                    >
                       Drydock
                     </th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   {comparisonData.map((row, i) => (
                     <tr
                       key={row.feature}
+                      role="row"
                       className={
                         i < comparisonData.length - 1
                           ? "border-b border-[var(--dd-border-strong)] border-[var(--dd-border-strong)]"
                           : ""
                       }
                     >
-                      <td className="px-4 py-3 font-medium text-[var(--dd-text)] sm:px-6 dark:text-[var(--dd-text)]">
+                      <th
+                        scope="row"
+                        role="rowheader"
+                        className="text-left px-4 py-3 font-medium text-[var(--dd-text)] sm:px-6 dark:text-[var(--dd-text)]"
+                      >
                         {row.feature}
-                      </td>
-                      <td className="px-4 py-3 text-[var(--tx-sec)] sm:px-6 dark:text-[var(--tx-sec)]">
+                      </th>
+                      <td
+                        role="cell"
+                        className="px-4 py-3 text-[var(--tx-sec)] sm:px-6 dark:text-[var(--tx-sec)]"
+                      >
                         <span className="flex items-center gap-2">
-                          {row.competitor === "No" || row.competitor === "None" ? (
-                            <X className="h-4 w-4 shrink-0 text-[var(--tx-sec)] dark:text-[var(--tx-sec)]" />
-                          ) : row.verdict === "self" ? (
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                          ) : row.verdict === "competitor" ? (
-                            <Check className="h-4 w-4 shrink-0 text-emerald-500" />
-                          ) : (
-                            <VerdictIcon verdict="tie" />
-                          )}
-                          {row.competitor}
+                          <VerdictIcon row={row} side="competitor" />
+                          <span>{wordBreaks(row.competitor)}</span>
                         </span>
                       </td>
-                      <td className="px-4 py-3 sm:px-6">
+                      <td role="cell" className="px-4 py-3 sm:px-6">
                         <span className="flex items-center gap-2 text-[var(--dd-text)] dark:text-[var(--dd-text)]">
-                          {row.verdict === "self" ? (
-                            <Check className="h-4 w-4 shrink-0 text-emerald-500" />
-                          ) : row.verdict === "competitor" ? (
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                          ) : (
-                            <VerdictIcon verdict="tie" />
-                          )}
-                          {row.self}
+                          <VerdictIcon row={row} side="self" />
+                          <span>{wordBreaks(row.self)}</span>
                         </span>
                       </td>
                     </tr>
@@ -179,68 +181,43 @@ export function ComparisonPage({
         </section>
 
         {/* Migration note */}
-        <section className="px-4 py-16">
-          <div className="mx-auto max-w-3xl">
-            <Card className="border-[var(--dd-border-strong)] bg-[var(--dd-bg-card)]">
-              <CardContent className="pt-6">
-                <div className="flex items-start gap-4">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-900/50">
-                    <Clock className="h-5 w-5 text-amber-500 dark:text-amber-400" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="mb-2 text-lg font-semibold text-[var(--dd-text)] dark:text-[var(--dd-text)]">
-                      {migrationTitle}
-                    </h2>
-                    <p className="mb-4 wrap-anywhere text-sm text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-                      {migrationDescription}
-                    </p>
-                    <DockerRunSnippet
-                      contentClassName="pt-4 pb-4"
-                      iconClassName="h-3.5 w-3.5"
-                      headerClassName="mb-2 flex items-center gap-2 text-neutral-400"
-                      label="Quick start"
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+        <section className="px-4 pb-16">
+          <div className="mx-auto max-w-5xl">
+            <h2 className="mb-4 text-2xl font-bold tracking-tight text-[var(--dd-text)]">
+              {migrationTitle}
+            </h2>
+            <div className="max-w-[65ch] space-y-4 wrap-anywhere text-[var(--tx-sec)]">
+              {heroNotes}
+              <p>{migrationDescription}</p>
+            </div>
+            <div className="mt-6 max-w-3xl">
+              <DockerRunSnippet
+                contentClassName="pt-4 pb-4"
+                iconClassName="h-3.5 w-3.5"
+                headerClassName="mb-2 flex items-center gap-2 text-neutral-400"
+                label="Quick start"
+              />
+            </div>
           </div>
         </section>
 
         {/* Key Differentiators */}
         <section className="px-4 py-16">
           <div className="mx-auto max-w-5xl">
-            <div className="mb-12 text-center">
-              <h2 className="mb-4 text-3xl font-bold tracking-tight text-[var(--dd-text)] sm:text-4xl dark:text-[var(--dd-text)]">
-                Key Differentiators
-              </h2>
-              <p className="mx-auto max-w-2xl text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-                Where Drydock differs from {competitorName}.
-              </p>
-            </div>
-
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <h2 className="mb-2 text-3xl font-bold tracking-tight text-[var(--dd-text)]">
+              Key Differentiators
+            </h2>
+            <p className="mb-6 text-[var(--tx-sec)]">
+              Where Drydock differs from {competitorName}.
+            </p>
+            <ul className="max-w-[65ch] list-disc space-y-4 pl-5 text-[var(--tx-sec)]">
               {highlights.map((item) => (
-                <Card
-                  key={item.title}
-                  className="border-[var(--dd-border-strong)] bg-[var(--dd-bg-card)]"
-                >
-                  <CardContent className="pt-6">
-                    <div className="mb-4 flex items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 dark:bg-emerald-900/50">
-                        <item.icon className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-                      </div>
-                      <h3 className="font-semibold text-[var(--dd-text)] dark:text-[var(--dd-text)]">
-                        {item.title}
-                      </h3>
-                    </div>
-                    <p className="text-sm text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-                      {item.description}
-                    </p>
-                  </CardContent>
-                </Card>
+                <li key={item.title}>
+                  <strong className="text-[var(--dd-text)]">{item.title}:</strong>{" "}
+                  {item.description}
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         </section>
 

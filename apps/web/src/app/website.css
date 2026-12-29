@@ -706,6 +706,72 @@ html[data-product="drydock"].dark .website-docs figure.shiki {
   color: var(--dd-danger);
   background: color-mix(in srgb, var(--dd-danger) 18%, transparent);
 }
+/* The status colours mixed towards the text colour, so the icons reach 3:1 in every family. */
+.website-versus-better {
+  color: color-mix(in srgb, var(--dd-success) 70%, var(--dd-text));
+}
+.website-versus-behind {
+  color: color-mix(in srgb, var(--dd-warning) 70%, var(--dd-text));
+}
+/* Narrow screens: each feature name takes its own line, with the two products side by side under it.
+   The roles on the table put back the semantics that these display values can drop. */
+@media (max-width: 720px) {
+  .website-versus-scroll {
+    overflow: visible;
+  }
+  .website-versus,
+  .website-versus thead,
+  .website-versus tbody {
+    display: block;
+    min-width: 0;
+  }
+  .website-versus thead {
+    position: sticky;
+    top: 56px;
+    z-index: 10;
+    border-radius: 4px 4px 0 0;
+    background: var(--dd-bg-card);
+  }
+  .website-versus tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .website-versus thead th:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .website-versus thead th,
+  .website-versus tbody td {
+    min-width: 0;
+    padding: 8px 8px 10px;
+    overflow-wrap: anywhere;
+  }
+  .website-versus tbody th {
+    grid-column: 1 / -1;
+    padding: 10px 8px 0;
+  }
+  .website-versus td > span {
+    gap: 6px;
+  }
+  .website-versus span {
+    min-width: 0;
+  }
+}
+/* Small phones: smaller cell type, so long words such as "authenticated" aren't split. */
+@media (max-width: 360px) {
+  .website-versus tbody td {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .website-versus td > span {
+    gap: 4px;
+  }
+}
 .website-headsup {
   display: inline-flex;
   margin-right: 12px;
@@ -1056,6 +1122,30 @@ html[data-product="drydock"][data-family="ayu"]:not(.dark) .website-advisory-cal
   }
   .website-demo-slot {
     aspect-ratio: 358 / 680;
+  }
+  .website-demo-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding-inline: 12px;
+  }
+  .website-demo-bar span {
+    grid-column: 1;
+    overflow-wrap: anywhere;
+  }
+  .website-demo-bar button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    min-height: 44px;
+    border: 1px solid var(--dd-border-strong);
+  }
+}
+@media (max-width: 360px) {
+  .website-demo-bar button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 8px;
   }
 }
 @media (pointer: coarse) {

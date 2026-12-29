@@ -1,4 +1,3 @@
-import { Bell, History, Lock, Network, Radio, RotateCcw } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { STABLE_CAPABILITIES } from "../site-config";
 
@@ -31,21 +30,10 @@ Secret management|Yes, many secret providers|Planned (free)|competitor
 License|BSL 1.1: each version becomes Apache 2.0 after four years. Business production use needs a paid license|MIT|self
 `,
   highlightsTable: `
-rotate|Update Safety Controls|Automatic rollback on a failed health check, maintenance windows, and lifecycle hooks. Dockhand restores the old container when a recreate fails. We found no health check gate, maintenance windows or lifecycle hooks in it.
-radio|${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. That is broader registry support than Dockhand.
-bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more. Dockhand also sends to Discord, Slack, MQTT, webhooks and a self-hosted apprise-api. Drydock's ${STABLE_CAPABILITIES.triggers} native integrations include Kafka, Matrix and MQTT for Home Assistant.
-history|Free Audit Log|Full audit trail with REST API and Prometheus counter, included free. Dockhand includes a basic activity log in the free tier, but compliance-grade audit logging requires the Enterprise edition.
-network|SSE-Based Agents|Both tools support distributed monitoring. Drydock uses SSE-based agents for real-time communication with a centralized dashboard.
-lock|Fully Open Source|Every Drydock feature is free and open source. Dockhand keeps compliance audit logging for Enterprise, and business production use needs a paid license.
+${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
+${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more.
+Free Audit Log|Full audit trail with REST API and Prometheus counter, included free.
 `,
-  highlightIconMap: {
-    rotate: RotateCcw,
-    radio: Radio,
-    bell: Bell,
-    history: History,
-    network: Network,
-    lock: Lock,
-  },
   metadataTitle: "Dockhand vs Drydock: Container Update Comparison",
   metadataDescription: `Dockhand and Drydock side by side: ${STABLE_CAPABILITIES.registries} registries, health check rollback, distributed agents and update actions.`,
   metadataKeywords: [

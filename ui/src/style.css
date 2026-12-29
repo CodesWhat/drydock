@@ -785,8 +785,10 @@ body.dd-col-resizing {
     transform: scale(1.15);
   }
 }
-.badge-pulse {
-  animation: pulse-badge var(--dd-duration-pulse) ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .badge-pulse {
+    animation: pulse-badge var(--dd-duration-pulse) ease-in-out 1;
+  }
 }
 
 /* Tooltip for collapsed sidebar */
