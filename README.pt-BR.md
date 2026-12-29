@@ -106,7 +106,9 @@ O [guia de início rápido](https://getdrydock.com/docs/quickstart) também cobr
 
 **[28 canais de notificação](https://getdrydock.com/docs/configuration/triggers):** Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · AMQP\* · Bark\* · NATS\* · Opsgenie\* · PagerDuty\* · Prowl\* · Signal\* · Uptime Kuma\* · WhatsApp\* · XMPP\* · Zulip\*
 
-**[6 ações de atualização](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command · GitHub Dispatch\* · GitLab Pipeline\*
+**[4 ações de atualização](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command
+
+**[2 gatilhos de CI](https://getdrydock.com/docs/configuration/triggers):** GitHub Dispatch\* · GitLab Pipeline\*
 
 \* A partir da v1.9.
 
