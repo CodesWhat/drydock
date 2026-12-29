@@ -6045,6 +6045,7 @@ describe('extracted lifecycle delegation', () => {
             phase: 'rolled-back',
             rollbackReason: 'compose_runtime_refresh_failed',
             lastError: 'compose refresh failed after replacement start',
+            attemptedImage: 'library/nginx:2.0.0@sha256:beef',
           },
         },
       );
@@ -6086,7 +6087,7 @@ describe('extracted lifecycle delegation', () => {
         expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
         const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
         expect(saved.updateRollback).toMatchObject({
-          targetDigest: 'sha256:bad-target',
+          targetDigest: 'sha256:beef',
           reason: 'compose_runtime_refresh_failed',
           lastError: 'compose refresh failed after replacement start',
         });
@@ -6327,6 +6328,45 @@ describe('extracted lifecycle delegation', () => {
         expect(storeContainer.updateContainer).not.toHaveBeenCalled();
       } finally {
         docker.containerUpdateExecutor.persistRollbackState = originalPersistRollbackState;
+        docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
+      }
+    });
+
+    test('does not hold back the version of a cancelled compose update', async () => {
+      const originalUpdateLifecycleExecutor = docker.updateLifecycleExecutor;
+      const composeRollbackError = Object.assign(new Error('Cancelled by operator'), {
+        composeRollbackOutcome: {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+        },
+      });
+      docker.updateLifecycleExecutor = { run: vi.fn().mockRejectedValue(composeRollbackError) };
+      const container = createTriggerContainer({ id: 'compose-container-id', name: 'web' });
+      const persist = vi.spyOn(docker.containerUpdateExecutor, 'persistRollbackState');
+      mockGetOperationById.mockReturnValue({
+        id: 'op-compose-cancelled',
+        containerId: 'compose-container-id',
+        containerName: 'web',
+        status: 'in-progress',
+        phase: 'rollback-started',
+        cancelRequested: true,
+      });
+
+      try {
+        await expect(
+          docker.runContainerUpdateLifecycle(container, { operationId: 'op-compose-cancelled' }),
+        ).rejects.toThrow('Cancelled by operator');
+
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-compose-cancelled', {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+          lastError: 'Cancelled by operator',
+        });
+        expect(persist).not.toHaveBeenCalled();
+      } finally {
+        persist.mockRestore();
         docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
       }
     });
@@ -8174,6 +8214,34 @@ describe('persistRollbackState callback', () => {
         reason: 'health_gate_failed',
         lastError: 'unhealthy',
         attempted: { image: { tag: { value: '1' } }, result },
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...stored,
+      updateRollback: expect.objectContaining({ targetDigest }),
+    });
+  });
+
+  test.each([
+    ['the pulled digest over the discovered one', { digest: 'sha256:aa', tag: '1' }, 'sha256:bb'],
+    ['the stored candidate as it is when the attempt names none', undefined, 'sha256:cc'],
+  ])('rolled-back outcome with a pulled image records %s', async (_name, result, targetDigest) => {
+    const storeContainer = await import('../../../store/container.js');
+    const stored = { id: 'mno345', name: 'web', result: { tag: '1', digest: 'sha256:cc' } };
+    for (let read = 0; read < (result ? 1 : 2); read += 1) {
+      (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    }
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'mno345', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result },
+        pulledImage: 'repo:1@sha256:bb',
       },
     );
 

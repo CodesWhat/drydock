@@ -146,6 +146,11 @@ class NamespaceOwnerDownError extends Error {
 
 type StoredContainer = NonNullable<ReturnType<typeof storeContainer.getContainer>>;
 
+/** Whether a container was created from an image id, in full or short, which names no repository. */
+function isImageIdReference(reference: string, imageId: string | undefined): boolean {
+  return reference.startsWith('sha256:') || Boolean(imageId?.startsWith(`sha256:${reference}`));
+}
+
 /**
  * The version a rollback undoes, in the shape the stored row has. Right after an
  * update the store can still hold the previous container's row, so a container
@@ -153,10 +158,10 @@ type StoredContainer = NonNullable<ReturnType<typeof storeContainer.getContainer
  */
 function getUndoneVersion(
   container: StoredContainer,
-  running: { Id?: string; Config?: { Image?: string } },
+  running: { Id?: string; Image?: string; Config?: { Image?: string } },
 ): Parameters<typeof getRunningVersionTarget>[0] {
   const reference = running.Config?.Image;
-  if (running.Id === container.id || !reference || reference.startsWith('sha256:')) {
+  if (running.Id === container.id || !reference || isImageIdReference(reference, running.Image)) {
     return container;
   }
   const { path, tag, digest } = parseImageName(reference);
@@ -196,15 +201,13 @@ function isAnotherApp(
     return true;
   }
   const reference = running.Config?.Image;
-  if (!reference || running.Image?.startsWith(`sha256:${reference}`)) {
+  // An image id reference parses to no name of its own.
+  if (!reference || isImageIdReference(reference, running.Image)) {
     return false;
   }
   const stored = getRepository(container.image.name);
-  // An image id reference parses to no name of its own.
   return (
-    !stored?.startsWith('sha256:') &&
-    !reference.startsWith('sha256:') &&
-    differs(stored, getRepository(parseImageName(reference).path))
+    !stored?.startsWith('sha256:') && differs(stored, getRepository(parseImageName(reference).path))
   );
 }
 
@@ -323,7 +326,10 @@ async function rollbackContainer(req: Request, res: Response) {
       return;
     }
     const inspectUnreplaced = async () => {
-      const running = await inspectRunning();
+      // One removed since the rollback was prepared counts as replaced.
+      const running = await inspectRunning().catch((e: unknown) => {
+        throw getErrorStatusCode(e) === 404 ? new ContainerReplacedError() : e;
+      });
       if (running && running.spec.Id !== preparedFor) {
         throw new ContainerReplacedError();
       }
@@ -362,12 +368,8 @@ async function rollbackContainer(req: Request, res: Response) {
     await trigger.pullImage(dockerApi, auth, backupImage, log);
 
     // Same per-container lock updates take, so the rollback can't interleave
-    // with an update. A health or liveness monitor still watching this
-    // container is cancelled first: it would otherwise roll back again once
-    // this rollback releases the lock.
-    // Checked first: the monitor of an update that replaced the container stays.
+    // with an update.
     await inspectUnreplaced();
-    cancelRollbackMonitor(container);
     let undone: Parameters<typeof getRunningVersionTarget>[0] = container;
     const lockKeys = trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)];
     const restored = await withContainerUpdateLocks(
@@ -405,6 +407,11 @@ async function rollbackContainer(req: Request, res: Response) {
           triggerName: trigger.getId?.(),
           reason: 'manual-rollback',
         });
+
+        // A health or liveness monitor still watching would roll back again once
+        // the lock is released, so it is cancelled. Not before the checks above:
+        // a refusal leaves it watching.
+        cancelRollbackMonitor(container);
 
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(

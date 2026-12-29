@@ -249,7 +249,7 @@ describe('the check before the rollback starts', () => {
     expect(mockRollbackFailed).toHaveBeenCalledWith(expect.objectContaining({ reason: expected }));
   });
 
-  test('stands down when the owner was restarted', async () => {
+  test('keeps watching when the owner was restarted', async () => {
     const { triggerInstance, log, controller } = await rollBackWithOwner((stack) => {
       stack.owner = { Running: true, StartedAt: LATER };
     });
@@ -258,9 +258,79 @@ describe('the check before the rollback starts', () => {
     expect(log.info).toHaveBeenCalledWith(
       'Auto-rollback of container web skipped: db, which it joins, was restarted after it',
     );
-    expect(controller.signal.aborted).toBe(true);
+    expect(controller.signal.aborted).toBe(false);
     expect(mockRollbackFailed).not.toHaveBeenCalled();
     expect(mockInsertAudit).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(2);
+  });
+
+  const stopOwner = (stack: ReturnType<typeof start>['stack']) => {
+    stack.owner = { Running: false, StartedAt: EARLIER };
+  };
+
+  test('polls for the rest of the window, and rolls back once the owner is up', async () => {
+    const { stack, triggerInstance, log } = await rollBackWithOwner(stopOwner);
+    expect(vi.getTimerCount()).toBe(2);
+
+    await poll(3);
+    expect(triggerInstance.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(log.info).toHaveBeenCalledWith(expect.stringContaining('not rolling back'));
+    stack.owner = { Running: true, StartedAt: EARLIER };
+    triggerInstance.pullRollbackImage.mockImplementation(async () => {});
+    await poll();
+
+    expect(triggerInstance.stopAndRemoveContainer).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('ends with the window it started with', async () => {
+    const { triggerInstance, log } = await rollBackWithOwner(stopOwner);
+
+    await poll(8);
+    expect(vi.getTimerCount()).toBe(2);
+    await poll();
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(triggerInstance.pullRollbackImage).toHaveBeenCalledTimes(1);
+    expect(log.info).toHaveBeenCalledWith(
+      expect.stringContaining('window expired for container web — container was left alone'),
+    );
+  });
+
+  test('says at once that the window is over when the rollback outlasted it', async () => {
+    const { triggerInstance, log } = await rollBackWithOwner((stack) => {
+      stopOwner(stack);
+      vi.setSystemTime(Date.now() + 20_000);
+    });
+
+    expect(vi.getTimerCount()).toBe(0);
+    await poll(3);
+    expect(triggerInstance.pullRollbackImage).toHaveBeenCalledTimes(1);
+    expect(
+      log.info.mock.calls.filter(([message]) =>
+        String(message).includes('window expired for container web — container was left alone'),
+      ),
+    ).toHaveLength(1);
+  });
+
+  test('leaves no timer behind when it is cancelled during the deferred rollback', async () => {
+    const started = start();
+    started.stack.owner = { Running: true, StartedAt: EARLIER };
+    started.triggerInstance.pullRollbackImage.mockImplementation(async () => {
+      stopOwner(started.stack);
+    });
+    Object.assign(started.dockerApi, {
+      // The Drydock check and the sharer record list, both after the pull.
+      listContainers: async () => {
+        started.controller.abort();
+        return [];
+      },
+    });
+
+    await poll();
+
+    expect(started.triggerInstance.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   test('refuses when the owner stops while the sharers are recorded', async () => {

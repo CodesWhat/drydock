@@ -1083,6 +1083,8 @@ describe('Backup Router', () => {
           'db, which it joins, no longer exists',
         ],
       ])('refuses with 409 when a container it joins %s', async (_label, inspect, reason) => {
+        const monitor = new AbortController();
+        registerRollbackMonitor(container, monitor);
         const trigger = setup({
           getWatcher: vi.fn(() => ({ dockerApi: { getContainer: () => ({ inspect }) } })),
           inspectContainer: vi
@@ -1101,6 +1103,7 @@ describe('Backup Router', () => {
         expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
         expect(trigger.recreateContainer).not.toHaveBeenCalled();
         expect(mockInsertOperation).not.toHaveBeenCalled();
+        expect(monitor.signal.aborted).toBe(false);
       });
 
       test('rolls back when a container it joins was only restarted since', async () => {
@@ -1378,7 +1381,7 @@ describe('Backup Router', () => {
         );
       });
 
-      test('waits for the container update lock and cancels the active monitor', async () => {
+      test('waits for the container update lock and cancels the monitor before the first change', async () => {
         const trigger = setup({ getUpdateLockKeys: vi.fn(() => ['container:local:nginx-safety']) });
         const monitor = new AbortController();
         registerRollbackMonitor(container, monitor);
@@ -1395,8 +1398,12 @@ describe('Backup Router', () => {
         );
         await new Promise((resolve) => setTimeout(resolve, 20));
 
-        expect(monitor.signal.aborted).toBe(true);
+        expect(monitor.signal.aborted).toBe(false);
         expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        let abortedAtStop: boolean | undefined;
+        trigger.stopAndRemoveContainer.mockImplementation(async () => {
+          abortedAtStop = monitor.signal.aborted;
+        });
 
         release();
         await update;
@@ -1404,6 +1411,7 @@ describe('Backup Router', () => {
 
         expect(trigger.getUpdateLockKeys).toHaveBeenCalledWith(container);
         expect(trigger.stopAndRemoveContainer).toHaveBeenCalledTimes(1);
+        expect(abortedAtStop).toBe(true);
         expect(res.status).toHaveBeenCalledWith(200);
       });
     });
@@ -1963,6 +1971,7 @@ describe('Backup Router', () => {
         inspect: vi.fn().mockResolvedValue(currentContainerSpec),
         stop: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn().mockResolvedValue(undefined),
+        rename: vi.fn().mockResolvedValue(undefined),
       };
       const dockerApi = {
         getContainer: vi.fn(() => containerHandle),
@@ -2917,6 +2926,74 @@ describe('manual rollback of the container that was inspected', () => {
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
+  test('names the undone version by the stored row for a short image id', async () => {
+    setup({
+      inspect: unseen({
+        Config: { Image: 'abcdef123456' },
+        Image: `sha256:abcdef123456${'0'.repeat(52)}`,
+      }),
+    });
+    mockGetContainer.mockReturnValue({
+      ...row,
+      image: { ...row.image, digest: { watch: true, value: 'sha256:bad' } },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ fromVersion: '2.0.0' }),
+    );
+    expect(mockUpdateContainer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        updateRollback: expect.objectContaining({ targetDigest: 'sha256:bad' }),
+      }),
+    );
+  });
+
+  test.each([
+    ['while the backup image was pulled', 2],
+    ['while the rollback waited for the lock', 3],
+  ])('answers 409 when the container is removed %s', async (_when, goneFrom) => {
+    let lookups = 0;
+    const trigger = setup({
+      inspect: async () => {
+        lookups += 1;
+        if (lookups >= goneFrom) {
+          throw Object.assign(new Error('no such container'), { statusCode: 404 });
+        }
+        return spec('new-id');
+      },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('was replaced') }),
+    );
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(mockInsertOperation).not.toHaveBeenCalled();
+  });
+
+  test('reports another failure to read the container again by its name', async () => {
+    let lookups = 0;
+    const trigger = setup({
+      inspect: async () => {
+        lookups += 1;
+        if (lookups > 1) {
+          throw Object.assign(new Error('daemon busy'), { statusCode: 500 });
+        }
+        return spec('new-id');
+      },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+  });
+
   test('does not compare the image of the container the row is about', async () => {
     setup({
       holder: () => 'c1',
@@ -3010,6 +3087,7 @@ describe('manual rollback of the container that was inspected', () => {
       inspect: vi.fn().mockResolvedValue(running),
       stop: vi.fn().mockResolvedValue(undefined),
       remove: vi.fn().mockResolvedValue(undefined),
+      rename: vi.fn().mockResolvedValue(undefined),
     };
     const gone = {
       inspect: vi

@@ -154,6 +154,22 @@ describe('update-operation stored column mapping', () => {
     expect(stored.queueTotal).toBe(1);
   });
 
+  test('replacementNeverStarted is stored on the row and cleared by a reopen', () => {
+    const inserted = insertInProgress();
+    updateOperation.updateOperation(inserted.id, { replacementNeverStarted: true });
+
+    expect(asRecord(updateOperation.getOperationById(inserted.id)).replacementNeverStarted).toBe(
+      true,
+    );
+
+    updateOperation.markOperationTerminal(inserted.id, { status: 'failed', phase: 'failed' });
+    updateOperation.reopenTerminalOperation(inserted.id, { status: 'in-progress' });
+
+    expect(
+      asRecord(updateOperation.getOperationById(inserted.id)).replacementNeverStarted,
+    ).toBeUndefined();
+  });
+
   test('a row read that lacks the nullable columns still maps to undefined and cancelRequested false', () => {
     const inserted = insertInProgress({ batchId: 'batch-1', queuePosition: 1, queueTotal: 2 });
     dropColumnsFromByIdReads(database, [
@@ -181,6 +197,7 @@ describe('update-operation stored column mapping', () => {
       'cancel_requested',
       'old_container_was_running',
       'old_container_stopped',
+      'replacement_never_started',
       'helper_lifecycle_owner',
       'finalize_secret_hash',
       'completed_at',
@@ -216,6 +233,7 @@ describe('update-operation stored column mapping', () => {
       'blockingOperationId',
       'oldContainerWasRunning',
       'oldContainerStopped',
+      'replacementNeverStarted',
       'helperLifecycleOwner',
       'finalizeSecretHash',
       'completedAt',

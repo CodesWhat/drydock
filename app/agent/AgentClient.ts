@@ -335,6 +335,7 @@ interface AgentUpdateOperationChangedPayload {
   phase?: ContainerUpdateOperationPhase;
   fromVersion?: string;
   toVersion?: string;
+  lastError?: string;
   container?: Record<string, unknown>;
 }
 
@@ -2127,13 +2128,7 @@ export class AgentClient {
         );
         const payload = this.parseAgentUpdateOperationChangedPayload(response.data);
         if (payload && isTerminalContainerUpdateOperationStatus(payload.status)) {
-          this.markAgentOperationTerminal({
-            ...payload,
-            status: payload.status,
-            ...(toOptionalString(response.data.lastError) !== undefined
-              ? { lastError: toOptionalString(response.data.lastError) }
-              : {}),
-          });
+          this.markAgentOperationTerminal({ ...payload, status: payload.status });
         }
       } catch (error: unknown) {
         if (getErrorStatusCode(error) === 404) {
@@ -2912,6 +2907,10 @@ export class AgentClient {
         : {}),
       ...(toOptionalString(payload.toVersion) !== undefined
         ? { toVersion: toOptionalString(payload.toVersion) }
+        : {}),
+      // Why it ended: the lifecycle event that also says so can arrive after the row is closed.
+      ...(toOptionalString(payload.lastError) !== undefined
+        ? { lastError: toOptionalString(payload.lastError) }
         : {}),
       /* v8 ignore next 3 -- container object payloads are optional agent event metadata. */
       ...(toOptionalRecord(payload.container) !== undefined

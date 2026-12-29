@@ -244,6 +244,8 @@ function makeDockerContainerHandle({
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     wait: vi.fn().mockResolvedValue(undefined),
+    rename: vi.fn().mockResolvedValue(undefined),
+    start: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -1507,20 +1509,23 @@ describe('Dockercompose Trigger', () => {
     expect(createContainerSpy).not.toHaveBeenCalled();
   });
 
-  test('updateContainerWithCompose should surface stopAndRemoveContainer failures and skip recreation', async () => {
+  test('updateContainerWithCompose should keep the old container when it cannot be stopped', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
+    const currentContainer = makeDockerContainerHandle();
+    vi.spyOn(trigger, 'getCurrentContainer').mockResolvedValue(currentContainer);
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockRejectedValue(new Error('stop failed'));
-    const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
-      start: vi.fn().mockResolvedValue(undefined),
-    } as any);
+    const candidate = { remove: vi.fn().mockResolvedValue(undefined) };
+    vi.spyOn(trigger, 'createContainer').mockResolvedValue(candidate as any);
 
     await expect(
       trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container),
     ).rejects.toThrow('stop failed');
 
-    expect(createContainerSpy).not.toHaveBeenCalled();
+    expect(candidate.remove).toHaveBeenCalledWith({ force: true });
+    expect(currentContainer.rename).toHaveBeenLastCalledWith({ name: 'nginx' });
+    expect(currentContainer.remove).not.toHaveBeenCalled();
   });
 
   test('updateContainerWithCompose should surface recreateContainer failures', async () => {

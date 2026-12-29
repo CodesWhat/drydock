@@ -16,6 +16,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   getInProgressOperationByContainerId: mockGetInProgressOperationByContainerId,
   getInProgressOperationByContainerIdentity: mockGetInProgressOperationByContainerIdentity,
   markOperationTerminal: mockMarkOperationTerminal,
+  isOperationCancelRequested: () => false,
   OperationCancelledError: class OperationCancelledError extends Error {},
 }));
 

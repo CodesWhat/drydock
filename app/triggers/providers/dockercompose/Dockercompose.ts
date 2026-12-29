@@ -3,7 +3,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'yaml';
 import { getCrossHostOrderingEnabled } from '../../../configuration/index.js';
-import { buildDependencyGraph, topologicalSort } from '../../../dependencies/dependency-graph.js';
+import {
+  buildDependencyGraph,
+  buildDependentsByDependency,
+  collectTransitiveDependents,
+  topologicalSort,
+} from '../../../dependencies/dependency-graph.js';
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   type Container,
@@ -23,9 +28,13 @@ import {
   buildComposeProjectLockKey,
   withContainerUpdateLocks,
 } from '../../../updates/update-locks.js';
-import { getErrorMessage } from '../../../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
-import { buildContainerUpdateVersionFields } from '../docker/ContainerUpdateExecutor.js';
+import {
+  buildContainerUpdateVersionFields,
+  type ContainerReplacement,
+  type ReplacementProgress,
+} from '../docker/ContainerUpdateExecutor.js';
 import {
   captureInlineConfigs,
   type InlineConfigSnapshot,
@@ -335,6 +344,8 @@ type ComposeUpdateLifecycleContext = {
   composeFiles?: string[];
   composeFileOnceApplied?: boolean;
   onRuntimeUpdateApplied?: () => void;
+  /** The operator cancelled before anything was replaced. */
+  onRuntimeUpdateCancelled?: () => void;
   skipPull?: boolean;
   runtimeContext?: ComposeRuntimeContext;
   postPullGateCompleted?: boolean;
@@ -374,6 +385,22 @@ type ComposeRuntimeRefreshOptions = {
   ) => Promise<void>;
 };
 
+/** A compose service's container being replaced, and what its replacement is made from. */
+type ComposeReplacement = ContainerReplacement & {
+  dockerApi: any;
+  container: any;
+  logContainer: any;
+  shouldStart: boolean;
+  newImage: string;
+  cloneRuntimeConfigOptions: any;
+  expectedImageId: string | undefined;
+  preflightedServiceIdentity: boolean;
+  originalImage: string;
+  explicitEndpointMacAddresses: Record<string, string>;
+  inlineConfigs?: InlineConfigSnapshot;
+  sharerRecord?: SharerRecord;
+};
+
 type ComposePostStartHook = {
   run: () => Promise<void>;
   /** The run against the replacement; a failure is reported once the refresh is done. */
@@ -402,6 +429,8 @@ type ComposeRollbackOutcome = {
   phase: 'rolled-back' | 'rollback-failed';
   rollbackReason: typeof COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON;
   lastError: string;
+  /** The reference the replacement was created from. */
+  attemptedImage?: string;
 };
 
 type StoredUpdateOperation = NonNullable<ReturnType<typeof updateOperationStore.getOperationById>>;
@@ -522,6 +551,52 @@ function getComposeFileOncePreflightBlockingContext(
   ] as ComposeFileOncePreflightBlockingContext;
 }
 
+/** The dependency graph over a batch's mappings, each under an id of its own. */
+function buildMappingDependencyGraph(mappings: ComposeRuntimeUpdateMapping[]) {
+  const mappingById = new Map<string, ComposeRuntimeUpdateMapping>();
+  const graphContainers = mappings.map((mapping, index) => {
+    const id = `mapping-${index}`;
+    mappingById.set(id, mapping);
+    return {
+      id,
+      name: mapping.container.name ?? mapping.service,
+      watcher: mapping.container.watcher,
+      labels: mapping.container.labels,
+      dependsOn: mapping.container.dependsOn,
+      dependsOnSource: mapping.container.dependsOnSource,
+      dependsOnAction: mapping.container.dependsOnAction,
+    };
+  });
+  const { nodes, edges } = buildDependencyGraph(graphContainers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
+  return { mappingById, nodes, edges };
+}
+
+/**
+ * Block every service that depends on this one and is not blocked yet, and
+ * return the first mapping found for each.
+ */
+function blockDependentServices(
+  service: string,
+  mappingById: Map<string, ComposeRuntimeUpdateMapping>,
+  dependentsByDependency: ReturnType<typeof buildDependentsByDependency>,
+  blocked: Set<string>,
+): ComposeRuntimeUpdateMapping[] {
+  const skipped: ComposeRuntimeUpdateMapping[] = [];
+  const ids = [...mappingById].filter(([, mapping]) => mapping.service === service);
+  for (const [id] of ids) {
+    for (const dependentId of collectTransitiveDependents(id, dependentsByDependency)) {
+      const dependent = mappingById.get(dependentId)!;
+      if (!blocked.has(dependent.service)) {
+        blocked.add(dependent.service);
+        skipped.push(dependent);
+      }
+    }
+  }
+  return skipped;
+}
+
 /**
  * Re-order `mappingsNeedingRuntimeUpdate` into dependency-graph topological
  * order before `runRuntimeUpdatesForComposeMappings`'s sequential loop
@@ -543,23 +618,7 @@ function sortMappingsByDependencyOrder(
     return mappings;
   }
 
-  const mappingById = new Map<string, ComposeRuntimeUpdateMapping>();
-  const graphContainers = mappings.map((mapping, index) => {
-    const id = `mapping-${index}`;
-    mappingById.set(id, mapping);
-    return {
-      id,
-      name: mapping.container.name ?? mapping.service,
-      watcher: mapping.container.watcher,
-      labels: mapping.container.labels,
-      dependsOn: mapping.container.dependsOn,
-      dependsOnSource: mapping.container.dependsOnSource,
-      dependsOnAction: mapping.container.dependsOnAction,
-    };
-  });
-  const { nodes, edges } = buildDependencyGraph(graphContainers, {
-    crossHostOrdering: getCrossHostOrderingEnabled(),
-  });
+  const { mappingById, nodes, edges } = buildMappingDependencyGraph(mappings);
   const { waves } = topologicalSort(nodes, edges);
 
   const ordered: ComposeRuntimeUpdateMapping[] = [];
@@ -844,6 +903,21 @@ function parseComposeEnvironmentFile(contents: string): Record<string, string> {
   }
   return resolvedEnvironment;
 }
+/** The tag of a reference without its digest, `latest` when it has none. */
+function getReferenceTag(reference: string): string {
+  const name = reference.slice(reference.lastIndexOf('/') + 1);
+  return name.includes(':') ? name.slice(name.indexOf(':') + 1) : 'latest';
+}
+
+/** Compared by tag and digest: a compose file and a container can spell the repository differently. */
+function namesAnotherImage(reference: string, runningReference: string): boolean {
+  const [name, digest] = reference.split('@');
+  const [runningName, runningDigest] = runningReference.split('@');
+  return digest === undefined
+    ? getReferenceTag(name) !== getReferenceTag(runningName)
+    : digest !== runningDigest;
+}
+
 function getServiceKey(compose, container, currentImage) {
   const composeServiceName = container.labels?.['com.docker.compose.service'];
   if (composeServiceName) {
@@ -2408,7 +2482,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       ComposeRuntimeRefreshOptions,
       'composeFiles' | 'skipPull' | 'runtimeContext' | 'postPullHook'
     >,
-  ): Promise<void> {
+  ): Promise<'cancelled' | undefined> {
     if (composeCtx.composeFileOnceApplied === true) {
       const logContainer = this.log.child({
         container: container.name,
@@ -2418,7 +2492,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
     }
 
-    await this.updateContainerWithCompose(
+    return this.updateContainerWithCompose(
       composeCtx.composeFile,
       composeCtx.service,
       container,
@@ -2474,14 +2548,19 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         ),
     };
     this._pendingPostStartHooks.set(container, postStartHook);
+    let refreshOutcome: 'cancelled' | undefined;
     try {
-      await this.maybeRunPerServiceComposeRefresh(
+      refreshOutcome = await this.maybeRunPerServiceComposeRefresh(
         requiredComposeCtx,
         container,
         composeUpdateOptions,
       );
     } finally {
       this._pendingPostStartHooks.delete(container);
+    }
+    if (refreshOutcome === 'cancelled') {
+      requiredComposeCtx.onRuntimeUpdateCancelled?.();
+      return false;
     }
     if (!this.configuration.dryrun) {
       requiredComposeCtx.onRuntimeUpdateApplied?.();
@@ -3117,7 +3196,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         operationId,
         setPhase: (phase) => {
           if (operationId) {
-            updateOperationStore.updateOperation(operationId, { phase });
+            this.setOperationPhaseIfOpen(operationId, phase);
           }
         },
       });
@@ -3181,23 +3260,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       const isBlocking = !blockingContext || service === blockingContext.service;
       const requestedOperationId = getRequestedOperationId(container, runtimeContext);
 
-      if (requestedOperationId) {
-        const operation = updateOperationStore.getOperationById(requestedOperationId);
-        if (operation?.status !== 'queued' && operation?.status !== 'in-progress') {
-          continue;
-        }
+      const operationId = this.openPreflightOperation(container, service, requestedOperationId);
+      if (!operationId) {
+        continue;
       }
-
-      const operationId =
-        requestedOperationId ??
-        updateOperationStore.insertOperation({
-          containerName: container.name ?? service,
-          containerId: typeof container.id === 'string' ? container.id : undefined,
-          // The failed event is built from this row alone. Without the
-          // snapshot it names a container no notification can be matched to,
-          // where the lifecycle's own failure event carries the container.
-          container: container as Container,
-        }).id;
 
       if (isBlocking) {
         updateOperationStore.markOperationTerminal(operationId, {
@@ -3210,12 +3276,42 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           status: 'skipped-dependency',
           phase: 'skipped-dependency',
           skippedDependencyReason: 'upstream-failed',
+          // The controller is told the status and this text, not the fields above and below.
+          lastError: `Skipped: the update of ${blockingContext?.service} failed (${lastError})`,
           // Stryker disable next-line OptionalChaining: equivalent, this branch only runs when isBlocking is false, which needs a defined blockingContext
           blockingContainerId: blockingContext?.containerId,
           blockingOperationId,
         });
       }
     }
+  }
+
+  /**
+   * The operation a preflight failure closes, or nothing when it has already ended. An agent
+   * has no row for an id its controller sent: it is filed under that id, so that closing it
+   * here reaches the controller's row.
+   */
+  private openPreflightOperation(
+    container: ComposeRuntimeUpdateMapping['container'],
+    service: string,
+    requestedOperationId: string | undefined,
+  ): string | undefined {
+    const operation = requestedOperationId
+      ? updateOperationStore.getOperationById(requestedOperationId)
+      : undefined;
+    if (operation) {
+      const open = operation.status === 'queued' || operation.status === 'in-progress';
+      return open ? requestedOperationId : undefined;
+    }
+    return updateOperationStore.insertOperation({
+      id: requestedOperationId,
+      containerName: container.name ?? service,
+      containerId: typeof container.id === 'string' ? container.id : undefined,
+      // The failed event is built from this row alone. Without the
+      // snapshot it names a container no notification can be matched to,
+      // where the lifecycle's own failure event carries the container.
+      container: container as Container,
+    }).id;
   }
 
   /**
@@ -3683,12 +3779,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       NonNullable<ComposeRuntimeRefreshOptions['runtimeContext']>
     > = new Map(),
     hookConfigByContainer: Map<object, ComposeHookConfig> = new Map(),
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const requestedRuntimeContext =
       runtimeContext && typeof runtimeContext === 'object'
         ? (runtimeContext as Record<string, unknown>)
         : undefined;
     const composeFileOnceHandledServices = new Set<string>();
+    const cancelledServices = new Set<string>();
     const composeFileOnceEnabled = this.isComposeFileOnceEnabled();
     const orderedMappings = sortMappingsByDependencyOrder(mappingsNeedingRuntimeUpdate);
 
@@ -3750,6 +3847,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         });
       };
       composeContext.onRuntimeUpdateApplied = recordRuntimeUpdate;
+      composeContext.onRuntimeUpdateCancelled = () => {
+        cancelledServices.add(service);
+        // Nothing was replaced, so the call below has nothing to record.
+        runtimeUpdateRecorded = true;
+      };
       const selfUpdateOperationIdHandler =
         lifecycleClassifications?.get(container) === 'current'
           ? onSelfUpdateOperationId
@@ -3768,6 +3870,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         composeFileOnceHandledServices.add(service);
       }
     }
+    return cancelledServices;
   }
 
   async applyComposeMutationsAndRuntimeUpdates(
@@ -3816,8 +3919,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       mappingsNeedingComposeUpdate,
     );
     const completedRuntimeUpdates: ComposeRuntimeUpdateCompletion[] = [];
+    let cancelledServices: Set<string> | undefined;
     try {
-      await this.runRuntimeUpdatesForComposeMappings(
+      cancelledServices = await this.runRuntimeUpdatesForComposeMappings(
         composeFile,
         composeFileChain,
         compose,
@@ -3879,12 +3983,24 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       }
       throw runtimeError;
     }
+    if (cancelledServices?.size) {
+      // A cancelled service goes back to the image it still runs.
+      const completed = new Set(completedRuntimeUpdates.map((update) => update.service));
+      await this.restoreComposeFileMutations(mutationSnapshots, {
+        composeFileChain,
+        composeByFile,
+        mappingsToPreserve: mappingsNeedingComposeUpdate.filter(
+          ({ service }) => completed.has(service) || !cancelledServices.has(service),
+        ),
+      });
+    }
     return true;
   }
 
   /**
    * Leave out every service whose update would kill a Drydock, before anything
-   * is pulled or written, and close its operations as failed. The rest of the
+   * is pulled or written, and close its operations as failed. What depends on
+   * one is left out too and closed as `skipped-dependency`. The rest of the
    * batch goes on; with nothing left, the refusal is thrown.
    */
   private async withoutUpdatesThatKillDrydock(
@@ -3908,18 +4024,38 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         refused.set(service, refusal);
       }
     }
-    for (const mapping of runtimeMappings) {
-      const refusal = refused.get(mapping.service);
-      if (refusal) {
+    const blocked = new Set(refused.keys());
+    if (refused.size > 0) {
+      const { mappingById, edges } = buildMappingDependencyGraph(runtimeMappings);
+      const dependentsByDependency = buildDependentsByDependency(edges);
+      for (const [service, refusal] of refused) {
         this.log.warn(refusal.message);
+        const upstream = runtimeMappings.filter((mapping) => mapping.service === service);
+        const skipped = blockDependentServices(
+          service,
+          mappingById,
+          dependentsByDependency,
+          blocked,
+        );
+        for (const { container } of skipped) {
+          this.log.warn(
+            `Skipping the update of ${container.name}: ${upstream[0].container.name}, which it depends on, is not updated`,
+          );
+        }
+        const dependents = skipped.flatMap((dependent) =>
+          runtimeMappings.filter((other) => other.service === dependent.service),
+        );
         this.terminalizeComposeFileOncePreflightOperations(
-          [mapping],
+          [...upstream, ...dependents],
           runtimeContext as Record<string, unknown> | undefined,
-          refusal,
+          tagComposeFileOncePreflightError(refusal, {
+            service,
+            containerId: upstream[0].container.id as string | undefined,
+          }),
         );
       }
     }
-    const allowed = ({ service }: ComposeRuntimeUpdateMapping) => !refused.has(service);
+    const allowed = ({ service }: ComposeRuntimeUpdateMapping) => !blocked.has(service);
     const allowedRuntimeMappings = runtimeMappings.filter(allowed);
     if (allowedRuntimeMappings.length === 0) {
       throw refused.values().next().value;
@@ -4197,7 +4333,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         operationId,
         setPhase: (phase) => {
           if (operationId) {
-            updateOperationStore.updateOperation(operationId, { phase });
+            this.setOperationPhaseIfOpen(operationId, phase);
           }
         },
       });
@@ -4518,7 +4654,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   async updateContainerWithCompose(composeFile, service, container, options = {}) {
-    await this.refreshComposeServiceWithDockerApi(composeFile, service, container, options);
+    return this.refreshComposeServiceWithDockerApi(composeFile, service, container, options);
   }
 
   async createContainer(dockerApi, containerToCreate, containerName, logContainer) {
@@ -4718,7 +4854,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   /**
-   * Rollback safety net: after the new container creation fails, attempt to
+   * For a container Docker deleted when it stopped (AutoRemove): attempt to
    * restore the original container from the captured spec. Logs the outcome
    * but does NOT swallow the original error — the caller re-throws it.
    */
@@ -4799,8 +4935,32 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
   }
 
+  private async runRestoredPostStartHook(
+    container,
+    logContainer: { warn: (msg: string) => void },
+  ): Promise<void> {
+    await this.getRestoredPostStartHook(container, logContainer)?.();
+  }
+
+  /** The hook of the update in progress, for running against the restored container. */
+  private getRestoredPostStartHook(
+    container,
+    logContainer: { warn: (msg: string) => void },
+  ): (() => Promise<void>) | undefined {
+    const hook = this._pendingPostStartHooks.get(container);
+    return (
+      hook &&
+      (() =>
+        hook.run().catch((error: unknown) => {
+          logContainer.warn(
+            `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
+          );
+        }))
+    );
+  }
+
   /**
-   * Finish a restore that started the old image again: run its post_start hook,
+   * Finish a restore that created the old image again: run its post_start hook,
    * make sure it stays up, then point namespace borrowers at its new ID.
    * Returns the borrowers that could not follow.
    */
@@ -4811,14 +4971,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
     sharerRecord?: SharerRecord,
   ): Promise<string[]> {
-    await this._pendingPostStartHooks
-      .get(container)
-      ?.run()
-      .catch((error: unknown) => {
-        logContainer.warn(
-          `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
-        );
-      });
+    await this.runRestoredPostStartHook(container, logContainer);
     await verifyContainerStillRunning({
       container: dockerApi.getContainer(container.name),
       containerName: container.name,
@@ -5080,79 +5233,318 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     };
   }
 
-  private async recreateReplacementContainerWithCleanup(
-    dockerApi,
-    currentContainerSpec,
-    newImage,
+  /**
+   * The id of the operation a restart can finish this replacement on. An agent has no row yet for
+   * its controller's id. A rollback has none, and a batch sharing one id records only the
+   * container it is for.
+   */
+  private findReplacementOperationId(
     container,
-    logContainer: {
-      info: (msg: string) => void;
-      warn: (msg: string) => void;
-      debug: (msg: string) => void;
-    },
-    cloneRuntimeConfigOptions,
-    expectedImageId: string | undefined,
-    preflightedServiceIdentity: boolean,
-    inlineConfigs?: InlineConfigSnapshot,
-  ): Promise<KeptMovedTagAudit | undefined> {
-    const containerToCreateInspect = this.cloneContainer(
-      currentContainerSpec,
-      newImage,
-      cloneRuntimeConfigOptions,
-    );
-    let newContainer: unknown;
+    operationId: string | undefined,
+  ): string | undefined {
+    const operation = operationId ? updateOperationStore.getOperationById(operationId) : undefined;
+    if (!operation) {
+      return operationId;
+    }
+    // Recovery leaves these two kinds to someone else.
+    if (operation.kind === 'self-update' || operation.kind === 'rollback') {
+      return undefined;
+    }
+    const isOwn = operation.containerId
+      ? operation.containerId === container.id
+      : operation.containerName === container.name;
+    return isOwn ? operationId : undefined;
+  }
 
+  /**
+   * Take the operation out of `queued`, so a restart no longer replays it, and record what
+   * startup recovery needs: the docker action's fields. As there, an expired row is reopened
+   * and a missing one inserted.
+   */
+  private recordReplacementStart(
+    replacement: ComposeReplacement,
+    operationId: string,
+    recordedImage: string,
+  ): void {
+    const { container, currentContainerSpec, oldName, tempName, wasRunning } = replacement;
+    const queued = updateOperationStore.getOperationById(operationId)?.container;
+    // A cancelled row, the one case with nothing to return, stopped the refresh earlier.
+    replacement.operationId = this.containerUpdateExecutor.resolveOrCreateOperation(operationId, {
+      status: 'in-progress',
+      phase: 'prepare',
+      containerId: container.id,
+      containerName: container.name,
+      triggerName: this.getId(),
+      oldContainerId: currentContainerSpec.Id,
+      oldName,
+      tempName,
+      oldContainerWasRunning: wasRunning,
+      oldContainerStopped: false,
+      ...buildContainerUpdateVersionFields(container, recordedImage),
+      // The queued snapshot carries what was approved, and recovery reads it.
+      container: queued ?? container,
+    })!.id;
+  }
+
+  /**
+   * Replace a compose service's container through the docker action's steps:
+   * rename, create, stop, start, check, remove. The old container is kept under
+   * its `-old-` name until the replacement is up, so a failure here, or startup
+   * recovery after a restart, can put it back.
+   */
+  private async replaceComposeContainer(
+    replacement: ComposeReplacement,
+  ): Promise<KeptMovedTagAudit | undefined> {
+    const { dockerApi, container, logContainer, oldName, operationId, newImage } = replacement;
+    const executor = this.containerUpdateExecutor;
+    const progress = {
+      newContainer: undefined as any,
+      oldContainerStopped: false,
+      oldContainerStopAttempted: false,
+    };
+    let keptMovedTagAudit: KeptMovedTagAudit | undefined;
+    // The first change on the host: a failure here leaves nothing to undo.
+    await executor.renameForReplacement(replacement, logContainer);
     try {
-      newContainer = await this.createContainer(
+      executor.throwIfCancelled(operationId);
+      progress.newContainer = await this.createContainer(
         dockerApi,
-        containerToCreateInspect,
-        container.name,
+        this.cloneContainer(
+          replacement.currentContainerSpec,
+          newImage,
+          replacement.cloneRuntimeConfigOptions,
+        ),
+        oldName,
         logContainer,
       );
-      const keptMovedTagAudit = await this.assertReplacementContainerImage(
-        newContainer,
-        expectedImageId,
+      keptMovedTagAudit = await this.assertReplacementContainerImage(
+        progress.newContainer,
+        replacement.expectedImageId,
         newImage,
         container,
         logContainer,
-        preflightedServiceIdentity,
+        replacement.preflightedServiceIdentity,
       );
 
-      // After create and before start. The old container is already gone on
-      // this path, so these come from what was read out of it beforehand.
+      // Between create and start, from what was read out of the old container.
       await restoreInlineConfigs({
-        newContainer: newContainer as DockerContainerHandle,
-        snapshot: inlineConfigs,
+        newContainer: progress.newContainer,
+        snapshot: replacement.inlineConfigs,
         log: logContainer,
       });
+      await executor.recordReplacementCreated(replacement, progress.newContainer, logContainer);
 
-      if (currentContainerSpec.State.Running) {
-        await this.startContainer(newContainer, container.name, logContainer);
-        // The service may need its hook to stay up, so it cannot wait for the check.
-        const postStartHook = this._pendingPostStartHooks.get(container);
-        if (postStartHook) {
-          postStartHook.replacementRun = postStartHook.run();
-          await postStartHook.replacementRun.catch((error: unknown) => {
-            logContainer.warn(
-              `Compose post_start hook for ${container.name} failed (${getErrorMessage(error)})`,
-            );
-          });
-        }
-        await verifyContainerStillRunning({
-          container: newContainer as DockerContainerHandle,
-          containerName: container.name,
-          graceMs: this.postStartLivenessGraceMs,
-          logger: logContainer,
+      if (replacement.wasRunning) {
+        executor.throwIfCancelled(operationId);
+        await executor.stopReplacedContainer(replacement, progress, logContainer);
+      }
+      if (replacement.shouldStart) {
+        await this.startAndCheckReplacement(replacement, progress.newContainer);
+      }
+    } catch (error: unknown) {
+      const rollbackOutcome = await this.undoComposeReplacement(replacement, progress, error);
+      if (rollbackOutcome) {
+        Dockercompose.attachComposeRollbackOutcome(error, {
+          ...rollbackOutcome,
+          attemptedImage: newImage,
         });
       }
-      return keptMovedTagAudit;
-    } catch (recreateError: unknown) {
-      await this.cleanupFailedReplacementCandidate(
-        newContainer || getCreatedContainerCandidate(recreateError),
-        container.name,
+      throw error;
+    }
+    await executor.cleanupRenamedContainer(replacement, logContainer);
+    return keptMovedTagAudit;
+  }
+
+  private async startAndCheckReplacement(
+    replacement: ComposeReplacement,
+    newContainer,
+  ): Promise<void> {
+    const { container, logContainer } = replacement;
+    await this.containerUpdateExecutor.startReplacement(replacement, newContainer, logContainer);
+    // The service may need its hook to stay up, so it cannot wait for the check.
+    const postStartHook = this._pendingPostStartHooks.get(container);
+    if (postStartHook) {
+      postStartHook.replacementRun = postStartHook.run();
+      await postStartHook.replacementRun.catch((error: unknown) => {
+        logContainer.warn(
+          `Compose post_start hook for ${container.name} failed (${getErrorMessage(error)})`,
+        );
+      });
+    }
+    await verifyContainerStillRunning({
+      container: newContainer,
+      containerName: container.name,
+      graceMs: this.postStartLivenessGraceMs,
+      logger: logContainer,
+    });
+  }
+
+  /**
+   * Remove the replacement and give the old container its name back. Returns the
+   * rollback outcome to report, or nothing when the old container would not stop:
+   * it was never replaced, so the update only failed.
+   */
+  private async undoComposeReplacement(
+    replacement: ComposeReplacement,
+    progress: ReplacementProgress & { newContainer: unknown },
+    error: unknown,
+  ): Promise<ComposeRollbackOutcome | undefined> {
+    const { dockerApi, container, logContainer, wasRunning, sharerRecord } = replacement;
+    const executor = this.containerUpdateExecutor;
+    const lastError = getErrorMessage(error);
+    logContainer.warn(
+      `Recreate failed for ${container.name}; restoring the previous container (${lastError})`,
+    );
+    executor.recordRollbackStarted(replacement.operationId, lastError);
+    await this.cleanupFailedReplacementCandidate(
+      progress.newContainer || getCreatedContainerCandidate(error),
+      container.name,
+      logContainer,
+    );
+
+    const stopUnanswered = executor.isStopUnanswered(wasRunning, progress, error);
+    // Docker deletes an AutoRemove container when it stops, so only its spec may be left.
+    const autoRemove =
+      replacement.currentContainerSpec.HostConfig?.AutoRemove === true &&
+      progress.oldContainerStopAttempted;
+    const rebuild = () =>
+      this.attemptRollbackRestoreOldContainer(
+        dockerApi,
+        replacement.currentContainerSpec,
+        replacement.originalImage,
+        container,
         logContainer,
+        error,
+        replacement.explicitEndpointMacAddresses,
+        replacement.inlineConfigs,
+        sharerRecord,
       );
-      throw recreateError;
+    const stopMayHaveLanded = progress.oldContainerStopped || stopUnanswered;
+    if (autoRemove && (await this.isOldContainerRemoved(replacement, stopMayHaveLanded))) {
+      return rebuild();
+    }
+
+    const restored = await executor.restoreOriginalContainerState(
+      replacement,
+      progress.oldContainerStopAttempted,
+      logContainer,
+      {
+        graceMs: this.postStartLivenessGraceMs,
+        afterStart: () => this.runRestoredPostStartHook(container, logContainer),
+        // With no operation to check later, the stop has to land before the container is judged.
+        ...(stopUnanswered && !replacement.operationId
+          ? { stopWaitMs: executor.getUnansweredStopWaitMs(replacement.currentContainerSpec) }
+          : {}),
+      },
+    );
+    // It can also disappear while it is being restored.
+    if (restored !== 'restored' && autoRemove && (await this.isOldContainerRemoved(replacement))) {
+      return rebuild();
+    }
+    if (
+      executor.deferUnsettledRollback(
+        // The update is over by the time of the later check, so the hook goes with it.
+        { ...replacement, afterStart: this.getRestoredPostStartHook(container, logContainer) },
+        progress,
+        restored,
+        error,
+        COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
+      )
+    ) {
+      logContainer.warn(
+        `Docker has not confirmed how the rollback of ${container.name} went; checking again later`,
+      );
+      return undefined;
+    }
+    if (restored !== 'restored') {
+      logContainer.warn(
+        `Failed to restore original container ${container.name} after failed update. Manual intervention may be required.`,
+      );
+      return {
+        status: 'rollback-failed',
+        phase: 'rollback-failed',
+        rollbackReason: COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
+        lastError,
+      };
+    }
+    // The old container keeps its id but has new namespaces once it was stopped.
+    const sharerFailures =
+      wasRunning && progress.oldContainerStopAttempted
+        ? await executor.restartSharedNamespaceSharersBestEffort(
+            dockerApi,
+            replacement.currentContainerSpec.Id,
+            replacement.oldName,
+            logContainer,
+            { container, record: sharerRecord },
+          )
+        : undefined;
+    logContainer.info(`Original container ${container.name} restored after failed update`);
+    if (progress.oldContainerStopAttempted && !progress.oldContainerStopped) {
+      return undefined;
+    }
+    return {
+      status: 'rolled-back',
+      phase: 'rolled-back',
+      rollbackReason: COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
+      lastError: [lastError, sharerFailures].filter(Boolean).join('; '),
+    };
+  }
+
+  /** Whether Docker has removed the old container. One that cannot be read is not gone. */
+  private async isOldContainerRemoved(
+    replacement: ComposeReplacement,
+    stopMayHaveLanded = false,
+  ): Promise<boolean> {
+    const { currentContainer, currentContainerSpec, tempName, logContainer } = replacement;
+    const waitForRemoval = () =>
+      this.waitContainerRemoved(currentContainer, tempName, currentContainerSpec.Id, logContainer);
+    if (stopMayHaveLanded) {
+      // A wait that answers has seen it go. One that does not says nothing either way.
+      try {
+        await waitForRemoval();
+        return true;
+      } catch {
+        // Ask for the container itself.
+      }
+    }
+    try {
+      const { State } = await readWithDeadline(currentContainer.inspect(), 'inspect');
+      if (State?.Status !== 'removing') {
+        return false;
+      }
+      await waitForRemoval();
+      return true;
+    } catch (error: unknown) {
+      return getErrorStatusCode(error) === 404;
+    }
+  }
+
+  /** The file is changed before the container, so say so when the container stayed behind. */
+  override async describeComposeFileLeftover(
+    container,
+    targetImage: string | undefined,
+    oldImage: string | undefined,
+  ): Promise<string | undefined> {
+    if (!targetImage || !oldImage) {
+      return undefined;
+    }
+    try {
+      const { composeFile, compose, service } = await this.resolveComposeServiceContext(
+        container,
+        oldImage,
+        { allowInterpolatedImage: true },
+      );
+      const fileImage = (compose as ComposeFileWithServices).services![service].image as string;
+      return namesAnotherImage(fileImage, oldImage)
+        ? `the compose file ${composeFile} still names ${fileImage} but the container runs ${oldImage}; edit the file before the next docker compose up, or that applies the update`
+        : undefined;
+    } catch (error: unknown) {
+      this.log.debug(
+        `Unable to read the compose file of ${container.name} (${getErrorMessage(error)})`,
+      );
+      return namesAnotherImage(targetImage, oldImage)
+        ? `the compose file may still name ${targetImage}; check it before the next docker compose up`
+        : undefined;
     }
   }
 
@@ -5166,7 +5558,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     service,
     container,
     options: ComposeRuntimeRefreshOptions = {},
-  ) {
+  ): Promise<'cancelled' | undefined> {
     const logContainer = this.log.child({
       container: container.name,
     });
@@ -5365,31 +5757,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       explicitEndpointMacAddresses,
     };
 
-    // Capture the original container spec for rollback before we do anything
-    // destructive. The Config.Image field holds the old image reference.
+    // The image the restore rebuilds from, should the old container be gone.
     // Stryker disable next-line OptionalChaining: equivalent, currentContainerSpec was inspected and dereferenced (State.Running) earlier in this refresh
     const originalImage: string = currentContainerSpec?.Config?.Image ?? newImage;
-    const rollbackSpec = {
-      ...currentContainerSpec,
-      State: {
-        ...currentContainerSpec.State,
-        Running: currentContainerSpec.State.Running,
-      },
-    };
 
-    const recreationContainerSpec = {
-      ...currentContainerSpec,
-      State: {
-        ...currentContainerSpec.State,
-        Running: serviceShouldStart,
-      },
-    };
-
-    // (b) ROLLBACK SAFETY NET — if recreateContainer throws after we have
-    // already removed the old container, try to restore it from the captured
-    // spec before re-throwing so the service is not left with zero containers.
-    // Read the inline `configs:` files out of the old container now, before the
-    // stop/remove below takes it away.
+    // Read the inline `configs:` files out of the old container before anything changes.
     const inlineConfigs = await this.captureInlineConfigsBeforeRemoval(
       currentContainer,
       composeFile,
@@ -5400,84 +5772,89 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     );
 
     // The stop kills whatever shares the PID namespace, so read the sharers first.
-    // The recreate after this refresh, or after a restore, starts them again.
+    // The recreate after this refresh, or the restart after a restore, starts them again.
     const sharerRecord = await recordSharedNamespaceSharers(
       dockerApi,
       currentContainerSpec,
       logContainer,
     );
 
-    // Intentionally bypass Dockercompose.stopAndRemoveContainer() no-op: this
-    // internal Engine API refresh path must perform the real stop/remove.
-    await super.stopAndRemoveContainer(
-      currentContainer,
-      currentContainerSpec,
+    // Read after the reads above, which an operator can cancel and which can outlast an operation.
+    const requestedOperationId = restoring
+      ? undefined
+      : getRequestedOperationId(container, runtimeContext);
+    const oldName = (currentContainerSpec.Name as string).replace(/^\//, '');
+    if (updateOperationStore.isOperationCancelRequested(requestedOperationId)) {
+      logContainer.info(
+        `Cancellation requested for ${oldName} before rename; aborting cleanly without rollback`,
+      );
+      // The cancel closed a queued operation itself; this closes a running one.
+      updateOperationStore.markOperationTerminal(requestedOperationId!, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: 'Cancelled by operator',
+      });
+      return 'cancelled';
+    }
+    const operationId = this.findReplacementOperationId(container, requestedOperationId);
+    const replacement: ComposeReplacement = {
+      dockerApi,
       container,
       logContainer,
-    );
-    try {
-      const keptMovedTagAudit = await this.recreateReplacementContainerWithCleanup(
+      currentContainer,
+      currentContainerSpec,
+      oldName,
+      tempName: `${oldName}-old-${Date.now()}`,
+      wasRunning: currentContainerSpec.State.Running,
+      shouldStart: serviceShouldStart,
+      newImage: pinnedImage,
+      cloneRuntimeConfigOptions,
+      expectedImageId,
+      preflightedServiceIdentity,
+      originalImage,
+      explicitEndpointMacAddresses,
+      inlineConfigs,
+      sharerRecord,
+    };
+    if (operationId) {
+      this.recordReplacementStart(replacement, operationId, newImage);
+    }
+    const keptMovedTagAudit = await this.replaceComposeContainer(replacement);
+    if (serviceShouldStart) {
+      // Never throws: the replacement is already running, so a dependent that
+      // cannot follow it is logged rather than rolled back.
+      const sharerFailures = await this.recreateSharedNamespaceDependents(
         dockerApi,
-        recreationContainerSpec,
-        pinnedImage,
-        container,
+        currentContainerSpec.Id,
+        container.name,
         logContainer,
-        cloneRuntimeConfigOptions,
-        expectedImageId,
-        preflightedServiceIdentity,
-        inlineConfigs,
+        { container, record: sharerRecord, restored: restoring },
       );
-      if (serviceShouldStart) {
-        // Never throws: the replacement is already running, so a dependent that
-        // cannot follow it is logged rather than rolled back.
-        const sharerFailures = await this.recreateSharedNamespaceDependents(
-          dockerApi,
-          currentContainerSpec.Id,
-          container.name,
-          logContainer,
-          { container, record: sharerRecord, restored: restoring },
-        );
-        // A rollback through here has no operation id to pass: it is the one open
-        // on the container.
-        recordDependentFailures(
-          getRequestedOperationId(container, runtimeContext),
-          sharerFailures,
-          container.id,
-        );
-      }
-      if (keptMovedTagAudit) {
-        // Recorded only now that the recreate above has actually succeeded:
-        // recording it earlier, inside the assert, would leave a
-        // `security-scan-skipped` row on the books even when `startContainer`
-        // throws right after and the rollback net removes the candidate and
-        // restores the previous container. On the path this is reached from
-        // there may be no other row saying the scan was skipped: an install
-        // with no scanner and no signature verification has an identity
-        // binding policy of `disabled`, which never records the unbound-image
-        // skip. Where one does exist, such as a configured scanner with an
-        // optional binding policy, this row still names both the image that
-        // was pulled and the one that ran, so it stands on its own either way.
-        this.recordSecurityAudit(
-          'security-scan-skipped',
-          container,
-          'error',
-          keptMovedTagAudit.details,
-        );
-      }
-    } catch (recreateError: unknown) {
-      const rollbackOutcome = await this.attemptRollbackRestoreOldContainer(
-        dockerApi as DockerApiLike,
-        rollbackSpec,
-        originalImage,
+      // A rollback through here has no operation id to pass: it is the one open
+      // on the container.
+      recordDependentFailures(
+        getRequestedOperationId(container, runtimeContext),
+        sharerFailures,
+        container.id,
+      );
+    }
+    if (keptMovedTagAudit) {
+      // Recorded only now that the replacement above has actually succeeded:
+      // recording it earlier, inside the assert, would leave a
+      // `security-scan-skipped` row on the books even when `startContainer`
+      // throws right after and the restore removes the candidate. On the path
+      // this is reached from there may be no other row saying the scan was
+      // skipped: an install with no scanner and no signature verification has
+      // an identity binding policy of `disabled`, which never records the
+      // unbound-image skip. Where one does exist, such as a configured scanner
+      // with an optional binding policy, this row still names both the image
+      // that was pulled and the one that ran, so it stands on its own either way.
+      this.recordSecurityAudit(
+        'security-scan-skipped',
         container,
-        logContainer,
-        recreateError,
-        explicitEndpointMacAddresses,
-        inlineConfigs,
-        sharerRecord,
+        'error',
+        keptMovedTagAudit.details,
       );
-      Dockercompose.attachComposeRollbackOutcome(recreateError, rollbackOutcome);
-      throw recreateError;
     }
   }
 
@@ -5487,8 +5864,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * mode, recreateContainer() owns the full mutation + runtime refresh and
    * would otherwise duplicate stop/remove work.
    *
-   * When a compose refresh must actually stop/remove, we bypass this override
-   * via super.stopAndRemoveContainer() in refreshComposeServiceWithDockerApi().
+   * The compose refresh does not use it: it renames the old container, stops it
+   * and removes it itself in replaceComposeContainer().
    */
   async stopAndRemoveContainer(
     _currentContainer,
