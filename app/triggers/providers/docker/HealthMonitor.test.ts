@@ -2188,3 +2188,39 @@ describe('HealthMonitor', () => {
     });
   });
 });
+
+describe('HealthMonitor inspect that never answers', () => {
+  test.each(['health', 'liveness'] as const)(
+    'records it as a failed inspect and polls again in %s mode',
+    async (mode) => {
+      const log = createMockLog();
+      const inspect = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValue({ State: { Running: true, Health: { Status: 'healthy' } } });
+      const dockerApi = { getContainer: vi.fn().mockReturnValue({ inspect }) };
+      const controller = startHealthMonitor({
+        dockerApi,
+        container: createMonitoredContainer(),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '1.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 300000,
+        interval: 10000,
+        mode,
+        triggerInstance: createMockTriggerInstance(),
+        log,
+      });
+
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      expect(log.warn).toHaveBeenCalledWith(
+        'Error inspecting container test-container during health monitoring: Inspect of container test-container did not answer within 30000ms',
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      controller.abort();
+    },
+  );
+});

@@ -213,3 +213,38 @@ describe('compose file sync', () => {
     expect(new DockerReadTimeoutError('slow').statusCode).toBe(504);
   });
 });
+
+describe('the image check of a compose replacement', () => {
+  const verify = (inspect: () => Promise<unknown>) =>
+    trigger.assertReplacementContainerImage(
+      { inspect },
+      'sha256:pulled',
+      'nginx:2',
+      { name: 'web' },
+      mockLog,
+      false,
+    );
+  const pulled = () => Promise.resolve({ Image: 'sha256:pulled' });
+
+  test('asks once more after an inspect that never answers', async () => {
+    const inspect = vi.fn(pulled).mockImplementationOnce(stalled);
+    const run = verify(inspect);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(run).resolves.toBeUndefined();
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  test('refuses the replacement when neither inspect answers', async () => {
+    const inspect = vi.fn(stalled);
+    const refused = expect(verify(inspect)).rejects.toThrow(
+      `Inspect of recreated container web ${STALLED}`,
+    );
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await refused;
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+});

@@ -219,7 +219,16 @@ services:
 
 ## A Docker API that stops answering
 
-Drydock gives the Docker reads it makes before touching the old container 30 seconds to answer. If the daemon or socket proxy stays silent on one the update needs, the update fails, the old container keeps running and you can run it again. A pre-update hook, backup or image pruning may already have run by then. Reads it can do without, such as the image listing used for pruning, are skipped with a warning. The health gate and the start check on the new container still wait for an answer. Exporting a locally built image for scanning fails as a scan error if the engine sends nothing for 2 minutes.
+Drydock gives the Docker reads it makes during an update 30 seconds to answer. If the daemon or socket proxy stays silent on one the update needs before the old container is touched, the update fails, the old container keeps running and you can run it again. A pre-update hook, backup or image pruning may already have run by then. Reads it can do without, such as the image listing used for pruning, are skipped with a warning.
+
+Later in the update a short stall shouldn't undo a healthy replacement, so Drydock asks again:
+
+- The health gate keeps polling. An unanswered inspect counts as no answer yet, and the gate fails when its own time runs out, which can be up to 30 seconds late.
+- The [post-start liveness check](#post-start-liveness-check) tries the inspect three times, then treats it like any other failed inspect.
+- Docker Compose gives the image check on the new container and the inspects around a `post_start` hook one retry. With no answer, the image check restores the previous container and the hook is reported as failed.
+- The health or liveness watch after an update logs the unanswered inspect and polls again.
+
+Drydock puts no time limit on creating, starting, stopping, renaming or removing a container. Exporting a locally built image for scanning fails as a scan error if the engine sends nothing for 2 minutes.
 
 ## Post-start liveness check
 

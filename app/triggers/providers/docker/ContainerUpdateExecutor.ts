@@ -1951,6 +1951,7 @@ class ContainerUpdateExecutor {
     }
 
     let cloneRuntimeConfigOptions: unknown;
+    let inlineConfigs: InlineConfigSnapshot | undefined;
     try {
       cloneRuntimeConfigOptions = await this.getCloneRuntimeConfigOptions(
         dockerApi,
@@ -1961,6 +1962,21 @@ class ContainerUpdateExecutor {
       await builtImage?.validate();
 
       updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
+
+      // Compose writes inline `configs:` files into the container's writable
+      // layer, so a rebuilt container has none of them. They are read out of the
+      // old one before it is renamed, so a stalled read can fail the update and
+      // keep it. Where the compose files live is up to the remote side for an
+      // agent's workload, which this host does not read.
+      inlineConfigs = container.agent
+        ? undefined
+        : await captureInlineConfigsFromLabels({
+            oldContainer: currentContainer,
+            labels: currentContainerSpec.Config?.Labels as Record<string, string> | undefined,
+            imageLabels: context.currentImageLabels,
+            dockerApi: dockerApi as unknown as DockerApiBindMountInspector,
+            log: logContainer,
+          });
 
       // Read while the old container is untouched. A build recreation refuses sharers.
       if (!builtImage) {
@@ -1998,21 +2014,6 @@ class ContainerUpdateExecutor {
       }
       throw tailError;
     }
-
-    // Compose writes inline `configs:` files into the container's writable
-    // layer, so a rebuilt container has none of them. The old container is
-    // only renamed at this point, so read them out of it now. Where the
-    // compose files live is up to the remote side for an agent's workload,
-    // which this host does not read.
-    const inlineConfigs = container.agent
-      ? undefined
-      : await captureInlineConfigsFromLabels({
-          oldContainer: currentContainer,
-          labels: currentContainerSpec.Config?.Labels as Record<string, string> | undefined,
-          imageLabels: context.currentImageLabels,
-          dockerApi: dockerApi as unknown as DockerApiBindMountInspector,
-          log: logContainer,
-        });
 
     return {
       dockerApi,

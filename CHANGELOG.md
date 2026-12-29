@@ -71,6 +71,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- An update no longer waits forever, holding its lock, when the Docker daemon or socket proxy stops answering a read after the old container has been touched. A short stall doesn't undo a healthy update.
 - A Docker action update now decides its health gate from the new container. A new image that adds a failing `HEALTHCHECK` is rolled back instead of being reported as updated, and one that drops its `HEALTHCHECK` is no longer rolled back after waiting for a health status that never comes.
 - After a Docker or Docker Compose update, containers that share the replaced container's PID or IPC namespace are recreated to follow the new one, like containers that share its network or volumes, and the ones that were running are started again. Before, they kept pointing at the removed container. After a failed update, the containers that share the restored container's network, PID or IPC namespace are restarted.
 - The update dialog on the Security page takes keyboard focus when it opens, keeps Tab inside and gives focus back when it closes. On the Approvals page, row shortcuts no longer act on the row behind an open dialog. After you confirm an action such as Stop, focus returns to its button once the action finishes.

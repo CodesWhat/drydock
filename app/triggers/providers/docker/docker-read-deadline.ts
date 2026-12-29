@@ -33,3 +33,24 @@ export async function readWithDeadline<Read>(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Ask again when a read never answers; any other failure is thrown at once.
+ * The abandoned request stays open, so this is for pure reads only.
+ */
+export async function retryStalledRead<Read>(
+  read: () => Read,
+  what: string,
+  attempts = 2,
+  mayRetry: () => boolean = () => true,
+): Promise<Awaited<Read>> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await readWithDeadline(read(), what);
+    } catch (error: unknown) {
+      if (attempt >= attempts || !isDockerReadTimeout(error) || !mayRetry()) {
+        throw error;
+      }
+    }
+  }
+}

@@ -220,12 +220,13 @@ describe('HealthMonitor timer cleanup', () => {
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+    // The poll's read limit, then the window timer.
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(2);
 
     // The abort listener runs cleanup again on already-cleared timers.
     abortController.abort();
     expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(2);
     expect(clearIntervalSpy).not.toHaveBeenCalledWith(undefined);
     expect(clearTimeoutSpy).not.toHaveBeenCalledWith(undefined);
   });

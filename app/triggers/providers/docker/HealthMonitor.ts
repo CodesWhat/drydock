@@ -11,6 +11,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { announceRollbackOutcome } from './rollback-events.js';
 import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
@@ -504,7 +505,10 @@ function getLivenessFailure(inspection: unknown, baselineRestartCount: number): 
 
 async function inspectLivenessAndHandle(context: HealthPollContext): Promise<void> {
   const { dockerApi, containerId, containerName, cleanup, onUnhealthy, log } = context;
-  const inspection = await dockerApi.getContainer(containerId).inspect();
+  const inspection = await readWithDeadline(
+    dockerApi.getContainer(containerId).inspect(),
+    `Inspect of container ${containerName}`,
+  );
   context.outcome.lastInspectError = undefined;
   const failure = getLivenessFailure(inspection, context.baselineRestartCount);
   if (!failure) {
@@ -519,7 +523,10 @@ async function inspectLivenessAndHandle(context: HealthPollContext): Promise<voi
 async function inspectHealthAndHandle(context: HealthPollContext): Promise<void> {
   const { dockerApi, containerId, containerName, cleanup, onUnhealthy, log } = context;
   const container = dockerApi.getContainer(containerId);
-  const inspection = await container.inspect();
+  const inspection = await readWithDeadline(
+    container.inspect(),
+    `Inspect of container ${containerName}`,
+  );
   const healthState = getInspectionHealthState(inspection);
   context.outcome.lastInspectError = undefined;
 

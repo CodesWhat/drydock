@@ -17,6 +17,10 @@
  * first start and then stay up.
  */
 
+import {
+  isDockerReadTimeout,
+  retryStalledRead,
+} from '../triggers/providers/docker/docker-read-deadline.js';
 import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
 import { sleep as defaultSleep } from '../util/sleep.js';
@@ -26,6 +30,7 @@ const MIN_POST_START_LIVENESS_GRACE_MS = 100;
 const MIN_RESTART_SETTLE_MS = 5_000;
 const REQUIRED_INSPECT_ATTEMPTS = 3;
 const INSPECT_RETRY_DELAY_MS = 1_000;
+const STALLED_INSPECT_ATTEMPTS = 3;
 
 /** How long to watch a container that has already restarted once. */
 export function getRestartSettleMs(graceMs: number): number {
@@ -117,10 +122,20 @@ async function inspectStartedContainer(
   const attempts = args.requireInspection ? REQUIRED_INSPECT_ATTEMPTS : 1;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await args.container.inspect();
+      return await retryStalledRead(
+        () => args.container.inspect(),
+        `Inspect of container ${args.containerName}`,
+        STALLED_INSPECT_ATTEMPTS,
+        () => getRemainingMs(args.deadlineAt) > 0,
+      );
     } catch (error: unknown) {
       const message = `Unable to verify post-start liveness for container ${args.containerName} (${getErrorMessage(error)})`;
-      if (attempt < attempts && getRemainingMs(args.deadlineAt) > 0) {
+      // A stalled inspect has had its tries already.
+      if (
+        !isDockerReadTimeout(error) &&
+        attempt < attempts &&
+        getRemainingMs(args.deadlineAt) > 0
+      ) {
         await sleep(INSPECT_RETRY_DELAY_MS);
         continue;
       }

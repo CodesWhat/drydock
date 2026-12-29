@@ -41,7 +41,11 @@ import Docker, {
   type DockerContainerHandle,
   type DockerTriggerConfiguration,
 } from '../docker/Docker.js';
-import { isDockerReadTimeout, readWithDeadline } from '../docker/docker-read-deadline.js';
+import {
+  isDockerReadTimeout,
+  readWithDeadline,
+  retryStalledRead,
+} from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import { recordSharedNamespaceSharers } from '../docker/SharedNamespaceDependents.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
@@ -4979,7 +4983,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     if (typeof inspect !== 'function') {
       return undefined;
     }
-    const createdImageId = (await inspect.call(newContainer))?.Image;
+    const createdImageId = (
+      await retryStalledRead(
+        () => inspect.call(newContainer),
+        `Inspect of recreated container ${container.name}`,
+      )
+    )?.Image;
     if (!createdImageId || createdImageId === expectedImageId) {
       return undefined;
     }

@@ -2359,7 +2359,20 @@ class Docker<
         : NON_SELF_UPDATE_HEALTH_TIMEOUT_MS;
     const startedAt = Date.now();
     while (Date.now() - startedAt < healthGateTimeoutMs) {
-      const inspection = await containerToCheck.inspect();
+      let inspection;
+      try {
+        inspection = await readWithDeadline(
+          containerToCheck.inspect(),
+          `Inspect of container ${containerName}`,
+        );
+      } catch (error: unknown) {
+        if (!isDockerReadTimeout(error)) {
+          throw error;
+        }
+        // No answer yet. The read already waited, so ask again straight away.
+        logContainer.warn?.(error.message);
+        continue;
+      }
       const healthState = inspection?.State?.Health;
       const healthStatus = healthState?.Status;
 
