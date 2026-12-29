@@ -90,3 +90,11 @@ export async function cleanupCreatedContainerCandidate(
     }
   }
 }
+
+/** Compose undoes its own changes when a recreate fails. This error says that it couldn't. */
+export function isComposeRollbackFailed(error: unknown): boolean {
+  const { composeRollbackOutcome } = Object(error) as {
+    composeRollbackOutcome?: { status?: string };
+  };
+  return composeRollbackOutcome?.status === 'rollback-failed';
+}

@@ -10,6 +10,7 @@ import * as storeContainer from '../store/container.js';
 import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
+  isComposeRollbackFailed,
 } from '../triggers/providers/docker/created-container-candidate.js';
 import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted-create-config.js';
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
@@ -212,11 +213,6 @@ function isAnotherApp(
   return (
     !stored?.startsWith('sha256:') && differs(stored, getRepository(parseImageName(reference).path))
   );
-}
-
-function isComposeFileLeftChanged(error: Error): boolean {
-  const { composeRollbackOutcome } = error as { composeRollbackOutcome?: { status?: string } };
-  return composeRollbackOutcome?.status === 'rollback-failed';
 }
 
 /**
@@ -504,7 +500,7 @@ async function rollbackContainer(req: Request, res: Response) {
       e instanceof NamespaceOwnerDownError ||
       e instanceof RedactedCreateConfigError;
     // A refusal changed nothing, unless Compose couldn't put its file back.
-    if (refused && !isComposeFileLeftChanged(e)) {
+    if (refused && !isComposeRollbackFailed(e)) {
       sendErrorResponse(res, 409, e.message);
       return;
     }

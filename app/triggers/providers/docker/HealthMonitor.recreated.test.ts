@@ -621,6 +621,27 @@ describe('a recreate while the trigger reads what it recreates from', () => {
     expect(inspected(dockerApi).at(-1)).toBe('web-2');
   });
 
+  test('is a failed rollback when compose could not undo what it had changed', async () => {
+    const { triggerInstance, recreate, goBad } = start();
+    triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async (...args) => {
+      recreate('web-2');
+      try {
+        (args[4] as Rollback).onStop();
+      } catch (error) {
+        throw Object.assign(error as Error, {
+          composeRollbackOutcome: { status: 'rollback-failed' },
+        });
+      }
+    });
+    goBad();
+    await poll();
+
+    expect(finishRollbackOperation).toHaveBeenCalledWith('op-1', {
+      error: 'the container was recreated before the rollback could stop it',
+    });
+    expect(mockRollbackFailed).toHaveBeenCalledTimes(1);
+  });
+
   test('that fails before the rollback has backed out leaves it to a later poll', async () => {
     const { triggerInstance, controller, goBad } = start();
     triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async (...args) => {

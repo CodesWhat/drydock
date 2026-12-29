@@ -10,6 +10,7 @@ import type { RuntimeConfigOptions } from './ContainerRuntimeConfigManager.js';
 import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
+  isComposeRollbackFailed,
 } from './created-container-candidate.js';
 import { readWithDeadline } from './docker-read-deadline.js';
 import { announceRollbackOutcome } from './rollback-events.js';
@@ -344,7 +345,11 @@ async function assertRestoredContainerRunning(
 }
 
 /** The container was recreated, or is being, by the time the rollback was about to stop it. */
-class RecreatedBeforeStopError extends Error {}
+class RecreatedBeforeStopError extends Error {
+  constructor() {
+    super('the container was recreated before the rollback could stop it');
+  }
+}
 
 function assertNotRecreated({ watchedId, containerRef }: RollbackContext): void {
   if (watchedId() !== containerRef.id || isContainerRecreating(containerRef.id)) {
@@ -429,10 +434,13 @@ async function endFailedRollback(
   }: { stopStarted: boolean; openOperation?: () => string | undefined },
   announce: (outcome: 'failed', reason: string) => void,
 ): Promise<DeferredRollback | undefined> {
-  const putOff = stopStarted ? undefined : putOffForRecreate(context);
-  // That recreate can have failed since, which leaves the old one to a later poll.
-  if (putOff || error instanceof RecreatedBeforeStopError) {
-    return putOff ?? {};
+  // Compose changes things before the stop, so a failure to undo them is reported.
+  if (!stopStarted && !isComposeRollbackFailed(error)) {
+    const putOff = putOffForRecreate(context);
+    // That recreate can have failed since, which leaves the old one to a later poll.
+    if (putOff || error instanceof RecreatedBeforeStopError) {
+      return putOff ?? {};
+    }
   }
   const { containerName, log } = context;
   // recreateContainer may have created a replacement before a later step
