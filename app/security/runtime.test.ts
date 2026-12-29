@@ -972,7 +972,7 @@ describe('getTrivyDatabaseStatus', () => {
     expect(execFileMock).toHaveBeenCalledWith(
       'custom-grype',
       ['db', 'status', '-o', 'json'],
-      expect.objectContaining({ timeout: 10_000, maxBuffer: 512 * 1024, env: process.env }),
+      expect.objectContaining({ timeout: 120_000, maxBuffer: 512 * 1024, env: process.env }),
       expect.any(Function),
     );
   });
@@ -1675,6 +1675,8 @@ describe('per-provider backend resolution', () => {
   test.each([
     ['trivy', 120_000, 30_000],
     ['grype', 5_000, 5_000],
+    // `grype db status` checksums the whole database, which a slow disk can't do in 30 s.
+    ['grype', 600_000, 120_000],
   ])(
     'stops waiting for a %s worker with a %d ms timeout after %d ms',
     async (scanner, timeout, bound) => {
@@ -1751,6 +1753,35 @@ describe('per-provider backend resolution', () => {
       expect.any(Function),
     );
     expect(settled).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    [600_000, 120_000],
+    [5_000, 5_000],
+  ])('gives a local Grype status with a %d ms scan timeout %d ms', async (scanTimeout, bound) => {
+    vi.useFakeTimers();
+    const base = createEnabledConfiguration();
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...base,
+      scanner: 'grype',
+      grype: { ...base.grype, timeout: scanTimeout },
+    });
+    const execFileMock = vi.fn(() => ({}));
+    childProcessControl.execFileImpl = execFileMock;
+    const settled = vi.fn();
+    void getTrivyDatabaseStatus().then(settled);
+
+    await vi.advanceTimersByTimeAsync(bound - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(settled).toHaveBeenCalledOnce();
+    expect(execFileMock).toHaveBeenCalledWith(
+      'grype',
+      ['db', 'status', '-o', 'json'],
+      expect.objectContaining({ timeout: bound, killSignal: 'SIGKILL' }),
+      expect.any(Function),
+    );
   });
 
   test.each([

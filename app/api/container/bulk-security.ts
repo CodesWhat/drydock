@@ -46,6 +46,7 @@ interface BulkSecurityHandlerDependencies {
     image: string;
     auth?: { username?: string; password?: string };
     localImage?: LocalImageSource;
+    background?: boolean;
   }) => Promise<ContainerSecurityScan>;
   /** Source of a locally built image, scanned from the Docker engine instead of a registry. */
   resolveLocalImageSource?: (container: Container) => LocalImageSource | undefined;
@@ -78,6 +79,7 @@ interface BulkSecurityHandlerDependencies {
       localImage?: LocalImageSource;
       digest: string;
       trivyDbUpdatedAt?: string;
+      background?: boolean;
     },
     scanIntervalMs: number,
   ) => Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }>;
@@ -220,7 +222,7 @@ interface BulkScanOptions {
   requestId?: string;
   startedAt: string;
   severity: SeverityFilter;
-  /** DD_SECURITY_SCAN_CONCURRENCY, the same cap scheduled scans use. */
+  /** DD_SECURITY_SCAN_CONCURRENCY: containers worked on at once; the scans share one limit. */
   concurrency: number;
   signal?: AbortSignal;
 }
@@ -274,7 +276,8 @@ async function runBulkScan(
           const pinnedDigest = target.pinnedDigest as string;
           const auth = await deps.getContainerRegistryAuth(container);
           const localImage = deps.resolveLocalImageSource?.(container);
-          const scanOptions = { image: scanImage, auth, localImage };
+          // Background, so update-gate and manual scans get a free scan slot first.
+          const scanOptions = { image: scanImage, auth, localImage, background: true };
           // Bulk scans share one scanner run per image digest with the scheduled scan, so
           // containers on the same image (and a fresh cached result, under the scheduled
           // interval and scanner-fingerprint rules) are not scanned twice. Unlike a single

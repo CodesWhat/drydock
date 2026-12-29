@@ -627,7 +627,11 @@ describe('scan input names', () => {
       const { backend, client } = createStageBackend();
       const remove = vi.fn(async () => undefined);
       client.listContainers.mockResolvedValueOnce([
-        { Id: 'stale', Created: (NOW - 3 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+        {
+          Id: 'stale',
+          Created: (NOW - 3 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
       ] as never);
       client.getContainer.mockReturnValueOnce({ remove });
 
@@ -641,7 +645,11 @@ describe('scan input names', () => {
     test('keeps a container and a volume that are exactly as old as the threshold', async () => {
       const { backend, client } = createStageBackend();
       client.listContainers.mockResolvedValueOnce([
-        { Id: 'boundary', Created: (NOW - 2 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+        {
+          Id: 'boundary',
+          Created: (NOW - 2 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
       ] as never);
       client.listVolumes.mockResolvedValueOnce({
         Volumes: [

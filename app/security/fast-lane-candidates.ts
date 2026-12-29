@@ -116,6 +116,7 @@ async function scanCandidateDigest(
         trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(),
         reuseCachedResult: false,
         signal,
+        background: true,
       },
       0,
     );

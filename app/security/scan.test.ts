@@ -132,7 +132,6 @@ vi.mock('node:child_process', async () => {
 import {
   _resetErrorRetryFloorForTesting,
   _resetTrivyQueueForTesting,
-  _setTrivyQueueRejectedForTesting,
   clearDigestScanCache,
   DIGEST_SCAN_CACHE_MAX_ENTRIES,
   generateImageSbom,
@@ -1226,18 +1225,6 @@ test('trivy queue should recover after a failed scan', async () => {
   expect(first.status).toBe('error');
   expect(first.error).toContain('cache locked');
   expect(second.status).toBe('passed');
-});
-
-test('trivy queue should recover when previous queue tail is rejected', async () => {
-  _setTrivyQueueRejectedForTesting();
-  childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
-    callback(null, JSON.stringify({ Results: [] }), '');
-    return { exitCode: 0 };
-  };
-
-  const result = await scanImageForVulnerabilities({ image: 'img:rejected-tail' });
-
-  expect(result.status).toBe('passed');
 });
 
 // --- Branch coverage tests ---

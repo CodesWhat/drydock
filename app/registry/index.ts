@@ -10,6 +10,7 @@ import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
 import { shutdownKevFeed } from '../security/kev-feed.js';
+import { cancelStaleScanInputFollowUp } from '../security/scan-input-reaper.js';
 import * as securityScheduler from '../security/scheduler.js';
 import { getKey } from '../store/agent-keys.js';
 import * as storeContainer from '../store/container.js';
@@ -1250,6 +1251,7 @@ export async function deregisterObservationOnly() {
 async function shutdown() {
   try {
     securityScheduler.shutdown();
+    cancelStaleScanInputFollowUp();
     shutdownKevFeed();
     shutdownGpuMonitoring();
     maturityScheduler.shutdown();

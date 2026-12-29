@@ -1491,11 +1491,15 @@ test('shutdown should deregister all and exit 0', async () => {
   const securityScheduler = await import('../security/scheduler.js');
   const maturityScheduler = await import('../maturity/scheduler.js');
   const autohealExecutor = await import('../autoheal/executor.js');
+  const reaper = await import('../security/scan-input-reaper.js');
+  const cancelFollowUp = vi.spyOn(reaper, 'cancelStaleScanInputFollowUp');
   registry.getState().trigger = {};
   registry.getState().registry = {};
   registry.getState().watcher = {};
   registry.getState().authentication = {};
   await registry.testable_shutdown();
+  expect(cancelFollowUp).toHaveBeenCalledTimes(1);
+  cancelFollowUp.mockRestore();
   expect(store.save).toHaveBeenCalledTimes(1);
   expect(securityScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(maturityScheduler.shutdown).toHaveBeenCalledTimes(1);

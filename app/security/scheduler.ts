@@ -219,6 +219,7 @@ async function scanDigestGroup(options: {
         digest,
         trivyDbUpdatedAt,
         signal,
+        background: true,
         localImage: resolveLocalImageSource(representative),
       },
       scanIntervalMs,

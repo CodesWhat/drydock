@@ -1824,14 +1824,22 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(client.getVolume).toHaveBeenCalledWith('drydock-scan-input-old-1');
   });
 
-  test('removes only labelled containers older than the threshold, before the volumes', async () => {
+  test('removes only scanner worker containers older than the threshold, before the volumes', async () => {
     const { backend, client } = createHarness({
       containers: [
-        { Id: 'stale-stager', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
-        { Id: 'fresh-worker', Created: (NOW - 60_000) / 1000, Labels: { 'dd.scan-input': 'b' } },
+        {
+          Id: 'stale-stager',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
+        {
+          Id: 'fresh-worker',
+          Created: (NOW - 60_000) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'b' },
+        },
         { Id: 'unlabelled', Created: (NOW - 9 * HOUR) / 1000, Labels: {} },
         { Id: 'no-labels', Created: (NOW - 9 * HOUR) / 1000, Labels: null },
-        { Id: 'undated', Labels: { 'dd.scan-input': 'c' } },
+        { Id: 'undated', Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'c' } },
       ],
       volumes: [volume('old-1', old)],
     });
@@ -1841,7 +1849,7 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(result).toEqual({ containers: 1, volumes: 1 });
     expect(client.listContainers).toHaveBeenCalledWith({
       all: true,
-      filters: { label: ['dd.scan-input'] },
+      filters: { label: ['dd.scan-worker=true'] },
     });
     expect(client.getContainer).toHaveBeenCalledWith('stale-stager');
     expect(client.getContainer).not.toHaveBeenCalledWith('fresh-worker');
@@ -1850,11 +1858,40 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(client.getContainer).not.toHaveBeenCalledWith('undated');
   });
 
+  test('removes a leftover worker that scanned by image reference, started or not', async () => {
+    const { backend, client } = createHarness({
+      containers: [
+        // A registry scan stages no input, so its worker carries no scan-input label.
+        {
+          Id: 'registry-worker',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.watch': 'false', 'dd.scan-worker': 'true' },
+        },
+      ],
+    });
+
+    await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+      containers: 1,
+      volumes: 0,
+    });
+    expect(client.getContainer).toHaveBeenCalledWith('registry-worker');
+    // `v` takes the worker's anonymous scratch volume with it.
+    expect(client.containerRemove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
   test('a failed removal does not stop the pass and is not counted', async () => {
     const { backend, client } = createHarness({
       containers: [
-        { Id: 'stuck', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
-        { Id: 'fine', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'b' } },
+        {
+          Id: 'stuck',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
+        {
+          Id: 'fine',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'b' },
+        },
       ],
       volumes: [volume('old-1', old), volume('old-2', old)],
     });

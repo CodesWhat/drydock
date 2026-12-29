@@ -1059,9 +1059,11 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
   }
 
   /**
-   * Removes scan-input containers and volumes older than `olderThanMs` that carry the
-   * `dd.scan-input` label: what a crash or a killed scan left behind. Anything unlabelled or
-   * younger is left alone, and one failed removal does not stop the rest.
+   * Removes what a crash or a killed Drydock left behind, once it is older than `olderThanMs`:
+   * scanner containers (every worker and stager carries `dd.scan-worker`, including the ones
+   * that scan by image reference and so have no `dd.scan-input`) with their anonymous volumes,
+   * then `dd.scan-input` volumes. Anything unlabelled or younger is left alone, and one failed
+   * removal does not stop the rest.
    */
   async function reapStaleInputs(
     olderThanMs: number,
@@ -1072,10 +1074,14 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     const result = { containers: 0, volumes: 0 };
     const containers = await options.client.listContainers({
       all: true,
-      filters: { label: [ddScanInput] },
+      filters: { label: [`${ddScanWorker}=true`] },
     });
     for (const { Id, Created, Labels } of containers) {
-      if (!Labels?.[ddScanInput] || typeof Created !== 'number' || Created * 1000 >= cutoff) {
+      if (
+        Labels?.[ddScanWorker] !== 'true' ||
+        typeof Created !== 'number' ||
+        Created * 1000 >= cutoff
+      ) {
         continue;
       }
       try {

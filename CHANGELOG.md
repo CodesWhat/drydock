@@ -71,6 +71,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- `DD_SECURITY_SCAN_CONCURRENCY` now limits all image scans together. Scheduled scans, Scan all, single scans and update checks each had their own limit, so several times as many scans could run at once. Update checks and single scans go first when scans are waiting.
+- Scanner containers left behind when Drydock is killed are now removed, including ones that scanned an image straight from a registry. Cleanup only removes containers more than 2 hours old, or twice your longest scan timeout. It runs at startup, once more after that long so a restart right after a kill is covered, and before each scheduled scan.
+- Grype's database check now gets 2 minutes, so a slow disk no longer makes every update scan again.
 - A tag suggestion found by rechecking a container, or by checking all containers, is now kept. The next scheduled check used to bring back the old one for up to a day.
 - A manual rollback now keeps blocking the version it undid. The record was lost when the recreated container was picked up, so the same version was offered again.
 - Drydock now logs the port and exits when its web or agent port is already in use, instead of running on with no server.

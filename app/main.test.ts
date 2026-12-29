@@ -272,7 +272,7 @@ describe('entrypoint', () => {
     expect(harness.approvalReconcilerInit).toHaveBeenCalledOnce();
     expect(harness.autohealExecutorInit).toHaveBeenCalledOnce();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
-    expect(harness.reapStaleScanInputs).toHaveBeenCalledOnce();
+    expect(harness.reapStaleScanInputs).toHaveBeenCalledExactlyOnceWith({ onceMoreWhenAged: true });
     expect(harness.startOutboxWorker).toHaveBeenCalledOnce();
     expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledOnce();
     expect(harness.recoverQueuedOperationsOnStartup).toHaveBeenCalledOnce();

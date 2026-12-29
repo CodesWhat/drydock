@@ -44,6 +44,7 @@ import {
   parseGrypeReport,
 } from './providers/grype.js';
 import { getTrivyDatabaseStatus, hasValidCommandPath } from './runtime.js';
+import { createScanLimiter, normalizeScanConcurrency } from './scan-concurrency.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
@@ -154,7 +155,16 @@ interface LocalImageArchive {
   stagedScanId?: string;
 }
 
-interface ScanImageOptions {
+/** Where a scan stands in the queues it waits in. */
+interface ScanQueueOptions {
+  signal?: AbortSignal;
+  /** A scheduled or bulk scan: it waits behind update-gate and manual scans. */
+  background?: boolean;
+  /** Set by a shared scan: whether anyone waiting on it needs it ahead of background scans. */
+  isUrgent?: () => boolean;
+}
+
+interface ScanImageOptions extends ScanQueueOptions {
   image: string;
   /**
    * Set for a locally built image, which has no registry copy. The scan exports it from the
@@ -171,7 +181,6 @@ interface ScanImageOptions {
   trivyDbUpdatedAt?: string;
   /** Set by a shared scan, which shares its read after the scan. */
   trivyProvenance?: () => Promise<ScannerProvenance | undefined>;
-  signal?: AbortSignal;
   auth?: {
     username?: string;
     password?: string;
@@ -229,7 +238,10 @@ export const DIGEST_SCAN_CACHE_MAX_ENTRIES = toPositiveInteger(
   DEFAULT_DIGEST_SCAN_CACHE_MAX_ENTRIES,
 );
 
-let trivyQueue: Promise<void> = Promise.resolve();
+/** Trivy runs one command at a time, because its runs share one cache. */
+let trivyQueue = createScanLimiter();
+/** Image scans running in this process, limited to DD_SECURITY_SCAN_CONCURRENCY. */
+let imageScanSlots = createScanLimiter();
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
@@ -237,36 +249,23 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   }
 }
 
-function enqueueTrivy<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  const previousTail = trivyQueue;
-  let resolve: () => void;
-  const gate = new Promise<void>((r) => {
-    resolve = r;
+/** Only scheduled and bulk scans wait for the rest; a shared scan asks all of its callers. */
+function isUrgentScan(options: ScanQueueOptions): boolean {
+  return options.isUrgent?.() ?? !options.background;
+}
+
+function enqueueTrivy<T>(operation: () => Promise<T>, options: ScanQueueOptions = {}): Promise<T> {
+  return trivyQueue(operation, {
+    limit: 1,
+    signal: options.signal,
+    isUrgent: () => isUrgentScan(options),
   });
-  trivyQueue = gate;
-  return previousTail
-    .catch(() => undefined)
-    .then(async () => {
-      try {
-        throwIfAborted(signal);
-        return await operation();
-      } finally {
-        // Stryker disable next-line OptionalChaining: the Promise executor above runs synchronously, so `resolve` is always assigned before this finally block can run
-        resolve?.();
-      }
-    });
 }
 
-/** @internal — test-only reset */
+/** @internal — test-only reset of the Trivy queue and the image scan slots */
 export function _resetTrivyQueueForTesting(): void {
-  trivyQueue = Promise.resolve();
-}
-
-/** @internal — test-only reject queue to exercise defensive recovery path */
-// Stryker disable next-line BlockStatement: test-only helper; enqueueTrivy swallows a rejected tail with `.catch(() => undefined)`, so a queue left resolved behaves identically
-export function _setTrivyQueueRejectedForTesting(): void {
-  // Stryker disable next-line StringLiteral: the rejection message of this test-only helper is swallowed and never observed
-  trivyQueue = Promise.reject(new Error('forced queue rejection'));
+  trivyQueue = createScanLimiter();
+  imageScanSlots = createScanLimiter();
 }
 
 function createEmptySummary(): ContainerVulnerabilitySummary {
@@ -880,7 +879,7 @@ function runTrivyVulnerabilityCommand(
       },
       configuration,
     );
-  }, options.signal);
+  }, options);
 }
 
 function runTrivySbomCommand(
@@ -927,7 +926,7 @@ function runTrivySbomCommand(
       },
       configuration,
     );
-  }, options.signal);
+  }, options);
 }
 
 async function runTrivyVulnerabilityCommandWithRetry(
@@ -1840,19 +1839,29 @@ export async function scanImageForVulnerabilities(
   // A Trivy server scans against its own database, not the local one.
   const usesLocalTrivyDatabase = providers.includes('trivy') && !resolveTrivyServer(configuration);
   let { trivyProvenance } = options;
-  if (usesLocalTrivyDatabase && !trivyProvenance) {
-    const before = options.trivyDbUpdatedAt || (await getTrivyDatabaseStatus())?.updatedAt || '';
-    trivyProvenance = trivyProvenanceAfterScan(
-      before,
-      () => getTrivyDatabaseStatus({ fresh: true }),
-      options.signal,
-    );
-  }
-  let providerResults: ProviderScanResult[];
-  try {
-    providerResults = await withScanTarget(options, configuration, providers, (target) =>
+  // One slot covers the whole image scan, `both` scanners included. Callers that join or reuse
+  // a shared scan never get here, and nothing inside asks for a second slot.
+  const runScanners = async () => {
+    if (usesLocalTrivyDatabase && !trivyProvenance) {
+      const before = options.trivyDbUpdatedAt || (await getTrivyDatabaseStatus())?.updatedAt || '';
+      trivyProvenance = trivyProvenanceAfterScan(
+        before,
+        () => getTrivyDatabaseStatus({ fresh: true }),
+        options.signal,
+      );
+    }
+    return withScanTarget(options, configuration, providers, (target) =>
       Promise.all(providers.map((provider) => scanWithProvider(provider, target, configuration))),
     );
+  };
+  let providerResults: ProviderScanResult[];
+  try {
+    providerResults = await imageScanSlots(runScanners, {
+      // 4 is the setting's default, for a configuration that carries no scan section.
+      limit: normalizeScanConcurrency(configuration.scan?.concurrency ?? 4),
+      signal: options.signal,
+      isUrgent: () => isUrgentScan(options),
+    });
   } catch (error: unknown) {
     if (!(error instanceof LocalImageExportError)) {
       throw error;
@@ -2077,6 +2086,8 @@ interface DigestScanInFlightEntry {
   controller: AbortController;
   promise: Promise<DigestScanResult>;
   retryTransient: boolean;
+  /** True until a caller that is not a scheduled or bulk scan waits on this run. */
+  background: boolean;
   waiterCount: number;
 }
 
@@ -2299,6 +2310,9 @@ export async function scanImageWithDedup(
       if (options.retryTransient) {
         existingEntry.retryTransient = true;
       }
+      if (!options.background) {
+        existingEntry.background = false;
+      }
       return waitForDigestScan(existingEntry, options.signal);
     }
   }
@@ -2315,12 +2329,14 @@ export async function scanImageWithDedup(
     controller,
     promise: Promise.resolve(undefined as never),
     retryTransient: options.retryTransient === true,
+    background: options.background === true,
     waiterCount: 0,
   };
   const providerOptions: ScanImageOptions = {
     ...options,
     trivyProvenance: trivyProvenanceAfterScan(databases, readStatusAfterScan, controller.signal),
     signal: controller.signal,
+    isUrgent: () => !entry.background,
     get retryTransient() {
       return entry.retryTransient;
     },
