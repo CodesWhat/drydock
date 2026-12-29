@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { storeToRefs } from 'pinia';
@@ -14,7 +14,16 @@ import { actionIcon, actionLabel, statusColor, timeAgo } from '../utils/audit-he
 const { t, te, locale } = useI18n();
 const router = useRouter();
 const notificationStore = useNotificationStore();
-const { lastSeen, loading, unreadCount, visibleEntries } = storeToRefs(notificationStore);
+const { hasLoaded, lastSeen, loading, unreadCount, visibleEntries } =
+  storeToRefs(notificationStore);
+
+// Each increase keys a fresh badge element, which is what replays the one-off pulse.
+// The count is null until the first load, so filling the badge on page load doesn't count.
+const pulseKey = ref(0);
+const loadedUnreadCount = computed(() => (hasLoaded.value ? unreadCount.value : null));
+watch(loadedUnreadCount, (next, previous) => {
+  if (next !== null && previous !== null && next > previous) pulseKey.value += 1;
+});
 
 const {
   open: showBell,
@@ -83,7 +92,10 @@ function isUnread(entry: AuditEntry): boolean {
             @click="toggle"
     />
     <span v-if="unreadCount > 0"
-          class="badge-pulse absolute top-0.5 end-0 min-w-4 h-4 px-1 flex items-center justify-center rounded-full text-3xs font-bold pointer-events-none"
+          :key="pulseKey"
+          data-test="notification-badge"
+          class="absolute top-0.5 end-0 min-w-4 h-4 px-1 flex items-center justify-center rounded-full text-3xs font-bold pointer-events-none"
+          :class="{ 'badge-pulse': pulseKey > 0 }"
           style="background: var(--dd-danger); color: var(--dd-danger-fg);">
       {{ unreadCount > 9 ? '9+' : unreadCount }}
     </span>

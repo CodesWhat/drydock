@@ -659,8 +659,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.login-logo {
-  animation: bounce var(--dd-duration-pulse) ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .login-logo {
+    animation: bounce var(--dd-duration-pulse) ease-in-out 1;
+  }
 }
 @keyframes bounce {
   0%, 100% { transform: translateY(0); }
