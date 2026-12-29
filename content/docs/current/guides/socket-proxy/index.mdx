@@ -168,7 +168,9 @@ sockguard denies endpoint configs that pin a static IP or MAC address unless its
 </Callout>
 
 <Callout type="warn">
-Sockguard still hides log driver options that hold credentials, such as a Splunk token, and Drydock would recreate the container with `<redacted>` in their place. If you have containers like that, add `redact_sensitive_data: false` under `response`.
+Sockguard still hides log driver options that hold credentials, such as a Splunk token, and Drydock refuses to update or roll back a container when it sees `<redacted>` in a setting it needs. If you have containers like that, add `redact_sensitive_data: false` under `response`.
+
+Drydock can't notice a proxy that removes environment values completely, as `redact_container_env` does in Sockguard, so that option has to stay off, as it is in the config above.
 </Callout>
 
 ## Read-only versus updates

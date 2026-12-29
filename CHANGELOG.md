@@ -121,6 +121,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Rolling back a container no longer goes through an action that's in dry-run mode, which rewrote the Compose file and reported success while the container stayed on the new version, or really rolled back with a Docker action. It uses a live action, or answers 409 when there's none.
 - A manual Compose update that overrides a snooze, maturity or skip hold is now applied. If there is nothing to apply it fails with an error instead of staying queued.
 - Docker, Docker Compose and Portainer actions in digest mode try again after an update was refused or failed.
+- When a Docker socket proxy hides a value Drydock needs, it now refuses the update or rollback and names the fields, instead of recreating the container with `<redacted>` in its settings.
+- An update that keeps failing no longer saves the same rollback backup again on every try, which pushed out the older versions you could roll back to.
 - With the relative security gate on, an update no longer passes when one of the scanners failed on the new image. Agents run their own gate, so upgrade them too.
 - A failed scan keeps the earlier findings for the same image for up to seven days and shows the failure. A container whose first scan failed shows as Not scanned instead of Clean, and scan digests count failed scans separately.
 - The Scan and Recheck buttons, the watch-all and single container webhooks and registry push webhooks now report a failed scan or registry check instead of success.
