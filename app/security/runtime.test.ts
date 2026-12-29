@@ -47,6 +47,7 @@ import {
   getSecurityRuntimeStatus,
   getTrivyDatabaseStatus,
   hasValidCommandPath,
+  loadTrivyVersionPayload,
 } from './runtime.js';
 
 function createEnabledConfiguration() {
@@ -1151,6 +1152,53 @@ describe('getTrivyDatabaseStatus', () => {
     expect(first).toMatchObject({ updatedAt: 'trivy:2025-06-01T00:00:00Z' });
     expect(second).toEqual(first);
     expect(execFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('gives no status once a Trivy command that answered a version load goes silent', async () => {
+    mockExecFileSuccess(validTrivyVersionOutput);
+    await loadTrivyVersionPayload();
+    mockExecFileError();
+
+    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+  });
+
+  test('leaves a command unnamed after a version load without a date', async () => {
+    mockExecFileSuccess('{}');
+    await loadTrivyVersionPayload();
+    mockExecFileError();
+
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:unnamed' });
+  });
+
+  test('waits for both workers before the next read, though one has failed', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      scanner: 'both',
+      backend: 'docker',
+    });
+    mockScannerAssetsStatus.mockResolvedValue([
+      { provider: 'trivy', state: 'ready', configuredImage: 'trivy:configured' },
+      { provider: 'grype', state: 'ready', configuredImage: 'grype:configured' },
+    ]);
+    const trivyReads: Array<(output: string) => void> = [];
+    mockScannerRun.mockReset().mockImplementation(({ provider }: { provider: string }) =>
+      provider === 'grype'
+        ? Promise.reject(new Error('worker lost'))
+        : new Promise<string>((resolve) => {
+            trivyReads.push(resolve);
+          }),
+    );
+
+    const first = getTrivyDatabaseStatus();
+    await vi.waitFor(() => expect(trivyReads).toHaveLength(1));
+    const second = getTrivyDatabaseStatus({ fresh: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(trivyReads).toHaveLength(1);
+
+    trivyReads[0](validTrivyVersionOutput);
+    await vi.waitFor(() => expect(trivyReads).toHaveLength(2));
+    trivyReads[1](validTrivyVersionOutput);
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
   });
 
   test('should join a read already running instead of starting a second', async () => {

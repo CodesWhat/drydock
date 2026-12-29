@@ -34,7 +34,6 @@ import {
   invalidateTrivyProvenance,
   recordScannerProvenance,
   rememberTrivyProvenance,
-  resolveTrivyProvenance,
   type ScannerProvenance,
   type ScanProvenance,
 } from './provenance.js';
@@ -44,7 +43,7 @@ import {
   buildGrypeWarmupArgs,
   parseGrypeReport,
 } from './providers/grype.js';
-import { getTrivyDatabaseStatus, hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
+import { getTrivyDatabaseStatus, hasValidCommandPath } from './runtime.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
@@ -168,9 +167,9 @@ interface ScanImageOptions {
   /** `os/arch[/variant]` the scanner must scan; unset keeps the scanner's own selection. */
   platform?: string;
   retryTransient?: boolean;
-  /** Trivy DB status the scheduler tracks; a change makes the next scan reload Trivy's provenance. */
+  /** Database status read before the scan, for Trivy's provenance; read by the scan if absent. */
   trivyDbUpdatedAt?: string;
-  /** Set by a shared scan, which knows whether the database moved while Trivy ran. */
+  /** Set by a shared scan, which shares its read after the scan. */
   trivyProvenance?: () => Promise<ScannerProvenance | undefined>;
   signal?: AbortSignal;
   auth?: {
@@ -1837,6 +1836,17 @@ export async function scanImageForVulnerabilities(
 
   const scanner = configuration.scanner as SecurityScanner;
   const providers = getScanProviders(scanner);
+  // A Trivy server scans against its own database, not the local one.
+  const usesLocalTrivyDatabase = providers.includes('trivy') && !resolveTrivyServer(configuration);
+  let { trivyProvenance } = options;
+  if (usesLocalTrivyDatabase && !trivyProvenance) {
+    const before = options.trivyDbUpdatedAt || (await getTrivyDatabaseStatus())?.updatedAt || '';
+    trivyProvenance = trivyProvenanceAfterScan(
+      before,
+      () => getTrivyDatabaseStatus({ fresh: true }),
+      options.signal,
+    );
+  }
   let providerResults: ProviderScanResult[];
   try {
     providerResults = await withScanTarget(options, configuration, providers, (target) =>
@@ -1853,11 +1863,8 @@ export async function scanImageForVulnerabilities(
   const trivyResult = providerResults.find(
     (result) => result.provider === 'trivy' && !result.error,
   );
-  // A Trivy server scans against its own database, not the local one.
-  if (trivyResult && !resolveTrivyServer(configuration)) {
-    trivyResult.provenance = await (options.trivyProvenance
-      ? options.trivyProvenance()
-      : resolveTrivyProvenance(() => loadTrivyVersionPayload(), options.trivyDbUpdatedAt));
+  if (trivyResult && usesLocalTrivyDatabase) {
+    trivyResult.provenance = await trivyProvenance?.();
   }
   const errors = providerResults
     .filter((result) => result.error)
@@ -2188,6 +2195,26 @@ function findTrivyDatabase(databases: string): string | undefined {
 }
 
 /**
+ * Trivy's provenance for one scan. The read after the scan is the current database, but only one
+ * that did not move during the scan is known to be the one Trivy used.
+ */
+function trivyProvenanceAfterScan(
+  before: string,
+  readAfter: () => ReturnType<typeof getTrivyDatabaseStatus>,
+  signal: AbortSignal | undefined,
+): () => Promise<ScannerProvenance | undefined> {
+  return async () => {
+    const after = before ? await readAfter() : undefined;
+    // A cancelled scan publishes nothing.
+    if (!after || signal?.aborted) {
+      return undefined;
+    }
+    const current = rememberTrivyProvenance(after.trivyVersion);
+    return findTrivyDatabase(after.updatedAt) === findTrivyDatabase(before) ? current : undefined;
+  };
+}
+
+/**
  * One scanner run per image digest, shared by every caller.
  *
  * By default a fresh cached result (same setup and databases, inside `scanIntervalMs`) is served
@@ -2291,18 +2318,7 @@ export async function scanImageWithDedup(
   };
   const providerOptions: ScanImageOptions = {
     ...options,
-    // The read after the scan is the current database, but only one that did not move during
-    // the scan is known to be the one Trivy used.
-    trivyProvenance: async () => {
-      const after = databases ? await readStatusAfterScan() : undefined;
-      if (!after) {
-        return undefined;
-      }
-      const current = rememberTrivyProvenance(after.trivyVersion);
-      return findTrivyDatabase(after.updatedAt) === findTrivyDatabase(databases)
-        ? current
-        : undefined;
-    },
+    trivyProvenance: trivyProvenanceAfterScan(databases, readStatusAfterScan, controller.signal),
     signal: controller.signal,
     get retryTransient() {
       return entry.retryTransient;

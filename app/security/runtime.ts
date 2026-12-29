@@ -319,8 +319,7 @@ function runDatabaseStatusWorker(
 
 /**
  * `trivy version --format json` (the version and the DB build), through the local command or
- * the worker. Run once per database state by the scan provenance cache, never once per scan.
- * Rejects when Trivy can't report it.
+ * the worker. Rejects when Trivy can't report it.
  */
 export async function loadTrivyVersionPayload(): Promise<unknown> {
   const configuration = getSecurityConfiguration();
@@ -336,13 +335,16 @@ export async function loadTrivyVersionPayload(): Promise<unknown> {
   if (payload === undefined) {
     throw new Error('Trivy did not report its version');
   }
+  if (readTrivyUpdatedAt(payload)) {
+    commandsWithDatabase.add('trivy');
+  }
   return payload;
 }
 
 function readTrivyUpdatedAt(payload: unknown): string | undefined {
   const updatedAt = (payload as ScannerDatabaseStatusPayload | undefined)?.VulnerabilityDB
     ?.UpdatedAt;
-  return typeof updatedAt === 'string' && updatedAt ? updatedAt : undefined;
+  return typeof updatedAt === 'string' && updatedAt.trim() ? updatedAt.trim() : undefined;
 }
 
 function readGrypeBuilt(parsed: ScannerDatabaseStatusPayload | undefined): string | undefined {
@@ -435,8 +437,11 @@ async function readDatabaseStatus(): Promise<TrivyDatabaseStatus | undefined> {
         resolveProviderExecution(provider, configuration) === 'worker',
     );
     const assets = asksWorker ? await getDefaultScannerRuntime().assets.status() : [];
+    // Every scanner's read settles before this one does, so the next never overlaps it.
     const databases = await Promise.all(
-      providers.map((provider) => readProviderDatabase(provider, configuration, assets)),
+      providers.map((provider) =>
+        readProviderDatabase(provider, configuration, assets).catch(() => undefined),
+      ),
     );
     if (!databases.every(isDefinedValue)) {
       return undefined;

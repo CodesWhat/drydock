@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getCurrentProvenance, invalidateTrivyProvenance } from '../../../security/provenance.js';
+import {
+  getCurrentProvenance,
+  invalidateTrivyProvenance,
+  isScanProvenanceCurrent,
+} from '../../../security/provenance.js';
 import {
   clearTrivyDatabaseStatusCache,
   getTrivyDatabaseStatus,
@@ -11,6 +15,7 @@ import {
   _resetTrivyQueueForTesting,
   clearDigestScanCache,
   getDigestScanCacheSize,
+  scanImageForVulnerabilities,
   scanImageWithDedup,
   updateDigestScanCache,
 } from '../../../security/scan.js';
@@ -348,6 +353,12 @@ describe('update gate with a worker database that is not identified', () => {
       'it reports no date',
       () => {
         workerTrivyDatabase = undefined;
+      },
+    ],
+    [
+      'it reports a blank date',
+      () => {
+        workerTrivyDatabase = '   ';
       },
     ],
   ])('scans again when %s', async (_label, arrange) => {
@@ -940,6 +951,52 @@ describe('what a finished scan may still write', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(getDigestScanCacheSize()).toBe(0);
+    expect(getCurrentProvenance('trivy')).toBeUndefined();
+  });
+});
+
+describe('a manual scan and the candidate scan after it', () => {
+  const candidate = `ghcr.io/acme/web:2.1.0@sha256:${'c'.repeat(64)}`;
+
+  /** The scan button: a rescan of the running image, shared by digest. */
+  const scanRunning = async () =>
+    (await sharedScan({ trivyDbUpdatedAt: await cachedDatabases(), reuseCachedResult: false }))
+      .scanResult;
+
+  beforeEach(() => {
+    assets(asset('trivy'));
+  });
+
+  test('keep the provenance the fast lane reads while the database stays put', async () => {
+    const running = await scanRunning();
+    const update = await scanImageForVulnerabilities({ image: candidate });
+
+    expect([running, update].map(isScanProvenanceCurrent)).toEqual([true, true]);
+    // Before and after the running scan, then after the candidate.
+    expect(statusReads()).toHaveLength(3);
+  });
+
+  test('leave a candidate scanned on a newer database without provenance', async () => {
+    const running = await scanRunning();
+    workerTrivyDatabase = day(2);
+
+    const update = await scanImageForVulnerabilities({ image: candidate });
+
+    expect(update.status).toBe('passed');
+    expect(update.provenance).toBeUndefined();
+    expect(isScanProvenanceCurrent(running)).toBe(false);
+  });
+
+  test('leave a candidate without provenance when its database cannot be read first', async () => {
+    workerTrivyDatabase = new Error('worker lost');
+    onNextScan(() => {
+      workerTrivyDatabase = day(1);
+      return clean;
+    });
+
+    const update = await scanImageForVulnerabilities({ image: candidate });
+
+    expect(update.provenance).toBeUndefined();
   });
 });
 
