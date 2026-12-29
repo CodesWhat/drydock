@@ -5,11 +5,22 @@ import * as backups from '../../../store/backup.js';
 import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
 import Docker from './Docker.js';
 
+const { mockGetContainers } = vi.hoisted(() => ({ mockGetContainers: vi.fn() }));
+
+vi.mock('../../../store/container.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../store/container.js')>()),
+  getContainers: mockGetContainers,
+}));
+
 const docker = new Docker();
 const hub = new Hub();
 const ghcr = new Ghcr();
 const custom = new Custom();
 custom.configuration = { url: 'http://mirror.example.com:5000' };
+
+beforeEach(() => {
+  mockGetContainers.mockReset().mockReturnValue([]);
+});
 
 const logger = () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() });
 
@@ -220,4 +231,104 @@ test('logs the failed tag and goes on to the next removal', async () => {
   expect(api.getImage.mock.calls).toEqual([['nginx:0'], ['nginx:legacy']]);
   expect(api.remove).toHaveBeenCalledTimes(2);
   expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/nginx:0.*conflict/));
+});
+
+test('keeps the rollback backups of every known container on the same watcher and agent', async () => {
+  const api = daemon([
+    image('mine', ['nginx:mine']),
+    image('neighbour', ['nginx:neighbour']),
+    image('neighbour-digest', ['nginx:alias'], [`nginx@sha256:${'c'.repeat(64)}`]),
+    image('other-agent', ['nginx:other-agent']),
+    image('other-watcher', ['nginx:other-watcher']),
+    image('gone', ['nginx:gone']),
+    image('other-repository', ['nginx:elsewhere']),
+  ]);
+  const on = (identityKey: string, extra = {}) => ({
+    name: identityKey,
+    identityKey,
+    watcher: 'local',
+    ...extra,
+  });
+  const known = [
+    on('neighbour'),
+    on('other-agent', { agent: 'edge' }),
+    on('other-watcher', { watcher: 'remote' }),
+  ];
+  mockGetContainers.mockImplementation((query) =>
+    known.filter((other) => other.watcher === query.watcher),
+  );
+  const db = createMigratedMemoryDatabase();
+  backups.createCollections(db);
+  try {
+    for (const [owner, imageTag, imageName = 'nginx', imageDigest] of [
+      ['app-on-this-host', 'mine'],
+      ['neighbour', 'neighbour'],
+      ['neighbour', 'older', 'nginx', `sha256:${'c'.repeat(64)}`],
+      ['neighbour', 'elsewhere', 'org/other'],
+      ['other-agent', 'other-agent'],
+      ['other-watcher', 'other-watcher'],
+      ['removed', 'gone'],
+    ]) {
+      backups.insertBackup({
+        id: '',
+        timestamp: '',
+        containerId: `${owner}-id`,
+        containerName: owner as string,
+        containerIdentityKey: owner,
+        triggerName: 'docker.test',
+        imageName: imageName as string,
+        imageTag: imageTag as string,
+        imageDigest,
+      });
+    }
+
+    await docker.pruneImages(api, hub, { ...container('', 'nginx'), watcher: 'local' }, logger());
+
+    expect(mockGetContainers).toHaveBeenCalledWith({ watcher: 'local' });
+    expect(api.getImage.mock.calls).toEqual([
+      ['nginx:other-agent'],
+      ['nginx:other-watcher'],
+      ['nginx:gone'],
+      ['nginx:elsewhere'],
+    ]);
+  } finally {
+    backups.createCollections(undefined);
+    db.close();
+  }
+});
+
+test('removing the previous image after an update leaves one a neighbour rolls back to', async () => {
+  mockGetContainers.mockReturnValue([
+    { name: 'neighbour', identityKey: 'neighbour', watcher: 'local' },
+  ]);
+  const pruning = new Docker();
+  pruning.configuration = { prune: true } as never;
+  const removeImage = vi.spyOn(pruning, 'removeImage').mockResolvedValue(undefined);
+  const updated = { ...container('', 'nginx'), watcher: 'local' };
+  const db = createMigratedMemoryDatabase();
+  backups.createCollections(db);
+  const backUp = (imageName: string) =>
+    backups.insertBackup({
+      id: '',
+      timestamp: '',
+      containerId: 'neighbour-id',
+      containerName: 'neighbour',
+      containerIdentityKey: 'neighbour',
+      triggerName: 'docker.test',
+      imageName,
+      imageTag: '1',
+    });
+  try {
+    backUp('org/other');
+    await pruning.cleanupOldImages({}, hub, updated, logger());
+    expect(removeImage).toHaveBeenCalledOnce();
+
+    removeImage.mockClear();
+    backUp(hub.getImageFullName(updated.image, '1').replace(/:1$/, ''));
+    await pruning.cleanupOldImages({}, hub, updated, logger());
+    expect(removeImage).not.toHaveBeenCalled();
+  } finally {
+    backups.createCollections(undefined);
+    db.close();
+  }
 });

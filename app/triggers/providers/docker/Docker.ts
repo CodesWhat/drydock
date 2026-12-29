@@ -731,7 +731,7 @@ function isHeldToDigest(container): boolean {
 }
 
 /** A container created from a tag did not read back as the image it had to be on. */
-class CreatedImageMismatchError extends Error {}
+export class CreatedImageMismatchError extends Error {}
 
 /**
  * Replace a Docker container with an updated one.
@@ -1272,6 +1272,19 @@ class Docker<
   }
 
   /**
+   * Retained rollback backups of this container and of every other one known on
+   * the same watcher and agent, which share the images of one host.
+   */
+  private getHostRollbackBackups(container) {
+    const neighbours = storeContainer
+      .getContainers({ watcher: container.watcher })
+      .filter((other) => other.agent === container.agent);
+    return [container, ...neighbours].flatMap(
+      (other) => backupStore.getBackupsForContainer(this.resolveContainerBackupScope(other)) ?? [],
+    );
+  }
+
+  /**
    * Prune previous image versions.
    * @param dockerApi
    * @param registry
@@ -1296,9 +1309,7 @@ class Docker<
         container.updateKind.remoteValue,
       ]);
       const digests = new Set<string>();
-      for (const backup of backupStore.getBackupsForContainer(
-        this.resolveContainerBackupScope(container),
-      ) ?? []) {
+      for (const backup of this.getHostRollbackBackups(container)) {
         if (matchRepository(backup.imageName)) {
           tags.add(backup.imageTag);
           // The original tag may now point to a different image.
@@ -2246,6 +2257,8 @@ class Docker<
     rollback?: {
       dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
       image: string;
+      /** Called once the checks pass, before anything is stopped or removed. */
+      onStop?: () => void;
     },
   ): Promise<RuntimeConfigOptions | undefined> {
     // Resolve provenance before removing the only running copy, then reuse it for recreation.
@@ -2272,6 +2285,7 @@ class Docker<
         container.name,
       );
     }
+    rollback?.onStop?.();
     if (currentContainerSpec.State.Running) {
       await this.stopContainer(
         currentContainer,
@@ -2411,9 +2425,13 @@ class Docker<
   async cleanupOldImages(dockerApi, registry, container, logContainer) {
     if (!this.configuration.prune) return;
 
-    // Don't prune images that are retained as backups — they're needed for rollback
-    const retainedBackups =
-      backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) || [];
+    // Don't prune images that are retained as backups — they're needed for rollback,
+    // of this container or of another one on the host that runs the same image.
+    const imageName = this.getBackupImageName(registry, container);
+    const retainedBackups = [
+      ...(backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) ?? []),
+      ...this.getHostRollbackBackups(container).filter((backup) => backup.imageName === imageName),
+    ];
     const retainedTags = new Set(retainedBackups.map((b) => b.imageTag));
     const retainedDigests = new Set(
       retainedBackups
@@ -3605,15 +3623,19 @@ class Docker<
     }
   }
 
+  /**
+   * The image name a backup is stored under: the Docker-pullable reference
+   * (e.g. "nginx"), not the internal registry-prefixed name
+   * (e.g. "hub.public/library/nginx").
+   */
+  private getBackupImageName(registry, container): string {
+    // A sentinel tag leaves just the base name: getImageFullName returns
+    // "name:tag" and the tag is stored separately.
+    return registry.getImageFullName(container.image, '__TAG__').replace(/:__TAG__$/, '');
+  }
+
   insertContainerImageBackup(context, container) {
-    const { registry } = context;
-    // Store the Docker-pullable image reference (e.g. "nginx") not the
-    // internal registry-prefixed name (e.g. "hub.public/library/nginx").
-    // Use a sentinel tag to extract just the base name, since
-    // getImageFullName returns "name:tag" and we store tag separately.
-    const baseImageName = registry
-      .getImageFullName(container.image, '__TAG__')
-      .replace(/:__TAG__$/, '');
+    const baseImageName = this.getBackupImageName(context.registry, container);
     backupStore.insertBackup({
       id: crypto.randomUUID(),
       containerId: container.id,
@@ -3752,9 +3774,16 @@ class Docker<
       if (!(error instanceof CreatedImageMismatchError)) {
         throw error;
       }
-      await getCreatedContainerCandidate<{ remove: (options: object) => Promise<unknown> }>(
-        error,
-      )!.remove({ force: true });
+      const candidate = getCreatedContainerCandidate<{
+        remove: (options: object) => Promise<unknown>;
+      }>(error)!;
+      try {
+        await candidate.remove({ force: true });
+      } catch (removeError: unknown) {
+        // The caller cleans up what the error carries.
+        attachCreatedContainerCandidate(removeError, candidate);
+        throw removeError;
+      }
       await recreate(await this.pinRestoreRuntimeConfig(dockerApi, spec, spec.Image, logContainer));
     }
     await verifyContainerStillRunning({

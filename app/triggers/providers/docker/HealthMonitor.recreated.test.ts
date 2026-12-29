@@ -1,14 +1,31 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { startHealthMonitor } from './HealthMonitor.js';
 import { markContainerRecreating, notifyContainerRecreated } from './rollback-monitor-registry.js';
+import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
 
-const { mockInsertAudit, mockGetBackups, mockRollbackFailed, mockRolledBack } = vi.hoisted(() => ({
-  mockInsertAudit: vi.fn(),
-  mockGetBackups: vi.fn(),
-  mockRollbackFailed: vi.fn(),
-  mockRolledBack: vi.fn(),
-}));
+const { mockInsertAudit, mockGetBackups, mockRollbackFailed, mockRolledBack, afterOwnerLookup } =
+  vi.hoisted(() => ({
+    afterOwnerLookup: { run: undefined as (() => void) | undefined },
+    mockInsertAudit: vi.fn(),
+    mockGetBackups: vi.fn(),
+    mockRollbackFailed: vi.fn(),
+    mockRolledBack: vi.fn(),
+  }));
 
+vi.mock('./SharedNamespaceDependents.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./SharedNamespaceDependents.js')>();
+  return {
+    ...actual,
+    findNamespaceOwnerOutage: (...args: Parameters<typeof actual.findNamespaceOwnerOutage>) => {
+      const found = actual.findNamespaceOwnerOutage(...args);
+      const run = afterOwnerLookup.run;
+      afterOwnerLookup.run = undefined;
+      // Runs after the monitor has resumed from the lookup, before its caller has.
+      if (run) void found.then(() => queueMicrotask(run));
+      return found;
+    },
+  };
+});
 vi.mock('../../../registry/index.js', () => ({ getState: vi.fn(() => ({ registry: {} })) }));
 vi.mock('../../../store/audit.js', () => ({ insertAudit: mockInsertAudit }));
 vi.mock('../../../store/backup.js', () => ({ getBackupsForContainer: mockGetBackups }));
@@ -481,4 +498,104 @@ describe('a rollback that got the lock during a recreate', () => {
       expect(triggerInstance.stopAndRemoveContainer).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+test.each(['health', 'liveness'] as const)(
+  'a recreate that completes right after the %s owner check starts no rollback',
+  async (mode) => {
+    const { dockerApi, triggerInstance, recreate, goBad } = start(mode);
+    goBad();
+    afterOwnerLookup.run = () => {
+      const done = markContainerRecreating('web-1');
+      recreate('web-2');
+      done();
+    };
+    await poll();
+
+    expect(triggerInstance.pullRollbackImage).not.toHaveBeenCalled();
+    await poll();
+    expect(inspected(dockerApi).at(-1)).toBe('web-2');
+  },
+);
+
+describe('a read before the rollback stop that fails', () => {
+  const READS = [
+    'pullRollbackImage',
+    'getCurrentContainer',
+    'inspectContainer',
+    'finding nothing',
+  ] as const;
+
+  function failRead(
+    read: (typeof READS)[number],
+    triggerInstance: ReturnType<typeof start>['triggerInstance'],
+    during: () => void,
+  ) {
+    if (read === 'finding nothing') {
+      triggerInstance.getCurrentContainer.mockImplementationOnce(async () => {
+        during();
+        return undefined as never;
+      });
+      return;
+    }
+    triggerInstance[read].mockImplementationOnce(async () => {
+      during();
+      throw new Error('no such container web-1');
+    });
+  }
+
+  test.each(READS)('in %s because it was recreated keeps watching', async (read) => {
+    const { dockerApi, triggerInstance, log, controller, recreate, goBad } = start();
+    failRead(read, triggerInstance, () => recreate('web-2'));
+    goBad();
+    await poll();
+
+    expect(controller.signal.aborted).toBe(false);
+    expect(startRollbackOperation).not.toHaveBeenCalled();
+    expect(mockInsertAudit).not.toHaveBeenCalled();
+    expect(mockRollbackFailed).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+    await poll();
+    expect(inspected(dockerApi).at(-1)).toBe('web-2');
+  });
+
+  test.each(READS)('in %s during a recreate is tried again', async (read) => {
+    const { triggerInstance, controller, goBad } = start();
+    let done = () => {};
+    failRead(read, triggerInstance, () => {
+      done = markContainerRecreating('web-1');
+    });
+    goBad();
+    await poll();
+
+    expect(controller.signal.aborted).toBe(false);
+    expect(mockRollbackFailed).not.toHaveBeenCalled();
+    done();
+    await poll();
+    expect(triggerInstance.stopAndRemoveContainer).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(READS)('in %s for another reason is a failed rollback', async (read) => {
+    const { triggerInstance, goBad } = start();
+    failRead(read, triggerInstance, () => {});
+    goBad();
+    await poll();
+
+    expect(mockRollbackFailed).toHaveBeenCalledTimes(1);
+  });
+});
+
+test('a stop that fails during a recreate is still a failed rollback', async () => {
+  const { triggerInstance, goBad } = start();
+  let done = () => {};
+  triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async () => {
+    done = markContainerRecreating('web-1');
+    throw new Error('stop failed');
+  });
+  goBad();
+  await poll();
+  done();
+
+  expect(finishRollbackOperation).toHaveBeenCalledWith('op-1', { error: 'stop failed' });
+  expect(mockRollbackFailed).toHaveBeenCalledTimes(1);
 });

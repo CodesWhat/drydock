@@ -1,5 +1,9 @@
 import log from '../../../log/index.js';
 import {
+  attachCreatedContainerCandidate,
+  getCreatedContainerCandidate,
+} from './created-container-candidate.js';
+import {
   configurationValid,
   createMockLog,
   createTriggerContainer,
@@ -692,7 +696,6 @@ describe('additional docker trigger coverage', () => {
       containerName: 'container-name',
       containerIdentityKey: '::test::container-name',
     });
-    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
     expect(removeImageSpy).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of 1.0.0'),
@@ -728,7 +731,6 @@ describe('additional docker trigger coverage', () => {
       logContainer,
     );
 
-    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
     expect(removeImageSpy).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of digest sha256:old'),
@@ -1563,4 +1565,32 @@ describe('rollback monitor cancellation', () => {
 
     expect(controller.signal.aborted).toBe(true);
   });
+});
+
+test('a wrong-image rebuild that cannot be removed stays reachable for cleanup', async () => {
+  const removeError = new Error('remove failed');
+  const candidate = { remove: vi.fn().mockRejectedValue(removeError) };
+  // Imported here so the helpers' mocks are in place first.
+  const { default: Docker, CreatedImageMismatchError } = await import('./Docker.js');
+  const mismatch = new CreatedImageMismatchError('wrong image');
+  attachCreatedContainerCandidate(mismatch, candidate);
+  vi.spyOn(docker as any, 'resolveRestoreRuntimeConfig').mockResolvedValue(undefined);
+  const recreate = vi.spyOn(Docker.prototype, 'recreateContainer').mockRejectedValue(mismatch);
+  try {
+    const thrown = await docker
+      .rebuildRemovedContainer(
+        {},
+        { Id: 'old', Image: 'sha256:old', Config: { Image: 'web:1' } },
+        { name: 'web' },
+        createMockLog('info', 'warn', 'debug'),
+        {},
+      )
+      .catch((e: unknown) => e);
+
+    expect(thrown).toBe(removeError);
+    expect(getCreatedContainerCandidate(thrown)).toBe(candidate);
+    expect(recreate).toHaveBeenCalledTimes(1);
+  } finally {
+    recreate.mockRestore();
+  }
 });

@@ -6,6 +6,7 @@ import {
   registerCommonDockerBeforeEach,
   stubTriggerFlow,
 } from './Docker.test.helpers.js';
+import { RedactedCreateConfigError } from './redacted-create-config.js';
 
 registerCommonDockerBeforeEach();
 const { mockMarkOperationTerminal } = getDockerTestMocks();
@@ -67,6 +68,7 @@ test('a refused update changes nothing, holds no version back and works once com
 test('a refused rollback stops and removes nothing', async () => {
   const dockerApi = { getImage: () => ({ inspect: async () => ({ Id: 'sha256:old' }) }) };
   const handle = { stop: vi.fn(), remove: vi.fn(), wait: vi.fn() };
+  const onStop = vi.fn();
 
   await expect(
     docker.stopAndRemoveContainer(
@@ -81,10 +83,11 @@ test('a refused rollback stops and removes nothing', async () => {
       },
       { name: 'web' },
       logs(),
-      { dockerApi, image: 'web:old' },
+      { dockerApi, image: 'web:old', onStop },
     ),
-  ).rejects.toThrow('Cannot recreate container web.');
+  ).rejects.toBeInstanceOf(RedactedCreateConfigError);
 
+  expect(onStop).not.toHaveBeenCalled();
   expect(handle.stop).not.toHaveBeenCalled();
   expect(handle.remove).not.toHaveBeenCalled();
   expect(handle.wait).not.toHaveBeenCalled();
@@ -119,4 +122,35 @@ test('a shared namespace container with a hidden field is left as it was', async
     expect(step).not.toHaveBeenCalled();
   }
   expect(dockerApi.createContainer).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['a running', true, false, 'stop'],
+  ['a stopped', false, false, 'remove'],
+  ['an auto-removed', false, true, 'wait'],
+])('tells the caller before %s container is changed', async (_case, Running, AutoRemove, first) => {
+  const order: string[] = [];
+  const step = (name: string) =>
+    vi.fn(async () => {
+      order.push(name);
+    });
+  const handle = { stop: step('stop'), remove: step('remove'), wait: step('wait') };
+  const dockerApi = { getImage: () => ({ inspect: async () => ({ Id: 'sha256:old' }) }) };
+
+  await docker.stopAndRemoveContainer(
+    handle,
+    {
+      Name: '/web',
+      Id: 'web-id',
+      Config: {},
+      HostConfig: { AutoRemove },
+      NetworkSettings: { Networks: {} },
+      State: { Running },
+    },
+    { name: 'web' },
+    logs(),
+    { dockerApi, image: 'web:old', onStop: () => order.push('told') },
+  );
+
+  expect(order.slice(0, 2)).toEqual(['told', first]);
 });

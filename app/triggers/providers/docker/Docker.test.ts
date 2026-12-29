@@ -88,7 +88,7 @@ vi.mock('../../../security/scheduler.js', () => ({
 
 vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
-  getContainers: vi.fn().mockReturnValue([]),
+  getContainers: vi.fn(() => []),
   discardUpdateRollback: vi.fn(),
   retainUpdateRollback: vi.fn(),
   updateContainer: vi.fn((container) => container),
@@ -3303,7 +3303,6 @@ describe('additional docker trigger coverage', () => {
       containerName: 'container-name',
       containerIdentityKey: '::local::container-name',
     });
-    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
     expect(removeImageSpy).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of 1.0.0'),

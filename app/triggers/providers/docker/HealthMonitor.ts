@@ -389,6 +389,46 @@ async function deferRollbackAfterReads(
   return { ownerOutage: description };
 }
 
+/** Nothing to roll back to, unless a recreate has only just taken the container away. */
+function giveUpOnMissingContainer(
+  context: RollbackContext,
+  announce: (outcome: 'failed', reason: string) => void,
+): DeferredRollback | undefined {
+  const putOff = putOffForRecreate(context);
+  if (!putOff) {
+    context.log.warn(`Container ${context.containerName} not found — cannot auto-rollback`);
+    announce('failed', 'the container could not be found to roll back');
+  }
+  return putOff;
+}
+
+/**
+ * Record a rollback that threw. Before the stop, a recreate takes the old
+ * container away and fails a read of it, so that one is put off instead.
+ */
+async function endFailedRollback(
+  context: RollbackContext,
+  error: unknown,
+  { stopStarted, operationId }: { stopStarted: boolean; operationId: string | undefined },
+  announce: (outcome: 'failed', reason: string) => void,
+): Promise<DeferredRollback | undefined> {
+  const putOff = stopStarted ? undefined : putOffForRecreate(context);
+  if (putOff) {
+    return putOff;
+  }
+  const { containerName, log } = context;
+  // recreateContainer may have created a replacement before a later step
+  // (e.g. an additional-network connect) failed. The original container was
+  // already stopped/removed by then, so there's no name to rename back to —
+  // just reclaim the orphan so it doesn't squat the container name.
+  await cleanupCreatedContainerCandidate(getCreatedContainerCandidate(error), containerName, log);
+  const message = getErrorMessage(error);
+  finishRollbackOperation(operationId, { error: message });
+  log.error(`Auto-rollback failed for container ${containerName}: ${message}`);
+  recordRollbackError(containerName, message);
+  announce('failed', message);
+}
+
 /**
  * Returns when the rollback was put off: the container was recreated and the
  * monitor followed it, it is being recreated, or a container this one joins was down or had restarted
@@ -439,6 +479,8 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     });
 
   let operationId: string | undefined;
+  // Set from the stop onwards, when a failure is the rollback's own.
+  let stopStarted = false;
   try {
     const backups = backupStore.getBackupsForContainer(backupScope);
     if (backups.length === 0) {
@@ -486,9 +528,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
 
     const currentContainer = await triggerInstance.getCurrentContainer(dockerApi, containerRef);
     if (!currentContainer) {
-      log.warn(`Container ${containerName} not found — cannot auto-rollback`);
-      announce('failed', 'the container could not be found to roll back');
-      return;
+      return giveUpOnMissingContainer(context, announce);
     }
 
     const currentContainerSpec = await triggerInstance.inspectContainer(currentContainer, log);
@@ -522,6 +562,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       toVersion: latestBackup.imageTag,
       reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
     });
+    stopStarted = true;
     const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
       currentContainer,
       currentContainerSpec,
@@ -585,16 +626,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     announce('rolled-back', failureReason);
     log.info(`Auto-rollback of container ${containerName} completed successfully`);
   } catch (error: unknown) {
-    // recreateContainer may have created a replacement before a later step
-    // (e.g. an additional-network connect) failed. The original container was
-    // already stopped/removed above, so there's no name to rename back to —
-    // just reclaim the orphan so it doesn't squat the container name.
-    await cleanupCreatedContainerCandidate(getCreatedContainerCandidate(error), containerName, log);
-    const message = getErrorMessage(error);
-    finishRollbackOperation(operationId, { error: message });
-    log.error(`Auto-rollback failed for container ${containerName}: ${message}`);
-    recordRollbackError(containerName, message);
-    announce('failed', message);
+    return endFailedRollback(context, error, { stopStarted, operationId }, announce);
   }
 }
 
@@ -715,12 +747,12 @@ async function inspectHealthAndHandle(context: HealthPollContext): Promise<void>
   context.outcome.lastHealthStatus =
     typeof healthState.Status === 'string' ? healthState.Status : undefined;
 
-  if (
-    healthState.Status !== 'unhealthy' ||
-    notNow() ||
-    !(await isOwnFailure(context, inspection, 'became unhealthy')) ||
-    notNow()
-  ) {
+  if (healthState.Status !== 'unhealthy' || notNow()) {
+    return;
+  }
+  const own = await isOwnFailure(context, inspection, 'became unhealthy');
+  // The monitor can have moved to a replacement while the owner was looked up.
+  if (!own || context.containerId !== containerId || notNow()) {
     return;
   }
 

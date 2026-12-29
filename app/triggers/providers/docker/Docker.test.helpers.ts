@@ -101,7 +101,7 @@ vi.mock('../../../security/scan.js', () => ({
 
 vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
-  getContainers: vi.fn().mockReturnValue([]),
+  getContainers: vi.fn(() => []),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
 }));

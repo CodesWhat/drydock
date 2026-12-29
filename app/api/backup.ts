@@ -11,6 +11,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from '../triggers/providers/docker/created-container-candidate.js';
+import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted-create-config.js';
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
@@ -425,9 +426,11 @@ async function rollbackContainer(req: Request, res: Response) {
         });
 
         // A health or liveness monitor still watching would roll back again once
-        // the lock is released, so it is cancelled. Not before the checks above:
-        // a refusal leaves it watching.
-        cancelRollbackMonitor(container);
+        // the lock is released, so it is cancelled. Not before the trigger's own
+        // checks: a refusal leaves it watching.
+        const cancelMonitor = () => {
+          cancelRollbackMonitor(container);
+        };
 
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
@@ -435,7 +438,7 @@ async function rollbackContainer(req: Request, res: Response) {
           currentContainerSpec,
           target,
           log,
-          { dockerApi, image: backupImage },
+          { dockerApi, image: backupImage, onStop: cancelMonitor },
         );
 
         // Recreate with backup image
@@ -448,6 +451,8 @@ async function rollbackContainer(req: Request, res: Response) {
           undefined,
           rollbackRuntimeConfig,
         );
+        // Whatever the trigger did, what the monitor watched has been replaced.
+        cancelMonitor();
         const sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,
           currentContainerSpec.Id,
@@ -491,7 +496,8 @@ async function rollbackContainer(req: Request, res: Response) {
     if (
       e instanceof RollbackDigestRequiredError ||
       e instanceof ContainerReplacedError ||
-      e instanceof NamespaceOwnerDownError
+      e instanceof NamespaceOwnerDownError ||
+      e instanceof RedactedCreateConfigError
     ) {
       sendErrorResponse(res, 409, e.message);
       return;

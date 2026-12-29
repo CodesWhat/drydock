@@ -19,6 +19,8 @@ function findRedactedFields(value: unknown, path = ''): string[] {
   return [];
 }
 
+export class RedactedCreateConfigError extends Error {}
+
 /**
  * Refuse a create payload holding values a Docker socket proxy replaced with
  * `<redacted>`. The error names fields, never values.
@@ -29,7 +31,7 @@ export function assertVisibleCreateConfig(payload: unknown, containerName: strin
     (field) => field !== 'HostConfig.LogConfig.Path',
   );
   if (fields.length > 0) {
-    throw new Error(
+    throw new RedactedCreateConfigError(
       `Cannot recreate container ${containerName}. The Docker proxy hides values Drydock needs in ${fields.join(', ')}. See the socket proxy guide at https://getdrydock.com/docs/guides/socket-proxy.`,
     );
   }
