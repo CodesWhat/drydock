@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import {
+  asksForNoLogStream,
   CONTAINER_LOG_TOO_LARGE_MESSAGE,
   ContainerLogPayloadTooLargeError,
   demuxDockerStream,
@@ -7,6 +8,7 @@ import {
   type LocalDockerContainerApi,
   MAX_CONTAINER_LOG_DOWNLOAD_BYTES,
   MAX_CONTAINER_LOG_DOWNLOAD_LINES,
+  NO_LOG_STREAM_MESSAGE,
 } from '../../api/container/logs.js';
 import { parseBooleanQueryParam } from '../../api/container/request-helpers.js';
 import { sendErrorResponse } from '../../api/error-response.js';
@@ -70,6 +72,10 @@ export async function getContainerLogs(req: Request, res: Response) {
   const timestamps = req.query.timestamps !== 'false';
   const stdout = parseBooleanQueryParam(req.query.stdout, true);
   const stderr = parseBooleanQueryParam(req.query.stderr, true);
+  if (asksForNoLogStream({ stdout, stderr })) {
+    sendErrorResponse(res, 400, NO_LOG_STREAM_MESSAGE);
+    return;
+  }
 
   const watcherId = `docker.${container.watcher}`;
   const watcher = registry.getState().watcher[watcherId] as AgentDockerWatcher | undefined;

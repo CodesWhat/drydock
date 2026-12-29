@@ -2197,7 +2197,7 @@ describe('api/container/log-stream', () => {
 
       expect(streamContainerLogs).toHaveBeenCalledWith(
         'edge-container',
-        { tail: 25, since: 42, follow: true, timestamps: true },
+        { stdout: true, stderr: true, tail: 25, since: 42, follow: true, timestamps: true },
         expect.any(Object),
       );
       handlers?.onChunk({
@@ -2219,6 +2219,57 @@ describe('api/container/log-stream', () => {
       });
       expect(viewer.close).toHaveBeenCalledWith(1000, 'Stream ended');
       expect(cancel).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['stdout=false', { stdout: false, stderr: true }],
+      ['stderr=false', { stdout: true, stderr: false }],
+    ])('hands %s to the edge agent stream', async (param, streams) => {
+      const streamContainerLogs = vi.fn(() => ({ cancel: vi.fn() }));
+      const viewer = Object.assign(new EventEmitter(), {
+        send: vi.fn(),
+        close: vi.fn(),
+        bufferedAmount: 0,
+      });
+      const gateway = createAuthenticatedEdgeGateway(streamContainerLogs, viewer);
+      const handling = gateway.handleUpgrade(
+        createUpgradeRequest(`/api/v1/containers/edge-container/logs/stream?${param}`) as any,
+        createUpgradeSocket() as any,
+        Buffer.alloc(0),
+      );
+      await vi.waitFor(() => expect(streamContainerLogs).toHaveBeenCalledTimes(1));
+
+      expect(streamContainerLogs).toHaveBeenCalledWith(
+        'edge-container',
+        expect.objectContaining(streams),
+        expect.any(Object),
+      );
+      viewer.emit('close');
+      await handling;
+    });
+
+    test('answers 400 for neither stream without opening an agent stream', async () => {
+      const streamContainerLogs = vi.fn();
+      const viewer = Object.assign(new EventEmitter(), {
+        send: vi.fn(),
+        close: vi.fn(),
+        bufferedAmount: 0,
+      });
+      const gateway = createAuthenticatedEdgeGateway(streamContainerLogs, viewer);
+      const socket = createUpgradeSocket();
+
+      await gateway.handleUpgrade(
+        createUpgradeRequest(
+          '/api/v1/containers/edge-container/logs/stream?stdout=false&stderr=false',
+        ) as any,
+        socket as any,
+        Buffer.alloc(0),
+      );
+
+      expect(socket.write).toHaveBeenCalledWith(
+        expect.stringContaining('HTTP/1.1 400 At least one of stdout or stderr must be true'),
+      );
+      expect(streamContainerLogs).not.toHaveBeenCalled();
     });
 
     test('cancels the agent stream when the downstream viewer disconnects', async () => {
@@ -2521,46 +2572,46 @@ describe('api/container/log-stream', () => {
       expect(viewer.close).not.toHaveBeenCalled();
     });
 
-    test('filters disabled stdout and stderr streams before sending', async () => {
-      let handlers:
-        | {
-            onChunk: (chunk: { stream: 'stdout' | 'stderr'; logs: string }) => void;
-            onEnd: () => void;
-          }
-        | undefined;
-      const streamContainerLogs = vi.fn(
-        (
-          _containerId: string,
-          _options: Record<string, unknown>,
-          nextHandlers: NonNullable<typeof handlers>,
-        ) => {
-          handlers = nextHandlers;
-          return { cancel: vi.fn() };
-        },
-      );
-      const viewer = Object.assign(new EventEmitter(), {
-        send: vi.fn(),
-        close: vi.fn(),
-        bufferedAmount: 0,
-      });
-      const gateway = createAuthenticatedEdgeGateway(streamContainerLogs, viewer);
-      const handling = gateway.handleUpgrade(
-        createUpgradeRequest(
-          '/api/v1/containers/edge-container/logs/stream?stdout=false&stderr=false',
-        ) as any,
-        createUpgradeSocket() as any,
-        Buffer.alloc(0),
-      );
-      await vi.waitFor(() => expect(streamContainerLogs).toHaveBeenCalledTimes(1));
+    test.each(['stdout', 'stderr'] as const)(
+      'filters a disabled %s stream before sending',
+      async (off) => {
+        let handlers:
+          | {
+              onChunk: (chunk: { stream: 'stdout' | 'stderr'; logs: string }) => void;
+              onEnd: () => void;
+            }
+          | undefined;
+        const streamContainerLogs = vi.fn(
+          (
+            _containerId: string,
+            _options: Record<string, unknown>,
+            nextHandlers: NonNullable<typeof handlers>,
+          ) => {
+            handlers = nextHandlers;
+            return { cancel: vi.fn() };
+          },
+        );
+        const viewer = Object.assign(new EventEmitter(), {
+          send: vi.fn(),
+          close: vi.fn(),
+          bufferedAmount: 0,
+        });
+        const gateway = createAuthenticatedEdgeGateway(streamContainerLogs, viewer);
+        const handling = gateway.handleUpgrade(
+          createUpgradeRequest(`/api/v1/containers/edge-container/logs/stream?${off}=false`) as any,
+          createUpgradeSocket() as any,
+          Buffer.alloc(0),
+        );
+        await vi.waitFor(() => expect(streamContainerLogs).toHaveBeenCalledTimes(1));
 
-      handlers?.onChunk({ stream: 'stdout', logs: 'stdout ignored\n' });
-      handlers?.onChunk({ stream: 'stderr', logs: 'stderr ignored\n' });
-      handlers?.onEnd();
-      await handling;
+        handlers?.onChunk({ stream: off, logs: `${off} ignored\n` });
+        handlers?.onEnd();
+        await handling;
 
-      expect(viewer.send).not.toHaveBeenCalled();
-      expect(viewer.close).toHaveBeenCalledWith(1000, 'Stream ended');
-    });
+        expect(viewer.send).not.toHaveBeenCalled();
+        expect(viewer.close).toHaveBeenCalledWith(1000, 'Stream ended');
+      },
+    );
 
     test('uses an untruncated close reason for a short stream error', async () => {
       let handlers: { onError: (error: Error) => void } | undefined;

@@ -158,6 +158,12 @@ export function parseSinceQueryParam(rawValue: unknown, fallback: number): numbe
   return fallback;
 }
 
+export const NO_LOG_STREAM_MESSAGE = 'At least one of stdout or stderr must be true';
+
+export function asksForNoLogStream({ stdout, stderr }: { stdout: boolean; stderr: boolean }) {
+  return !stdout && !stderr;
+}
+
 export function parseContainerLogDownloadQuery(query: Request['query']): ParsedContainerLogQuery {
   const requestedTail = parseIntegerQueryParam(query.tail, 1000);
   return {
@@ -475,6 +481,10 @@ function createGetContainerLogsHandler({
     }
 
     const query = parseContainerLogDownloadQuery(req.query);
+    if (asksForNoLogStream(query)) {
+      sendErrorResponse(res, 400, NO_LOG_STREAM_MESSAGE);
+      return;
+    }
     const handledByAgent = await handleAgentContainerLogs({
       id,
       container,

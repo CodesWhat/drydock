@@ -114,7 +114,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Updates of infrastructure containers run their helper from the same image as the running Drydock, even if its tag has moved.
 - Docker Compose and Portainer dry runs, and previews of Drydock's own container, are recorded as dry runs instead of applied or expired updates. A dry run no longer sends an "update applied" notification or clears the pending update, and dependents aren't restarted after one.
 - A dry run no longer runs the `dd.hook.pre` hook, records a backup or prunes images, and it no longer stops a running rollback watch. A Docker Compose dry run now pulls the new image, as documented, and checks that image.
-- Downloading logs from a container on a Drydock agent with `stdout=false` or `stderr=false` now leaves that stream out. Portwing hosts still return both.
+- Downloading logs from a container on a Drydock agent with `stdout=false` or `stderr=false` now leaves that stream out, and asking for neither stream is a 400. Portwing hosts honor this from Portwing v1.13 on, older ones return both.
 - Rolling back a container no longer goes through an action that's in dry-run mode, which rewrote the Compose file and reported success while the container stayed on the new version, or really rolled back with a Docker action. It uses a live action, or answers 409 when there's none.
 - A manual Compose update that overrides a snooze, maturity or skip hold is now applied. If there is nothing to apply it fails with an error instead of staying queued.
 - Docker, Docker Compose and Portainer actions in digest mode try again after an update was refused or failed.

@@ -819,12 +819,16 @@ export const containerPaths = {
           name: 'stdout',
           in: 'query',
           required: false,
+          description:
+            'Include stdout. Portwing hosts honor it from Portwing v1.13 on, older ones return both streams.',
           schema: { type: 'boolean' },
         },
         {
           name: 'stderr',
           in: 'query',
           required: false,
+          description:
+            'Include stderr. Portwing hosts honor it from Portwing v1.13 on, older ones return both streams.',
           schema: { type: 'boolean' },
         },
         {
@@ -868,6 +872,7 @@ export const containerPaths = {
             },
           },
         },
+        400: errorResponse('At least one of stdout or stderr must be true'),
         ...containerLookupErrorResponses,
         500: errorResponse('Unable to fetch logs'),
       },

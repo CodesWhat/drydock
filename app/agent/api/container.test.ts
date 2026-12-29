@@ -212,6 +212,29 @@ describe('agent API container', () => {
       expect(mockDockerContainer.logs).toHaveBeenCalledWith(expect.objectContaining(streams));
     });
 
+    test('should refuse a request for neither stream before asking Docker', async () => {
+      const getContainer = vi.fn();
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        name: 'my-container',
+        watcher: 'local',
+      });
+      registry.getState.mockReturnValue({
+        watcher: { 'docker.local': { dockerApi: { getContainer } } },
+        trigger: {},
+      });
+      req.params.id = 'c1';
+      req.query = { stdout: 'false', stderr: 'false' };
+
+      await containerApi.getContainerLogs(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: 'At least one of stdout or stderr must be true' }),
+      );
+      expect(getContainer).not.toHaveBeenCalled();
+    });
+
     test('should pass numeric tail and since query parameters to docker logs', async () => {
       const mockDockerContainer = { logs: vi.fn().mockResolvedValue(Buffer.alloc(0)) };
       const mockWatcher = {

@@ -3811,6 +3811,8 @@ export class AgentClient {
         tail: options.tail,
         since: String(options.since),
         timestamps: options.timestamps,
+        stdout: options.stdout,
+        stderr: options.stderr,
       });
     }
     try {

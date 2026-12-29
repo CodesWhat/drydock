@@ -220,6 +220,19 @@ export interface EdgeAgentAdapterOptions {
 
 const log = logger.child({ component: 'edge-agent-adapter' });
 
+/** Both streams are the agent's default, so the frame only names a stream left out. */
+function withOnlyExcludedStreams<T extends { stdout?: boolean; stderr?: boolean }>({
+  stdout,
+  stderr,
+  ...options
+}: T) {
+  return {
+    ...options,
+    ...(stdout === false && { stdout }),
+    ...(stderr === false && { stderr }),
+  };
+}
+
 /**
  * Sentinel config used to construct AgentClient for edge agents.
  * host must be an http:// URL so parseBaseUrl() succeeds.
@@ -1242,6 +1255,8 @@ export class EdgeAgentAdapter {
       until?: string;
       follow?: boolean;
       timestamps?: boolean;
+      stdout?: boolean;
+      stderr?: boolean;
     } = {},
   ): Promise<string> {
     if (this.disconnected) return Promise.reject(new Error('connection closed'));
@@ -1275,7 +1290,7 @@ export class EdgeAgentAdapter {
         this.ws.send(
           JSON.stringify({
             type: 'dd:container_log_request',
-            data: { containerId, requestId, ...options },
+            data: { containerId, requestId, ...withOnlyExcludedStreams(options) },
           }),
         );
       } catch (err: unknown) {
@@ -1300,6 +1315,8 @@ export class EdgeAgentAdapter {
       since?: string | number;
       follow?: boolean;
       timestamps?: boolean;
+      stdout?: boolean;
+      stderr?: boolean;
     },
     handlers: ContainerLogStreamHandlers,
   ): ContainerLogStreamHandle {
@@ -1321,7 +1338,7 @@ export class EdgeAgentAdapter {
           data: {
             containerId,
             requestId,
-            ...options,
+            ...withOnlyExcludedStreams(options),
             follow: options.follow ?? true,
             stream: true,
           },

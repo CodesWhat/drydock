@@ -7004,6 +7004,26 @@ describe('AgentClient', () => {
       expect(axios.get).not.toHaveBeenCalled();
     });
 
+    test.each([
+      { stdout: false, stderr: true },
+      { stdout: true, stderr: false },
+    ])('getContainerLogs hands the stream choice %o to the edge adapter', async (streams) => {
+      const edgeAdapter = {
+        requestContainerLogs: vi.fn().mockResolvedValue(''),
+        deleteContainer: vi.fn(),
+      };
+      client.edgeAdapter = edgeAdapter;
+
+      await client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true, ...streams });
+
+      expect(edgeAdapter.requestContainerLogs).toHaveBeenCalledWith('c1', {
+        tail: 100,
+        since: '0',
+        timestamps: true,
+        ...streams,
+      });
+    });
+
     test('deleteContainer delegates to edgeAdapter.deleteContainer instead of axios', async () => {
       const edgeAdapter = {
         requestContainerLogs: vi.fn(),

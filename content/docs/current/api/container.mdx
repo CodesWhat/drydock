@@ -769,7 +769,7 @@ The `format` parameter is `spdx-json` (default) or `cyclonedx-json`. Returns 200
 
 ## Download container logs
 
-Returns stdout/stderr output from a container as a downloadable text file. Supports gzip compression via `Accept-Encoding: gzip` header. For agent-managed containers, the request is proxied through the agent connection. The agent always returns both stdout and stderr, so the `stdout` and `stderr` parameters have no effect there.
+Returns stdout/stderr output from a container as a downloadable text file. Supports gzip compression via `Accept-Encoding: gzip` header. For agent-managed containers, the request is proxied through the agent connection. Portwing hosts honor the `stdout` and `stderr` filters from Portwing v1.13 on. Older ones return both streams.
 
 ```bash
 curl "http://drydock:3000/api/v1/containers/{id}/logs?tail=1000&stdout=true&stderr=true"
@@ -785,7 +785,7 @@ curl "http://drydock:3000/api/v1/containers/{id}/logs?tail=1000&stdout=true&stde
 | `since` | string | `0` | Unix timestamp (seconds) or ISO 8601 string. Only return logs after this time |
 | `timestamps` | boolean | `true` | Include timestamps in output |
 
-Returns 200 with the log text (Content-Disposition: attachment), 404 if the container is not found, 413 if the log payload exceeds 16 MiB, or 500 on failure.
+Returns 200 with the log text (Content-Disposition: attachment), 400 if `stdout` and `stderr` are both `false`, 404 if the container is not found, 413 if the log payload exceeds 16 MiB, or 500 on failure.
 
 The 16 MiB limit also applies on the agent. A standard agent reads the history as a stream and stops at the limit instead of collecting the whole log first, and it caps `tail` at 10000 lines, so an oversized request fails fast with 413 and the agent never holds the full history in memory.
 
@@ -808,6 +808,8 @@ Unlike the system log stream (`WS /api/log/stream`), whose unversioned alias was
 | `tail` | integer | `100` | Number of initial lines to load |
 | `since` | string | `0` | Unix timestamp (seconds) or ISO 8601 string. Only stream logs after this time |
 | `follow` | boolean | `true` | Continue streaming new output (set `false` for one-shot fetch) |
+
+The upgrade is refused with 400 if `stdout` and `stderr` are both `false`. Portwing hosts honor these two filters from Portwing v1.13 on. Older Portwing versions send both streams, and Drydock's live view hides the one you left out.
 
 ### Message format
 
