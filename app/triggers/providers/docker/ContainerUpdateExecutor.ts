@@ -38,6 +38,7 @@ import {
   readWithDeadline,
   retryStalledRead,
 } from './docker-read-deadline.js';
+import { assertVisibleCreateConfig } from './redacted-create-config.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
@@ -505,7 +506,7 @@ type RecoveredPostStart = {
   unrun?: boolean;
 };
 
-/** How long recovery waits for a service's post_start hooks. The API starts after it. */
+/** How long recovery waits to read and run a service's post_start hooks. The API starts after it. */
 const RECOVERY_POST_START_WAIT_MS = 60_000;
 
 type ContainerUpdateAttemptState = ReplacementProgress & {
@@ -1347,36 +1348,50 @@ class ContainerUpdateExecutor {
   }
 
   /**
-   * Run a service's hooks, leaving a slow one running so that startup goes on. `ran` is
-   * false when they were skipped or the wait ran out, which `note` reports. Throws for a
-   * hook that failed in time.
+   * Read a service's hooks and run them under one limit, leaving a slow one running so that
+   * startup goes on. `found` says there were hooks to run. `ran` is false when they were
+   * skipped or the wait ran out, which `note` reports. Throws for a hook that failed in time.
    */
   private async waitForRecoveryPostStartHooks(
-    run: () => Promise<unknown>,
+    read: () => Promise<{ run?: () => Promise<unknown>; unread?: string }>,
     name: string,
     logContainer: ContainerUpdateLogger,
-  ): Promise<{ ran: boolean; note?: string }> {
-    const hooks = run();
+  ): Promise<{ found: boolean; ran: boolean; note?: string }> {
+    const limit = `${RECOVERY_POST_START_WAIT_MS / 1000} seconds`;
+    let hooks: Promise<unknown> | undefined;
+    let unread: string | undefined;
     let wait: AbortSignal;
     try {
-      const ran = await withDeadline(RECOVERY_POST_START_WAIT_MS, (signal) => {
+      const ran = await withDeadline(RECOVERY_POST_START_WAIT_MS, async (signal) => {
         wait = signal;
-        return hooks;
+        const hook = await read();
+        unread = hook.unread;
+        // A read that ends after the wait did must not start anything.
+        if (signal.aborted || !hook.run) {
+          return false;
+        }
+        hooks = hook.run();
+        return (await hooks) === true;
       });
-      return { ran: ran === true };
+      return { found: hooks !== undefined, ran, note: unread };
     } catch (error: unknown) {
       if (!wait!.aborted) {
         throw error;
       }
+    }
+    if (!hooks) {
+      const note = `any post_start hooks of ${name} were not run because its compose file was not read within ${limit}`;
+      logContainer.warn(note);
+      return { found: false, ran: false, note };
     }
     hooks.catch((error: unknown) => {
       logContainer.warn(
         `Compose post_start hook for ${name} failed after recovery stopped waiting for it (${getErrorMessage(error)})`,
       );
     });
-    const note = `the post_start hooks of ${name} were still running after ${RECOVERY_POST_START_WAIT_MS / 1000} seconds and recovery went on without waiting for them`;
+    const note = `the post_start hooks of ${name} were still running after ${limit} and recovery went on without waiting for them`;
     logContainer.warn(note);
-    return { ran: false, note };
+    return { found: true, ran: false, note };
   }
 
   /**
@@ -1396,33 +1411,35 @@ class ContainerUpdateExecutor {
     ) {
       return false;
     }
-    const { run, unread } = await this.readRecoveryPostStartHook(
-      { pending, container, logContainer },
-      inspection.Config?.Image,
-    );
+    let found = false;
     let failure: string | undefined;
-    let note = unread;
-    let unrun = unread !== undefined;
-    if (run) {
-      try {
-        const waited = await this.waitForRecoveryPostStartHooks(
-          run,
-          pending.oldName!,
-          logContainer,
-        );
-        note = waited.note;
-        unrun = !waited.ran;
-        if (waited.ran) {
-          this.recordPostStartHooksRan(pending.id);
-        }
-      } catch (error: unknown) {
-        failure = getErrorMessage(error);
-        unrun = true;
-        logContainer.warn(`Compose post_start hook for ${pending.oldName} failed (${failure})`);
+    let note: string | undefined;
+    let unrun = false;
+    try {
+      const waited = await this.waitForRecoveryPostStartHooks(
+        () =>
+          this.readRecoveryPostStartHook(
+            { pending, container, logContainer },
+            inspection.Config?.Image,
+          ),
+        pending.oldName!,
+        logContainer,
+      );
+      ({ found, note } = waited);
+      // A note without hooks says the compose file was not read, so there may be some.
+      unrun = found ? !waited.ran : note !== undefined;
+      if (waited.ran) {
+        this.recordPostStartHooksRan(pending.id);
       }
+    } catch (error: unknown) {
+      // Only a hook throws here: a failed read is noted instead.
+      found = true;
+      failure = getErrorMessage(error);
+      unrun = true;
+      logContainer.warn(`Compose post_start hook for ${pending.oldName} failed (${failure})`);
     }
     this.replacementPostStarts.set(pending.id, { failure, note, unrun });
-    return run !== undefined;
+    return found;
   }
 
   /** As in an update's own undo, a failing hook on the restored container only warns. */
@@ -1438,19 +1455,15 @@ class ContainerUpdateExecutor {
     const kept = this.deferredPostStartHooks.get(pending.id);
     // Once, however many checks it takes.
     this.deferredPostStartHooks.delete(pending.id);
-    const { run, unread } = kept
-      ? { run: kept, unread: undefined }
-      : await this.readRecoveryPostStartHook(context, old.Config?.Image);
-    this.restoredPostStarts.set(pending.id, { note: unread });
+    this.restoredPostStarts.set(pending.id, {});
     try {
-      if (run) {
-        const { note } = await this.waitForRecoveryPostStartHooks(
-          run,
-          pending.oldName!,
-          logContainer,
-        );
-        this.restoredPostStarts.set(pending.id, { note });
-      }
+      const { note } = await this.waitForRecoveryPostStartHooks(
+        async () =>
+          kept ? { run: kept } : this.readRecoveryPostStartHook(context, old.Config?.Image),
+        pending.oldName!,
+        logContainer,
+      );
+      this.restoredPostStarts.set(pending.id, { note });
     } catch (error: unknown) {
       logContainer.warn(
         `Compose post_start hook for restored ${pending.oldName} failed (${getErrorMessage(error)})`,
@@ -1606,9 +1619,14 @@ class ContainerUpdateExecutor {
       if (samples.error) {
         return this.judgeInspectError(samples.error);
       }
-      return isReplacementUp((await samples.inspect()).State)
-        ? FORWARD
-        : rejectReplacement('the replacement is not running');
+      const { State } = await samples.inspect();
+      if (!isReplacementUp(State)) {
+        return rejectReplacement('the replacement is not running');
+      }
+      // A healthy one can turn during the watch. Starting again is not yet a failure.
+      return State?.Health?.Status === 'unhealthy'
+        ? rejectReplacement('the replacement is unhealthy')
+        : FORWARD;
     } catch (error: unknown) {
       // A removed replacement is reported as one recovery finds missing.
       const gone = getErrorStatusCode(samples.error) === 404;
@@ -2460,6 +2478,11 @@ class ContainerUpdateExecutor {
         currentContainerSpec,
         pinnedImage,
         logContainer,
+      );
+      // Before the rename, so a refusal is a plain failure that holds no version back.
+      assertVisibleCreateConfig(
+        this.cloneContainer(currentContainerSpec, pinnedImage, cloneRuntimeConfigOptions),
+        oldName,
       );
       await builtImage?.validate();
 

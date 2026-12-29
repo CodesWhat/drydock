@@ -49,16 +49,33 @@ services:
     image: codeswhat/drydock:1.9.0
     depends_on:
       - sockguard
+    volumes:
+      - drydock-store:/store
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
+      - DD_AUTH_BASIC_ADMIN_USER=admin
+      - "DD_AUTH_BASIC_ADMIN_HASH=${DRYDOCK_ADMIN_HASH:?set to your password hash}"
+      # Leave this out to only watch
+      - DD_ACTION_DOCKER_LOCAL_AUTO=oninclude
     ports:
       - 3000:3000
+
+volumes:
+  drydock-store:
 ```
+
+[Create a password hash](/docs/configuration/authentications/basic#how-to-create-a-password-hash) and put it in `.env` next to the Compose file, in single quotes because it contains `$` characters. Compose won't start without it.
+
+```bash title=".env"
+DRYDOCK_ADMIN_HASH='<your hash>'
+```
+
+`DD_ACTION_DOCKER_LOCAL_AUTO=oninclude` lets you update from the UI and only updates containers by itself when their `dd.action.include` label names the action.
 
 Don't publish port `2375`. Drydock reaches sockguard over the private Compose network by service name, and the plain TCP settings above are only safe there. `DOCKER_SOCK_GID` is the group ID of `/var/run/docker.sock` on the host, so sockguard can read it without running as root.
 
-Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one.
+Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one. Use sockguard 3.6.0 or later: older releases hide log options such as `max-size` from Drydock, and Docker then refuses the new container.
 
 ```yaml title="sockguard.yaml"
 upstream:
@@ -86,8 +103,14 @@ request_body:
     allow_force: true
   container_create:
     # Host paths of containers Drydock will recreate that bind-mount host
-    # directories. Empty denies every bind-mounted workload.
+    # directories. Empty denies every bind-mounted workload. Add
+    # /var/run/docker.sock if Drydock should update sockguard itself.
     allowed_bind_mounts: []
+    # Group IDs that containers Drydock will recreate get from group_add.
+    # Sockguard's own is DOCKER_SOCK_GID, for example ["999"].
+    allowed_group_add: []
+    # Docker's default on cgroup v1 hosts such as Synology. No effect elsewhere.
+    allow_host_cgroupns_on_cgroup_v1: true
     # Recreates replay the daemon's explicit runtime, usually runc.
     allowed_runtimes:
       - runc
@@ -159,6 +182,12 @@ rules:
 
 <Callout type="info">
 sockguard denies endpoint configs that pin a static IP or MAC address unless its policy allows them, so macvlan and static-IP containers need `request_body.network` set before Drydock can recreate them. The sockguard [drydock preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) comments cover each option.
+</Callout>
+
+<Callout type="warn">
+Sockguard still hides log driver options that hold credentials, such as a Splunk token, and Drydock refuses to update or roll back a container when it sees `<redacted>` in a setting it needs. If you have containers like that, add `redact_sensitive_data: false` under `response`.
+
+Drydock can't notice a proxy that removes environment values completely, as `redact_container_env` does in Sockguard, so that option has to stay off, as it is in the config above.
 </Callout>
 
 ## Read-only versus updates

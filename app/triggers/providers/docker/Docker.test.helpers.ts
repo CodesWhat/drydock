@@ -1,4 +1,5 @@
 import log from '../../../log/index.js';
+import Custom from '../../../registries/providers/custom/Custom.js';
 import { createPullStream } from '../../../test/pull-stream.js';
 import Docker from './Docker.js';
 
@@ -100,7 +101,7 @@ vi.mock('../../../security/scan.js', () => ({
 
 vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
-  getContainers: vi.fn().mockReturnValue([]),
+  getContainers: vi.fn(() => []),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
 }));
@@ -283,25 +284,25 @@ function createDefaultRegistryState() {
 export function createPruneDockerApi(images, removeSpy = vi.fn().mockResolvedValue(undefined)) {
   return {
     listImages: vi.fn().mockResolvedValue(images),
-    getImage: vi.fn().mockReturnValue({ name: 'image-to-remove', remove: removeSpy }),
+    listContainers: vi.fn().mockResolvedValue([]),
+    getImage: vi.fn().mockReturnValue({ remove: removeSpy }),
   };
 }
 
-/** Standard normalizeImage mock that echoes registry name, image name, and tag */
-export function createEchoNormalizeRegistry(registryName = 'ecr') {
-  return {
-    normalizeImage: (img) => ({
-      registry: { name: registryName },
-      name: img.name,
-      tag: { value: img.tag.value },
-    }),
-  };
+export function createPruneRegistry() {
+  const registry = new Custom();
+  registry.configuration = { url: 'https://ecr.example.com' };
+  return registry;
 }
 
 /** Default container fixture for pruneImages tests */
 export function createPruneContainer(overrides = {}) {
   return {
-    image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: '1.0.0' } },
+    image: {
+      registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+      name: 'repo',
+      tag: { value: '1.0.0' },
+    },
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
     ...overrides,
   };

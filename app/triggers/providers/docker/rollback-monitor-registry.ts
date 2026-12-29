@@ -13,6 +13,45 @@ interface ActiveMonitor {
 
 const activeMonitors = new Map<string, ActiveMonitor>();
 
+type RecreationListener = (previousId: string, newId: string) => void;
+
+const recreationListeners = new Set<RecreationListener>();
+
+/**
+ * Hear about each container Drydock recreates under a new id. Returns the
+ * function that stops listening.
+ */
+export function onContainerRecreated(listener: RecreationListener): () => void {
+  recreationListeners.add(listener);
+  return () => {
+    recreationListeners.delete(listener);
+  };
+}
+
+/** Tell the monitor watching `previousId`, if any, that the container is now `newId`. */
+export function notifyContainerRecreated(previousId: string, newId: string): void {
+  for (const listener of recreationListeners) {
+    listener(previousId, newId);
+  }
+}
+
+const recreatingIds = new Set<string>();
+
+/**
+ * Mark a container as being recreated, so what a monitor reads about it meanwhile
+ * isn't taken for a failure. Returns the function that clears the mark.
+ */
+export function markContainerRecreating(containerId: string): () => void {
+  recreatingIds.add(containerId);
+  return () => {
+    recreatingIds.delete(containerId);
+  };
+}
+
+export function isContainerRecreating(containerId: string): boolean {
+  return recreatingIds.has(containerId);
+}
+
 /**
  * Track the monitor armed for a container so a later update or a manual
  * rollback can cancel it. A container has one live monitor: arming a new one

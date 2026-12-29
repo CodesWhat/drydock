@@ -257,7 +257,7 @@ If Drydock restarts during a Compose update, [restart recovery](/docs/configurat
 - on a new container it keeps, unless they're recorded as already run
 - on the old container it restores, once that container is running again
 
-Recovery waits up to 60 seconds in total for a service's hooks, because the API starts after it. Hooks still running then are left to finish, the operation's last error says so, and the update isn't failed for it.
+Recovery waits up to 60 seconds in total to read a service's hooks and run them, because the API starts after it. Hooks still running then are left to finish, the operation's last error says so, and the update isn't failed for it.
 
 Drydock records that the hooks ran after all of them succeed on the new container. If the restart lands between a hook finishing and that record, the hook runs again, so write hooks that are safe to run twice.
 

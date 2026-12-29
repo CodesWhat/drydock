@@ -92,6 +92,7 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 - **Geri alır.** Eski imajın yedeğini tutar. `dd.rollback.auto=true` ayarlıysa, sağlık kontrolü başarısız olduğunda bu yedeği geri yükler.
 - **Güvensiz imajları engeller.** [Bir tarayıcı kurduğunuzda](https://getdrydock.com/docs/configuration/security) Grype veya Trivy yeni imajı önce tarar. Drydock cosign imzalarını da doğrulayabilir ve SBOM dışa aktarabilir.
 - **Kurallarınıza uyar.** Etiketleri regex ile filtreleyin, bir sürümün üzerinden birkaç gün geçmesini bekleyin veya otomatik güncellemeleri bir bakım penceresiyle sınırlayın.
+- **GPU’larınızı izler.** NVIDIA ve AMD GPU exporter’larından kullanım, bellek, sıcaklık ve güç değerlerini okur, bir GPU ısındığında veya dolduğunda sizi uyarabilir.
 - **Uzak ana makineleri kapsar.** Ajanlar tek bir panoya rapor verir. [Portwing](https://github.com/CodesWhat/portwing) bağlantıyı dışarıya doğru kurabildiği için gelen bağlantı portu gerekmez.
 - **Ortamınıza uyar.** REST API, webhook'lar, Prometheus metrikleri, MQTT üzerinden Home Assistant, OIDC, iki faktörlü oturum açma ve 17 dilde arayüz.
 
@@ -124,7 +125,7 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 | --- | --- | --- |
 | **v1.8** | Kararlı | SQLite veri deposu, onay kuyruğu, `drydock.yml`, grup politikaları, API anahtarları, iki faktörlü oturum açma |
 | **v1.9** | Kararlı | Kullanıcı hesapları ve roller, durum uyarıları, sessiz saatler, WUD ve Watchtower geçiş araçları, daha fazla sağlayıcı |
-| **v1.10** | Geliştirme aşamasında | [İmaj oluşturma](https://github.com/CodesWhat/drydock/discussions/1460), Birim tarayıcısı, ağ grafiği, [ana makineler arası bağımlılıklar](https://github.com/CodesWhat/drydock/discussions/219), [env dosyalarındaki Compose etiketleri](https://github.com/CodesWhat/drydock/discussions/1831), [konteyner arama filtreleri](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Geliştirme aşamasında | [İmaj oluşturma](https://github.com/CodesWhat/drydock/discussions/1460), birim tarayıcısı, ağ grafiği, GPU izleme, [ana makineler arası bağımlılıklar](https://github.com/CodesWhat/drydock/discussions/219), [env dosyalarındaki Compose etiketleri](https://github.com/CodesWhat/drydock/discussions/1831), [konteyner arama filtreleri](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planlanıyor | Swarm ve Kubernetes izleyicileri, web terminali, LDAP/AD |
 
 Bu yol haritası Ekim 2027'ye kadar olan önümüzdeki bir yılı kapsar. Tüm sürümler [`CHANGELOG.md`](CHANGELOG.md) dosyasında ve [sürümler sayfasında](https://github.com/CodesWhat/drydock/releases) yer alır.

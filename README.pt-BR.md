@@ -92,6 +92,7 @@ O [guia de início rápido](https://getdrydock.com/docs/quickstart) também cobr
 - **Faz rollback.** O Drydock guarda um backup da imagem antiga. Com `dd.rollback.auto=true`, ele restaura esse backup quando a verificação de integridade falha.
 - **Bloqueia imagens inseguras.** [Configure um scanner](https://getdrydock.com/docs/configuration/security) e o Grype ou o Trivy analisa a nova imagem primeiro. O Drydock também pode verificar assinaturas do cosign e exportar um SBOM.
 - **Segue as suas regras.** Filtre tags por regex, espere até a versão ter alguns dias ou limite as atualizações automáticas a uma janela de manutenção.
+- **Monitora suas GPUs.** Lê uso, memória, temperatura e consumo de energia de exporters de GPU NVIDIA e AMD, e pode avisar quando uma GPU esquenta demais ou fica cheia.
 - **Cobre hosts remotos.** Os agentes reportam a um único painel, e o [Portwing](https://github.com/CodesWhat/portwing) pode iniciar a conexão de saída, sem precisar de porta de entrada.
 - **Encaixa no seu ambiente.** API REST, webhooks, métricas do Prometheus, Home Assistant via MQTT, OIDC, login em duas etapas e uma interface em 17 idiomas.
 
@@ -124,7 +125,7 @@ O [guia de início rápido](https://getdrydock.com/docs/quickstart) também cobr
 | --- | --- | --- |
 | **v1.8** | Estável | Armazenamento SQLite, fila de aprovação, `drydock.yml`, políticas de grupo, chaves de API, login em duas etapas |
 | **v1.9** | Estável | Contas de usuário e funções, alertas de estado, horário de silêncio, ferramentas de migração do WUD e do Watchtower, mais provedores |
-| **v1.10** | Em desenvolvimento | [Criação de imagens](https://github.com/CodesWhat/drydock/discussions/1460), Navegador de volumes, grafo de rede, [dependências entre hosts](https://github.com/CodesWhat/drydock/discussions/219), [tags do Compose em arquivos env](https://github.com/CodesWhat/drydock/discussions/1831), [filtros de busca de contêineres](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Em desenvolvimento | [Criação de imagens](https://github.com/CodesWhat/drydock/discussions/1460), navegador de volumes, grafo de rede, monitoramento de GPU, [dependências entre hosts](https://github.com/CodesWhat/drydock/discussions/219), [tags do Compose em arquivos env](https://github.com/CodesWhat/drydock/discussions/1831), [filtros de busca de contêineres](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planejado | Watchers para Swarm e Kubernetes, terminal web, LDAP/AD |
 
 Este roadmap cobre o próximo ano, até outubro de 2027. Todas as versões estão no [`CHANGELOG.md`](CHANGELOG.md) e na [página de releases](https://github.com/CodesWhat/drydock/releases).

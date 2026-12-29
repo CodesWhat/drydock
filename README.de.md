@@ -92,6 +92,7 @@ Die [Schnellstart-Anleitung](https://getdrydock.com/docs/quickstart) behandelt a
 - **Macht Updates rückgängig.** Drydock sichert das alte Image. Mit `dd.rollback.auto=true` stellt es diese Sicherung wieder her, wenn der Healthcheck fehlschlägt.
 - **Blockiert unsichere Images.** [Richten Sie einen Scanner ein](https://getdrydock.com/docs/configuration/security), dann prüft Grype oder Trivy zuerst das neue Image. Drydock kann auch cosign-Signaturen prüfen und eine SBOM exportieren.
 - **Folgt Ihren Regeln.** Filtern Sie Tags per Regex, warten Sie, bis ein Release ein paar Tage alt ist, oder beschränken Sie automatische Updates auf ein Wartungsfenster.
+- **Behält deine GPUs im Blick.** Drydock liest Auslastung, Speicher, Temperatur und Leistungsaufnahme aus NVIDIA- und AMD-GPU-Exportern und kann dich warnen, wenn eine GPU ausgelastet ist oder zu heiß wird.
 - **Deckt Remote-Hosts ab.** Agents melden an ein gemeinsames Dashboard, und [Portwing](https://github.com/CodesWhat/portwing) kann die Verbindung selbst aufbauen, sodass kein eingehender Port nötig ist.
 - **Passt in Ihr Setup.** REST-API, Webhooks, Prometheus-Metriken, Home Assistant über MQTT, OIDC, Zwei-Faktor-Anmeldung und eine Oberfläche in 17 Sprachen.
 
@@ -124,7 +125,7 @@ Die [Schnellstart-Anleitung](https://getdrydock.com/docs/quickstart) behandelt a
 | --- | --- | --- |
 | **v1.8** | Stabil | SQLite-Store, Freigabe-Warteschlange, `drydock.yml`, Gruppenrichtlinien, API-Schlüssel, Zwei-Faktor-Anmeldung |
 | **v1.9** | Stabil | Benutzerkonten und Rollen, Statuswarnungen, Ruhezeiten, Migrationswerkzeuge für WUD und Watchtower, weitere Anbieter |
-| **v1.10** | In Entwicklung | [Image-Builds](https://github.com/CodesWhat/drydock/discussions/1460), Volume-Browser, Netzwerkgraph, [hostübergreifende Abhängigkeiten](https://github.com/CodesWhat/drydock/discussions/219), [Compose-Tags in Env-Dateien](https://github.com/CodesWhat/drydock/discussions/1831), [Suchfilter für Container](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | In Entwicklung | [Image-Builds](https://github.com/CodesWhat/drydock/discussions/1460), Volume-Browser, Netzwerkgraph, GPU-Überwachung, [hostübergreifende Abhängigkeiten](https://github.com/CodesWhat/drydock/discussions/219), [Compose-Tags in Env-Dateien](https://github.com/CodesWhat/drydock/discussions/1831), [Suchfilter für Container](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Geplant | Watcher für Swarm und Kubernetes, Webterminal, LDAP/AD |
 
 Die Roadmap deckt das nächste Jahr bis Oktober 2027 ab. Alle Releases stehen in [`CHANGELOG.md`](CHANGELOG.md) und auf der [Releases-Seite](https://github.com/CodesWhat/drydock/releases).

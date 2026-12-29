@@ -832,6 +832,8 @@ test('runs the pre-update hook and prune/backup only after the pinned image clea
     'pre-update-hook',
     'prune',
     'backup',
+    // Built once to check it before the rename, then to create.
+    'create',
     'create',
   ]);
 });

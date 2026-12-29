@@ -11,6 +11,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from '../triggers/providers/docker/created-container-candidate.js';
+import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted-create-config.js';
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
@@ -211,6 +212,11 @@ function isAnotherApp(
   return (
     !stored?.startsWith('sha256:') && differs(stored, getRepository(parseImageName(reference).path))
   );
+}
+
+function isComposeFileLeftChanged(error: Error): boolean {
+  const { composeRollbackOutcome } = error as { composeRollbackOutcome?: { status?: string } };
+  return composeRollbackOutcome?.status === 'rollback-failed';
 }
 
 /**
@@ -425,9 +431,11 @@ async function rollbackContainer(req: Request, res: Response) {
         });
 
         // A health or liveness monitor still watching would roll back again once
-        // the lock is released, so it is cancelled. Not before the checks above:
-        // a refusal leaves it watching.
-        cancelRollbackMonitor(container);
+        // the lock is released, so it is cancelled. Not before the trigger's own
+        // checks: a refusal leaves it watching.
+        const cancelMonitor = () => {
+          cancelRollbackMonitor(container);
+        };
 
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
@@ -435,7 +443,7 @@ async function rollbackContainer(req: Request, res: Response) {
           currentContainerSpec,
           target,
           log,
-          { dockerApi, image: backupImage },
+          { dockerApi, image: backupImage, onStop: cancelMonitor },
         );
 
         // Recreate with backup image
@@ -448,6 +456,8 @@ async function rollbackContainer(req: Request, res: Response) {
           undefined,
           rollbackRuntimeConfig,
         );
+        // Whatever the trigger did, what the monitor watched has been replaced.
+        cancelMonitor();
         const sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,
           currentContainerSpec.Id,
@@ -488,11 +498,13 @@ async function rollbackContainer(req: Request, res: Response) {
     });
   } catch (e: unknown) {
     finishRollbackOperation(operationId, { error: getErrorMessage(e) });
-    if (
+    const refused =
       e instanceof RollbackDigestRequiredError ||
       e instanceof ContainerReplacedError ||
-      e instanceof NamespaceOwnerDownError
-    ) {
+      e instanceof NamespaceOwnerDownError ||
+      e instanceof RedactedCreateConfigError;
+    // A refusal changed nothing, unless Compose couldn't put its file back.
+    if (refused && !isComposeFileLeftChanged(e)) {
       sendErrorResponse(res, 409, e.message);
       return;
     }

@@ -56,6 +56,7 @@ import {
   retryStalledRead,
 } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
+import { assertVisibleCreateConfig } from '../docker/redacted-create-config.js';
 import { recordDependentFailures } from '../docker/rollback-operation.js';
 import { clearUpdateRollback } from '../docker/rollback-state.js';
 import {
@@ -378,6 +379,8 @@ type ComposeRuntimeRefreshOptions = {
   restoring?: boolean;
   /** The id the caller inspected. A different container found here is left alone. */
   expectedContainerId?: string;
+  /** Called once nothing can refuse any more, before anything is stopped or removed. */
+  onStop?: () => void;
   postPullHook?: (
     operationId: string,
     imageIdentity?: string,
@@ -399,6 +402,7 @@ type ComposeReplacement = ContainerReplacement & {
   explicitEndpointMacAddresses: Record<string, string>;
   inlineConfigs?: InlineConfigSnapshot;
   sharerRecord?: SharerRecord;
+  onStop?: () => void;
 };
 
 type ComposePostStartHook = {
@@ -1181,6 +1185,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   _stagedEnvTagContainerKeys = new Set<string>();
   /** post_start hooks of the updates in flight, run by the refresh right after start. */
   private _pendingPostStartHooks = new WeakMap<object, ComposePostStartHook>();
+  /** A rollback's `onStop`, by the container it goes on to recreate. */
+  private rollbackStopCallbacks = new WeakMap<object, () => void>();
 
   get _composeCacheMaxEntries() {
     return this._composeFileParser._composeCacheMaxEntries;
@@ -4656,6 +4662,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     logContainer.info(`Create container ${containerName}`);
     let newContainer: DockerContainerHandle | undefined;
     try {
+      assertVisibleCreateConfig(containerToCreate, containerName);
       let containerToCreatePayload = containerToCreate;
       /* v8 ignore next -- Docker create payloads normally include NetworkingConfig.EndpointsConfig. */
       const endpointsConfig = containerToCreate.NetworkingConfig?.EndpointsConfig || {};
@@ -5296,6 +5303,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
       if (replacement.wasRunning) {
         executor.throwIfCancelled(operationId);
+      }
+      // One that isn't running is only removed, at the end, when it's too late to undo.
+      replacement.onStop?.();
+      if (replacement.wasRunning) {
         await executor.stopReplacedContainer(replacement, progress, logContainer);
       }
       if (replacement.shouldStart) {
@@ -5535,6 +5546,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       forceRecreate = false,
       restoring,
       expectedContainerId,
+      onStop,
       postPullHook,
     } = options;
 
@@ -5725,6 +5737,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       )),
       explicitEndpointMacAddresses,
     };
+    // Before the rename, so a refusal is a plain failure that holds no version back.
+    assertVisibleCreateConfig(
+      this.cloneContainer(currentContainerSpec, pinnedImage, cloneRuntimeConfigOptions),
+      container.name,
+    );
 
     // The image the restore rebuilds from, should the old container be gone.
     // Stryker disable next-line OptionalChaining: equivalent, currentContainerSpec was inspected and dereferenced (State.Running) earlier in this refresh
@@ -5784,6 +5801,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       explicitEndpointMacAddresses,
       inlineConfigs,
       sharerRecord,
+      onStop,
     };
     if (operationId) {
       this.recordReplacementStart(replacement, operationId, newImage);
@@ -5841,10 +5859,15 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     _currentContainerSpec,
     container,
     logContainer,
+    rollback?: { onStop?: () => void },
   ): Promise<undefined> {
     logContainer.info(
       `Skip direct stop/remove for compose-managed container ${container.name}; using compose lifecycle`,
     );
+    // recreateContainer() does the stopping, so it is the one to call this.
+    if (rollback?.onStop) {
+      this.rollbackStopCallbacks.set(container, rollback.onStop);
+    }
     return undefined;
   }
 
@@ -5898,6 +5921,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       forceRecreate: true,
       restoring: true,
       expectedContainerId: currentContainerSpec?.Id,
+      onStop: this.rollbackStopCallbacks.get(container),
       // The caller names the image this recreates from, and the compose file
       // was just rewritten to it above. Without handing it to the runtime
       // refresh, that refresh re-derives its own target from the container's

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import type { ContainerInfo, ImageInfo } from 'dockerode';
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
@@ -18,6 +19,7 @@ import {
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
   type Container,
+  type ContainerImage,
   deriveContainerIdentityKey,
   fullName,
   hasRegistryCopy,
@@ -27,7 +29,11 @@ import {
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import { getRollbackCounter } from '../../../prometheus/rollback.js';
 import { buildImageReference, cleanRegistryUrl } from '../../../registries/image-reference.js';
-import { getPullAuthForReference } from '../../../registries/registry-binding.js';
+import {
+  getPullAuthForReference,
+  referenceTargetsRegistry,
+  registryComponentServesImage,
+} from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import { isImmutableDigest } from '../../../security/digest.js';
@@ -106,8 +112,13 @@ import {
 } from './pull-pacing.js';
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
+import { assertVisibleCreateConfig } from './redacted-create-config.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
-import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import {
+  cancelRollbackMonitor,
+  markContainerRecreating,
+  notifyContainerRecreated,
+} from './rollback-monitor-registry.js';
 import {
   clearUpdateRollback,
   getRollbackCandidateTarget,
@@ -338,10 +349,6 @@ function getPreferredLabelValue(labels, ddKey, _logger?) {
   return labels?.[ddKey];
 }
 
-function hasRepoTags(image) {
-  return Array.isArray(image.RepoTags) && image.RepoTags.length > 0;
-}
-
 function getComposeRollbackTerminalPatch(error: unknown): ComposeRollbackTerminalPatch | undefined {
   /* v8 ignore next 3 -- compose rollback errors are object errors; primitive input is defensive. */
   // Stryker disable next-line ConditionalExpression: a primitive error has no composeRollbackOutcome, so the next guard returns the same undefined.
@@ -404,39 +411,64 @@ function getRollbackStateContainerId(
   return undefined;
 }
 
-function normalizeListedImage(registry, image) {
-  const imageParsed = parse(image.RepoTags[0]);
-  return registry.normalizeImage({
-    registry: {
-      url: imageParsed.domain ? imageParsed.domain : '',
-    },
-    tag: {
-      value: imageParsed.tag,
-    },
-    name: imageParsed.path,
-  });
+type PruneRegistry = {
+  match?: (image: ContainerImage) => boolean;
+  normalizeImage: (image: ContainerImage) => ContainerImage;
+};
+
+function matchPruneRepository(registry: PruneRegistry, image: ContainerImage) {
+  const repository = registry.normalizeImage(image).name;
+  return (reference: string) => {
+    const parsed = parse(reference);
+    if (!parsed.path || !referenceTargetsRegistry(reference, image.registry.url)) {
+      return undefined;
+    }
+    const candidate = {
+      ...image,
+      registry: { ...image.registry, url: parsed.domain ?? '' },
+      name: parsed.path,
+    };
+    // A provider can rewrite the registry URL, so check ownership before normalizing.
+    if (!registryComponentServesImage(registry, candidate, { requireMatch: false })) {
+      return undefined;
+    }
+    return registry.normalizeImage(candidate).name === repository ? parsed : undefined;
+  };
 }
 
-function shouldKeepImage(imageNormalized, container) {
-  if (imageNormalized.registry.name !== container.image.registry.name) {
-    return true;
+async function getContainerPruneReference(
+  dockerApi,
+  container: Pick<ContainerInfo, 'Id' | 'Image' | 'ImageID'>,
+) {
+  if (container.Image !== container.ImageID) {
+    return container.Image;
   }
-  if (imageNormalized.name !== container.image.name) {
-    return true;
-  }
-  if (imageNormalized.tag.value === container.updateKind.localValue) {
-    return true;
-  }
-  if (imageNormalized.tag.value === container.updateKind.remoteValue) {
-    return true;
-  }
-  if (
-    container.updateKind.kind === 'digest' &&
-    imageNormalized.tag.value === container.image.tag.value
-  ) {
-    return true;
-  }
-  return false;
+  // Docker substitutes the ID in the listing when the original tag has moved.
+  const inspected = await readWithDeadline(
+    dockerApi.getContainer(container.Id).inspect(),
+    `Inspect of container ${container.Id} for image pruning`,
+  );
+  return inspected.Config.Image;
+}
+
+function findPrunableTags(
+  images: ImageInfo[],
+  matchRepository: ReturnType<typeof matchPruneRepository>,
+  protectedImages: { ids: Set<string>; tags: Set<string>; digests: Set<string> },
+) {
+  const { ids, tags, digests } = protectedImages;
+  return images.flatMap((image) => {
+    if (
+      ids.has(image.Id) ||
+      image.RepoDigests?.some((ref) => digests.has(matchRepository(ref)?.digest))
+    ) {
+      return [];
+    }
+    return (image.RepoTags ?? []).filter((reference) => {
+      const tag = matchRepository(reference)?.tag;
+      return tag !== undefined && !tags.has(tag);
+    });
+  });
 }
 
 function getContainerFullNameForLifecycle(container: ContainerFullNameReference): string {
@@ -697,6 +729,9 @@ function isHeldToDigest(container): boolean {
     Boolean(container.dispatchedDigest)
   );
 }
+
+/** A container created from a tag did not read back as the image it had to be on. */
+export class CreatedImageMismatchError extends Error {}
 
 /**
  * Replace a Docker container with an updated one.
@@ -1237,6 +1272,19 @@ class Docker<
   }
 
   /**
+   * Retained rollback backups of this container and of every other one known on
+   * the same watcher and agent, which share the images of one host.
+   */
+  private getHostRollbackBackups(container) {
+    const neighbours = storeContainer
+      .getContainers({ watcher: container.watcher })
+      .filter((other) => other.agent === container.agent);
+    return [container, ...neighbours].flatMap(
+      (other) => backupStore.getBackupsForContainer(this.resolveContainerBackupScope(other)) ?? [],
+    );
+  }
+
+  /**
    * Prune previous image versions.
    * @param dockerApi
    * @param registry
@@ -1248,25 +1296,46 @@ class Docker<
   async pruneImages(dockerApi, registry, container, logContainer, keepImageIds: string[] = []) {
     logContainer.info('Pruning previous tags');
     try {
-      // Get all pulled images
       const images = await readWithDeadline(dockerApi.listImages(), 'Image listing');
-
-      // Find all pulled images to remove
-      const imagesToRemove = images
-        .filter((image) => hasRepoTags(image) && !keepImageIds.includes(image.Id))
-        .map((image) => ({
-          image,
-          normalizedImage: normalizeListedImage(registry, image),
-        }))
-        .filter(({ normalizedImage }) => !shouldKeepImage(normalizedImage, container))
-        .map(({ image }) => image)
-        .map((imageToRemove) => dockerApi.getImage(imageToRemove.Id));
-      await Promise.all(
-        imagesToRemove.map((imageToRemove) => {
-          logContainer.info(`Prune image ${imageToRemove.name}`);
-          return imageToRemove.remove();
-        }),
+      const containers = await readWithDeadline(
+        dockerApi.listContainers({ all: true }),
+        'Container listing for image pruning',
       );
+      const matchRepository = matchPruneRepository(registry, container.image);
+      const ids = new Set(keepImageIds);
+      const tags = new Set<string>([
+        container.image.tag.value,
+        container.updateKind.localValue,
+        container.updateKind.remoteValue,
+      ]);
+      const digests = new Set<string>();
+      for (const backup of this.getHostRollbackBackups(container)) {
+        if (matchRepository(backup.imageName)) {
+          tags.add(backup.imageTag);
+          // The original tag may now point to a different image.
+          if (backup.imageDigest) {
+            digests.add(backup.imageDigest.split('@').at(-1));
+          }
+        }
+      }
+      for (const other of containers) {
+        ids.add(other.ImageID);
+        const reference = await getContainerPruneReference(dockerApi, other);
+        const parsed = matchRepository(reference);
+        if (parsed?.tag) {
+          tags.add(parsed.tag);
+        } else if (parsed && !parsed.digest) {
+          tags.add('latest');
+        }
+      }
+      for (const reference of findPrunableTags(images, matchRepository, { ids, tags, digests })) {
+        logContainer.info(`Prune image ${reference}`);
+        try {
+          await dockerApi.getImage(reference).remove({ noprune: true });
+        } catch (e: unknown) {
+          logContainer.warn(`Unable to prune image ${reference} (${getErrorMessage(e)})`);
+        }
+      }
     } catch (e: unknown) {
       logContainer.warn(
         `Some errors occurred when trying to prune previous tags (${getErrorMessage(e)})`,
@@ -1580,6 +1649,7 @@ class Docker<
     logContainer.info(`Create container ${containerName}`);
     let newContainer: DockerContainerHandle | undefined;
     try {
+      assertVisibleCreateConfig(containerToCreate, containerName);
       let containerToCreatePayload = containerToCreate;
       const endpointsConfig = containerToCreate.NetworkingConfig?.EndpointsConfig || {};
       const endpointNetworkNames = Object.keys(endpointsConfig);
@@ -1919,6 +1989,7 @@ class Docker<
     logContainer,
     { container, record, restored }: SharerFollowUp<any> = {},
   ): Promise<string[]> {
+    const recreating = new Map<string, () => void>();
     const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
@@ -1929,9 +2000,25 @@ class Docker<
       onReplaced: (oldId, newId) => {
         const replaced = replacedContainerIds.get(dockerApi) ?? new Map<string, string>();
         replacedContainerIds.set(dockerApi, replaced.set(oldId, newId));
+        notifyContainerRecreated(oldId, newId);
+        // Only now: a monitor has to be on the new id before the old one reads as gone.
+        recreating.get(oldId)?.();
       },
-      recreateDependent: (dependentSpec, hostConfig) =>
-        this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
+      recreateDependent: async (dependentSpec, hostConfig) => {
+        const done = markContainerRecreating(dependentSpec.Id);
+        recreating.set(dependentSpec.Id, done);
+        try {
+          return await this.recreateSharedNamespaceDependent(
+            dockerApi,
+            dependentSpec,
+            hostConfig,
+            logContainer,
+          );
+        } catch (error: unknown) {
+          done();
+          throw error;
+        }
+      },
     });
     const problems = [
       failures.length > 0
@@ -2037,6 +2124,11 @@ class Docker<
     // Stopping its owner can have killed it already, so there is nothing to stop.
     const startOnly = !wasRunning && dependentSpec.startAfterRecreate === true;
 
+    // The old container is stopped before the create, so check before touching it.
+    assertVisibleCreateConfig(
+      this.cloneContainer({ ...dependentSpec, HostConfig: hostConfig }, image, {}),
+      dependentName,
+    );
     logContainer.info(`Rename container ${dependentName} to ${tempName}`);
     await oldContainer.rename({ name: tempName });
     let replacement: unknown;
@@ -2165,6 +2257,8 @@ class Docker<
     rollback?: {
       dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
       image: string;
+      /** Called once the checks pass, before anything is stopped or removed. */
+      onStop?: () => void;
     },
   ): Promise<RuntimeConfigOptions | undefined> {
     // Resolve provenance before removing the only running copy, then reuse it for recreation.
@@ -2181,7 +2275,17 @@ class Docker<
       if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
         throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
       }
+      // The container is removed before the create, so check what will be created now.
+      assertVisibleCreateConfig(
+        this.cloneContainer(
+          currentContainerSpec,
+          rollbackRuntimeConfig.targetImageId ?? rollback.image,
+          rollbackRuntimeConfig,
+        ),
+        container.name,
+      );
     }
+    rollback?.onStop?.();
     if (currentContainerSpec.State.Running) {
       await this.stopContainer(
         currentContainer,
@@ -2213,6 +2317,7 @@ class Docker<
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
     inlineConfigs?: InlineConfigSnapshot,
+    requiredImageId?: string,
   ): Promise<unknown> {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
@@ -2256,6 +2361,10 @@ class Docker<
       logContainer,
     );
 
+    if (requiredImageId) {
+      await this.assertCreatedOnImage(newContainer, container.name, requiredImageId, logContainer);
+    }
+
     // Compose inline `configs:` files live in the writable layer, so the
     // caller hands over what it read out of the old container.
     await restoreInlineConfigs({ newContainer, snapshot: inlineConfigs, log: logContainer });
@@ -2280,14 +2389,49 @@ class Docker<
   }
 
   /**
+   * A tag can move between being checked and being created from. Throws with the container
+   * attached, before it is started, unless it reads back as the image the caller needs.
+   */
+  private async assertCreatedOnImage(
+    newContainer,
+    containerName: string,
+    imageId: string,
+    logContainer,
+  ): Promise<void> {
+    let createdImageId: string | undefined;
+    try {
+      const created = await readWithDeadline(
+        newContainer.inspect(),
+        `Inspect of new container ${containerName}`,
+      );
+      createdImageId = created.Image;
+    } catch (error: unknown) {
+      logContainer.warn(
+        `Unable to read back the image of ${containerName} (${getErrorMessage(error)})`,
+      );
+    }
+    if (createdImageId !== imageId) {
+      const mismatch = new CreatedImageMismatchError(
+        `${containerName} was not shown to be on image ${imageId}`,
+      );
+      attachCreatedContainerCandidate(mismatch, newContainer);
+      throw mismatch;
+    }
+  }
+
+  /**
    * Remove old images after a container update when pruning is enabled.
    */
   async cleanupOldImages(dockerApi, registry, container, logContainer) {
     if (!this.configuration.prune) return;
 
-    // Don't prune images that are retained as backups — they're needed for rollback
-    const retainedBackups =
-      backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) || [];
+    // Don't prune images that are retained as backups — they're needed for rollback,
+    // of this container or of another one on the host that runs the same image.
+    const imageName = this.getBackupImageName(registry, container);
+    const retainedBackups = [
+      ...(backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) ?? []),
+      ...this.getHostRollbackBackups(container).filter((backup) => backup.imageName === imageName),
+    ];
     const retainedTags = new Set(retainedBackups.map((b) => b.imageTag));
     const retainedDigests = new Set(
       retainedBackups
@@ -3479,15 +3623,19 @@ class Docker<
     }
   }
 
+  /**
+   * The image name a backup is stored under: the Docker-pullable reference
+   * (e.g. "nginx"), not the internal registry-prefixed name
+   * (e.g. "hub.public/library/nginx").
+   */
+  private getBackupImageName(registry, container): string {
+    // A sentinel tag leaves just the base name: getImageFullName returns
+    // "name:tag" and the tag is stored separately.
+    return registry.getImageFullName(container.image, '__TAG__').replace(/:__TAG__$/, '');
+  }
+
   insertContainerImageBackup(context, container) {
-    const { registry } = context;
-    // Store the Docker-pullable image reference (e.g. "nginx") not the
-    // internal registry-prefixed name (e.g. "hub.public/library/nginx").
-    // Use a sentinel tag to extract just the base name, since
-    // getImageFullName returns "name:tag" and we store tag separately.
-    const baseImageName = registry
-      .getImageFullName(container.image, '__TAG__')
-      .replace(/:__TAG__$/, '');
+    const baseImageName = this.getBackupImageName(context.registry, container);
     backupStore.insertBackup({
       id: crypto.randomUUID(),
       containerId: container.id,
@@ -3563,6 +3711,20 @@ class Docker<
     } catch {
       // The reference no longer resolves locally: pin by ID.
     }
+    return this.pinRestoreRuntimeConfig(
+      dockerApi,
+      originalContainerSpec,
+      originalImageId,
+      logContainer,
+    );
+  }
+
+  private async pinRestoreRuntimeConfig(
+    dockerApi,
+    originalContainerSpec,
+    originalImageId: string,
+    logContainer,
+  ) {
     const runtimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
       dockerApi,
       originalContainerSpec,
@@ -3591,17 +3753,39 @@ class Docker<
   ) {
     const image: string = spec.Config.Image;
     // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
-    await Docker.prototype.recreateContainer.call(
-      this,
-      dockerApi,
-      spec,
-      image,
-      container,
-      logContainer,
-      undefined,
-      await this.resolveRestoreRuntimeConfig(dockerApi, spec, image, logContainer),
-      inlineConfigs,
-    );
+    const recreate = (runtimeConfig?: RuntimeConfigOptions, requiredImageId?: string) =>
+      Docker.prototype.recreateContainer.call(
+        this,
+        dockerApi,
+        spec,
+        image,
+        container,
+        logContainer,
+        undefined,
+        runtimeConfig,
+        inlineConfigs,
+        requiredImageId,
+      );
+    const pinned = await this.resolveRestoreRuntimeConfig(dockerApi, spec, image, logContainer);
+    try {
+      // Unpinned, the tag named the captured image a moment ago. A digest cannot move.
+      await recreate(pinned, pinned || image.includes('@') ? undefined : spec.Image);
+    } catch (error: unknown) {
+      if (!(error instanceof CreatedImageMismatchError)) {
+        throw error;
+      }
+      const candidate = getCreatedContainerCandidate<{
+        remove: (options: object) => Promise<unknown>;
+      }>(error)!;
+      try {
+        await candidate.remove({ force: true });
+      } catch (removeError: unknown) {
+        // The caller cleans up what the error carries.
+        attachCreatedContainerCandidate(removeError, candidate);
+        throw removeError;
+      }
+      await recreate(await this.pinRestoreRuntimeConfig(dockerApi, spec, spec.Image, logContainer));
+    }
     await verifyContainerStillRunning({
       container: dockerApi.getContainer(container.name),
       containerName: container.name,

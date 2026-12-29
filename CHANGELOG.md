@@ -72,8 +72,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Auto-rollback keeps watching a container that Drydock recreates during its watch window because a container it shares a network or volumes with was updated or rolled back. A later failure used to go unnoticed.
 - A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image. The service's `post_start` hooks run on the container that's left.
 - A Docker or Docker Compose update whose new container is removed as soon as it exits (`--rm`, `AutoRemove`) now fails and brings the old version back. It was recorded as a success with nothing left running. A Docker action also creates an old `--rm` container again after a failed update, since Docker deletes it when it stops.
+- `PRUNE=true` on the Docker and Docker Compose actions now removes old images. It never removed any before. After an update pulls the new image, every other unused tag of that repository is deleted from the host, except the rollback backups of containers Drydock watches there. Nothing a running or stopped container uses is touched.
 - Cancelling a Docker Compose update while its image is pulling now stops it before the container is touched, and the compose file is put back. It used to carry on and recreate the container.
 - A new version is no longer held back when you cancel its update, or when an interrupted update is restored before that version started. It was recorded as rolled back, so auto-updates skipped it.
 - A failed update on an agent now keeps the agent's reason on the controller. The operation could end with no reason, and the failure notification just said "Update failed".
@@ -119,6 +121,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Rolling back a container no longer goes through an action that's in dry-run mode, which rewrote the Compose file and reported success while the container stayed on the new version, or really rolled back with a Docker action. It uses a live action, or answers 409 when there's none.
 - A manual Compose update that overrides a snooze, maturity or skip hold is now applied. If there is nothing to apply it fails with an error instead of staying queued.
 - Docker, Docker Compose and Portainer actions in digest mode try again after an update was refused or failed.
+- When a Docker socket proxy hides a value Drydock needs, it now refuses the update or rollback and names the fields, instead of recreating the container with `<redacted>` in its settings.
+- An update that keeps failing no longer saves the same rollback backup again on every try, which pushed out the older versions you could roll back to.
 - With the relative security gate on, an update no longer passes when one of the scanners failed on the new image. Agents run their own gate, so upgrade them too.
 - A failed scan keeps the earlier findings for the same image for up to seven days and shows the failure. A container whose first scan failed shows as Not scanned instead of Clean, and scan digests count failed scans separately.
 - The Scan and Recheck buttons, the watch-all and single container webhooks and registry push webhooks now report a failed scan or registry check instead of success.

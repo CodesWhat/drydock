@@ -92,6 +92,7 @@ La [guía de inicio rápido](https://getdrydock.com/docs/quickstart) también cu
 - **Deshace actualizaciones.** Guarda una copia de la imagen anterior. Con `dd.rollback.auto=true`, la restaura si falla la comprobación de estado.
 - **Bloquea imágenes inseguras.** [Configure un escáner](https://getdrydock.com/docs/configuration/security) y Grype o Trivy analizará primero la imagen nueva. También puede comprobar firmas de cosign y exportar un SBOM.
 - **Sigue sus reglas.** Filtre etiquetas con regex, espere a que una versión tenga unos días o limite las actualizaciones automáticas a una ventana de mantenimiento.
+- **Vigila tus GPU.** Lee el uso, la memoria, la temperatura y el consumo desde exportadores de GPU NVIDIA y AMD, y puede avisarte cuando una GPU se calienta o se llena.
 - **Cubre hosts remotos.** Los agentes informan a un único panel, y [Portwing](https://github.com/CodesWhat/portwing) puede iniciar la conexión hacia fuera, sin necesidad de puertos de entrada.
 - **Se adapta a su entorno.** API REST, webhooks, métricas de Prometheus, Home Assistant por MQTT, OIDC, inicio de sesión en dos pasos y una interfaz en 17 idiomas.
 
@@ -124,7 +125,7 @@ La [guía de inicio rápido](https://getdrydock.com/docs/quickstart) también cu
 | --- | --- | --- |
 | **v1.8** | Estable | Almacén SQLite, cola de aprobación, `drydock.yml`, políticas de grupo, claves de API, inicio de sesión en dos pasos |
 | **v1.9** | Estable | Cuentas de usuario y roles, alertas de estado, horas de silencio, herramientas de migración desde WUD y Watchtower, más proveedores |
-| **v1.10** | En desarrollo | [Creación de imágenes](https://github.com/CodesWhat/drydock/discussions/1460), Explorador de volúmenes, gráfico de red, [dependencias entre hosts](https://github.com/CodesWhat/drydock/discussions/219), [etiquetas de Compose en archivos env](https://github.com/CodesWhat/drydock/discussions/1831), [filtros de búsqueda de contenedores](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | En desarrollo | [Creación de imágenes](https://github.com/CodesWhat/drydock/discussions/1460), explorador de volúmenes, gráfico de red, monitorización de GPU, [dependencias entre hosts](https://github.com/CodesWhat/drydock/discussions/219), [etiquetas de Compose en archivos env](https://github.com/CodesWhat/drydock/discussions/1831), [filtros de búsqueda de contenedores](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planificado | Watchers para Swarm y Kubernetes, terminal web, LDAP/AD |
 
 Esta hoja de ruta cubre el próximo año, hasta octubre de 2027. Todas las versiones están en [`CHANGELOG.md`](CHANGELOG.md) y en la [página de versiones](https://github.com/CodesWhat/drydock/releases).
