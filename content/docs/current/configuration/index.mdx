@@ -93,11 +93,12 @@ services:
 
   # drydock self tracking :)
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /opt/drydock/store:/store
+      # Already keep the store in a host folder? Leave that mount as it is.
+      - drydock-store:/store
     # The image includes a built-in HEALTHCHECK — no override needed.
     # If you need custom intervals, use the built-in binary. It reads the
     # port and enabled env vars itself, so no shell or argument is needed:
@@ -108,8 +109,11 @@ services:
       retries: 3
       start_period: 10s
     labels:
-      - 'dd.tag.include=^1\.9\.\d+$$'
+      - 'dd.tag.include=^1\.10\.0-rc\.\d+$$'
       - 'dd.link.template=https://github.com/orgs/CodesWhat/packages/container/package/drydock'
+
+volumes:
+  drydock-store:
 ```
 
 ## Secret management

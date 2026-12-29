@@ -155,7 +155,7 @@ test("hero links stable first and keeps the migration warning on the RC quick st
   assert.match(hero, /STABLE_DOCS_ROOT\}\/quickstart[\s\S]+DOCS_ROOT\}\/quickstart/);
   assert.match(hero, /version\.includes\("-rc\."\)[\s\S]+Test v\{SITE_CONFIG\.version\}/);
   assert.match(read("../../../content/docs/current/quickstart/index.mdx"), /upgrade-from-json/);
-  assert.equal(siteConfig.SITE_CONFIG.version, siteConfig.SITE_CONFIG.stableVersion);
+  assert.match(siteConfig.SITE_CONFIG.version, /^1\.10\.0-rc\.\d+$/);
 });
 
 test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cells", () => {
@@ -232,11 +232,11 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
   }
 });
 
-test("v1.10 community work stays separate from the active candidate", async () => {
+test("v1.10 community work is the active testing candidate", async () => {
   const { getRoadmapHead, roadmap } = await import("../src/lib/site-content.ts");
-  const development = roadmap.find((row) => row.version === "v1.10");
-  assert.equal(development.status, "planned");
-  assert.notEqual(getRoadmapHead(), development);
+  const development = roadmap.find((row) => row.version === "v1.10.0-rc.1");
+  assert.equal(development.status, "next");
+  assert.equal(getRoadmapHead(), development);
   const items = development.items.join(" ");
   assert.match(items, /cross-host dependency/i);
   assert.match(items, /stage shared Compose image tags/i);

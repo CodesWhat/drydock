@@ -215,12 +215,11 @@ test('v1.7 archive preserves the promoted rc.7 source with exact release and cre
   assert.ok(!config.includes('!content/docs/v1.7-errata.json'));
 });
 
-test('v1.8 archive preserves the published v1.8.0 GA docs with exact errata', () => {
-  const record = JSON.parse(readFileSync('content/docs/v1.8-provenance.json', 'utf8'));
-  const root = 'content/docs/v1.8';
-  assert.equal(record.version, 'v1.8');
-  assert.equal(record.sourceTag, 'v1.8.0');
-  assert.equal(git('rev-parse', `${record.sourceTag}^{commit}`), record.sourceCommit);
+// Shared by the lines archived from a single source commit: the snapshot must be that
+// commit's docs plus the recorded errata, and a generated GA changelog.
+function assertArchiveMatchesSource(version, record) {
+  const root = `content/docs/${version}`;
+  assert.equal(record.version, version);
   assert.equal(
     git('rev-parse', `${record.sourceCommit}:content/docs/current`),
     record.sourceDocsTree,
@@ -240,7 +239,7 @@ test('v1.8 archive preserves the published v1.8.0 GA docs with exact errata', ()
     listFiles(root).map((path) => relative(root, path)),
     [...sourceFiles.map(([path]) => path), 'changelog/index.mdx'].sort(),
   );
-  const errata = JSON.parse(readFileSync('content/docs/v1.8-errata.json', 'utf8'));
+  const errata = JSON.parse(readFileSync(`content/docs/${version}-errata.json`, 'utf8'));
   const sourcePaths = new Set(sourceFiles.map(([path]) => path));
   for (const { path } of errata.changes) {
     assert.ok(sourcePaths.has(path), path);
@@ -257,7 +256,9 @@ test('v1.8 archive preserves the published v1.8.0 GA docs with exact errata', ()
     }
     assert.equal(
       readFileSync(join(root, path), 'utf8'),
-      lines.join('').replaceAll(errata.imagePin.from, errata.imagePin.to),
+      errata.imagePin
+        ? lines.join('').replaceAll(errata.imagePin.from, errata.imagePin.to)
+        : lines.join(''),
       path,
     );
   }
@@ -267,5 +268,28 @@ test('v1.8 archive preserves the published v1.8.0 GA docs with exact errata', ()
     createHash('sha256').update(changelog).digest('hex'),
     record.generatedChangelogSha256,
   );
-  assert.ok(readFileSync('.coderabbit.yaml', 'utf8').includes('    - "!content/docs/v1.8/**"'));
+  assert.ok(
+    readFileSync('.coderabbit.yaml', 'utf8').includes(`    - "!content/docs/${version}/**"`),
+  );
+}
+
+test('v1.8 archive preserves the published v1.8.0 GA docs with exact errata', () => {
+  const record = JSON.parse(readFileSync('content/docs/v1.8-provenance.json', 'utf8'));
+  assert.equal(record.sourceTag, 'v1.8.0');
+  assert.equal(git('rev-parse', `${record.sourceTag}^{commit}`), record.sourceCommit);
+  assertArchiveMatchesSource('v1.8', record);
+});
+
+// The v1.9.0 tag still carries release-candidate wording, so the archive is bound to
+// the main commit with the GA wording instead of a tag.
+test('v1.9 archive preserves the v1.9.0 GA docs from main with exact errata', () => {
+  const record = JSON.parse(readFileSync('content/docs/v1.9-provenance.json', 'utf8'));
+  assert.equal(record.sourceTag, undefined);
+  assert.equal(record.releaseTag, 'v1.9.0');
+  assert.ok(git('rev-parse', '--verify', `refs/tags/${record.releaseTag}^{commit}`));
+  assert.equal(
+    JSON.parse(git('show', `${record.sourceCommit}:package.json`)).version,
+    record.releaseTag.slice(1),
+  );
+  assertArchiveMatchesSource('v1.9', record);
 });

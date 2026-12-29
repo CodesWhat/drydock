@@ -1,6 +1,6 @@
 {
   "name": "drydock-app",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Drydock backend — Docker container update manager",
   "engines": {
     "node": ">=24.0.0"

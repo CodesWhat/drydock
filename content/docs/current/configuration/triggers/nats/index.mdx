@@ -42,7 +42,7 @@ Credentials are tried in this order: user and password, then token, then NKey. O
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_NATS_BUS_SERVERS=nats://nats.local:4222
@@ -60,7 +60,7 @@ docker run \
   -e DD_NOTIFICATION_NATS_BUS_USER="drydock" \
   -e DD_NOTIFICATION_NATS_BUS_PASSWORD="your-password" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>

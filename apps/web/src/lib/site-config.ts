@@ -15,7 +15,7 @@ export type AuroraPalette = "ember" | "ocean" | "violet" | "forest" | "mono";
 
 const releases = {
   /** Current release version shown in the hero badge. */
-  version: "1.9.0",
+  version: "1.10.0-rc.1",
   /** Latest stable release, shown next to the RC in the hero. */
   stableVersion: "1.9.0",
 } as const;

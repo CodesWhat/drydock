@@ -5,7 +5,19 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** v1.9.0 is the latest stable release. Read [storage migration](/docs/configuration/storage#upgrade-from-json) before upgrading.</Callout>
+<Callout type="warn">**Current release status:** [v1.9.0](/docs/v1.9/updates) is the latest stable release. v1.10.0-rc.1 is the first opt-in testing candidate of the v1.10 line. It begins its own soak when published; it is not v1.10 GA.</Callout>
+
+## v1.10.0-rc.1 Highlights - December 29, 2026
+
+<Callout type="warn">**Testing candidate, not v1.10 GA.** Back up the complete store directory before upgrading from v1.9. 1.10 applies store schema migrations 22 to 28 on first start, and v1.9 refuses a database with a newer schema, so downgrading needs the pre-upgrade backup. See [storage migration](/docs/configuration/storage#upgrade-from-json).</Callout>
+
+- **Image builds.** Admins can build images from a Dockerfile or an HTTPS Git repository after setting `DD_SERVER_FEATURE_IMAGEBUILDS=true`, then push the result or recreate containers from it. See [image builds](/docs/api/builds).
+- **Network graph, volume browser and GPU monitoring.** Containers have a network view, an admin API lists and downloads Docker volumes on local watchers, and NVIDIA and AMD GPU exporters feed utilization, memory, temperature and power readings with alerts.
+- **Updates.** Opt-in auto-heal restarts unhealthy containers. Compose tags that come from an env file can be previewed and staged, and cross-host dependency references are available as an experimental opt-in.
+- **Containers search.** Search suggests fields and values as you type, with removable filter chips.
+- **Sign-in and access.** OIDC back-channel logout, and API keys that operators can manage and that can be limited to agents, watchers or groups.
+- **Hardened image.** Each release also gets an opt-in `-hardened` tag. See the [Hardened Image guide](/docs/guides/hardened-image).
+- Every change is listed in the [changelog](/docs/changelog). For production, use [v1.9.0](/docs/v1.9/updates).
 
 ## v1.9.0 Highlights - December 27, 2026
 

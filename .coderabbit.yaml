@@ -81,6 +81,7 @@ reviews:
     # scripts/release-docs-archive.test.mjs. Review the manifest and contract.
     - "!content/docs/v1.7/**"
     - "!content/docs/v1.8/**"
+    - "!content/docs/v1.9/**"
     - "!content/docs/v1.6/**"
 
   path_instructions:

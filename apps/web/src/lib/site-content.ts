@@ -401,18 +401,17 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.10",
-    title: "Workload tools (in development)",
-    status: "planned",
+    version: "v1.10.0-rc.1",
+    title: "Workload tools (RC, testing only)",
+    status: "next",
     dotColor:
-      "border-rose-400 bg-rose-50 text-rose-500 dark:border-rose-500 dark:bg-rose-950 dark:text-rose-400",
+      "border-orange-400 bg-orange-50 text-orange-500 dark:border-orange-500 dark:bg-orange-950 dark:text-orange-400",
     items: [
-      "Image builds",
-      "Volume browser",
-      "Network graph",
-      "Experimental cross-host dependency updates and restarts (opt-in)",
-      "Preview and stage shared Compose image tags in an env file without redeploying",
-      "Containers search with autocomplete and removable filter chips",
+      "Landed: image builds",
+      "Landed: volume browser API, network graph and GPU monitoring",
+      "Landed: experimental cross-host dependency updates and restarts (opt-in)",
+      "Landed: preview and stage shared Compose image tags in an env file without redeploying",
+      "Landed: Containers search with autocomplete and removable filter chips",
     ],
   },
   {

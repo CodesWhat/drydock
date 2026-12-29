@@ -52,12 +52,12 @@ test('dependency label guidance states the supported host boundary', () => {
   assert.match(section, /cross-host.*not supported/iu);
 });
 
-test('the roadmap links the community requests v1.10 is building', () => {
+test('the roadmap links the community requests in v1.10', () => {
   const section = readFileSync('README.md', 'utf8').split('id="roadmap"')[1]?.split('<h2')[0];
   const row = section?.split('\n').find((line) => line.startsWith('| **v1.10**'));
   assert.ok(
-    row?.includes('In development'),
-    'unfinished requests must not be described as shipped',
+    row?.includes('Release candidate'),
+    'requests in a release candidate must not be described as released',
   );
   for (const number of [219, 1502, 1831]) {
     assert.ok(row.includes(`/discussions/${number}`), `missing discussion ${number}`);

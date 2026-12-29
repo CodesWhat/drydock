@@ -79,9 +79,18 @@ test("v1.9 roadmap identifies the promoted release", () => {
   assert.match(milestone, /status: "released"/);
 });
 
-test("roadmap HEAD follows GA while retaining older releases", () => {
+test("v1.10 roadmap identifies an opt-in candidate without claiming GA", () => {
+  const milestone = siteContent.match(/version: "v1\.10\.0-rc\.1",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  assert.ok(milestone, "v1.10 must have a roadmap entry");
+  assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
+  assert.match(milestone, /Landed:.*image builds/);
+  assert.match(milestone, /Landed:.*network graph/);
+  assert.doesNotMatch(milestone, /status: "released"/);
+});
+
+test("roadmap HEAD follows the active RC while retaining older releases", () => {
   assert.equal(typeof marketing.getRoadmapHead, "function");
-  assert.equal(marketing.getRoadmapHead().version, "v1.9.0");
+  assert.equal(marketing.getRoadmapHead().version, "v1.10.0-rc.1");
   assert.equal(marketing.roadmap.find((item) => item.version === "v1.7.0").status, "released");
   assert.equal(
     marketing.getRoadmapHead(marketing.roadmap.filter((item) => item.status === "released"))
@@ -157,7 +166,7 @@ test("Arcane comparison lists all seven API key scopes", () => {
 test("roadmap lists v1.8.2 and matches the README rows for v1.10 and v2.0+", () => {
   const titled = Object.fromEntries(marketing.roadmap.map((item) => [item.version, item]));
   assert.match(titled["v1.8.2"].title, /GA 2026-12-27/);
-  const next = titled["v1.10"].items.join("\n");
+  const next = titled["v1.10.0-rc.1"].items.join("\n");
   for (const phrase of [
     /image builds/i,
     /volume browser/i,
