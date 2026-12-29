@@ -29,7 +29,7 @@ test("docs search opens from the 404 page", async ({ page, diagnostics }) => {
 });
 
 test("a failed docs search shows the error and nothing under it", async ({ page, diagnostics }) => {
-  diagnostics.ignoreConsole(/Failed to load resource|ERR_FAILED|blocked|TypeError/i);
+  diagnostics.ignoreConsole(/^console\.error: Failed to load resource/);
   await page.route("**/api/search**", (route) => route.abort());
   await page.goto("/docs");
   await page.locator("[data-search-full]").first().click();
