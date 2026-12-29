@@ -87,8 +87,8 @@
       "snoozeUntil": "推迟至",
       "unsnooze": "取消推迟",
       "maturityGroup": "成熟度",
-      "allowNewMature": "允许新的 + 成熟",
-      "matureOnly": "仅成熟",
+      "allowNewMature": "允许新版本和成熟版本",
+      "matureOnly": "仅成熟版本",
       "applyMaturity": "应用成熟度",
       "clearMaturity": "清除成熟度",
       "resetGroup": "重置",
@@ -148,7 +148,7 @@
       "notificationSkipAt": "最近一次跳过 {date}",
       "backupsRollback": "备份与回滚",
       "rollingBack": "回滚中...",
-      "rollbackLatest": "回滚到最新",
+      "rollbackLatest": "回滚到最新备份",
       "loadingBackups": "正在加载备份...",
       "rollingButton": "回滚中...",
       "useButton": "使用",
@@ -516,7 +516,7 @@
     },
     "suggestedTag": {
       "badgeText": "建议",
-      "tooltip": "可用的最佳稳定 semver 标签 — 建议固定使用",
+      "tooltip": "可用的最佳稳定 semver 标签 — 建议固定到该标签",
       "tooltipWithTag": "建议：{tag}\n{hint}"
     },
     "baseImageUpdate": {

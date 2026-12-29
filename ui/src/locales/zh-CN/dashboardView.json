@@ -15,7 +15,7 @@
       "compact": "移除空行",
       "title": "小部件",
       "closePanel": "关闭面板",
-      "resetToDefault": "重置为默认"
+      "resetToDefault": "恢复默认"
     },
     "confirm": {
       "updateContainer": {
@@ -68,11 +68,11 @@
     },
     "resourceUsage": {
       "title": "资源使用",
-      "totalUsage": "总使用量（监视 {watched} 个）",
+      "totalUsage": "总使用量（监视 {watched} 个容器）",
       "cpu": "平均 CPU",
       "memory": "内存",
       "topCpu": "CPU 最高",
-      "topMemory": "内存最高",
+      "topMemory": "内存占用最高",
       "noCpuData": "无实时 CPU 数据",
       "noMemoryData": "无实时内存数据",
       "high": "使用率高",
