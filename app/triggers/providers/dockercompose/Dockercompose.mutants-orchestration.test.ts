@@ -512,8 +512,11 @@ describe('Dockercompose mutation hardening: batch entry points and update orches
 
     test('skips prune and backup in dry-run and says so', async () => {
       trigger.configuration.dryrun = true;
+      await trigger.runPreUpdateHook(container, { hookPre: 'echo before' }, mockLog);
       await trigger.runPreRuntimeUpdateLifecycle({}, container, mockLog, {});
-      expect(mockLog.info).toHaveBeenCalledWith('Skip prune/backup in compose dry-run mode');
+      expect(mockLog.info).toHaveBeenCalledWith(
+        'Skip pre-update hook, backup and prune because dry-run mode is enabled',
+      );
     });
   });
 

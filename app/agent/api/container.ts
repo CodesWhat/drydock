@@ -8,6 +8,7 @@ import {
   MAX_CONTAINER_LOG_DOWNLOAD_BYTES,
   MAX_CONTAINER_LOG_DOWNLOAD_LINES,
 } from '../../api/container/logs.js';
+import { parseBooleanQueryParam } from '../../api/container/request-helpers.js';
 import { sendErrorResponse } from '../../api/error-response.js';
 import { getServerConfiguration } from '../../configuration/index.js';
 import logger from '../../log/index.js';
@@ -67,6 +68,8 @@ export async function getContainerLogs(req: Request, res: Response) {
   );
   const since = Number.parseInt(req.query.since as string, 10) || 0;
   const timestamps = req.query.timestamps !== 'false';
+  const stdout = parseBooleanQueryParam(req.query.stdout, true);
+  const stderr = parseBooleanQueryParam(req.query.stderr, true);
 
   const watcherId = `docker.${container.watcher}`;
   const watcher = registry.getState().watcher[watcherId] as AgentDockerWatcher | undefined;
@@ -83,7 +86,7 @@ export async function getContainerLogs(req: Request, res: Response) {
     const logsBuffer = await getBoundedLocalDockerLogs(
       watcher.dockerApi.getContainer(container.name),
       container.name,
-      { stdout: true, stderr: true, tail, since, timestamps, follow: false },
+      { stdout, stderr, tail, since, timestamps, follow: false },
       abortController.signal,
     );
     if (Buffer.byteLength(logsBuffer) > MAX_CONTAINER_LOG_DOWNLOAD_BYTES) {

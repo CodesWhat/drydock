@@ -514,7 +514,8 @@ export const openApiPaths = {
         'Counts finished update operations per UTC day over the last 7, 30 or 90 days, ' +
         'zero-filled so every day is present. succeeded counts as applied, failed as failed ' +
         'and rolled-back as rolledBack. Queued, in-progress, expired and skipped-dependency ' +
-        'operations are not counted. Operations run by agents are included. ' +
+        'operations are not counted, and neither are dry runs and staged writes, which ' +
+        'replace no container. Operations run by agents are included. ' +
         'by=agent adds a per-agent total.',
       operationId: 'getOperationsSummary',
       parameters: [

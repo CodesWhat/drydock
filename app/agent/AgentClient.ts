@@ -3791,7 +3791,13 @@ export class AgentClient {
 
   async getContainerLogs(
     containerId: string,
-    options: { tail: number; since: number; timestamps: boolean },
+    options: {
+      tail: number;
+      since: number;
+      timestamps: boolean;
+      stdout?: boolean;
+      stderr?: boolean;
+    },
   ) {
     if (this.edgeAdapter) {
       // Punch-list #5 (resolved): forward `timestamps` over the edge path so a
@@ -3808,7 +3814,9 @@ export class AgentClient {
       });
     }
     try {
-      const target = `/api/containers/${encodeURIComponent(containerId)}/logs?tail=${options.tail}&since=${options.since}&timestamps=${options.timestamps}`;
+      // Both streams are the agent's default, so only a stream left out is sent.
+      const streamFilters = `${options.stdout === false ? '&stdout=false' : ''}${options.stderr === false ? '&stderr=false' : ''}`;
+      const target = `/api/containers/${encodeURIComponent(containerId)}/logs?tail=${options.tail}&since=${options.since}&timestamps=${options.timestamps}${streamFilters}`;
       const response = await axios.get(
         `${this.baseUrl}${target}`,
         this.buildRequestConfig('GET', target),

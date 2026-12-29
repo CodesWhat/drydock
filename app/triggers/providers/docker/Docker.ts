@@ -989,7 +989,7 @@ class Docker<
         getRollbackConfig: updateLifecycleCallbacks.getRollbackConfig,
         maybeStartAutoRollbackMonitor: updateLifecycleCallbacks.maybeStartAutoRollbackMonitor,
         pruneOldBackups: (container, backupCount) =>
-          backupStore.pruneOldBackups(this.resolveContainerBackupScope(container), backupCount),
+          this.pruneContainerBackups(container, backupCount),
         getBackupCount: () => this.configuration?.backupcount,
       },
       telemetry: {
@@ -2526,7 +2526,12 @@ class Docker<
     return this.hookExecutor.getHookFailureDetails(prefix, hookResult, hookTimeout);
   }
 
+  /** Every update runs this ahead of the backup and prune, so a dry run is reported here. */
   async runPreUpdateHook(container, hookConfig, logContainer) {
+    if (this.configuration.dryrun) {
+      logContainer.info('Skip pre-update hook, backup and prune because dry-run mode is enabled');
+      return;
+    }
     await this.hookExecutor.runPreUpdateHook(container, hookConfig, logContainer);
   }
 
@@ -3494,6 +3499,14 @@ class Docker<
     return createContainerBackupScope(container);
   }
 
+  /** Drop the backup rows beyond the retention count. A dry run deletes none. */
+  pruneContainerBackups(container, backupCount: number | undefined) {
+    if (this.configuration.dryrun) {
+      return;
+    }
+    backupStore.pruneOldBackups(this.resolveContainerBackupScope(container), backupCount);
+  }
+
   /**
    * A compose file this trigger changed that no longer matches a container
    * recovery left on its old image. Only the compose trigger changes one first.
@@ -3507,6 +3520,9 @@ class Docker<
   }
 
   async runPreRuntimeUpdateLifecycle(context, container, logContainer, _runtimeContext?: unknown) {
+    if (this.configuration.dryrun) {
+      return;
+    }
     const { dockerApi, registry, keepImageIds } = context;
 
     if (this.configuration.prune) {
@@ -3756,7 +3772,10 @@ class Docker<
       async () => {
         // The update replaces the container a health or liveness monitor is
         // watching; a rollback queued behind this lock would undo this update.
-        cancelRollbackMonitor(container);
+        // A dry run replaces nothing, so the monitor keeps watching.
+        if (!this.configuration.dryrun) {
+          cancelRollbackMonitor(container);
+        }
         const requestedOperationId = getRequestedOperationId(container, runtimeContext);
         try {
           const lifecycleResult: unknown = await this.updateLifecycleExecutor.run(
@@ -3957,10 +3976,7 @@ class Docker<
       }
     };
     const pruneOldBackups = () =>
-      backupStore.pruneOldBackups(
-        this.resolveContainerBackupScope(container),
-        this.configuration.backupcount,
-      );
+      this.pruneContainerBackups(container, this.configuration.backupcount);
 
     // Run under the update lock: a later recreation must not replace the container
     // between the hook, the monitor and the prune.

@@ -90,7 +90,7 @@ When `status` is one of the terminal values (`succeeded`, `rolled-back`, `failed
 
 ## Dry-run mode
 
-When `DD_ACTION_DOCKER_{trigger_name}_DRYRUN=true` (or the Docker Compose action's `DRYRUN`), the self-update is logged but not executed. The new image is pulled ahead of time and the pre-update hook still runs, but no container replacement occurs. The full-screen overlay is not shown in dry-run mode.
+When `DD_ACTION_DOCKER_{trigger_name}_DRYRUN=true` (or the Docker Compose action's `DRYRUN`), the self-update is logged but not executed. The new image is pulled and checked ahead of time, but the pre-update hook doesn't run and the container isn't replaced. The full-screen overlay is not shown in dry-run mode.
 
 ## TCP deployments (socket proxy)
 

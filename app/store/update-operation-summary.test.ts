@@ -13,6 +13,7 @@ function insertRow(options: {
   completedAt?: string | null;
   updatedAt?: string;
   agent?: string | null;
+  phase?: string;
 }) {
   sequence += 1;
   const completedAt =
@@ -21,12 +22,13 @@ function insertRow(options: {
     .prepare(
       `INSERT INTO update_operations
         (id, container_name, status, phase, agent, created_at, updated_at, completed_at)
-       VALUES (?, ?, ?, 'succeeded', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       `op-${sequence}`,
       `container-${sequence}`,
       options.status,
+      options.phase ?? 'succeeded',
       options.agent ?? null,
       '2026-01-01T00:00:00.000Z',
       options.updatedAt ?? completedAt ?? '2026-12-15T08:00:00.000Z',
@@ -96,6 +98,27 @@ describe('getOperationOutcomeSummary', () => {
       rolledBack: 1,
     });
     expect(summary.totals).toStrictEqual({ applied: 2, failed: 1, rolledBack: 2 });
+  });
+
+  test('leaves dry runs and staged writes out, since neither replaced a container', () => {
+    insertRow({ status: 'succeeded' });
+    insertRow({ status: 'succeeded', phase: 'recovered-active' });
+    insertRow({ status: 'succeeded', phase: 'dryrun' });
+    insertRow({ status: 'succeeded', phase: 'staged', agent: 'edge-1' });
+
+    const summary = updateOperation.getOperationOutcomeSummary('7d', {
+      nowMs: NOW_MS,
+      byAgent: true,
+    });
+
+    expect(summary.totals).toStrictEqual({ applied: 2, failed: 0, rolledBack: 0 });
+    expect(summary.days.at(-1)).toStrictEqual({
+      date: '2026-12-15',
+      applied: 2,
+      failed: 0,
+      rolledBack: 0,
+    });
+    expect(summary.agents).toStrictEqual([{ agent: null, applied: 2, failed: 0, rolledBack: 0 }]);
   });
 
   test('ignores queued, in-progress, expired and skipped-dependency operations', () => {

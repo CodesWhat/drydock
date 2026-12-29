@@ -389,6 +389,8 @@ async function handleAgentContainerLogs({
       tail: query.tail,
       since: query.since,
       timestamps: query.timestamps,
+      stdout: query.stdout,
+      stderr: query.stderr,
     });
     const logs = getAgentLogPayload(result);
     if (isLogPayloadTooLarge(logs)) {

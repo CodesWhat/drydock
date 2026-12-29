@@ -1380,10 +1380,6 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     if (container.updateKind?.kind !== 'tag') {
       throw new Error('Portainer provider only supports tag updates');
     }
-    if (this.configuration.dryrun) {
-      logContainer.info('Skip prune/backup in Portainer dry-run mode');
-      return;
-    }
     await super.runPreRuntimeUpdateLifecycle(context, container, logContainer, runtimeContext);
   }
 

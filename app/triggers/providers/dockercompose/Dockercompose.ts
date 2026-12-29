@@ -2643,17 +2643,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   /**
-   * Keep compose dry-run side-effect free: no prune and no backup records.
-   */
-  async runPreRuntimeUpdateLifecycle(context, container, logContainer, _composeContext) {
-    if (this.configuration.dryrun) {
-      logContainer.info('Skip prune/backup in compose dry-run mode');
-      return;
-    }
-    await super.runPreRuntimeUpdateLifecycle(context, container, logContainer, _composeContext);
-  }
-
-  /**
    * Self-update for compose-managed Drydock service. Delegate to the parent
    * self-update transition so the helper container can enforce startup/health
    * gates and rollback before retiring the old process.
@@ -5576,10 +5565,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       logContainer.warn(
         `Do not refresh compose service ${service} from ${composeFile} because dry-run mode is enabled`,
       );
-      if (postPullHook) {
-        await postPullHook(getRequestedOperationId(container, options.runtimeContext) ?? '');
+      // An update lifecycle passes the hook, and its preview still pulls and gates below.
+      if (!postPullHook) {
+        return;
       }
-      return;
     }
 
     const runtimeContext = options.runtimeContext || {};
@@ -5722,6 +5711,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       } else {
         await postPullHook(operationId);
       }
+    }
+    if (this.configuration.dryrun) {
+      return;
     }
     if (forceRecreate) {
       logContainer.debug(
