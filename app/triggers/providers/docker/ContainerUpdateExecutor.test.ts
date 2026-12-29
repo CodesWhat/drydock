@@ -1404,7 +1404,7 @@ describe('ContainerUpdateExecutor', () => {
       oldName: 'web',
       tempName: 'web-old-1',
       oldContainerWasRunning: false,
-      oldContainerStopped: false,
+      oldContainerStopped: true,
       fromVersion: '1.0.0',
       toVersion: '1.0.1',
     };
@@ -2769,6 +2769,9 @@ describe('ContainerUpdateExecutor', () => {
       status: 'failed',
       phase: 'queued',
       lastError: 'Marked failed after exceeding active update TTL',
+      batchId: 'batch-1',
+      queuePosition: 2,
+      queueTotal: 3,
     };
     mockGetOperationById.mockImplementation(() => existingOperation);
     mockReopenTerminalOperation.mockImplementation((_id, patch) => {
@@ -2796,6 +2799,9 @@ describe('ContainerUpdateExecutor', () => {
       expect.objectContaining({
         status: 'in-progress',
         phase: 'pulling',
+        batchId: 'batch-1',
+        queuePosition: 2,
+        queueTotal: 3,
       }),
     );
     expect(mockUpdateOperation).toHaveBeenCalledWith(
@@ -3960,7 +3966,7 @@ describe('ContainerUpdateExecutor', () => {
         oldName: 'web',
         tempName: 'web-old-12345',
         oldContainerWasRunning: false,
-        oldContainerStopped: false,
+        oldContainerStopped: true,
         rollbackReason: 'start_new_failed',
         lastError: 'container exited with code 1',
       };

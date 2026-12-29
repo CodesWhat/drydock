@@ -202,6 +202,8 @@ type RecoveryContext = {
   pending: PendingContainerUpdateOperation;
   container: ContainerForUpdate;
   logContainer: ContainerUpdateLogger;
+  /** The replacement was seen not to have been started, which the row cannot say. */
+  replacementNeverStarted?: boolean;
 };
 
 type InspectedContainer = { container: DockerContainerHandle; inspection: ContainerInspection };
@@ -412,8 +414,8 @@ export type ReplacementProgress = {
 type RestoreOptions = {
   /** How long the restored container has to stay up. */
   graceMs?: number;
-  /** How long a running container is left before it is taken to be staying up. */
-  settleMs?: number;
+  /** The longest to wait first for a stop that got no answer to take the container down. */
+  stopWaitMs?: number;
   /** Runs once the old container has been started again, before it is watched. */
   afterStart?: () => Promise<void>;
 };
@@ -679,8 +681,8 @@ const MAX_DEFERRED_RECONCILIATION_ATTEMPTS = 180;
 const ROLLBACK_SETTLE_MS = 2_000;
 /** Docker's stop grace period when the container sets none. */
 const DEFAULT_STOP_GRACE_SECONDS = 10;
-/** The most a rollback waits inline for a stop it got no answer to. */
-const MAX_STOP_GRACE_WAIT_MS = 60_000;
+/** A sanity cap on waiting inline for a stop that got no answer. */
+const MAX_STOP_GRACE_WAIT_MS = 600_000;
 /** Phases written before the replacement is ever started. */
 const BEFORE_START_PHASES = new Set(['renamed', 'new-created']);
 /** Phases in which the replacement had not been started yet. */
@@ -776,6 +778,9 @@ class ContainerUpdateExecutor {
   /** What a deferred update pulled, which its operation row does not carry. */
   private readonly deferredPulledImages = new Map<string, string>();
 
+  /** What the deferred reconciliation runs if it has to start the old container. */
+  private readonly deferredPostStartHooks = new Map<string, () => Promise<void>>();
+
   constructor(options: ContainerUpdateExecutorConstructorOptions) {
     const dependencies = resolveFunctionDependencies<ContainerUpdateExecutorDependencies>(options, {
       requiredKeys: REQUIRED_CONTAINER_UPDATE_EXECUTOR_DEPENDENCY_KEYS,
@@ -850,6 +855,10 @@ class ContainerUpdateExecutor {
       : this.findPendingContainerOperation(container);
 
     if (!pending) {
+      // Closed by something else, so there is nothing left to finish.
+      if (operationId) {
+        this.forgetDeferred(operationId);
+      }
       return;
     }
 
@@ -863,10 +872,15 @@ class ContainerUpdateExecutor {
       logContainer,
     );
     if (outcome !== 'deferred') {
-      this.deferredSharerRecords.delete(pending.id);
-      this.deferredPulledImages.delete(pending.id);
+      this.forgetDeferred(pending.id);
     }
     return outcome;
+  }
+
+  private forgetDeferred(operationId: string): void {
+    this.deferredSharerRecords.delete(operationId);
+    this.deferredPulledImages.delete(operationId);
+    this.deferredPostStartHooks.delete(operationId);
   }
 
   /** A scheduled reconciliation must never pick up a later update of the same container. */
@@ -1046,7 +1060,12 @@ class ContainerUpdateExecutor {
     }
     if (verdict.action === 'reject') {
       return this.restoreInterruptedUpdate(
-        context,
+        // A start is only recorded once it answered, so Docker is asked too.
+        {
+          ...context,
+          replacementNeverStarted:
+            pending.phase === 'old-stopped' && active.inspection.State?.Status === 'created',
+        },
         temp,
         async () => {
           await this.removeRecoveredReplacement(
@@ -1350,11 +1369,7 @@ class ContainerUpdateExecutor {
     containerName: string,
     start: () => Promise<void>,
     logContainer: ContainerUpdateLogger,
-    {
-      graceMs = this.postStartLivenessGraceMs,
-      settleMs = ROLLBACK_SETTLE_MS,
-      afterStart,
-    }: RestoreOptions = {},
+    { graceMs = this.postStartLivenessGraceMs, stopWaitMs, afterStart }: RestoreOptions = {},
   ): Promise<void> {
     const looksRunning = async () => {
       try {
@@ -1366,10 +1381,13 @@ class ContainerUpdateExecutor {
         return false;
       }
     };
+    if (stopWaitMs !== undefined) {
+      await this.waitForUnansweredStop(handle, stopWaitMs);
+    }
     let running = await looksRunning();
-    if (running) {
+    if (running && stopWaitMs === undefined) {
       // It may be on its way down from the update's own stop.
-      await this.sleep(settleMs);
+      await this.sleep(ROLLBACK_SETTLE_MS);
       running = await looksRunning();
     }
     if (!running) {
@@ -1383,6 +1401,30 @@ class ContainerUpdateExecutor {
     }
     if (!isReplacementUp((await inspectWithDeadline(handle)).State)) {
       throw new Error(`Previous container ${containerName} is not running after the rollback`);
+    }
+  }
+
+  /**
+   * Wait out a stop that got no answer, until the container is seen stopped or gone. A look
+   * that fails says neither, so the wait goes on.
+   */
+  private async waitForUnansweredStop(
+    handle: DockerContainerHandle,
+    waitMs: number,
+  ): Promise<void> {
+    // Looks that are slow to answer count against the wait too.
+    const deadline = Date.now() + waitMs;
+    for (let waited = 0; waited < waitMs && Date.now() < deadline; waited += ROLLBACK_SETTLE_MS) {
+      try {
+        if ((await inspectWithDeadline(handle)).State?.Running !== true) {
+          return;
+        }
+      } catch (error: unknown) {
+        if (this.isContainerNotFoundError(error)) {
+          return;
+        }
+      }
+      await this.sleep(ROLLBACK_SETTLE_MS);
     }
   }
 
@@ -1440,6 +1482,14 @@ class ContainerUpdateExecutor {
           pending.oldName!,
           () => restored.start(),
           logContainer,
+          {
+            afterStart: async () => {
+              const hook = this.deferredPostStartHooks.get(pending.id);
+              // Once, however many checks it takes.
+              this.deferredPostStartHooks.delete(pending.id);
+              await hook?.();
+            },
+          },
         );
       }
     } catch (error: unknown) {
@@ -1478,7 +1528,7 @@ class ContainerUpdateExecutor {
   }
 
   private recordRestored(
-    { pending, container }: RecoveryContext,
+    { pending, container, replacementNeverStarted }: RecoveryContext,
     cause?: string,
     followUp?: string,
   ): void {
@@ -1499,9 +1549,14 @@ class ContainerUpdateExecutor {
         : {}),
       recoveredAt: new Date().toISOString(),
     });
-    // An image ID target is a local build. Its rollback says nothing about the registry
-    // candidate the stored rollback record gates.
-    if (!pending.targetImage || !IMAGE_ID.test(pending.targetImage)) {
+    // A version whose replacement never started has not failed, so nothing holds it back. No
+    // start comes before a stop the row records as done. An image ID target is a local build,
+    // and its rollback says nothing about the registry candidate the stored record gates.
+    if (
+      pending.oldContainerStopped !== false &&
+      !replacementNeverStarted &&
+      (!pending.targetImage || !IMAGE_ID.test(pending.targetImage))
+    ) {
       this.persistRollbackState?.(container, 'rolled-back', {
         reason: pending.rollbackReason ?? '',
         lastError: pending.lastError ?? cause ?? '',
@@ -1892,8 +1947,12 @@ class ContainerUpdateExecutor {
       return undefined;
     }
 
+    // The row keeps its place in its batch. A batch already announced is not announced again.
     return updateOperationStore.reopenTerminalOperation(requestedOperationId, {
       ...operationFields,
+      batchId: existingOperation.batchId,
+      queuePosition: existingOperation.queuePosition,
+      queueTotal: existingOperation.queueTotal,
     })!;
   }
 
@@ -2266,7 +2325,7 @@ class ContainerUpdateExecutor {
   }
 
   /** How long to leave a restored container, with no later check to catch a late stop. */
-  getUnansweredStopSettleMs(spec: ContainerSpecLike): number {
+  getUnansweredStopWaitMs(spec: ContainerSpecLike): number {
     return ROLLBACK_SETTLE_MS + Math.min(getStopGraceMs(spec), MAX_STOP_GRACE_WAIT_MS);
   }
 
@@ -2275,7 +2334,11 @@ class ContainerUpdateExecutor {
    * went: seeing the old container run now does not answer for a stop still on its way.
    */
   deferUnsettledRollback(
-    replacement: ContainerReplacement & { sharerRecord?: SharerRecord; newImage?: string },
+    replacement: ContainerReplacement & {
+      sharerRecord?: SharerRecord;
+      newImage?: string;
+      afterStart?: () => Promise<void>;
+    },
     progress: ReplacementProgress,
     restored: RestoreResult,
     error: unknown,
@@ -2307,7 +2370,14 @@ class ContainerUpdateExecutor {
       oldName,
       sharerRecord,
       newImage,
-    }: { operationId?: string; oldName: string; sharerRecord?: SharerRecord; newImage?: string },
+      afterStart,
+    }: {
+      operationId?: string;
+      oldName: string;
+      sharerRecord?: SharerRecord;
+      newImage?: string;
+      afterStart?: () => Promise<void>;
+    },
     patch: { oldContainerStopped: boolean; rollbackReason: string; lastError: string },
     extraDelayMs = 0,
   ): boolean {
@@ -2329,6 +2399,9 @@ class ContainerUpdateExecutor {
     }
     if (newImage) {
       this.deferredPulledImages.set(operationId, newImage);
+    }
+    if (afterStart) {
+      this.deferredPostStartHooks.set(operationId, afterStart);
     }
     this.scheduleDeferredReconciliation(
       oldName,

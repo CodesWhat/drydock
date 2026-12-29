@@ -3260,23 +3260,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       const isBlocking = !blockingContext || service === blockingContext.service;
       const requestedOperationId = getRequestedOperationId(container, runtimeContext);
 
-      if (requestedOperationId) {
-        const operation = updateOperationStore.getOperationById(requestedOperationId);
-        if (operation?.status !== 'queued' && operation?.status !== 'in-progress') {
-          continue;
-        }
+      const operationId = this.openPreflightOperation(container, service, requestedOperationId);
+      if (!operationId) {
+        continue;
       }
-
-      const operationId =
-        requestedOperationId ??
-        updateOperationStore.insertOperation({
-          containerName: container.name ?? service,
-          containerId: typeof container.id === 'string' ? container.id : undefined,
-          // The failed event is built from this row alone. Without the
-          // snapshot it names a container no notification can be matched to,
-          // where the lifecycle's own failure event carries the container.
-          container: container as Container,
-        }).id;
 
       if (isBlocking) {
         updateOperationStore.markOperationTerminal(operationId, {
@@ -3289,12 +3276,42 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           status: 'skipped-dependency',
           phase: 'skipped-dependency',
           skippedDependencyReason: 'upstream-failed',
+          // The controller is told the status and this text, not the fields above and below.
+          lastError: `Skipped: the update of ${blockingContext?.service} failed (${lastError})`,
           // Stryker disable next-line OptionalChaining: equivalent, this branch only runs when isBlocking is false, which needs a defined blockingContext
           blockingContainerId: blockingContext?.containerId,
           blockingOperationId,
         });
       }
     }
+  }
+
+  /**
+   * The operation a preflight failure closes, or nothing when it has already ended. An agent
+   * has no row for an id its controller sent: it is filed under that id, so that closing it
+   * here reaches the controller's row.
+   */
+  private openPreflightOperation(
+    container: ComposeRuntimeUpdateMapping['container'],
+    service: string,
+    requestedOperationId: string | undefined,
+  ): string | undefined {
+    const operation = requestedOperationId
+      ? updateOperationStore.getOperationById(requestedOperationId)
+      : undefined;
+    if (operation) {
+      const open = operation.status === 'queued' || operation.status === 'in-progress';
+      return open ? requestedOperationId : undefined;
+    }
+    return updateOperationStore.insertOperation({
+      id: requestedOperationId,
+      containerName: container.name ?? service,
+      containerId: typeof container.id === 'string' ? container.id : undefined,
+      // The failed event is built from this row alone. Without the
+      // snapshot it names a container no notification can be matched to,
+      // where the lifecycle's own failure event carries the container.
+      container: container as Container,
+    }).id;
   }
 
   /**
@@ -4922,14 +4939,24 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     container,
     logContainer: { warn: (msg: string) => void },
   ): Promise<void> {
-    await this._pendingPostStartHooks
-      .get(container)
-      ?.run()
-      .catch((error: unknown) => {
-        logContainer.warn(
-          `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
-        );
-      });
+    await this.getRestoredPostStartHook(container, logContainer)?.();
+  }
+
+  /** The hook of the update in progress, for running against the restored container. */
+  private getRestoredPostStartHook(
+    container,
+    logContainer: { warn: (msg: string) => void },
+  ): (() => Promise<void>) | undefined {
+    const hook = this._pendingPostStartHooks.get(container);
+    return (
+      hook &&
+      (() =>
+        hook.run().catch((error: unknown) => {
+          logContainer.warn(
+            `Compose post_start hook for restored ${container.name} failed (${getErrorMessage(error)})`,
+          );
+        }))
+    );
   }
 
   /**
@@ -5406,7 +5433,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         afterStart: () => this.runRestoredPostStartHook(container, logContainer),
         // With no operation to check later, the stop has to land before the container is judged.
         ...(stopUnanswered && !replacement.operationId
-          ? { settleMs: executor.getUnansweredStopSettleMs(replacement.currentContainerSpec) }
+          ? { stopWaitMs: executor.getUnansweredStopWaitMs(replacement.currentContainerSpec) }
           : {}),
       },
     );
@@ -5416,7 +5443,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
     if (
       executor.deferUnsettledRollback(
-        replacement,
+        // The update is over by the time of the later check, so the hook goes with it.
+        { ...replacement, afterStart: this.getRestoredPostStartHook(container, logContainer) },
         progress,
         restored,
         error,

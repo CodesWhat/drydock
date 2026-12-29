@@ -247,6 +247,39 @@ describe('a compose update that would kill a Drydock', () => {
     );
   });
 
+  test('closes the operations a controller sent to an agent that never held them', async () => {
+    const operationIds = new Map([
+      ['nginx-1', 'op-nginx'],
+      ['web-1', 'op-web'],
+      ['redis-1', 'op-redis'],
+    ]);
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+      services: {
+        nginx: { image: 'nginx:1.0.0' },
+        web: { image: 'web:1.0.0' },
+        redis: { image: 'redis:1.0.0' },
+      },
+    });
+
+    await trigger.triggerBatch(
+      [makeService('nginx'), dependsOn(makeService('web'), 'nginx'), makeService('redis')],
+      { operationIds },
+    );
+
+    expect(updateOperationStore.getOperationById('op-nginx')).toMatchObject({
+      containerName: 'nginx',
+      status: 'failed',
+      lastError: expect.stringContaining('would be killed'),
+    });
+    expect(updateOperationStore.getOperationById('op-web')).toMatchObject({
+      containerName: 'web',
+      status: 'skipped-dependency',
+      skippedDependencyReason: 'upstream-failed',
+      blockingOperationId: 'op-nginx',
+      lastError: expect.stringMatching(/^Skipped: the update of nginx failed \(.*would be killed/),
+    });
+  });
+
   test("leaves Drydock's own self update to its helper", async () => {
     vi.spyOn(trigger, 'classifySelfUpdate').mockResolvedValue('current');
     const lifecycle = vi.spyOn(trigger, 'runContainerUpdateLifecycle').mockResolvedValue(true);
