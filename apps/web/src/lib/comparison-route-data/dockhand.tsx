@@ -6,18 +6,19 @@ export const dockhandComparisonRouteData = {
   slug: "dockhand",
   comparisonTable: `
 Project status|Actively maintained|Actively maintained|tie
-Language|Svelte + TypeScript (Bun)|TypeScript|tie
+Language|Svelte + TypeScript (Node.js)|TypeScript|tie
 Web UI|Yes|Yes|tie
 Image update detection|Yes|Yes|tie
+Semver-aware updates|Partial: reports newer tags, advisory only|Yes, can update to the newer tag|self
 Auto-update containers|Yes|Yes (monitor-first)|tie
 Vulnerability scanning|Yes (Safe-Pull Protection)|Yes (Trivy + SBOM + cosign)|tie
-Automatic rollback|No|Yes, on health check failure|self
+Block vulnerable updates|Yes, for auto-updates|Yes, Update Bouncer|tie
+Rollback|Partial: restores the old container when a recreate fails|Yes, also on a failed health check|self
 Maintenance windows|No|Yes|self
 Lifecycle hooks (pre/post)|No|Yes, with timeout & abort|self
 Image backup|No|Pre-update backup with retention|self
-Dry-run preview|Limited|Yes|self
 Registry providers|Major registries|${STABLE_CAPABILITIES.registries} dedicated integrations|self
-Trigger integrations|SMTP, Gotify, ntfy, Pushover, Telegram, Mattermost, Teams, Bark, Signal, Apprise passthrough (80+ services)|${STABLE_CAPABILITIES.triggers} native trigger integrations|self
+Trigger integrations|SMTP, Gotify, ntfy, Pushover, Telegram, Discord, Slack, Teams, MQTT, webhooks and more, plus apprise-api|${STABLE_CAPABILITIES.triggers} native trigger integrations|tie
 MQTT / Home Assistant|Yes|Yes|tie
 Distributed agents|Yes (headless agents)|Yes (SSE-based agents)|tie
 OIDC / SSO|Yes|Yes (Authelia, Auth0, Authentik)|tie
@@ -26,16 +27,16 @@ Audit log|Activity log (free); compliance audit log (Enterprise only)|Yes, free 
 Git-based stack deployment|Yes|Planned|competitor
 Web terminal / shell|Yes|Planned|competitor
 File browser|Yes|Planned|competitor
-Secret management|Planned|Planned (free)|tie
-License|BSL 1.1 (source-available; converts to Apache 2.0 in 2029)|MIT|self
+Secret management|Yes, many secret providers|Planned (free)|competitor
+License|BSL 1.1: each version becomes Apache 2.0 after four years. Business production use needs a paid license|MIT|self
 `,
   highlightsTable: `
-rotate|Update Safety Controls|Automatic rollback on health check failure, maintenance windows, lifecycle hooks, and dry-run preview. Dockhand's safe-pull protection rolls back if a new container fails to start, but doesn't support proactive health-check rollback, maintenance windows, or lifecycle hooks.
-radio|${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more — broader registry support than Dockhand.
-bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more. Dockhand offers SMTP, Gotify, ntfy, Telegram, and several others, plus Apprise passthrough. Drydock's ${STABLE_CAPABILITIES.triggers} native integrations include Kafka, MQTT/Home Assistant, and Matrix out of the box without needing an Apprise server.
-history|Free Audit Log|Full audit trail with REST API and Prometheus counter — included free. Dockhand includes a basic activity log in the free tier, but compliance-grade audit logging requires the Enterprise edition.
+rotate|Update Safety Controls|Automatic rollback on a failed health check, maintenance windows, and lifecycle hooks. Dockhand restores the old container when a recreate fails. We found no health check gate, maintenance windows or lifecycle hooks in it.
+radio|${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. That is broader registry support than Dockhand.
+bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more. Dockhand also sends to Discord, Slack, MQTT, webhooks and a self-hosted apprise-api. Drydock's ${STABLE_CAPABILITIES.triggers} native integrations include Kafka, Matrix and MQTT for Home Assistant.
+history|Free Audit Log|Full audit trail with REST API and Prometheus counter, included free. Dockhand includes a basic activity log in the free tier, but compliance-grade audit logging requires the Enterprise edition.
 network|SSE-Based Agents|Both tools support distributed monitoring. Drydock uses SSE-based agents for real-time communication with a centralized dashboard.
-lock|Fully Open Source|Every Drydock feature is free and open source. Dockhand gates audit logs, secret management, and some features behind an Enterprise tier.
+lock|Fully Open Source|Every Drydock feature is free and open source. Dockhand keeps compliance audit logging for Enterprise, and business production use needs a paid license.
 `,
   highlightIconMap: {
     rotate: RotateCcw,
@@ -46,7 +47,7 @@ lock|Fully Open Source|Every Drydock feature is free and open source. Dockhand g
     lock: Lock,
   },
   metadataTitle: "Dockhand vs Drydock: Container Update Comparison",
-  metadataDescription: `Dockhand and Drydock side by side: ${STABLE_CAPABILITIES.registries} registries, automatic rollback, distributed agents and update actions.`,
+  metadataDescription: `Dockhand and Drydock side by side: ${STABLE_CAPABILITIES.registries} registries, health check rollback, distributed agents and update actions.`,
   metadataKeywords: [
     "dockhand vs drydock",
     "dockhand alternative",
@@ -56,8 +57,12 @@ lock|Fully Open Source|Every Drydock feature is free and open source. Dockhand g
     "dockhand replacement",
   ],
   openGraphDescription:
-    "Compare Dockhand and Drydock for container update monitoring. Both offer update detection with web UIs — see how their feature sets differ.",
+    "Compare Dockhand and Drydock for container update monitoring. Both offer update detection with web UIs. See how their feature sets differ.",
   twitterDescription: "Compare Dockhand and Drydock for container update monitoring.",
+  checked: {
+    label: "Dockhand v1.0.62",
+    href: "https://github.com/Finsys/dockhand/tree/v1.0.62",
+  },
   competitorName: "Dockhand",
   heroTitle: "Dockhand vs Drydock",
   heroDescription: (
@@ -65,13 +70,13 @@ lock|Fully Open Source|Every Drydock feature is free and open source. Dockhand g
       Dockhand and Drydock are both container update tools with web UIs and security scanning.
       Drydock adds{" "}
       <strong className="text-neutral-900 dark:text-neutral-200">
-        automatic rollback, maintenance windows, lifecycle hooks
+        rollback on a failed health check, maintenance windows, lifecycle hooks
       </strong>
-      , and broader registry and notification coverage — all free and open source.
+      , image backups, and dedicated registry integrations, all free and open source.
     </p>
   ),
   migrationTitle: "Considering Dockhand?",
   migrationDescription:
-    "Both are solid choices. If you want update safety controls (rollback, maintenance windows, hooks) and the broadest registry and notification coverage — all free — Drydock is built for that. One Docker command to get started.",
-  jsonLdName: "Dockhand vs Drydock — Container Update Monitoring Comparison",
+    "Both are solid choices. If you want update safety controls (health check rollback, maintenance windows, hooks) and native registry and notification integrations, all free, Drydock is built for that. One Docker command to get started.",
+  jsonLdName: "Dockhand vs Drydock: Container Update Monitoring Comparison",
 } satisfies ComparisonRouteRawConfig;

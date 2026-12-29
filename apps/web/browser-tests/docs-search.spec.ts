@@ -27,3 +27,14 @@ test("docs search opens from the 404 page", async ({ page, diagnostics }) => {
   await page.getByRole("button", { name: "Search the Drydock docs" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
 });
+
+test("a failed docs search shows the error and nothing under it", async ({ page, diagnostics }) => {
+  diagnostics.ignoreConsole(/^console\.error: Failed to load resource/);
+  await page.route("**/api/search**", (route) => route.abort());
+  await page.goto("/docs");
+  await page.locator("[data-search-full]").first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("input").first().fill("registry");
+  await expect(dialog.getByText("Search failed. Try again.")).toBeVisible();
+  await expect(dialog.getByText("No results found")).toBeHidden();
+});

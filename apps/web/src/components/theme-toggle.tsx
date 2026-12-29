@@ -71,7 +71,7 @@ export function ThemeToggle({ inline = false }: { inline?: boolean }) {
     <div
       className={inline ? "website-theme-panel website-theme-panel--inline" : "website-theme-panel"}
     >
-      <p className="website-eyebrow">Colour theme</p>
+      <p className="website-eyebrow">Color theme</p>
       <div className="website-theme-families">
         {THEME_FAMILIES.map((item) => (
           <button
@@ -119,12 +119,12 @@ export function ThemeToggle({ inline = false }: { inline?: boolean }) {
 
   return (
     <details className="website-themes" ref={panel}>
-      <summary>
+      <summary aria-label={mounted ? `Color theme: ${summaryLabel}` : "Color theme"}>
         <Palette size={16} aria-hidden="true" />
         <span>{summaryLabel}</span>
       </summary>
       <div className="website-theme-panel">
-        <p className="website-eyebrow">Colour theme</p>
+        <p className="website-eyebrow">Color theme</p>
         <div className="website-theme-families">
           {THEME_FAMILIES.map((item) => (
             <button
