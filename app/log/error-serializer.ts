@@ -1,6 +1,6 @@
 const MAX_DEPTH = 5;
 
-export interface SerializedError {
+interface SerializedError {
   type: string;
   message: string;
   stack?: string;
