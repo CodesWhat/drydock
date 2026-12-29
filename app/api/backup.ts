@@ -21,7 +21,13 @@ import {
   getRunningVersionTarget,
   recordUpdateRollback,
 } from '../triggers/providers/docker/rollback-state.js';
-import { recordSharedNamespaceSharers } from '../triggers/providers/docker/SharedNamespaceDependents.js';
+import {
+  describeNamespaceOwnerOutage,
+  findNamespaceOwnerOutage,
+  getDrydockPidNamespaceRefusal,
+  type NamespaceOwnerOutage,
+  recordSharedNamespaceSharers,
+} from '../triggers/providers/docker/SharedNamespaceDependents.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import {
   createContainerBackupScope,
@@ -126,6 +132,15 @@ class ContainerReplacedError extends Error {
       'The container was replaced while the rollback was being prepared, so nothing was rolled back. Check the running version and try again.',
     );
     this.name = 'ContainerReplacedError';
+  }
+}
+
+class NamespaceOwnerDownError extends Error {
+  constructor(outage: NamespaceOwnerOutage) {
+    super(
+      `Nothing was rolled back: ${describeNamespaceOwnerOutage(outage)}, so the old version could not be started.`,
+    );
+    this.name = 'NamespaceOwnerDownError';
   }
 }
 
@@ -241,6 +256,11 @@ async function rollbackContainer(req: Request, res: Response) {
     // What this rollback was asked about. The pull and the lock take long enough
     // for an update to install something else.
     const preparedFor = (await inspectRunning())?.spec.Id;
+    const refusal = await getDrydockPidNamespaceRefusal(dockerApi, container.name, log);
+    if (refusal) {
+      sendErrorResponse(res, 409, refusal.message);
+      return;
+    }
     const inspectUnreplaced = async () => {
       const running = await inspectRunning();
       if (running && running.spec.Id !== preparedFor) {
@@ -295,6 +315,11 @@ async function rollbackContainer(req: Request, res: Response) {
           return false;
         }
         const { handle: currentContainer, spec: currentContainerSpec } = running;
+        // A restarted owner can still be joined, so only one that is down refuses.
+        const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
+        if (outage && outage.state !== 'restarted') {
+          throw new NamespaceOwnerDownError(outage);
+        }
         undone = getUndoneVersion(container, currentContainerSpec);
 
         // Recorded like an update so container state alerts hold off while the
@@ -370,7 +395,11 @@ async function rollbackContainer(req: Request, res: Response) {
     });
   } catch (e: unknown) {
     finishRollbackOperation(operationId, { error: getErrorMessage(e) });
-    if (e instanceof RollbackDigestRequiredError || e instanceof ContainerReplacedError) {
+    if (
+      e instanceof RollbackDigestRequiredError ||
+      e instanceof ContainerReplacedError ||
+      e instanceof NamespaceOwnerDownError
+    ) {
       sendErrorResponse(res, 409, e.message);
       return;
     }

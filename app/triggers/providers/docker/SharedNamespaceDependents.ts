@@ -448,6 +448,121 @@ function looksLikeThisDrydock(spec: SharedNamespaceContainerSpec): boolean {
   );
 }
 
+/** A container another one joins that isn't the way that one left it. */
+export type NamespaceOwnerOutage = {
+  /** Its name, or the reference to it once it is gone. */
+  owner: string;
+  /** `restarted`: it is up, but started after the container that joins it. */
+  state: 'gone' | 'stopped' | 'restarted';
+};
+
+const NAMESPACE_OWNER_OUTAGES: Record<NamespaceOwnerOutage['state'], string> = {
+  gone: 'no longer exists',
+  stopped: "isn't running",
+  restarted: 'was restarted after it',
+};
+
+export function describeNamespaceOwnerOutage({ owner, state }: NamespaceOwnerOutage): string {
+  return `${owner}, which it joins, ${NAMESPACE_OWNER_OUTAGES[state]}`;
+}
+
+/**
+ * Why a failure of `container` (its inspect) isn't its own: a container whose
+ * namespace it joins is gone, can't be joined, or was started after it. A gone
+ * or stopped one is reported ahead of a restarted one. An owner that can't be
+ * read for another reason is thrown.
+ */
+export async function findNamespaceOwnerOutage(
+  dockerApi: unknown,
+  container: unknown,
+): Promise<NamespaceOwnerOutage | undefined> {
+  const api = dockerApi as SharedNamespaceInspectApi<SharedNamespaceContainerSpec>;
+  const { HostConfig, State } = container as SharedNamespaceContainerSpec;
+  const startedAt = Date.parse(String(State?.StartedAt));
+  let restarted: NamespaceOwnerOutage | undefined;
+  for (const reference of getNamespaceReferences(HostConfig)) {
+    let owner: SharedNamespaceContainerSpec;
+    try {
+      owner = await readWithDeadline(
+        api.getContainer(reference).inspect(),
+        `Inspect of container ${reference}`,
+      );
+    } catch (error: unknown) {
+      if (isContainerGoneError(error)) {
+        return { owner: reference.replace(/^([a-f0-9]{12})[a-f0-9]{52}$/, '$1'), state: 'gone' };
+      }
+      throw error;
+    }
+    const name = owner.Name.replace(/^\//, '');
+    // Docker refuses to join a container that is between restarts.
+    if (owner.State?.Running !== true || owner.State.Restarting === true) {
+      return { owner: name, state: 'stopped' };
+    }
+    if (Date.parse(String(owner.State.StartedAt)) > startedAt) {
+      restarted = { owner: name, state: 'restarted' };
+    }
+  }
+  return restarted;
+}
+
+export class DrydockPidNamespaceError extends Error {
+  constructor(name: string, drydockName: string) {
+    super(
+      `${name} can't be updated by Drydock because ${drydockName} shares its PID namespace and would be killed. Update it by hand, or remove pid: container:... from Drydock.`,
+    );
+    this.name = 'DrydockPidNamespaceError';
+  }
+}
+
+/**
+ * Why `ownerName` must not be stopped: a running Drydock is in its PID
+ * namespace, directly or down a chain, and would die with it. Ask before
+ * anything changes. A listing that fails only warns, as for the sharer record.
+ */
+export async function getDrydockPidNamespaceRefusal(
+  dockerApi: unknown,
+  ownerName: string,
+  logContainer: unknown,
+): Promise<DrydockPidNamespaceError | undefined> {
+  const api = dockerApi as SharedNamespaceDockerApi;
+  if (!api.listContainers) {
+    return undefined;
+  }
+  const log = logContainer as SharedNamespaceLogger;
+  const name = ownerName.replace(/^\//, '');
+  try {
+    const specs = await inspectListedContainers(
+      api,
+      () => false,
+      (unreadableName, error) => {
+        if (isDockerReadTimeout(error)) {
+          throw error;
+        }
+        log.warn(
+          `Unable to check whether ${unreadableName} is a Drydock sharing the PID namespace of ${name} (${getErrorMessage(error)})`,
+        );
+      },
+    );
+    const owner = [...specs.values()].find((spec) => spec.Name.replace(/^\//, '') === name);
+    if (owner?.State?.Running !== true) {
+      return undefined;
+    }
+    specs.delete(owner.Id);
+    const { borrowsFrom } = buildBorrowGraph(specs, owner, getPidReferences);
+    const drydock = [...collectBorrowers(borrowsFrom, owner.Id)]
+      .map((id) => specs.get(id)!)
+      .find((spec) => spec.State?.Running === true && looksLikeThisDrydock(spec));
+    return drydock
+      ? new DrydockPidNamespaceError(name, drydock.Name.replace(/^\//, ''))
+      : undefined;
+  } catch (error: unknown) {
+    log.warn(
+      `Unable to check whether a Drydock shares the PID namespace of ${name} (${getErrorMessage(error)})`,
+    );
+    return undefined;
+  }
+}
+
 /** Explicit recreation must never restart a borrower outside its selection. */
 export async function assertNoSharedNamespaceDependents(
   dockerApi: SharedNamespaceInspectApi<{ Id?: string; HostConfig?: HostConfigLike }> &

@@ -110,6 +110,7 @@ import {
   RetainSelfUpdateLifecycleError,
 } from './SelfUpdateTransitionShared.js';
 import {
+  getDrydockPidNamespaceRefusal,
   recreateSharedNamespaceDependents,
   restartSharedNamespaceSharers,
   type SharerFollowUp,
@@ -3378,6 +3379,13 @@ class Docker<
     }
 
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    // Ahead of the pull, hooks and prune. A self update has a helper that brings Drydock back.
+    if (!this.isSelfUpdate(container)) {
+      const refusal = await getDrydockPidNamespaceRefusal(dockerApi, container.name, logContainer);
+      if (refusal) {
+        throw refusal;
+      }
+    }
     const currentImageLabels = await this.inspectImageLabels(
       dockerApi,
       currentContainerSpec?.Image ?? currentContainerSpec?.Config?.Image,

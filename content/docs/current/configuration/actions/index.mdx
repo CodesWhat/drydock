@@ -191,6 +191,10 @@ When an update fails and Drydock starts the old container again, it restarts the
 
 If Drydock itself restarts in the middle of an update, it no longer knows what was running. It names any PID sharer it finds exited with code 137 and leaves it stopped for you to start. The same can happen without a restart when a replacement exits by itself before auto-rollback has read which containers were running. Stopping or restarting a container yourself doesn't restart the containers that share its namespace.
 
+If a Drydock container uses `pid: container:<name>` or `service:<name>`, stopping that container would kill Drydock. A Docker or Docker Compose update, a manual rollback and an auto-rollback of it are refused before anything changes on the host, so update it by hand or remove `pid:` from Drydock. Sharing only the network or IPC namespace is fine, and so is Drydock's own self update. The Stop and Restart actions, dependency restarts and auto-heal aren't checked.
+
+Auto-rollback doesn't blame a version for its owner's downtime. When a monitored container fails while a container it joins (`network_mode`, `pid` or `ipc`) is down, gone or was started after it, Drydock keeps watching and doesn't roll back. A manual rollback is refused while that container is down or gone.
+
 ## Health-gate SSE heartbeat
 
 When drydock waits for a new container to pass its health gate (images with long healthcheck intervals, like vaultwarden's 60 s check), the UI receives no SSE events between the `health-gate` phase (start of wait) and `health-gate-passed` (end of wait). The health-gate heartbeat fixes this by re-emitting the same `health-gate` phase event at a configurable interval, keeping the UI informed in near-real-time without relying on REST reconciliation.

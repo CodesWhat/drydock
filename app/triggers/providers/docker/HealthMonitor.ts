@@ -19,7 +19,13 @@ import {
   startRollbackOperation,
 } from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
-import { recordSharedNamespaceSharers, type SharerFollowUp } from './SharedNamespaceDependents.js';
+import {
+  describeNamespaceOwnerOutage,
+  findNamespaceOwnerOutage,
+  getDrydockPidNamespaceRefusal,
+  recordSharedNamespaceSharers,
+  type SharerFollowUp,
+} from './SharedNamespaceDependents.js';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -186,6 +192,8 @@ interface RollbackContext {
 interface WindowOutcome {
   lastInspectError?: string;
   lastHealthStatus?: string;
+  /** Set while the last poll saw a failure that came from a container this one joins. */
+  ownerOutage?: string;
 }
 
 interface HealthPollContext {
@@ -198,6 +206,7 @@ interface HealthPollContext {
   onUnhealthy: (failureReason: string) => Promise<void>;
   mode: MonitorMode;
   baselineRestartCount: number;
+  ownerOutageLogged?: boolean;
   log: LoggerLike;
 }
 
@@ -415,6 +424,27 @@ async function runRollback(context: RollbackContext): Promise<void> {
       context.endMonitor();
       return;
     }
+    // A container it joins can have gone down since the failure was seen, and the
+    // old version couldn't be started then either.
+    const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
+    if (outage?.state === 'restarted') {
+      log.info(
+        `Auto-rollback of container ${containerName} skipped: ${describeNamespaceOwnerOutage(outage)}`,
+      );
+      context.endMonitor();
+      return;
+    }
+    if (outage) {
+      const reason = `${describeNamespaceOwnerOutage(outage)}, so the old version could not be started`;
+      log.warn(`Cannot auto-rollback container ${containerName}: ${reason}`);
+      recordRollbackError(containerName, reason);
+      announce('failed', reason);
+      return;
+    }
+    const refusal = await getDrydockPidNamespaceRefusal(dockerApi, containerName, log);
+    if (refusal) {
+      throw refusal;
+    }
     // Opened just before the container is stopped: state alerts hold off while
     // an operation covers the container, so Drydock's own stop isn't reported.
     operationId = startRollbackOperation(containerRef, {
@@ -520,6 +550,30 @@ function getLivenessFailure(inspection: unknown, baselineRestartCount: number): 
   return undefined;
 }
 
+/**
+ * Whether a failure is the monitored container's to answer for. One that came
+ * from a container it joins is waited out: a rollback couldn't start the old
+ * version while that one is down.
+ */
+async function isOwnFailure(
+  context: HealthPollContext,
+  inspection: unknown,
+  failure: string,
+): Promise<boolean> {
+  const outage = await findNamespaceOwnerOutage(context.dockerApi, inspection);
+  if (!outage) {
+    return true;
+  }
+  context.outcome.ownerOutage = describeNamespaceOwnerOutage(outage);
+  if (!context.ownerOutageLogged) {
+    context.ownerOutageLogged = true;
+    context.log.info(
+      `Container ${context.containerName} ${failure}, but ${context.outcome.ownerOutage}; not rolling back, still watching`,
+    );
+  }
+  return false;
+}
+
 async function inspectLivenessAndHandle(context: HealthPollContext): Promise<void> {
   const { dockerApi, containerId, containerName, cleanup, onUnhealthy, log } = context;
   const inspection = await readWithDeadline(
@@ -527,8 +581,17 @@ async function inspectLivenessAndHandle(context: HealthPollContext): Promise<voi
     `Inspect of container ${containerName}`,
   );
   context.outcome.lastInspectError = undefined;
+  context.outcome.ownerOutage = undefined;
   const failure = getLivenessFailure(inspection, context.baselineRestartCount);
   if (!failure) {
+    return;
+  }
+  if (!(await isOwnFailure(context, inspection, failure))) {
+    // A restart that came with the owner's isn't counted against this version later.
+    const restartCount = asUnknownRecord(inspection)?.RestartCount;
+    if (typeof restartCount === 'number') {
+      context.baselineRestartCount = restartCount;
+    }
     return;
   }
 
@@ -546,6 +609,7 @@ async function inspectHealthAndHandle(context: HealthPollContext): Promise<void>
   );
   const healthState = getInspectionHealthState(inspection);
   context.outcome.lastInspectError = undefined;
+  context.outcome.ownerOutage = undefined;
 
   if (!healthState) {
     log.warn(`Container ${containerName} has no HEALTHCHECK defined — stopping health monitoring`);
@@ -556,7 +620,10 @@ async function inspectHealthAndHandle(context: HealthPollContext): Promise<void>
   context.outcome.lastHealthStatus =
     typeof healthState.Status === 'string' ? healthState.Status : undefined;
 
-  if (healthState.Status !== 'unhealthy') {
+  if (
+    healthState.Status !== 'unhealthy' ||
+    !(await isOwnFailure(context, inspection, 'became unhealthy'))
+  ) {
     return;
   }
 
@@ -591,6 +658,9 @@ function createPollHandler(context: HealthPollContext): () => Promise<void> {
 function describeWindowOutcome(outcome: WindowOutcome, mode: MonitorMode): string {
   if (outcome.lastInspectError !== undefined) {
     return `could not be inspected at the end of the window (${outcome.lastInspectError})`;
+  }
+  if (outcome.ownerOutage !== undefined) {
+    return `was left alone because ${outcome.ownerOutage}`;
   }
   if (mode === 'liveness') {
     return 'stayed up';

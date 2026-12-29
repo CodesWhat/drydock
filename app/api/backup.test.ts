@@ -1059,6 +1059,107 @@ describe('Backup Router', () => {
         return mockTrigger;
       }
 
+      const joiningSpec = (extra: Record<string, unknown>) => ({
+        Id: 'old-id',
+        State: { Running: true, StartedAt: '2026-01-02T00:00:00Z' },
+        ...extra,
+      });
+
+      async function rollback() {
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+        return res;
+      }
+
+      test.each([
+        [
+          "isn't running",
+          () => Promise.resolve({ Name: '/db', State: { Running: false } }),
+          "db, which it joins, isn't running",
+        ],
+        [
+          'is gone',
+          () => Promise.reject(Object.assign(new Error('gone'), { statusCode: 404 })),
+          'db, which it joins, no longer exists',
+        ],
+      ])('refuses with 409 when a container it joins %s', async (_label, inspect, reason) => {
+        const trigger = setup({
+          getWatcher: vi.fn(() => ({ dockerApi: { getContainer: () => ({ inspect }) } })),
+          inspectContainer: vi
+            .fn()
+            .mockResolvedValue(joiningSpec({ HostConfig: { PidMode: 'container:db' } })),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error: `Nothing was rolled back: ${reason}, so the old version could not be started.`,
+          }),
+        );
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        expect(trigger.recreateContainer).not.toHaveBeenCalled();
+        expect(mockInsertOperation).not.toHaveBeenCalled();
+      });
+
+      test('rolls back when a container it joins was only restarted since', async () => {
+        const trigger = setup({
+          getWatcher: vi.fn(() => ({
+            dockerApi: {
+              getContainer: () => ({
+                inspect: async () => ({
+                  Name: '/db',
+                  State: { Running: true, StartedAt: '2026-01-03T00:00:00Z' },
+                }),
+              }),
+            },
+          })),
+          inspectContainer: vi
+            .fn()
+            .mockResolvedValue(joiningSpec({ HostConfig: { NetworkMode: 'container:db' } })),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(trigger.stopAndRemoveContainer).toHaveBeenCalled();
+      });
+
+      test('refuses with 409, before the pull, a rollback that would kill a Drydock', async () => {
+        const containers = [
+          { Id: 'old-id', Name: '/nginx-safety', State: { Running: true }, HostConfig: {} },
+          {
+            Id: 'drydock-id',
+            Name: '/drydock',
+            State: { Running: true },
+            HostConfig: { PidMode: 'container:nginx-safety' },
+            Config: { Image: 'codeswhat/drydock:1.0.0' },
+          },
+        ];
+        const trigger = setup({
+          getWatcher: vi.fn(() => ({
+            dockerApi: {
+              listContainers: async () => containers,
+              getContainer: (id: string) => ({
+                inspect: async () => containers.find((candidate) => candidate.Id === id),
+              }),
+            },
+          })),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error: expect.stringContaining('because drydock shares its PID namespace'),
+          }),
+        );
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+      });
+
       test('records a rollback operation so state alerts hold off, and closes it as rolled-back', async () => {
         const trigger = setup({ getId: vi.fn(() => 'docker.default') });
         await getHandler('post', '/:id/rollback')(
