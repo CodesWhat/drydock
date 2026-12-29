@@ -186,6 +186,24 @@ test('a run with no staged scan keeps the scratch TMPDIR and passes no input vol
   expect(call.env).toEqual({ GRYPE_DB_CACHE_DIR: '/cache', TMPDIR: '/scratch' });
 });
 
+test('passes on that a run must not pull its image', async () => {
+  const grype = createBackend();
+  const runtime = createScannerRuntime({
+    configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+    backends: { grype },
+  });
+
+  await runtime.run({
+    provider: 'grype',
+    args: ['db', 'status'],
+    timeoutMs: 1000,
+    maxOutputBytes: 1,
+    pullMissingImage: false,
+  });
+
+  expect(grype.run).toHaveBeenCalledWith(expect.objectContaining({ pullMissingImage: false }));
+});
+
 describe('staged scan input', () => {
   const archive = {
     hostPath: '/tmp/drydock-local-image-x/local-image.tar',

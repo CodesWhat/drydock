@@ -35,6 +35,7 @@ vi.mock('../log/index.js', () => ({
 }));
 vi.mock('./runtime.js', () => ({
   hasValidCommandPath: (...args: unknown[]) => mockHasValidCommandPath(...args),
+  getTrivyDatabaseStatus: async () => undefined,
 }));
 vi.mock('./scanner-runtime.js', () => ({
   getDefaultScannerRuntime: () => mockDockerRuntime,

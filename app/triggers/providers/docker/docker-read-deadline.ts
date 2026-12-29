@@ -1,4 +1,4 @@
-const DOCKER_READ_TIMEOUT_MS = 30_000;
+export const DOCKER_READ_TIMEOUT_MS = 30_000;
 
 export class DockerReadTimeoutError extends Error {
   // The status of a gateway timeout, so callers treat it as unanswered.

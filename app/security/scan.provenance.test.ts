@@ -4,7 +4,11 @@ const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockHasValidCommandPath = vi.hoisted(() => vi.fn(() => true));
 const mockDockerRuntime = vi.hoisted(() => ({
   run: vi.fn(),
-  assets: { get: vi.fn(() => ({ state: 'ready' })), warm: vi.fn() },
+  assets: {
+    status: vi.fn(async () => [{ provider: 'trivy', state: 'ready' }]),
+    get: vi.fn(() => ({ state: 'ready' })),
+    warm: vi.fn(),
+  },
 }));
 const warmupControl = vi.hoisted(() => ({
   options: undefined as
@@ -58,6 +62,7 @@ import {
   recordScannerProvenance,
   resetScannerProvenance,
 } from './provenance.js';
+import { clearTrivyDatabaseStatusCache } from './runtime.js';
 import { _resetTrivyQueueForTesting, scanImageForVulnerabilities } from './scan.js';
 
 function configuration(scanner: string, backend = 'command') {
@@ -138,6 +143,7 @@ const spawnsOf = (command: string, versionOnly?: boolean) =>
 beforeEach(() => {
   vi.clearAllMocks();
   resetScannerProvenance();
+  clearTrivyDatabaseStatusCache();
   _resetTrivyQueueForTesting();
   mockHasValidCommandPath.mockReturnValue(true);
   mockDockerRuntime.assets.get.mockReturnValue({ state: 'ready' });
@@ -185,11 +191,11 @@ describe('scan provenance', () => {
     expect(childProcessControl.execFile).not.toHaveBeenCalled();
   });
 
-  test('resolves Trivy provenance once, not once per scan', async () => {
+  test('reads the database once before the first scan and once after each', async () => {
     for (let index = 0; index < 4; index += 1) {
       await scanImageForVulnerabilities({ image: `repo/app:${index}` });
     }
-    expect(spawnsOf('trivy', true)).toBe(1);
+    expect(spawnsOf('trivy', true)).toBe(5);
     expect(spawnsOf('trivy', false)).toBe(4);
   });
 
@@ -201,30 +207,30 @@ describe('scan provenance', () => {
     expect(childProcessControl.execFile).toHaveBeenCalledTimes(3);
   });
 
-  test('reloads when the DB status the scheduler tracks changes', async () => {
-    await scanImageForVulnerabilities({ image: 'repo/app:1', trivyDbUpdatedAt });
-    await scanImageForVulnerabilities({ image: 'repo/app:2', trivyDbUpdatedAt });
-    expect(spawnsOf('trivy', true)).toBe(1);
-
-    versionResponse = trivyVersion('2026-12-03T00:00:00Z');
-    const refreshed = await scanImageForVulnerabilities({
-      image: 'repo/app:3',
-      trivyDbUpdatedAt: '2026-12-03T00:00:00Z',
+  test('a database that differs from the one read before the scan gives no provenance', async () => {
+    const result = await scanImageForVulnerabilities({
+      image: 'repo/app:1',
+      trivyDbUpdatedAt: 'trivy:2026-11-30T00:00:00Z',
     });
-    expect(spawnsOf('trivy', true)).toBe(2);
-    expect(refreshed.provenance?.[0].dbBuild).toBe('v2@2026-12-03T00:00:00Z');
+    expect(spawnsOf('trivy', true)).toBe(1);
+    expect(result.provenance).toBeUndefined();
+    expect(getCurrentProvenance('trivy')?.[0].dbBuild).toBe(`v2@${trivyDbUpdatedAt}`);
   });
 
-  test('reloads after the database warm-up ran', async () => {
+  test('gives no provenance to the scan during which a warm-up moved the database', async () => {
     await scanImageForVulnerabilities({ image: 'repo/app:1' });
     versionResponse = trivyVersion('2026-12-04T00:00:00Z');
     await warmupControl.options?.run({ command: 'trivy', args: ['image'], timeoutMs: 1000 });
-    const result = await scanImageForVulnerabilities({ image: 'repo/app:2' });
-    expect(spawnsOf('trivy', true)).toBe(2);
-    expect(result.provenance?.[0].dbBuild).toBe('v2@2026-12-04T00:00:00Z');
+    expect(getCurrentProvenance('trivy')).toBeUndefined();
+
+    const moved = await scanImageForVulnerabilities({ image: 'repo/app:2' });
+    const next = await scanImageForVulnerabilities({ image: 'repo/app:3' });
+
+    expect(moved.provenance).toBeUndefined();
+    expect(next.provenance?.[0].dbBuild).toBe('v2@2026-12-04T00:00:00Z');
   });
 
-  test('reloads after the Trivy worker was warmed', async () => {
+  test('takes the new database after the Trivy worker was warmed', async () => {
     mockGetSecurityConfiguration.mockReturnValue(configuration('trivy', 'docker'));
     let dbUpdatedAt = '2026-12-02';
     mockDockerRuntime.run.mockImplementation(async ({ args }: { args: string[] }) =>
@@ -233,9 +239,10 @@ describe('scan provenance', () => {
     await scanImageForVulnerabilities({ image: 'repo/app:1' });
     mockDockerRuntime.assets.get.mockReturnValue({ state: 'missing' });
     dbUpdatedAt = '2026-12-05';
-    const result = await scanImageForVulnerabilities({ image: 'repo/app:2' });
+    const moved = await scanImageForVulnerabilities({ image: 'repo/app:2' });
     expect(mockDockerRuntime.assets.warm).toHaveBeenCalledWith('trivy');
-    expect(result.provenance?.[0].dbBuild).toBe('v2@2026-12-05');
+    expect(moved.provenance).toBeUndefined();
+    expect(getCurrentProvenance('trivy')?.[0].dbBuild).toBe('v2@2026-12-05');
   });
 
   test('a scan whose provenance cannot be resolved is stored without it, and still passes', async () => {
@@ -257,6 +264,33 @@ describe('scan provenance', () => {
     const result = await scanImageForVulnerabilities({ image: 'repo/app:1' });
     expect(result.status).toBe('error');
     expect(result.provenance).toBeUndefined();
+  });
+
+  test('an abandoned Grype scan that returns late keeps the newer provenance current', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(configuration('grype', 'docker'));
+    let releaseOld: (output: string) => void = () => undefined;
+    mockDockerRuntime.run
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            releaseOld = resolve;
+          }),
+      )
+      .mockResolvedValue(grypeReport('2026-12-02T01:00:00Z'));
+    const controller = new AbortController();
+    const abandoned = scanImageForVulnerabilities({
+      image: 'repo/app:1',
+      signal: controller.signal,
+    });
+    const settled = abandoned.catch(() => undefined);
+    await vi.waitFor(() => expect(mockDockerRuntime.run).toHaveBeenCalledTimes(1));
+    controller.abort(new Error('gave up'));
+    const newer = await scanImageForVulnerabilities({ image: 'repo/app:2' });
+
+    releaseOld(grypeReport('2026-12-01T01:00:00Z'));
+    await settled;
+
+    expect(getCurrentProvenance('grype')).toEqual(newer.provenance);
   });
 
   test('a Grype report without a descriptor leaves the scan without provenance', async () => {
