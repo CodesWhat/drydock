@@ -75,6 +75,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Cancelling a Docker Compose update while its image is pulling now stops it before the container is touched, and the compose file is put back. It used to carry on and recreate the container.
 - A new version is no longer held back when you cancel its update, or when an interrupted update is restored before that version started. It was recorded as rolled back, so auto-updates skipped it.
 - A failed update on an agent now keeps the agent's reason on the controller. The operation could end with no reason, and the failure notification just said "Update failed".
+- The OpenAPI document lists the `403` answers of container rollback and the Portwing key and enrollment code routes, including a signed-in user without the admin role.
+- The user form no longer says a password can't contain a colon. It can.
 - `DD_SECURITY_SCAN_CONCURRENCY` now limits all image scans together. Scheduled scans, Scan all, single scans and update checks each had their own limit, so several times as many scans could run at once. Update checks and single scans go first when scans are waiting.
 - Scanner containers left behind when Drydock is killed are now removed, including ones that scanned an image straight from a registry. Cleanup only removes containers more than 2 hours old, or twice your longest scan timeout. It runs at startup, once more after that long so a restart right after a kill is covered, and before each scheduled scan.
 - Grype's database check now gets 2 minutes, so a slow disk no longer makes every update scan again.

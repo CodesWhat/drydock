@@ -151,6 +151,13 @@ describe('ConfigUsersTab creation', () => {
     expect(wrapper.text()).toMatch(/must/);
   });
 
+  it('does not tell the user a password cannot contain a colon', async () => {
+    const wrapper = await openForm();
+
+    expect(wrapper.text()).toContain('12 to 1024 characters');
+    expect(wrapper.text()).not.toContain('no colon');
+  });
+
   it('accepts a password containing colons', async () => {
     vi.mocked(createUser).mockResolvedValue(user() as never);
     const wrapper = await openForm();

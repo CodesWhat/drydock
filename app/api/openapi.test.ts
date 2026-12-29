@@ -412,6 +412,9 @@ describe('OpenAPI document', () => {
         'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
       ),
     );
+    expect(openApiDocument.paths['/api/v1/containers/{id}/rollback'].post.responses[403]).toEqual(
+      errorResponse('Container actions feature disabled'),
+    );
   });
 
   test('should keep agent-scoped component routes with agent as the final path segment', () => {

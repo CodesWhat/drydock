@@ -45,7 +45,7 @@
       "username": "Nazwa użytkownika",
       "usernameHint": "1 do 64 znaków: litery (A-Z, a-z), cyfry oraz . _ {'@'} -",
       "password": "Hasło",
-      "passwordHint": "12 do 1024 znaków, bez dwukropka",
+      "passwordHint": "12 do 1024 znaków",
       "role": "Rola",
       "submit": "Utwórz",
       "resetTitle": "Zresetuj hasło użytkownika {name}",

@@ -1,13 +1,13 @@
 ---
 title: "Getting started"
-description: "A step-by-step walkthrough for configuring Drydock after your first deploy — from watching containers to notifications and auto-updates."
+description: "A step-by-step walkthrough for configuring Drydock after your first deploy, from watching containers to notifications and auto-updates."
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import { Step, Steps } from 'fumadocs-ui/components/steps';
 
-This guide picks up where the [Quick Start](/docs/quickstart) left off. You have Drydock running, you can see containers in the UI — now what?
+This guide picks up where the [Quick Start](/docs/quickstart) left off. You have Drydock running, you can see containers in the UI. Now what?
 
 The guide walks through each decision in order, from "what should I watch?" to "notify me on Slack" to "auto-update my containers." Skip any section that doesn't apply to your setup.
 
@@ -63,7 +63,7 @@ This is useful on hosts with many infrastructure containers (databases, proxies,
 
 ## Filter which tags matter
 
-Drydock compares your running tag against all tags in the registry. Without filters, you'll get noise — `linux-amd64` variants, nightly builds, release candidates. Tag filters solve this.
+Drydock compares your running tag against all tags in the registry. Without filters, you'll get noise such as `linux-amd64` variants, nightly builds and release candidates. Tag filters solve this.
 
 ### Include pattern
 
@@ -119,6 +119,7 @@ environment:
 <Tab value="GHCR">
 ```yaml
 environment:
+  - DD_REGISTRY_GHCR_PRIVATE_USERNAME=mygithubuser
   - DD_REGISTRY_GHCR_PRIVATE_TOKEN=ghp_xxxxx
 ```
 </Tab>
@@ -140,7 +141,7 @@ environment:
 </Tab>
 </Tabs>
 
-The registry name (e.g., `PRIVATE`, `MYREGISTRY`) is just a label — pick whatever makes sense to you. You can configure multiple registries of the same type with different names.
+The registry name (e.g., `PRIVATE`, `MYREGISTRY`) is just a label, so pick whatever makes sense to you. You can configure multiple registries of the same type with different names.
 
 **Docs:** [Registries configuration](/docs/configuration/registries)
 
@@ -187,7 +188,7 @@ environment:
 Uses `https://ntfy.sh` by default. Set `DD_NOTIFICATION_NTFY_ALERTS_URL` for a self-hosted instance.
 </Tab>
 <Tab value="Other">
-Drydock supports 34 trigger integrations — 28 notification channels plus 6 action providers (Docker, Docker Compose, Portainer, Command, GitHub Dispatch, GitLab Pipeline). See the [Triggers configuration](/docs/configuration/triggers) page for all options including Telegram, Teams, Matrix, Gotify, Pushover, Apprise, IFTTT, HTTP webhooks, Kafka, MQTT, and more.
+Drydock supports 34 trigger integrations: 28 notification channels, the GitHub Dispatch and GitLab Pipeline CI triggers, and 4 action providers (Docker, Docker Compose, Portainer, Command). The CI triggers use the `DD_NOTIFICATION_*` prefix too. See the [Triggers configuration](/docs/configuration/triggers) page for all options including Telegram, Teams, Matrix, Gotify, Pushover, Apprise, IFTTT, HTTP webhooks, Kafka, MQTT, and more.
 </Tab>
 </Tabs>
 
@@ -233,7 +234,7 @@ Drydock can pull new images and recreate containers automatically. The trigger t
 ```yaml
 environment:
   - DD_ACTION_DOCKER_LOCAL_PRUNE=true      # clean up old images
-  - DD_ACTION_DOCKER_LOCAL_DRYRUN=true     # preview only — remove when ready
+  - DD_ACTION_DOCKER_LOCAL_DRYRUN=true     # preview only, remove when ready
 ```
 
 When you click **Update** in the UI (or an auto-trigger fires), Drydock will:
@@ -256,7 +257,7 @@ volumes:
 
 The compose trigger patches the image tag in your compose file, then refreshes the service through the Docker Engine API. The `docker compose` / `docker-compose` CLI is not required inside the Drydock container.
 
-<Callout type="warn">The compose file must be mounted **writable** (no `:ro`) — Drydock writes the updated image tag back to it.</Callout>
+<Callout type="warn">The compose file must be mounted **writable** (no `:ro`) because Drydock writes the updated image tag back to it.</Callout>
 
 ### Both at the same time
 
@@ -308,13 +309,13 @@ Restrict when auto-updates can run:
 
 ```yaml
 environment:
-  - DD_WATCHER_LOCAL_MAINTENANCE_WINDOW=* 2-6 * * *   # 2am–6:59am daily
+  - DD_WATCHER_LOCAL_MAINTENANCE_WINDOW=* 2-6 * * *   # 2am to 6:59am daily
   - DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_TZ=America/New_York
 ```
 
-Updates detected outside the window are queued and applied when it opens, for containers on local watchers and containers watched by a remote agent alike — the agent case catches up once the agent's next report shows the window open. Drydock keeps scanning on its ordinary schedule meanwhile, so new containers, container state and update notifications are not held back; set `DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_SCOPE=scan` if you want the window to stop the scan too. The window only gates what drydock does on its own. You can still update any container manually at any time, and the confirm dialog will note the window is closed and offer **Update anyway**.
+Updates detected outside the window are queued and applied when it opens, for containers on local watchers and containers watched by a remote agent alike. The agent case catches up once the agent's next report shows the window open. Drydock keeps scanning on its ordinary schedule meanwhile, so new containers, container state and update notifications are not held back; set `DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_SCOPE=scan` if you want the window to stop the scan too. The window only gates what drydock does on its own. You can still update any container manually at any time, and the confirm dialog will note the window is closed and offer **Update anyway**.
 
-The expression is matched minute by minute rather than as a start/end range, so keep `*` in the minute field: `0 2-6 * * *` would open the window for one minute at the top of each of those hours. See [Watchers — Maintenance window](/docs/configuration/watchers#maintenance-window).
+The expression is matched minute by minute rather than as a start/end range, so keep `*` in the minute field: `0 2-6 * * *` would open the window for one minute at the top of each of those hours. See [Watchers, maintenance window](/docs/configuration/watchers#maintenance-window).
 
 ### Lifecycle hooks
 
@@ -326,7 +327,7 @@ labels:
   - dd.hook.post=/usr/local/bin/notify-healthcheck.sh
 ```
 
-Both paths are scripts you write and mount into the drydock container yourself: hooks run inside that container (with `DD_HOOKS_ENABLED=true`), so a path that only exists on the host or in the updated container fails, and a failed pre-hook aborts the update by default (`dd.hook.pre.abort=false` lets the update continue). Hook commands are validated against a restricted shell-safe grammar and reject redirection (`>`, `<`), command chaining (`;`, `&&`, `||`, `|`), and command substitution. A command that needs any of those, like a `pg_dump ... > file.sql` backup, has to live in a mounted script that the hook label simply invokes. See [Lifecycle hooks](/docs/configuration/hooks#command-validation).
+Both paths are scripts you write and mount into the drydock container yourself: hooks run inside that container (with `DD_HOOKS_ENABLED=true`), so a path that only exists on the host or in the updated container fails, and a failed pre-hook aborts the update by default (`dd.hook.pre.abort=false` lets the update continue). Hook commands are validated against a restricted shell-safe grammar and reject redirection (`>`, `<`), command chaining (`;`, `&&`, `||`, `|`), and command substitution. A command that needs any of those, like a `pg_dump ... > file.sql` backup, has to live in a mounted script that the hook label invokes. See [Lifecycle hooks](/docs/configuration/hooks#command-validation).
 
 ### Vulnerability scanning (Update Bouncer)
 
@@ -349,7 +350,7 @@ Grype runs in a pinned worker container, so Drydock needs a Docker API connectio
 
 If you have containers on multiple Docker hosts, deploy Drydock agents on remote hosts that report back to the central controller:
 
-**Controller** (main instance — runs the UI and API):
+**Controller** (main instance that runs the UI and API):
 
 ```yaml
 environment:
@@ -359,7 +360,7 @@ environment:
   # - DD_AGENT_REMOTE1_PORT=3000  # only needed if the agent listens on a non-default port
 ```
 
-**Agent** (remote host — lightweight, no UI):
+**Agent** (remote host, lightweight with no UI):
 
 ```yaml
 services:
@@ -367,7 +368,7 @@ services:
     image: codeswhat/drydock:1.9.0
     command: --agent
     ports:
-      - "3000:3000"  # agent API — the controller connects to this port
+      - "3000:3000"  # agent API, the controller connects to this port
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
@@ -451,8 +452,8 @@ This example does not auto-update anything yet. The global update mode on a fres
 
 ## What to explore next
 
-- [**Security Hardening Guide**](/docs/guides/security) — vulnerability scanning, image signatures, SBOM, and report export
-- [**Monitoring**](/docs/monitoring) — Prometheus metrics and Grafana dashboards
-- [**REST API**](/docs/api) — automate everything via the API
-- [**Webhooks**](/docs/configuration/webhooks) — trigger scans from CI/CD pipelines
-- [**FAQ**](/docs/faq) — common questions and troubleshooting
+- [**Security Hardening Guide**](/docs/guides/security) for vulnerability scanning, image signatures, SBOM, and report export
+- [**Monitoring**](/docs/monitoring) for Prometheus metrics and Grafana dashboards
+- [**REST API**](/docs/api) to automate everything via the API
+- [**Webhooks**](/docs/configuration/webhooks) to trigger scans from CI/CD pipelines
+- [**FAQ**](/docs/faq) for common questions and troubleshooting
