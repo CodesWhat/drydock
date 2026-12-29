@@ -28,6 +28,7 @@ export type ComparisonRouteConfig = {
   highlights: Highlight[];
   migrationTitle: string;
   migrationDescription: string;
+  checked: { label: string; href: string };
   jsonLdName: string;
   competitorBadge?: {
     icon: LucideIcon;
@@ -85,12 +86,12 @@ export function buildComparisonMetadata({
 export function createComparisonRoute(config: ComparisonRouteConfig) {
   const competitorBadge = config.competitorBadge ?? {
     icon: Check,
-    label: `${config.competitorName} — Active`,
+    label: `${config.competitorName}: Active`,
     className: competitorBadgeClassName,
   };
   const selfBadge = config.selfBadge ?? {
     icon: Check,
-    label: `${SITE_CONFIG.name} — Active`,
+    label: `${SITE_CONFIG.name}: Active`,
     className: selfBadgeClassName,
   };
 
@@ -116,6 +117,7 @@ export function createComparisonRoute(config: ComparisonRouteConfig) {
         highlights={config.highlights}
         migrationTitle={config.migrationTitle}
         migrationDescription={config.migrationDescription}
+        checked={config.checked}
         jsonLd={buildComparisonJsonLd({
           slug: config.slug,
           name: config.jsonLdName,

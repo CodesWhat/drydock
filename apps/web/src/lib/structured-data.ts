@@ -271,7 +271,7 @@ export function buildAdvisoryJsonLd(
     {
       "@type": "TechArticle",
       "@id": `${url}#article`,
-      headline: `${advisory.title} — Drydock Security Advisory`,
+      headline: `${advisory.title}: Drydock Security Advisory`,
       description: advisory.summary,
       abstract: extra.abstract,
       datePublished: advisory.datePublished,

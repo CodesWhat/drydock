@@ -13,15 +13,15 @@ Image update detection|No|Yes, across ${STABLE_CAPABILITIES.registries} registri
 Auto-update containers|No|Yes (optional, monitor-first)|self
 Trigger integrations|No|${STABLE_CAPABILITIES.triggers} native trigger integrations|self
 Security scanning|No|Trivy + SBOM + cosign verification|self
-Automatic rollback|No|Yes, on health check failure|self
+Rollback|No|Yes, on health check failure|self
 Image backup|No|Pre-update backup with retention|self
 Prometheus metrics|No|Full /metrics endpoint + Grafana template|self
 OIDC authentication|No|Authelia, Auth0, Authentik|self
-Distributed agents|Yes (requires full Dockge instance per host)|SSE-based lightweight agent architecture|self
+Distributed agents|Partial: each host runs a full Dockge instance|SSE-based lightweight agent architecture|self
 Audit log|No|Yes, with REST API|self
 Compose file editing|Yes (visual editor)|No (compose updates only)|competitor
 Docker run → compose|Yes|No|competitor
-Multi-language (i18n)|Yes (29 languages)|Yes (17 languages)|tie
+Multi-language (i18n)|Yes (32 language files)|Yes (17 languages)|competitor
 Container start/stop/restart|Yes|Yes|tie
 Container grouping / stacks|Yes|Yes (auto-detected)|tie
 Dark/light theme|Yes|Yes|tie
@@ -32,7 +32,7 @@ eye|Image Update Detection|Dockge manages compose stacks but doesn't check for i
 shield|Security Scanning|Trivy vulnerability scanning, SBOM generation, and cosign signature verification before any update is applied. Dockge has no security scanning.
 rotate|Safe Update Pipeline|Dry-run preview, pre-update backup, automatic rollback on health check failure, and maintenance windows. Dockge lets you manually update stacks but has no safety controls.
 bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Get notified about available updates via Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, and more. Dockge has no notification system.
-network|Distributed Monitoring|Drydock's lightweight agents connect to remote hosts without requiring a full web service on each machine. Dockge supports managing remote hosts by running a full Dockge instance on each host as a proxy node — no lightweight agent binary, just another full Dockge service.
+network|Distributed Monitoring|Drydock's lightweight agents connect to remote hosts without requiring a full web service on each machine. Dockge manages remote hosts by running a full Dockge instance on each one.
 radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. Dockge doesn't query registries at all.
 `,
   highlightIconMap: {
@@ -59,6 +59,10 @@ radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrat
     "Compare Dockge and Drydock for Docker container management. See how compose management and update monitoring compare.",
   twitterDescription:
     "Compare Dockge and Drydock for Docker container management. See how compose management and update monitoring compare.",
+  checked: {
+    label: "Dockge 1.5.0",
+    href: "https://github.com/louislam/dockge/tree/1.5.0",
+  },
   competitorName: "Dockge",
   heroTitle: "Dockge vs Drydock",
   heroDescription: (
@@ -67,12 +71,12 @@ radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrat
       <strong className="text-neutral-900 dark:text-neutral-200">
         container update monitoring and safe auto-updates
       </strong>
-      . They solve different problems and can work well side-by-side — Dockge for managing compose
+      . They solve different problems and can work well side-by-side: Dockge for managing compose
       files, Drydock for tracking and applying image updates.
     </p>
   ),
   migrationTitle: "Using Dockge?",
   migrationDescription:
     "Drydock and Dockge complement each other well. Use Dockge to manage your compose files and Drydock to monitor for image updates and apply them safely. One Docker command to add Drydock to your stack.",
-  jsonLdName: "Dockge vs Drydock — Docker Compose & Container Update Comparison",
+  jsonLdName: "Dockge vs Drydock: Docker Compose & Container Update Comparison",
 } satisfies ComparisonRouteRawConfig;
