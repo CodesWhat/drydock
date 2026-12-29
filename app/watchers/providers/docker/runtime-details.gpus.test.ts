@@ -105,6 +105,20 @@ describe('device requests', () => {
   });
 });
 
+describe('vendor named by a request that assigns no card', () => {
+  test.each([
+    ['amd', 'gpu', 'AMD'],
+    ['rocm', 'gpu', 'AMD'],
+    [' nvidia ', 'compute', 'NVIDIA'],
+  ])('reports the vendor for driver %j with the %s capability', (Driver, capability, vendor) => {
+    const details = getRuntimeDetailsFromInspect({
+      HostConfig: { DeviceRequests: [{ Driver, Capabilities: [[capability]] }] },
+    });
+
+    expect(details.gpuVendors).toEqual([vendor]);
+  });
+});
+
 describe('visible devices variables', () => {
   test.each([
     ['nvidia', 'NVIDIA_VISIBLE_DEVICES=all', [{ vendor: 'NVIDIA', by: 'all' }]],
