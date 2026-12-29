@@ -71,9 +71,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- Failed loads in the web app no longer look like real data. General settings stopped showing default values when the server request fails, list pages stopped saying nothing matches your filters, an empty list with no filter on now says there's nothing yet, Profile shows your username and role instead of rows that were never filled in, and Hosts shows the agent's real last-seen time instead of "Just now".
-- Web app accessibility: sign-in fields have labels and the password reveal button is reachable by keyboard, the About dialog traps focus and closes on Escape, Escape closes the container panel from a row checkbox, sidebar counts and dashboard card details are read aloud, the log viewer is readable in light themes, and text colours reach 4.5:1 contrast in every light and dark theme.
-- Missing icons, approval actions drawn over their row, clipped activity log columns, wrong settings page titles, a redundant "heartbeat active" label on container stats, and inconsistent capitalization and punctuation in English text are fixed.
 - A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image.
 - Cancelling a Docker Compose update while its image is pulling now stops it before the container is touched, and the compose file is put back. It used to carry on and recreate the container.
 - A new version is no longer held back when you cancel its update, or when an interrupted update is restored before that version started. It was recorded as rolled back, so auto-updates skipped it.
@@ -143,6 +140,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The dashboard Resource Usage widget no longer cuts a CPU or memory row in half.
 - The narrow Updates Available table spells out the update type instead of showing only "M" or "P".
 - Notifications now appear at the bottom of the screen, so they no longer cover the side panel controls.
+- Failed loads in the web app no longer look like real data. General settings stopped showing default values when the server request fails, list pages stopped saying nothing matches your filters, an empty list with no filter on now says there's nothing yet, Profile shows your username and role instead of rows that were never filled in, and Hosts shows the agent's real last-seen time instead of "Just now".
+- Web app accessibility: sign-in fields have labels and the password reveal button is reachable by keyboard, the About dialog traps focus and closes on Escape, Escape closes the container panel from a row checkbox, sidebar counts and dashboard card details are read aloud, the log viewer is readable in light themes, and text colours reach 4.5:1 contrast in every light and dark theme.
+- Missing icons, approval actions drawn over their row, clipped activity log columns, wrong settings page titles, a redundant "heartbeat active" label on container stats, and inconsistent capitalization and punctuation in English text are fixed.
 - The warning for a session that can't be refreshed in the store no longer includes the session ID.
 - Update Now and the other side panel and full page actions stay disabled while an update is queued or running.
 - Docs on phones have a Docs pages button again, which opens the page list and version picker.
