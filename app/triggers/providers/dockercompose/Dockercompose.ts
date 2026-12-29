@@ -48,6 +48,7 @@ import {
 } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import { recordDependentFailures } from '../docker/rollback-operation.js';
+import { clearUpdateRollback } from '../docker/rollback-state.js';
 import {
   recordSharedNamespaceSharers,
   type SharerRecord,
@@ -2490,6 +2491,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     if (this.configuration.dryrun) {
       this.markRequestedOperationDryRun(container, runtimeContext);
+    } else {
+      clearUpdateRollback(container);
     }
     return !this.configuration.dryrun;
   }

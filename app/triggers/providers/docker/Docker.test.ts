@@ -88,6 +88,7 @@ vi.mock('../../../security/scheduler.js', () => ({
 vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
   getContainers: vi.fn().mockReturnValue([]),
+  discardUpdateRollback: vi.fn(),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
 }));
@@ -8035,11 +8036,12 @@ describe('additional direct wrapper coverage', () => {
 });
 
 describe('persistRollbackState callback', () => {
-  test('success outcome clears updateRollback from container', async () => {
+  test('success outcome clears updateRollback from the replacement the watcher stored', async () => {
     const storeContainer = await import('../../../store/container.js');
     const containerWithRollback = {
-      id: 'abc123',
+      id: 'new-id',
       name: 'my-container',
+      watcher: 'local',
       result: { digest: 'sha256:aabbcc' },
       updateRollback: {
         recordedAt: '2026-01-01T00:00:00.000Z',
@@ -8048,17 +8050,21 @@ describe('persistRollbackState callback', () => {
         lastError: 'container unhealthy',
       },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+    // The old id is gone from the store by now.
+    (storeContainer.getContainers as ReturnType<typeof vi.fn>).mockReturnValueOnce([
       containerWithRollback,
-    );
+    ]);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+    const updated = { id: 'abc123', name: 'my-container', watcher: 'local' };
 
-    docker.containerUpdateExecutor.persistRollbackState?.('abc123', 'succeeded');
+    docker.containerUpdateExecutor.persistRollbackState?.(updated, 'succeeded');
+
+    expect(storeContainer.discardUpdateRollback).toHaveBeenCalledWith(updated);
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(saved.updateRollback).toBeUndefined();
-    expect(saved.id).toBe('abc123');
+    expect(saved.id).toBe('new-id');
   });
 
   test('rolled-back outcome writes updateRollback to container', async () => {
@@ -8141,7 +8147,7 @@ describe('persistRollbackState callback', () => {
     (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(undefined);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('missing-id', 'succeeded');
+    docker.containerUpdateExecutor.persistRollbackState?.('missing-id', 'rolled-back');
 
     expect(storeContainer.updateContainer).not.toHaveBeenCalled();
   });

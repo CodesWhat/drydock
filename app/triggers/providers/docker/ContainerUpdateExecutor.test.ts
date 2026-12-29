@@ -3063,7 +3063,10 @@ describe('ContainerUpdateExecutor', () => {
       status: 'succeeded',
       phase: 'succeeded',
     });
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'succeeded',
+    );
     expect(context.newContainer.stop).not.toHaveBeenCalled();
     expect(context.newContainer.remove).not.toHaveBeenCalled();
     expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
@@ -3108,7 +3111,10 @@ describe('ContainerUpdateExecutor', () => {
       status: 'succeeded',
       phase: 'succeeded',
     });
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'succeeded',
+    );
     expect(context.newContainer.stop).not.toHaveBeenCalled();
     expect(context.newContainer.remove).not.toHaveBeenCalled();
     expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
@@ -3160,7 +3166,10 @@ describe('ContainerUpdateExecutor', () => {
       status: 'succeeded',
       phase: 'succeeded',
     });
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'succeeded',
+    );
     expect(context.newContainer.stop).not.toHaveBeenCalled();
     expect(context.newContainer.remove).not.toHaveBeenCalled();
     expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
@@ -3710,7 +3719,10 @@ describe('ContainerUpdateExecutor', () => {
 
       await executor.execute(context, createContainer(), createLog());
 
-      expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+      expect(persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'container-id' }),
+        'succeeded',
+      );
     });
 
     test('calls persistRollbackState with rolled-back when rollback succeeds', async () => {

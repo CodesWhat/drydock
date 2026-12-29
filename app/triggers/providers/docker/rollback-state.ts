@@ -4,10 +4,11 @@ import * as storeContainer from '../../../store/container.js';
 const rollbackStateLog = log.child({ component: 'rollback-state' });
 
 interface RollbackCandidateSource {
+  image?: { tag?: { value?: string }; digest?: { watch?: boolean; value?: string } };
   result?: { digest?: string; tag?: string };
 }
 
-interface StoredContainerReference {
+export interface StoredContainerReference {
   id?: string;
   name: string;
   watcher: string;
@@ -23,14 +24,32 @@ interface RecordUpdateRollbackOptions {
 
 /**
  * The candidate identity the "last update rolled back" gate compares against:
- * digest when the registry result has one, otherwise the tag. Same precedence
- * as the in-update rollback path and `computeUpdateEligibility`.
+ * digest when the registry result has one, otherwise the tag. A tag update
+ * without digest watch is named by its tag: its digest is only looked up while
+ * the fast lane or the relative gate needs it, so a later check may have none.
  */
 export function getRollbackCandidateTarget(
   container: RollbackCandidateSource,
   fallback: string | undefined,
 ): string {
-  return container.result?.digest ?? container.result?.tag ?? fallback ?? '';
+  const tag = container.result?.tag;
+  if (
+    container.image?.digest?.watch === false &&
+    tag !== undefined &&
+    tag !== container.image.tag?.value
+  ) {
+    return tag;
+  }
+  return container.result?.digest ?? tag ?? fallback ?? '';
+}
+
+/**
+ * The same identity for the running version, which a manual rollback undoes.
+ * `result` can't name it: it holds whatever is pending, maybe something newer.
+ */
+export function getRunningVersionTarget(container: RollbackCandidateSource): string {
+  const digest = container.image?.digest;
+  return (digest?.watch ? digest.value : undefined) ?? container.image?.tag?.value ?? '';
 }
 
 function findStoredContainer(container: StoredContainerReference) {
@@ -43,6 +62,29 @@ function findStoredContainer(container: StoredContainerReference) {
   return storeContainer
     .getContainers({ name: container.name, watcher: container.watcher })
     .find((candidate) => (candidate.agent ?? undefined) === (container.agent ?? undefined));
+}
+
+/**
+ * Forget the rollback record after a good update: on every stored row of this
+ * container, since the watcher may already have stored the replacement, and on
+ * the copy the store holds for one. A store failure is logged, never thrown.
+ */
+export function clearUpdateRollback(container: StoredContainerReference): void {
+  try {
+    storeContainer.discardUpdateRollback(container);
+    for (const stored of storeContainer.getContainers({
+      name: container.name,
+      watcher: container.watcher,
+    })) {
+      if ((stored.agent ?? undefined) === (container.agent ?? undefined) && stored.updateRollback) {
+        storeContainer.updateContainer({ ...stored, updateRollback: undefined });
+      }
+    }
+  } catch (error: unknown) {
+    rollbackStateLog.warn(
+      `Cannot clear rollback state for ${container.name}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /**

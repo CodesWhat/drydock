@@ -1162,7 +1162,12 @@ describe('SecurityGate', () => {
 
       await expect(
         harness.gate.maybeScanAndGateUpdate(createContext(), container, createLog()),
-      ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+      ).rejects.toMatchObject({
+        code: 'security-scan-blocked',
+        message: expect.stringMatching(
+          /Summary: .* The relative gate had no current scan of the running image to compare with\. Run a security scan on this container, then update again\.$/,
+        ),
+      });
       expect(harness.updateContainer).toHaveBeenLastCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({

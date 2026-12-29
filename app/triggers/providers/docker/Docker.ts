@@ -101,6 +101,7 @@ import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import { clearUpdateRollback, getRollbackCandidateTarget } from './rollback-state.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import { isDrydockImageReference, type SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
@@ -830,32 +831,27 @@ class Docker<
       ...pickOrchestratorCallbacks(this, CONTAINER_UPDATE_ORCHESTRATOR_METHODS),
       getCloneRuntimeConfigOptions,
       buildRuntimeConfigCompatibilityError,
-      persistRollbackState: (containerId, outcome, rollbackInfo) => {
-        const containerCurrent = storeContainer.getContainer(containerId);
+      persistRollbackState: (...args) => {
+        const [target, outcome, rollbackInfo] = args;
+        // Success passes the container: the watcher may already have replaced its row.
+        if (outcome === 'succeeded') {
+          clearUpdateRollback(target);
+          return;
+        }
+        const containerCurrent = storeContainer.getContainer(target);
         if (!containerCurrent) {
           return;
         }
-        if (outcome === 'rolled-back') {
-          storeContainer.updateContainer({
-            ...containerCurrent,
-            updateRollback: {
-              recordedAt: new Date().toISOString(),
-              // Use the strongest candidate identity from the registry result.
-              // Digest is preferred, but some registries only provide tag data.
-              // The rollback gate compares against this same field on the next
-              // update attempt so tag-only updates can still be blocked.
-              targetDigest: containerCurrent.result?.digest ?? containerCurrent.result?.tag ?? '',
-              reason: rollbackInfo?.reason ?? '',
-              lastError: rollbackInfo?.lastError ?? '',
-            },
-          });
-        } else {
-          // Success — clear any prior rollback state
-          storeContainer.updateContainer({
-            ...containerCurrent,
-            updateRollback: undefined,
-          } as typeof containerCurrent);
-        }
+        storeContainer.updateContainer({
+          ...containerCurrent,
+          updateRollback: {
+            recordedAt: new Date().toISOString(),
+            // The rollback gate compares against this on the next update attempt.
+            targetDigest: getRollbackCandidateTarget(containerCurrent, undefined),
+            reason: rollbackInfo?.reason ?? '',
+            lastError: rollbackInfo?.lastError ?? '',
+          },
+        });
       },
       scheduleDeferredReconciliation: (containerName, operationId, delayMs) => {
         setTimeout(async () => {

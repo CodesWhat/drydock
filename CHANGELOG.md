@@ -77,6 +77,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 - An update no longer waits forever, holding its lock, when the Docker daemon or socket proxy stops answering a read after the old container has been touched. A short stall doesn't undo a healthy update.
 - A Docker action update now decides its health gate from the new container. A new image that adds a failing `HEALTHCHECK` is rolled back instead of being reported as updated, and one that drops its `HEALTHCHECK` is no longer rolled back after waiting for a health status that never comes.
 - After a Docker or Docker Compose update, containers that share the replaced container's PID or IPC namespace are recreated to follow the new one, like containers that share its network or volumes, and the ones that were running are started again. Before, they kept pointing at the removed container. After a failed update, the containers that share the restored container's network, PID or IPC namespace are restarted.
+- With the no-worse-than-current gate on and digest watching off, a blocked running image can now be updated to a newer tag that is no worse. Before, the update stayed held because the new tag had no digest to tie its scan to.
+- An update that the no-worse-than-current gate refuses because the running image has no current scan, such as right after a rollback, now says to scan the container and update again.
+- A manual rollback now blocks the version you rolled back from, not a newer version that was already waiting.
+- A successful Docker Compose update now clears the "last update rolled back" record, as the Docker action does.
+- Checking one container while the registry rate limits its tag list now still checks the digest of a `latest` or untagged image instead of showing an error.
 - A tag suggestion found by rechecking a container, or by checking all containers, is now kept. The next scheduled check used to bring back the old one for up to a day.
 - A manual rollback now keeps blocking the version it undid. The record was lost when the recreated container was picked up, so the same version was offered again.
 - Drydock now logs the port and exits when its web or agent port is already in use, instead of running on with no server.

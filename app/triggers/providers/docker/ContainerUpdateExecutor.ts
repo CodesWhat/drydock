@@ -36,6 +36,7 @@ import { readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import type { StoredContainerReference } from './rollback-state.js';
 import {
   assertNoSharedNamespaceDependents,
   recordSharedNamespaceSharers,
@@ -110,6 +111,8 @@ type ContainerSpecLike = {
 type ContainerForUpdate = {
   id: string;
   name: string;
+  watcher: string;
+  agent?: string;
   identityKey?: string;
   image: {
     id?: string;
@@ -574,9 +577,13 @@ type ContainerUpdateExecutorDependencies = {
    *   - 'succeeded': operation succeeded; caller clears any prior rollback state.
    */
   persistRollbackState?: (
-    containerId: string,
-    outcome: 'rolled-back' | 'succeeded',
-    rollbackInfo?: { reason: string; lastError: string },
+    ...args:
+      | [container: StoredContainerReference, outcome: 'succeeded', rollbackInfo?: never]
+      | [
+          containerId: string,
+          outcome: 'rolled-back',
+          rollbackInfo?: { reason: string; lastError: string },
+        ]
   ) => void;
 };
 
@@ -1740,7 +1747,7 @@ class ContainerUpdateExecutor {
       }
       this.markOperationSucceeded(preparedExecution.operationId);
       if (!builtImage) {
-        this.persistRollbackState?.(container.id, 'succeeded');
+        this.persistRollbackState?.(container, 'succeeded');
       }
       return true;
     } catch (e: unknown) {
