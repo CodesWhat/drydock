@@ -32,6 +32,11 @@ interface StoredOperation {
   cancelledAtMs?: number;
 }
 
+/** An image ID as the server records it in a recreation's versions. */
+function shortImageId(imageId: string): string {
+  return imageId.slice(0, 19);
+}
+
 const operations = new Map<string, StoredOperation>();
 let operationCounter = 0;
 
@@ -173,12 +178,23 @@ export function startOperation(
   operationCounter += 1;
   const id = `demo-op-${container.name}-${operationCounter}`;
   const current = container.image.tag.value;
+  // A recreation moves between images, not tags. Seeded containers carry no image ID.
+  const versions = imageId
+    ? {
+        fromVersion: shortImageId(
+          (container.image as { id?: string }).id ?? `sha256:${container.id}`,
+        ),
+        toVersion: shortImageId(imageId),
+      }
+    : {
+        fromVersion: current,
+        toVersion: restartOnly ? current : (container.result?.tag ?? current),
+      };
   const op: StoredOperation = {
     id,
     containerId: container.id,
     containerName: container.name,
-    fromVersion: current,
-    toVersion: restartOnly ? current : (container.result?.tag ?? current),
+    ...versions,
     restartOnly,
     imageId,
     createdAtMs: Date.now(),

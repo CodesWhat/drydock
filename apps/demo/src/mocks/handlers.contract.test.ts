@@ -1,7 +1,7 @@
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { containers } from './data/containers';
-import { resetOperations } from './data/operations';
+import { getOperation, resetOperations, viewOperation } from './data/operations';
 import { subscribeDemoEvents } from './events';
 import { agentHandlers } from './handlers/agents';
 import { buildHandlers } from './handlers/builds';
@@ -271,9 +271,15 @@ test('recreates the container on an older image and reports each request', async
     expect((await send({ ...valid, containers: [container.id, gone] })).status).toBe(404);
     const accepted = await send(valid);
     expect(accepted.status).toBe(202);
-    expect((await accepted.json()).data).toEqual([
+    const { data: results } = await accepted.json();
+    expect(results).toEqual([
       { containerId: container.id, name: 'searxng', operationId: expect.any(String) },
     ]);
+    // The server records both ends of a recreation as short image IDs.
+    const operation = viewOperation(getOperation(results[0].operationId));
+    expect(operation.fromVersion).toMatch(/^sha256:[a-f0-9]{12}$/);
+    expect(operation.toVersion).toBe(build.imageId.slice(0, 19));
+    expect(operation.toVersion).not.toBe(operation.fromVersion);
     const again = await send(valid);
     expect(again.status).toBe(409);
     expect(await again.json()).toEqual({ error: 'Container update already queued' });
