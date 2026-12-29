@@ -156,11 +156,11 @@ describe('ContainerUpdateExecutor Compose inline configs', () => {
     expect(mockReadFile).toHaveBeenCalledWith('/srv/stack/compose.yaml', 'utf8');
     expect(currentContainer.getArchive).toHaveBeenCalledWith({ path: '/etc/repro/inline.txt' });
     expect(newContainer.putArchive).toHaveBeenCalledWith(expect.any(Buffer), { path: '/' });
-    // The old container is read while it is only renamed, and not removed
+    // The old container is read while it is untouched, and not removed
     // until the replacement has started.
     expect(order).toEqual([
-      'rename old',
       'getArchive old /etc/repro/inline.txt',
+      'rename old',
       'create new',
       'putArchive new',
       'stop old',
@@ -178,13 +178,39 @@ describe('ContainerUpdateExecutor Compose inline configs', () => {
 
     expect(newContainer.putArchive).toHaveBeenCalledTimes(1);
     expect(order).toEqual([
-      'rename old',
       'getArchive old /etc/repro/inline.txt',
+      'rename old',
       'create new',
       'putArchive new',
       'remove old',
     ]);
   });
+
+  test.each(['archive', 'bind mount'])(
+    'a stalled %s read fails the update before the old container is touched',
+    async (which) => {
+      vi.useFakeTimers();
+      vi.stubEnv('HOSTNAME', 'drydock-self');
+      const stalled = () => new Promise<never>(() => {});
+      const { executor, context, currentContainer, order } = setup();
+      if (which === 'archive') {
+        currentContainer.getArchive.mockImplementation(stalled);
+      } else {
+        context.dockerApi.getContainer.mockReturnValue({ inspect: stalled });
+      }
+      const refused = expect(
+        executor.execute(context as never, createContainer() as never, createLog()),
+      ).rejects.toThrow('did not answer within 30000ms');
+
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      await refused;
+      expect(order).toEqual([]);
+      expect(currentContainer.rename).not.toHaveBeenCalled();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    },
+  );
 
   test('the update still succeeds when reading and writing the file both fail', async () => {
     const { executor, context, currentContainer, newContainer, order } = setup();

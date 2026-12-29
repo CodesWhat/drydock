@@ -1,4 +1,5 @@
 import { hostname as getRuntimeHostname } from 'node:os';
+import parse from '../../../util/parse-image-name.js';
 import { readWithDeadline } from './docker-read-deadline.js';
 
 const DOCKER_ID_PATTERN = /^[a-f0-9]{12,64}$/i;
@@ -50,6 +51,14 @@ export type SelfContainerProbe =
   | { status: 'unknown' };
 
 const UNKNOWN_PROBE: SelfContainerProbe = { status: 'unknown' };
+
+export function isDrydockImageReference(reference: unknown): boolean {
+  if (typeof reference !== 'string') {
+    return false;
+  }
+  const { path } = parse(reference);
+  return path === 'drydock' || path?.endsWith('/drydock') === true;
+}
 
 export async function resolveSelfContainerIdentity(
   dockerApi: DockerIdentityApi | undefined,

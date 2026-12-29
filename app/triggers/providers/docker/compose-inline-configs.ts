@@ -314,8 +314,15 @@ async function readComposeDocumentsFromLabels(
 ): Promise<unknown[]> {
   let bindMounts: Awaited<ReturnType<typeof getSelfContainerBindMounts>> = [];
   try {
-    bindMounts = await getSelfContainerBindMounts(dockerApi);
-  } catch {
+    bindMounts = await readWithDeadline(
+      getSelfContainerBindMounts(dockerApi),
+      'Inspect of own bind mounts',
+    );
+  } catch (error: unknown) {
+    // Unmapped, the label path could name a different file on this side of the mount.
+    if (isDockerReadTimeout(error)) {
+      throw error;
+    }
     // Without the bind mounts the label path is tried as written.
   }
   const documents: unknown[] = [];
@@ -344,8 +351,8 @@ export function mayHaveInlineConfigs(labels: Record<string, string> | undefined)
  * The docker action's capture. It has no compose model, so it reads the
  * project files the container's own Compose labels name, mapped through
  * Drydock's bind mounts. When they cannot be read, nothing is copied and the
- * update goes on. Labels an image author set are not trusted, the same call
- * the compose file sync makes.
+ * update goes on, but a Docker read that never answers throws. Labels an image
+ * author set are not trusted, the same call the compose file sync makes.
  */
 export async function captureInlineConfigsFromLabels(options: {
   oldContainer: InlineConfigSource;
@@ -377,10 +384,14 @@ export async function captureInlineConfigsFromLabels(options: {
     );
     targets = resolveInlineConfigTargets(documents, service);
   } catch (error: unknown) {
+    if (isDockerReadTimeout(error)) {
+      throw error;
+    }
     log.debug(
       `Skip inline config copy because the compose files are not readable (${getErrorMessage(error)})`,
     );
     return undefined;
   }
-  return captureInlineConfigs({ oldContainer, targets, log });
+  // The old container is still in place, so a stalled read can fail the update and keep it.
+  return captureInlineConfigs({ oldContainer, targets, log, readDeadline: true });
 }

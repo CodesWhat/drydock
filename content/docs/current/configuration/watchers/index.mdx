@@ -997,7 +997,7 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.hook.post` | ⚪ | Shell command to run after a container update | Valid shell command | |
 | `dd.hook.pre.abort` | ⚪ | Abort the update if the pre-hook exits non-zero | Valid Boolean | `true` |
 | `dd.hook.timeout` | ⚪ | Timeout in milliseconds for hook execution | integer | `60000` |
-| `dd.rollback.auto` | ⚪ | Keep polling health after the update is finalized and roll back a failure during `dd.rollback.window`. The initial health gate runs regardless for a running container with a `HEALTHCHECK`; a disabled healthcheck (`healthcheck: disable: true` or `--no-healthcheck`) counts as none | Valid Boolean | `false` |
+| `dd.rollback.auto` | ⚪ | Keep polling health after the update is finalized and roll back a failure during `dd.rollback.window`. The initial health gate runs regardless when a running container is replaced by one with a `HEALTHCHECK`; a disabled healthcheck (`healthcheck: disable: true` or `--no-healthcheck`) counts as none | Valid Boolean | `false` |
 | `dd.rollback.window` | ⚪ | Health monitoring window in milliseconds after an update (how long to watch for failures) | integer | `300000` |
 | `dd.rollback.interval` | ⚪ | Health polling interval in milliseconds during the rollback window | integer | `10000` |
 | `dd.autoheal` | ⚪ | Opt this container in or out of [auto-heal](/docs/configuration/autoheal), which restarts it while it stays unhealthy. `false` opts out even when `DD_AUTOHEAL_ENABLED=true` | Valid Boolean | `DD_AUTOHEAL_ENABLED` → `false` |

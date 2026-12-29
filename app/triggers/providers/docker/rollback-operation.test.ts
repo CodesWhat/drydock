@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { mockInsertOperation, mockMarkOperationTerminal, mockWarn } = vi.hoisted(() => ({
+const {
+  mockInsertOperation,
+  mockMarkOperationTerminal,
+  mockUpdateOperation,
+  mockGetInProgress,
+  mockWarn,
+} = vi.hoisted(() => ({
+  mockUpdateOperation: vi.fn(),
+  mockGetInProgress: vi.fn(),
   mockInsertOperation: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
   mockWarn: vi.fn(),
@@ -9,12 +17,18 @@ const { mockInsertOperation, mockMarkOperationTerminal, mockWarn } = vi.hoisted(
 vi.mock('../../../store/update-operation.js', () => ({
   insertOperation: mockInsertOperation,
   markOperationTerminal: mockMarkOperationTerminal,
+  updateOperation: mockUpdateOperation,
+  getInProgressOperationByContainerId: mockGetInProgress,
 }));
 vi.mock('../../../log/index.js', () => ({
   default: { child: () => ({ warn: mockWarn }) },
 }));
 
-import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
+import {
+  finishRollbackOperation,
+  recordDependentFailures,
+  startRollbackOperation,
+} from './rollback-operation.js';
 
 const container = { id: 'c1', name: 'web', watcher: 'local', agent: 'edge' };
 
@@ -90,5 +104,50 @@ describe('finishRollbackOperation', () => {
 
     expect(() => finishRollbackOperation('op-1', {})).not.toThrow();
     expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining(text));
+  });
+});
+
+describe('recordDependentFailures', () => {
+  test('notes what did not follow, without changing the outcome', () => {
+    recordDependentFailures('op-1', ['db: boom', 'cache: bust']);
+
+    expect(mockUpdateOperation).toHaveBeenCalledWith('op-1', {
+      lastError: 'dependents_recreate_failed: db: boom; cache: bust',
+    });
+  });
+
+  test.each([
+    ['no operation', undefined, ['db: boom']],
+    ['nothing returned', 'op-1', undefined],
+    ['nothing failed', 'op-1', []],
+  ])('writes nothing with %s', (_name, operationId, failures) => {
+    recordDependentFailures(operationId, failures);
+
+    expect(mockUpdateOperation).not.toHaveBeenCalled();
+  });
+
+  test('finds the open operation of the container when it has no id', () => {
+    mockGetInProgress.mockReturnValue({ id: 'op-open' });
+
+    recordDependentFailures(undefined, ['db: boom'], 'c1');
+
+    expect(mockGetInProgress).toHaveBeenCalledWith('c1');
+    expect(mockUpdateOperation).toHaveBeenCalledWith('op-open', expect.anything());
+  });
+
+  test('writes nothing when that container has no open operation', () => {
+    mockGetInProgress.mockReturnValue(undefined);
+
+    recordDependentFailures(undefined, ['db: boom'], 'c1');
+
+    expect(mockUpdateOperation).not.toHaveBeenCalled();
+  });
+
+  test('a row already closed is not a failure', () => {
+    mockUpdateOperation.mockImplementationOnce(() => {
+      throw new Error('terminal');
+    });
+
+    expect(() => recordDependentFailures('op-1', ['db: boom'])).not.toThrow();
   });
 });

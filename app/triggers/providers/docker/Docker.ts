@@ -102,13 +102,17 @@ import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
-import type { SelfContainerProbe } from './SelfContainerIdentity.js';
+import { isDrydockImageReference, type SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
 import {
   pickHelperAccessSpec,
   RetainSelfUpdateLifecycleError,
 } from './SelfUpdateTransitionShared.js';
-import { recreateSharedNamespaceDependents } from './SharedNamespaceDependents.js';
+import {
+  recreateSharedNamespaceDependents,
+  restartSharedNamespaceSharers,
+  type SharerFollowUp,
+} from './SharedNamespaceDependents.js';
 import {
   markSelfUpdateOperationFailed as markSelfUpdateOperationFailedFromStore,
   markSelfUpdateOperationSkipped as markSelfUpdateOperationSkippedFromStore,
@@ -126,6 +130,13 @@ const DEFAULT_PULL_TIMEOUT_MS = 600_000;
 const MAX_SIGNED_32_BIT_TIMEOUT_MS = 2_147_483_647;
 const NON_SELF_UPDATE_HEALTH_TIMEOUT_MS = 120_000;
 const NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS = 1_000;
+/** How long past its timeout the health gate may run, and the longest one poll may take. */
+const HEALTH_GATE_OVERRUN_MS = 30_000;
+/** A poll near the end of the gate still gets this long to answer. */
+const HEALTH_GATE_MIN_POLL_LIMIT_MS = 5_000;
+
+/** Ids of containers recreated to follow their owner, per Docker host. */
+const replacedContainerIds = new WeakMap<object, Map<string, string>>();
 
 type ComposeRollbackTerminalPatch =
   | {
@@ -271,14 +282,6 @@ function readControllerHelperSettings(inspected: ControllerInspect): ControllerH
     ...(helperImage ? { helperImage } : {}),
     ...(controllerSpec ? { controllerSpec } : {}),
   };
-}
-
-function isDrydockImageReference(reference: unknown): boolean {
-  if (typeof reference !== 'string') {
-    return false;
-  }
-  const { path } = parse(reference);
-  return path === 'drydock' || path?.endsWith('/drydock') === true;
 }
 
 /**
@@ -434,6 +437,43 @@ function getErrorNumberField(error: unknown, field: 'statusCode' | 'status'): nu
   return typeof value === 'number' ? value : undefined;
 }
 
+async function pollHealthGate(
+  containerToCheck,
+  containerName: string,
+  logContainer,
+  limitMs: number,
+): Promise<'healthy' | 'waiting' | 'unanswered'> {
+  let inspection;
+  try {
+    inspection = await readWithDeadline(
+      containerToCheck.inspect(),
+      `Inspect of container ${containerName}`,
+      limitMs,
+    );
+  } catch (error: unknown) {
+    if (!isDockerReadTimeout(error)) {
+      throw error;
+    }
+    logContainer.warn?.(error.message);
+    return 'unanswered';
+  }
+  const healthState = inspection?.State?.Health;
+  if (!healthState) {
+    logContainer.debug?.(
+      `Container ${containerName} health state not yet available — waiting for health gate`,
+    );
+    return 'waiting';
+  }
+  if (healthState.Status === 'healthy') {
+    logContainer.info(`Container ${containerName} passed health gate`);
+    return 'healthy';
+  }
+  if (healthState.Status === 'unhealthy') {
+    throw new Error(`Health gate failed: container ${containerName} reported unhealthy`);
+  }
+  return 'waiting';
+}
+
 function getErrorStringField(error: unknown, field: 'message' | 'reason'): string | undefined {
   if (!error || typeof error !== 'object') {
     return undefined;
@@ -471,6 +511,7 @@ const CONTAINER_UPDATE_ORCHESTRATOR_METHODS = [
   'pullImage',
   'cloneContainer',
   'recreateSharedNamespaceDependents',
+  'restartSharedNamespaceSharers',
   'isContainerNotFoundError',
   'recordRollbackTelemetry',
   'hasHealthcheckConfigured',
@@ -1144,11 +1185,17 @@ class Docker<
    * @returns {Promise<*>}
    */
   async getCurrentContainer(dockerApi, container) {
-    this.log.debug(`Get container ${container.id}`);
+    let { id } = container;
+    const replaced = replacedContainerIds.get(dockerApi);
+    // Ids are never reused, so following the replacements can't go in a circle.
+    while (replaced?.has(id)) {
+      id = replaced.get(id);
+    }
+    this.log.debug(`Get container ${id}`);
     try {
-      return await dockerApi.getContainer(container.id);
+      return await dockerApi.getContainer(id);
     } catch (e: unknown) {
-      this.log.warn(`Error when getting container ${container.id}`);
+      this.log.warn(`Error when getting container ${id}`);
       throw e;
     }
   }
@@ -1849,13 +1896,19 @@ class Docker<
     previousContainerId,
     containerName,
     logContainer,
-    container?,
+    { container, record, restored }: SharerFollowUp<any> = {},
   ): Promise<string[]> {
     const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
       containerName,
       logContainer,
+      record,
+      graceMs: this.postStartLivenessGraceMs,
+      onReplaced: (oldId, newId) => {
+        const replaced = replacedContainerIds.get(dockerApi) ?? new Map<string, string>();
+        replacedContainerIds.set(dockerApi, replaced.set(oldId, newId));
+      },
       recreateDependent: (dependentSpec, hostConfig) =>
         this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
     });
@@ -1872,10 +1925,41 @@ class Docker<
         'container-update',
         container,
         'error',
-        `Updated ${containerName}, but ${problems.join('. Also, ')}`,
+        `${restored ? 'Restored' : 'Updated'} ${containerName}, but ${problems.join('. Also, ')}`,
       );
     }
     return [...unchecked, ...failures];
+  }
+
+  /**
+   * Restart the containers that share a namespace of a container that was
+   * stopped and started again under the same id, and record an error audit
+   * entry on the owner for any that did not come back.
+   */
+  async restartSharedNamespaceSharers(
+    dockerApi,
+    ownerId,
+    containerName,
+    logContainer,
+    { container, record }: SharerFollowUp<any> = {},
+  ): Promise<string[]> {
+    const failures = await restartSharedNamespaceSharers({
+      dockerApi,
+      ownerId,
+      containerName,
+      logContainer,
+      record,
+      graceMs: this.postStartLivenessGraceMs,
+    });
+    if (failures.length > 0 && container?.image) {
+      this.recordAudit(
+        'container-update',
+        container,
+        'error',
+        `Restored ${containerName}, but containers sharing its namespace were not all restarted: ${failures.join('; ')}`,
+      );
+    }
+    return failures;
   }
 
   /**
@@ -1913,7 +1997,12 @@ class Docker<
    * AutoRemove containers are refused up front: stopping one deletes it, which
    * would leave nothing to fall back to.
    */
-  async recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer) {
+  async recreateSharedNamespaceDependent(
+    dockerApi,
+    dependentSpec,
+    hostConfig,
+    logContainer,
+  ): Promise<{ id: string }> {
     const dependentName = dependentSpec.Name.replace(/^\//, '');
     if (dependentSpec.HostConfig?.AutoRemove === true) {
       throw new Error(
@@ -1924,25 +2013,39 @@ class Docker<
     const oldContainer = dockerApi.getContainer(dependentSpec.Id);
     const image = await this.resolveRunningImageReference(dockerApi, dependentSpec);
     const wasRunning = dependentSpec.State?.Running === true;
+    // Stopping its owner can have killed it already, so there is nothing to stop.
+    const startOnly = !wasRunning && dependentSpec.startAfterRecreate === true;
 
     logContainer.info(`Rename container ${dependentName} to ${tempName}`);
     await oldContainer.rename({ name: tempName });
+    let replacement: unknown;
     try {
       if (wasRunning) {
-        await this.stopContainer(
-          oldContainer,
-          tempName,
-          dependentSpec.Id,
-          logContainer,
-          dependentSpec,
-        );
+        try {
+          await this.stopContainer(
+            oldContainer,
+            tempName,
+            dependentSpec.Id,
+            logContainer,
+            dependentSpec,
+          );
+        } catch (error: unknown) {
+          // It stopped since it was read, as one does when the PID namespace it is in goes.
+          if (getErrorNumberField(error, 'statusCode') !== 304) {
+            throw error;
+          }
+        }
       }
       // Always the plain Docker recreate: a compose-managed dependent must not
       // go through Dockercompose.recreateContainer, which rewrites the compose file.
-      await Docker.prototype.recreateContainer.call(
+      replacement = await Docker.prototype.recreateContainer.call(
         this,
         dockerApi,
-        { ...dependentSpec, HostConfig: hostConfig },
+        {
+          ...dependentSpec,
+          HostConfig: hostConfig,
+          ...(startOnly ? { State: { ...dependentSpec.State, Running: true } } : {}),
+        },
         image,
         { name: dependentName },
         logContainer,
@@ -1965,7 +2068,15 @@ class Docker<
       }
       throw error;
     }
-    await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+    try {
+      await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+    } catch (error: unknown) {
+      // The replacement is in place, so what borrows from it can still follow.
+      logContainer.warn(
+        `${dependentName} was recreated, but the old container is left as ${tempName} (${getErrorMessage(error)})`,
+      );
+    }
+    return replacement as { id: string };
   }
 
   /**
@@ -2081,7 +2192,7 @@ class Docker<
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
     inlineConfigs?: InlineConfigSnapshot,
-  ) {
+  ): Promise<unknown> {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
     // of passing logContainer as the runtime-config options. Without this,
@@ -2144,6 +2255,7 @@ class Docker<
         throw e;
       }
     }
+    return newContainer;
   }
 
   /**
@@ -2326,32 +2438,26 @@ class Docker<
       Number.isFinite(timeoutMs) && timeoutMs > 0
         ? Math.max(NON_SELF_UPDATE_HEALTH_TIMEOUT_MS, timeoutMs)
         : NON_SELF_UPDATE_HEALTH_TIMEOUT_MS;
-    const startedAt = Date.now();
-    while (Date.now() - startedAt < healthGateTimeoutMs) {
-      const inspection = await containerToCheck.inspect();
-      const healthState = inspection?.State?.Health;
-      const healthStatus = healthState?.Status;
-
-      if (!healthState) {
-        logContainer.debug?.(
-          `Container ${containerName} health state not yet available — waiting for health gate`,
-        );
-        await sleep(NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS);
-        continue;
-      }
-
-      if (healthStatus === 'healthy') {
-        logContainer.info(`Container ${containerName} passed health gate`);
+    const deadlineAt = Date.now() + healthGateTimeoutMs;
+    const poll = (limitMs: number) =>
+      pollHealthGate(containerToCheck, containerName, logContainer, limitMs);
+    const pollLimit = (leftMs: number) =>
+      Math.max(HEALTH_GATE_MIN_POLL_LIMIT_MS, Math.min(HEALTH_GATE_OVERRUN_MS, leftMs));
+    for (let now = Date.now(); now < deadlineAt; now = Date.now()) {
+      const state = await poll(pollLimit(deadlineAt - now));
+      if (state === 'healthy') {
         return;
       }
-
-      if (healthStatus === 'unhealthy') {
-        throw new Error(`Health gate failed: container ${containerName} reported unhealthy`);
+      // An unanswered poll has waited already, so ask again straight away.
+      if (state === 'waiting') {
+        await sleep(NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS);
       }
-
-      await sleep(NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS);
     }
 
+    // One last look, so polls that hung don't roll back a container that got healthy.
+    if ((await poll(pollLimit(deadlineAt + HEALTH_GATE_OVERRUN_MS - Date.now()))) === 'healthy') {
+      return;
+    }
     throw new Error(
       `Health gate timed out after ${healthGateTimeoutMs}ms for container ${containerName}`,
     );

@@ -7,7 +7,11 @@ import {
   getDockerTestMocks,
   registerCommonDockerBeforeEach,
 } from './Docker.test.helpers.js';
-import { DockerReadTimeoutError, readWithDeadline } from './docker-read-deadline.js';
+import {
+  DockerReadTimeoutError,
+  readWithDeadline,
+  retryStalledRead,
+} from './docker-read-deadline.js';
 
 registerCommonDockerBeforeEach();
 const { mockGetSecurityConfiguration, mockInsertOperation } = getDockerTestMocks();
@@ -580,6 +584,125 @@ describe('reads of an infrastructure or dependent update', () => {
       >
     ).getContainerIdBestEffort({ inspect: stalled }, 'web', logger());
 
-    await expect(settleAfter(id)).resolves.toBeUndefined();
+    await expect(settleAfter(id, 60_000)).resolves.toBeUndefined();
+  });
+});
+
+describe('retryStalledRead', () => {
+  test('asks once more after a read that never answers', async () => {
+    const read = vi.fn(async () => 'answer').mockImplementationOnce(stalled);
+
+    await expect(settleAfter(retryStalledRead(read, 'Inspect of web'))).resolves.toBe('answer');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  test('gives up after its attempts', async () => {
+    const read = vi.fn(stalled);
+    const refused = expect(retryStalledRead(read, 'Inspect of web', 3)).rejects.toThrow(
+      `Inspect of web ${STALLED}`,
+    );
+
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    await refused;
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  test('does not repeat a read that was refused', async () => {
+    const read = vi.fn(async () => {
+      throw new Error('denied');
+    });
+
+    await expect(retryStalledRead(read, 'Inspect of web')).rejects.toThrow('denied');
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  test('stops when the caller has no time left, after one short wait', async () => {
+    const read = vi.fn(stalled);
+
+    await expectStalled(
+      retryStalledRead(read, 'Inspect of web', 3, () => 0),
+      'did not answer within 1000ms',
+    );
+    expect(read).toHaveBeenCalledOnce();
+  });
+});
+
+describe('health gate', () => {
+  const healthy = { State: { Health: { Status: 'healthy' } } };
+  const gate = (inspect: () => Promise<unknown>, log = logger()) =>
+    docker.waitForContainerHealthy({ inspect }, 'web', log);
+
+  test('a stall shorter than the gate does not fail it', async () => {
+    const log = logger();
+    const inspect = vi.fn(async (): Promise<unknown> => healthy).mockImplementationOnce(stalled);
+
+    await expect(settleAfter(gate(inspect, log))).resolves.toBeUndefined();
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(log.warn).toHaveBeenCalledWith(`Inspect of container web ${STALLED}`);
+  });
+
+  test('does not ask again while an inspect is within its limit', async () => {
+    const inspect = vi.fn(async (): Promise<unknown> => healthy).mockImplementationOnce(stalled);
+    const run = gate(inspect);
+
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(inspect).toHaveBeenCalledOnce();
+
+    await settleAfter(run, 1);
+  });
+
+  test('times out as usual when no inspect ever answers, after one last look', async () => {
+    const inspect = vi.fn(stalled);
+    const refused = expect(gate(inspect)).rejects.toThrow(
+      'Health gate timed out after 120000ms for container web',
+    );
+
+    await vi.advanceTimersByTimeAsync(150_000);
+
+    await refused;
+    expect(inspect).toHaveBeenCalledTimes(5);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  const starting = { State: { Health: { Status: 'starting' } } };
+
+  test('a poll that hangs near the end does not cost a container that became healthy', async () => {
+    const from = Date.now();
+    let hung = false;
+    const inspect = vi.fn(async (): Promise<unknown> => {
+      const elapsed = Date.now() - from;
+      if (elapsed >= 100_000 && !hung) {
+        hung = true;
+        return stalled();
+      }
+      return elapsed > 100_000 ? healthy : starting;
+    });
+    const run = expect(gate(inspect)).resolves.toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(150_000);
+
+    await run;
+  });
+
+  test('looks once more before failing', async () => {
+    const from = Date.now();
+    const inspect = vi.fn(
+      async (): Promise<unknown> => (Date.now() - from >= 120_000 ? healthy : starting),
+    );
+    const run = expect(gate(inspect)).resolves.toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(121_000);
+
+    await run;
+  });
+
+  test('a refused inspect still fails the gate at once', async () => {
+    const inspect = vi.fn(async () => {
+      throw new Error('denied');
+    });
+
+    await expect(gate(inspect)).rejects.toThrow('denied');
+    expect(inspect).toHaveBeenCalledOnce();
   });
 });

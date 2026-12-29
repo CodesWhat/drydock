@@ -19,6 +19,7 @@ const {
   mockServerConfiguration,
   mockInsertOperation,
   mockMarkOperationTerminal,
+  mockUpdateOperation,
 } = vi.hoisted(() => {
   const getBackupsByName = vi.fn();
   return {
@@ -40,6 +41,7 @@ const {
     mockServerConfiguration: vi.fn(),
     mockInsertOperation: vi.fn(),
     mockMarkOperationTerminal: vi.fn(),
+    mockUpdateOperation: vi.fn(),
   };
 });
 
@@ -52,6 +54,7 @@ vi.mock('../store/update-operation.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/update-operation.js')>()),
   insertOperation: mockInsertOperation,
   markOperationTerminal: mockMarkOperationTerminal,
+  updateOperation: mockUpdateOperation,
 }));
 
 vi.mock('express', () => ({
@@ -822,16 +825,17 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { Id: 'old-id', State: { Running: true } };
+      const mockContainerSpec = { Id: 'old-id', Name: '/nginx', State: { Running: true } };
+      const listContainers = vi.fn().mockResolvedValue([]);
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
         stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
         recreateContainer: vi.fn().mockResolvedValue(undefined),
-        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
+        recreateSharedNamespaceDependents: vi.fn().mockResolvedValue(['no vpn']),
       };
       mockGetState.mockReturnValue({
         trigger: { 'docker.default': mockTrigger },
@@ -846,15 +850,20 @@ describe('Backup Router', () => {
         containerName: 'nginx',
         containerIdentityKey: '::local::nginx',
       });
+      const dockerApi = { listContainers };
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        dockerApi,
         {},
         'library/nginx:1.24@sha256:old',
         expect.anything(),
       );
       expect(mockTrigger.stopAndRemoveContainer).toHaveBeenCalled();
+      // The containers sharing its namespace are read while it is still up.
+      expect(listContainers.mock.invocationCallOrder[0]).toBeLessThan(
+        mockTrigger.stopAndRemoveContainer.mock.invocationCallOrder[0],
+      );
       expect(mockTrigger.recreateContainer).toHaveBeenCalledWith(
-        {},
+        dockerApi,
         mockContainerSpec,
         'library/nginx:1.24@sha256:old',
         container,
@@ -863,12 +872,19 @@ describe('Backup Router', () => {
         undefined,
       );
       expect(mockTrigger.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
-        {},
+        dockerApi,
         mockContainerSpec.Id,
         'nginx',
         expect.anything(),
-        container,
+        {
+          container,
+          record: expect.objectContaining({ sharers: expect.any(Map) }),
+          restored: true,
+        },
       );
+      expect(mockUpdateOperation).toHaveBeenCalledWith('rollback-op-1', {
+        lastError: 'dependents_recreate_failed: no vpn',
+      });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({
         message: 'Container rolled back successfully',

@@ -41,6 +41,7 @@ function createRecreate(api: ReturnType<typeof createApi>, calls: Array<[string,
       Id: `new-${spec.Id}`,
       HostConfig: hostConfig as Spec['HostConfig'],
     });
+    return { id: `new-${spec.Id}` };
   });
 }
 

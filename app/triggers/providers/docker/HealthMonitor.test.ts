@@ -93,7 +93,7 @@ function createMockTriggerInstance() {
     }),
     inspectContainer: vi.fn().mockResolvedValue({
       Name: '/test-container',
-      Id: 'abc123',
+      Id: 'container-123',
       State: { Running: true },
       Config: {},
       HostConfig: {},
@@ -428,11 +428,56 @@ describe('HealthMonitor', () => {
 
     expect(triggerInstance.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
       dockerApi,
-      'abc123',
+      'container-123',
       'test-container',
       log,
-      expect.objectContaining({ id: 'container-123' }),
+      { container: expect.objectContaining({ id: 'container-123' }), restored: true },
     );
+
+    abortController.abort();
+  });
+
+  test('should read shared-namespace containers before it stops the container', async () => {
+    var log = createMockLog();
+    var triggerInstance = createMockTriggerInstance();
+    var dockerApi = createMockDockerApi({
+      State: { Running: true, Health: { Status: 'unhealthy' } },
+    });
+    var listContainers = vi.fn().mockResolvedValue([]);
+    dockerApi.listContainers = listContainers;
+    triggerInstance.recreateSharedNamespaceDependents = vi.fn().mockResolvedValue([]);
+    mockGetBackupsByName.mockReturnValue([
+      {
+        id: 'backup-1',
+        containerId: 'container-123',
+        containerName: 'test-container',
+        imageName: 'registry/test-image',
+        imageTag: '1.0.0',
+        timestamp: new Date().toISOString(),
+        triggerName: 'docker.update',
+      },
+    ]);
+
+    var abortController = startHealthMonitor({
+      dockerApi,
+      container: createMonitoredContainer(),
+      containerId: 'container-123',
+      containerName: 'test-container',
+      backupImageTag: '2.0.0',
+      backupScope: { containerName: 'test-container' },
+      window: 300000,
+      interval: 10000,
+      triggerInstance,
+      log,
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(listContainers.mock.invocationCallOrder[0]).toBeLessThan(
+      triggerInstance.stopAndRemoveContainer.mock.invocationCallOrder[0],
+    );
+    expect(triggerInstance.recreateSharedNamespaceDependents.mock.calls[0][4]).toMatchObject({
+      record: { sharers: expect.any(Map) },
+    });
 
     abortController.abort();
   });
@@ -1248,7 +1293,7 @@ describe('HealthMonitor', () => {
     const triggerInstance = createMockTriggerInstance();
     triggerInstance.inspectContainer.mockResolvedValue({
       Name: '/test-container',
-      Id: 'abc123',
+      Id: 'container-123',
       Image: 'sha256:current',
       State: { Running: true },
       Config: { Labels: { 'dd.security.cosign.issuer': 'https://issuer.example' } },
@@ -1360,7 +1405,7 @@ describe('HealthMonitor', () => {
   test('rolls back through the REAL Dockercompose.recreateContainer, which resolves its service from the container', async () => {
     var log = createMockLog();
     var dockerApi = createMockDockerApi(
-      { State: { Running: true, Health: { Status: 'unhealthy' } } },
+      { Id: 'container-123', State: { Running: true, Health: { Status: 'unhealthy' } } },
       // Backup image gone from the host, which is the only state where the
       // rollback still has a pull to do.
       createImageNotOnHostInspect(),
@@ -1465,7 +1510,7 @@ describe('HealthMonitor', () => {
   test('rolls back from a backup image already on the host without reaching the registry', async () => {
     var log = createMockLog();
     var dockerApi = createMockDockerApi(
-      { State: { Running: true, Health: { Status: 'unhealthy' } } },
+      { Id: 'container-123', State: { Running: true, Health: { Status: 'unhealthy' } } },
       vi.fn().mockResolvedValue({ Id: 'sha256:already-here' }),
     );
     // Airgapped host, or a Docker Hub anonymous 429: anything that touches the
@@ -1577,7 +1622,7 @@ describe('HealthMonitor', () => {
     });
     triggerInstance.inspectContainer.mockResolvedValue({
       Name: '/test-container',
-      Id: 'abc123',
+      Id: 'container-123',
       State: { Running: true },
       Config: {},
       HostConfig: {},
@@ -2146,4 +2191,40 @@ describe('HealthMonitor', () => {
       abortController.abort();
     });
   });
+});
+
+describe('HealthMonitor inspect that never answers', () => {
+  test.each(['health', 'liveness'] as const)(
+    'records it as a failed inspect and polls again in %s mode',
+    async (mode) => {
+      const log = createMockLog();
+      const inspect = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValue({ State: { Running: true, Health: { Status: 'healthy' } } });
+      const dockerApi = { getContainer: vi.fn().mockReturnValue({ inspect }) };
+      const controller = startHealthMonitor({
+        dockerApi,
+        container: createMonitoredContainer(),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '1.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 300000,
+        interval: 10000,
+        mode,
+        triggerInstance: createMockTriggerInstance(),
+        log,
+      });
+
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      expect(log.warn).toHaveBeenCalledWith(
+        'Error inspecting container test-container during health monitoring: Inspect of container test-container did not answer within 30000ms',
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      controller.abort();
+    },
+  );
 });
