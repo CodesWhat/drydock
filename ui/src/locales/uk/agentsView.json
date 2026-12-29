@@ -10,6 +10,7 @@
       "filterPlaceholder": "Фільтр за назвою...",
       "clearFilter": "Очистити",
       "emptyFiltered": "Жоден агент не відповідає вашим фільтрам",
+      "emptyUnfiltered": "Агентів ще не налаштовано",
       "loadError": "Не вдалося завантажити агентів",
       "status": {
         "connected": "Підключено",

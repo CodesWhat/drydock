@@ -756,7 +756,7 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).toHaveBeenCalledTimes(3);
   });
 
-  test('should query trivy db status once and pass it to each digest scan', async () => {
+  test('should read the trivy db status for each digest scan', async () => {
     const container1 = createContainer({ id: 'c1' });
     const container2 = createContainer({
       id: 'c2',
@@ -775,7 +775,7 @@ describe('runScheduledScans', () => {
 
     await runScheduledScans();
 
-    expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledTimes(2);
     expect(mockScanImageWithDedup).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -1802,6 +1802,8 @@ describe('runScheduledScans', () => {
         auth: { username: 'user', password: 'pass' },
         digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
         trivyDbUpdatedAt: '2026-03-04T02:55:00.000Z',
+        // Scheduled scans wait behind update-gate and manual scans.
+        background: true,
       }),
       86400000,
     );

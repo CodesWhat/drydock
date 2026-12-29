@@ -268,6 +268,55 @@ describe('RollbackMonitor', () => {
     );
   });
 
+  test.each([
+    ['another container', { Id: 'newer-container', State: { Health: {}, Running: true } }],
+    ['nothing readable', undefined],
+  ])('arms nothing when the name now holds %s', async (_name, spec) => {
+    const startHealthMonitor = vi.fn();
+    const logContainer = { info: vi.fn(), warn: vi.fn() };
+    const monitor = createMonitor({
+      getCurrentContainer: vi.fn().mockResolvedValue({}),
+      inspectContainer: vi.fn().mockResolvedValue(spec),
+      startHealthMonitor,
+    });
+
+    await monitor.start(
+      {},
+      createContainer(),
+      { autoRollback: true, rollbackWindow: 1000, rollbackInterval: 100 },
+      logContainer,
+      'replacement-id',
+    );
+
+    expect(startHealthMonitor).not.toHaveBeenCalled();
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      'The recreated container has been replaced again — skipping health monitoring',
+    );
+  });
+
+  test('arms the monitor on the expected replacement', async () => {
+    const startHealthMonitor = vi.fn();
+    const monitor = createMonitor({
+      getCurrentContainer: vi.fn().mockResolvedValue({}),
+      inspectContainer: vi
+        .fn()
+        .mockResolvedValue({ Id: 'replacement-id', State: { Health: {}, Running: true } }),
+      startHealthMonitor,
+    });
+
+    await monitor.start(
+      {},
+      createContainer(),
+      { autoRollback: true, rollbackWindow: 1000, rollbackInterval: 100 },
+      { info: vi.fn(), warn: vi.fn() },
+      'replacement-id',
+    );
+
+    expect(startHealthMonitor).toHaveBeenCalledWith(
+      expect.objectContaining({ containerId: 'replacement-id' }),
+    );
+  });
+
   describe('liveness watch', () => {
     const noHealthcheckSpec = { Id: 'new-container-id', RestartCount: 2, State: { Running: true } };
 

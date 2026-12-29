@@ -790,6 +790,21 @@ describe('AgentsView', () => {
     }
   });
 
+  it.each([
+    [true, '2026-08-07T18:00:00.000Z', 'Just now', 'Aug'],
+    [true, undefined, 'Just now', 'Never'],
+    [false, '2026-08-07T18:00:00.000Z', 'Aug', 'Just now'],
+  ])('shows last seen for connected=%s lastSeen=%s', async (connected, lastSeen, shown, hidden) => {
+    preferences.views.agents.mode = 'cards';
+    mockGetAgents.mockResolvedValue([makeAgent({ connected, lastSeen })]);
+
+    const wrapper = await mountAgentsCardView();
+
+    const card = wrapper.get('[data-card-id="edge-1"]').text();
+    expect(card).toContain(shown);
+    expect(card).not.toContain(hidden);
+  });
+
   it('renders agent cards and wires card-mode sort controls', async () => {
     preferences.views.agents.mode = 'cards';
     mockGetAgents.mockResolvedValue([

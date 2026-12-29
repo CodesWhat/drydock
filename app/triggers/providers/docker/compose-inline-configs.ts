@@ -14,7 +14,8 @@
  *      the captured files into it with `putArchive`.
  *
  * Every step is best effort. Losing the file is the status quo, and failing an
- * update over it is worse, so nothing here throws.
+ * update over it is worse, so nothing here throws. The one exception is a read
+ * that stalls while the old container can still be kept (`readDeadline`).
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -26,6 +27,7 @@ import {
   getSelfContainerBindMounts,
   mapComposePathToContainerBindMount,
 } from '../dockercompose/ComposePathBindMounts.js';
+import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
 
 const COMPOSE_CONFIG_FILES_LABEL = 'com.docker.compose.project.config_files';
 const COMPOSE_WORKING_DIR_LABEL = 'com.docker.compose.project.working_dir';
@@ -180,18 +182,55 @@ function retargetArchive(archive: Buffer, target: string): Buffer | undefined {
   return undefined;
 }
 
-async function collectStream(stream: NodeJS.ReadableStream, maxBytes: number): Promise<Buffer> {
+function destroyArchive(stream: NodeJS.ReadableStream): void {
+  (stream as { destroy?: () => void }).destroy?.();
+}
+
+/** `stalledRead` names the read and puts a limit on silence, not on the whole file. */
+async function collectStream(
+  stream: NodeJS.ReadableStream,
+  maxBytes: number,
+  stalledRead: string | undefined,
+): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of stream) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
-    total += buffer.length;
-    if (total > maxBytes) {
-      throw new Error(`larger than ${maxBytes} bytes`);
+  const iterator = stream[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      const next = iterator.next();
+      const { done, value } = await (stalledRead ? readWithDeadline(next, stalledRead) : next);
+      if (done) {
+        return Buffer.concat(chunks);
+      }
+      const buffer = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      total += buffer.length;
+      if (total > maxBytes) {
+        throw new Error(`larger than ${maxBytes} bytes`);
+      }
+      chunks.push(buffer);
     }
-    chunks.push(buffer);
+  } catch (error: unknown) {
+    destroyArchive(stream);
+    throw error;
   }
-  return Buffer.concat(chunks);
+}
+
+async function readArchive(
+  container: InlineConfigSource,
+  target: string,
+  readDeadline: boolean,
+): Promise<Buffer> {
+  const stalledRead = readDeadline ? `Archive of ${target}` : undefined;
+  const opening = container.getArchive({ path: target });
+  let stream: NodeJS.ReadableStream;
+  try {
+    stream = await (stalledRead ? readWithDeadline(opening, stalledRead) : opening);
+  } catch (error: unknown) {
+    // A stream that turns up after the deadline has no reader left.
+    void Promise.resolve(opening).then(destroyArchive, () => {});
+    throw error;
+  }
+  return collectStream(stream, MAX_INLINE_CONFIG_BYTES, stalledRead);
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -201,19 +240,23 @@ function isNotFoundError(error: unknown): boolean {
 /**
  * Read every target out of the old container, which must still exist. A target
  * the old container does not have, or cannot give up, is warned about and
- * skipped. Returns undefined when nothing was captured.
+ * skipped. Returns undefined when nothing was captured. With `readDeadline`, a
+ * stalled read throws instead, for a caller that has not yet removed anything.
  */
 export async function captureInlineConfigs(options: {
   oldContainer: InlineConfigSource;
   targets: readonly string[];
   log: InlineConfigLogger;
+  readDeadline?: boolean;
 }): Promise<InlineConfigSnapshot | undefined> {
-  const { oldContainer, targets, log } = options;
+  const { oldContainer, targets, log, readDeadline = false } = options;
   const entries: InlineConfigSnapshot['entries'] = [];
   for (const target of targets) {
     try {
-      const stream = await oldContainer.getArchive({ path: target });
-      const archive = retargetArchive(await collectStream(stream, MAX_INLINE_CONFIG_BYTES), target);
+      const archive = retargetArchive(
+        await readArchive(oldContainer, target, readDeadline),
+        target,
+      );
       if (archive === undefined) {
         log.warn(
           `Skip inline config ${target}: the old container does not hold a plain file there`,
@@ -222,6 +265,9 @@ export async function captureInlineConfigs(options: {
       }
       entries.push({ target, archive });
     } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        throw error;
+      }
       log.warn(
         isNotFoundError(error)
           ? `Skip inline config ${target}: not found in the old container`
@@ -268,8 +314,15 @@ async function readComposeDocumentsFromLabels(
 ): Promise<unknown[]> {
   let bindMounts: Awaited<ReturnType<typeof getSelfContainerBindMounts>> = [];
   try {
-    bindMounts = await getSelfContainerBindMounts(dockerApi);
-  } catch {
+    bindMounts = await readWithDeadline(
+      getSelfContainerBindMounts(dockerApi),
+      'Inspect of own bind mounts',
+    );
+  } catch (error: unknown) {
+    // Unmapped, the label path could name a different file on this side of the mount.
+    if (isDockerReadTimeout(error)) {
+      throw error;
+    }
     // Without the bind mounts the label path is tried as written.
   }
   const documents: unknown[] = [];
@@ -289,12 +342,17 @@ async function readComposeDocumentsFromLabels(
   return documents;
 }
 
+/** Whether the container carries the compose labels that lead to inline configs. */
+export function mayHaveInlineConfigs(labels: Record<string, string> | undefined): boolean {
+  return Boolean(labels?.[COMPOSE_CONFIG_FILES_LABEL] && labels[COMPOSE_SERVICE_LABEL]);
+}
+
 /**
  * The docker action's capture. It has no compose model, so it reads the
  * project files the container's own Compose labels name, mapped through
  * Drydock's bind mounts. When they cannot be read, nothing is copied and the
- * update goes on. Labels an image author set are not trusted, the same call
- * the compose file sync makes.
+ * update goes on, but a Docker read that never answers throws. Labels an image
+ * author set are not trusted, the same call the compose file sync makes.
  */
 export async function captureInlineConfigsFromLabels(options: {
   oldContainer: InlineConfigSource;
@@ -304,7 +362,7 @@ export async function captureInlineConfigsFromLabels(options: {
   log: InlineConfigLogger;
 }): Promise<InlineConfigSnapshot | undefined> {
   const { oldContainer, labels, imageLabels, dockerApi, log } = options;
-  if (!labels?.[COMPOSE_CONFIG_FILES_LABEL] || !labels[COMPOSE_SERVICE_LABEL]) {
+  if (!labels || !mayHaveInlineConfigs(labels)) {
     return undefined;
   }
   if (!imageLabels) {
@@ -326,10 +384,14 @@ export async function captureInlineConfigsFromLabels(options: {
     );
     targets = resolveInlineConfigTargets(documents, service);
   } catch (error: unknown) {
+    if (isDockerReadTimeout(error)) {
+      throw error;
+    }
     log.debug(
       `Skip inline config copy because the compose files are not readable (${getErrorMessage(error)})`,
     );
     return undefined;
   }
-  return captureInlineConfigs({ oldContainer, targets, log });
+  // The old container is still in place, so a stalled read can fail the update and keep it.
+  return captureInlineConfigs({ oldContainer, targets, log, readDeadline: true });
 }

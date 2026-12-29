@@ -12,12 +12,19 @@
  * also benefit: the healthcheck loop only watches `State.Health.Status` and
  * does not detect an early exit on its own.
  *
+ * A container that has been removed, as an AutoRemove one is when it exits, fails
+ * the check too.
+ *
  * A restart policy hides an exit: the engine reports a crash-looping container
  * as running. A restart gets one more wait, because some apps exit once on
  * first start and then stay up.
  */
 
-import { getErrorMessage } from '../util/error.js';
+import {
+  isDockerReadTimeout,
+  retryStalledRead,
+} from '../triggers/providers/docker/docker-read-deadline.js';
+import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
 import { sleep as defaultSleep } from '../util/sleep.js';
 
@@ -26,6 +33,7 @@ const MIN_POST_START_LIVENESS_GRACE_MS = 100;
 const MIN_RESTART_SETTLE_MS = 5_000;
 const REQUIRED_INSPECT_ATTEMPTS = 3;
 const INSPECT_RETRY_DELAY_MS = 1_000;
+const STALLED_INSPECT_ATTEMPTS = 3;
 
 /** How long to watch a container that has already restarted once. */
 export function getRestartSettleMs(graceMs: number): number {
@@ -92,6 +100,9 @@ export class PostStartLivenessFailedError extends Error {
   }
 }
 
+/** The check itself could not be made, so nothing is known about the container. */
+export class PostStartUninspectableError extends PostStartLivenessFailedError {}
+
 interface LivenessCheckArgs {
   container: ContainerHandleLike;
   containerName: string;
@@ -117,15 +128,32 @@ async function inspectStartedContainer(
   const attempts = args.requireInspection ? REQUIRED_INSPECT_ATTEMPTS : 1;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await args.container.inspect();
+      return await retryStalledRead(
+        () => args.container.inspect(),
+        `Inspect of container ${args.containerName}`,
+        STALLED_INSPECT_ATTEMPTS,
+        () => getRemainingMs(args.deadlineAt),
+      );
     } catch (error: unknown) {
+      // A caller that requires an inspection retries it, and reports it as not made.
+      // A 404 is the daemon saying no container has the id or name that was asked for.
+      if (!args.requireInspection && getErrorStatusCode(error) === 404) {
+        throw new PostStartLivenessFailedError(
+          `Container ${args.containerName} was removed within ${args.graceMs}ms of start (an AutoRemove container that exits is removed too)`,
+        );
+      }
       const message = `Unable to verify post-start liveness for container ${args.containerName} (${getErrorMessage(error)})`;
-      if (attempt < attempts && getRemainingMs(args.deadlineAt) > 0) {
+      // A stalled inspect has had its tries already.
+      if (
+        !isDockerReadTimeout(error) &&
+        attempt < attempts &&
+        getRemainingMs(args.deadlineAt) > 0
+      ) {
         await sleep(INSPECT_RETRY_DELAY_MS);
         continue;
       }
       if (args.requireInspection) {
-        throw new PostStartLivenessFailedError(message);
+        throw new PostStartUninspectableError(message);
       }
       args.logger.warn(message);
       return undefined;
@@ -171,7 +199,8 @@ export function getDownExitCode(
  * more and fails only if it is down, restarting, or restarted again. When
  * `graceMs` is `0` the check is a no-op.
  *
- * Inspect failures and missing fields are tolerated unless `requireInspection`
+ * A 404 means the container is gone and fails the check. Other inspect failures and
+ * missing fields are tolerated unless `requireInspection`
  * is set: we cannot prove the container died, and the caller's existing flow
  * (health gate, then cleanup) will catch persistent problems.
  */

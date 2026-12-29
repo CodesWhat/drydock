@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU’s",
+    "utilization": "Gebruik",
+    "memory": "VRAM",
+    "temperature": "Temperatuur",
+    "junction": "Junctietemperatuur",
+    "edge": "Randtemperatuur",
+    "power": "Vermogen",
+    "encoder": "Encoder",
+    "decoder": "Decoder",
+    "notReported": "Niet gemeld",
+    "overLimit": "Boven de limiet",
+    "overCount": "{count} van {total} boven een limiet",
+    "withinLimits": "Allemaal binnen de limieten",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "Gedeeld met {count} andere containers",
+    "holding": "Bezet {memory} GPU-geheugen",
+    "restartFreesMemory": "Opnieuw opstarten of bijwerken maakt dit geheugen vrij.",
+    "peak": "Piek in 24 uur {value}, {time}",
+    "lastReading": "Laatste meting {time}",
+    "missing": "GPU ontbreekt in de exporter",
+    "historyRange": "Periode van GPU-geschiedenis",
+    "thisContainer": "Deze container",
+    "other": "Overig",
+    "free": "Vrij",
+    "setupGuide": "GPU-configuratiegids",
+    "loadFailed": "Kan GPU-metingen niet laden",
+    "sources": "GPU-exporters",
+    "sourceError": "Exporter niet bereikbaar",
+    "checkSource": "Bron controleren",
+    "sourceHelp": "Controleer de exporter en de verbinding met Drydock.",
+    "noDevices": "Geen GPU’s gevonden in de uitvoer van de exporter",
+    "found": "{count} GPU’s gevonden",
+    "matched": "{count} containers gekoppeld",
+    "notMatched": "{count} niet gekoppeld",
+    "updated": "Bijgewerkt {time}",
+    "unmatched": {
+      "no-source": "Geen GPU-exporter ingesteld voor deze host",
+      "unidentified": "De GPU-toewijzing identificeert geen apparaat",
+      "not-reported": "De toegewezen GPU is niet door de exporter gemeld"
+    },
+    "range": {
+      "1h": "1 uur",
+      "24h": "24 uur"
+    }
+  }
+}

@@ -45,8 +45,10 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n';
 import { preferences } from '../preferences/store';
 import type { TableDensity } from '../preferences/schema';
+import { isFromControl } from '../utils/interactive-target';
 import {
   ACTIONS_COLUMN_KEY,
+  CARD_MODE_MAX_WIDTH,
   clampColumnSize,
   normalizeTableColumnSizing,
   parsePixelSize,
@@ -463,7 +465,6 @@ const hasHorizontalOverflow = computed(
 // renders first, then self-corrects once onMounted's syncTableViewportWidth() measures it.
 // `preferCards` (desktop table/cards toggle) only ever forces cards ON at >=640px — the
 // automatic <640px reflow always wins regardless of the toggle's value.
-const CARD_MODE_MAX_WIDTH = 640;
 const isCardMode = computed(
   () => viewportWidth.value > 0 && (viewportWidth.value < CARD_MODE_MAX_WIDTH || props.preferCards),
 );
@@ -907,6 +908,9 @@ function ariaSort(col: DataTableColumn): 'ascending' | 'descending' | 'none' | u
 }
 
 function handleRowKeydown(event: KeyboardEvent, row: Row) {
+  if (isFromControl(event.target, event.currentTarget)) {
+    return;
+  }
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
     emit('row-click', row);
@@ -974,7 +978,11 @@ function rowBackgroundColor(row: Row, localIndex: number): string {
 }
 
 function handleHeaderKeydown(event: KeyboardEvent, col: DataTableColumn) {
-  if (resizing.value || !isSortableColumn(col)) {
+  if (
+    resizing.value ||
+    !isSortableColumn(col) ||
+    isFromControl(event.target, event.currentTarget)
+  ) {
     return;
   }
   if (event.key === 'Enter' || event.key === ' ') {

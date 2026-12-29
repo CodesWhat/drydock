@@ -143,6 +143,8 @@ export interface ContainerDetails {
   startedAt?: string;
   networks?: string[];
   gpuVendors?: string[];
+  /** Id or name of the container whose network this one uses. */
+  networkParent?: string;
 }
 
 export interface ContainerSecuritySummary {
@@ -196,6 +198,8 @@ export interface Container {
   id: string;
   identityKey: string;
   name: string;
+  /** The name Docker knows it by; `name` may be a display name. */
+  dockerName?: string;
   image: string;
   icon: string;
   currentTag: string;
@@ -276,6 +280,8 @@ export interface Container {
   softwareVersion?: string;
   imageCreated?: string;
   server: string;
+  /** Healthcheck state; absent without a healthcheck. */
+  health?: 'starting' | 'healthy' | 'unhealthy';
   /** The Docker watcher's own name, as the API sends it; `server` is its display form. */
   watcher?: string;
   agent?: string;

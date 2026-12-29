@@ -8,21 +8,21 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 ## Overview
 
-The webhook API lets external systems trigger container watches and updates. This is useful for CI/CD integration — after pushing a new image, your pipeline can tell drydock to check for updates immediately instead of waiting for the next scheduled watch cycle.
+The webhook API lets external systems trigger container watches and updates. This is useful for CI/CD integration. After pushing a new image, your pipeline can tell drydock to check for updates immediately instead of waiting for the next scheduled watch cycle.
 
 ## Configuration
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
 | `DD_SERVER_WEBHOOK_ENABLED` | ⚪ | Enable webhook endpoints | `true`, `false` | `false` |
-| `DD_SERVER_WEBHOOK_TOKEN` | ⚪ | Shared Bearer token used as the fallback for the three `/api/v1/webhook/*` action endpoints | Any string | — |
-| `DD_SERVER_WEBHOOK_TOKENS_WATCHALL` | ⚪ | Endpoint-specific token for `POST /api/v1/webhook/watch`. If any endpoint-specific token is set, all three endpoint-specific tokens must be set. | Any string | — |
-| `DD_SERVER_WEBHOOK_TOKENS_WATCH` | ⚪ | Endpoint-specific token for `POST /api/v1/webhook/watch/:containerName`. If any endpoint-specific token is set, all three endpoint-specific tokens must be set. | Any string | — |
-| `DD_SERVER_WEBHOOK_TOKENS_UPDATE` | ⚪ | Endpoint-specific token for `POST /api/v1/webhook/update/:containerName`. If any endpoint-specific token is set, all three endpoint-specific tokens must be set. | Any string | — |
-| `DD_SERVER_WEBHOOK_SECRET` | ⚪ | HMAC signing secret for verifying registry webhook signatures (the `hmac` mode). | Any string | — |
-| `DD_SERVER_WEBHOOK_STATICSECRET` | ⚪ | Static secret for registries that cannot sign webhooks. Used by the `path`, `query` and `bearer` modes of every provider that doesn't set its own. Supports `DD_SERVER_WEBHOOK_STATICSECRET__FILE`. | String of 16 or more characters | — |
+| `DD_SERVER_WEBHOOK_TOKEN` | ⚪ | Shared Bearer token used as the fallback for the three `/api/v1/webhook/*` action endpoints | Any string | None |
+| `DD_SERVER_WEBHOOK_TOKENS_WATCHALL` | ⚪ | Endpoint-specific token for `POST /api/v1/webhook/watch`. If any endpoint-specific token is set, all three endpoint-specific tokens must be set. | Any string | None |
+| `DD_SERVER_WEBHOOK_TOKENS_WATCH` | ⚪ | Endpoint-specific token for `POST /api/v1/webhook/watch/:containerName`. If any endpoint-specific token is set, all three endpoint-specific tokens must be set. | Any string | None |
+| `DD_SERVER_WEBHOOK_TOKENS_UPDATE` | ⚪ | Endpoint-specific token for `POST /api/v1/webhook/update/:containerName`. If any endpoint-specific token is set, all three endpoint-specific tokens must be set. | Any string | None |
+| `DD_SERVER_WEBHOOK_SECRET` | ⚪ | HMAC signing secret for verifying registry webhook signatures (the `hmac` mode). | Any string | None |
+| `DD_SERVER_WEBHOOK_STATICSECRET` | ⚪ | Static secret for registries that cannot sign webhooks. Used by the `path`, `query` and `bearer` modes of every provider that doesn't set its own. Supports `DD_SERVER_WEBHOOK_STATICSECRET__FILE`. | String of 16 or more characters | None |
 | `DD_SERVER_WEBHOOK_REGISTRIES_<PROVIDER>_MODES` | ⚪ | Comma-separated auth modes accepted for one provider. `<PROVIDER>` is `DOCKERHUB`, `GHCR`, `HARBOR`, `QUAY`, `ACR`, `ECR` or `DISTRIBUTION`. | `hmac`, `path`, `query`, `bearer` | `hmac` |
-| `DD_SERVER_WEBHOOK_REGISTRIES_<PROVIDER>_SECRET` | ⚪ | Static secret for that provider only, overriding `DD_SERVER_WEBHOOK_STATICSECRET`. Supports `__FILE`. | String of 16 or more characters | — |
+| `DD_SERVER_WEBHOOK_REGISTRIES_<PROVIDER>_SECRET` | ⚪ | Static secret for that provider only, overriding `DD_SERVER_WEBHOOK_STATICSECRET`. Supports `__FILE`. | String of 16 or more characters | None |
 
 <Callout type="warn">Webhooks are disabled by default. Set `DD_SERVER_WEBHOOK_ENABLED=true`. The three `/api/v1/webhook/*` action endpoints require either `DD_SERVER_WEBHOOK_TOKEN` or all three endpoint-specific tokens; partial endpoint-token sets are rejected at startup. `/api/v1/webhooks/registry` separately requires `DD_SERVER_WEBHOOK_SECRET` (HMAC) or a static secret for each provider that uses one. Configure both token auth and the secret when using both endpoint groups.</Callout>
 
@@ -225,7 +225,7 @@ services:
 
 <Callout type="info">The `dd.webhook.enabled` label only affects per-container webhook endpoints. The global `POST /api/v1/webhook/watch` endpoint (which triggers all watchers) and `POST /api/v1/webhooks/registry` are not affected.</Callout>
 
-<Callout type="info">Containers without this label default to `dd.webhook.enabled=true` — webhooks are allowed unless explicitly disabled.</Callout>
+<Callout type="info">Containers without this label default to `dd.webhook.enabled=true`, so webhooks are allowed unless explicitly disabled.</Callout>
 
 ## Audit logging
 

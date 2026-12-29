@@ -10,6 +10,7 @@ import DataTable, { type DataTableColumn } from '@/components/DataTable.vue';
 import DataViewLayout from '@/components/DataViewLayout.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { isFromControl } from '@/utils/interactive-target';
 import { isTextEntryTarget } from '@/composables/useKeyboardShortcuts';
 import { useToast } from '@/composables/useToast';
 import { useUpdateMode } from '@/composables/useUpdateMode';
@@ -600,8 +601,14 @@ function focusedRow(): ApprovalRecord | undefined {
   return approvals.value.find((row) => row.id === focusedId.value);
 }
 
+// The target check covers a dialog whose own handler already closed it on this keypress.
+function isDialogKey(target: EventTarget | null): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  return target instanceof Element && !!target.closest('[role="dialog"], [aria-modal="true"]');
+}
+
 function handleKeydown(event: KeyboardEvent) {
-  if (isTextEntryTarget(event.target)) return;
+  if (isTextEntryTarget(event.target) || isDialogKey(event.target)) return;
   if (route.path !== '/approvals') return;
   if (event.key === 'j') {
     event.preventDefault();
@@ -630,7 +637,7 @@ function handleKeydown(event: KeyboardEvent) {
     confirmDefer(row);
     return;
   }
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' && !isFromControl(event.target)) {
     event.preventDefault();
     toggleExpanded(row);
   }
@@ -732,7 +739,7 @@ onUnmounted(() => {
       :row-key="rowKey"
       :fixed-layout="true"
       :show-actions="true"
-      actions-width="260px"
+      actions-width="340px"
       :full-width-row="(row) => isDetailRow(row)"
       :row-class="(row) => (!isDetailRow(row) && row.id === focusedId ? 'dd-data-table-row-selected' : '')"
     >
@@ -776,7 +783,7 @@ onUnmounted(() => {
         </span>
       </template>
       <template #cell-version="{ row }">
-        <div v-if="!isDetailRow(row)" class="flex items-center gap-1.5 min-w-0">
+        <div v-if="!isDetailRow(row)" class="flex flex-wrap items-center gap-1.5 min-w-0">
           <span class="truncate font-mono text-2xs-plus dd-text-muted" :title="row.fromRef" data-testid="approval-from-ref">{{ refTag(row.fromRef) }}</span>
           <AppIcon name="arrow-right" :size="10" class="shrink-0 dd-text-muted" />
           <span class="truncate font-mono text-2xs-plus dd-text" :title="row.toRef" data-testid="approval-to-ref">{{ refTag(row.toRef) }}</span>
@@ -809,8 +816,9 @@ onUnmounted(() => {
         </span>
       </template>
       <template #actions="{ row, cardMode }">
-        <div v-if="!isDetailRow(row)" class="flex items-center justify-end gap-1 whitespace-nowrap"
-             :class="cardMode ? 'w-full min-w-0 flex-wrap' : undefined">
+        <div v-if="!isDetailRow(row)" class="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap"
+             data-testid="approval-row-actions"
+             :class="cardMode ? 'w-full min-w-0' : undefined">
           <AppIconButton
             icon="file-text"
             size="sm"
@@ -834,35 +842,37 @@ onUnmounted(() => {
             <AppIcon name="check" :size="12" />
             {{ t('approvalsView.actions.approve') }}
           </AppButton>
-          <select
-            v-if="row.updateKind === 'tag'"
-            v-can="'containers:update'"
-            class="px-1 py-0.5 dd-rounded text-2xs-plus dd-text"
-            :class="cardMode ? 'min-h-11 max-w-full' : undefined"
-            :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
-            :value="rejectScopeFor(row)"
-            :disabled="actingId === row.id || bulkActing"
-            :aria-label="t('approvalsView.actions.rejectScopeAriaLabel')"
-            data-testid="approval-reject-scope"
-            @click.stop
-            @change="setRejectScope(row, $event)"
-          >
-            <option value="tag">{{ t('approvalsView.rejectScope.tag') }}</option>
-            <option value="minor">{{ t('approvalsView.rejectScope.minor') }}</option>
-            <option value="major">{{ t('approvalsView.rejectScope.major') }}</option>
-          </select>
-          <AppButton v-can="'containers:update'"
-            size="sm"
-            variant="danger-subtle"
-            weight="bold"
-            class="inline-flex min-w-[74px] items-center justify-center gap-1 whitespace-nowrap"
-            :disabled="actingId === row.id || bulkActing"
-            :aria-label="t('approvalsView.actions.rejectAriaLabel')"
-            @click.stop="confirmReject(row)"
-          >
-            <AppIcon name="xmark" :size="12" />
-            {{ t('approvalsView.actions.reject') }}
-          </AppButton>
+          <span class="inline-flex max-w-full flex-wrap items-center justify-end gap-1" data-testid="approval-reject-group">
+            <select
+              v-if="row.updateKind === 'tag'"
+              v-can="'containers:update'"
+              class="px-1 py-0.5 dd-rounded text-2xs-plus dd-text"
+              :class="cardMode ? 'min-h-11 max-w-full' : undefined"
+              :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
+              :value="rejectScopeFor(row)"
+              :disabled="actingId === row.id || bulkActing"
+              :aria-label="t('approvalsView.actions.rejectScopeAriaLabel')"
+              data-testid="approval-reject-scope"
+              @click.stop
+              @change="setRejectScope(row, $event)"
+            >
+              <option value="tag">{{ t('approvalsView.rejectScope.tag') }}</option>
+              <option value="minor">{{ t('approvalsView.rejectScope.minor') }}</option>
+              <option value="major">{{ t('approvalsView.rejectScope.major') }}</option>
+            </select>
+            <AppButton v-can="'containers:update'"
+              size="sm"
+              variant="danger-subtle"
+              weight="bold"
+              class="inline-flex min-w-[74px] items-center justify-center gap-1 whitespace-nowrap"
+              :disabled="actingId === row.id || bulkActing"
+              :aria-label="t('approvalsView.actions.rejectAriaLabel')"
+              @click.stop="confirmReject(row)"
+            >
+              <AppIcon name="xmark" :size="12" />
+              {{ t('approvalsView.actions.reject') }}
+            </AppButton>
+          </span>
           <AppButton v-can="'containers:update'"
             size="sm"
             variant="text-muted"

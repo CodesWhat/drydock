@@ -1226,6 +1226,11 @@ function createConfirmHandlers(args: {
     });
     args.confirm.require({
       header: args.t('containerComponents.confirmDialogs.forceUpdate.header'),
+      ...(args.containers.value.some(
+        (item) => item.id === containerId && item.details?.gpuVendors?.length,
+      )
+        ? { gpuContainerId: containerId }
+        : {}),
       message: `${args.t('containerComponents.confirmDialogs.forceUpdate.message', { name })}${staleParents.suffix}`,
       rejectLabel: args.t('containerComponents.confirmDialogs.cancel'),
       acceptLabel:
@@ -1302,6 +1307,11 @@ function createConfirmHandlers(args: {
 
     args.confirm.require({
       header: args.t('containerComponents.confirmDialogs.update.header'),
+      ...(args.containers.value.some(
+        (item) => item.id === containerId && item.details?.gpuVendors?.length,
+      )
+        ? { gpuContainerId: containerId }
+        : {}),
       message,
       rejectLabel: args.t('containerComponents.confirmDialogs.cancel'),
       acceptLabel:

@@ -2255,6 +2255,31 @@ test('cloneContainer should preserve Date and RegExp values', () => {
   expect((cloned.labels.namePattern as unknown as RegExp).flags).toBe('i');
 });
 
+test('getContainersForGpu should project identity, state and GPU assignment', () => {
+  const containerExample = createContainerFixture({
+    agent: 'edge-agent',
+    status: 'running',
+    details: {
+      ports: [],
+      volumes: [],
+      env: [{ key: 'SECRET', value: 'my-secret' }],
+      gpus: [{ vendor: 'NVIDIA', by: 'all' }],
+    },
+  });
+  seedContainer(containerExample);
+
+  expect(container.getContainersForGpu()).toEqual([
+    {
+      id: containerExample.id,
+      name: containerExample.name,
+      watcher: containerExample.watcher,
+      agent: 'edge-agent',
+      status: 'running',
+      gpus: [{ vendor: 'NVIDIA', by: 'all' }],
+    },
+  ]);
+});
+
 test('getContainersForStats should return projected stat fields only', async () => {
   const containerExample = createContainerFixture({
     agent: 'edge-agent',
@@ -7662,7 +7687,7 @@ describe('dependency field persistence (spec 7.5 slice 1)', () => {
         .run(...columns.map((column) => row[column] as string | number | null));
 
       expect(migrate(legacyDb)).toEqual([
-        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
       ]);
       container.createCollections(legacyDb);
 

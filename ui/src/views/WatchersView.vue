@@ -8,6 +8,8 @@ import DetailField from '@/components/DetailField.vue';
 import StatusDot from '@/components/StatusDot.vue';
 import WatcherImagesEditor from '@/components/WatcherImagesEditor.vue';
 import WatcherScheduleEditor from '@/components/WatcherScheduleEditor.vue';
+import { useGpuMonitoring } from '../composables/useGpuMonitoring';
+import { gpuHostLabel } from '../utils/gpu-display';
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
 import { type PickerColumn, useViewColumnVisibility } from '../composables/useViewColumnVisibility';
@@ -20,6 +22,7 @@ import { formatAbsoluteTime, timeAgo } from '../utils/audit-helpers';
 import { deriveServer } from '../utils/container-mapper';
 
 const { t, locale } = useI18n();
+const { view: gpuView } = useGpuMonitoring();
 const { isMobile } = useBreakpoints();
 const router = useRouter();
 type WatcherRow = ReturnType<typeof mapWatcher>;
@@ -35,9 +38,9 @@ const loading = ref(true);
 const error = ref('');
 
 function watcherStatusColor(status: string) {
-  if (status === 'watching') return 'var(--dd-success)';
-  if (status === 'paused') return 'var(--dd-warning)';
-  return 'var(--dd-neutral)';
+  if (status === 'watching') return 'var(--dd-success-text)';
+  if (status === 'paused') return 'var(--dd-warning-text)';
+  return 'var(--dd-neutral-text)';
 }
 
 const nextRunFormatters = computed(() => {
@@ -272,6 +275,23 @@ onMounted(async () => {
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('watchersView.loadingWatchers') }}</div>
 
+    <section v-if="gpuView?.sources.length" class="mb-3 dd-rounded dd-bg-inset p-3 text-2xs-plus">
+      <h2 class="font-semibold">{{ t('gpuView.sources') }}</h2>
+      <ul class="mt-1 space-y-1">
+        <li v-for="source in gpuView.sources" :key="source.name">
+          <span class="font-semibold">{{ source.name }}</span> · {{ gpuHostLabel(source) }}
+          <template v-if="source.status === 'error'">
+            <span class="dd-text-danger"> · {{ source.error || t('gpuView.sourceError') }}</span>
+            <span> · {{ t('gpuView.sourceHelp') }}</span>
+          </template>
+          <template v-else-if="source.status === 'ok'">
+            · {{ t('gpuView.found', source.gpuCount) }} · {{ t('gpuView.matched', source.containerCount) }}
+          </template>
+          <template v-else> · {{ t('common.loading') }}</template>
+        </li>
+      </ul>
+    </section>
+
     <!-- Filter bar -->
     <DataFilterBar
       v-model="watcherViewMode"
@@ -393,9 +413,9 @@ onMounted(async () => {
 
     <!-- Empty state -->
     <EmptyState
-      v-if="filteredWatchers.length === 0 && !loading"
+      v-if="filteredWatchers.length === 0 && !loading && !error"
       icon="watchers"
-      :message="t('watchersView.emptyFiltered')"
+      :message="activeFilterCount > 0 ? t('watchersView.emptyFiltered') : t('watchersView.emptyUnfiltered')"
       :show-clear="activeFilterCount > 0"
       @clear="searchQuery = ''"
     />

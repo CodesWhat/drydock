@@ -82,8 +82,12 @@ vi.mock('./backend-resolution.js', async () => {
   };
 });
 
+// The database the post-scan read reports; most tests pass this same one in.
+const scannedDatabase = vi.hoisted(() => ({ updatedAt: '2025-01-01T00:00:00Z' }));
+
 vi.mock('./runtime.js', () => ({
   hasValidCommandPath: (...args: unknown[]) => mockHasValidCommandPath(...args),
+  getTrivyDatabaseStatus: async () => ({ updatedAt: scannedDatabase.updatedAt }),
 }));
 
 vi.mock('./scanner-runtime.js', () => ({
@@ -128,7 +132,6 @@ vi.mock('node:child_process', async () => {
 import {
   _resetErrorRetryFloorForTesting,
   _resetTrivyQueueForTesting,
-  _setTrivyQueueRejectedForTesting,
   clearDigestScanCache,
   DIGEST_SCAN_CACHE_MAX_ENTRIES,
   generateImageSbom,
@@ -351,8 +354,15 @@ test('scanImageForVulnerabilities should catch cancellation that races command l
     }),
     removeEventListener: vi.fn(),
   } as unknown as AbortSignal;
-  const kill = vi.fn(() => true);
-  childProcessControl.execFileImpl = () => ({ exitCode: null, kill });
+  let exit: (() => void) | undefined;
+  const kill = vi.fn(() => {
+    exit?.();
+    return true;
+  });
+  childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+    exit = () => queueMicrotask(() => callback(new Error('terminated'), '', ''));
+    return { exitCode: null, kill };
+  };
 
   await expect(
     scanImageForVulnerabilities({
@@ -656,6 +666,16 @@ test('Trivy warm-up adapter should reject an invalid command path and tolerate f
     'invalid',
   );
   expect(() => adapter?.onFailure(new Error('registry unavailable'))).not.toThrow();
+});
+
+test('Trivy warm-up adapter treats TRIVY_SERVER in the environment as server mode', () => {
+  vi.stubEnv('TRIVY_SERVER', 'http://trivy:4954');
+  mockGetSecurityConfiguration.mockReturnValue(createEnabledConfiguration());
+
+  expect(warmupFactoryControl.options?.getConfiguration()).toMatchObject({
+    trivy: { server: 'http://trivy:4954' },
+  });
+  vi.unstubAllEnvs();
 });
 
 test('scanImageForVulnerabilities should parse trivy output and block by severity', async () => {
@@ -1212,18 +1232,6 @@ test('trivy queue should recover after a failed scan', async () => {
   expect(first.status).toBe('error');
   expect(first.error).toContain('cache locked');
   expect(second.status).toBe('passed');
-});
-
-test('trivy queue should recover when previous queue tail is rejected', async () => {
-  _setTrivyQueueRejectedForTesting();
-  childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
-    callback(null, JSON.stringify({ Results: [] }), '');
-    return { exitCode: 0 };
-  };
-
-  const result = await scanImageForVulnerabilities({ image: 'img:rejected-tail' });
-
-  expect(result.status).toBe('passed');
 });
 
 // --- Branch coverage tests ---
@@ -3835,6 +3843,7 @@ describe('runCommand heartbeat', () => {
     expect(heartbeatLines()).toHaveLength(1);
 
     controller.abort(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+    captured.callback?.(new Error('terminated'), '', '');
     await expect(outcome).resolves.toBe('rejected');
     expect(captured.kill).toHaveBeenCalledWith('SIGTERM');
     expect(vi.getTimerCount()).toBe(0);
@@ -4301,9 +4310,16 @@ describe('scan decisions pinned by mutation testing', () => {
     });
 
     test('drops a stuck Trivy queue when it is reset', async () => {
-      const kill = vi.fn(() => true);
       const controller = new AbortController();
-      childProcessControl.execFileImpl = () => ({ exitCode: null, kill });
+      let exit: (() => void) | undefined;
+      const kill = vi.fn(() => {
+        exit?.();
+        return true;
+      });
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        exit = () => queueMicrotask(() => callback(new Error('terminated'), '', ''));
+        return { exitCode: null, kill };
+      };
       const stuck = scanImageForVulnerabilities({
         image: 'img:stuck',
         signal: controller.signal,
@@ -4342,8 +4358,15 @@ describe('scan decisions pinned by mutation testing', () => {
     });
 
     test('reports a cosign verification cancelled mid-run with the default abort message', async () => {
-      const kill = vi.fn(() => true);
-      const execFileMock = vi.fn(() => ({ exitCode: null, kill }));
+      let exit: (() => void) | undefined;
+      const kill = vi.fn(() => {
+        exit?.();
+        return true;
+      });
+      const execFileMock = vi.fn((_command, _args, _options, callback) => {
+        exit = () => queueMicrotask(() => callback(new Error('terminated'), '', ''));
+        return { exitCode: null, kill };
+      });
       childProcessControl.execFileImpl = execFileMock;
       const controller = new AbortController();
 
@@ -5334,7 +5357,12 @@ describe('scan decisions pinned by mutation testing', () => {
         const first = dedupScan('sha256:shared');
         await vi.waitFor(() => expect(callbacks).toHaveLength(1));
         const second = scanImageWithDedup(
-          { image: 'img:test', digest: 'sha256:shared', retryTransient: true },
+          {
+            image: 'img:test',
+            digest: 'sha256:shared',
+            trivyDbUpdatedAt: noTrivyDbUpdate,
+            retryTransient: true,
+          },
           3_600_000,
         );
 
@@ -5367,6 +5395,11 @@ describe('scan decisions pinned by mutation testing', () => {
     });
 
     test('a finished scan of an abandoned digest does not drop the scan that replaced it', async () => {
+      // With Trivy alone the abandoned scan would keep the only slot through its warm-up.
+      mockGetSecurityConfiguration.mockReturnValue({
+        ...createEnabledConfiguration(),
+        scanner: 'both',
+      });
       const releases: Array<() => void> = [];
       mockWarmTrivyDatabase.mockImplementation(
         () =>
@@ -6491,7 +6524,12 @@ describe('locally built images', () => {
       useLocalConfiguration({ scanner: 'grype' });
       const seen = stubScanner(JSON.stringify({ matches: [] }));
       const localImage = createLocalImage();
-      const scanOptions = { image, localImage, digest: imageId };
+      const scanOptions = {
+        image,
+        localImage,
+        digest: imageId,
+        trivyDbUpdatedAt: scannedDatabase.updatedAt,
+      };
 
       const first = await scanImageWithDedup(scanOptions, 3_600_000);
       const second = await scanImageWithDedup(

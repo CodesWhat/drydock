@@ -34,6 +34,8 @@ import {
 import { errorMessage } from '../utils/error';
 import { getPrimaryHardBlocker, getSoftBlockers } from '../utils/update-eligibility';
 import type { ContainerStatsSummarySnapshot } from '../services/stats';
+import { useGpuMonitoring } from '../composables/useGpuMonitoring';
+import DashboardGpuWidget from './dashboard/components/DashboardGpuWidget.vue';
 import DashboardHostStatusWidget from './dashboard/components/DashboardHostStatusWidget.vue';
 import DashboardOperationsHistoryWidget from './dashboard/components/DashboardOperationsHistoryWidget.vue';
 import DashboardRecentActivityWidget from './dashboard/components/DashboardRecentActivityWidget.vue';
@@ -41,7 +43,12 @@ import DashboardRecentUpdatesWidget from './dashboard/components/DashboardRecent
 import DashboardResourceUsageWidget from './dashboard/components/DashboardResourceUsageWidget.vue';
 import DashboardSecurityOverviewWidget from './dashboard/components/DashboardSecurityOverviewWidget.vue';
 import DashboardUpdateBreakdownWidget from './dashboard/components/DashboardUpdateBreakdownWidget.vue';
-import { reorderDashboardLayout } from './dashboard/dashboardGridLayout';
+import {
+  collapseUnavailableGpuRows,
+  placeGpuAfterUpdates,
+  reorderDashboardLayout,
+  restoreGpuSpace,
+} from './dashboard/dashboardGridLayout';
 import DashboardGrid from './dashboard/components/DashboardGrid.vue';
 import {
   DASHBOARD_WIDGET_META,
@@ -54,6 +61,7 @@ import {
   getWidgetBoundsForBreakpoint,
   GRID_BREAKPOINTS,
   GRID_COLS,
+  type WidgetLayoutItem,
   WIDGET_CONSTRAINTS,
 } from './dashboard/dashboardWidgetLayout';
 import { useDashboardComputed } from './dashboard/useDashboardComputed';
@@ -115,15 +123,53 @@ const {
   isWidgetVisible,
   layout,
   responsiveLayouts,
-  choosePreset,
+  choosePreset: applyPreset,
   compactLayout,
-  cancelEdit,
+  cancelEdit: restoreLayout,
   toggleEditMode,
   toggleWidgetVisibility,
 } = useDashboardWidgetOrder();
 
+const { view: gpuView } = useGpuMonitoring();
+const gpuAvailable = computed(() => Boolean(gpuView.value?.sources.length));
+const displayHiddenWidgets = computed<DashboardWidgetId[]>(() =>
+  gpuAvailable.value ? hiddenWidgets.value : [...hiddenWidgets.value, 'gpu'],
+);
+const editedGpuBreakpoints = ref(new Set<string>());
+const displayedLayout = computed(() => {
+  if (!gpuAvailable.value) {
+    return collapseUnavailableGpuRows(layout.value, displayHiddenWidgets.value);
+  }
+  const breakpoint = currentBreakpoint.value;
+  const columns = GRID_COLS[breakpoint]!;
+  const saved =
+    preferences.dashboard.gridLayouts[breakpoint] ??
+    (breakpoint === 'lg' ? preferences.dashboard.gridLayout : undefined);
+  if (editedGpuBreakpoints.value.has(breakpoint) || saved?.some((item) => item.i === 'gpu')) {
+    return restoreGpuSpace(layout.value, columns, displayHiddenWidgets.value);
+  }
+  return placeGpuAfterUpdates(layout.value, columns, displayHiddenWidgets.value);
+});
+
+function updateDashboardLayout(next: WidgetLayoutItem[]) {
+  if (gpuAvailable.value && !displayHiddenWidgets.value.includes('gpu')) {
+    editedGpuBreakpoints.value.add(currentBreakpoint.value);
+  }
+  layout.value = next;
+}
+
+function choosePreset(preset: Parameters<typeof applyPreset>[0]) {
+  editedGpuBreakpoints.value.clear();
+  applyPreset(preset);
+}
+
+function cancelEdit() {
+  editedGpuBreakpoints.value.clear();
+  restoreLayout();
+}
+
 const layoutWithBreakpointBounds = computed(() =>
-  layout.value.map((item) => ({
+  displayedLayout.value.map((item) => ({
     ...item,
     breakpointBounds: getWidgetBoundsForBreakpoint(
       item.i as DashboardWidgetId,
@@ -141,7 +187,11 @@ const { handleDashboardGridPointerDown, stopDashboardDragAutoScroll } = useDashb
 const showWidgetPanel = ref(false);
 
 function handleToggleEditMode() {
+  if (editMode.value && gpuAvailable.value && displayedLayout.value !== layout.value) {
+    updateDashboardLayout([...displayedLayout.value]);
+  }
   toggleEditMode();
+  if (!editMode.value) editedGpuBreakpoints.value.clear();
   if (!editMode.value) {
     stopDashboardDragAutoScroll();
   }
@@ -608,20 +658,26 @@ onUnmounted(() => {
 });
 
 // Widget metadata for customize panel
-const allWidgetMeta = DASHBOARD_WIDGET_META;
+const allWidgetMeta = computed(() =>
+  DASHBOARD_WIDGET_META.filter((item) => item.id !== 'gpu' || gpuAvailable.value),
+);
 const visibleWidgets = computed(() =>
-  layout.value.filter((item) => isWidgetVisible(item.i)).sort((a, b) => a.y - b.y || a.x - b.x),
+  displayedLayout.value
+    .filter((item) => !displayHiddenWidgets.value.includes(item.i))
+    .sort((a, b) => a.y - b.y || a.x - b.x),
 );
 function moveTo(id: DashboardWidgetId, event: Event) {
   const target = visibleWidgets.value[Number((event.target as HTMLSelectElement).value)];
-  if (target)
-    layout.value = reorderDashboardLayout(
-      layout.value,
+  if (!target) return;
+  updateDashboardLayout(
+    reorderDashboardLayout(
+      displayedLayout.value,
       id,
       target.i,
       GRID_COLS[currentBreakpoint.value]!,
-      { hiddenIds: hiddenWidgets.value },
-    );
+      { hiddenIds: displayHiddenWidgets.value },
+    ),
+  );
 }
 function discardLayout() {
   stopDashboardDragAutoScroll();
@@ -645,9 +701,16 @@ function widgetSizes(id: DashboardWidgetId): string[] {
 }
 
 function sizeColor(size: string): { bg: string; fg: string } {
-  if (size === 'S') return { bg: 'var(--dd-info-muted)', fg: 'var(--dd-info)' };
-  if (size === 'L') return { bg: 'var(--dd-warning-muted)', fg: 'var(--dd-warning)' };
-  return { bg: 'var(--dd-neutral-muted)', fg: 'var(--dd-neutral)' };
+  if (size === 'S') return { bg: 'var(--dd-info-muted)', fg: 'var(--dd-info-text)' };
+  if (size === 'L') return { bg: 'var(--dd-warning-muted)', fg: 'var(--dd-warning-text)' };
+  return { bg: 'var(--dd-neutral-muted)', fg: 'var(--dd-neutral-text)' };
+}
+
+// The label replaces the card's text for screen readers, so it has to carry the detail line too.
+function statAriaLabel(id: DashboardWidgetId) {
+  const stat = statById.value.get(id);
+  const name = `${stat?.label ?? ''}: ${stat?.value ?? ''}`;
+  return stat?.detail ? `${name}, ${stat.detail}` : name;
 }
 
 function handleStatClick(id: DashboardWidgetId) {
@@ -679,6 +742,11 @@ function confirmDashboardUpdate(row: RecentUpdateRow) {
   }
   confirm.require({
     header: t('dashboardView.confirm.updateContainer.header'),
+    ...(gpuView.value?.data.some((gpu) =>
+      gpu.containers.some((container) => container.id === row.id),
+    )
+      ? { gpuContainerId: row.id }
+      : {}),
     message,
     severity: 'warn',
     acceptLabel:
@@ -843,7 +911,7 @@ function confirmDashboardUpdateAll() {
         <div class="text-xs dd-text-muted">{{ error }}</div>
         <AppButton
           size="none" variant="plain" weight="none"
-          class="mt-4 px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text hover:opacity-90"
+          class="mt-4 px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text enabled:hover:inset-ring enabled:hover:inset-ring-current/40"
           @click="fetchDashboardData">
           {{ t('common.retry') }}
         </AppButton>
@@ -875,7 +943,7 @@ function confirmDashboardUpdateAll() {
         <!-- Grid Layout -->
         <DashboardGrid
           :key="gridInstanceKey"
-          @update:layout="layout = $event"
+          @update:layout="updateDashboardLayout"
           @pointerdown.capture="handleDashboardGridPointerDown"
           @breakpoint-changed="onBreakpointChanged"
           :columns="GRID_COLS[currentBreakpoint]"
@@ -884,7 +952,7 @@ function confirmDashboardUpdateAll() {
           :responsive-layouts="responsiveLayouts"
           :breakpoints="GRID_BREAKPOINTS"
           :layout="layoutWithBreakpointBounds"
-          :hidden-items="hiddenWidgets"
+          :hidden-items="displayHiddenWidgets"
           :current-breakpoint="currentBreakpoint"
           :resize-label="t('dashboardView.resizeWidget')"
           :editable="editMode"
@@ -896,7 +964,7 @@ function confirmDashboardUpdateAll() {
               :is="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : 'div'"
               v-if="isStatWidget(item.i)"
               :type="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : undefined"
-              :aria-label="(statById.get(item.i as DashboardWidgetId)?.label ?? '') + ': ' + (statById.get(item.i as DashboardWidgetId)?.value ?? '')"
+              :aria-label="statAriaLabel(item.i as DashboardWidgetId)"
               class="stat-card dd-rounded px-2.5 py-1.5 text-start relative w-full overflow-y-auto break-words @container/stat sm:px-3.5"
               :class="[
                 editMode ? 'm-[3px] h-[calc(100%-6px)]' : 'h-full',
@@ -953,6 +1021,10 @@ function confirmDashboardUpdateAll() {
               @open-container="navigateTo({ path: ROUTES.CONTAINERS, query: { containerIds: $event.id } })"
               @view-all="navigateTo({ path: ROUTES.CONTAINERS, query: { filterKind: 'any' } })" />
 
+            <DashboardGpuWidget
+              v-else-if="item.i === 'gpu' && gpuView && gpuAvailable"
+              :view="gpuView"
+              :edit-mode="editMode" />
             <DashboardSecurityOverviewWidget
               v-else-if="item.i === 'security-overview'"
               class="h-full"

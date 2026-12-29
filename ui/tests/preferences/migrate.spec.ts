@@ -189,6 +189,18 @@ describe('preferences migration', () => {
       });
     });
 
+    it('defaults the stack and network filters and drops malformed ones', () => {
+      expect(migrate({ schemaVersion: 15 }).containers.filters).toMatchObject({
+        stack: '',
+        network: '',
+      });
+      const result = migrate({
+        schemaVersion: 15,
+        containers: { filters: { stack: 4, network: 'proxy' } },
+      });
+      expect(result.containers.filters).toMatchObject({ stack: '', network: 'proxy' });
+    });
+
     it('adds manual container groups when migrating schema version 11', () => {
       const result = migrate({ schemaVersion: 11, containers: { groupByStack: true } });
 

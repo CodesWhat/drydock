@@ -78,6 +78,10 @@ html[data-product="drydock"] body {
   z-index: 50;
   background: var(--hdr-bg);
 }
+/* The hero whale sits at 51, above the closed header but below an open menu or theme panel. */
+.website-header:has(details[open]) {
+  z-index: 52;
+}
 .website-header-inner {
   display: flex;
   align-items: center;
@@ -532,6 +536,37 @@ html[data-product="drydock"]:not(.dark)
 .website-docs :where(#nd-sidebar) a {
   min-height: 32px;
 }
+/* Primary-coloured text on a surface needs the text-safe mix. */
+.website-docs :is(.text-fd-primary, a[data-active="true"], [role="tab"][data-state="active"]) {
+  color: var(--tx-primary);
+}
+.website-docs .prose table th {
+  color: var(--dd-text);
+}
+html[data-product="drydock"] .website-docs .prose table code {
+  background: var(--dd-bg-inset);
+  color: var(--dd-text);
+}
+/* The focusable wrapper scrolls a wide table, not the table itself. */
+.website-docs .prose [data-table-scroll] > table,
+.website-advisory .prose [role="group"] > table {
+  display: table;
+  overflow: visible;
+}
+html[data-product="drydock"].dark .website-docs figure.shiki {
+  background: var(--dd-bg-code);
+}
+/* fumadocs renders a title-less home link in the sidebar and a second skip link. */
+.website-docs #nd-sidebar a[href="/"]:empty {
+  visibility: hidden;
+}
+.website-docs #nd-docs-layout > a[href="#nd-page"] {
+  display: none;
+}
+/* A failed search shows its error only, not "No results found" or stale hits under it. */
+[role="dialog"] p[role="status"]:not(:empty) + #fd-search-list {
+  display: none;
+}
 .website-not-found {
   display: grid;
   gap: 18px;
@@ -609,7 +644,7 @@ html[data-product="drydock"]:not(.dark)
   color: var(--dd-text);
 }
 .website-advisory-callout {
-  --advisory-ok: color-mix(in srgb, var(--dd-success) 65%, var(--dd-text));
+  --advisory-ok: color-mix(in srgb, var(--dd-success) 45%, var(--dd-text));
   margin-bottom: 48px;
   padding: 24px;
   border: 1px solid color-mix(in srgb, var(--dd-success) 45%, var(--dd-border-strong));
@@ -680,11 +715,18 @@ html[data-product="drydock"]:not(.dark)
   padding: 2px 8px;
   border-radius: 3px;
   background: color-mix(in srgb, var(--dd-warning) 15%, transparent);
-  color: color-mix(in srgb, var(--dd-warning) 60%, var(--dd-text));
+  color: color-mix(in srgb, var(--dd-warning) 30%, var(--dd-text));
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+/* Ayu's light text is pale, so its status labels take much less of the status colour. */
+html[data-product="drydock"][data-family="ayu"]:not(.dark) .website-headsup {
+  color: color-mix(in srgb, var(--dd-warning) 10%, var(--dd-text));
+}
+html[data-product="drydock"][data-family="ayu"]:not(.dark) .website-advisory-callout {
+  --advisory-ok: color-mix(in srgb, var(--dd-success) 20%, var(--dd-text));
 }
 .website-advisory .prose {
   color: var(--dd-text);
@@ -707,6 +749,14 @@ html[data-product="drydock"]:not(.dark)
   background: #1e2127;
   color: #abb2bf;
   overflow-x: auto;
+}
+/* A block's <code> is not inline code. */
+.website-advisory .prose pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
 }
 .website-earlier-releases > summary {
   cursor: pointer;
@@ -932,6 +982,7 @@ html[data-product="drydock"]:not(.dark)
 }
 .website-demo-footnote a {
   color: var(--tx-primary);
+  text-decoration: underline;
 }
 .website-demo-frame.is-fullscreen {
   position: fixed;
@@ -991,6 +1042,14 @@ html[data-product="drydock"]:not(.dark)
   }
   .website-header-inner {
     gap: 8px;
+    position: relative;
+  }
+  .website-header .website-themes {
+    position: static;
+  }
+  .website-header .website-theme-panel {
+    right: 18px;
+    top: 100%;
   }
   .website-proof-stats {
     column-gap: 16px;

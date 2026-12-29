@@ -13,6 +13,7 @@ import {
   buildDependentsByDependency,
   collectContainerIdsWithResolvedDependsOn,
   collectTransitiveDependents,
+  type DependencyEdge,
   resolveDependencyActionKind,
   topologicalSort,
 } from '../dependencies/dependency-graph.js';
@@ -73,7 +74,7 @@ type UpdateTriggerLike = {
   trigger: (container: Container, runtimeContext?: unknown) => Promise<unknown>;
 };
 
-type ResolvedUpdateTrigger = UpdateTriggerLike & {
+export type ResolvedUpdateTrigger = UpdateTriggerLike & {
   agent?: string;
   configuration?: object;
   getId: () => string;
@@ -89,6 +90,8 @@ export interface AcceptedContainerUpdateRequest {
   container: Container;
   operationId: string;
   trigger: UpdateTriggerLike;
+  /** Dispatch through `trigger` even for a `dd.depends_on.action=restart` dependent. */
+  alwaysRecreate?: boolean;
 }
 
 export interface AcceptedUpdateDispatchOptions {
@@ -181,7 +184,7 @@ function isResolvedUpdateTrigger(trigger: unknown): trigger is ResolvedUpdateTri
   );
 }
 
-function resolveUpdateTrigger(
+export function resolveUpdateTrigger(
   container: Container,
   options: EnqueueContainerUpdateOptions,
 ): ResolvedUpdateTrigger {
@@ -345,16 +348,17 @@ function formatAcceptedDispatchContext(accepted: AcceptedContainerUpdateRequest[
   return `${accepted.length} accepted updates${operationIds ? ` (operations ${operationIds})` : ''}`;
 }
 
-function prepareContainerUpdateRequest(
+/**
+ * The gates every admission shares, whatever it installs: the current group policy, no
+ * active operation, and an update mode that permits this source. Returns the container
+ * with its current group policy.
+ */
+export function admitContainerForSource(
   requested: Container,
-  options: EnqueueContainerUpdateOptions = {},
-  allowDependencyRestart = false,
-): PreparedContainerUpdateRequest {
-  // The lower-level enqueue path is used by watcher-driven action triggers.
-  // Manual/API callers go through requestContainerUpdate(s), which explicitly
-  // override this to manual. Defaulting to automatic keeps future internal
-  // callers fail-closed when the global mode is manual.
-  const source = options.source ?? 'automatic';
+  source: 'automatic' | 'manual',
+  /** The caller's own operation, when it rechecks an admission it already holds. */
+  ownOperationId?: string,
+): Container {
   // Every source reads the group rule live, as the global mode is. A container handed in
   // (a scan's, or a stored member) carries a group snapshot that lags whenever a policy
   // was saved since, or a member projection write failed after the policy committed, and a
@@ -363,7 +367,7 @@ function prepareContainerUpdateRequest(
   // Active-operation gate first — preserves the original error wording for callers that
   // distinguish "queued" vs "in progress" by message text.
   const activeOperation = getActiveUpdateOperationForContainer(container);
-  if (activeOperation) {
+  if (activeOperation && (!ownOperationId || activeOperation.id !== ownOperationId)) {
     throw new UpdateRequestError(
       409,
       `Container update already ${activeOperation.status === 'queued' ? 'queued' : 'in progress'}`,
@@ -391,6 +395,35 @@ function prepareContainerUpdateRequest(
         : groupUpdateModeRejectionMessage(groupCeiling, 'manual'),
     );
   }
+
+  return container;
+}
+
+/** Refuse a container that any hard eligibility blocker holds. */
+export function assertNoHardUpdateBlocker(container: Container): UpdateEligibility {
+  const eligibility = computeUpdateEligibility(container, {
+    triggers: registry.getState().trigger,
+    getActiveOperation: () => undefined,
+    isSelfUpdateAvailable: isSelfUpdateAvailable(container),
+  });
+  const hardBlocker = getPrimaryHardBlocker(eligibility);
+  if (hardBlocker && hardBlocker.reason !== 'no-update-available') {
+    throw new UpdateRequestError(statusCodeForHardBlocker(hardBlocker), hardBlocker.message);
+  }
+  return eligibility;
+}
+
+function prepareContainerUpdateRequest(
+  requested: Container,
+  options: EnqueueContainerUpdateOptions = {},
+  allowDependencyRestart = false,
+): PreparedContainerUpdateRequest {
+  // The lower-level enqueue path is used by watcher-driven action triggers.
+  // Manual/API callers go through requestContainerUpdate(s), which explicitly
+  // override this to manual. Defaulting to automatic keeps future internal
+  // callers fail-closed when the global mode is manual.
+  const source = options.source ?? 'automatic';
+  const container = admitContainerForSource(requested, source);
 
   // A locally built image has no registry copy to pull. Its candidate is the declared
   // upstream base (dd.registry.lookup.image), so an update action would replace the user's
@@ -439,15 +472,7 @@ function prepareContainerUpdateRequest(
   // stays hard/fail-closed so a hard agent-mismatch can never be bypassed to enqueue
   // an update through a wrong-agent trigger during the component re-registration
   // window. See issue #605.
-  const eligibility = computeUpdateEligibility(container, {
-    triggers: registry.getState().trigger,
-    getActiveOperation: () => undefined,
-    isSelfUpdateAvailable: isSelfUpdateAvailable(container),
-  });
-  const hardBlocker = getPrimaryHardBlocker(eligibility);
-  if (hardBlocker && hardBlocker.reason !== 'no-update-available') {
-    throw new UpdateRequestError(statusCodeForHardBlocker(hardBlocker), hardBlocker.message);
-  }
+  const eligibility = assertNoHardUpdateBlocker(container);
 
   const trigger = resolveUpdateTrigger(container, options);
 
@@ -513,7 +538,7 @@ function recordSecurityFastLaneAudit(
   });
 }
 
-function createAcceptedContainerUpdateRequest(
+export function createAcceptedContainerUpdateRequest(
   prepared: PreparedContainerUpdateRequest,
   batchMetadata?: UpdateQueueBatchMetadata,
   providedOperationId?: string,
@@ -581,6 +606,41 @@ export async function enqueueContainerUpdate(
     undefined,
     options.operationId,
   );
+}
+
+/**
+ * Reject everything downstream of a rejected container, directly or through others: it must
+ * not be updated without the upstream it depends on.
+ */
+export function rejectDependentsOfRejected<T extends { container: Container }>(
+  prepared: T[],
+  rejected: readonly Container[],
+  edges: DependencyEdge[],
+  nameUpstream: (upstream: Container) => string = (upstream) => upstream.id,
+): { admitted: T[]; blocked: RejectedContainerUpdateRequest[] } {
+  const dependentsByDependency = buildDependentsByDependency(edges);
+  const upstreamByContainerId = new Map<string, Container>();
+  for (const upstream of rejected) {
+    for (const dependentId of collectTransitiveDependents(upstream.id, dependentsByDependency)) {
+      upstreamByContainerId.set(dependentId, upstream);
+    }
+  }
+
+  const admitted: T[] = [];
+  const blocked: RejectedContainerUpdateRequest[] = [];
+  for (const entry of prepared) {
+    const upstream = upstreamByContainerId.get(entry.container.id);
+    if (!upstream) {
+      admitted.push(entry);
+      continue;
+    }
+    blocked.push({
+      container: entry.container,
+      message: `Required upstream dependency ${nameUpstream(upstream)} was not admitted`,
+      statusCode: 409,
+    });
+  }
+  return { admitted, blocked };
 }
 
 export async function enqueueContainerUpdates(
@@ -658,37 +718,15 @@ export async function enqueueContainerUpdates(
     preparedAccepted = reachable;
   }
 
-  if (rejected.length > 0 && preparedAccepted.length > 0) {
-    const dependentsByDependency = buildDependentsByDependency(edges);
-    const blockingRejectionByContainerId = new Map<string, RejectedContainerUpdateRequest>();
-
-    for (const blockingRejection of rejected) {
-      if (noWorkRejections.has(blockingRejection)) {
-        continue;
-      }
-      for (const dependentId of collectTransitiveDependents(
-        blockingRejection.container.id,
-        dependentsByDependency,
-      )) {
-        blockingRejectionByContainerId.set(dependentId, blockingRejection);
-      }
-    }
-
-    const stillAccepted: PreparedContainerUpdateRequest[] = [];
-    for (const prepared of preparedAccepted) {
-      const blockingRejection = blockingRejectionByContainerId.get(prepared.container.id);
-      if (!blockingRejection) {
-        stillAccepted.push(prepared);
-        continue;
-      }
-      rejected.push({
-        container: prepared.container,
-        message: `Required upstream dependency ${blockingRejection.container.id} was not admitted`,
-        statusCode: 409,
-      });
-    }
-    preparedAccepted = stillAccepted;
-  }
+  const dependencyAdmission = rejectDependentsOfRejected(
+    preparedAccepted,
+    rejected
+      .filter((rejection) => !noWorkRejections.has(rejection))
+      .map((rejection) => rejection.container),
+    edges,
+  );
+  preparedAccepted = dependencyAdmission.admitted;
+  rejected.push(...dependencyAdmission.blocked);
 
   // A restart-only dependent has no work of its own: keep it only when an
   // upstream in this batch will actually run (an update, or a restart that is
@@ -982,10 +1020,9 @@ export async function runAcceptedContainerUpdates(
           // not treat it as an upstream failure for dependents.
           continue;
         }
-        const actionKind = resolveDependencyActionKind(
-          entry.container,
-          containerIdsWithResolvedDependsOn,
-        );
+        const actionKind = entry.alwaysRecreate
+          ? 'update'
+          : resolveDependencyActionKind(entry.container, containerIdsWithResolvedDependsOn);
         try {
           if (actionKind === 'restart') {
             await runRestartEntry(entry);

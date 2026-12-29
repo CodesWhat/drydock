@@ -422,6 +422,11 @@ describe('container-mapper', () => {
       expect(c.status).toBe('running');
     });
 
+    it('keeps the Docker name beside a display name', () => {
+      const c = mapApiContainer(makeApiContainer({ name: 'nginx', displayName: 'My Nginx' }));
+      expect(c.dockerName).toBe('nginx');
+    });
+
     it('uses displayName over name when set', () => {
       const c = mapApiContainer(makeApiContainer({ displayName: 'My Nginx' }));
       expect(c.name).toBe('My Nginx');
@@ -2721,4 +2726,20 @@ it('maps network names and preserves an explicit disconnect', () => {
       networks,
     );
   }
+});
+
+it('maps the container whose network is used', () => {
+  expect(
+    mapApiContainer(makeApiContainer({ details: { networkParent: 'abc123' } })).details
+      .networkParent,
+  ).toBe('abc123');
+  expect(mapApiContainer(makeApiContainer({ details: {} })).details.networkParent).toBeUndefined();
+});
+
+it('maps the healthcheck state and drops anything else', () => {
+  for (const health of ['starting', 'healthy', 'unhealthy']) {
+    expect(mapApiContainer(makeApiContainer({ health })).health).toBe(health);
+  }
+  expect(mapApiContainer(makeApiContainer({ health: 'sideways' })).health).toBeUndefined();
+  expect(mapApiContainer(makeApiContainer()).health).toBeUndefined();
 });

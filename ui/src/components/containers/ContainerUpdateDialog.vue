@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { isFromControl } from '../../utils/interactive-target';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useFocusTrap } from '../../composables/useFocusTrap';
 import { useToast } from '../../composables/useToast';
 import { useUpdateMode } from '../../composables/useUpdateMode';
 import {
@@ -14,6 +16,8 @@ import { errorMessage } from '../../utils/error';
 import type { UpdateEligibility } from '../../types/container';
 import { getPrimaryHardBlocker } from '../../utils/update-eligibility';
 
+import GpuUpdateWarning from './GpuUpdateWarning.vue';
+
 const { t } = useI18n();
 const toast = useToast();
 const { updateMode } = useUpdateMode();
@@ -21,6 +25,7 @@ const { updateMode } = useUpdateMode();
 const props = defineProps<{
   containerId: string | null;
   containerName?: string;
+  gpuAssigned?: boolean;
   currentTag?: string;
   newTag?: string;
   updateKind?: 'major' | 'minor' | 'patch' | 'digest' | null;
@@ -36,6 +41,8 @@ const inProgress = ref(false);
 const actionError = ref<string | null>(null);
 
 const isOpen = computed(() => props.containerId !== null);
+const dialogRef = ref<HTMLElement | null>(null);
+useFocusTrap(dialogRef, isOpen);
 const hardBlocker = computed(() => getPrimaryHardBlocker(props.updateEligibility));
 const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
 const updateBlocked = computed(
@@ -93,6 +100,8 @@ async function confirm() {
   }
   inProgress.value = true;
   actionError.value = null;
+  // The button about to be disabled would drop focus out of the dialog.
+  dialogRef.value?.focus();
   const name = props.containerName ?? id;
   try {
     const result = await runContainerUpdateRequest({
@@ -123,7 +132,17 @@ function handleKeydown(e: KeyboardEvent) {
     return;
   }
   if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
     close();
+    return;
+  }
+  // A held key must neither confirm nor re-click a focused button.
+  if (e.key === 'Enter' && e.repeat) {
+    e.preventDefault();
+    return;
+  }
+  if (isFromControl(e.target)) {
     return;
   }
   if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -139,11 +158,13 @@ function handleKeydown(e: KeyboardEvent) {
       <div
         v-if="isOpen"
         class="fixed inset-0 z-overlay bg-black/50 backdrop-blur-sm flex items-start justify-center pt-[20vh]"
-        @pointerdown.self="close"
+        @pointerdown.self.prevent="close"
         @keydown="handleKeydown">
         <div
-          class="relative w-full max-w-[var(--dd-layout-dialog-max-width)] min-w-[var(--dd-layout-dialog-min-width)] mx-4 dd-rounded-lg overflow-hidden"
+          ref="dialogRef"
+          class="relative w-full max-w-[var(--dd-layout-dialog-max-width)] min-w-[var(--dd-layout-dialog-min-width)] mx-4 dd-rounded-lg overflow-hidden outline-none"
           role="dialog"
+          tabindex="-1"
           aria-modal="true"
           aria-labelledby="container-update-dialog-title"
           aria-describedby="container-update-dialog-desc"
@@ -157,17 +178,18 @@ function handleKeydown(e: KeyboardEvent) {
           </div>
           <div id="container-update-dialog-desc" class="px-5 py-4.5 text-xs leading-relaxed dd-text-secondary">
             {{ confirmMessage }}
+            <GpuUpdateWarning v-if="gpuAssigned && containerId" :key="containerId" :container-id="containerId" />
           </div>
           <div
             v-if="hardBlocker"
             class="px-5 pb-2 text-2xs"
-            :style="{ color: 'var(--dd-danger)' }">
+            :style="{ color: 'var(--dd-danger-text)' }">
             {{ hardBlocker.message }}
           </div>
           <div
             v-if="actionError"
             class="px-5 pb-2 text-2xs"
-            :style="{ color: 'var(--dd-danger)' }">
+            :style="{ color: 'var(--dd-danger-text)' }">
             {{ actionError }}
           </div>
           <div class="px-5 pt-3 pb-4.5 flex items-center justify-end gap-2.5">

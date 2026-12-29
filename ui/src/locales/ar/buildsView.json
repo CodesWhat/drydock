@@ -237,6 +237,22 @@
       "done": "تم الدفع إلى {destination}",
       "digest": "الملخص",
       "invalid": "أدخل مستودعًا ووسمًا، مثل ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "تحديد {name}",
+      "button": "إعادة إنشاء الحاويات: {count}",
+      "title": "إعادة إنشاء الحاويات؟",
+      "body": "إعادة الإنشاء على {host} من {tag}، الصورة {id}: {names}. ستتوقف كل حاوية ثم تبدأ من جديد.",
+      "accept": "إعادة الإنشاء",
+      "started": "تم طلب إعادة الإنشاء",
+      "running": "تجري إعادة الإنشاء",
+      "done": "تم",
+      "failed": "فشل",
+      "failedWith": "فشل: {error}",
+      "rolledBack": "تم التراجع",
+      "rolledBackWith": "تم التراجع: {error}",
+      "skipped": "تم التخطي",
+      "dryRun": "انتهى التشغيل التجريبي: لم يتم استبدال {name}"
     }
   }
 }

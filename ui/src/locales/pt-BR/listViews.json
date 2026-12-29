@@ -20,6 +20,7 @@
       "nextPage": "Próxima página"
     },
     "emptyFiltered": "Nenhuma entrada de auditoria corresponde aos filtros",
+    "emptyUnfiltered": "Nenhuma entrada de auditoria ainda",
     "systemActor": "Sistema",
     "exportError": "Falha ao exportar o registro de auditoria",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "gpu-threshold": "Limite de GPU",
       "webhook-watch": "Verificação por webhook",
       "webhook-watch-container": "Verificação de contêiner por webhook",
       "webhook-update": "Atualização por webhook",
@@ -213,6 +215,10 @@
         "name": "Contêiner em loop de reinicialização",
         "description": "Quando um contêiner monitorado falha e reinicia repetidamente"
       },
+      "gpu-threshold": {
+        "name": "Limite de GPU",
+        "description": "Quando uma GPU permanece acima de um limite, o monitoramento para ou a situação volta ao normal"
+      },
       "auth-abuse": {
         "name": "Falhas de login repetidas",
         "description": "Quando logins com falha bloqueiam uma conta ou um endereço de origem"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "Alternar regra de notificação",
     "emptyFiltered": "Nenhuma regra de notificação corresponde aos filtros",
+    "emptyUnfiltered": "Nenhuma regra de notificação configurada ainda",
     "detail": {
       "ruleStatusLabel": "Status da regra",
       "ruleStatusAriaLabel": "Status da regra",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "Filtrar por nome ou tipo...",
     "clear": "Limpar",
     "emptyFiltered": "Nenhum registry corresponde aos filtros",
+    "emptyUnfiltered": "Nenhum registry configurado ainda",
     "columns": {
       "registry": "Registry",
       "type": "Tipo",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "Filtrar por nome ou endereço...",
     "clear": "Limpar",
     "emptyFiltered": "Nenhum host corresponde aos filtros",
+    "emptyUnfiltered": "Nenhum host configurado ainda",
     "justNow": "Agora",
     "never": "Nunca",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "Filtrar por nome...",
     "clear": "Limpar",
     "emptyFiltered": "Nenhum trigger corresponde aos filtros",
+    "emptyUnfiltered": "Nenhum trigger configurado ainda",
     "testContainerName": "Contêiner de teste",
     "columns": {
       "trigger": "Trigger",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "Filtrar por nome...",
     "clear": "Limpar",
     "emptyFiltered": "Nenhum watcher corresponde aos filtros",
+    "emptyUnfiltered": "Nenhum watcher configurado ainda",
     "columns": {
       "watcher": "Watcher",
       "status": "Status",

@@ -237,6 +237,22 @@
       "done": "Poussé vers {destination}",
       "digest": "Récapitulatif",
       "invalid": "Entrez un référentiel et un tag, tel que ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "Sélectionner {name}",
+      "button": "Recréer {count} conteneur | Recréer {count} conteneurs",
+      "title": "Recréer les conteneurs ?",
+      "body": "Recréer sur {host} à partir de {tag}, image {id} : {names}. Chaque conteneur s’arrête puis redémarre.",
+      "accept": "Recréer",
+      "started": "Recréation demandée",
+      "running": "Recréation en cours",
+      "done": "Terminé",
+      "failed": "Échec",
+      "failedWith": "Échec : {error}",
+      "rolledBack": "Restauré",
+      "rolledBackWith": "Restauré : {error}",
+      "skipped": "Ignoré",
+      "dryRun": "Simulation terminée : {name} n'a pas été remplacé"
     }
   }
 }

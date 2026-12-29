@@ -306,7 +306,7 @@ describe('Dockercompose remaining mutation survivors', () => {
       vi.spyOn(trigger, 'verifyPulledImageCompatibility').mockResolvedValue();
       vi.spyOn(trigger, 'pullImage').mockResolvedValue();
       vi.spyOn(trigger.runtimeConfigManager, 'getCloneRuntimeConfigOptions').mockResolvedValue({});
-      vi.spyOn(trigger as any, 'recreateReplacementContainerWithCleanup').mockResolvedValue();
+      vi.spyOn(trigger as any, 'replaceComposeContainer').mockResolvedValue();
       vi.spyOn(trigger, 'recreateSharedNamespaceDependents').mockResolvedValue(undefined);
       registrySpy = vi
         .spyOn(trigger, 'resolveRegistryManager')

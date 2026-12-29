@@ -237,6 +237,22 @@
       "done": "{destination}'a gönderildi",
       "digest": "Özet",
       "invalid": "ghcr.io/me/app:1 gibi bir depo ve etiket girin"
+    },
+    "recreate": {
+      "select": "{name} seç",
+      "button": "{count} kapsayıcıyı yeniden oluştur | {count} kapsayıcıyı yeniden oluştur",
+      "title": "Kapsayıcılar yeniden oluşturulsun mu?",
+      "body": "{host} üzerinde {tag} etiketinden, {id} imajıyla yeniden oluşturulacak: {names}. Her kapsayıcı durup yeniden başlar.",
+      "accept": "Yeniden oluştur",
+      "started": "Yeniden oluşturma istendi",
+      "running": "Yeniden oluşturuluyor",
+      "done": "Tamam",
+      "failed": "Başarısız",
+      "failedWith": "Başarısız: {error}",
+      "rolledBack": "Geri alındı",
+      "rolledBackWith": "Geri alındı: {error}",
+      "skipped": "Atlandı",
+      "dryRun": "Deneme çalıştırması tamamlandı: {name} değiştirilmedi"
     }
   }
 }

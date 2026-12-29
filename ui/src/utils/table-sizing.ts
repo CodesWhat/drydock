@@ -3,6 +3,9 @@ export type TableColumnAutoSize = 'content' | 'fixed' | 'fill';
 
 export const ACTIONS_COLUMN_KEY = '__actions__';
 
+/** Container width below which list views turn into cards. */
+export const CARD_MODE_MAX_WIDTH = 640;
+
 const DEFAULT_DATA_SIZE = 160;
 const DEFAULT_DATA_MIN_SIZE = 72;
 const DEFAULT_DATA_MAX_SIZE = 720;

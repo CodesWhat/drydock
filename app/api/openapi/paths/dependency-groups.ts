@@ -1,4 +1,9 @@
-import { destructiveConfirmationHeaderParam, errorResponse, jsonResponse } from '../common.js';
+import {
+  containerLookupErrorResponses,
+  destructiveConfirmationHeaderParam,
+  errorResponse,
+  jsonResponse,
+} from '../common.js';
 
 const rootIdPathParam = {
   name: 'rootId',
@@ -41,9 +46,8 @@ export const dependencyGroupPaths = {
           $ref: '#/components/schemas/DependencyGroupBulkUpdateResponse',
         }),
         400: errorResponse('expectedContainerIds must be an array of container ids'),
-        401: errorResponse('Authentication required'),
+        ...containerLookupErrorResponses,
         403: errorResponse('Container actions feature disabled'),
-        404: errorResponse('Container not found'),
         409: errorResponse('Dependency chain has changed since it was last previewed'),
         428: errorResponse('Destructive confirmation header is required'),
         500: errorResponse('Unable to accept dependency group update'),

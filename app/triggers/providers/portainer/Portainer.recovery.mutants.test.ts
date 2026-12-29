@@ -1030,3 +1030,58 @@ describe('recovery confirms the stack stays up before a terminal status', () => 
     expect(run.terminal).not.toHaveBeenCalled();
   });
 });
+
+describe('Docker reads that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+
+  async function expectStalled(run: Promise<unknown>) {
+    const refused = expect(run).rejects.toThrow('did not answer within 30000ms');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await refused;
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('fails the update before the stack is redeployed when containers cannot be listed', async () => {
+    const update = makeUpdateRun();
+    update.dockerApi.listContainers.mockImplementation(stalled);
+
+    await expectStalled(update.run());
+
+    expect(update.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('fails the update before the stack is redeployed when the pulled image cannot be read', async () => {
+    const update = makeUpdateRun();
+    update.dockerApi.getImage = () => ({ inspect: stalled }) as never;
+    const refused = expect(update.run()).rejects.toThrow('did not answer within 30000ms');
+
+    // With security off the identity read is only a warning; the image ID read is needed.
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await refused;
+    expect(update.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('leaves a recovery unresolved when containers cannot be listed', async () => {
+    const recovery = makeRecoveryRun();
+    recovery.dockerApi.listContainers.mockImplementation(stalled);
+
+    await expectStalled(recovery.reconcile());
+
+    expect(recovery.redeploy).not.toHaveBeenCalled();
+  });
+
+  test('leaves a recovery unresolved when the running replica cannot be inspected', async () => {
+    const recovery = makeRecoveryRun({ realVerification: true });
+    recovery.dockerApi.getContainer.mockReturnValue({ inspect: stalled } as never);
+    const refused = expect(recovery.reconcile()).rejects.toThrow('did not answer within 30000ms');
+
+    // Recovery reselects a replica once, so it waits out two inspects.
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await refused;
+    expect(recovery.redeploy).not.toHaveBeenCalled();
+  });
+});

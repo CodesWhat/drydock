@@ -11,7 +11,7 @@ You can enable 1 or multiple authentication strategies using `DD_AUTH_*` env var
 
 Username and password accounts come from two places: `DD_AUTH_BASIC_*` variables, and database users an admin creates in **Settings > Users**. Both sign in the same way. Environment users are read-only in the UI. See [Roles](/docs/configuration/authentications/roles#managing-users).
 
-<Callout type="warn">Authentication protects protected API routes and UI data unless anonymous access is enabled. Fresh installs and upgrades alike must opt in with `DD_ANONYMOUS_AUTH_CONFIRM=true` — without it, an instance with no auth configured starts fail-closed. Protected API requests return `401`, auth discovery/status remains public, and `/health` returns `503`. The SPA shell may still load, but it cannot read protected application data.</Callout>
+<Callout type="warn">Authentication protects protected API routes and UI data unless anonymous access is enabled. Fresh installs and upgrades alike must opt in with `DD_ANONYMOUS_AUTH_CONFIRM=true`. Without it, an instance with no auth configured starts fail-closed. Protected API requests return `401`, auth discovery/status remains public, and `/health` returns `503`. The SPA shell may still load, but it cannot read protected application data.</Callout>
 <Callout type="info">For OIDC setups, session-cookie policy is controlled by `DD_SERVER_COOKIE_SAMESITE` in [server configuration](/docs/configuration/server). Default `lax` works for most IdP callback flows.</Callout>
 
 ## Login lockout controls
@@ -89,21 +89,21 @@ environment:
 
 | Scenario | Result |
 | --- | --- |
-| Fresh install, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` | Starts fail-closed — protected API requests return `401`; auth discovery/status stays public; `/health` returns `503` |
+| Fresh install, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` | Starts fail-closed. Protected API requests return `401`; auth discovery/status stays public; `/health` returns `503` |
 | Fresh install, `DD_ANONYMOUS_AUTH_CONFIRM=true` | Anonymous access allowed |
-| Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` | Starts fail-closed — protected API requests return `401`; auth discovery/status stays public; `/health` returns `503` |
+| Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` | Starts fail-closed. Protected API requests return `401`; auth discovery/status stays public; `/health` returns `503` |
 | Upgrade, `DD_ANONYMOUS_AUTH_CONFIRM=true` | Anonymous access allowed |
 
 Drydock identifies an existing installation from its saved application metadata. In v1.9.0 builds this record lives in SQLite and is carried across by the one-time JSON import; the presence of `dd.json` alone does not determine whether an installation is an upgrade. Both upgrades and fresh installs require configured authentication or explicit anonymous-access confirmation.
 
 ### Upgrading
 
-<Callout type="warn">Upgrades fail closed exactly like fresh installs — there is no more warn-and-continue grace period. If an upgrading instance has no authentication configured (or anonymous auth is enabled but not explicitly confirmed), the container runs while protected API requests return `401`, auth discovery/status remains public, and `/health` returns `503`. The SPA shell may still load, but it cannot read protected application data. This replaces the previous warning plus open dashboard.</Callout>
+<Callout type="warn">Upgrades fail closed exactly like fresh installs. There is no more warn-and-continue grace period. If an upgrading instance has no authentication configured (or anonymous auth is enabled but not explicitly confirmed), the container runs while protected API requests return `401`, auth discovery/status remains public, and `/health` returns `503`. The SPA shell may still load, but it cannot read protected application data. This replaces the previous warning plus open dashboard.</Callout>
 
 To restore access, either:
 
-1. **Configure authentication** — set `DD_AUTH_BASIC_<name>_USER` and `DD_AUTH_BASIC_<name>_HASH` (or use [OIDC](/docs/configuration/authentications/oidc)).
-2. **Explicitly opt in to anonymous access** — set `DD_ANONYMOUS_AUTH_CONFIRM=true`.
+1. **Configure authentication.** Set `DD_AUTH_BASIC_<name>_USER` and `DD_AUTH_BASIC_<name>_HASH` (or use [OIDC](/docs/configuration/authentications/oidc)).
+2. **Explicitly opt in to anonymous access.** Set `DD_ANONYMOUS_AUTH_CONFIRM=true`.
 
 <Callout type="warn">v1.6.0-rc.3 renamed the session cookie (`connect.sid` → `drydock.sid`). Upgrading from a build that still used the old name signs out existing sessions once, Basic and OIDC alike; users log back in. This earlier cookie change is separate from the v1.8 SQLite import.</Callout>
 
@@ -113,11 +113,11 @@ To restore access, either:
 
 This affects three areas:
 
-- **Registry bearer-token flows** — When a token exchange endpoint returns an error (network failure, invalid credentials, expired token), the registry call fails immediately. In older versions (and upstream WUD), this would silently fall through to anonymous access, which could cause missed updates on private images or confusing inconsistencies between authenticated and unauthenticated results.
-- **HTTP trigger auth** — If an HTTP trigger specifies an unsupported auth type, the trigger errors instead of sending an unauthenticated request.
-- **Docker entrypoint root mode** — Running as root requires both `DD_RUN_AS_ROOT=true` **and** `DD_ALLOW_INSECURE_ROOT=true`. Setting only one flag fails closed at startup. See [Docker Socket Security](/docs/configuration/watchers#docker-socket-security).
+- **Registry bearer-token flows.** When a token exchange endpoint returns an error (network failure, invalid credentials, expired token), the registry call fails immediately. In older versions (and upstream WUD), this would silently fall through to anonymous access, which could cause missed updates on private images or confusing inconsistencies between authenticated and unauthenticated results.
+- **HTTP trigger auth.** If an HTTP trigger specifies an unsupported auth type, the trigger errors instead of sending an unauthenticated request.
+- **Docker entrypoint root mode.** Running as root requires both `DD_RUN_AS_ROOT=true` **and** `DD_ALLOW_INSECURE_ROOT=true`. Setting only one flag fails closed at startup. See [Docker Socket Security](/docs/configuration/watchers#docker-socket-security).
 
-If you are upgrading from WUD or an earlier drydock version and see new auth errors, verify that your credentials are valid and that outbound HTTPS to the token endpoint is not blocked. The errors are intentional — they surface problems that were previously hidden.
+If you are upgrading from WUD or an earlier drydock version and see new auth errors, verify that your credentials are valid and that outbound HTTPS to the token endpoint is not blocked. The errors are intentional because they surface problems that were previously hidden.
 
 ## Remember me
 

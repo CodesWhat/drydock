@@ -285,11 +285,11 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                              class="font-bold dd-text">{{ selectedContainer.isDigestPinned && selectedContainer.currentDigest ? formatShortDigest(selectedContainer.currentDigest) : selectedContainer.currentTag }}</CopyableTag>
                 <template v-if="selectedContainer.isDigestPinned && selectedContainer.updateKind === 'digest' && selectedContainer.newDigest && selectedContainer.currentDigest">
                   <AppIcon name="arrow-right" :size="8" class="dd-text-muted" />
-                  <CopyableTag :tag="selectedContainer.newDigest" class="font-bold" style="color: var(--dd-success);">{{ formatShortDigest(selectedContainer.newDigest) }}</CopyableTag>
+                  <CopyableTag :tag="selectedContainer.newDigest" class="font-bold" style="color: var(--dd-success-text);">{{ formatShortDigest(selectedContainer.newDigest) }}</CopyableTag>
                 </template>
                 <template v-else-if="selectedContainer.newTag">
                   <AppIcon name="arrow-right" :size="8" class="dd-text-muted" />
-                  <CopyableTag :tag="selectedContainer.newTag" class="font-bold" style="color: var(--dd-success);">{{ selectedContainer.newTag }}</CopyableTag>
+                  <CopyableTag :tag="selectedContainer.newTag" class="font-bold" style="color: var(--dd-success-text);">{{ selectedContainer.newTag }}</CopyableTag>
                 </template>
                 <template v-else-if="selectedContainer.updateInsight">
                   <AppIcon name="arrow-right" :size="8" class="dd-text-muted" />
@@ -308,7 +308,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 <span>{{ t('containerComponents.fullPageOverview.digestLabel') }}</span>
                 <CopyableTag :tag="selectedContainer.currentDigest" class="dd-text-muted">{{ formatShortDigest(selectedContainer.currentDigest) }}</CopyableTag>
                 <AppIcon name="arrow-right" :size="7" class="dd-text-muted" />
-                <CopyableTag :tag="selectedContainer.newDigest" class="font-semibold" style="color: var(--dd-success);">{{ formatShortDigest(selectedContainer.newDigest) }}</CopyableTag>
+                <CopyableTag :tag="selectedContainer.newDigest" class="font-semibold" style="color: var(--dd-success-text);">{{ formatShortDigest(selectedContainer.newDigest) }}</CopyableTag>
               </div>
               <UpdateCandidatesList :candidates="selectedContainer.updateCandidates" />
               <div v-if="selectedContainer.softwareVersion"
@@ -671,7 +671,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
 
           <!-- Stats tab -->
           <div v-if="activeDetailTab === 'stats'">
-            <ContainerStats :container-id="selectedContainer.id" compact />
+            <ContainerStats :container-id="selectedContainer.id" :gpu-assigned="Boolean(selectedContainer.details?.gpuVendors?.length)" compact />
           </div>
 
           <!-- Logs tab -->
@@ -711,7 +711,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageEnvironment.noEnvVars') }}</p>
-              <p v-if="envRevealError" class="mt-2 text-2xs" style="color: var(--dd-danger);">{{ envRevealError }}</p>
+              <p v-if="envRevealError" class="mt-2 text-2xs" style="color: var(--dd-danger-text);">{{ envRevealError }}</p>
             </div>
             <div>
               <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageEnvironment.volumes') }}</div>
@@ -907,8 +907,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                   {{ t('containerComponents.fullPageActions.noActivePolicy') }}
                 </div>
               </div>
-              <p v-if="policyMessage" class="mt-2 text-2xs" style="color: var(--dd-success);">{{ policyMessage }}</p>
-              <p v-if="policyError" class="mt-2 text-2xs" style="color: var(--dd-danger);">{{ policyError }}</p>
+              <p v-if="policyMessage" class="mt-2 text-2xs" style="color: var(--dd-success-text);">{{ policyMessage }}</p>
+              <p v-if="policyError" class="mt-2 text-2xs" style="color: var(--dd-danger-text);">{{ policyError }}</p>
             </div>
 
             <div>
@@ -920,7 +920,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
                 <div v-else-if="detailPreview" class="px-2.5 py-2 dd-rounded text-2xs-plus space-y-1"
                      :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-                  <div v-if="detailPreview.error" style="color: var(--dd-danger);">{{ detailPreview.error }}</div>
+                  <div v-if="detailPreview.error" style="color: var(--dd-danger-text);">{{ detailPreview.error }}</div>
                   <template v-else>
                     <div class="dd-text-muted">{{ t('containerComponents.fullPageActions.currentLabel') }} <span class="dd-text font-mono">{{ detailPreview.currentImage || '-' }}</span></div>
                     <div class="dd-text-muted">{{ t('containerComponents.fullPageActions.newLabel') }} <span class="dd-text font-mono">{{ detailPreview.newImage || '-' }}</span></div>
@@ -963,7 +963,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
               </div>
               <div v-if="previewError" class="mt-2 space-y-2">
-                <p class="text-2xs" style="color: var(--dd-danger);">{{ previewError }}</p>
+                <p class="text-2xs" style="color: var(--dd-danger-text);">{{ previewError }}</p>
                 <a
                   v-if="previewErrorAction"
                   :href="previewErrorAction.href"
@@ -1002,8 +1002,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageActions.noTriggersAssociated') }}</p>
-              <p v-if="triggerMessage" class="mt-2 text-2xs" style="color: var(--dd-success);">{{ triggerMessage }}</p>
-              <p v-if="triggerError" class="mt-2 text-2xs" style="color: var(--dd-danger);">{{ triggerError }}</p>
+              <p v-if="triggerMessage" class="mt-2 text-2xs" style="color: var(--dd-success-text);">{{ triggerMessage }}</p>
+              <p v-if="triggerError" class="mt-2 text-2xs" style="color: var(--dd-danger-text);">{{ triggerError }}</p>
               <div v-if="unassociatedTriggers.length > 0" class="mt-3 space-y-1.5">
                 <div class="dd-text-label mb-2 dd-text-muted">{{ t('containerComponents.fullPageActions.unavailableTriggers') }}</div>
                 <div v-for="trigger in unassociatedTriggers" :key="getTriggerKey(trigger)"
@@ -1057,8 +1057,8 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageActions.noBackupsAvailable') }}</p>
-              <p v-if="rollbackMessage" class="mt-2 text-2xs" style="color: var(--dd-success);">{{ rollbackMessage }}</p>
-              <p v-if="rollbackError" class="mt-2 text-2xs" style="color: var(--dd-danger);">{{ rollbackError }}</p>
+              <p v-if="rollbackMessage" class="mt-2 text-2xs" style="color: var(--dd-success-text);">{{ rollbackMessage }}</p>
+              <p v-if="rollbackError" class="mt-2 text-2xs" style="color: var(--dd-danger-text);">{{ rollbackError }}</p>
             </div>
 
             <div>
@@ -1098,7 +1098,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
               </div>
               <p v-else class="text-2xs-plus dd-text-muted italic">{{ t('containerComponents.fullPageActions.noUpdateOperations') }}</p>
-              <p v-if="updateOperationsError" class="mt-2 text-2xs" style="color: var(--dd-danger);">{{ updateOperationsError }}</p>
+              <p v-if="updateOperationsError" class="mt-2 text-2xs" style="color: var(--dd-danger-text);">{{ updateOperationsError }}</p>
             </div>
           </div>
 

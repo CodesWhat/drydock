@@ -71,7 +71,7 @@ const DIAL_OPERATIONS: Record<string, string> = {
   '/_ping': 'api.ping',
   '/info': 'api.info',
   '/containers/json': 'api.listContainers',
-  '/containers/${encodeURIComponent(container.Id)}/json': 'container.inspect',
+  '/containers/${encodeURIComponent(containerId)}/json': 'container.inspect',
   '/images/${encodeURI(name)}/json': 'image.inspect',
   '/images/${encodeURI(name)}': 'image.remove',
   '/images/${encodeURI(imageId)}/tag': 'image.tag',

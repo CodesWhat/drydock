@@ -1,5 +1,8 @@
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { containers } from './data/containers';
+import { getOperation, resetOperations, viewOperation } from './data/operations';
+import { subscribeDemoEvents } from './events';
 import { agentHandlers } from './handlers/agents';
 import { buildHandlers } from './handlers/builds';
 import { fontHandlers } from './handlers/fonts';
@@ -231,6 +234,63 @@ test('simulates a new image without retaining build secrets', async () => {
     expect((await fetch(`${url}/log.txt`)).status).toBe(200);
     expect((await fetch(url, { method: 'DELETE' })).status).toBe(204);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('recreates the container on an older image and reports each request', async () => {
+  const root = 'http://localhost/api/v1/builds';
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+  const events: string[] = [];
+  const unsubscribe = subscribeDemoEvents((type) => events.push(type));
+  try {
+    const { data: rows } = await readJson(await fetch(root));
+    const built = rows.find((row: { tag: string }) => row.tag === 'searxng/searxng:2024.11.1');
+    const { data: build } = await readJson(await fetch(`${root}/${built.id}`));
+    expect(build.actions.recreate).toEqual({ allowed: true, reason: null });
+    const container = containers.find((candidate) => candidate.name === 'searxng');
+    const send = (body: unknown, id = built.id) =>
+      fetch(`${root}/${id}/recreate`, { method: 'POST', body: JSON.stringify(body) });
+    expect(container.id).toMatch(/^[a-f0-9]{64}$/);
+    const gone = 'f'.repeat(64);
+    const valid = { imageId: build.imageId, containers: [container.id] };
+    // The body is read first, as the server does, whatever the build ID names.
+    for (const body of [
+      {},
+      { ...valid, imageId: 'sha256:moved' },
+      { ...valid, containers: [] },
+      { ...valid, containers: ['gone'] },
+      { ...valid, containers: [container.id, container.id] },
+      { ...valid, extra: true },
+    ]) {
+      expect((await send(body, 'gone')).status).toBe(400);
+    }
+    expect((await send(valid, 'gone')).status).toBe(404);
+    expect((await send({ ...valid, imageId: `sha256:${gone}` })).status).toBe(409);
+    // One missing container refuses the selection before anything is queued.
+    expect((await send({ ...valid, containers: [container.id, gone] })).status).toBe(404);
+    const accepted = await send(valid);
+    expect(accepted.status).toBe(202);
+    const { data: results } = await accepted.json();
+    expect(results).toEqual([
+      { containerId: container.id, name: 'searxng', operationId: expect.any(String) },
+    ]);
+    // The server records both ends of a recreation as short image IDs.
+    const operation = viewOperation(getOperation(results[0].operationId));
+    expect(operation.fromVersion).toMatch(/^sha256:[a-f0-9]{12}$/);
+    expect(operation.toVersion).toBe(build.imageId.slice(0, 19));
+    expect(operation.toVersion).not.toBe(operation.fromVersion);
+    const again = await send(valid);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: 'Container update already queued' });
+    expect((container.image as { id?: string }).id).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect((container.image as { id?: string }).id).toBe(build.imageId);
+    expect(events).toContain('update-operation-changed');
+    expect(events).toContain('container-updated');
+  } finally {
+    unsubscribe();
+    resetOperations();
     vi.useRealTimers();
   }
 });

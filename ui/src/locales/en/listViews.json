@@ -20,6 +20,7 @@
       "nextPage": "Next page"
     },
     "emptyFiltered": "No audit entries match your filters",
+    "emptyUnfiltered": "No audit entries yet",
     "systemActor": "System",
     "exportError": "Failed to export audit log",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "gpu-threshold": "GPU threshold",
       "webhook-watch": "Webhook Watch",
       "webhook-watch-container": "Webhook Container Watch",
       "webhook-update": "Webhook Update",
@@ -213,6 +215,10 @@
         "name": "Container Restart Loop",
         "description": "When a watched container keeps crashing and restarting"
       },
+      "gpu-threshold": {
+        "name": "GPU threshold",
+        "description": "When a GPU stays over a limit or monitoring stops, and when it recovers"
+      },
       "auth-abuse": {
         "name": "Repeated Failed Logins",
         "description": "When failed logins lock out an account or a source address"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "Toggle notification rule",
     "emptyFiltered": "No notification rules match your filters",
+    "emptyUnfiltered": "No notification rules configured yet",
     "detail": {
       "ruleStatusLabel": "Rule status",
       "ruleStatusAriaLabel": "Rule status",
@@ -292,7 +299,7 @@
     "scanProgressUnavailable": "Scan progress is unavailable. Accepted scans may still be running. Refresh the results before starting another scan.",
     "loadingVulnerabilityData": "Loading vulnerability data...",
     "runtimeLoadError": "Failed to load security runtime status",
-    "scanNow": "Scan Now",
+    "scanNow": "Scan now",
     "scanning": "Scanning...",
     "scanAllAriaLabel": "Scan all containers",
     "scanAllContainers": "Scan all containers for vulnerabilities",
@@ -353,11 +360,11 @@
     "updateOneOfButton": "Update one of {count} containers",
     "updateThisContainerButton": "Update this container",
     "update": "Update",
-    "viewInContainers": "View in Containers",
-    "viewAllInContainers": "View all in Containers",
+    "viewInContainers": "View in containers",
+    "viewAllInContainers": "View all in containers",
     "export": {
       "label": "Export",
-      "downloadReport": "Download Report"
+      "downloadReport": "Download report"
     },
     "sbom": {
       "label": "SBOM",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "Filter by name or type...",
     "clear": "Clear",
     "emptyFiltered": "No registries match your filters",
+    "emptyUnfiltered": "No registries configured yet",
     "columns": {
       "registry": "Registry",
       "type": "Type",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "Filter by name or address...",
     "clear": "Clear",
     "emptyFiltered": "No hosts match your filters",
+    "emptyUnfiltered": "No hosts configured yet",
     "justNow": "Just now",
     "never": "Never",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "Filter by name...",
     "clear": "Clear",
     "emptyFiltered": "No triggers match your filters",
+    "emptyUnfiltered": "No triggers configured yet",
     "testContainerName": "Test Container",
     "columns": {
       "trigger": "Trigger",
@@ -496,14 +506,14 @@
     },
     "dryRun": {
       "badge": "Dry-run mode",
-      "tooltip": "Updates are previewed only — containers will not be replaced. Set DRYRUN=false to apply."
+      "tooltip": "Updates are previewed only and containers will not be replaced. Set DRYRUN=false to apply."
     },
     "test": {
       "testing": "Testing...",
       "sent": "Sent!",
       "failed": "Failed",
       "test": "Test",
-      "testTrigger": "Test Trigger",
+      "testTrigger": "Test trigger",
       "runTest": "Run test",
       "testPassed": "Test passed",
       "testFailed": "Test failed",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "Filter by name...",
     "clear": "Clear",
     "emptyFiltered": "No watchers match your filters",
+    "emptyUnfiltered": "No watchers configured yet",
     "columns": {
       "watcher": "Watcher",
       "status": "Status",

@@ -12,6 +12,12 @@ import {
 } from '@/utils/audit-helpers';
 
 describe('audit-helpers', () => {
+  it('identifies GPU thresholds with and without a translator', () => {
+    expect(actionIcon('gpu-threshold')).toBe('gpu');
+    expect(targetLabel('gpu-threshold')).toBe('GPU');
+    expect(targetLabel('gpu-threshold', { t: (key) => key, te: () => true })).toBe('gpuView.title');
+  });
+
   describe('auditDateBound', () => {
     it('starts a from date at local midnight', () => {
       expect(auditDateBound('2026-11-29', 'from')).toBe(
@@ -48,16 +54,16 @@ describe('audit-helpers', () => {
 
   describe('statusColor', () => {
     it('returns success color', () => {
-      expect(statusColor('success')).toBe('var(--dd-success)');
+      expect(statusColor('success')).toBe('var(--dd-success-text)');
     });
     it('returns error/danger color', () => {
-      expect(statusColor('error')).toBe('var(--dd-danger)');
+      expect(statusColor('error')).toBe('var(--dd-danger-text)');
     });
     it('returns info color for info', () => {
-      expect(statusColor('info')).toBe('var(--dd-info)');
+      expect(statusColor('info')).toBe('var(--dd-info-text)');
     });
     it('returns info color for unknown status', () => {
-      expect(statusColor('unknown')).toBe('var(--dd-info)');
+      expect(statusColor('unknown')).toBe('var(--dd-info-text)');
     });
   });
 

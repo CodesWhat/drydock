@@ -72,7 +72,7 @@ export function makeBuild(overrides: Partial<Build> = {}): Build {
     bases: [],
     pushes: [],
     logTruncated: false,
-    actions: { cancel: yes, push: yes, tag: yes, delete: yes, rebuild: yes },
+    actions: { cancel: yes, push: yes, tag: yes, delete: yes, rebuild: yes, recreate: yes },
     cursor: 5,
     oldestSeq: 1,
     ...overrides,

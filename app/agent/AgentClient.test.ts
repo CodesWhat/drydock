@@ -1898,6 +1898,22 @@ describe('AgentClient', () => {
         return stream;
       }
 
+      test('moves lastSeen forward on every heartbeat and event without refreshing anything', async () => {
+        const stream = await openStream();
+        vi.spyOn(client, 'handleEvent').mockResolvedValue(undefined);
+        const statsSpy = vi.spyOn(client, 'scheduleStatsChanged' as never);
+        client.info = { version: '1.0', lastSeen: '2026-01-01T00:00:00.000Z' };
+
+        vi.setSystemTime(new Date('2026-03-01T00:00:00.000Z'));
+        stream.emit('data', HEARTBEAT);
+        expect(client.info).toEqual({ version: '1.0', lastSeen: '2026-03-01T00:00:00.000Z' });
+
+        vi.setSystemTime(new Date('2026-03-01T00:00:15.000Z'));
+        stream.emit('data', Buffer.from('data: {"type":"dd:container-updated","data":{}}\n\n'));
+        expect(client.info.lastSeen).toBe('2026-03-01T00:00:15.000Z');
+        expect(statsSpy).not.toHaveBeenCalled();
+      });
+
       test('ignores heartbeat comment lines in the parser', async () => {
         const stream = await openStream();
         const handleSpy = vi.spyOn(client, 'handleEvent').mockResolvedValue(undefined);
@@ -6868,6 +6884,18 @@ describe('AgentClient', () => {
       expect(result).toEqual({ logs: 'hello world' });
     });
 
+    test.each([
+      [{ stdout: false, stderr: true }, '&stdout=false'],
+      [{ stdout: true, stderr: false }, '&stderr=false'],
+      [{ stdout: true, stderr: true }, ''],
+    ])('should forward the stream filters %o to the agent', async (streams, filters) => {
+      axios.get.mockResolvedValue({ data: { logs: '' } });
+      await client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true, ...streams });
+      expect(axios.get.mock.calls[0][0]).toMatch(
+        new RegExp(`/api/containers/c1/logs\\?tail=100&since=0&timestamps=true${filters}$`),
+      );
+    });
+
     test('should throw on failure', async () => {
       axios.get.mockRejectedValue(new Error('logs failed'));
       await expect(
@@ -6990,6 +7018,26 @@ describe('AgentClient', () => {
         timestamps: true,
       });
       expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      { stdout: false, stderr: true },
+      { stdout: true, stderr: false },
+    ])('getContainerLogs hands the stream choice %o to the edge adapter', async (streams) => {
+      const edgeAdapter = {
+        requestContainerLogs: vi.fn().mockResolvedValue(''),
+        deleteContainer: vi.fn(),
+      };
+      client.edgeAdapter = edgeAdapter;
+
+      await client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true, ...streams });
+
+      expect(edgeAdapter.requestContainerLogs).toHaveBeenCalledWith('c1', {
+        tail: 100,
+        since: '0',
+        timestamps: true,
+        ...streams,
+      });
     });
 
     test('deleteContainer delegates to edgeAdapter.deleteContainer instead of axios', async () => {

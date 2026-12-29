@@ -106,7 +106,9 @@ Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się j
 
 **[28 kanałów powiadomień](https://getdrydock.com/docs/configuration/triggers):** Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · AMQP\* · Bark\* · NATS\* · Opsgenie\* · PagerDuty\* · Prowl\* · Signal\* · Uptime Kuma\* · WhatsApp\* · XMPP\* · Zulip\*
 
-**[6 akcji aktualizacji](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command · GitHub Dispatch\* · GitLab Pipeline\*
+**[4 akcje aktualizacji](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command
+
+**[2 wyzwalacze CI](https://getdrydock.com/docs/configuration/triggers):** GitHub Dispatch\* · GitLab Pipeline\*
 
 \* Od v1.9.
 

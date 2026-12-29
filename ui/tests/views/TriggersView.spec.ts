@@ -241,7 +241,7 @@ describe('TriggersView', () => {
     await wrapper.find('.row-click-first').trigger('click');
     await flushPromises();
 
-    const testButton = findButtonByText(wrapper, 'Test Trigger');
+    const testButton = findButtonByText(wrapper, 'Test trigger');
     expect(testButton).toBeDefined();
 
     await testButton?.trigger('click');
@@ -280,7 +280,7 @@ describe('TriggersView', () => {
     await wrapper.find('.row-click-first').trigger('click');
     await flushPromises();
 
-    const testButton = findButtonByText(wrapper, 'Test Trigger');
+    const testButton = findButtonByText(wrapper, 'Test trigger');
     expect(testButton).toBeDefined();
 
     await testButton?.trigger('click');
@@ -298,7 +298,7 @@ describe('TriggersView', () => {
     await wrapper.find('.row-click-first').trigger('click');
     await flushPromises();
 
-    const testButton = findButtonByText(wrapper, 'Test Trigger');
+    const testButton = findButtonByText(wrapper, 'Test trigger');
     expect(testButton).toBeDefined();
 
     await testButton?.trigger('click');

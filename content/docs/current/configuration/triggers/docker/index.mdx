@@ -35,7 +35,7 @@ If Drydock restarts while an update is in progress, it checks the interrupted op
 | Env var | Required | Description | Supported values | Default value when missing |
 | ------------------------------------------ | :--------------: | ----------------------------------------------------- | ---------------- | -------------------------- |
 | `DD_ACTION_DOCKER_{trigger_name}_PRUNE` | ⚪ | If old image versions must be pruned | `true`, `false` | `false` |
-| `DD_ACTION_DOCKER_{trigger_name}_DRYRUN` | ⚪ | When enabled, only pull the new image ahead of time | `true`, `false` | `false` |
+| `DD_ACTION_DOCKER_{trigger_name}_DRYRUN` | ⚪ | When enabled, pull and check the new image without replacing the container. No hooks run, no backup is recorded and nothing is pruned | `true`, `false` | `false` |
 | `DD_ACTION_DOCKER_{trigger_name}_BACKUPCOUNT` | ⚪ | Number of image backups to retain per container | Integer | `3` |
 | `DD_ACTION_DOCKER_{trigger_name}_LIVENESSWINDOW` | ⚪ | Milliseconds to watch a recreated container that has no `HEALTHCHECK`, rolling back if it exits, is OOM-killed or restarts. `0` disables the watch | Integer | `0` |
 | `DD_ACTION_DOCKER_{trigger_name}_AUTOREMOVETIMEOUT` | ⚪ | Wait timeout for container auto-removal (ms) | Integer | `10000` |
@@ -51,14 +51,14 @@ This trigger also supports the [common configuration variables](/docs/configurat
 
 <Callout type="info">**Opt-in by default:** The Docker trigger defaults to `AUTO=oninclude`, meaning it only updates containers that explicitly opt in with a `dd.action.include` label (e.g., `dd.action.include=docker.local`). To auto-update all watched containers, set `DD_ACTION_DOCKER_{trigger_name}_AUTO=true`.</Callout>
 
-<Callout type="warn">**Agent mode:** When using [distributed agents](/docs/configuration/agents), each agent needs its own Docker trigger configured (e.g., `DD_ACTION_DOCKER_LOCAL_PRUNE=true`). The `{trigger_name}` segment is required — `DD_ACTION_DOCKER_PRUNE=true` without a name is invalid and will not create a working trigger. The controller does **not** need Docker triggers for remote agents; agent triggers are discovered automatically during the handshake.</Callout>
+<Callout type="warn">**Agent mode:** When using [distributed agents](/docs/configuration/agents), each agent needs its own Docker trigger configured (e.g., `DD_ACTION_DOCKER_LOCAL_PRUNE=true`). The `{trigger_name}` segment is required, so `DD_ACTION_DOCKER_PRUNE=true` without a name is invalid and will not create a working trigger. The controller does **not** need Docker triggers for remote agents; agent triggers are discovered automatically during the handshake.</Callout>
 
 ## Update Concurrency
 
 By default, drydock updates one container at a time per action. Set `DD_UPDATE_CONCURRENCY` (or the per-trigger `DD_ACTION_DOCKER_{trigger_name}_CONCURRENCY` above) to allow more. Two serialization layers always apply regardless:
 
-- **Per-container lock** — prevents the same container from being updated twice in parallel.
-- **Per-compose-project lock** — serializes services within the same compose stack so `docker compose up` orchestration is safe (two unrelated containers can still update simultaneously).
+- **Per-container lock** prevents the same container from being updated twice in parallel.
+- **Per-compose-project lock** serializes services within the same compose stack so `docker compose up` orchestration is safe (two unrelated containers can still update simultaneously).
 
 For a separate instance-wide cap on simultaneous update lifecycles, set `DD_UPDATE_MAX_CONCURRENT`:
 
@@ -66,7 +66,7 @@ For a separate instance-wide cap on simultaneous update lifecycles, set `DD_UPDA
 | --- | --- | --- |
 | `DD_UPDATE_MAX_CONCURRENT` | `0` (unlimited) | Max simultaneous update lifecycles across the entire controller instance. Self-update bypasses this cap. |
 
-See [Container Actions — Update Concurrency](/docs/configuration/actions#update-concurrency) and [Global Concurrency Cap](/docs/configuration/actions#global-concurrency-cap) for full semantics.
+See [Container Actions: Update Concurrency](/docs/configuration/actions#update-concurrency) and [Global Concurrency Cap](/docs/configuration/actions#global-concurrency-cap) for full semantics.
 
 ## Image defaults after an update
 
@@ -121,7 +121,7 @@ Configure auto-rollback using container labels:
 
 For a container with no `HEALTHCHECK`, a liveness window (from the label or the `LIVENESSWINDOW` action option) makes Drydock watch the recreated container for that long and roll back if it exits, is OOM-killed or restarts. See [Backup & Rollback](/docs/configuration/rollback#liveness-watch-for-images-without-a-healthcheck).
 
-The initial health gate described in step 6 above (waiting for the recreated container to report `healthy` before finalizing the update) runs whenever the container was running and has a `HEALTHCHECK` defined, whether or not `dd.rollback.auto` is set. `dd.rollback.auto` controls what happens after that: only when it's enabled does Drydock continue polling the container's health status at the `dd.rollback.interval` after the update finalizes. If the container becomes `unhealthy` within the `dd.rollback.window` monitoring window, an automatic rollback is triggered. If the window expires without failure, the container is considered stable. With `dd.rollback.auto` unset, a failing initial health gate still aborts the update and rolls back per the automatic-rollback steps above; there's just no further post-finalize monitoring. A container whose healthcheck is disabled (`healthcheck: disable: true` in Compose, or `--no-healthcheck`) is treated as having no healthcheck and is not health-gated.
+The initial health gate described in step 6 above (waiting for the recreated container to report `healthy` before finalizing the update) runs whenever the container was running and the new container has a `HEALTHCHECK`, from its image or from your own settings, whether or not `dd.rollback.auto` is set. If Drydock can't read the new container's configuration, the old container's healthcheck decides. `dd.rollback.auto` controls what happens after that: only when it's enabled does Drydock continue polling the container's health status at the `dd.rollback.interval` after the update finalizes. If the container becomes `unhealthy` within the `dd.rollback.window` monitoring window, an automatic rollback is triggered. If the window expires without failure, the container is considered stable. With `dd.rollback.auto` unset, a failing initial health gate still aborts the update and rolls back per the automatic-rollback steps above; there's just no further post-finalize monitoring. A container whose healthcheck is disabled (`healthcheck: disable: true` in Compose, or `--no-healthcheck`) is treated as having no healthcheck and is not health-gated.
 
 ## Lifecycle Hooks
 
@@ -160,7 +160,7 @@ Lifecycle hooks are **not** executed during self-updates. When hook labels are p
 
 When the Docker trigger updates a container that was originally started via Docker Compose, Drydock automatically patches the image tag in the compose file so that subsequent `docker compose up` commands do not revert the update. The compose file path is resolved from the `com.docker.compose.project.config_files` label that Docker Compose sets on every container it creates.
 
-This is a best-effort operation — if the compose file is not writable or cannot be resolved, the container update still succeeds and a warning is logged.
+This is a best-effort operation. If the compose file is not writable or cannot be resolved, the container update still succeeds and a warning is logged.
 
 Compose file sync is skipped for containers owned by an agent, including Portwing controller-transport hosts: the compose file lives on the remote host and the controller never reads or writes it. A watcher pointed at a remote Docker daemon with `DD_WATCHER_<name>_HOST=tcp://...` is not agent-owned, so compose sync still reads and rewrites the reported path on the Drydock host.
 
@@ -183,16 +183,16 @@ Drydock can update itself. When it detects that its own container has an availab
 3. Pulls the new image while the current container is still running
 4. Renames the old container to `drydock-old-{timestamp}`
 5. Creates a new container with the original name and new image
-6. Spawns a temporary helper container — with its own Docker access (the bind-mounted socket, or a TCP connection on Drydock's network) — that stops the old container and starts the new one
+6. Spawns a temporary helper container with its own Docker access (the bind-mounted socket, or a TCP connection on Drydock's network). The helper stops the old container and starts the new one
 7. The UI auto-reconnects to the new instance
 
 If any step fails, Drydock falls back to the previous container automatically.
 
-<Callout type="warn">Self-update requires Drydock to reach the Docker daemon — either a bind-mounted socket at `/var/run/docker.sock` or a TCP Docker host — and a Docker trigger to be enabled. See [Self-Update](/docs/configuration/self-update) for the socket-proxy case.</Callout>
+<Callout type="warn">Self-update requires Drydock to reach the Docker daemon (a bind-mounted socket at `/var/run/docker.sock` or a TCP Docker host) and a Docker trigger to be enabled. See [Self-Update](/docs/configuration/self-update) for the socket-proxy case.</Callout>
 
 ## Infrastructure Update Mode
 
-When Drydock connects to the Docker API through a socket proxy (like `tecnativa/docker-socket-proxy` or `lscr.io/linuxserver/socket-proxy`), updating that proxy through the normal update path severs Drydock's API connection mid-update — leaving the old container running and the new one stuck in `created` state.
+When Drydock connects to the Docker API through a socket proxy (like `tecnativa/docker-socket-proxy` or `lscr.io/linuxserver/socket-proxy`), updating that proxy through the normal update path severs Drydock's API connection mid-update, which leaves the old container running and the new one stuck in `created` state.
 
 The `dd.update.mode=infrastructure` label solves this by routing the update through the same helper-container path used for self-updates. The helper connects directly to `/var/run/docker.sock`, bypassing the proxy entirely, so the proxy can be safely stopped and replaced.
 
@@ -227,7 +227,7 @@ If any step fails, the helper rolls back to the previous container automatically
 
 If the Docker socket belongs to group 0 (root), the helper needs `DD_RUN_AS_ROOT=true` and `DD_ALLOW_INSECURE_ROOT=true`, which you can set on the proxy container so Drydock itself stays unprivileged. On the hardened image it needs `group_add` with the socket's group, which can also go on the proxy container.
 
-<Callout type="info">This works in both standalone and [agent](/docs/configuration/agents) deployments. Agents handle their own infrastructure updates automatically — no controller-side coordination is needed.</Callout>
+<Callout type="info">This works in both standalone and [agent](/docs/configuration/agents) deployments. Agents handle their own infrastructure updates automatically, so no controller-side coordination is needed.</Callout>
 
 ## Examples
 
@@ -295,7 +295,7 @@ services:
 
 ### Lifecycle hooks
 
-Run a database migration before updating and a cache clear after. Hook commands run inside the **drydock** container itself (see [Lifecycle Hooks](/docs/configuration/hooks#execution-details)), which no longer bundles `curl` as of v1.7.0 — an HTTP call needs a mounted script (or another allowlisted binary) rather than a bare `curl` command:
+Run a database migration before updating and a cache clear after. Hook commands run inside the **drydock** container itself (see [Lifecycle Hooks](/docs/configuration/hooks#execution-details)), which no longer bundles `curl` as of v1.7.0. An HTTP call needs a mounted script (or another allowlisted binary) rather than a bare `curl` command:
 
 ```yaml
 services:

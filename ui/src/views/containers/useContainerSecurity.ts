@@ -408,15 +408,15 @@ function createSbomComponentCount(sbomDocument: Readonly<Ref<ApiSbomDocument | u
 
 function severityStyle(severity: string) {
   if (severity === 'CRITICAL') {
-    return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger)' };
+    return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger-text)' };
   }
   if (severity === 'HIGH') {
-    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' };
+    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)' };
   }
   if (severity === 'MEDIUM') {
-    return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)' };
+    return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution-text)' };
   }
-  return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' };
+  return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)' };
 }
 
 function resetVulnerabilityState(state: DetailSecurityState) {

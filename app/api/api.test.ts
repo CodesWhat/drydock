@@ -75,6 +75,7 @@ vi.mock('./registry', mockInit);
 vi.mock('./authentication', mockInit);
 vi.mock('./icons', mockInit);
 vi.mock('./group', mockInit);
+vi.mock('./gpu', mockInit);
 vi.mock('./log', mockInit);
 vi.mock('./notification', mockInit);
 vi.mock('./settings', mockInit);
@@ -616,6 +617,31 @@ describe('API Router', () => {
         keyGenerator,
       }),
     );
+  });
+
+  test.each([
+    ['outer', 0],
+    ['per-key', 1],
+  ])(
+    'should send only standard rate-limit headers from the %s limiter and accept a forwarded-for header',
+    (_label, index) => {
+      expect(mockRateLimit.mock.calls[index]?.[0]).toMatchObject({
+        standardHeaders: true,
+        legacyHeaders: false,
+        validate: { xForwardedForHeader: false },
+      });
+    },
+  );
+
+  test('should mark only the /triggers routes as deprecated', async () => {
+    const triggerRoutes = await import('./trigger-routes.js');
+    const calls: unknown[][] = router.use.mock.calls;
+    const deprecated = calls.filter((call) =>
+      call.includes(triggerRoutes.deprecateLegacyTriggerRoutes),
+    );
+    expect(deprecated).toEqual([['/triggers', triggerRoutes.deprecateLegacyTriggerRoutes]]);
+    // After the router, a handled request would never get the deprecation headers.
+    expect(calls.filter(([path]) => path === '/triggers')[0]).toBe(deprecated[0]);
   });
 
   test('should retain the secure default outer API request budget', () => {

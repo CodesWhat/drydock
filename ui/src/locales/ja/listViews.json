@@ -20,6 +20,7 @@
       "nextPage": "次のページ"
     },
     "emptyFiltered": "フィルターに一致する監査エントリがありません",
+    "emptyUnfiltered": "監査エントリはまだありません",
     "systemActor": "システム",
     "exportError": "監査ログのエクスポートに失敗しました",
     "export": {
@@ -54,6 +55,7 @@
       "info": "情報"
     },
     "actions": {
+      "gpu-threshold": "GPU しきい値",
       "webhook-watch": "Webhookによる確認",
       "webhook-watch-container": "Webhookによるコンテナ確認",
       "webhook-update": "Webhookによる更新",
@@ -213,6 +215,10 @@
         "name": "コンテナの再起動ループ",
         "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
       },
+      "gpu-threshold": {
+        "name": "GPU しきい値",
+        "description": "GPU の上限超過が続く場合、監視が停止した場合、または復旧した場合"
+      },
       "auth-abuse": {
         "name": "ログイン失敗の繰り返し",
         "description": "ログインの失敗によりアカウントまたは接続元アドレスがロックアウトされたとき"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "通知ルールの切替",
     "emptyFiltered": "フィルターに一致する通知ルールがありません",
+    "emptyUnfiltered": "通知ルールはまだ設定されていません",
     "detail": {
       "ruleStatusLabel": "ルールステータス",
       "ruleStatusAriaLabel": "ルールステータス",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "名前または種別で絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するレジストリがありません",
+    "emptyUnfiltered": "レジストリはまだ設定されていません",
     "columns": {
       "registry": "レジストリ",
       "type": "種別",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "名前またはアドレスで絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するホストがありません",
+    "emptyUnfiltered": "ホストはまだ設定されていません",
     "justNow": "たった今",
     "never": "なし",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "名前で絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するトリガーがありません",
+    "emptyUnfiltered": "トリガーはまだ設定されていません",
     "testContainerName": "テスト用コンテナ",
     "columns": {
       "trigger": "トリガー",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "名前で絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するウォッチャーがありません",
+    "emptyUnfiltered": "ウォッチャーはまだ設定されていません",
     "columns": {
       "watcher": "ウォッチャー",
       "status": "ステータス",

@@ -6,6 +6,7 @@ import NextImage from "next/image";
 import { notFound } from "next/navigation";
 import type React from "react";
 import { docsMdxHeadings, tocLabel } from "@/components/docs-mdx-headings";
+import { docsMdxScrollRegions } from "@/components/docs-mdx-scroll";
 import { JsonLd } from "@/components/json-ld";
 import {
   BASE_URL,
@@ -91,7 +92,14 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
         </Callout>
       )}
       <DocsBody>
-        <MDX components={{ ...defaultMdxComponents, ...docsMdxHeadings, img: MdxImage }} />
+        <MDX
+          components={{
+            ...defaultMdxComponents,
+            ...docsMdxHeadings,
+            ...docsMdxScrollRegions,
+            img: MdxImage,
+          }}
+        />
       </DocsBody>
     </DocsPage>
   );

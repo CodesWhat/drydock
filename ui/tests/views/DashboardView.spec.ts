@@ -6,10 +6,12 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import DataTable from '@/components/DataTable.vue';
 import { useToast } from '@/composables/useToast';
+import type { GpuView } from '@/services/gpu';
 import { useEventStreamStore } from '@/stores/eventStream';
 import { useOperationStore } from '@/stores/operations';
 import type { Container } from '@/types/container';
 import DashboardView from '@/views/DashboardView.vue';
+import DashboardGrid from '@/views/dashboard/components/DashboardGrid.vue';
 import {
   clampDashboardScroll,
   computeDashboardDragScrollDelta,
@@ -34,6 +36,30 @@ const {
   mockUpdateContainers: vi.fn(),
 }));
 const mockUpdateMode = ref<'notify' | 'manual' | 'auto'>('manual');
+
+const gpuView = ref<GpuView>();
+
+vi.mock('@/composables/useGpuMonitoring', () => ({
+  useGpuMonitoring: () => ({ view: gpuView }),
+}));
+
+const gpuSnapshot: GpuView = {
+  data: [],
+  sources: [
+    {
+      watcher: 'local',
+      agent: null,
+      name: 'local',
+      status: 'ok',
+      error: null,
+      lastSuccessAt: null,
+      gpuCount: 0,
+      containerCount: 0,
+    },
+  ],
+  unmatched: [],
+  historyVersion: 1,
+};
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mockRouterPush }),
@@ -264,6 +290,7 @@ describe('DashboardView', () => {
     mockRouterPush.mockClear();
     mockBuildDashboardContainerMetrics.mockClear();
     mockUpdateMode.value = 'manual';
+    gpuView.value = undefined;
     // Default stats mocks (overridden per-test via mountDashboard overrides.statsSummary)
     mockGetStatsSummary.mockResolvedValue({
       timestamp: '2026-04-30T00:00:00.000Z',
@@ -317,6 +344,60 @@ describe('DashboardView', () => {
       writable: true,
     });
     vi.useRealTimers();
+  });
+
+  describe('GPU widget placement', () => {
+    const readGrid = (wrapper: VueWrapper) => wrapper.getComponent(DashboardGrid).props('layout');
+    const rowOf = (wrapper: VueWrapper, id: string) =>
+      readGrid(wrapper).find((item) => item.i === id)?.y;
+    async function saveLayout() {
+      const editToggle = document.querySelector<HTMLButtonElement>(
+        '[data-test="dashboard-edit-toggle"]',
+      )!;
+      editToggle.click();
+      await flushPromises();
+      editToggle.click();
+      await flushPromises();
+    }
+
+    it('does not move the GPU widget when the user opens and saves a layout without edits', async () => {
+      gpuView.value = gpuSnapshot;
+      const wrapper = await mountDashboard();
+      const gpuRow = rowOf(wrapper, 'gpu');
+      expect(gpuRow).toBe(13);
+
+      await saveLayout();
+
+      expect(rowOf(wrapper, 'gpu')).toBe(gpuRow);
+      const { preferences } = await import('@/preferences/store');
+      expect(preferences.dashboard.gridLayouts.lg?.find((item) => item.i === 'gpu')?.y).toBe(
+        gpuRow,
+      );
+    });
+
+    it('closes the unavailable GPU row on phones without changing its saved position', async () => {
+      gpuView.value = gpuSnapshot;
+      const wrapper = await mountDashboard();
+      wrapper.getComponent(DashboardGrid).vm.$emit('breakpoint-changed', 'xxs');
+      await flushPromises();
+      await saveLayout();
+      const { preferences } = await import('@/preferences/store');
+      const gpuItem = preferences.dashboard.gridLayouts.xxs?.find((item) => item.i === 'gpu');
+      expect(gpuItem).toBeDefined();
+      const securityRow = rowOf(wrapper, 'security-overview')!;
+
+      gpuView.value = { ...gpuSnapshot, sources: [] };
+      await nextTick();
+      expect(wrapper.getComponent(DashboardGrid).props('hiddenItems')).toContain('gpu');
+      expect(rowOf(wrapper, 'security-overview')).toBe(securityRow - gpuItem!.h);
+      expect(preferences.dashboard.gridLayouts.xxs?.find((item) => item.i === 'gpu')).toEqual(
+        gpuItem,
+      );
+
+      gpuView.value = gpuSnapshot;
+      await nextTick();
+      expect(rowOf(wrapper, 'security-overview')).toBe(securityRow);
+    });
   });
 
   describe('layout spacing', () => {
@@ -869,6 +950,7 @@ describe('DashboardView', () => {
 
       expect(containersCard?.text()).toContain('2 running');
       expect(containersCard?.text()).toContain('1 stopped');
+      expect(containersCard?.attributes('aria-label')).toContain('1 stopped');
     });
 
     it('computes updates available count', async () => {
@@ -1517,7 +1599,7 @@ describe('DashboardView', () => {
       const resourceWidget = wrapper.find('[data-widget-id="resource-usage"]');
       expect(resourceWidget.text()).toContain('Resource usage');
       expect(resourceWidget.text()).toContain('Top CPU');
-      expect(resourceWidget.text()).toContain('Top Memory');
+      expect(resourceWidget.text()).toContain('Top memory');
       expect(resourceWidget.text()).toContain('db');
       expect(resourceWidget.text()).toContain('web');
       expect(resourceWidget.text()).toContain('55.0%');

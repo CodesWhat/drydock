@@ -733,7 +733,7 @@ describe('ContainerRuntimeConfigManager mutation-pinned behavior', () => {
         { Image: 'sha256:old' },
         'app:2',
         undefined,
-        true,
+        { pinTargetImage: true },
       );
 
       expect(options.targetImageId).toBe('sha256:app:2');

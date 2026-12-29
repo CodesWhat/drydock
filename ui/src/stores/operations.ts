@@ -230,6 +230,7 @@ function normalizeOperationChangedPayload(payload: unknown): OperationChangedPay
     queueTotal: getPositiveInteger(payload.queueTotal),
     status,
     phase: getOperationPhase(payload.phase),
+    lastError: getString(payload.lastError),
   };
 }
 
@@ -240,6 +241,7 @@ function normalizeUpdateAppliedPayload(payload: unknown): UpdateAppliedPayload |
   const operationId = getString(payload.operationId);
   const containerName = getString(payload.containerName);
   const containerId = getString(payload.containerId);
+  const newContainerId = getString(payload.newContainerId);
   const timestamp = getString(payload.timestamp) || new Date().toISOString();
   if (!operationId || !containerName || !containerId) {
     return undefined;
@@ -248,6 +250,7 @@ function normalizeUpdateAppliedPayload(payload: unknown): UpdateAppliedPayload |
     operationId,
     containerId,
     containerName,
+    ...(newContainerId ? { newContainerId } : {}),
     batchId: getString(payload.batchId) ?? null,
     ...(payload.phase === 'dryrun' ? { phase: 'dryrun' as const } : {}),
     timestamp,
@@ -429,7 +432,9 @@ export const useOperationStore = defineStore('operations', () => {
       operationId: payload.operationId,
       containerName: payload.containerName,
       containerId: payload.containerId,
-      newContainerId: payload.newContainerId,
+      // Left out when absent, so a later event can't erase a known replacement or reason.
+      ...(payload.newContainerId ? { newContainerId: payload.newContainerId } : {}),
+      ...(payload.lastError ? { error: payload.lastError } : {}),
       batchId: payload.batchId,
       queuePosition: payload.queuePosition,
       queueTotal: payload.queueTotal,
@@ -443,6 +448,7 @@ export const useOperationStore = defineStore('operations', () => {
     upsertOperation({
       operationId: payload.operationId,
       containerId: payload.containerId,
+      ...(payload.newContainerId ? { newContainerId: payload.newContainerId } : {}),
       containerName: payload.containerName,
       batchId: payload.batchId || undefined,
       status: 'succeeded',
@@ -878,6 +884,7 @@ export const useOperationStore = defineStore('operations', () => {
     applyUpdateApplied,
     applyUpdateFailed,
     applyBatchCompleted,
+    upsertOperation,
     removeOperation,
     captureDisplayBatch,
     clearDisplayBatch,

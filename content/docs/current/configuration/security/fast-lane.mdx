@@ -34,6 +34,7 @@ Drydock compares two scans that already exist: the latest scan of the running im
 - the running image's scan is for the digest that's running, and was taken by digest as well. Each scan records the reference it actually scanned, and it has to be a digest reference for the digest being claimed, so a scan of a tag, a copy of one, or an older record with no reference never counts. Both digests have to be real `sha256:` content digests. If a registry doesn't return one and Drydock falls back to the tag, there's no fast lane for it;
 - both scans are complete: neither carries an error, even a partial one from one of two scanners, and both recorded their full critical and high ID lists before the stored list was cut off;
 - the candidate scan is by the same scanner and is not older than the running scan, so a stale candidate scan can't be credited against a fresh running scan;
+- both scans name the scanner version and vulnerability database that are current now. Drydock can't see which database a Trivy server uses, or one chosen by a Trivy config file, so the fast lane never applies to those setups;
 - at least one critical or high vulnerability ID (a CVE or GHSA) in the running image's scan is missing from the candidate's critical and high IDs;
 - the candidate has no critical ID that the running image didn't already list as critical or high.
 
@@ -52,7 +53,7 @@ If the feed isn't loaded (off, or an outage with no saved copy), the policy find
 
 ### Newer tags and newer digests
 
-A newer tag (`1.2.3` to `1.2.4`) goes through exactly the same checks as a newer digest of the running tag. What the checks bind to is the candidate's platform digest, so a tag update needs one. With digest watching on, the lookup already provides it. Without digest watching, Drydock looks up the new tag's platform digest and, for a multi-arch image, its manifest list digest, once per watch, and only for containers that opted in to the fast lane. If that lookup fails, the registry doesn't return a real `sha256:` digest, or the image is multi-arch and its manifest list can't be verified against the platform digest, the update isn't fast-laned and the normal holds apply. A candidate recorded by an older version has no digest until the next watch, so it isn't fast-laned until then either.
+A newer tag (`1.2.3` to `1.2.4`) goes through exactly the same checks as a newer digest of the running tag. What the checks bind to is the candidate's platform digest, so a tag update needs one. With digest watching on, the lookup already provides it. Without digest watching, Drydock looks up the new tag's platform digest and, for a multi-arch image, its manifest list digest, once per watch, and only for containers that opted in to the fast lane, or whose running image is blocked while the [no-worse-than-current gate](/docs/configuration/security#no-worse-than-current-gate) is on. If that lookup fails, the registry doesn't return a real `sha256:` digest, or the image is multi-arch and its manifest list can't be verified against the platform digest, the update isn't fast-laned and the normal holds apply. A candidate recorded by an older version has no digest until the next watch, so it isn't fast-laned until then either.
 
 With `separateupdatetypes`, a candidate other than the primary is checked on its own digests and its own scan. It never takes on the primary's fast lane, or a snooze or maturity hold that the primary's fast lane lifted.
 
@@ -103,6 +104,6 @@ The default simple update message adds `(security fast lane: fixes N critical or
 ${container.securityFastLane ? "Security update: fixes " + container.securityFastLane.fixedCount + " critical or high vulnerabilities" : ""}
 ```
 
-The container's update status in the UI shows a **Security fast lane** row explaining why the usual holds don't apply, and `GET /api/containers` returns `updateEligibility.securityFastLane` with the list of `bypassedHolds`.
+The container's update status in the UI shows a **Security fast lane** row explaining why the usual holds don't apply, and `GET /api/v1/containers` returns `updateEligibility.securityFastLane` with the list of `bypassedHolds`.
 
 <Callout type="info">The fast lane follows the scans. If a newer scan changes the picture, for example the running image is rescanned or the candidate moves, the container drops off the fast lane and the usual holds apply again.</Callout>

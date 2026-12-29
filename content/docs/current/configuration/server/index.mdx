@@ -22,7 +22,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_SERVER_TLS_KEY` | ⚪ | TLS server key (required when `DD_SERVER_TLS_ENABLED` is enabled) | File path to the key file | |
 | `DD_SERVER_TLS_CERT` | ⚪ | TLS server certificate (required when `DD_SERVER_TLS_ENABLED` is enabled) | File path to the cert file | |
 | `DD_SERVER_CORS_ENABLED` | ⚪ | Enable [CORS](https://developer.mozilla.org/fr/docs/Web/HTTP/CORS) Requests | `true`, `false` | `false` |
-| `DD_SERVER_CORS_ORIGIN` | 🔴 (when CORS enabled) | Allowed CORS origin — **required** when `DD_SERVER_CORS_ENABLED=true`; startup will abort if CORS is enabled but this is unset | `*` or a single origin URL (for example `https://drydock.example.com`) | — |
+| `DD_SERVER_CORS_ORIGIN` | 🔴 (when CORS enabled) | Allowed CORS origin. **Required** when `DD_SERVER_CORS_ENABLED=true`; startup will abort if CORS is enabled but this is unset | `*` or a single origin URL (for example `https://drydock.example.com`) | None |
 | `DD_SERVER_CORS_METHODS` | ⚪ | Supported CORS methods | Comma separated list of valid HTTP verbs | `GET,HEAD,PUT,PATCH,POST,DELETE` |
 | `DD_COMPAT_WUDCARD` | ⚪ | Mount the opt-in [wud-card compatibility endpoints](#wud-card-compatibility) at the unversioned `/api/*` path | `true`, `false` | `false` |
 | `DD_SERVER_COMPRESSION_ENABLED` | ⚪ | Enable gzip response compression (SSE responses are excluded automatically) | `true`, `false` | `true` |
@@ -36,7 +36,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_SERVER_METRICS_TOKEN` | ⚪ | Bearer token for `/metrics` Prometheus scraping (takes priority over session auth when set) | String (minimum 16 characters) | |
 | `DD_SESSION_SECRET` | ⚪ | Override the auto-generated, persisted session secret used for cookie signing | Any non-empty string (whitespace-only values are ignored) | auto-generated and persisted to `/store` on first boot |
 | `DD_SERVER_COOKIE_SAMESITE` | ⚪ | Session cookie SameSite policy for auth flows (`none` requires HTTPS) | `strict`, `lax`, `none` | `lax` |
-| `DD_SERVER_FRAMEANCESTORS` | ⚪ | Origins allowed to embed the UI in an iframe. See [Embedding in an iframe](#embedding-in-an-iframe) | Comma separated list of origins (`http(s)://host[:port]`, optional `*.` wildcard subdomain) | — (same origin only) |
+| `DD_SERVER_FRAMEANCESTORS` | ⚪ | Origins allowed to embed the UI in an iframe. See [Embedding in an iframe](#embedding-in-an-iframe) | Comma separated list of origins (`http(s)://host[:port]`, optional `*.` wildcard subdomain) | None (same origin only) |
 | `DD_SERVER_SESSION_MAXCONCURRENTSESSIONS` | ⚪ | Maximum concurrent authenticated sessions per user (oldest sessions are revoked first at login when limit is reached) | integer (`>=1`) | `5` |
 | `DD_SERVER_RATELIMIT_IDENTITYKEYING` | ⚪ | Key authenticated-route rate limits by session/username instead of IP (prevents collisions for multiple users behind shared proxies) | `true`, `false` | `false` |
 | `DD_SERVER_RATELIMIT_MAX` | ⚪ | Maximum requests accepted by the outer API limiter in each 15-minute window | integer (`>0`) | `1000` |
@@ -51,6 +51,8 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 For log output configuration (`DD_LOG_LEVEL`, `DD_LOG_FORMAT`), see [Logs configuration](/docs/configuration/logs).
 
 <Callout type="warn">`DD_SERVER_RATELIMIT_MAX` applies per rate-limit key. Raising it weakens the outer API's abuse protection; keep the 1,000-request default in production unless measured legitimate traffic requires more capacity. Endpoint-specific authentication, webhook, icon, action, SSE, and WebSocket limits are separate and remain enforced.</Callout>
+
+GPU exporters are a controller setting too: `DD_GPU_{name}_*` and `DD_GPU_INTERVAL`, described in [GPU monitoring](/docs/configuration/gpu#configure-sources).
 
 ## CORS Security Guidance
 
@@ -67,13 +69,13 @@ The unversioned `/api/*` alias was removed in v1.6.0, see [Deprecations](https:/
 
 The same flag also covers [Homepage](https://gethomepage.dev/)'s native `whatsupdocker` widget: Homepage's dashboard GETs `/api/containers` expecting the same bare array wud-card does, and proxies the request server-side, so no CORS configuration is needed for that integration.
 
-This is a best-effort compatibility shim, not a supported integration surface — it carries no compatibility guarantee and may change or be removed without the usual deprecation window. Requests through it are authenticated and rate-limited exactly like the rest of the API; there is no security bypass.
+This is a best-effort compatibility shim, not a supported integration surface. It carries no compatibility guarantee and may change or be removed without the usual deprecation window. Requests through it are authenticated and rate-limited exactly like the rest of the API; there is no security bypass.
 
-If Home Assistant runs on a different origin than drydock, pair `DD_COMPAT_WUDCARD=true` with the CORS settings above: set `DD_SERVER_CORS_ENABLED=true` and `DD_SERVER_CORS_ORIGIN` to the Home Assistant frontend's origin (for example `https://homeassistant.example.com`), not drydock's own address. CORS headers alone do not make session-cookie login work across origins — drydock's CORS middleware never sends `Access-Control-Allow-Credentials`, and wud-card's `fetch()` calls never request credentials either, so the session cookie is never sent cross-origin. The instance must therefore be reachable with no authentication configured, via [HTTP Basic auth](/docs/configuration/authentications/basic), or with a [scoped API key](/docs/configuration/authentications/api-keys) — the three modes that complete cross-origin, because none of them depends on a cookie. A key is the one to prefer: wud-card's Bearer option takes it directly, it carries no password, and scoping it to `read` plus `containers:watch` lets the card list and refresh containers and reach nothing else.
+If Home Assistant runs on a different origin than drydock, pair `DD_COMPAT_WUDCARD=true` with the CORS settings above: set `DD_SERVER_CORS_ENABLED=true` and `DD_SERVER_CORS_ORIGIN` to the Home Assistant frontend's origin (for example `https://homeassistant.example.com`), not drydock's own address. CORS headers alone do not make session-cookie login work across origins. Drydock's CORS middleware never sends `Access-Control-Allow-Credentials`, and wud-card's `fetch()` calls never request credentials either, so the session cookie is never sent cross-origin. The instance must therefore be reachable with no authentication configured, via [HTTP Basic auth](/docs/configuration/authentications/basic), or with a [scoped API key](/docs/configuration/authentications/api-keys). Those three modes complete cross-origin because none of them depends on a cookie. A key is the one to prefer: wud-card's Bearer option takes it directly, it carries no password, and scoping it to `read` plus `containers:watch` lets the card list and refresh containers and reach nothing else.
 
 ## Container Healthcheck
 
-The official Docker image includes a built-in `HEALTHCHECK` that polls the `/health` endpoint using a lightweight static binary, run in exec form so it needs no shell. The binary reads `DD_SERVER_PORT`, `DD_SERVER_ENABLED` and `DD_SERVER_TLS_ENABLED` from the container's environment: it passes without probing when `DD_SERVER_ENABLED` is set to anything but `true`. When `DD_SERVER_TLS_ENABLED=true`, the healthcheck automatically switches to HTTPS (with `--insecure` semantics for self-signed certificates), handing the probe to Node. No additional configuration is needed — remove any custom `healthcheck:` blocks from your compose file.
+The official Docker image includes a built-in `HEALTHCHECK` that polls the `/health` endpoint using a lightweight static binary, run in exec form so it needs no shell. The binary reads `DD_SERVER_PORT`, `DD_SERVER_ENABLED` and `DD_SERVER_TLS_ENABLED` from the container's environment: it passes without probing when `DD_SERVER_ENABLED` is set to anything but `true`. When `DD_SERVER_TLS_ENABLED=true`, the healthcheck automatically switches to HTTPS (with `--insecure` semantics for self-signed certificates), handing the probe to Node. No additional configuration is needed, so remove any custom `healthcheck:` blocks from your compose file.
 
 <Callout type="warn">**Removed in v1.7.0:** `curl` is no longer included in the Docker image. Custom `healthcheck:` overrides that shell out to curl (e.g. `test: curl --fail http://localhost:3000/health`) will fail. When Drydock can inspect its own container through the local Docker socket, it shows a UI deprecation banner and logs a startup warning naming the container if it detects a curl-based override. Use the built-in probe or switch to `test: ["CMD", "/bin/healthcheck"]` for custom intervals (the binary reads the port and enabled env itself, so no shell or argument is needed).</Callout>
 
@@ -84,7 +86,7 @@ When `DD_SERVER_TLS_ENABLED` is not set or is `false`, drydock automatically adj
 - **HSTS** is omitted (since the browser is not on HTTPS)
 - **`upgrade-insecure-requests`** CSP directive is omitted (prevents browsers from blocking sub-resource loads)
 
-No additional configuration is required — drydock detects the TLS state and adapts automatically. If you run drydock behind a TLS-terminating reverse proxy, set `DD_SERVER_TRUSTPROXY=1` (use a hop count, not `true`, to avoid IP spoofing — see the Reverse proxy section below) so drydock sees the correct protocol from `X-Forwarded-Proto`.
+No additional configuration is required. Drydock detects the TLS state and adapts automatically. If you run drydock behind a TLS-terminating reverse proxy, set `DD_SERVER_TRUSTPROXY=1` (use a hop count, not `true`, to avoid IP spoofing; see the Reverse proxy section below) so drydock sees the correct protocol from `X-Forwarded-Proto`.
 
 ## Session Cookie SameSite Guidance
 
@@ -212,10 +214,10 @@ docker run \
 
 **Required when drydock runs behind a TLS-terminating reverse proxy** (Traefik, Nginx, Caddy, HAProxy, etc.). Without this setting, drydock cannot determine the real protocol or client IP from forwarded headers, which causes:
 
-- **CSRF validation failures** (403 errors on POST/PUT/DELETE requests) — drydock sees `http://` internally while the browser sends `Origin: https://...`
-- **Incorrect security headers** — HSTS and secure cookie flags may not be applied
-- **Wrong client IPs in logs and rate limiting** — drydock sees the proxy's IP instead of the real client
-- **WebSocket connection failures** — log streaming and container log streaming upgrades are rejected because drydock can't confirm the browser's Origin scheme matches
+- **CSRF validation failures** (403 errors on POST/PUT/DELETE requests), because drydock sees `http://` internally while the browser sends `Origin: https://...`
+- **Incorrect security headers**, so HSTS and secure cookie flags may not be applied
+- **Wrong client IPs in logs and rate limiting**, because drydock sees the proxy's IP instead of the real client
+- **WebSocket connection failures**, where log streaming and container log streaming upgrades are rejected because drydock can't confirm the browser's Origin scheme matches
 
 Set `DD_SERVER_TRUSTPROXY=1` to trust one proxy hop. Use a higher number if you have chained proxies (e.g. CDN → load balancer → app proxy = `3`).
 
@@ -349,7 +351,7 @@ These variables control outbound HTTP calls, the icon proxy cache used to serve 
 | `DD_ICON_IN_FLIGHT_TIMEOUT_MS` | ⚪ | Timeout for coalesced in-flight icon fetches before another request may retry | integer (`>0`) | `15000` |
 | `DD_ICON_PROXY_RATE_LIMIT_WINDOW_MS` | ⚪ | Sliding window for icon proxy request rate limiting | integer (`>0`) | `60000` |
 | `DD_ICON_PROXY_RATE_LIMIT_MAX` | ⚪ | Maximum icon proxy requests allowed per rate-limit window | integer (`>0`) | `100` |
-| `DD_STATS_INTERVAL` | ⚪ | Stats aggregator poll cycle in seconds — how often the fleet-stats snapshot is refreshed | integer (`>0`) | `10` |
+| `DD_STATS_INTERVAL` | ⚪ | Stats aggregator poll cycle in seconds, which sets how often the fleet-stats snapshot is refreshed | integer (`>0`) | `10` |
 | `DD_STATS_HISTORY_SIZE` | ⚪ | Number of historical fleet-stat snapshots retained per container (older snapshots are evicted when the cap is exceeded) | integer (`>0`) | `60` |
 
 ### Secrets from files

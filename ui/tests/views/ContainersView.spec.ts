@@ -4,6 +4,7 @@ import { setI18nLocale } from '@/boot/i18n';
 import AppSplitButton from '@/components/AppSplitButton.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import DataTable from '@/components/DataTable.vue';
+import NetworkTopology from '@/components/NetworkTopology.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { resetDependencyGraphState, useDependencyGraph } from '@/composables/useDependencyGraph';
 import { useToast } from '@/composables/useToast';
@@ -19,22 +20,29 @@ function publishSse(event: SseBusEvent, payload?: unknown) {
   useEventStreamStore().publish(event, payload);
 }
 
-const { mockRoute, mockRouterReplace, mockContainerActionsEnabled, mockLoadServerFeatures } =
-  vi.hoisted(() => ({
-    mockRoute: {
-      name: 'containers',
-      path: '/containers',
-      params: {} as Record<string, unknown>,
-      query: {} as Record<string, unknown>,
-    },
-    mockRouterReplace: vi.fn().mockResolvedValue(undefined),
-    mockContainerActionsEnabled: { value: true },
-    mockLoadServerFeatures: vi.fn().mockResolvedValue(undefined),
-  }));
+const {
+  mockRoute,
+  mockRouterPush,
+  mockRouterReplace,
+  mockContainerActionsEnabled,
+  mockLoadServerFeatures,
+} = vi.hoisted(() => ({
+  mockRoute: {
+    name: 'containers',
+    path: '/containers',
+    params: {} as Record<string, unknown>,
+    query: {} as Record<string, unknown>,
+  },
+  mockRouterPush: vi.fn().mockResolvedValue(undefined),
+  mockRouterReplace: vi.fn().mockResolvedValue(undefined),
+  mockContainerActionsEnabled: { value: true },
+  mockLoadServerFeatures: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
   useRouter: () => ({
+    push: mockRouterPush,
     replace: mockRouterReplace,
   }),
 }));
@@ -178,6 +186,9 @@ const mockFilterStatus = ref('all');
 const mockFilterRegistry = ref('all');
 const mockFilterBouncer = ref('all');
 const mockFilterServer = ref('all');
+const mockFilterStack = ref('');
+const mockFilterNetwork = ref('');
+const mockFilterNetworkScope = ref('');
 const mockFilterKinds = ref<string[]>([]);
 const mockFilterHidePinned = ref(false);
 
@@ -191,6 +202,13 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterRegistry: mockFilterRegistry,
       filterBouncer: mockFilterBouncer,
       filterServer: mockFilterServer,
+      filterStack: mockFilterStack,
+      filterNetwork: mockFilterNetwork,
+      filterNetworkScope: mockFilterNetworkScope,
+      setNetworkFilter: (name: string, scope = '') => {
+        mockFilterNetwork.value = name;
+        mockFilterNetworkScope.value = name ? scope : '';
+      },
       filterKinds: mockFilterKinds,
       filterHidePinned: mockFilterHidePinned,
       showFilters: mockShowFilters,
@@ -493,6 +511,9 @@ async function mountContainersView(
   mockFilterRegistry.value = 'all';
   mockFilterBouncer.value = 'all';
   mockFilterServer.value = 'all';
+  mockFilterStack.value = '';
+  mockFilterNetwork.value = '';
+  mockFilterNetworkScope.value = '';
   mockFilterKinds.value = options.initialFilterKinds ?? [];
   mockFilterHidePinned.value = false;
   mockSelectedContainer.value = null;
@@ -511,22 +532,258 @@ async function mountContainersView(
 }
 
 describe('ContainersView', () => {
-  it('scopes the topology to the live filtered rows', async () => {
-    const row = makeContainer();
-    row.details.networks = ['frontend'];
-    row.labels = { role: 'web', ignored: false };
-    const wrapper = await mountContainersView([row]);
-    await wrapper.get('[data-test="toggle-topology"]').trigger('click');
-    expect(wrapper.get('[data-test="edge"]').attributes('data-network')).toBe('frontend');
-    expect(wrapper.get('[data-test="label-filter"]').text()).toContain('role=web');
-    mockFilteredContainers.value = [makeContainer({ labels: undefined })];
-    await flushPromises();
-    expect(wrapper.text()).not.toContain('role=web');
-    mockFilteredContainers.value = [];
-    await flushPromises();
-    expect(wrapper.find('[data-test="edge"]').exists()).toBe(false);
-    await wrapper.get('[data-test="show-list"]').trigger('click');
-    expect(wrapper.find('[data-test="label-filter"]').exists()).toBe(false);
+  describe('network view', () => {
+    let stopRouteSync: (() => void) | undefined;
+    const networked = (overrides: Partial<FixtureContainer> = {}) => {
+      const container = makeContainer(overrides);
+      container.details.networks = ['frontend'];
+      return container;
+    };
+    const diagram = (wrapper: Awaited<ReturnType<typeof mountContainersView>>) =>
+      wrapper.find('[data-test="network-topology"]');
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      mockRoute.query = {};
+    });
+    afterEach(() => {
+      stopRouteSync?.();
+      stopRouteSync = undefined;
+      mockRoute.query = {};
+      preferences.containers.fleet.labelKey = '';
+      preferences.containers.fleet.labelValue = '';
+      preferences.containers.fleet.labelMatch = 'exists';
+      mockRouterReplace.mockReset();
+      mockRouterReplace.mockResolvedValue(undefined);
+      mockRouterPush.mockReset();
+      mockRouterPush.mockResolvedValue(undefined);
+    });
+
+    /** Feed a real router back into the mocked, reactive route. */
+    async function withRouter(url: string) {
+      const { createRouter, createMemoryHistory } =
+        await vi.importActual<typeof import('vue-router')>('vue-router');
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/containers', component: defineComponent({ template: '<div />' }) }],
+      });
+      await router.push(url);
+      mockRoute.query = reactive({ ...router.currentRoute.value.query });
+      stopRouteSync = router.afterEach((to) => {
+        for (const key of Object.keys(mockRoute.query)) delete mockRoute.query[key];
+        Object.assign(mockRoute.query, to.query);
+      });
+      mockRouterReplace.mockImplementation((location) => router.replace(location));
+      mockRouterPush.mockImplementation((location) => router.push(location));
+      return router;
+    }
+
+    it('switches between the list and the network view and keeps it in the URL', async () => {
+      const wrapper = await mountContainersView([networked()]);
+      expect(diagram(wrapper).exists()).toBe(false);
+      const list = wrapper.get('[data-test="show-list"]');
+      const network = wrapper.get('[data-test="show-network"]');
+      expect(list.text()).toBe('List');
+      expect(network.text()).toBe('Network');
+      expect(list.attributes('aria-pressed')).toBe('true');
+
+      await list.trigger('click');
+      expect(mockRouterPush).not.toHaveBeenCalled();
+
+      await network.trigger('click');
+      expect(mockRouterPush).toHaveBeenLastCalledWith({ query: { view: 'network' } });
+      expect(diagram(wrapper).exists()).toBe(true);
+      expect(network.attributes('aria-pressed')).toBe('true');
+
+      await list.trigger('click');
+      expect(mockRouterPush).toHaveBeenLastCalledWith({ query: {} });
+      expect(diagram(wrapper).exists()).toBe(false);
+    });
+
+    it('opens in the network view from the URL and shows the filtered rows only', async () => {
+      mockRoute.query = { view: 'network' };
+      const wrapper = await mountContainersView([networked()]);
+      expect(diagram(wrapper).exists()).toBe(true);
+      expect(wrapper.findAll('[data-test="container-node"]')).toHaveLength(1);
+      mockFilteredContainers.value = [];
+      await flushPromises();
+      expect(wrapper.findAll('[data-test="container-node"]')).toHaveLength(0);
+    });
+
+    it('opens the detail panel from a node and filters from a network', async () => {
+      mockRoute.query = { view: 'network' };
+      const row = networked();
+      const wrapper = await mountContainersView([row]);
+      await wrapper.get('[data-test="container-node"]').trigger('click');
+      expect(mockSelectContainer).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }));
+      mockSelectedContainer.value = row;
+      mockDetailPanelOpen.value = true;
+      await flushPromises();
+      expect(wrapper.get('[data-test="container-node"]').attributes('aria-current')).toBe('true');
+      await wrapper.get('[data-test="filter-network"]').trigger('click');
+      await flushPromises();
+      expect(mockFilterNetwork.value).toBe('frontend');
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({
+        view: 'network',
+        filterNetwork: 'frontend',
+        filterNetworkScope: JSON.stringify([row.agent ?? '', row.watcher ?? '']),
+      });
+    });
+
+    it('restores a scoped network URL and keeps plain-name links fleet-wide', async () => {
+      const scope = JSON.stringify(['nas', 'docker']);
+      const link = '/containers?view=network&filterNetwork=bridge';
+      const router = await withRouter(`${link}&filterNetworkScope=${encodeURIComponent(scope)}`);
+      await mountContainersView([networked()]);
+      expect(mockFilterNetwork.value).toBe('bridge');
+      expect(mockFilterNetworkScope.value).toBe(scope);
+
+      await router.push(link);
+      await flushPromises();
+      expect(mockFilterNetwork.value).toBe('bridge');
+      expect(mockFilterNetworkScope.value).toBe('');
+    });
+
+    it('clears the filters and a linked container list from the empty state', async () => {
+      mockRoute.query = { view: 'network', containerIds: 'gone' };
+      const wrapper = await mountContainersView([networked()]);
+      const view = wrapper.findComponent(NetworkTopology);
+      expect(view.props()).toMatchObject({ filtered: true, containers: [] });
+      expect(view.props('allContainers')).toHaveLength(1);
+      view.vm.$emit('clear-filters');
+      await flushPromises();
+      expect(mockClearFilters).toHaveBeenCalled();
+      expect(view.props('filtered')).toBe(false);
+      view.vm.$emit('clear-filters');
+      expect(mockClearFilters).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the shared networks toggle in the URL', async () => {
+      mockRoute.query = { view: 'network', sharedNetworks: 'true' };
+      const wrapper = await mountContainersView([networked()]);
+      const view = wrapper.findComponent(NetworkTopology);
+      expect(view.props('sharedOnly')).toBe(true);
+      expect(wrapper.find('[data-test="network-node"]').exists()).toBe(false);
+      await view.get('[role="switch"]').trigger('click');
+      await flushPromises();
+      expect(view.props('sharedOnly')).toBe(false);
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({ view: 'network' });
+      // The router mock doesn't move the route, so follow the replace by hand.
+      mockRoute.query = { view: 'network' };
+      await flushPromises();
+      await view.get('[role="switch"]').trigger('click');
+      await flushPromises();
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({
+        view: 'network',
+        sharedNetworks: 'true',
+      });
+    });
+
+    it('gives the view the list policy indicators', async () => {
+      mockRoute.query = { view: 'network' };
+      const row = { ...networked(), tagPinGated: true };
+      const wrapper = await mountContainersView([row]);
+      const indicatorsOf = wrapper.findComponent(NetworkTopology).props('indicatorsOf');
+      expect(indicatorsOf(row).map((indicator: { id: string }) => indicator.id)).toContain(
+        'pinned',
+      );
+    });
+
+    it('applies stack, network and label filters from the URL', async () => {
+      mockRoute.query = { filterStack: 'shop', filterNetwork: 'proxy', filterLabel: 'tier=front' };
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      expect(mockFilterStack.value).toBe('shop');
+      expect(mockFilterNetwork.value).toBe('proxy');
+      expect(vm.fleet.labelKey.value).toBe('tier');
+      expect(vm.fleet.labelMatch.value).toBe('equals');
+      expect(vm.fleet.labelValue.value).toBe('front');
+    });
+
+    it('writes stack, network and label filters to the URL and clears them', async () => {
+      const router = await withRouter('/containers');
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      mockFilterStack.value = 'shop';
+      mockFilterNetwork.value = 'proxy';
+      vm.fleet.labelMatch.value = 'missing';
+      vm.fleet.labelKey.value = 'tier';
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({
+        filterStack: 'shop',
+        filterNetwork: 'proxy',
+        filterLabel: '!tier',
+      });
+      await router.push('/containers?filterStack=&filterNetwork=&filterLabel=');
+      await flushPromises();
+      expect(mockFilterStack.value).toBe('');
+      expect(mockFilterNetwork.value).toBe('');
+      expect(vm.fleet.labelKey.value).toBe('');
+      expect(router.currentRoute.value.query).toEqual({});
+    });
+
+    it('preserves literal label keys through route updates', async () => {
+      const router = await withRouter('/containers');
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      vm.fleet.labelMatch.value = 'equals';
+      vm.fleet.labelKey.value = '!a=b';
+      vm.fleet.labelValue.value = 'c=d';
+      await flushPromises();
+      expect(router.currentRoute.value.query.filterLabel).toBe('"!a=b"=c=d');
+      const sharedUrl = router.currentRoute.value.fullPath;
+
+      await router.push('/containers?filterLabel=tier');
+      await flushPromises();
+      await router.push(sharedUrl);
+      await flushPromises();
+      expect(vm.fleet.labelMatch.value).toBe('equals');
+      expect(vm.fleet.labelKey.value).toBe('!a=b');
+      expect(vm.fleet.labelValue.value).toBe('c=d');
+    });
+
+    it('clears stack and network filters when a search deep link arrives', async () => {
+      const router = await withRouter('/containers');
+      await mountContainersView([networked()]);
+      mockFilterStack.value = 'shop';
+      mockFilterNetwork.value = 'proxy';
+      await flushPromises();
+      await router.push('/containers?q=nginx');
+      await flushPromises();
+      expect(mockFilterStack.value).toBe('');
+      expect(mockFilterNetwork.value).toBe('');
+    });
+
+    it('keeps filters when back and forward move between the views', async () => {
+      const router = await withRouter('/containers?q=ngi');
+      const wrapper = await mountContainersView([networked()]);
+      await wrapper.get('[data-test="show-network"]').trigger('click');
+      await flushPromises();
+      mockFilterNetwork.value = 'frontend';
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({
+        q: 'ngi',
+        view: 'network',
+        filterNetwork: 'frontend',
+      });
+
+      router.back();
+      await flushPromises();
+      expect(diagram(wrapper).exists()).toBe(false);
+      expect(mockFilterNetwork.value).toBe('frontend');
+      expect(router.currentRoute.value.query).toEqual({ q: 'ngi', filterNetwork: 'frontend' });
+
+      // Memory history drops forward entries on replace, unlike a browser; restore that URL.
+      await router.push('/containers?q=ngi&view=network&filterNetwork=frontend');
+      await flushPromises();
+      expect(diagram(wrapper).exists()).toBe(true);
+      expect(mockFilterNetwork.value).toBe('frontend');
+      expect(router.currentRoute.value.query).toEqual({
+        q: 'ngi',
+        view: 'network',
+        filterNetwork: 'frontend',
+      });
+    });
   });
 
   describe('registry display localization', () => {
@@ -740,7 +997,7 @@ describe('ContainersView', () => {
       );
       const previewButton = wrapper
         .findAll('button')
-        .find((button) => button.text() === 'Preview Update');
+        .find((button) => button.text() === 'Preview update');
       expect(previewButton).toBeDefined();
       await previewButton!.trigger('click');
       await flushPromises();
@@ -1944,11 +2201,17 @@ describe('ContainersView', () => {
 
   describe('empty state', () => {
     it('shows empty state when no containers match filters', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
       mockFilteredContainers.value = [];
-      const wrapper = await mountContainersView([]);
+      await flushPromises();
       const empty = wrapper.find('.empty-state');
       expect(empty.exists()).toBe(true);
       expect(empty.text()).toContain('No containers match your filters');
+    });
+
+    it('says no containers are watched yet when there are none and no filter is on', async () => {
+      const wrapper = await mountContainersView([]);
+      expect(wrapper.find('.empty-state').text()).toContain('No containers watched yet');
     });
   });
 
@@ -2734,7 +2997,7 @@ describe('ContainersView', () => {
         await flushPromises();
 
         expect(mockGetContainerUpdateOperations).toHaveBeenCalledWith('container-1');
-        expect(wrapper.text()).toContain('Update Operation History');
+        expect(wrapper.text()).toContain('Update operation history');
         expect(wrapper.text()).toContain('op-1');
         expect(wrapper.text()).toContain('Rolled back');
         expect(wrapper.text()).toContain('Rollback failed');
@@ -2822,7 +3085,7 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Image Metadata');
+      expect(wrapper.text()).toContain('Image metadata');
       expect(wrapper.text()).toContain('amd64');
       expect(wrapper.text()).toContain('linux');
       expect(wrapper.text()).toContain('sha256:metadata-digest');
@@ -2852,7 +3115,7 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Runtime Process');
+      expect(wrapper.text()).toContain('Runtime process');
       expect(wrapper.text()).toContain('Entrypoint');
       expect(wrapper.text()).toContain('Explicit');
       expect(wrapper.text()).toContain('Cmd');
@@ -2883,11 +3146,11 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Lifecycle Hooks');
+      expect(wrapper.text()).toContain('Lifecycle hooks');
       expect(wrapper.text()).toContain('echo before');
       expect(wrapper.text()).toContain('echo after');
       expect(wrapper.text()).toContain('30000ms');
-      expect(wrapper.text()).toContain('Template Variables');
+      expect(wrapper.text()).toContain('Template variables');
       expect(wrapper.text()).toContain('DD_CONTAINER_NAME');
       expect(wrapper.text()).toContain('DD_UPDATE_TO');
     });
@@ -4367,7 +4630,7 @@ describe('ContainersView', () => {
         [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
       );
       const vm = wrapper.vm as any;
-      expect(vm.registryErrorTooltip(c)).toBe('ghcr.io — Request failed with status code 429');
+      expect(vm.registryErrorTooltip(c)).toBe('ghcr.io: Request failed with status code 429');
     });
 
     it('registryErrorTooltip falls back to detail format when registry URL is absent', async () => {

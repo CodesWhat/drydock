@@ -1071,9 +1071,7 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'runPreUpdateHook').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
-    vi.spyOn(trigger as any, 'recreateReplacementContainerWithCleanup').mockResolvedValue(
-      undefined,
-    );
+    vi.spyOn(trigger as any, 'replaceComposeContainer').mockResolvedValue(undefined);
     vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
     vi.spyOn(trigger, 'runPostUpdateHook').mockResolvedValue();
     vi.spyOn(trigger, 'cleanupOldImages').mockResolvedValue();
@@ -1160,7 +1158,7 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'verifySignaturePreUpdate').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
-    vi.spyOn(trigger as any, 'recreateReplacementContainerWithCleanup').mockResolvedValue();
+    vi.spyOn(trigger as any, 'replaceComposeContainer').mockResolvedValue();
     vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
     vi.spyOn(trigger, 'runPostUpdateHook').mockResolvedValue();
     vi.spyOn(trigger, 'cleanupOldImages').mockResolvedValue();
@@ -1288,7 +1286,7 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     vi.spyOn(trigger.runtimeConfigManager, 'getCloneRuntimeConfigOptions').mockResolvedValue({});
-    vi.spyOn(trigger as any, 'recreateReplacementContainerWithCleanup').mockResolvedValue();
+    vi.spyOn(trigger as any, 'replaceComposeContainer').mockResolvedValue();
     vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
     vi.spyOn(trigger, 'runPostUpdateHook').mockResolvedValue();
     vi.spyOn(trigger, 'cleanupOldImages').mockResolvedValue();
@@ -1622,8 +1620,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     // The tag moved locally between the pull and the create, so the container
@@ -1679,8 +1677,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     const securityAuditSpy = vi.spyOn(trigger, 'recordSecurityAudit');
@@ -1747,8 +1745,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     const securityAuditSpy = vi.spyOn(trigger, 'recordSecurityAudit');
@@ -1810,8 +1808,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     vi.spyOn(trigger, 'createContainer').mockResolvedValue({
@@ -1856,8 +1854,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     vi.spyOn(trigger, 'createContainer').mockResolvedValue({
@@ -1905,8 +1903,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     vi.spyOn(trigger, 'createContainer').mockResolvedValue({
@@ -1955,8 +1953,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     const securityAuditSpy = vi.spyOn(trigger, 'recordSecurityAudit');
@@ -2023,8 +2021,8 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const rollbackSpy = vi
-      .spyOn(trigger as any, 'attemptRollbackRestoreOldContainer')
-      .mockResolvedValue({ status: 'rolled-back' });
+      .spyOn(trigger.containerUpdateExecutor, 'restoreOriginalContainerState')
+      .mockResolvedValue('restored');
     const removeCreated = vi.fn().mockResolvedValue(undefined);
     const startError = new Error('daemon refused to start the recreated container');
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockRejectedValue(startError);
@@ -3146,6 +3144,7 @@ describe('Dockercompose Trigger', () => {
         shouldStart: true,
         skipPull: true,
         forceRecreate: true,
+        restoring: true,
         composeFiles: ['/opt/drydock/test/stack.yml', '/opt/drydock/test/stack.override.yml'],
         // The image the caller asked for, so the refresh cannot re-derive the
         // container's update candidate instead of it.

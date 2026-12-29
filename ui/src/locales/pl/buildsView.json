@@ -237,6 +237,22 @@
       "done": "Pchnięto do {destination}",
       "digest": "Podsumowanie",
       "invalid": "Podaj repozytorium i tag, np. ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "Zaznacz {name}",
+      "button": "Utwórz ponownie kontenery: {count}",
+      "title": "Utworzyć kontenery ponownie?",
+      "body": "Ponowne utworzenie na {host} z {tag}, obraz {id}: {names}. Każdy kontener zostanie zatrzymany i uruchomiony ponownie.",
+      "accept": "Utwórz ponownie",
+      "started": "Zlecono ponowne utworzenie",
+      "running": "Trwa ponowne tworzenie",
+      "done": "Gotowe",
+      "failed": "Nie udało się",
+      "failedWith": "Nie udało się: {error}",
+      "rolledBack": "Wycofano",
+      "rolledBackWith": "Wycofano: {error}",
+      "skipped": "Pominięto",
+      "dryRun": "Przebieg próbny zakończony: {name} nie został zastąpiony"
     }
   }
 }

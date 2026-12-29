@@ -55,7 +55,7 @@ curl -X POST http://drydock:3000/api/v1/users \
 | Field | Required | Description |
 | --- | :---: | --- |
 | `username` | 🔴 | 1 to 64 characters from `A-Z a-z 0-9 . _ @ -`. Unique ignoring case |
-| `password` | 🔴 | 12 to 1024 characters, no `:` (HTTP Basic cannot carry one). Stored as an argon2id hash |
+| `password` | 🔴 | 12 to 1024 characters. Stored as an argon2id hash |
 | `role` | 🔴 | `viewer`, `operator` or `admin` |
 
 Answers `201` with the new user. A taken name answers `409` with `details.reason` of `username-taken`, or `managed-by-environment` when an environment user holds it.

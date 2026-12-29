@@ -10,6 +10,7 @@
       "filterPlaceholder": "Nach Name filtern...",
       "clearFilter": "Löschen",
       "emptyFiltered": "Keine Agents passen zu deinen Filtern",
+      "emptyUnfiltered": "Noch keine Agents konfiguriert",
       "loadError": "Agents konnten nicht geladen werden",
       "status": {
         "connected": "Verbunden",

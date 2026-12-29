@@ -24,10 +24,17 @@ interface StoredOperation {
   fromVersion: string;
   toVersion: string;
   restartOnly: boolean;
+  /** Set when a restart recreates the container from another local image. */
+  imageId?: string;
   createdAtMs: number;
   timers: Array<ReturnType<typeof setTimeout>>;
   settled?: boolean;
   cancelledAtMs?: number;
+}
+
+/** An image ID as the server records it in a recreation's versions. */
+function shortImageId(imageId: string): string {
+  return imageId.slice(0, 19);
 }
 
 const operations = new Map<string, StoredOperation>();
@@ -94,6 +101,10 @@ function settle(op: StoredOperation): void {
   const container = containers.find((candidate) => candidate.id === op.containerId);
   if (!container || op.restartOnly) {
     publishChange(op);
+    if (container && op.imageId) {
+      Object.assign(container.image, { id: op.imageId });
+      publishDemoEvent('container-updated', container);
+    }
     return;
   }
   const semverDiff = container.updateKind?.semverDiff as AuditEntry['semverDiff'];
@@ -159,17 +170,33 @@ export function updateRejection(
   return undefined;
 }
 
-export function startOperation(container: DemoContainer, restartOnly = false): string {
+export function startOperation(
+  container: DemoContainer,
+  restartOnly = false,
+  imageId?: string,
+): string {
   operationCounter += 1;
   const id = `demo-op-${container.name}-${operationCounter}`;
   const current = container.image.tag.value;
+  // A recreation moves between images, not tags. Seeded containers carry no image ID.
+  const versions = imageId
+    ? {
+        fromVersion: shortImageId(
+          (container.image as { id?: string }).id ?? `sha256:${container.id}`,
+        ),
+        toVersion: shortImageId(imageId),
+      }
+    : {
+        fromVersion: current,
+        toVersion: restartOnly ? current : (container.result?.tag ?? current),
+      };
   const op: StoredOperation = {
     id,
     containerId: container.id,
     containerName: container.name,
-    fromVersion: current,
-    toVersion: restartOnly ? current : (container.result?.tag ?? current),
+    ...versions,
     restartOnly,
+    imageId,
     createdAtMs: Date.now(),
     timers: [],
   };

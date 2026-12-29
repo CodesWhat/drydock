@@ -25,7 +25,8 @@
     "hostError": "Kan images op {host} niet weergeven: {message}",
     "empty": {
       "title": "Geen images",
-      "description": "Geen images komen overeen met de huidige filters."
+      "description": "Geen images komen overeen met de huidige filters.",
+      "none": "Nog geen images"
     },
     "prune": {
       "previewLoadFailed": "Voorbeeld van opschonen kon niet worden geladen",

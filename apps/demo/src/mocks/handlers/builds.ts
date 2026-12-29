@@ -1,5 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import type { Build, BuildCapabilities, BuildLogLine, BuildSummary } from '@/services/builds';
+import { containers } from '../data/containers';
+import { startOperation, updateRejection } from '../data/operations';
 import { publishDemoEvent } from '../events';
 import { readJsonRecord } from './json';
 
@@ -29,6 +31,7 @@ function example(
   tag: string,
   status: 'succeeded' | 'failed' | 'running',
   age: number,
+  { base, copy } = { base: 'nginx:alpine', copy: 'index.html /usr/share/nginx/html/' },
 ): Build {
   const startedAt = new Date(Date.now() - age).toISOString();
   const finishedAt = status === 'running' ? null : new Date(Date.now() - age + 3500).toISOString();
@@ -53,8 +56,8 @@ function example(
     tagCurrentImageId: imageId,
     imageSize: success ? 48332800 : null,
     sourceType: 'dockerfile',
-    dockerfile: 'FROM nginx:alpine\nCOPY index.html /usr/share/nginx/html/',
-    files: error ? [] : [{ path: 'index.html', content: 'Hello from Drydock' }],
+    dockerfile: `FROM ${base}\nCOPY ${copy}`,
+    files: error ? [] : [{ path: copy.split(' ')[0], content: 'Hello from Drydock' }],
     gitUrl: null,
     gitRef: null,
     gitSubdirectory: null,
@@ -71,7 +74,7 @@ function example(
     steps: [
       {
         id: '1',
-        name: '[1/2] FROM nginx:alpine',
+        name: `[1/2] FROM ${base}`,
         state: 'cached',
         startedAt,
         finishedAt: startedAt,
@@ -81,7 +84,7 @@ function example(
       },
       {
         id: '2',
-        name: '[2/2] COPY index.html /usr/share/nginx/html/',
+        name: `[2/2] COPY ${copy}`,
         state: error ? 'failed' : success ? 'done' : 'running',
         startedAt,
         finishedAt,
@@ -90,9 +93,7 @@ function example(
         warnings: [],
       },
     ],
-    bases: [
-      { reference: 'nginx:alpine', digest: null, changed: id === 'abc1', checkedAt: finishedAt },
-    ],
+    bases: [{ reference: base, digest: null, changed: id === 'abc1', checkedAt: finishedAt }],
     pushes: [],
     logTruncated: false,
     cursor: 2,
@@ -103,15 +104,43 @@ function example(
       push: disabled,
       tag: disabled,
       rebuild: finishedAt ? allowed : disabled,
+      recreate: success ? allowed : disabled,
     },
   };
 }
 
 const builds = [
   example('abc2', 'docs:preview', 'failed', 60000),
-  example('abc1', 'docs:stable', 'succeeded', 3600000),
+  // Tagged like a demo container, so there is something to recreate.
+  example('abc1', 'searxng/searxng:2024.11.1', 'succeeded', 3600000, {
+    base: 'searxng/searxng:latest',
+    copy: 'settings.yml /etc/searxng/',
+  }),
 ];
 const missing = () => HttpResponse.json({ error: 'Build not found' }, { status: 404 });
+
+/** Most demo containers have short IDs, so those pass where the server wants a full one. */
+function isContainerId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (/^[a-f0-9]{64}$/.test(value) || containers.some((container) => container.id === value))
+  );
+}
+
+/** The server's body rules: exactly an image ID and 1 to 100 different container IDs. */
+function readRecreateBody(body: Record<string, unknown> | null | undefined) {
+  const { imageId, containers: ids, ...extra } = body ?? {};
+  const valid =
+    Object.keys(extra).length === 0 &&
+    typeof imageId === 'string' &&
+    /^sha256:[a-f0-9]{64}$/.test(imageId) &&
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.length <= 100 &&
+    ids.every(isContainerId) &&
+    new Set(ids).size === ids.length;
+  return valid ? { imageId, containers: ids as string[] } : undefined;
+}
 
 function logs(build: Build): BuildLogLine[] {
   return build.steps.map((step, index) => ({
@@ -225,6 +254,30 @@ export const buildHandlers = [
   http.post(`${root}/:id/rebuild`, ({ params }) => {
     const build = builds.find((item) => item.id === params.id);
     return build ? start(build.tag, build.id, build.dockerfile) : missing();
+  }),
+  http.post(`${root}/:id/recreate`, async ({ params, request }) => {
+    // The server reads the body before it looks the build up.
+    const body = readRecreateBody(await readJsonRecord(request));
+    if (!body) return HttpResponse.json({ error: 'Invalid recreate request' }, { status: 400 });
+    const build = builds.find((item) => item.id === params.id);
+    if (!build) return missing();
+    if (!build.actions.recreate.allowed || body.imageId !== build.imageId)
+      return HttpResponse.json({ error: 'The built image is not available' }, { status: 409 });
+    const selected = body.containers.flatMap(
+      (containerId) => containers.find((candidate) => candidate.id === containerId) ?? [],
+    );
+    if (selected.length !== body.containers.length)
+      return HttpResponse.json({ error: 'Selected container not found' }, { status: 404 });
+    const data = selected.map((container) => {
+      const { id: containerId, name } = container;
+      const rejection = updateRejection(container, true);
+      if (rejection) return { containerId, name, error: rejection.message };
+      return { containerId, name, operationId: startOperation(container, true, build.imageId) };
+    });
+    const refusals = data.flatMap((result) => result.error ?? []);
+    if (refusals.length === data.length)
+      return HttpResponse.json({ error: refusals[0] }, { status: 409 });
+    return HttpResponse.json({ data }, { status: 202 });
   }),
   http.post(`${root}/:id/cancel`, ({ params }) => {
     const build = builds.find((item) => item.id === params.id);

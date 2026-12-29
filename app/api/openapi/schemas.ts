@@ -1,6 +1,9 @@
 import { emptyObjectSchema, genericArraySchema, genericObjectSchema } from './common.js';
 import { labelOverrideSchemas } from './label-override-schemas.js';
 
+const nullableNumber = { type: ['number', 'null'] } as const;
+const nullableTime = { type: ['string', 'null'], format: 'date-time' } as const;
+
 const groupPolicyProperties = {
   id: { type: 'string', description: 'Random identifier used as the API path key' },
   group: {
@@ -2116,6 +2119,172 @@ export const openApiSchemas = {
     ],
     additionalProperties: false,
   },
+  GpuHistoryPoint: {
+    type: 'object',
+    description: 'One slot of history. Every value is null for a slot with no reading.',
+    properties: {
+      at: { type: 'string', format: 'date-time' },
+      utilizationPercent: nullableNumber,
+      utilizationPeakPercent: nullableNumber,
+      memoryUsedBytes: nullableNumber,
+      memoryUsedPeakBytes: nullableNumber,
+      temperatureCelsius: nullableNumber,
+      temperaturePeakCelsius: nullableNumber,
+      powerWatts: nullableNumber,
+      powerPeakWatts: nullableNumber,
+    },
+    required: ['at'],
+    additionalProperties: false,
+  },
+  GpuDevice: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: '`<source>:<uuid or index>`' },
+      host: {
+        type: 'object',
+        properties: { watcher: { type: 'string' }, agent: { type: ['string', 'null'] } },
+        required: ['watcher', 'agent'],
+        additionalProperties: false,
+      },
+      vendor: { type: 'string', enum: ['NVIDIA', 'AMD'] },
+      index: { type: ['integer', 'null'] },
+      uuid: { type: ['string', 'null'] },
+      model: { type: ['string', 'null'] },
+      utilizationPercent: nullableNumber,
+      memoryUsedBytes: nullableNumber,
+      memoryTotalBytes: nullableNumber,
+      temperatureCelsius: nullableNumber,
+      temperatureSensor: {
+        type: ['string', 'null'],
+        enum: ['junction', 'edge', null],
+        description: 'Which AMD sensor the temperature comes from. Null for NVIDIA.',
+      },
+      powerWatts: nullableNumber,
+      powerLimitWatts: nullableNumber,
+      encoderPercent: nullableNumber,
+      decoderPercent: nullableNumber,
+      sampledAt: { type: 'string', format: 'date-time' },
+      stale: {
+        type: 'boolean',
+        description: 'Three scrapes in a row had no reading; the values are the last known ones.',
+      },
+      missing: {
+        type: 'boolean',
+        description: 'The source answers without this GPU. Listed for 24 hours.',
+      },
+      limits: {
+        type: 'object',
+        description: 'Limits in effect. Null where none applies.',
+        properties: {
+          utilizationPercent: nullableNumber,
+          memoryPercent: nullableNumber,
+          temperatureCelsius: nullableNumber,
+        },
+        required: ['utilizationPercent', 'memoryPercent', 'temperatureCelsius'],
+        additionalProperties: false,
+      },
+      peak24h: {
+        type: 'object',
+        description: 'Highest values of the last 24 hours, and the minute each happened.',
+        properties: {
+          utilizationPercent: nullableNumber,
+          utilizationAt: nullableTime,
+          memoryUsedBytes: nullableNumber,
+          memoryUsedAt: nullableTime,
+          temperatureCelsius: nullableNumber,
+          temperatureAt: nullableTime,
+          powerWatts: nullableNumber,
+          powerAt: nullableTime,
+        },
+        required: ['utilizationPercent', 'memoryUsedBytes', 'temperatureCelsius', 'powerWatts'],
+        additionalProperties: false,
+      },
+      over: {
+        type: 'array',
+        description: 'Values at or over their limit now.',
+        items: {
+          type: 'object',
+          properties: {
+            metric: { type: 'string', enum: ['utilization', 'memory', 'temperature'] },
+            since: { type: 'string', format: 'date-time' },
+            alertedAt: {
+              ...nullableTime,
+              description: 'Null until the alert is raised, and while the alert rule is off.',
+            },
+          },
+          required: ['metric', 'since', 'alertedAt'],
+          additionalProperties: false,
+        },
+      },
+      memoryAttributed: {
+        type: 'boolean',
+        description: 'The exporter says which container holds how much of this GPU memory.',
+      },
+      containers: {
+        type: 'array',
+        description: 'Containers given this GPU or holding its memory, biggest holder first.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            memoryBytes: { type: 'number', minimum: 0 },
+          },
+          required: ['id', 'name'],
+          additionalProperties: false,
+        },
+      },
+      history: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/GpuHistoryPoint' },
+      },
+    },
+    required: ['id', 'host', 'vendor', 'sampledAt', 'stale', 'missing', 'containers'],
+    additionalProperties: false,
+  },
+  GpuSource: {
+    type: 'object',
+    description: 'A configured exporter. Its URL and credentials are never returned.',
+    properties: {
+      name: { type: 'string' },
+      watcher: { type: 'string' },
+      agent: { type: ['string', 'null'] },
+      status: { type: 'string', enum: ['pending', 'ok', 'error'] },
+      errorCode: { type: ['string', 'null'] },
+      error: { type: ['string', 'null'] },
+      lastSuccessAt: { type: ['string', 'null'], format: 'date-time' },
+      gpuCount: { type: 'integer', minimum: 0 },
+      containerCount: { type: 'integer', minimum: 0 },
+    },
+    required: ['name', 'watcher', 'agent', 'status', 'gpuCount', 'containerCount'],
+    additionalProperties: false,
+  },
+  GpuResponse: {
+    type: 'object',
+    properties: {
+      data: { type: 'array', items: { $ref: '#/components/schemas/GpuDevice' } },
+      sources: { type: 'array', items: { $ref: '#/components/schemas/GpuSource' } },
+      unmatched: {
+        type: 'array',
+        description: 'Running GPU containers that are on no GPU here, and why.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            watcher: { type: 'string' },
+            agent: { type: ['string', 'null'] },
+            reason: { type: 'string', enum: ['no-source', 'unidentified', 'not-reported'] },
+          },
+          required: ['id', 'name', 'watcher', 'agent', 'reason'],
+          additionalProperties: false,
+        },
+      },
+      historyVersion: { type: 'integer', minimum: 0 },
+    },
+    required: ['data', 'sources', 'unmatched', 'historyVersion'],
+    additionalProperties: false,
+  },
   FleetStatsSummaryRow: {
     type: 'object',
     properties: {
@@ -2573,6 +2742,7 @@ export const openApiSchemas = {
       tempName: { type: 'string' },
       oldContainerWasRunning: { type: 'boolean' },
       oldContainerStopped: { type: 'boolean' },
+      replacementNeverStarted: { type: 'boolean' },
       newContainerId: { type: 'string' },
       fromVersion: { type: 'string' },
       toVersion: { type: 'string' },

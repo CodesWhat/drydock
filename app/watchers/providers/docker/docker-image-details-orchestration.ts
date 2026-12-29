@@ -1,5 +1,9 @@
 import { getDefaultDigestWatch } from '../../../configuration/index.js';
 import {
+  BUILT_IMAGE_REFERENCE_LABEL,
+  readBuiltImageTag,
+} from '../../../image-builds/recreate-reference.js';
+import {
   type Container,
   getCanonicalContainerName,
   normalizeContainerHealth,
@@ -448,7 +452,13 @@ async function refreshStoredContainerImageFields(
       helpers,
     });
 
-    if (shouldRepairStoredImageReference(containerInStore)) {
+    // A first discovery whose inspect failed cached the summary's alias, which looks
+    // resolved, so a verified built reference is compared with it as well.
+    const needsRepair = shouldRepairStoredImageReference(containerInStore);
+    const isBuilt =
+      readVerifiedBuiltReference(container.Labels || {}, containerInspect, currentImage) !==
+      undefined;
+    if (needsRepair || isBuilt) {
       if (resolvedImageState) {
         const refreshedContainer = helpers.normalizeContainer({
           ...containerInStore,
@@ -459,7 +469,8 @@ async function refreshStoredContainerImageFields(
               ...(containerInStore.image.registry || { name: 'unknown', url: '' }),
               url:
                 resolvedImageState.parsedImage.domain ??
-                containerInStore.image.registry?.url ??
+                // A built tag without a domain means Docker Hub, whatever is stored.
+                (isBuilt ? undefined : containerInStore.image.registry?.url) ??
                 'docker.io',
               lookupImage: resolvedImageState.resolvedConfig.lookupImage,
             },
@@ -493,9 +504,11 @@ async function refreshStoredContainerImageFields(
           })?.sourceRepo,
         } as Container);
 
-        containerInStore.image = refreshedContainer.image;
-        containerInStore.sourceRepo = refreshedContainer.sourceRepo;
-        return;
+        if (needsRepair || !hasSameImageReference(containerInStore, refreshedContainer)) {
+          containerInStore.image = refreshedContainer.image;
+          containerInStore.sourceRepo = refreshedContainer.sourceRepo;
+          return;
+        }
       }
     }
 
@@ -908,6 +921,29 @@ function resolveRollbackTag(
   return tag && !digest ? reference : undefined;
 }
 
+/** The tag a build recreation left on the container, once its inspect and image vouch for it. */
+function readVerifiedBuiltReference(
+  containerLabels: Record<string, string>,
+  containerInspect: DockerContainerInspectPayload | undefined,
+  image: DockerImageInspectPayload,
+): string | undefined {
+  return readBuiltImageTag(
+    containerInspect?.Config?.Image,
+    image.Id,
+    containerLabels[BUILT_IMAGE_REFERENCE_LABEL],
+    image.Config?.Labels?.[BUILT_IMAGE_REFERENCE_LABEL],
+  );
+}
+
+/** Whether two records name the same image, ignoring what a refresh may change on its own. */
+function hasSameImageReference(left: Container, right: Container): boolean {
+  return (
+    left.image.name === right.image.name &&
+    left.image.tag.value === right.image.tag.value &&
+    left.image.registry.url === right.image.registry.url
+  );
+}
+
 function resolveContainerImageState(
   context: ResolveContainerImageStateContext,
 ): ResolvedContainerImageState | undefined {
@@ -923,7 +959,8 @@ function resolveContainerImageState(
   const containerLabels: Record<string, string> = container.Labels || {};
   const imageReference = resolveImageReferenceForParsing(container.Image, containerInspect);
   const parsedImage = helpers.resolveImageName(
-    resolveRollbackTag(imageReference, image, containerLabels[ddRuntimeRollbackImage]) ??
+    readVerifiedBuiltReference(containerLabels, containerInspect, image) ??
+      resolveRollbackTag(imageReference, image, containerLabels[ddRuntimeRollbackImage]) ??
       imageReference,
     image,
     dockerContainerName,

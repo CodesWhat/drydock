@@ -7,6 +7,8 @@ import {
   emitContainerUpdateFailed,
   emitUpdateOperationChanged,
 } from '../event/index.js';
+import logger from '../log/index.js';
+import { sanitizeLogParam } from '../log/sanitize.js';
 import type { Container } from '../model/container.js';
 import { deriveContainerIdentityKey, getContainerIdentityKey } from '../model/container.js';
 import type {
@@ -30,6 +32,8 @@ import {
   TERMINAL_CONTAINER_UPDATE_OPERATION_STATUSES,
 } from '../model/container-update-operation.js';
 import { daysToMs } from '../model/maturity-policy.js';
+import { auditBuildRecreateResult } from '../updates/build-recreate-audit.js';
+import { getErrorMessage } from '../util/error.js';
 import { toPositiveInteger } from '../util/parse.js';
 import type { Database, Row } from './db/driver.js';
 
@@ -53,6 +57,8 @@ interface UpdateOperationBase {
   tempName?: string;
   oldContainerWasRunning?: boolean;
   oldContainerStopped?: boolean;
+  /** Recovery saw that the replacement it is about to remove was never started. */
+  replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
   watcher?: string;
@@ -208,6 +214,7 @@ type MutableUpdateOperationFields = Pick<
   | 'tempName'
   | 'oldContainerWasRunning'
   | 'oldContainerStopped'
+  | 'replacementNeverStarted'
   | 'newContainerId'
   | 'agent'
   | 'watcher'
@@ -238,6 +245,7 @@ interface InsertUpdateOperationInput
   tempName?: string;
   oldContainerWasRunning?: boolean;
   oldContainerStopped?: boolean;
+  replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
   watcher?: string;
@@ -322,6 +330,8 @@ type TerminalUpdateOperationPatch =
       phase?: SkippedDependencyContainerUpdateOperationPhase;
     });
 
+const log = logger.child({ component: 'store.update-operation' });
+
 let db: Database | undefined;
 // In-memory registry: batchId → Set of operationIds. Populated on insert or startup
 // rehydration and cleared when the batch completes.
@@ -388,6 +398,7 @@ const UPDATE_OPERATION_COLUMNS = [
   'cancel_requested',
   'old_container_was_running',
   'old_container_stopped',
+  'replacement_never_started',
   'helper_lifecycle_owner',
   'finalize_secret_hash',
   'created_at',
@@ -544,6 +555,7 @@ function operationToRow(op: UpdateOperation): UpdateOperationRow {
     cancel_requested: toStoredBoolean(op.cancelRequested) ?? 0,
     old_container_was_running: toStoredBoolean(op.oldContainerWasRunning),
     old_container_stopped: toStoredBoolean(op.oldContainerStopped),
+    replacement_never_started: toStoredBoolean(op.replacementNeverStarted),
     helper_lifecycle_owner: op.helperLifecycleOwner ?? null,
     finalize_secret_hash: op.finalizeSecretHash ?? null,
     created_at: op.createdAt,
@@ -587,6 +599,7 @@ function rowToOperation(row: Row): UpdateOperation {
     cancelRequested: optionalBoolean(typedRow.cancel_requested) ?? false,
     oldContainerWasRunning: optionalBoolean(typedRow.old_container_was_running),
     oldContainerStopped: optionalBoolean(typedRow.old_container_stopped),
+    replacementNeverStarted: optionalBoolean(typedRow.replacement_never_started),
     helperLifecycleOwner: optionalString(typedRow.helper_lifecycle_owner),
     finalizeSecretHash: optionalString(typedRow.finalize_secret_hash),
     createdAt: String(typedRow.created_at),
@@ -764,7 +777,23 @@ function isInProgressUpdateOperation(
   return operation.status === 'in-progress';
 }
 
+/** Recreations from a build that a dispatcher in this process has yet to finish. */
+const heldRecreations = new Set<string>();
+
+export function holdRecreation(operationId: string): void {
+  heldRecreations.add(operationId);
+}
+
+export function releaseRecreation(operationId: string): void {
+  heldRecreations.delete(operationId);
+}
+
 function isStaleActiveOperation(operation: UpdateOperation, nowMs = Date.now()): boolean {
+  // Expiring a queued row the dispatcher holds would record a result, and the dispatcher
+  // would then run it anyway.
+  if (operation.status === 'queued' && heldRecreations.has(operation.id)) {
+    return false;
+  }
   return nowMs - getOperationTimestamp(operation) > UPDATE_OPERATION_ACTIVE_TTL_MS;
 }
 
@@ -814,13 +843,23 @@ function emitOperationChangedEvent(operation: UpdateOperation): void {
   });
 }
 
+/** The container as subscribers get it, without the admin named in a build recreation. */
+function getLifecycleEventContainer({ container }: UpdateOperation) {
+  if (!container?.buildRecreate) {
+    return container;
+  }
+  const { buildRecreate: _marker, ...visible } = container;
+  return visible as Container;
+}
+
 function buildTerminalLifecycleEventBase(operation: UpdateOperation, batchId?: string) {
+  const container = getLifecycleEventContainer(operation);
   return {
     operationId: operation.id,
     ...(operation.containerId ? { containerId: operation.containerId } : {}),
     containerName: operation.containerName,
     ...(batchId ? { batchId } : {}),
-    ...(operation.container ? { container: operation.container } : {}),
+    ...(container ? { container } : {}),
     ...(operation.newContainerId ? { newContainerId: operation.newContainerId } : {}),
     ...(operation.phase === 'dryrun' ? { phase: 'dryrun' as const } : {}),
   };
@@ -1013,11 +1052,22 @@ function pruneOperationsForRetention(nowMs = Date.now()): number {
   return toRemove.length;
 }
 
+/** Housekeeping only: a failed sweep must not fail the write that is already saved. */
+function tryPruneOperationsForRetention(): void {
+  try {
+    pruneOperationsForRetention();
+  } catch (error: unknown) {
+    log.warn(
+      `Unable to prune old update operations: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
+    );
+  }
+}
+
 function maybePruneOperationsForRetention(): void {
   updateOperationMutationsSincePrune += 1;
   if (updateOperationMutationsSincePrune >= UPDATE_OPERATION_PRUNE_MUTATION_INTERVAL) {
-    pruneOperationsForRetention();
     updateOperationMutationsSincePrune = 0;
+    tryPruneOperationsForRetention();
   }
 }
 
@@ -1172,7 +1222,7 @@ export function createCollections(database: Database): void {
   // UI reloads state over HTTP on connect instead of depending on replay of
   // startup reconciliation events.
   reconcileStaleActiveOperationsOnStartup();
-  pruneOperationsForRetention();
+  tryPruneOperationsForRetention();
   rehydrateActiveBatchMembership();
   updateOperationMutationsSincePrune = 0;
 }
@@ -1373,6 +1423,14 @@ export function updateOperation(
   });
 }
 
+/** Restart an operation's active-TTL clock. A finished or cancelled one is left as it is. */
+export function refreshActiveOperation(id: string): void {
+  const existing = getOperationById(id);
+  if (existing && isActiveOperationStatus(existing.status) && !existing.cancelRequested) {
+    persistOperationPatch(id);
+  }
+}
+
 export function reopenTerminalOperation(
   id: string,
   patch: ReopenTerminalOperationPatch,
@@ -1413,6 +1471,7 @@ export function reopenTerminalOperation(
     queueTotal: undefined,
     tempName: undefined,
     oldContainerStopped: undefined,
+    replacementNeverStarted: undefined,
     ...patch,
     phase: resolvedPhase,
     completedAt: undefined,
@@ -1513,6 +1572,7 @@ export function markOperationTerminal(
 
   if (updated) {
     emitTerminalLifecycleEvent(updated, preBatchId);
+    auditBuildRecreateResult(updated);
   }
 
   // After writing terminal state, check if this was the last active operation in the batch.
@@ -1987,7 +2047,8 @@ export interface OperationOutcomeSummary {
 /**
  * Terminal status to outcome. `expired` (a stale active row swept by the TTL) and
  * `skipped-dependency` (never started) are not update outcomes and stay out of the
- * counts, as do the active `queued` and `in-progress` rows.
+ * counts, as do the active `queued` and `in-progress` rows. A dry run or a staged
+ * write ends `succeeded` but replaced no container, so the query leaves it out too.
  */
 const OPERATION_OUTCOME_BY_STATUS: Readonly<Record<string, keyof OperationOutcomeCounts>> = {
   succeeded: 'applied',
@@ -2005,6 +2066,7 @@ const UPDATE_OPERATION_OUTCOMES_BY_DAY_SQL = `SELECT date(COALESCE(completed_at,
   status, agent, COUNT(*) AS n
 FROM update_operations
 WHERE status IN ('succeeded', 'failed', 'rolled-back')
+  AND phase NOT IN ('dryrun', 'staged')
   AND updated_at >= ?
   AND COALESCE(completed_at, updated_at) >= ?
 GROUP BY day, status, agent`;

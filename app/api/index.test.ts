@@ -16,6 +16,8 @@ const {
   };
   const mockHttpsServer = {
     on: vi.fn(),
+    once: vi.fn(),
+    off: vi.fn(),
     listen: vi.fn((port, cb) => cb()),
   };
   const mockRouter = {
@@ -107,6 +109,12 @@ vi.mock('../log', () => ({
 vi.mock('./auth', () => ({
   init: vi.fn(),
   getSessionMiddleware: mockGetSessionMiddleware,
+}));
+
+// Real `./api` imports below would otherwise pull the exporter client, whose proxy
+// agent extends the `node:https` this file mocks.
+vi.mock('./gpu', () => ({
+  init: vi.fn(() => ({})),
 }));
 
 vi.mock('./api', () => ({
@@ -309,6 +317,35 @@ describe('API Index', () => {
     mockGetExperimentalPortwingEnabled.mockReturnValue(false);
     mockGetWudCardCompatEnabled.mockReturnValue(false);
     Object.keys(mockDdEnvVars).forEach((key) => delete mockDdEnvVars[key]);
+  });
+
+  test.each([
+    ['HTTP', {}],
+    ['HTTPS', { enabled: true, key: '/key.pem', cert: '/cert.pem' }],
+  ])('should log the port and exit when the %s port is in use', async (protocol, tls) => {
+    mockGetServerConfiguration.mockReturnValue({ enabled: true, port: 3000, cors: {}, tls });
+    const inUse = new Error('listen EADDRINUSE');
+    if (protocol === 'HTTPS') {
+      mockHttpsServer.listen.mockImplementationOnce(() =>
+        mockHttpsServer.once.mock.lastCall?.[1](inUse),
+      );
+    } else {
+      mockApp.listen.mockImplementationOnce((_port, cb) => cb(inUse));
+    }
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+    vi.resetModules();
+    const indexRouter = await import('./index.js');
+
+    await expect(indexRouter.init()).rejects.toThrow('process.exit');
+
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(mockLog.error).toHaveBeenCalledWith(
+      `Server cannot listen on port 3000 (${protocol}): listen EADDRINUSE`,
+    );
+    expect(mockLog.info).not.toHaveBeenCalledWith(expect.stringContaining('listening on port'));
+    exit.mockRestore();
   });
 
   test('should not start server when disabled', async () => {

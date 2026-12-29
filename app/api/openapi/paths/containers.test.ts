@@ -465,6 +465,14 @@ describe('containerPaths', () => {
     expect(parameterNames).toContain('timestamps');
   });
 
+  test('container log download documents the 400 for neither stream', () => {
+    const { responses } = containerPaths['/api/v1/containers/{id}/logs'].get;
+
+    expect(responses[400]).toStrictEqual(
+      errorResponse('At least one of stdout or stderr must be true'),
+    );
+  });
+
   test('createContainerIdActionPost: scan path uses ContainerResource schema ref', () => {
     const scanPath = containerPaths['/api/v1/containers/{id}/scan'];
     expect(scanPath).toStrictEqual({

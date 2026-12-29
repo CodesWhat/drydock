@@ -8,6 +8,7 @@ import Dockercompose from './Dockercompose.js';
 import {
   makeCompose,
   makeContainer,
+  makeDockerContainerHandle,
   setupDockercomposeTestContext,
 } from './Dockercompose.test.helpers.js';
 
@@ -101,6 +102,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 describe('Dockercompose compose restore operation records', () => {
   let trigger;
+  let mockDockerApi;
   let db: Database | undefined;
   const composeFile = '/opt/drydock/test/stack.yml';
   const restoreFailureError =
@@ -108,7 +110,7 @@ describe('Dockercompose compose restore operation records', () => {
     'mutations (/opt/drydock/test/stack.yml: compose restore write failed))';
 
   beforeEach(() => {
-    ({ trigger } = setupDockercomposeTestContext({
+    ({ trigger, mockDockerApi } = setupDockercomposeTestContext({
       DockercomposeCtor: Dockercompose,
       watchMock: watch,
       getStateMock: getState,
@@ -149,21 +151,19 @@ describe('Dockercompose compose restore operation records', () => {
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
-    // The replacement fails to start, then the captured spec is recreated.
-    const createContainer = vi.spyOn(trigger, 'createContainer').mockResolvedValueOnce({
+    // The replacement fails to start, then the old container gets its name back.
+    vi.spyOn(trigger, 'createContainer').mockResolvedValueOnce({
       stop: vi.fn().mockResolvedValue(undefined),
       remove: vi.fn().mockResolvedValue(undefined),
     } as never);
-    if (rollbackSucceeds) {
-      createContainer.mockResolvedValueOnce({
-        start: vi.fn().mockResolvedValue(undefined),
-      } as never);
-    } else {
-      createContainer.mockRejectedValueOnce(new Error('rollback recreate failed'));
+    if (!rollbackSucceeds) {
+      const previous = makeDockerContainerHandle();
+      previous.rename
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('rename back failed'));
+      mockDockerApi.getContainer.mockReturnValue(previous);
     }
-    vi.spyOn(trigger, 'startContainer')
-      .mockRejectedValueOnce(new Error('runtime refresh failed'))
-      .mockResolvedValueOnce(undefined);
+    vi.spyOn(trigger, 'startContainer').mockRejectedValueOnce(new Error('runtime refresh failed'));
     vi.spyOn(trigger, 'maybeStartAutoRollbackMonitor').mockResolvedValue();
 
     return { container };
@@ -238,14 +238,17 @@ describe('Dockercompose compose restore operation records', () => {
     expect(emitContainerUpdateFailed).toHaveBeenCalledTimes(1);
   });
 
-  test('an unknown operation id is skipped instead of throwing over the restore failure', async () => {
+  test('an operation an agent had no row for is inserted and records the restore failure', async () => {
     const { container } = arrangeRestoreFailure();
 
     const thrownError = await runComposeUpdate(container, 'op-missing');
 
     expect(thrownError.message).toBe(restoreFailureError);
-    expect(updateOperationStore.getOperationById('op-missing')).toBeUndefined();
-    expect(emitContainerUpdateFailed).not.toHaveBeenCalled();
+    expect(updateOperationStore.getOperationById('op-missing')).toMatchObject({
+      status: 'failed',
+      phase: 'rollback-failed',
+      lastError: restoreFailureError,
+    });
   });
 
   /**

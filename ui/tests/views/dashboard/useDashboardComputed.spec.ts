@@ -1717,6 +1717,42 @@ describe('useDashboardComputed recent updates', () => {
     ]);
   });
 
+  it.each([
+    ['its own target', 'sha256:bbbbbbbbbbbb', 'sha256:bbbbbbbbbbbb'],
+    ['the new tag when it names no target', undefined, '2.0.0'],
+  ])('pairs an operation from version with %s', (_label, toVersion, newVer) => {
+    seedOperation(
+      pinia,
+      { id: 'recreated', name: 'recreated' },
+      {
+        operationId: 'op-recreated',
+        status: 'in-progress',
+        fromVersion: 'sha256:aaaaaaaaaaaa',
+        toVersion,
+      },
+    );
+    const state = createState({
+      containers: [makeBaseContainer({ id: 'recreated', name: 'recreated', newTag: '2.0.0' })],
+    });
+
+    expect(state.recentUpdates.value).toEqual([
+      expect.objectContaining({ oldVer: 'sha256:aaaaaaaaaaaa', newVer }),
+    ]);
+  });
+
+  it('uses an operation target that has no from version when the row has no new tag', () => {
+    seedOperation(
+      pinia,
+      { id: 'targeted', name: 'targeted' },
+      { operationId: 'op-targeted', status: 'in-progress', toVersion: '3.1.0' },
+    );
+    const state = createState({
+      containers: [makeBaseContainer({ id: 'targeted', name: 'targeted', newTag: null })],
+    });
+
+    expect(state.recentUpdates.value).toEqual([expect.objectContaining({ newVer: '3.1.0' })]);
+  });
+
   it('maps mature-only suppressed updates to maturity-blocked status', () => {
     const state = createState({
       containers: [

@@ -335,6 +335,7 @@ interface AgentUpdateOperationChangedPayload {
   phase?: ContainerUpdateOperationPhase;
   fromVersion?: string;
   toVersion?: string;
+  lastError?: string;
   container?: Record<string, unknown>;
 }
 
@@ -2127,13 +2128,7 @@ export class AgentClient {
         );
         const payload = this.parseAgentUpdateOperationChangedPayload(response.data);
         if (payload && isTerminalContainerUpdateOperationStatus(payload.status)) {
-          this.markAgentOperationTerminal({
-            ...payload,
-            status: payload.status,
-            ...(toOptionalString(response.data.lastError) !== undefined
-              ? { lastError: toOptionalString(response.data.lastError) }
-              : {}),
-          });
+          this.markAgentOperationTerminal({ ...payload, status: payload.status });
         }
       } catch (error: unknown) {
         if (getErrorStatusCode(error) === 404) {
@@ -2327,6 +2322,9 @@ export class AgentClient {
       if (this.stopped || this.activeSseStream !== stream) {
         return;
       }
+      // Heartbeats and events both count as a sign of life. In memory only, so
+      // nothing is emitted or stored per heartbeat.
+      this.info.lastSeen = new Date().toISOString();
       const decodedChunk = decoder.write(chunk);
       if (!decodedChunk) {
         return;
@@ -2912,6 +2910,10 @@ export class AgentClient {
         : {}),
       ...(toOptionalString(payload.toVersion) !== undefined
         ? { toVersion: toOptionalString(payload.toVersion) }
+        : {}),
+      // Why it ended: the lifecycle event that also says so can arrive after the row is closed.
+      ...(toOptionalString(payload.lastError) !== undefined
+        ? { lastError: toOptionalString(payload.lastError) }
         : {}),
       /* v8 ignore next 3 -- container object payloads are optional agent event metadata. */
       ...(toOptionalRecord(payload.container) !== undefined
@@ -3792,7 +3794,13 @@ export class AgentClient {
 
   async getContainerLogs(
     containerId: string,
-    options: { tail: number; since: number; timestamps: boolean },
+    options: {
+      tail: number;
+      since: number;
+      timestamps: boolean;
+      stdout?: boolean;
+      stderr?: boolean;
+    },
   ) {
     if (this.edgeAdapter) {
       // Punch-list #5 (resolved): forward `timestamps` over the edge path so a
@@ -3806,10 +3814,14 @@ export class AgentClient {
         tail: options.tail,
         since: String(options.since),
         timestamps: options.timestamps,
+        stdout: options.stdout,
+        stderr: options.stderr,
       });
     }
     try {
-      const target = `/api/containers/${encodeURIComponent(containerId)}/logs?tail=${options.tail}&since=${options.since}&timestamps=${options.timestamps}`;
+      // Both streams are the agent's default, so only a stream left out is sent.
+      const streamFilters = `${options.stdout === false ? '&stdout=false' : ''}${options.stderr === false ? '&stderr=false' : ''}`;
+      const target = `/api/containers/${encodeURIComponent(containerId)}/logs?tail=${options.tail}&since=${options.since}&timestamps=${options.timestamps}${streamFilters}`;
       const response = await axios.get(
         `${this.baseUrl}${target}`,
         this.buildRequestConfig('GET', target),

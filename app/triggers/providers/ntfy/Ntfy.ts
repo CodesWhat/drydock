@@ -14,7 +14,7 @@ import { renderSimple } from '../trigger-expression-parser.js';
  * Derived from the notification rule ids the base `Trigger` class dispatches
  * (`update-available`, `update-applied`, `update-failed`, `security-alert`,
  * `container-unhealthy`, `maturity-cleared`, `agent-disconnect`,
- * `agent-reconnect`), stripped of hyphens so each is a single flat env-var
+ * `agent-reconnect`, `gpu-threshold`), stripped of hyphens so each is a single flat env-var
  * segment (`DD_..._TOPICS_UPDATEAVAILABLE` unambiguously maps to
  * `topics.updateavailable`; a hyphen would collide with the underscore used
  * to flatten nested configuration).
@@ -28,6 +28,7 @@ const NTFY_EVENT_KEYS = [
   'maturitycleared',
   'agentdisconnect',
   'agentreconnect',
+  'gputhreshold',
 ] as const;
 type NtfyEventKey = (typeof NTFY_EVENT_KEYS)[number];
 
@@ -121,26 +122,16 @@ class Ntfy extends Trigger<NtfyConfiguration> {
         .default('https://ntfy.sh'),
       topic: this.joi.string(),
       priority: this.joi.number().integer().min(0).max(5),
-      topics: this.joi.object().keys({
-        updateavailable: this.joi.string(),
-        updateapplied: this.joi.string(),
-        updatefailed: this.joi.string(),
-        securityalert: this.joi.string(),
-        containerunhealthy: this.joi.string(),
-        maturitycleared: this.joi.string(),
-        agentdisconnect: this.joi.string(),
-        agentreconnect: this.joi.string(),
-      }),
-      priorities: this.joi.object().keys({
-        updateavailable: this.joi.number().integer().min(0).max(5),
-        updateapplied: this.joi.number().integer().min(0).max(5),
-        updatefailed: this.joi.number().integer().min(0).max(5),
-        securityalert: this.joi.number().integer().min(0).max(5),
-        containerunhealthy: this.joi.number().integer().min(0).max(5),
-        maturitycleared: this.joi.number().integer().min(0).max(5),
-        agentdisconnect: this.joi.number().integer().min(0).max(5),
-        agentreconnect: this.joi.number().integer().min(0).max(5),
-      }),
+      topics: this.joi
+        .object()
+        .keys(Object.fromEntries(NTFY_EVENT_KEYS.map((key) => [key, this.joi.string()]))),
+      priorities: this.joi
+        .object()
+        .keys(
+          Object.fromEntries(
+            NTFY_EVENT_KEYS.map((key) => [key, this.joi.number().integer().min(0).max(5)]),
+          ),
+        ),
       actions: this.joi
         .array()
         .max(3)

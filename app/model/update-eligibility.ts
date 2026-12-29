@@ -469,24 +469,30 @@ export function computeUpdateEligibility(
   // container was rolled back and the candidate image target is unchanged. This prevents
   // the user from immediately re-triggering the same broken update.
   //
-  // The block is scoped to the strongest candidate identity available: digest
-  // when present, otherwise tag. A different candidate target (e.g. a newer
-  // release) is never blocked. The operator can also opt out via
+  // Digests decide when the record and the candidate both have one, so the same
+  // image under a new tag stays blocked and a repaired tag doesn't. Otherwise the
+  // tag does, and only for a tag update, so a rolled-back `latest` doesn't block
+  // every later digest. A different candidate target (e.g. a
+  // newer release) is never blocked. The operator can also opt out via
   // dd.update.rollback-gate=off.
   if (container.updateRollback) {
+    const { targetDigest, targetTag } = container.updateRollback;
+    const { result, image } = container;
     // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
-    const candidateTarget = container.result?.digest ?? container.result?.tag;
+    const candidateDigests = [result?.digest, result?.indexDigest].filter(Boolean);
+    // A tag cannot contain a colon.
+    const digestsComparable = targetDigest.includes(':') && candidateDigests.length > 0;
+    const undoneTag = targetTag ?? targetDigest;
+    const rolledBackCandidate = digestsComparable
+      ? candidateDigests.includes(targetDigest)
+      : targetDigest === (result?.digest ?? result?.tag) ||
+        (undoneTag === result?.tag && result?.tag !== image?.tag?.value);
     const rollbackGateLabelRaw = container.labels?.['dd.update.rollback-gate'];
     const rollbackGateOff =
       typeof rollbackGateLabelRaw === 'string' &&
       rollbackGateLabelRaw.trim().toLowerCase() === 'off';
 
-    if (
-      !rollbackGateOff &&
-      // Stryker disable next-line ConditionalExpression: a candidate that passed `hasRawTagOrDigestUpdate` always carries a tag or digest, so `candidateTarget` is never undefined here.
-      candidateTarget !== undefined &&
-      candidateTarget === container.updateRollback.targetDigest
-    ) {
+    if (!rollbackGateOff && rolledBackCandidate) {
       blockers.push(
         makeBlocker({
           reason: 'last-update-rolled-back',

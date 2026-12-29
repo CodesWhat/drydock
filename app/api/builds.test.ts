@@ -58,13 +58,20 @@ function createManager() {
     tag: vi.fn(async () => undefined),
     rebuild: vi.fn(async () => ({ id: 'b2' })),
     remove: vi.fn(),
+    recreate: vi.fn(async () => [
+      { containerId: 'c1', name: 'web', operationId: 'op-1' },
+      { containerId: 'c2', name: 'db', error: 'Update mode is notify' },
+    ]),
   };
 }
 
 beforeEach(async () => {
   mocks.role = 'admin';
   mocks.manager = createManager();
-  mocks.configuration.mockReturnValue({ feature: { imagebuilds: true }, imagebuilds: {} });
+  mocks.configuration.mockReturnValue({
+    feature: { imagebuilds: true, containeractions: true },
+    imagebuilds: {},
+  });
   mocks.stream.mockImplementation((_req, res) => res.status(200).end('stream'));
   principal = { kind: 'session', username: 'ann' };
   const app = express();
@@ -101,6 +108,7 @@ const ROUTES: [string, string][] = [
   ['GET', '/b1/log/stream'],
   ['POST', '/b1/cancel'],
   ['POST', '/b1/push'],
+  ['POST', '/b1/recreate'],
   ['POST', '/b1/tag'],
   ['POST', '/b1/rebuild'],
   ['DELETE', '/b1'],
@@ -175,6 +183,58 @@ describe('routes', () => {
     );
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     await expect(response.text()).resolves.toBe('<script>\n');
+  });
+
+  const recreateBody = {
+    imageId: `sha256:${'a'.repeat(64)}`,
+    containers: ['b'.repeat(64)],
+  };
+
+  test('refuses a recreation while container actions are disabled', async () => {
+    mocks.configuration.mockReturnValue({
+      feature: { imagebuilds: true, containeractions: false },
+      imagebuilds: {},
+    });
+
+    const refused = await call('POST', '/b1/recreate', recreateBody);
+
+    expect(refused.status).toBe(403);
+    await expect(refused.json()).resolves.toMatchObject({
+      error: 'Container actions are disabled',
+    });
+    expect(mocks.manager.recreate).not.toHaveBeenCalled();
+  });
+
+  test('recreates the confirmed containers as the signed-in user, one result each', async () => {
+    const accepted = await call('POST', '/b1/recreate', recreateBody);
+
+    expect(accepted.status).toBe(202);
+    await expect(accepted.json()).resolves.toEqual({
+      data: [
+        { containerId: 'c1', name: 'web', operationId: 'op-1' },
+        { containerId: 'c2', name: 'db', error: 'Update mode is notify' },
+      ],
+    });
+    expect(mocks.manager.recreate).toHaveBeenCalledWith('b1', recreateBody, 'ann');
+  });
+
+  test('answers 409 when every container is rejected', async () => {
+    mocks.manager.recreate.mockResolvedValue([
+      { containerId: 'c1', name: 'web', error: 'Update mode is notify' },
+      { containerId: 'c2', name: 'db', error: 'Another reason' },
+    ]);
+
+    const rejected = await call('POST', '/b1/recreate', recreateBody);
+
+    expect(rejected.status).toBe(409);
+    await expect(rejected.json()).resolves.toMatchObject({ error: 'Update mode is notify' });
+  });
+
+  test('refuses a recreate request that names an image reference', async () => {
+    const response = await call('POST', '/b1/recreate', { ...recreateBody, image: 'me/app:1' });
+
+    expect(response.status).toBe(400);
+    expect(mocks.manager.recreate).not.toHaveBeenCalled();
   });
 
   test('starts, cancels, pushes, tags, rebuilds and removes as the signed-in user', async () => {

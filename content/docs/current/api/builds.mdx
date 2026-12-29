@@ -38,6 +38,7 @@ All paths are under `/api/v1/builds`.
 | `POST /{id}/push` | Push the built image (`202`) |
 | `POST /{id}/tag` | Finish a build whose tag had moved |
 | `POST /{id}/rebuild` | Build again from the stored source (`202`) |
+| `POST /{id}/recreate` | Recreate selected containers from the built image (`202`) |
 | `DELETE /{id}` | Remove the record. The image stays |
 
 ## Start a build
@@ -94,6 +95,32 @@ The destination is the registry's own host, under its configured path or namespa
 
 If a push is interrupted, the registry may or may not have the image. Drydock never repeats it by itself.
 
+## Recreate containers
+
+Building never restarts anything by itself. To put a finished image into service, name the containers:
+
+```json
+{ "imageId": "sha256:...", "containers": ["<container id>"] }
+```
+
+`imageId` is the build's image ID as you confirmed it, and `containers` takes 1 to 100 full container IDs. Drydock never takes an image reference here. Each container has to be running the image it had under the build's tag, and the tag has to still point at the built image. If any one of them doesn't, the request is refused before anything restarts. With `DD_SERVER_FEATURE_CONTAINERACTIONS=false` the request gets the same `403` an update does.
+
+After that, each container goes through the gates a manual update does: update mode, action include and exclude rules, hooks, and the security gate on the exact built image. The `202` answer has one `operationId` or `error` per container, and `409` means none were accepted. If a selected container is refused, the selected containers that depend on it are refused too. Update mode, group policy, action rules and blockers are checked again when a queued recreation starts, and once more right before the old container is replaced. One that's no longer allowed, or whose action settings were reloaded, fails and leaves the old container running. Follow each operation like any update. A recreation that's still queued when Drydock restarts is closed as failed and isn't replayed.
+
+A security blocker from an earlier scan is set aside only when the built image is going to be scanned. If scanning or the security gate is off for the container, the blocker holds, the same as for a manual update. Once a blocker is set aside, the built image has to pass a scan: an unavailable scanner fails the recreation even with `DD_SECURITY_AVAILABILITY_POLICY=warn`.
+
+Whether Drydock waits for a healthy status depends on the `HEALTHCHECK` of the new container, so one that the build adds is enforced. Without a `HEALTHCHECK`, the new container is only checked for an immediate exit, 2 seconds after it starts, which is the same limit ordinary updates have. One that exits after that, say at 3 seconds, is still reported as succeeded. Set `DD_UPDATE_POST_START_LIVENESS_GRACE_MS` to wait longer. See [Post-start liveness check](/docs/configuration/actions#post-start-liveness-check).
+
+A container that uses another container's network, PID or IPC namespace (`container:<owner>`) is recreated as an ordinary update would: the replacement joins the same owner, and the owner isn't restarted. Keep the owner running. If it's stopped, the replacement can't start, and the old container may not restart either. The refusal below is for the other direction, a container that others borrow from.
+
+A container in the host's UTS namespace (`--uts=host`) has the host's name, which doesn't say which container it is. Drydock recreates one only when it can find itself, by container ID, in a different container on the build host. Otherwise it refuses, including when the build host doesn't run Drydock or Drydock has a custom hostname.
+
+Operation history, the audit log and rollback notifications name the two images by short ID (`sha256:` and 12 characters) where an update shows tags.
+
+A local image has no registry signature or digest, so a container that requires signature verification, or is set to update only to mature releases, is refused. When the old image came from a registry, Drydock keeps it as a rollback backup. When it didn't, there's no backup entry to roll back to later, but a replacement that fails to start is still swapped back for the old container. A rollback watch can't work without that backup, so such a container is refused if `dd.rollback.auto` or `dd.rollback.liveness` is configured for it, by label or by setting. Set `dd.rollback.auto=false` or `dd.rollback.liveness=0` on the container to recreate it without the watch. If a watch can't be started after the new container is in place, the recreation still succeeds and the Drydock log says so.
+
+Not supported: Compose and Swarm containers, auto-remove containers, containers on agents, containers whose network, PID or IPC namespace or volumes another container borrows, Drydock and its supporting infrastructure, host-UTS containers Drydock can't tell apart from itself, and containers updated by anything other than a native Docker action.
+
 ## Base images and rebuilds
 
 A build records the external `FROM` and `COPY --from` images it used in `bases`, with their digests when known. After each watcher scan, Drydock checks the newest successful build of every tag and sets `changed` when a base tag now points somewhere else. Nothing rebuilds by itself.
@@ -114,7 +141,7 @@ Each event's `id` is the build's sequence number. Reconnect with `Last-Event-ID`
 | `dd:heartbeat` | `{}` |
 | `end` | `{ kind, id, status }`. The stream closes |
 
-A session may have 4 logs open, 20 across all sessions.
+A session may have 4 logs open, 20 across all sessions. More answers `429`.
 
 ## Log limits
 

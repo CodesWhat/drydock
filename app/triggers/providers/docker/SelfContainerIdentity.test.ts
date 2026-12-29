@@ -312,3 +312,26 @@ describe('probeSelfContainerIdentity', () => {
     });
   });
 });
+
+describe('identity reads that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test.each([
+    ['listing', { listContainers: stalled, getContainer: vi.fn() }],
+    [
+      'inspect',
+      {
+        listContainers: vi.fn().mockResolvedValue([{ Id: 'aaaaaaaaaaaa1111' }]),
+        getContainer: () => ({ inspect: stalled }),
+      },
+    ],
+  ])('leaves the identity unknown after a stalled %s', async (_read, dockerApi) => {
+    const probe = probeSelfContainerIdentity(dockerApi as never, 'custom-host');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(probe).resolves.toEqual({ status: 'unknown' });
+  });
+});

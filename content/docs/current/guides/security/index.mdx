@@ -1,6 +1,6 @@
 ---
 title: "Security Hardening Guide"
-description: "A walkthrough for securing your Drydock deployment — from Docker socket isolation to vulnerability scanning, image signatures, and secret management."
+description: "A walkthrough for securing your Drydock deployment, from Docker socket isolation to vulnerability scanning, image signatures, and secret management."
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
@@ -18,7 +18,7 @@ Before you run Drydock, verify the image or archive you downloaded. See [Verify 
 
 ## Isolate the Docker socket
 
-The Docker socket gives full control over the host's containers. Never mount it directly in production — use a socket proxy to expose only the API endpoints Drydock needs.
+The Docker socket gives full control over the host's containers. Never mount it directly in production. Use a socket proxy to expose only the API endpoints Drydock needs.
 
 <Tabs items={["Tecnativa", "sockguard"]}>
 <Tab value="Tecnativa">
@@ -56,7 +56,7 @@ services:
       - DD_WATCHER_LOCAL_PORT=2375
 ```
 
-The proxy's environment variables (`CONTAINERS=1`, `EVENTS=1`, etc.) are the security boundary — they control which Docker API endpoints are forwarded. Everything else is blocked.
+The proxy's environment variables (`CONTAINERS=1`, `EVENTS=1`, etc.) are the security boundary. They control which Docker API endpoints are forwarded. Everything else is blocked.
 
 The socket proxy can use infrastructure self-update because its own container mounts the Docker socket directly. The helper uses that target-container bind for the replacement; Drydock itself does not need a direct socket mount for this proxy-based setup.
 
@@ -93,9 +93,9 @@ Set `DOCKER_SOCK_GID` with `export DOCKER_SOCK_GID=$(stat -c '%g' /var/run/docke
 
 For the Drydock-specific config, read-only versus update access and migrating from Tecnativa, see [Running Behind a Socket Proxy](/docs/guides/socket-proxy).
 
-The preset's allow-rules are the security boundary, in the same spirit as the proxy's environment flags — everything not explicitly allowed is denied.
+The preset's allow-rules are the security boundary, in the same spirit as the proxy's environment flags. Everything not explicitly allowed is denied.
 
-sockguard also ships a separate [`portwing-with-exec.yaml`](https://github.com/CodesWhat/sockguard/blob/dev/v1.5/app/configs/portwing-with-exec.yaml) preset for deployments that need remote exec through the Edge agent (see the [exec session protocol](/docs/api/portwing#exec-session-protocol)). To activate it, replace the preset file the compose example mounts (swap `sockguard.yaml` for a copy of `portwing-with-exec.yaml`, or point the sockguard service's config mount at it) and restart sockguard — merely having the file present changes nothing, and the default preset above denies all exec. Exec authorization — privileged/root escalation and per-command allowlisting — is enforced by sockguard's exec policy, not by drydock.
+sockguard also ships a separate [`portwing-with-exec.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/portwing-with-exec.yaml) preset for deployments that need remote exec through the Edge agent (see the [exec session protocol](/docs/api/portwing#exec-session-protocol)). To activate it, replace the preset file the compose example mounts (swap `sockguard.yaml` for a copy of `portwing-with-exec.yaml`, or point the sockguard service's config mount at it) and restart sockguard. Merely having the file present changes nothing, and the default preset above denies all exec. Exec authorization, including privileged/root escalation and per-command allowlisting, is enforced by sockguard's exec policy, not by drydock.
 
 </Tab>
 </Tabs>
@@ -109,7 +109,7 @@ For remote Docker APIs that require basic, bearer, or OIDC auth, use HTTPS or mT
 
 ## Require authentication
 
-Since v1.4.0, authentication is required by default. Fresh installs require authentication configuration before access unless anonymous access is explicitly confirmed with `DD_ANONYMOUS_AUTH_CONFIRM=true`. Upgrades behave identically to fresh installs — an existing anonymous instance also fails closed — every API request returns `401` — unless `DD_ANONYMOUS_AUTH_CONFIRM=true` is set or authentication is configured.
+Since v1.4.0, authentication is required by default. Fresh installs require authentication configuration before access unless anonymous access is explicitly confirmed with `DD_ANONYMOUS_AUTH_CONFIRM=true`. Upgrades behave identically to fresh installs. An existing anonymous instance also fails closed, and every API request returns `401`, unless `DD_ANONYMOUS_AUTH_CONFIRM=true` is set or authentication is configured.
 
 <Tabs items={["Basic Auth", "OIDC (SSO)"]}>
 <Tab value="Basic Auth">
@@ -231,7 +231,7 @@ environment:
   - DD_SECURITY_BLOCK_SEVERITY=NONE
 ```
 
-Scan results still appear in the UI and audit log — you just won't be blocked from updating.
+Scan results still appear in the UI and audit log. You just won't be blocked from updating.
 
 ### Scheduled background scans
 
@@ -249,7 +249,7 @@ Scheduled scans only route findings through notification triggers when `DD_SECUR
 
 ### Quiet scan notifications with digest mode
 
-On a large inventory, a single scheduled scan that surfaces 40 vulnerable containers used to fire 40 separate emails — one per container. Since v1.5.0-rc.10, each scan cycle (scheduled cron, on-demand single, or the new bulk `POST /api/v1/containers/scan-all` endpoint) carries a stable `cycleId`, and triggers can deliver one digest per cycle instead of one per container.
+On a large inventory, a single scheduled scan that surfaces 40 vulnerable containers used to fire 40 separate emails, one per container. Since v1.5.0-rc.10, each scan cycle (scheduled cron, on-demand single, or the new bulk `POST /api/v1/containers/scan-all` endpoint) carries a stable `cycleId`, and triggers can deliver one digest per cycle instead of one per container.
 
 Configure any notification trigger with `SECURITYMODE=digest` to receive one summary email per scan cycle:
 
@@ -263,7 +263,7 @@ environment:
   - DD_NOTIFICATION_SMTP_GMAIL_SECURITYMODE=digest
 ```
 
-The digest fires once per scan cycle, grouped by severity (critical → high → medium → low → unknown). Cycles with zero findings never emit — `once=true` per-channel dedup (tracked independently of update notifications) stops a digest from re-sending for the same set of findings across cycles. The UI **Scan All** button now issues one server-side bulk scan that produces a single digest per click instead of N per-container HTTP calls.
+The digest fires once per scan cycle, grouped by severity (critical → high → medium → low → unknown). Cycles with zero findings never emit, and `once=true` per-channel dedup (tracked independently of update notifications) stops a digest from re-sending for the same set of findings across cycles. The UI **Scan All** button now issues one server-side bulk scan that produces a single digest per click instead of N per-container HTTP calls.
 
 The `SECURITYMODE` setting is independent of the update-notification `MODE`. A trigger can combine, for example, `MODE=batch` (one update email per scan cycle) with `SECURITYMODE=digest` (one security email per scan cycle).
 
@@ -298,7 +298,7 @@ Require that candidate images are signed before updates proceed. Unsigned or tam
 <Tabs items={["Keyless (Sigstore)", "Key-based"]}>
 <Tab value="Keyless (Sigstore)">
 
-Verify against Sigstore's public transparency log — no keys to manage:
+Verify against Sigstore's public transparency log, with no keys to manage:
 
 ```yaml
 environment:
@@ -342,10 +342,10 @@ environment:
 
 SBOMs are generated during scanning and available via:
 
-- **UI:** Open the Security detail panel → click **Download SBOM**
+- **UI:** Open the Security detail panel and click **Download** in the SBOM section
 - **API:** `GET /api/v1/containers/:id/sbom?format=spdx-json`
 
-Both [SPDX](https://spdx.dev/) and [CycloneDX](https://cyclonedx.org/) formats are supported — use whichever your compliance tooling expects.
+Both [SPDX](https://spdx.dev/) and [CycloneDX](https://cyclonedx.org/) formats are supported. Use whichever your compliance tooling expects.
 
 **Docs:** [SBOM reference](/docs/configuration/security#sbom-generation)
 
@@ -360,9 +360,9 @@ Scan results can be exported as CSV or JSON for sharing with upstream image main
 
 1. Open the Security detail panel for any container
 2. Select **CSV** or **JSON** from the export dropdown
-3. Click **Download Report**
+3. Click **Download report**
 
-The CSV includes columns for ID, Severity, Package, Version, Fixed In, Title, Target, and URL — suitable for opening in a spreadsheet or importing into Jira, Linear, GitHub Issues, etc.
+The CSV includes columns for ID, Severity, Package, Version, Fixed In, Title, Target, and URL, so you can open it in a spreadsheet or import it into Jira, Linear, GitHub Issues, etc.
 
 ### From the API
 
@@ -379,7 +379,7 @@ curl -s "http://drydock:3000/api/v1/containers/security/vulnerabilities?limit=10
 1. Run an on-demand scan from the Security view
 2. Export the vulnerability report as CSV
 3. Share it with the image maintainer along with the current and fixed-in versions
-4. Track remediation — re-scan after the maintainer publishes a patched image
+4. Track remediation and re-scan after the maintainer publishes a patched image
 
 </Step>
 <Step>
@@ -393,7 +393,7 @@ environment:
   - DD_SERVER_TRUSTPROXY=1
 ```
 
-Your proxy must forward `X-Forwarded-Proto` — most do this by default. Without it, Drydock sees `http://` internally while your browser sends `https://` origins, causing CSRF 403 errors.
+Your proxy must forward `X-Forwarded-Proto`. Most do this by default. Without it, Drydock sees `http://` internally while your browser sends `https://` origins, causing CSRF 403 errors.
 
 **Docs:** [Reverse proxy setup](/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy) | [Server configuration](/docs/configuration/server)
 
@@ -402,7 +402,7 @@ Your proxy must forward `X-Forwarded-Proto` — most do this by default. Without
 
 ## Complete hardened example
 
-Putting it all together — socket proxy, auth, scanning, signatures, SBOM, scheduled scans, and secret management:
+Putting it all together: socket proxy, auth, scanning, signatures, SBOM, scheduled scans, and secret management:
 
 ```yaml
 services:
@@ -475,15 +475,15 @@ Use this checklist to verify your deployment covers each layer:
 
 | Layer | What to check | Reference |
 | --- | --- | --- |
-| Socket isolation | Using socket proxy, remote mTLS, rootless Docker, or rootless Podman — not a direct host Docker socket mount | [Watchers](/docs/configuration/watchers#docker-socket-security) |
+| Socket isolation | Using socket proxy, remote mTLS, rootless Docker, or rootless Podman, not a direct host Docker socket mount | [Watchers](/docs/configuration/watchers#docker-socket-security) |
 | Remote watcher auth | `DD_WATCHER_{name}_AUTH_*` credentials stay on HTTPS/mTLS watchers; `AUTH_INSECURE=true` is avoided except as a temporary trusted-network exception | [Remote watcher auth](/docs/configuration/watchers#watch-a-remote-docker-host-behind-https-with-oidc-auth) |
 | Podman | Direct rootless Podman socket mounts are preferred first; socket proxy/TCP Podman paths depend on Podman's Docker-compatible HTTP API | [Podman Quick Start](/docs/configuration/watchers#podman-quick-start) |
 | Authentication | Basic Auth or OIDC configured and enforced | [Authentication](/docs/configuration/authentications) |
-| Secret management | All credentials use `__FILE` or Docker secrets — none in compose files | [Configuration](/docs/configuration) |
+| Secret management | All credentials use `__FILE` or Docker secrets, with none in compose files | [Configuration](/docs/configuration) |
 | Vulnerability scanning | `DD_SECURITY_SCANNER=grype` set, blocking severities configured | [Update Bouncer](/docs/configuration/security) |
 | Scheduled scans | `DD_SECURITY_SCAN_CRON` set for regular background scanning | [Update Bouncer](/docs/configuration/security#scheduled-scanning) |
 | Signature verification | `DD_SECURITY_VERIFY_SIGNATURES=true` for supply chain integrity | [Update Bouncer](/docs/configuration/security#signature-verification-cosign) |
 | SBOM generation | `DD_SECURITY_SBOM_ENABLED=true` for compliance and auditing | [Update Bouncer](/docs/configuration/security#sbom-generation) |
 | Update authority | Docker triggers and socket-proxy `POST`/`NETWORKS` permissions are enabled only where Drydock should recreate containers | [Docker trigger](/docs/configuration/triggers/docker) |
 | Reverse proxy | `DD_SERVER_TRUSTPROXY` set if behind TLS-terminating proxy | [Server](/docs/configuration/server) |
-| Non-root operation | Default — no `DD_RUN_AS_ROOT` unless break-glass override needed | [FAQ](/docs/faq#socket-permission-errors-eacces) |
+| Non-root operation | Default, with no `DD_RUN_AS_ROOT` unless break-glass override needed | [FAQ](/docs/faq#socket-permission-errors-eacces) |

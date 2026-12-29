@@ -13,6 +13,7 @@ interface ConfirmOptions {
   severity?: 'danger' | 'warn';
   /** Optional docs/help link rendered below the message body. */
   link?: ConfirmDialogLink;
+  gpuContainerId?: string;
   accept?: () => void | Promise<void>;
   reject?: () => void;
 }

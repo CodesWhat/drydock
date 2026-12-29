@@ -95,6 +95,77 @@ function createHelpers(overrides: Record<string, any> = {}) {
   };
 }
 
+test('discovers the configured tag of a locally built replacement even when the daemon records a manifest digest', async () => {
+  vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+  const imageId = `sha256:${'a'.repeat(64)}`;
+  const reference = 'ghcr.io/acme/service:1.2.3';
+  const { watcher, inspectContainer, inspectImage } = createWatcher();
+  inspectContainer.mockResolvedValue({ Config: { Image: imageId } });
+  inspectImage.mockResolvedValue({
+    Id: imageId,
+    RepoTags: ['unrelated/alias:current'],
+    RepoDigests: ['ghcr.io/acme/service@sha256:digest'],
+    Config: { Labels: {} },
+  });
+  const resolveImageName = vi.fn(parseImageName);
+  await addImageDetailsToContainerOrchestration(
+    watcher as any,
+    createDockerSummaryContainer({
+      Image: 'unrelated/alias:current',
+      ImageID: imageId,
+      Labels: { 'dd.runtime.build.image': `${imageId} ${reference}` },
+    }),
+    {},
+    createHelpers({ resolveImageName }) as any,
+  );
+  expect(resolveImageName.mock.calls[0]?.[0]).toBe(reference);
+});
+
+describe.each([
+  ['ghcr.io/acme/service:1.2.3', 'ghcr.io', 'acme/service'],
+  ['acme/service:1.2.3', 'docker.io', 'acme/service'],
+])('an alias cached after a failed inspect of %s', (reference, registryUrl, name) => {
+  test('is replaced by the built reference once an inspect succeeds', async () => {
+    const stored = vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+    vi.spyOn(storeContainer, 'updateContainerFields').mockReturnValue(undefined);
+    const imageId = `sha256:${'a'.repeat(64)}`;
+    const { watcher, inspectContainer, inspectImage } = createWatcher();
+    inspectImage.mockResolvedValue({ Id: imageId, Config: { Labels: {} } });
+    const summary = createDockerSummaryContainer({
+      Image: 'quay.io/acme/alias:9.9.9',
+      ImageID: imageId,
+      Labels: { 'dd.runtime.build.image': `${imageId} ${reference}` },
+    });
+    const helpers = createHelpers({
+      // A known registry, so nothing but the built reference asks for a repair.
+      normalizeContainer: vi.fn((container: any) => ({
+        ...container,
+        image: { ...container.image, registry: { ...container.image.registry, name: 'hub' } },
+      })),
+      resolveImageName: vi.fn(parseImageName),
+      resolveTagName: vi.fn((parsed: { tag: string }) => parsed.tag),
+    });
+    const discover = () =>
+      addImageDetailsToContainerOrchestration(watcher as any, summary, {}, helpers as any);
+
+    inspectContainer.mockRejectedValueOnce(new Error('timeout'));
+    const first = await discover();
+    expect(first.image.name).toBe('acme/alias');
+    stored.mockReturnValue(first);
+    inspectContainer.mockResolvedValue({ Config: { Image: imageId } });
+
+    const repaired = await discover();
+
+    expect(repaired.image).toMatchObject({
+      name,
+      tag: { value: '1.2.3' },
+      registry: { url: registryUrl },
+    });
+    const { image } = repaired;
+    expect((await discover()).image).toBe(image);
+  });
+});
+
 describe('tag-only rollback discovery', () => {
   test.each([
     'current container',

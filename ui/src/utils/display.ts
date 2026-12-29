@@ -30,10 +30,12 @@ export function parseServer(server: string): { name: string; env: string | null 
 
 export function serverBadgeColor(server: string) {
   const { env } = parseServer(server);
-  if (!env) return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
-  if (env.includes('prod')) return { bg: 'var(--dd-success-muted)', text: 'var(--dd-success)' };
-  if (env.includes('staging')) return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' };
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
+  if (!env) return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral-text)' };
+  if (env.includes('prod'))
+    return { bg: 'var(--dd-success-muted)', text: 'var(--dd-success-text)' };
+  if (env.includes('staging'))
+    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)' };
+  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral-text)' };
 }
 
 function parseRegistryHost(registryUrl?: string): string | undefined {
@@ -79,20 +81,20 @@ export function registryColorBg(reg: string) {
 }
 
 export function registryColorText(reg: string) {
-  if (reg === 'dockerhub') return 'var(--dd-info)';
-  if (reg === 'ghcr') return 'var(--dd-alt)';
-  return 'var(--dd-neutral)';
+  if (reg === 'dockerhub') return 'var(--dd-info-text)';
+  if (reg === 'ghcr') return 'var(--dd-alt-text)';
+  return 'var(--dd-neutral-text)';
 }
 
 export function updateKindColor(kind: string | null) {
-  if (kind === 'major') return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger)' };
-  if (kind === 'minor') return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' };
-  if (kind === 'patch') return { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary)' };
-  if (kind === 'digest') return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)' };
+  if (kind === 'major') return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger-text)' };
+  if (kind === 'minor') return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)' };
+  if (kind === 'patch') return { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary-text)' };
+  if (kind === 'digest') return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution-text)' };
   if (kind == null) return { bg: 'transparent', text: 'transparent' };
   // Unrecognized-but-present kind (malformed/future backend data): a visible
   // neutral badge beats a silently invisible one (#display-honesty item 6).
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
+  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral-text)' };
 }
 
 export function maturityColor(maturity: string | null) {
@@ -112,7 +114,7 @@ export function maturityColor(maturity: string | null) {
 }
 
 export function suggestedTagColor() {
-  return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)' };
+  return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt-text)' };
 }
 
 /**
@@ -123,5 +125,5 @@ export function suggestedTagColor() {
  * update-kind badge can legitimately render side by side on the same row.
  */
 export function updateInsightColor() {
-  return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' };
+  return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)' };
 }

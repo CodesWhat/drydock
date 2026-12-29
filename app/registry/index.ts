@@ -4,11 +4,13 @@
 
 import path from 'node:path';
 import * as autohealExecutor from '../autoheal/executor.js';
+import { shutdownGpuMonitoring } from '../gpu/service.js';
 import { shutdownImageBuilds } from '../image-builds/shutdown.js';
 import logger from '../log/index.js';
 import * as maturityScheduler from '../maturity/scheduler.js';
 import { isAgentEnforcedWatcher, setAgentEnforcementResolver } from '../model/label-owned.js';
 import { shutdownKevFeed } from '../security/kev-feed.js';
+import { cancelStaleScanInputFollowUp } from '../security/scan-input-reaper.js';
 import * as securityScheduler from '../security/scheduler.js';
 import { getKey } from '../store/agent-keys.js';
 import * as storeContainer from '../store/container.js';
@@ -1249,7 +1251,9 @@ export async function deregisterObservationOnly() {
 async function shutdown() {
   try {
     securityScheduler.shutdown();
+    cancelStaleScanInputFollowUp();
     shutdownKevFeed();
+    shutdownGpuMonitoring();
     maturityScheduler.shutdown();
     autohealExecutor.shutdown();
     await shutdownImageBuilds();

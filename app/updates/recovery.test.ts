@@ -85,6 +85,28 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
   });
 
+  test('fails a queued recreation from a build instead of replaying it as an update', () => {
+    const container = {
+      id: 'c1',
+      name: 'web',
+      buildRecreate: { buildId: 'build-1', imageId: `sha256:${'a'.repeat(64)}`, tag: 'me/web:1' },
+    };
+    mockListActiveOperations.mockReturnValue([
+      { id: 'op-recreate', status: 'queued', containerId: 'c1', container },
+    ]);
+    mockGetContainer.mockReturnValue({ id: 'c1', name: 'web' });
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 1 });
+
+    expect(mockMarkOperationTerminal).toHaveBeenCalledExactlyOnceWith('op-recreate', {
+      status: 'failed',
+      phase: 'failed',
+      lastError:
+        'Recovery abandoned: a recreation from a build does not continue after a restart. Recreate the container from the build again.',
+    });
+    expect(mockDispatchAcceptedGroups).not.toHaveBeenCalled();
+  });
+
   test('returns no persisted trigger when the trigger registry is undefined', () => {
     mockGetState.mockReturnValue({ trigger: undefined });
 

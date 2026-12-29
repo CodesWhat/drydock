@@ -12,6 +12,7 @@ import type {
   ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
   ContainerUpdateFailedEventPayload,
+  GpuThresholdEventPayload,
   MaturityGateClearedEventPayload,
   SecurityAlertEventPayload,
 } from './index.js';
@@ -40,6 +41,7 @@ function setupAuditSubscriptions(): {
   maturityGateClearedHandler: OrderedEventHandlerFn<MaturityGateClearedEventPayload>;
   containerStateAlertHandler: OrderedEventHandlerFn<ContainerStateAlertEventPayload>;
   agentDisconnectedHandler: OrderedEventHandlerFn<AgentDisconnectedEventPayload>;
+  gpuThresholdHandler: OrderedEventHandlerFn<GpuThresholdEventPayload>;
   containerAddedHandler: (payload: ContainerLifecycleEventPayload) => void;
   containerUpdatedHandler: (payload: ContainerLifecycleEventPayload) => void;
   containerRemovedHandler: (payload: ContainerLifecycleEventPayload) => void;
@@ -52,6 +54,7 @@ function setupAuditSubscriptions(): {
     maturityGateCleared?: OrderedEventHandlerFn<MaturityGateClearedEventPayload>;
     containerStateAlert?: OrderedEventHandlerFn<ContainerStateAlertEventPayload>;
     agentDisconnected?: OrderedEventHandlerFn<AgentDisconnectedEventPayload>;
+    gpuThreshold?: OrderedEventHandlerFn<GpuThresholdEventPayload>;
     containerAdded?: (payload: ContainerLifecycleEventPayload) => void;
     containerUpdated?: (payload: ContainerLifecycleEventPayload) => void;
     containerRemoved?: (payload: ContainerLifecycleEventPayload) => void;
@@ -95,6 +98,9 @@ function setupAuditSubscriptions(): {
     registerAgentDisconnected: registerOrdered<AgentDisconnectedEventPayload>((handler) => {
       handlers.agentDisconnected = handler;
     }),
+    registerGpuThreshold: registerOrdered<GpuThresholdEventPayload>((handler) => {
+      handlers.gpuThreshold = handler;
+    }),
     registerContainerAdded: registerEvent<ContainerLifecycleEventPayload>((handler) => {
       handlers.containerAdded = handler;
     }),
@@ -116,6 +122,7 @@ function setupAuditSubscriptions(): {
     !handlers.maturityGateCleared ||
     !handlers.containerStateAlert ||
     !handlers.agentDisconnected ||
+    !handlers.gpuThreshold ||
     !handlers.containerAdded ||
     !handlers.containerUpdated ||
     !handlers.containerRemoved
@@ -131,6 +138,7 @@ function setupAuditSubscriptions(): {
     maturityGateClearedHandler: handlers.maturityGateCleared,
     containerStateAlertHandler: handlers.containerStateAlert,
     agentDisconnectedHandler: handlers.agentDisconnected,
+    gpuThresholdHandler: handlers.gpuThreshold,
     containerAddedHandler: handlers.containerAdded,
     containerUpdatedHandler: handlers.containerUpdated,
     containerRemovedHandler: handlers.containerRemoved,
@@ -1328,5 +1336,37 @@ describe('audit-subscriptions dedupe windows', () => {
 
     expect(mockInsertAudit).not.toHaveBeenCalled();
     expect(mockInc).not.toHaveBeenCalledWith({ action: 'update-applied' });
+  });
+
+  test.each([
+    ['temperature', 'firing', 'error', 'temperature 91 °C, limit 85 °C, firing'],
+    ['memory', 'recovered', 'info', 'memory 91%, limit 85%, recovered'],
+    ['source', 'firing', 'error', 'source not answering, firing'],
+    ['missing', 'recovered', 'info', 'GPU missing, recovered'],
+  ] as const)('records a GPU %s alert as %s', async (metric, state, status, details) => {
+    const { gpuThresholdHandler } = setupAuditSubscriptions();
+
+    await gpuThresholdHandler({
+      state,
+      metric,
+      gpuId: 'nas:aaa',
+      gpuName: 'GPU 0',
+      host: 'nas',
+      source: 'nas',
+      value: 91,
+      limit: 85,
+      forSeconds: 300,
+      containers: [],
+    });
+
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'gpu-threshold',
+        containerName: 'GPU 0 (nas)',
+        status,
+        details,
+      }),
+    );
+    expect(mockInc).toHaveBeenCalledWith({ action: 'gpu-threshold' });
   });
 });

@@ -1233,7 +1233,7 @@ describe('api/container/bulk-security', () => {
       await waitForCycleComplete(harness.deps);
 
       expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalledWith(
-        expect.objectContaining({ image: `my-registry/test/app@${digest}` }),
+        expect.objectContaining({ image: `my-registry/test/app@${digest}`, background: true }),
       );
       const [[arg]] = harness.storeContainer.updateContainer.mock.calls;
       expect(arg.security.scan.image).toBe('my-registry/test/app:1.2.3');
@@ -1675,6 +1675,7 @@ describe('api/container/bulk-security', () => {
           digest: SHARED_DIGEST,
           image: `my-registry/test/app@${SHARED_DIGEST}`,
           trivyDbUpdatedAt: '2026-04-01T00:00:00.000Z',
+          background: true,
         }),
         86_400_000,
       );

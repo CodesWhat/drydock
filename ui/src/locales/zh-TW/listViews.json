@@ -20,6 +20,7 @@
       "nextPage": "下一頁"
     },
     "emptyFiltered": "沒有稽核記錄匹配您的篩選條件",
+    "emptyUnfiltered": "尚無稽核記錄",
     "systemActor": "系統",
     "exportError": "匯出稽核記錄失敗",
     "export": {
@@ -54,6 +55,7 @@
       "info": "資訊"
     },
     "actions": {
+      "gpu-threshold": "GPU 門檻",
       "webhook-watch": "Webhook 檢查",
       "webhook-watch-container": "Webhook 容器檢查",
       "webhook-update": "Webhook 更新",
@@ -213,6 +215,10 @@
         "name": "容器重新啟動迴圈",
         "description": "受監控的容器反覆當機並重新啟動時"
       },
+      "gpu-threshold": {
+        "name": "GPU 門檻",
+        "description": "GPU 持續超出限制、停止監控或恢復正常時"
+      },
       "auth-abuse": {
         "name": "重複登入失敗",
         "description": "登入失敗導致帳號或來源位址被鎖定時"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "切換通知規則",
     "emptyFiltered": "沒有通知規則匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何通知規則",
     "detail": {
       "ruleStatusLabel": "規則狀態",
       "ruleStatusAriaLabel": "規則狀態",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "按名稱或類型篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有倉庫匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何倉庫",
     "columns": {
       "registry": "倉庫",
       "type": "類型",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "按名稱或地址篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有主機匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何主機",
     "justNow": "剛剛",
     "never": "從未",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有觸發器匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何觸發器",
     "testContainerName": "測試容器",
     "columns": {
       "trigger": "觸發器",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有監視器匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何監視器",
     "columns": {
       "watcher": "監視器",
       "status": "狀態",

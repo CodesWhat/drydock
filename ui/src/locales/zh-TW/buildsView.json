@@ -237,6 +237,22 @@
       "done": "已推送到 {destination}",
       "digest": "摘要",
       "invalid": "輸入儲存庫與標籤，例如 ghcr.io/me/app:1"
+    },
+    "recreate": {
+      "select": "選取 {name}",
+      "button": "重新建立容器：{count}",
+      "title": "要重新建立容器嗎？",
+      "body": "在 {host} 上使用 {tag}（映像檔 {id}）重新建立：{names}。每個容器都會停止後重新啟動。",
+      "accept": "重新建立",
+      "started": "已要求重新建立",
+      "running": "正在重新建立",
+      "done": "完成",
+      "failed": "失敗",
+      "failedWith": "失敗：{error}",
+      "rolledBack": "已回復",
+      "rolledBackWith": "已回復：{error}",
+      "skipped": "已略過",
+      "dryRun": "試執行完成：{name} 未被取代"
     }
   }
 }

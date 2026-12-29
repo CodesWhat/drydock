@@ -3194,12 +3194,14 @@ describe('Container Router', () => {
       });
       getAgent.mockReturnValue(mockAgent);
 
-      const res = await callGetContainerLogs('c1');
+      const res = await callGetContainerLogs('c1', { stdout: 'false' });
 
       expect(mockAgent.getContainerLogs).toHaveBeenCalledWith('c1', {
         tail: 1000,
         since: 0,
         timestamps: true,
+        stdout: false,
+        stderr: true,
       });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.send).toHaveBeenCalledWith('agent logs');

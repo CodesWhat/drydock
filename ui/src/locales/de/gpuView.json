@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPUs",
+    "utilization": "Auslastung",
+    "memory": "VRAM",
+    "temperature": "Temperatur",
+    "junction": "Sperrschichttemperatur",
+    "edge": "Randtemperatur",
+    "power": "Leistung",
+    "encoder": "Encoder",
+    "decoder": "Decoder",
+    "notReported": "Nicht gemeldet",
+    "overLimit": "Über dem Grenzwert",
+    "overCount": "{count} von {total} über einem Grenzwert",
+    "withinLimits": "Alle innerhalb der Grenzwerte",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "Mit {count} weiteren Containern geteilt",
+    "holding": "Belegt {memory} GPU-Speicher",
+    "restartFreesMemory": "Ein Neustart oder Update gibt diesen Speicher frei.",
+    "peak": "24-h-Spitze {value}, {time}",
+    "lastReading": "Letzter Messwert {time}",
+    "missing": "GPU fehlt im Exporter",
+    "historyRange": "Zeitraum des GPU-Verlaufs",
+    "thisContainer": "Dieser Container",
+    "other": "Sonstige",
+    "free": "Frei",
+    "setupGuide": "GPU-Einrichtung",
+    "loadFailed": "GPU-Messwerte konnten nicht geladen werden",
+    "sources": "GPU-Exporter",
+    "sourceError": "Exporter nicht erreichbar",
+    "checkSource": "Quelle prüfen",
+    "sourceHelp": "Exporter und Verbindung zu Drydock prüfen.",
+    "noDevices": "Keine GPUs in der Exporterausgabe gefunden",
+    "found": "{count} GPUs gefunden",
+    "matched": "{count} Container zugeordnet",
+    "notMatched": "{count} nicht zugeordnet",
+    "updated": "Aktualisiert {time}",
+    "unmatched": {
+      "no-source": "Für diesen Host ist kein GPU-Exporter konfiguriert",
+      "unidentified": "Die GPU-Zuweisung identifiziert kein Gerät",
+      "not-reported": "Der Exporter hat die zugewiesene GPU nicht gemeldet"
+    },
+    "range": {
+      "1h": "1 Std.",
+      "24h": "24 Std."
+    }
+  }
+}

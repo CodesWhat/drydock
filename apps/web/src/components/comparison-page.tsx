@@ -37,6 +37,7 @@ type Props = {
   highlights: Highlight[];
   migrationTitle: string;
   migrationDescription: string;
+  checked: { label: string; href: string };
   jsonLd: Record<string, unknown>;
 };
 
@@ -57,6 +58,7 @@ export function ComparisonPage({
   highlights,
   migrationTitle,
   migrationDescription,
+  checked,
   jsonLd,
 }: Props) {
   return (
@@ -161,6 +163,18 @@ export function ComparisonPage({
                 </tbody>
               </table>
             </section>
+            <p className="mt-3 text-xs text-[var(--tx-sec)]">
+              Checked against{" "}
+              <a
+                href={checked.href}
+                className="underline"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {checked.label}
+              </a>
+              , December 2026.
+            </p>
           </div>
         </section>
 
@@ -183,7 +197,7 @@ export function ComparisonPage({
                     <DockerRunSnippet
                       contentClassName="pt-4 pb-4"
                       iconClassName="h-3.5 w-3.5"
-                      headerClassName="mb-2 flex items-center gap-2 text-[var(--tx-sec)]"
+                      headerClassName="mb-2 flex items-center gap-2 text-neutral-400"
                       label="Quick start"
                     />
                   </div>
@@ -201,7 +215,7 @@ export function ComparisonPage({
                 Key Differentiators
               </h2>
               <p className="mx-auto max-w-2xl text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-                What we built that {competitorName} doesn't cover.
+                Where Drydock differs from {competitorName}.
               </p>
             </div>
 
@@ -237,7 +251,7 @@ export function ComparisonPage({
               {`Ready to try ${SITE_CONFIG.name}?`}
             </h2>
             <p className="mb-8 text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-              No SaaS subscription, no data sent off your host, and we ship updates fast.
+              No SaaS subscription and no account.
             </p>
 
             <CtaButtons placement="comparison" />

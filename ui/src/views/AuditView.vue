@@ -31,6 +31,7 @@ const actionTypes = [
   'container-update',
   'security-alert',
   'agent-disconnect',
+  'gpu-threshold',
   'container-added',
   'container-removed',
   'rollback',
@@ -666,9 +667,9 @@ onUnmounted(() => {
         <time :datetime="row.timestamp" class="whitespace-normal text-2xs tabular-nums dd-text-secondary">{{ formatTimestamp(row.timestamp) }}</time>
       </template>
       <template #cell-action="{ row }">
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 items-center gap-2">
           <AppIcon :name="actionIcon(row.action)" :size="12" class="dd-text-secondary shrink-0" />
-          <span class="font-medium text-2xs-plus dd-text">{{ actionLabel(row.action, { t, te }) }}</span>
+          <span class="min-w-0 truncate font-medium text-2xs-plus dd-text" data-test="audit-event-label" :title="actionLabel(row.action, { t, te })">{{ actionLabel(row.action, { t, te }) }}</span>
         </div>
       </template>
       <template #cell-actor="{ row }">
@@ -697,7 +698,7 @@ onUnmounted(() => {
         >
           {{ row.fromVersion }}{{ row.fromVersion && row.toVersion ? ' → ' : '' }}{{ row.toVersion }}
         </span>
-        <span v-else-if="row.details" class="text-2xs dd-text-muted truncate max-w-[200px] inline-block">{{ row.details }}</span>
+        <span v-else-if="row.details" class="block max-w-full truncate text-2xs dd-text-muted" v-tooltip.top="row.details">{{ row.details }}</span>
         <span v-else class="dd-text-muted">—</span>
       </template>
       <template #card="{ row }">
@@ -746,7 +747,7 @@ onUnmounted(() => {
     <EmptyState
       v-if="filteredEntries.length === 0 && !loading && !loadFailed && !dateRangeInvalid"
       icon="audit"
-      :message="t('auditView.emptyFiltered')"
+      :message="activeFilterCount > 0 ? t('auditView.emptyFiltered') : t('auditView.emptyUnfiltered')"
       :show-clear="activeFilterCount > 0"
       @clear="clearFilters"
     />

@@ -25,7 +25,8 @@
     "hostError": "Không thể liệt kê image trên {host}: {message}",
     "empty": {
       "title": "Không có image",
-      "description": "Không có image nào khớp với bộ lọc hiện tại."
+      "description": "Không có image nào khớp với bộ lọc hiện tại.",
+      "none": "Chưa có image nào"
     },
     "prune": {
       "previewLoadFailed": "Không thể tải bản xem trước dọn dẹp",

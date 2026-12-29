@@ -45,7 +45,7 @@
       "username": "使用者名稱",
       "usernameHint": "1 到 64 個字元：字母 (A-Z, a-z)、數字以及 . _ {'@'} -",
       "password": "密碼",
-      "passwordHint": "12 到 1024 個字元，不可包含冒號",
+      "passwordHint": "12 到 1024 個字元",
       "role": "角色",
       "submit": "建立",
       "resetTitle": "重設 {name} 的密碼",

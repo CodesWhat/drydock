@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { triggerManualWatch } from './manual-watch.js';
+import { getTagSuggestionGeneration } from './tag-suggestion-refresh.js';
 import { markScanIncomplete } from './watch-outcome.js';
 
 describe('triggerManualWatch', () => {
@@ -43,6 +44,17 @@ describe('triggerManualWatch', () => {
     const result = await triggerManualWatch(watcher, 'agent-poll');
 
     expect(result).toStrictEqual({ reports, coalesced: true });
+  });
+});
+
+describe('triggerManualWatch tag suggestions', () => {
+  test('asks for fresh tag suggestions before the scan starts', async () => {
+    const before = getTagSuggestionGeneration();
+    const watch = vi.fn(async () => getTagSuggestionGeneration());
+
+    const result = await triggerManualWatch({ watch }, 'api');
+
+    expect(result.reports).toBe(before + 1);
   });
 });
 

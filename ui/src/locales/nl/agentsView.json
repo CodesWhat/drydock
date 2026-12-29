@@ -10,6 +10,7 @@
       "filterPlaceholder": "Filter op naam...",
       "clearFilter": "Wissen",
       "emptyFiltered": "Er zijn geen agenten die overeenkomen met uw filters",
+      "emptyUnfiltered": "Nog geen agenten geconfigureerd",
       "loadError": "Kan agenten niet laden",
       "status": {
         "connected": "Verbonden",

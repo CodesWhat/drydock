@@ -70,7 +70,7 @@ function rowAt(wrapper: Awaited<ReturnType<typeof mountTab>>, index = 0) {
 }
 
 /**
- * Matched on exact text: "Create" and "Create Key" are different buttons, and a
+ * Matched on exact text: "Create" and "Create key" are different buttons, and a
  * substring match silently clicks the header one.
  */
 function buttonByText(wrapper: Awaited<ReturnType<typeof mountTab>>, text: string) {
@@ -178,7 +178,7 @@ describe('ConfigApiKeysTab listing', () => {
 describe('ConfigApiKeysTab creation', () => {
   async function openForm() {
     const wrapper = await mountTab();
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
     return wrapper;
   }
 
@@ -323,7 +323,7 @@ describe('ConfigApiKeysTab creation', () => {
     await buttonByText(wrapper, 'Create').trigger('click');
     await flushPromises();
 
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
 
     expect(wrapper.find('[data-testid="revealed-key"]').exists()).toBe(false);
   });
@@ -391,7 +391,7 @@ describe('ConfigApiKeysTab creation', () => {
     await wrapper.get('input[type="text"]').setValue('ci');
 
     await buttonByText(wrapper, 'Cancel').trigger('click');
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
 
     expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('');
   });

@@ -11,9 +11,21 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { announceRollbackOutcome } from './rollback-events.js';
-import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
+import {
+  finishRollbackOperation,
+  recordDependentFailures,
+  startRollbackOperation,
+} from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
+import {
+  describeNamespaceOwnerOutage,
+  findNamespaceOwnerOutage,
+  getDrydockPidNamespaceRefusal,
+  recordSharedNamespaceSharers,
+  type SharerFollowUp,
+} from './SharedNamespaceDependents.js';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -76,8 +88,8 @@ interface TriggerInstanceLike {
     previousContainerId: string,
     containerName: string,
     log: LoggerLike,
-    containerRef?: ContainerRef,
-  ): Promise<unknown>;
+    followUp?: SharerFollowUp<ContainerRef>,
+  ): Promise<string[] | undefined>;
   /**
    * Same post-pull identity binder the update path and the manual rollback
    * API (`app/util/backup.ts`) use, exposed here so auto-rollback can resolve
@@ -163,6 +175,8 @@ interface RollbackContext {
   /** The container as the update saw it, before the replacement's id replaced its own. */
   monitoredContainer: MonitoredContainer;
   signal: AbortSignal;
+  /** Cancels this monitor only, never a newer one for the same container. */
+  endMonitor: () => void;
   wasRunning: boolean;
   containerName: string;
   backupImageTag: string;
@@ -178,6 +192,8 @@ interface RollbackContext {
 interface WindowOutcome {
   lastInspectError?: string;
   lastHealthStatus?: string;
+  /** Set while the last poll saw a failure that came from a container this one joins. */
+  ownerOutage?: string;
 }
 
 interface HealthPollContext {
@@ -190,6 +206,7 @@ interface HealthPollContext {
   onUnhealthy: (failureReason: string) => Promise<void>;
   mode: MonitorMode;
   baselineRestartCount: number;
+  ownerOutageLogged?: boolean;
   log: LoggerLike;
 }
 
@@ -271,12 +288,12 @@ function recordRollbackError(containerName: string, message: string): void {
  * monitor cancelled while it waited (a newer update or a manual rollback took
  * over) stands down once it holds the lock.
  */
-async function performRollback(context: RollbackContext): Promise<void> {
+async function performRollback(context: RollbackContext): Promise<string | undefined> {
   const { triggerInstance, containerRef } = context;
   const lockKeys = triggerInstance.getUpdateLockKeys?.(containerRef) ?? [
     buildContainerLockKey(containerRef),
   ];
-  await withContainerUpdateLocks(lockKeys, () => runRollback(context), {
+  return withContainerUpdateLocks(lockKeys, () => runRollback(context), {
     bypassGlobalCap: true,
   });
 }
@@ -309,7 +326,12 @@ async function assertRestoredContainerRunning(
   });
 }
 
-async function runRollback(context: RollbackContext): Promise<void> {
+/**
+ * Returns why the rollback was put off, when a container this one joins was
+ * down or had restarted by the time it could start. The monitor then keeps
+ * watching.
+ */
+async function runRollback(context: RollbackContext): Promise<string | undefined> {
   const {
     dockerApi,
     triggerInstance,
@@ -397,6 +419,38 @@ async function runRollback(context: RollbackContext): Promise<void> {
     }
 
     const currentContainerSpec = await triggerInstance.inspectContainer(currentContainer, log);
+    // A dependency's update can recreate this container while the rollback waits
+    // for the lock. The lookup then finds the replacement, which never failed.
+    if ((currentContainerSpec as { Id: string }).Id !== containerRef.id) {
+      log.info(
+        `Auto-rollback of container ${containerName} skipped: it has been recreated since it was monitored`,
+      );
+      // Nothing is left to watch, and an active monitor holds back autoheal.
+      context.endMonitor();
+      return;
+    }
+    const refusal = await getDrydockPidNamespaceRefusal(dockerApi, containerName, log);
+    if (refusal) {
+      throw refusal;
+    }
+    const sharerRecord = await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
+    // A container it joins can have gone down since the failure was seen, and the
+    // old version couldn't be started then either. Read last, after the slower
+    // reads above.
+    const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
+    if (outage?.state === 'restarted') {
+      const description = describeNamespaceOwnerOutage(outage);
+      log.info(`Auto-rollback of container ${containerName} skipped: ${description}`);
+      return description;
+    }
+    if (outage) {
+      const description = describeNamespaceOwnerOutage(outage);
+      const reason = `${description}, so the old version could not be started`;
+      log.warn(`Cannot auto-rollback container ${containerName}: ${reason}`);
+      recordRollbackError(containerName, reason);
+      announce('failed', reason);
+      return description;
+    }
     // Opened just before the container is stopped: state alerts hold off while
     // an operation covers the container, so Drydock's own stop isn't reported.
     operationId = startRollbackOperation(containerRef, {
@@ -437,13 +491,14 @@ async function runRollback(context: RollbackContext): Promise<void> {
     if (wasRunning) {
       await assertRestoredContainerRunning(context, containerName);
     }
-    await triggerInstance.recreateSharedNamespaceDependents?.(
+    const sharerFailures = await triggerInstance.recreateSharedNamespaceDependents?.(
       dockerApi,
       (currentContainerSpec as { Id: string }).Id,
       containerName,
       log,
-      containerRef,
+      { container: containerRef, record: sharerRecord, restored: true },
     );
+    recordDependentFailures(operationId, sharerFailures);
 
     recordUpdateRollback(
       {
@@ -453,7 +508,11 @@ async function runRollback(context: RollbackContext): Promise<void> {
         agent: monitoredContainer.agent,
       },
       {
-        targetDigest: getRollbackCandidateTarget(monitoredContainer, backupImageTag),
+        ...getRollbackCandidateTarget(
+          monitoredContainer,
+          backupImageTag,
+          (currentContainerSpec as { Config?: { Image?: string } }).Config?.Image,
+        ),
         reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
       },
     );
@@ -500,12 +559,48 @@ function getLivenessFailure(inspection: unknown, baselineRestartCount: number): 
   return undefined;
 }
 
+/**
+ * Whether a failure is the monitored container's to answer for. One that came
+ * from a container it joins is waited out: a rollback couldn't start the old
+ * version while that one is down.
+ */
+async function isOwnFailure(
+  context: HealthPollContext,
+  inspection: unknown,
+  failure: string,
+): Promise<boolean> {
+  const outage = await findNamespaceOwnerOutage(context.dockerApi, inspection);
+  if (!outage) {
+    return true;
+  }
+  context.outcome.ownerOutage = describeNamespaceOwnerOutage(outage);
+  if (!context.ownerOutageLogged) {
+    context.ownerOutageLogged = true;
+    context.log.info(
+      `Container ${context.containerName} ${failure}, but ${context.outcome.ownerOutage}; not rolling back, still watching`,
+    );
+  }
+  return false;
+}
+
 async function inspectLivenessAndHandle(context: HealthPollContext): Promise<void> {
   const { dockerApi, containerId, containerName, cleanup, onUnhealthy, log } = context;
-  const inspection = await dockerApi.getContainer(containerId).inspect();
+  const inspection = await readWithDeadline(
+    dockerApi.getContainer(containerId).inspect(),
+    `Inspect of container ${containerName}`,
+  );
   context.outcome.lastInspectError = undefined;
+  context.outcome.ownerOutage = undefined;
   const failure = getLivenessFailure(inspection, context.baselineRestartCount);
   if (!failure) {
+    return;
+  }
+  if (!(await isOwnFailure(context, inspection, failure))) {
+    // A restart that came with the owner's isn't counted against this version later.
+    const restartCount = asUnknownRecord(inspection)?.RestartCount;
+    if (typeof restartCount === 'number') {
+      context.baselineRestartCount = restartCount;
+    }
     return;
   }
 
@@ -517,9 +612,13 @@ async function inspectLivenessAndHandle(context: HealthPollContext): Promise<voi
 async function inspectHealthAndHandle(context: HealthPollContext): Promise<void> {
   const { dockerApi, containerId, containerName, cleanup, onUnhealthy, log } = context;
   const container = dockerApi.getContainer(containerId);
-  const inspection = await container.inspect();
+  const inspection = await readWithDeadline(
+    container.inspect(),
+    `Inspect of container ${containerName}`,
+  );
   const healthState = getInspectionHealthState(inspection);
   context.outcome.lastInspectError = undefined;
+  context.outcome.ownerOutage = undefined;
 
   if (!healthState) {
     log.warn(`Container ${containerName} has no HEALTHCHECK defined — stopping health monitoring`);
@@ -530,7 +629,10 @@ async function inspectHealthAndHandle(context: HealthPollContext): Promise<void>
   context.outcome.lastHealthStatus =
     typeof healthState.Status === 'string' ? healthState.Status : undefined;
 
-  if (healthState.Status !== 'unhealthy') {
+  if (
+    healthState.Status !== 'unhealthy' ||
+    !(await isOwnFailure(context, inspection, 'became unhealthy'))
+  ) {
     return;
   }
 
@@ -565,6 +667,9 @@ function createPollHandler(context: HealthPollContext): () => Promise<void> {
 function describeWindowOutcome(outcome: WindowOutcome, mode: MonitorMode): string {
   if (outcome.lastInspectError !== undefined) {
     return `could not be inspected at the end of the window (${outcome.lastInspectError})`;
+  }
+  if (outcome.ownerOutage !== undefined) {
+    return `was left alone because ${outcome.ownerOutage}`;
   }
   if (mode === 'liveness') {
     return 'stayed up';
@@ -628,6 +733,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
   const abortController = new AbortController();
   const { signal } = abortController;
   const timers: MonitorTimers = {};
+  const expiresAt = Date.now() + monitorWindow;
   const containerRef = createContainerRef(containerId, containerName, container);
 
   const cleanup = () => cleanupTimers(timers);
@@ -641,13 +747,14 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     containerName,
     signal,
     cleanup,
-    onUnhealthy: (failureReason) =>
-      performRollback({
+    onUnhealthy: async (failureReason) => {
+      const deferredBecause = await performRollback({
         dockerApi,
         triggerInstance,
         containerRef,
         monitoredContainer: container,
         signal,
+        endMonitor: () => abortController.abort(),
         wasRunning,
         containerName,
         backupImageTag,
@@ -656,17 +763,32 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
         mode,
         failureReason,
         log,
-      }),
+      });
+      // The timers were cleared for the rollback. One that was put off leaves
+      // this monitor watching for the rest of its window.
+      if (deferredBecause !== undefined && !signal.aborted) {
+        outcome.ownerOutage = deferredBecause;
+        watch();
+      }
+    },
     mode,
     baselineRestartCount,
     log,
   });
 
-  timers.pollTimer = setInterval(checkHealth, interval);
-  timers.windowTimer = setTimeout(
-    () => handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome),
-    monitorWindow,
-  );
+  const watch = () => {
+    // A deferred rollback can outlast the window, and a poll must not run after it.
+    if (Date.now() >= expiresAt) {
+      handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome);
+      return;
+    }
+    timers.pollTimer = setInterval(checkHealth, interval);
+    timers.windowTimer = setTimeout(
+      () => handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome),
+      expiresAt - Date.now(),
+    );
+  };
+  watch();
 
   return abortController;
 }

@@ -47,7 +47,7 @@ const iconName = computed(() => {
     target="_blank"
     rel="noopener noreferrer"
     class="inline-flex items-center gap-1 text-2xs-plus underline hover:no-underline"
-    style="color: var(--dd-info);"
+    style="color: var(--dd-info-text);"
     data-test="project-link"
   >
     <AppIcon :name="iconName" :size="12" />

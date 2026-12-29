@@ -254,6 +254,16 @@ describe('child process environment', () => {
     expect(Object.hasOwn(captured.env ?? {}, 'DRYDOCK_MUT_UNSET')).toBe(false);
   });
 
+  test('a configured key that only exists on the prototype is not passed on', async () => {
+    const captured = captureChildEnv();
+    const cmd = await registerCommand({ env: ['toString', 'constructor'] });
+
+    await cmd.runCommand({});
+
+    expect(Object.hasOwn(captured.env ?? {}, 'toString')).toBe(false);
+    expect(Object.hasOwn(captured.env ?? {}, 'constructor')).toBe(false);
+  });
+
   test('a container variable overrides an inherited key of the same name', async () => {
     process.env.USER = 'parent-user';
     const captured = captureChildEnv();

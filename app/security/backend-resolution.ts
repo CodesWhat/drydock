@@ -102,6 +102,18 @@ export function resolveProviderExecution(
   return provider === 'trivy' ? 'worker' : 'command';
 }
 
+/**
+ * The Trivy server a scan would talk to: the configured one, or `TRIVY_SERVER` in the
+ * environment, which a local command inherits and a worker never receives.
+ */
+export function resolveTrivyServer(
+  configuration: BackendResolutionConfiguration & { trivy?: { server?: string } },
+): string {
+  const inherited =
+    resolveProviderExecution('trivy', configuration) === 'command' ? process.env.TRIVY_SERVER : '';
+  return configuration.trivy?.server || inherited || '';
+}
+
 /** True when Trivy runs in a worker only because the bundled binary was removed. */
 export function isBundledTrivyMigration(configuration: BackendResolutionConfiguration): boolean {
   const backend = configuration.backend || 'auto';

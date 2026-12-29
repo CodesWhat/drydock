@@ -72,10 +72,11 @@ test("docs tables and code blocks scroll within the 320px page", async ({ page }
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/docs/v1.8/configuration/registries/ghcr");
   const prose = page.locator("#nd-page .prose");
-  for (const scroller of [
-    prose.getByRole("table").first(),
-    prose.locator(".overflow-auto:has(pre)").first(),
-  ]) {
+  // The focusable box around a table scrolls it, not the table itself.
+  const table = prose.locator("[data-table-scroll]").first();
+  await expect(table).toHaveAttribute("tabindex", "0");
+  await expect(table).toHaveAccessibleName("Table");
+  for (const scroller of [table, prose.locator(".overflow-auto:has(pre)").first()]) {
     expect(
       await scroller.evaluate((element) => {
         element.scrollLeft = element.scrollWidth;

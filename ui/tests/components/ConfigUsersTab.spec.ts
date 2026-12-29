@@ -127,7 +127,7 @@ describe('ConfigUsersTab listing', () => {
 describe('ConfigUsersTab creation', () => {
   async function openForm() {
     const wrapper = await mountTab();
-    await buttonByText(wrapper, 'Create User').trigger('click');
+    await buttonByText(wrapper, 'Create user').trigger('click');
     return wrapper;
   }
 
@@ -149,6 +149,13 @@ describe('ConfigUsersTab creation', () => {
 
     expect(createUser).not.toHaveBeenCalled();
     expect(wrapper.text()).toMatch(/must/);
+  });
+
+  it('does not tell the user a password cannot contain a colon', async () => {
+    const wrapper = await openForm();
+
+    expect(wrapper.text()).toContain('12 to 1024 characters');
+    expect(wrapper.text()).not.toContain('no colon');
   });
 
   it('accepts a password containing colons', async () => {
@@ -214,7 +221,7 @@ describe('ConfigUsersTab creation', () => {
     await fill(wrapper, 'alice', 'correct horse 12');
     await buttonByText(wrapper, 'Create').trigger('click');
     await buttonByText(wrapper, 'Cancel').trigger('click');
-    await buttonByText(wrapper, 'Create User').trigger('click');
+    await buttonByText(wrapper, 'Create user').trigger('click');
     await fill(wrapper, 'bob', 'another password');
 
     pending.resolve(user() as never);

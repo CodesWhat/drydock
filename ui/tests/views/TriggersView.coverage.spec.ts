@@ -131,6 +131,15 @@ describe('TriggersView coverage', () => {
     resetAuthority();
   });
 
+  it('says no triggers are configured when the list is empty and unfiltered', async () => {
+    mockGetAllTriggers.mockResolvedValue([]);
+    const wrapper = await mountView();
+    const emptyState = wrapper.getComponent(EmptyState);
+    expect(emptyState.text()).toContain('No triggers configured yet');
+    expect(emptyState.find('button').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('renders table cells and cards, dry-run badges, agents and filter controls', async () => {
     const wrapper = await mountView();
     try {

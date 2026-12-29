@@ -38,7 +38,7 @@ curl "http://drydock:3000/api/v1/containers?limit=25&offset=0"
 | `status` | string | | Filter by update/runtime status: `update-available`, `up-to-date`, `running`, `stopped`, `exited`, `paused`, `restarting`, `dead`, `created` |
 | `kind` | string | | Filter by update kind or watched state: `major`, `minor`, `patch`, `digest`, `watched`, `unwatched`, `all` |
 | `watcher` | string | | Filter by watcher name |
-| `maturity` | string | | Filter by update maturity: `hot`, `mature`, `established`. The `hot`/`mature` boundary is controlled by `DD_UI_MATURITY_THRESHOLD_DAYS` (default 7 days); updates older than 30 days are always `established`. |
+| `maturity` | string | | Filter by update maturity: `hot`, `mature`, `established`. The `hot`/`mature` boundary is controlled by `DD_UI_MATURITY_THRESHOLD_DAYS` (default 7 days) unless the container sets its own `maturityMinAgeDays`; updates older than 30 days are always `established`. |
 
 ### Maturity filter configuration
 
@@ -46,15 +46,15 @@ Drydock has two separate maturity concepts. Do not conflate them.
 
 #### Display badge (informational only)
 
-The display badge labels each pending update as `hot`, `mature`, or `established`. It is informational — it never holds or suppresses an update.
+The display badge labels each pending update as `hot`, `mature`, or `established`. It is informational and never holds or suppresses an update.
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
-| `DD_UI_MATURITY_THRESHOLD_DAYS` | ⚪ | Age threshold (days) that separates `hot` updates from `mature` updates. Updates younger than this value are classified `hot`; updates at or older than this value (up to 30 days) are classified `mature`; updates older than 30 days are always `established`. | integer (`1` to `365`) | `7` |
+| `DD_UI_MATURITY_THRESHOLD_DAYS` | ⚪ | Age threshold (days) that separates `hot` updates from `mature` updates. Updates younger than this value are classified `hot`; updates at or older than this value (up to 30 days) are classified `mature`; updates older than 30 days are always `established`. A container with its own `maturityMinAgeDays` uses that value as its threshold instead. | integer (`1` to `365`) | `7` |
 
-Display age is computed by the same trust-aware clock the policy gate uses (see below): if the registry exposes a trustworthy push timestamp (`result.publishedAtTrusted: true`), age is measured from the earlier of that date and `updateDetectedAt`/`firstSeenAt`; otherwise it is measured from `updateDetectedAt` (or `firstSeenAt` as a fallback) alone. An untrusted `publishedAt` — the OCI image build date on registries other than Docker Hub and GHCR, which may be older or pinned to an epoch date — is never consulted, so it can no longer make the badge read older than the image's actual push/detection date.
+Display age is computed by the same trust-aware clock the policy gate uses (see below): if the registry exposes a trustworthy push timestamp (`result.publishedAtTrusted: true`), age is measured from the earlier of that date and `updateDetectedAt`/`firstSeenAt`; otherwise it is measured from `updateDetectedAt` (or `firstSeenAt` as a fallback) alone. An untrusted `publishedAt` is never consulted. That's the OCI image build date on registries other than Docker Hub and GHCR, which may be older or pinned to an epoch date. So it can no longer make the badge read older than the image's actual push/detection date.
 
-> **Note:** The badge and the policy gate now measure age identically — both resolve the same clock (trusted publish date when available, else `updateDetectedAt`/`firstSeenAt`). The badge only labels updates that are currently surfaced: while the policy gate is suppressing an update in `mature` mode the update is not shown, so no badge appears either. The `Maturing` eligibility pill indicates that state instead.
+> **Note:** The badge and the policy gate now measure age identically. Both resolve the same clock (trusted publish date when available, else `updateDetectedAt`/`firstSeenAt`). The badge only labels updates that are currently surfaced: while the policy gate is suppressing an update in `mature` mode the update is not shown, so no badge appears either. The `Maturing` eligibility pill indicates that state instead.
 
 #### Policy gate (holds updates)
 
@@ -67,8 +67,8 @@ The policy gate suppresses an update until the image has aged past a minimum thr
 
 The gate clock starts from the **earliest point** at which the update is known to have existed:
 
-- If the registry exposes a trustworthy push timestamp (`result.publishedAtTrusted: true`), the clock starts from the earlier of that date and `updateDetectedAt` (or `firstSeenAt` as a fallback — see below). An image that has already been public longer than `maturityMinAgeDays` clears the day minimum immediately, regardless of when this Drydock instance first noticed it. Any configured release-count requirement still applies.
-- Otherwise, the clock starts from `updateDetectedAt` — Drydock's own wall-clock time when it first recorded the pending update — falling back to `firstSeenAt` when `updateDetectedAt` is missing or fails to parse (a legacy/partial-record case; in steady state the two are stamped together).
+- If the registry exposes a trustworthy push timestamp (`result.publishedAtTrusted: true`), the clock starts from the earlier of that date and `updateDetectedAt` (or `firstSeenAt` as a fallback; see below). An image that has already been public longer than `maturityMinAgeDays` clears the day minimum immediately, regardless of when this Drydock instance first noticed it. Any configured release-count requirement still applies.
+- Otherwise, the clock starts from `updateDetectedAt`, which is Drydock's own wall-clock time when it first recorded the pending update. It falls back to `firstSeenAt` when `updateDetectedAt` is missing or fails to parse (a legacy/partial-record case; normally the two are stamped together).
 - If the trusted publish date fails to parse or lies in the future (clock-skew protection), it is discarded and the gate falls back to `updateDetectedAt`/`firstSeenAt` the same way.
 
 The gate clock survives container recreation. A Portainer stack redeploy or `docker compose down && up` gives the container a new Docker ID, but Drydock carries the maturity clock forward via the container's stable identity as long as the same update is still pending. If a different pending tag or digest appears while the previous candidate is still soaking, the clock resets for the new candidate.
@@ -80,7 +80,7 @@ When the gate blocks an update the blocker reason is `maturity-not-reached`. The
 | `details.clockSource` | string | `publishedAt` when the trusted registry publish date won, `detectedAt` when the gate fell back to `updateDetectedAt` |
 | `details.clockStartAt` | string (ISO 8601) | The start timestamp the countdown is measured from |
 
-The UI's Update Status panel renders these two fields (alongside `details.minAgeDays` and `details.remainingMs`) as a single clock-sourced sentence — e.g. "Candidate published Jul 12 — 3 more days until the 7-day minimum" — instead of re-deriving its own countdown.
+The UI's Update Status panel renders these two fields (alongside `details.minAgeDays` and `details.remainingMs`) as a single clock-sourced sentence, e.g. "Candidate published Jul 12 — 3 more days until the 7-day minimum", instead of re-deriving its own countdown.
 
 #### Release-count maturity (v1.8.0-rc.1) {#release-count-maturity-unreleased-v18}
 
@@ -128,13 +128,13 @@ With `dd.channel.lag`, `result.digest` and its dates describe the target, not th
 
 #### `publishedAt` source by registry
 
-The source of `result.publishedAt` — and whether it is trusted for the policy gate — depends on the registry:
+The source of `result.publishedAt`, and whether it is trusted for the policy gate, depends on the registry:
 
 | Registry | `publishedAt` source | Trusted for gate? |
 | --- | --- | --- |
-| Docker Hub | `last_updated` from the tag API — real push/upload date | ✅ yes (`result.publishedAtTrusted: true`) |
-| GHCR (and lscr.io) | `updated_at` from the GitHub Packages API — real version date | ✅ yes (`result.publishedAtTrusted: true`) |
-| All other registries (ACR, ECR, GCR, GAR, Quay, Harbor, Nexus, Gitea, Forgejo, custom/OCI, …) | OCI image-config `created` = image **build** date, not the push date | ❌ no — gate falls back to `updateDetectedAt` |
+| Docker Hub | `last_updated` from the tag API, the real push/upload date | ✅ yes (`result.publishedAtTrusted: true`) |
+| GHCR (and lscr.io) | `updated_at` from the GitHub Packages API, the real version date | ✅ yes (`result.publishedAtTrusted: true`) |
+| All other registries (ACR, ECR, GCR, GAR, Quay, Harbor, Nexus, Gitea, Forgejo, custom/OCI, …) | OCI image-config `created` = image **build** date, not the push date | ❌ no, the gate falls back to `updateDetectedAt` |
 
 Quay.io has a push-date API but Drydock does not yet read it; Quay is treated as untrusted until a future release adds support.
 
@@ -381,9 +381,9 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 
 ## Update a container
 
-This operation queues a direct container update — pulling the new image, stopping the old container, and recreating it with the updated image. This is equivalent to clicking "Update now" in the UI. Requires the Docker trigger to be configured for the container's watcher and `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled.
+This operation queues a container update through the container's Docker, Docker Compose or Portainer action, which pulls the new image and replaces the container. This is equivalent to clicking "Update now" in the UI. Requires one of those actions for the container and `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled.
 
-Returns `202 Accepted` with an operation id when the update is queued successfully, `400` if no update is available, `403` if container actions are disabled, `404` if the container or Docker trigger is not found, `409` if the update conflicts with the current container state (already queued/in progress, blocked by security, or targeting a temporary rollback container), or `500` on update failure.
+Returns `202 Accepted` with an operation id when the update is queued successfully, `400` if no update is available, `403` if container actions are disabled, `404` if the container or a matching action is not found, `409` if the container can't be updated right now, or `500` on update failure. A `409` covers an update already queued or in progress, a security block, a temporary rollback container, update mode `notify`, a locally built image, and action labels that exclude the action.
 
 Example success response:
 
@@ -451,7 +451,7 @@ With `DD_UPDATE_CROSS_HOST_ORDERING=true` (1.10, experimental), a qualified `<ag
 
 ## Preview an update chain
 
-Dry-runs the topological "waves" that would run if you bulk-updated the dependency chain rooted at this container — every container in the same weakly-connected component, both dependencies and dependents. Nothing is dispatched; this is a read-only preview. Calls the exact same graph functions the real dispatch uses, so the wave order shown here always matches what an actual chain update would run.
+Dry-runs the topological "waves" that would run if you bulk-updated the dependency chain rooted at this container, taking in every container in the same weakly-connected component, which covers both dependencies and dependents. Nothing is dispatched; this is a read-only preview. Calls the exact same graph functions the real dispatch uses, so the wave order shown here always matches what an actual chain update would run.
 
 ```bash
 curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/update-chain-preview
@@ -475,7 +475,7 @@ Returns 200 with the wave preview, or 404 if the container is not found.
 
 Bulk-accepts every container in the dependency chain rooted at `:rootId` (the same set `update-chain-preview` reports on) and dispatches them wave-by-wave via [Bulk update containers](#bulk-update-containers)' underlying admission path. Each accepted entry is annotated with the `wave` index it will actually run in and its `actionKind` (`update` or `restart`, per that container's `dd.depends_on.action`).
 
-This operation is destructive (it can update or restart an arbitrary number of containers in one call) and requires explicit confirmation via `X-DD-Confirm-Action: dependency-group-update`. The optional `expectedContainerIds` body field binds the request to a previously previewed chain (e.g. from `update-chain-preview`) — if the live chain no longer matches that set exactly, the request is rejected with `409` instead of running against containers the caller never saw.
+This operation is destructive (it can update or restart an arbitrary number of containers in one call) and requires explicit confirmation via `X-DD-Confirm-Action: dependency-group-update`. The optional `expectedContainerIds` body field binds the request to a previously previewed chain (e.g. from `update-chain-preview`). If the live chain no longer matches that set exactly, the request is rejected with `409` instead of running against containers the caller never saw.
 
 ```bash
 curl -X POST http://drydock:3000/api/v1/dependency-groups/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/update \
@@ -633,7 +633,7 @@ An override belongs to a container identity: the watcher, the agent and the cont
 | `GET /api/v1/label-overrides` | `read` | Every stored row, with the containers each one matches |
 | `DELETE /api/v1/label-overrides/{overrideId}?revision=N` | `admin` | Delete a row, including one with no matching container |
 
-Writes need `admin` rather than `containers:update` because a routing override can grant automatic execution and redirect notifications. A signed-in user needs the `admin` [role](/docs/configuration/authentications/roles) for them.
+Writes need `admin` rather than `containers:update` because a routing override can grant automatic execution and redirect notifications. Anyone other than an API key needs the `admin` [role](/docs/configuration/authentications/roles) for them. That includes anonymous access, which holds `admin` unless `DD_ANONYMOUS_AUTH_ROLE` is set.
 
 The snapshot lists all nine fields. Each has the `labelKey`, the raw `label` value, the `declared` value and its source, the `override` (with `updatedAt` and `updatedBy`) when there is one, and the `effective` value with its source. Sources are `override`, `label`, `compose`, `watcher`, `default` and `unset`. `revision` is `0` and `overrideId` is `null` while the scope has no stored override. `scope.appliesTo` lists the containers the override covers. `readOnlyReason` is `rollback-container` for a temporary rollback container, which answers `409` to writes. `agentEnforcedActionRouting` is `true` when the container runs on a traditional agent that re-checks action routing against its own labels. Container responses and events also carry `labelOwnedSources`, the `effective.source` of each field, so a client can show ownership without a second request.
 
@@ -660,7 +660,7 @@ The response is the snapshot plus `changed` (the fields that changed) and `warni
 Errors:
 
 - `400` with `errors: [{ field, code }]` for an invalid request. Codes include `unknown-field`, `duplicate-field`, `invalid-icon`, `display-name-invalid-characters`, `unknown-trigger-reference`, `wrong-trigger-category`, `depends-on-self`, `invalid-override-id` and `agent-enforced-widening`. List codes carry the offending `entries`.
-- `403` when an API key lacks the scope, `404` for an unknown container or row.
+- `403` when the caller's role is too low or an API key lacks the scope, `404` for an unknown container or row.
 - `409` for a stale `revision`, or for a save or reset whose `overrideId` is no longer the container's row, with the current `snapshot` (or `current` row) in the body and nothing written, or for a rollback container.
 - `422` with `cycle` (container names) when the dependencies would create a dependency cycle. A cycle that already existed does not block a save.
 
@@ -733,9 +733,9 @@ Requires `DD_SECURITY_SCANNER=grype`, `trivy`, or `both` to be configured.
 curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/scan
 ```
 
-Rate-limited to 30 requests per minute.
+Rate-limited to 30 requests per minute. Only one on-demand scan or SBOM generation runs at a time. A request waits up to 2 minutes for its turn, then gets `429`.
 
-Returns 200 with the updated container on success, 400 if security scanner is not configured, 404 if the container is not found, or 500 on scan failure.
+Returns 200 with the updated container on success, 400 if security scanner is not configured, 404 if the container is not found, 409 with the code `image-not-pinned` if the container has neither a local image ID nor a registry-pinned digest to tie a scan to, 429 if rate-limited or no scan slot frees up, or 500 on scan failure.
 
 ## Run bulk security scan
 
@@ -747,7 +747,7 @@ curl -X POST http://drydock:3000/api/v1/containers/scan-all
 
 Rate-limited to 1 request per 60 seconds. There is no bypass for admins or any other role; when identity-aware rate limit keying is enabled the limit is keyed per session/user instead of per IP, but it still applies to every authenticated caller.
 
-Returns 202 Accepted when the bulk scan is started, or 429 if the rate limit is exceeded.
+Returns 202 Accepted when the bulk scan is started, 400 if the security scanner is not configured or the request body is invalid, or 429 if the rate limit is exceeded.
 
 The accepted response contains the server-generated `cycleId` and `scheduledCount`. Bulk `dd:scan-started` and `dd:scan-completed` events carry the same `cycleId` alongside `containerId`; single-container scan events may omit it.
 
@@ -765,11 +765,11 @@ This operation returns the latest SBOM document for a container in the requested
 curl http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/sbom?format=spdx-json
 ```
 
-Returns 200 with the lazily dereferenced SBOM document, 404 if the container is not found, or **503** if security scanning is disabled. When no stored document exists in the requested format, the request generates one and saves it. An API key needs the `containers:watch` scope for that, and a key with only `read` gets **403**. Generation shares the one-at-a-time limit with on-demand scans, so a request made while another scan or SBOM generation is running gets **429**. A stored document is returned to any key that can read. SBOM bodies are stored under `/store/sbom` and are not embedded in the container record.
+The `format` parameter is `spdx-json` (default) or `cyclonedx-json`. Returns 200 with the lazily dereferenced SBOM document, 400 for any other format, 404 if the container is not found, 500 if generation fails, or **503** if security scanning is disabled. When no stored document exists in the requested format, the request generates one and saves it. An API key needs the `containers:watch` scope for that, and a key with only `read` gets **403**. Generation shares the one-at-a-time limit with on-demand scans, so a request waits up to 2 minutes for a running scan or SBOM generation to finish, then gets **429**. A stored document is returned to any key that can read. SBOM bodies are stored under `/store/sbom` and are not embedded in the container record.
 
 ## Download container logs
 
-Returns stdout/stderr output from a container as a downloadable text file. Supports gzip compression via `Accept-Encoding: gzip` header. For agent-managed containers, the request is proxied through the agent connection.
+Returns stdout/stderr output from a container as a downloadable text file. Supports gzip compression via `Accept-Encoding: gzip` header. For agent-managed containers, the request is proxied through the agent connection. Portwing hosts honor the `stdout` and `stderr` filters from Portwing v1.13 on. Older ones return both streams.
 
 ```bash
 curl "http://drydock:3000/api/v1/containers/{id}/logs?tail=1000&stdout=true&stderr=true"
@@ -782,10 +782,10 @@ curl "http://drydock:3000/api/v1/containers/{id}/logs?tail=1000&stdout=true&stde
 | `stdout` | boolean | `true` | Include stdout output |
 | `stderr` | boolean | `true` | Include stderr output |
 | `tail` | integer | `1000` | Number of lines to return from the end of the log (`0` to `10000`) |
-| `since` | string | `0` | Unix timestamp (seconds) or ISO 8601 string — only return logs after this time |
+| `since` | string | `0` | Unix timestamp (seconds) or ISO 8601 string. Only return logs after this time |
 | `timestamps` | boolean | `true` | Include timestamps in output |
 
-Returns 200 with the log text (Content-Disposition: attachment), 404 if the container is not found, 413 if the log payload exceeds 16 MiB, or 500 on failure.
+Returns 200 with the log text (Content-Disposition: attachment), 400 if `stdout` and `stderr` are both `false`, 404 if the container is not found, 413 if the log payload exceeds 16 MiB, or 500 on failure.
 
 The 16 MiB limit also applies on the agent. A standard agent reads the history as a stream and stops at the limit instead of collecting the whole log first, and it caps `tail` at 10000 lines, so an oversized request fails fast with 413 and the agent never holds the full history in memory.
 
@@ -806,8 +806,10 @@ Unlike the system log stream (`WS /api/log/stream`), whose unversioned alias was
 | `stdout` | boolean | `true` | Include stdout output |
 | `stderr` | boolean | `true` | Include stderr output |
 | `tail` | integer | `100` | Number of initial lines to load |
-| `since` | string | `0` | Unix timestamp (seconds) or ISO 8601 string — only stream logs after this time |
+| `since` | string | `0` | Unix timestamp (seconds) or ISO 8601 string. Only stream logs after this time |
 | `follow` | boolean | `true` | Continue streaming new output (set `false` for one-shot fetch) |
+
+The upgrade is refused with 400 if `stdout` and `stderr` are both `false`. Portwing hosts honor these two filters from Portwing v1.13 on. Older Portwing versions send both streams, and Drydock's live view hides the one you left out.
 
 ### Message format
 
@@ -839,17 +841,17 @@ Each WebSocket message is a JSON object:
 
 ### Authentication
 
-WebSocket upgrade requests require a valid session cookie. Unauthenticated requests receive HTTP 401 during the upgrade handshake. WebSocket upgrade origin checks must also pass — the `Origin` header's host and scheme must match the server; behind a TLS-terminating reverse proxy this requires `DD_SERVER_TRUSTPROXY` (see [Server configuration](/docs/configuration/server#reverse-proxy-trust-proxy)).
+The WebSocket upgrade accepts a session cookie, or no credentials when [anonymous access](/docs/configuration/authentications) is active. API keys and `Authorization` headers aren't read. Other requests receive HTTP 401 during the upgrade handshake. WebSocket upgrade origin checks must also pass. An `Origin` header, when sent, must match the server's host and scheme, or the upgrade gets HTTP 403; behind a TLS-terminating reverse proxy this requires `DD_SERVER_TRUSTPROXY` (see [Server configuration](/docs/configuration/server#reverse-proxy-trust-proxy)).
 
 ### Rate limiting
 
-WebSocket connections are rate-limited to 1,000 connections per 15-minute window per client IP (or per authenticated user when identity-aware rate limiting is enabled).
+WebSocket connections are rate-limited to 1,000 connections per 15-minute window per client IP (or per session when identity-aware rate limiting is enabled). Over the limit, the upgrade gets HTTP 429.
 
 ## Reveal container environment variables
 
-Returns the full (unredacted) runtime environment variables for a container. Environment values in the standard container response are redacted to `[REDACTED]` for sensitive entries. This includes keys containing `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `ACCESS_KEY`, exact `PASS` or `PAT` segments, and URL values containing a username or password. This endpoint reveals the actual values and creates an audit trail entry recording how many sensitive variables were revealed.
+Returns the full (unredacted) runtime environment variables for a container. Environment values in the standard container response are redacted to `[REDACTED]` for sensitive entries. This includes keys containing `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY`, `PRIVATE_KEY`, `CREDENTIAL`, `AUTH`, `ACCESS_KEY`, `ACCESSKEY`, `CLIENTKEY`, `SIGNINGKEY`, exact `PASS`, `PAT` or `KEY` segments, and URL values containing a username or password. This endpoint reveals the actual values and creates an audit trail entry recording how many sensitive variables were revealed.
 
-Requires a signed-in user (session, Basic or OIDC). Anonymous access and API keys get `403`, because anonymous access names nobody for the audit entry to record.
+Requires a signed-in user (session, Basic or OIDC) with the `admin` [role](/docs/configuration/authentications/roles); a user with no role configured is `admin`. `viewer` and `operator` users get `403`. Anonymous access and API keys also get `403`, because anonymous access names nobody for the audit entry to record.
 
 Rate-limited to 10 requests per minute.
 
@@ -872,11 +874,11 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 | `env[].value` | string | Unredacted value |
 | `env[].sensitive` | boolean | Whether the key matches a known sensitive pattern or the value is a URL containing credentials |
 
-Returns 200 with the env array on success, 404 if the container is not found, 429 if rate-limited, or 501 for containers on Portwing agents.
+Returns 200 with the env array on success, 404 if the container is not found, 429 if rate-limited, 501 for containers on Portwing agents and on standard agents too old to support env reveal, or 500 on failure.
 
-### Authentication
+## Container action permissions {#authentication-1}
 
-`/start`, `/stop` and `/restart` need the `containers:control` scope and `/update` needs `containers:update`. A signed-in user needs at least the `operator` [role](/docs/configuration/authentications/roles) for any of them; a user with no role configured is `admin`.
+`/start`, `/stop` and `/restart` need the `containers:control` scope and `/update` needs `containers:update`. Anyone other than an API key needs at least the `operator` [role](/docs/configuration/authentications/roles) for any of them. A user with no role configured is `admin`, and so is anonymous access unless `DD_ANONYMOUS_AUTH_ROLE` is set.
 
 ## Start a container
 
@@ -997,7 +999,7 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
   -d '{"backupId": "abc123"}'
 ```
 
-Returns 200 on success, 404 if the container, the requested backup, or a matching Docker/Docker Compose trigger is not found, 409 if the backup was recorded by a Portainer action trigger (manual rollback needs a Docker or Docker Compose action instead) or the rollback would otherwise require an immutable digest reference that cannot be established, 428 if confirmation is missing, 501 if the container's agent connection does not support lifecycle actions, or 500 if the rollback fails.
+Returns 200 on success, 403 if container actions are disabled, 404 if the container, the requested backup, or a matching Docker/Docker Compose trigger is not found, 409 if the backup was recorded by a Portainer action trigger (manual rollback needs a Docker or Docker Compose action instead), every Docker or Docker Compose action that matches the container is in dry-run mode, the rollback would otherwise require an immutable digest reference that cannot be established, the container was replaced or removed (by an update, for example) while the rollback was being prepared, a container it joins (`network_mode`, `pid` or `ipc`) is stopped or gone, or stopping it would kill a Drydock container that shares its PID namespace (also when Docker doesn't answer in time to check that). Nothing is rolled back in those cases. It returns 428 if confirmation is missing, 501 if the container's agent connection does not support lifecycle actions, or 500 if the rollback fails.
 
 ## Get update/rollback history
 
@@ -1047,8 +1049,8 @@ curl http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28
 | --- | --- | --- |
 | `id` | string | Unique operation ID |
 | `containerName` | string | Container name |
-| `status` | string | `queued`, `in-progress`, `succeeded`, `rolled-back`, `failed`, or `expired` (a stuck operation terminalised by the active-TTL sweep; non-notifying) |
-| `phase` | string | Current phase: `prepare`, `renamed`, `new-created`, `old-stopped`, `new-started`, `health-gate`, `health-gate-passed`, `succeeded`, `rollback-started`, `rolled-back`, `rollback-failed`, `expired` |
+| `status` | string | `queued`, `in-progress`, `succeeded`, `rolled-back`, `failed`, `expired` (a stuck operation terminalised by the active-TTL sweep; non-notifying), or `skipped-dependency` (never started because a dependency didn't update) |
+| `phase` | string | Current phase: `queued`, `pulling`, `scanning`, `sbom-generating`, `pull-failed`, `prepare`, `dryrun`, `staged`, `renamed`, `new-created`, `old-stopped`, `new-started`, `health-gate`, `health-gate-passed`, `succeeded`, `failed`, `recovered-cleanup-temp`, `recovered-rollback`, `recovered-active`, `recovery-failed`, `recovery-missing-containers`, `rollback-started`, `rolled-back`, `rollback-deferred`, `portainer-target`, `portainer-restore`, `rollback-failed`, `expired`, `skipped-dependency` |
 | `createdAt` | string | ISO 8601 timestamp when the operation started |
 | `updatedAt` | string | ISO 8601 timestamp of the last phase transition |
 | `containerId` | string | Container ID |
@@ -1056,8 +1058,9 @@ curl http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28
 | `fromVersion` | string | Previous image tag or digest |
 | `toVersion` | string | Target image tag or digest |
 | `targetImage` | string | Full target image reference |
-| `rollbackReason` | string | Reason for rollback (only present on rolled-back operations) |
-| `lastError` | string | Error message (only present on failed operations) |
+| `rollbackReason` | string | Reason for rollback, when one was recorded |
+| `lastError` | string | Error message, when there is one. A `succeeded` or `rolled-back` operation can carry one too, for example when a dependent container couldn't be recreated |
+| `replacementNeverStarted` | boolean | Optional. `true` when recovery after a restart found the replacement had never been started, so the target version isn't held back as rolled back |
 
 Returns 200 with the operations array on success, or 404 if the container is not found.
 
@@ -1065,7 +1068,7 @@ Returns 200 with the operations array on success, or 404 if the container is not
 
 `GET /api/v1/update-operations/:id`
 
-Returns the current state of a single update or rollback operation by its ID. Use this as an SSE-miss fallback — if a UI client reconnects after losing the SSE stream and needs to reconcile operation state without replaying all events.
+Returns the current state of a single update or rollback operation by its ID. Use this as an SSE-miss fallback, for when a UI client reconnects after losing the SSE stream and needs to reconcile operation state without replaying all events.
 
 ```bash
 curl http://drydock:3000/api/v1/update-operations/ea7c33a4-c1e3-4f34-9b95-9662cc7a40d6
@@ -1113,7 +1116,7 @@ curl "http://drydock:3000/api/v1/operations/summary?range=7d"
 | `range` | string | `30d` | `7d`, `30d` or `90d`. The window is that many UTC days ending today |
 | `by` | string | | `agent` adds an `agents` array with the same counts per agent. `agent` is `null` for updates the controller ran itself |
 
-Every day in the window is present, with zeros on days nothing finished. A day is the UTC date the operation completed. `succeeded` counts as `applied`, `failed` as `failed` and `rolled-back` as `rolledBack`. Queued and in-progress operations aren't counted, and neither are `expired` and `skipped-dependency` ones. Any other `range`, or a `by` other than `agent`, returns 400 with the code `bad-request`.
+Every day in the window is present, with zeros on days nothing finished. A day is the UTC date the operation completed. `succeeded` counts as `applied`, `failed` as `failed` and `rolled-back` as `rolledBack`. A dry run or a staged write also ends as `succeeded`, but it replaced no container, so it isn't counted. Queued and in-progress operations aren't counted, and neither are `expired` and `skipped-dependency` ones. Any other `range`, or a `by` other than `agent`, returns 400 with the code `bad-request`.
 
 ## Cancel an update operation
 
@@ -1121,19 +1124,19 @@ Every day in the window is present, with zeros on days nothing finished. A day i
 
 Requests cancellation of a queued or in-progress update operation.
 
-- **Queued operations** are terminated immediately. The operation is marked `failed` with reason `"Cancelled by operator"`. Returns `200 OK` with the updated operation.
-- **In-progress operations** have a cancellation flag set; the update lifecycle checks this flag at safe checkpoints and aborts cleanly when reached. Returns `202 Accepted` with the operation (still `in-progress` until the checkpoint is hit).
-- **Terminal operations** (`succeeded`, `failed`, `rolled-back`, `expired`) cannot be cancelled. Returns `409 Conflict`.
+- **Queued operations** are terminated immediately. The operation is marked `failed` with reason `"Cancelled by operator"`. Returns `200 OK` with the updated operation in `data`.
+- **In-progress operations** have a cancellation flag set; the update lifecycle checks this flag at safe checkpoints and aborts cleanly when reached. Returns `202 Accepted` with the operation in `data` (still `in-progress` until the checkpoint is hit).
+- **Terminal operations** (`succeeded`, `failed`, `rolled-back`, `expired`, `skipped-dependency`) cannot be cancelled. Returns `409 Conflict`.
 
 ```bash
 curl -X POST http://drydock:3000/api/v1/operations/ea7c33a4-c1e3-4f34-9b95-9662cc7a40d6/cancel
 
 # Queued → 200: operation immediately marked failed
 # In-progress → 202: cancellation flag set, update will stop at next safe checkpoint
-# Terminal → 409: { "error": "Operation is not active", "status": "succeeded" }
+# Terminal → 409: { "error": "Operation is not active", "code": "conflict", "status": "succeeded" }
 ```
 
-Returns 200 (queued — immediately cancelled), 202 (in-progress — cancellation requested), 404 if not found, or 409 if already terminal.
+Returns 200 (queued, immediately cancelled), 202 (in-progress, cancellation requested), 404 if not found, or 409 if already terminal.
 
 ## Get single container stats
 
@@ -1278,11 +1281,11 @@ curl -X DELETE http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a6
   -H 'X-DD-Confirm-Action: container-delete'
 ```
 
-Returns 204 on success, 403 if delete is disabled, 404 if the container does not exist, or 428 if confirmation is missing.
+Returns 204 on success, 403 if delete is disabled, 404 if the container does not exist, 428 if confirmation is missing, or 500 if a connected standard agent can't delete its record.
 
 ## List image inventory
 
-Lists every image across image hosts (a `docker`-type watcher, local or agent-owned), with its size, its reclaimable share, how many containers reference it, and when it was last used. Requires the `read` scope.
+Lists every image across image hosts (a `docker`-type watcher, local or agent-owned), with its size, its reclaimable share, how many containers reference it, and when the newest of those containers was created (`lastSeen`). Requires the `read` scope.
 
 ```bash
 curl http://drydock:3000/api/v1/images
@@ -1353,7 +1356,7 @@ curl "http://drydock:3000/api/v1/images/prune-preview?host=docker.local&mode=unu
 | `host` | string | ✅ | Image host id to compute the estimate for |
 | `mode` | string | ✅ | `dangling` (untagged, unreferenced images only) or `unused` (any image with no referencing containers, tagged or not) |
 
-Returns 200 with the estimate, 400 if `host` is missing or `mode` isn't `dangling`/`unused`, 403 if container actions are disabled, 404 if the host doesn't exist, 501 if the host is an agent host without controller Docker transport, 504 if the host is an agent host and the preview receives no result from the agent proxy (message: "The agent's Docker proxy returned no preview result. No prune was started. Retry the preview."), or 500 if the estimate otherwise fails.
+Returns 200 with the estimate, 400 if `host` is missing or `mode` isn't `dangling`/`unused`, 403 if container actions are disabled, 404 if the host doesn't exist, 501 if the host is an agent host without controller Docker transport, 502 if the agent proxy is unreachable or fails, 504 if the host is an agent host and the preview times out or receives no result from the agent proxy (message: "The agent's Docker proxy returned no preview result. No prune was started. Retry the preview."), or 500 if the estimate otherwise fails.
 
 ## Prune images
 
@@ -1386,4 +1389,4 @@ curl -X POST http://drydock:3000/api/v1/images/prune \
 | `host` | string | ✅ | Image host id to prune |
 | `mode` | string | ✅ | `dangling` or `unused`, same semantics as the preview endpoint |
 
-`result.imagesDeleted` counts the images Docker removed, without their layers. It and `result.spaceReclaimed` come from Docker's own prune response, not the earlier estimate. Returns 200 with the result, 400 if `host` is missing or `mode` isn't `dangling`/`unused`, 403 if container actions are disabled, 404 if the host doesn't exist, 428 if confirmation is missing, 501 if the host is an agent host without controller Docker transport, 504 if the host is an agent host and the prune outlives the 30-second agent proxy window (message: "The agent's Docker proxy returned no result; the prune may still be running. Refresh the image list."), or 500 if the prune otherwise fails.
+`result.imagesDeleted` counts the images Docker removed, without their layers. It and `result.spaceReclaimed` come from Docker's own prune response, not the earlier estimate. Returns 200 with the result, 400 if `host` is missing or `mode` isn't `dangling`/`unused`, 403 if container actions are disabled, 404 if the host doesn't exist, 428 if confirmation is missing, 501 if the host is an agent host without controller Docker transport, 502 if the agent proxy is unreachable or fails, 504 if the host is an agent host and the prune times out or outlives the 30-second agent proxy window (message: "The agent's Docker proxy returned no result; the prune may still be running. Refresh the image list."), or 500 if the prune otherwise fails.

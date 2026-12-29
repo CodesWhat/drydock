@@ -20,6 +20,7 @@
       "nextPage": "الصفحة التالية"
     },
     "emptyFiltered": "لا توجد إدخالات تدقيق تطابق عوامل التصفية",
+    "emptyUnfiltered": "لا توجد إدخالات تدقيق بعد",
     "systemActor": "النظام",
     "exportError": "تعذّر تصدير سجل التدقيق",
     "export": {
@@ -54,6 +55,7 @@
       "info": "معلومات"
     },
     "actions": {
+      "gpu-threshold": "حد وحدة معالجة الرسومات",
       "webhook-watch": "مراقبة عبر Webhook",
       "webhook-watch-container": "مراقبة حاوية عبر Webhook",
       "webhook-update": "تحديث عبر Webhook",
@@ -213,6 +215,10 @@
         "name": "الحاوية في حلقة إعادة تشغيل",
         "description": "عندما تتعطل حاوية مراقبة وتعيد التشغيل باستمرار"
       },
+      "gpu-threshold": {
+        "name": "حد وحدة معالجة الرسومات",
+        "description": "عند استمرار تجاوز الحد أو توقف المراقبة أو عودة الوضع إلى طبيعته"
+      },
       "auth-abuse": {
         "name": "محاولات تسجيل دخول فاشلة متكررة",
         "description": "عندما تؤدي محاولات تسجيل الدخول الفاشلة إلى قفل حساب أو عنوان مصدر"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "تبديل قاعدة الإشعار",
     "emptyFiltered": "لا توجد قواعد إشعارات تطابق عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي قواعد إشعارات بعد",
     "detail": {
       "ruleStatusLabel": "حالة القاعدة",
       "ruleStatusAriaLabel": "حالة القاعدة",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "تصفية حسب الاسم أو النوع...",
     "clear": "مسح",
     "emptyFiltered": "لا توجد سجلات تطابق عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي سجلات بعد",
     "columns": {
       "registry": "السجل",
       "type": "النوع",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "تصفية حسب الاسم أو العنوان...",
     "clear": "مسح",
     "emptyFiltered": "لا يوجد مضيفون يطابقون عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي مضيفين بعد",
     "justNow": "الآن",
     "never": "أبداً",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "تصفية حسب الاسم...",
     "clear": "مسح",
     "emptyFiltered": "لا توجد مشغّلات تطابق عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي مشغّلات بعد",
     "testContainerName": "حاوية اختبار",
     "columns": {
       "trigger": "المشغّل",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "تصفية حسب الاسم...",
     "clear": "مسح",
     "emptyFiltered": "لا يوجد مراقبون يطابقون عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي مراقبين بعد",
     "columns": {
       "watcher": "المراقب",
       "status": "الحالة",

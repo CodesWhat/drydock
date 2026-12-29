@@ -205,11 +205,13 @@ class RollbackMonitor {
     return defaultValue;
   }
 
+  /** `expectedContainerId`, when given, is the only container the monitor may be armed for. */
   async start(
     dockerApi: unknown,
     container: RollbackContainer,
     rollbackConfig: RollbackConfig,
     logContainer: RollbackMonitorLogger,
+    expectedContainerId?: string,
   ) {
     const livenessWindow = rollbackConfig.livenessWindow ?? 0;
     if (!rollbackConfig.autoRollback && livenessWindow <= 0) {
@@ -223,6 +225,12 @@ class RollbackMonitor {
     }
 
     const newContainerSpec = await this.inspectContainer(newContainer, logContainer);
+    if (expectedContainerId !== undefined && newContainerSpec?.Id !== expectedContainerId) {
+      logContainer.warn(
+        'The recreated container has been replaced again — skipping health monitoring',
+      );
+      return;
+    }
     if (!this.wasRunningBeforeUpdate(container, newContainerSpec)) {
       // A rollback restores the pre-update running state, and a container that
       // was stopped before the update is stopped now by design. Watching it

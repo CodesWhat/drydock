@@ -11,6 +11,7 @@ import {
   listAllBuilds,
   pushBuild,
   rebuildBuild,
+  recreateBuildContainers,
   tagBuild,
 } from '@/services/builds';
 
@@ -70,6 +71,11 @@ describe('builds service', () => {
     ['cancel', () => cancelBuild('a'), '/a/cancel'],
     ['push', () => pushBuild('a', { registryId: 'r', repository: 'x', tag: '1' }), '/a/push'],
     ['tag', () => tagBuild('a', 'sha256:1'), '/a/tag'],
+    [
+      'recreate',
+      () => recreateBuildContainers('a', { imageId: 'sha256:1', containers: ['c1'] }),
+      '/a/recreate',
+    ],
     ['rebuild', () => rebuildBuild('a', {}), '/a/rebuild'],
   ])('posts %s', async (_name, call, path) => {
     fetchMock.mockResolvedValue(reply({ data: { id: 'n' } }, 202));

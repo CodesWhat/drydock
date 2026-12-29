@@ -117,6 +117,7 @@ interface ApiContainerDetails {
   startedAt?: unknown;
   networks?: unknown;
   gpuVendors?: unknown;
+  networkParent?: unknown;
 }
 
 interface ApiContainerSecuritySummary {
@@ -209,6 +210,8 @@ export interface ApiContainerInput {
   startedAt?: unknown;
   networks?: unknown;
   gpuVendors?: unknown;
+  networkParent?: unknown;
+  health?: unknown;
   dependencyCount?: unknown;
   dependentCount?: unknown;
 }
@@ -843,6 +846,10 @@ function normalizeStartedAt(value: unknown): string | undefined {
   return str;
 }
 
+function deriveHealth(value: unknown): Container['health'] {
+  return value === 'starting' || value === 'healthy' || value === 'unhealthy' ? value : undefined;
+}
+
 function deriveRuntimeDetails(
   apiContainer: ApiContainerInput,
 ): Omit<Container['details'], 'labels'> {
@@ -859,6 +866,7 @@ function deriveRuntimeDetails(
       ? normalizeStringArray(detailsSource.networks)
       : undefined,
     gpuVendors: [...new Set(normalizeStringArray(detailsSource.gpuVendors))],
+    networkParent: asNonEmptyString(detailsSource.networkParent),
   };
 }
 
@@ -1006,6 +1014,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     id,
     identityKey: buildContainerIdentityKey(apiContainer) || id || name,
     name: displayName ?? name,
+    dockerName: name,
     image: imageName,
     icon: getEffectiveDisplayIcon(displayIcon, imageName),
     currentTag,
@@ -1030,6 +1039,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     updatePolicyState,
     suppressedUpdateTag: deriveSuppressedUpdateTag(apiContainer, updatePolicyState),
     status: apiContainer.status === 'running' ? 'running' : 'stopped',
+    health: deriveHealth(apiContainer.health),
     registry: deriveRegistry(apiContainer),
     registryName: deriveRegistryName(apiContainer),
     registryUrl: deriveRegistryUrl(apiContainer),
@@ -1076,6 +1086,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
       startedAt: runtimeDetails.startedAt,
       networks: runtimeDetails.networks,
       gpuVendors: runtimeDetails.gpuVendors,
+      networkParent: runtimeDetails.networkParent,
     },
   };
 }

@@ -1,4 +1,5 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { SharedLocalImage } from '../../../security/scan.js';
 import SecurityGate from './SecurityGate.js';
 
 function createContainer(overrides = {}) {
@@ -111,6 +112,108 @@ function createContext(overrides = {}) {
     ...overrides,
   };
 }
+
+test.each([
+  ['scanning on and no gate setting', {}, undefined, true],
+  ['the global gate off', { gate: { mode: 'off' } }, undefined, false],
+  ['scanning off', { enabled: false }, undefined, false],
+  ['the container label turning the gate on', { gate: { mode: 'off' } }, 'on', true],
+])('reports whether an update is gated with %s', async (_name, configuration, label, gated) => {
+  const harness = createGateHarness({ securityConfiguration: configuration });
+  const container = createContainer(label ? { labels: { 'dd.security.gate': label } } : {});
+
+  await expect(harness.gate.isScanGateActive(container, createLog())).resolves.toBe(gated);
+});
+
+describe('a built image whose scan is required', () => {
+  const required = { builtImage: { scanRequired: true } };
+  const off = { labels: { 'dd.security.gate': 'off' } };
+  const unavailable = {
+    status: 'error',
+    error: 'scanner down',
+    summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+  };
+
+  test.each([
+    ['the container label turns the gate off', {}, off],
+    ['the gate is off globally', { gate: { mode: 'off' } }, {}],
+  ])('is scanned although %s', async (_name, configuration, overrides) => {
+    const harness = createGateHarness({
+      securityConfiguration: configuration,
+      readRunningImageLabels: vi.fn().mockResolvedValue({}),
+    });
+
+    await harness.gate.scanAndGatePostPull(
+      createContext(),
+      createContainer(overrides),
+      createLog(),
+      required,
+    );
+
+    expect(harness.scanImageForVulnerabilities).toHaveBeenCalledOnce();
+  });
+
+  test('is refused once scanning is turned off altogether', async () => {
+    const harness = createGateHarness({ securityConfiguration: { enabled: false } });
+
+    await expect(
+      harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), required),
+    ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+  });
+
+  test('is refused when the scan is unavailable, whatever the availability policy', async () => {
+    const harness = createGateHarness({
+      securityConfiguration: { availabilityPolicy: 'warn' },
+    });
+    harness.scanImageForVulnerabilities.mockResolvedValue(unavailable);
+
+    await expect(
+      harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), required),
+    ).rejects.toMatchObject({ code: 'security-scan-failed' });
+  });
+
+  test('is otherwise skipped like any update', async () => {
+    const harness = createGateHarness({ securityConfiguration: { gate: { mode: 'off' } } });
+
+    await harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), {
+      builtImage: { scanRequired: false },
+    });
+
+    expect(harness.scanImageForVulnerabilities).not.toHaveBeenCalled();
+  });
+});
+
+describe('a built image reports whether it passed a scan', () => {
+  const unavailable = {
+    status: 'error',
+    error: 'scanner down',
+    summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+  };
+
+  async function scan(configuration: Record<string, unknown>, result?: object) {
+    const harness = createGateHarness({ securityConfiguration: configuration });
+    if (result) {
+      harness.scanImageForVulnerabilities.mockResolvedValue(result);
+    }
+    const onScanPassed = vi.fn();
+    await harness.gate.scanAndGatePostPull(createContext(), createContainer(), createLog(), {
+      builtImage: { scanRequired: false, onScanPassed },
+    });
+    return onScanPassed;
+  }
+
+  test('once the verdict passes', async () => {
+    await expect(scan({})).resolves.toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ['scanning is off', { enabled: false }, undefined],
+    ['the gate is off', { gate: { mode: 'off' } }, undefined],
+    ['the scanner is down and allowed to be', { availabilityPolicy: 'warn' }, unavailable],
+  ])('not when %s', async (_name, configuration, result) => {
+    await expect(scan(configuration, result)).resolves.not.toHaveBeenCalled();
+  });
+});
 
 test('scanner availability warn policy allows update after an unavailable scan', async () => {
   const harness = createGateHarness({
@@ -1059,7 +1162,12 @@ describe('SecurityGate', () => {
 
       await expect(
         harness.gate.maybeScanAndGateUpdate(createContext(), container, createLog()),
-      ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+      ).rejects.toMatchObject({
+        code: 'security-scan-blocked',
+        message: expect.stringMatching(
+          /Summary: .* The relative gate had no current scan of the running image to compare with\. Run a security scan on this container, then update again\.$/,
+        ),
+      });
       expect(harness.updateContainer).toHaveBeenLastCalledWith(
         expect.objectContaining({
           security: expect.objectContaining({
@@ -2533,5 +2641,309 @@ describe('partial SBOM generation', () => {
       'success',
       expect.any(String),
     );
+  });
+});
+
+describe('locally built images', () => {
+  const IMAGE = `sha256:${'a'.repeat(64)}`;
+  const localImage = { imageId: IMAGE, exportImage: vi.fn() };
+  const blocked = {
+    status: 'blocked',
+    summary: { critical: 1, high: 0, medium: 0, low: 0, unknown: 0 },
+    blockingCount: 1,
+    blockSeverities: ['CRITICAL'],
+  };
+
+  function createLocalHarness(securityOverrides = {}, gateOverrides = {}) {
+    const scanImageWithDedup = vi.fn();
+    const offloadSbom = vi.fn(async (sbom) => sbom);
+    const pruneImage = vi.fn();
+    const harness = createGateHarness({
+      securityConfiguration: securityOverrides,
+      scanImageWithDedup,
+      offloadSbom,
+      pruneImage,
+      ...gateOverrides,
+    });
+    const context = createContext({
+      newImage: 'me/web:stable',
+      localImage,
+      dockerApi: {
+        getImage: vi.fn(() => ({
+          inspect: vi.fn().mockResolvedValue({
+            Os: 'linux',
+            Architecture: 'amd64',
+            RepoDigests: ['me/web@sha256:beef'],
+          }),
+        })),
+      },
+    });
+    return { ...harness, context, scanImageWithDedup, offloadSbom, pruneImage };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  test('scans and describes one shared export with no registry auth or digest cache', async () => {
+    const release = vi.spyOn(SharedLocalImage.prototype, 'release');
+    const harness = createLocalHarness({ sbom: { enabled: true, formats: ['spdx-json'] } });
+
+    await harness.gate.scanAndGatePostPull(harness.context, createContainer(), createLog());
+
+    const scanRequest = harness.scanImageForVulnerabilities.mock.calls[0][0];
+    const sbomRequest = harness.generateImageSbom.mock.calls[0][0];
+    expect(scanRequest).toStrictEqual({
+      image: 'me/web:stable',
+      localImage: expect.any(SharedLocalImage),
+      retryTransient: true,
+    });
+    expect(sbomRequest).toStrictEqual({
+      image: 'me/web:stable',
+      localImage: scanRequest.localImage,
+      formats: ['spdx-json'],
+    });
+    expect(harness.scanImageWithDedup).not.toHaveBeenCalled();
+    expect(harness.offloadSbom).toHaveBeenCalledWith(expect.any(Object), IMAGE);
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+    expect(harness.cacheSecurityState).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  test('releases the export when the scanner throws', async () => {
+    const release = vi.spyOn(SharedLocalImage.prototype, 'release');
+    const harness = createLocalHarness();
+    harness.scanImageForVulnerabilities.mockRejectedValueOnce(new Error('export failed'));
+
+    await expect(
+      harness.gate.scanAndGatePostPull(harness.context, createContainer(), createLog()),
+    ).rejects.toThrow('export failed');
+
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks a failing build without deleting the image or marking the registry candidate', async () => {
+    const harness = createLocalHarness({ prune: { onBlock: true } });
+    harness.scanImageForVulnerabilities.mockResolvedValueOnce(blocked);
+
+    await expect(
+      harness.gate.scanAndGatePostPull(harness.context, createContainer(), createLog()),
+    ).rejects.toMatchObject({ code: 'security-scan-blocked' });
+
+    expect(harness.pruneImage).not.toHaveBeenCalled();
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+  });
+
+  test('applies the relative gate without storing its verdict', async () => {
+    const harness = createLocalHarness({ gate: { allowNoWorse: true } });
+    const image = {
+      registry: { url: 'https://ghcr.io/v2' },
+      name: 'acme/web',
+      tag: { value: '1.0.0' },
+    };
+    harness.scanImageForVulnerabilities.mockResolvedValueOnce(blocked);
+    harness.getContainer.mockReturnValue(
+      createContainer({
+        image,
+        security: {
+          scan: {
+            ...blocked,
+            image: 'ghcr.io/acme/web:1.0.0',
+            scannedAt: new Date().toISOString(),
+            scanner: 'trivy',
+          },
+        },
+      }),
+    );
+
+    await expect(
+      harness.gate.scanAndGatePostPull(harness.context, createContainer({ image }), createLog()),
+    ).resolves.toBeUndefined();
+
+    expect(harness.scanImageForVulnerabilities).toHaveBeenCalledOnce();
+    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+      'security-scan-passed-relative',
+      expect.any(Object),
+      'success',
+      expect.stringContaining('no worse than current'),
+    );
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['unconfigured-warn', 'warn'],
+    ['disabled', 'info'],
+  ])('proceeds when the cosign decision is skip (%s)', async (reason) => {
+    const harness = createLocalHarness(
+      { signature: { verify: true, cosign: {} } },
+      {
+        resolveCosignPolicy: vi
+          .fn()
+          .mockResolvedValue({ action: 'skip', reason, details: 'none', warnings: [] }),
+      },
+    );
+
+    await harness.gate.verifySignaturePreUpdate(harness.context, createContainer(), createLog());
+
+    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+      'security-scan-skipped',
+      expect.any(Object),
+      'info',
+      'Signature verification skipped: none',
+    );
+  });
+
+  test('refuses a build when a signature is required and never reports it verified', async () => {
+    const harness = createLocalHarness(
+      { signature: { verify: true, cosign: {} } },
+      {
+        resolveCosignPolicy: vi
+          .fn()
+          .mockResolvedValue({ action: 'verify', material: {}, warnings: [] }),
+      },
+    );
+
+    await expect(
+      harness.gate.verifySignaturePreUpdate(harness.context, createContainer(), createLog()),
+    ).rejects.toMatchObject({
+      code: 'security-signature-blocked',
+      message:
+        'Image signature verification is required for this container, and a local build has no registry signature to verify',
+    });
+
+    expect(harness.verifyImageSignature).not.toHaveBeenCalled();
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+    expect(harness.recordSecurityAudit).not.toHaveBeenCalledWith(
+      'security-signature-verified',
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  test('keeps the existing failure when the cosign policy cannot be resolved', async () => {
+    const harness = createLocalHarness(
+      { signature: { verify: true, cosign: {} } },
+      {
+        resolveCosignPolicy: vi
+          .fn()
+          .mockResolvedValue({ action: 'error', error: 'bad policy', warnings: [] }),
+      },
+    );
+
+    await expect(
+      harness.gate.verifySignaturePreUpdate(harness.context, createContainer(), createLog()),
+    ).rejects.toMatchObject({ code: 'security-signature-failed' });
+
+    expect(harness.updateContainer).not.toHaveBeenCalled();
+  });
+});
+
+describe('an update operation that waits for its scan', () => {
+  const passed = {
+    status: 'passed',
+    summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+    blockingCount: 0,
+    blockSeverities: [],
+  };
+
+  function createWaitingScan(overrides = {}) {
+    const touchOperation = vi.fn();
+    const harness = createGateHarness({ touchOperation, ...overrides });
+    let finish!: (failure?: Error) => void;
+    harness.scanImageForVulnerabilities.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = (failure) => (failure ? reject(failure) : resolve(passed));
+        }),
+    );
+    const log = createLog();
+    const run = (options?: { operationId?: string }) =>
+      harness.gate.scanAndGatePostPull(createContext(), createContainer(), log, options);
+    return { ...harness, touchOperation, log, run, finish: (failure?: Error) => finish(failure) };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('is kept alive until the scan ends', async () => {
+    const waiting = createWaitingScan();
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(waiting.touchOperation.mock.calls).toEqual([['op-1'], ['op-1'], ['op-1']]);
+    waiting.finish();
+    await run;
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(waiting.touchOperation).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    ['half a short active limit', 40_000, 20_000],
+    ['at most half a minute', 30 * 60_000, 30_000],
+    ['in time for a very short one', 500, 250],
+    ['inside a limit under a fifth of a second', 50, 25],
+    ['every millisecond at the shortest limit', 1, 1],
+  ])('is refreshed after %s', async (_name, activeLimitMs, intervalMs) => {
+    const waiting = createWaitingScan({ getOperationActiveTtlMs: () => activeLimitMs });
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(intervalMs - 1);
+    expect(waiting.touchOperation).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(waiting.touchOperation).toHaveBeenCalledOnce();
+
+    waiting.finish();
+    await run;
+  });
+
+  test('is left alone once the scan has failed', async () => {
+    const waiting = createWaitingScan();
+    const failed = expect(waiting.run({ operationId: 'op-1' })).rejects.toThrow('no scanner');
+    await vi.advanceTimersByTimeAsync(0);
+
+    waiting.finish(new Error('no scanner'));
+    await failed;
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    expect(waiting.touchOperation).not.toHaveBeenCalled();
+  });
+
+  test('carries on when a refresh fails, and says so', async () => {
+    const waiting = createWaitingScan();
+    waiting.touchOperation.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    waiting.finish();
+
+    await expect(run).resolves.toBeUndefined();
+    expect(waiting.log.warn).toHaveBeenCalledWith(
+      'Unable to refresh update operation op-1 (database is locked)',
+    );
+  });
+
+  test('is nothing to keep alive without an operation', async () => {
+    const waiting = createWaitingScan();
+    const run = waiting.run();
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    waiting.finish();
+    await run;
+
+    expect(waiting.touchOperation).not.toHaveBeenCalled();
+  });
+
+  test('needs no store to run the scan', async () => {
+    const waiting = createWaitingScan({ touchOperation: undefined });
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    waiting.finish();
+
+    await expect(run).resolves.toBeUndefined();
+    expect(waiting.log.warn).not.toHaveBeenCalled();
   });
 });

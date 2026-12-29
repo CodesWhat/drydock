@@ -101,6 +101,7 @@ const build = object({
     tag: allowed,
     delete: allowed,
     rebuild: allowed,
+    recreate: allowed,
   }),
   cursor: integer,
   oldestSeq: integer,
@@ -208,6 +209,11 @@ const byId = (summaryText: string, description: string, responses: Record<number
     parameters: [idParam],
     responses: { ...responses, ...refusals, 404: errorResponse('Build not found') },
   });
+
+const recreateResult = object(
+  { containerId: string, name: string, operationId: string, error: string },
+  ['containerId', 'name'],
+);
 
 export const buildPaths = {
   '/api/v1/builds/capabilities': {
@@ -337,6 +343,35 @@ export const buildPaths = {
           'repository',
           'tag',
         ]),
+      ),
+    },
+  },
+  '/api/v1/builds/{id}/recreate': {
+    post: {
+      ...byId(
+        'Recreate containers from the built image',
+        'Recreates the selected native Docker containers from the confirmed local image. The request names the image ID, never a reference. The whole selection is checked against the build first, and one failure there refuses the request. After that, each container is accepted or rejected on its own.',
+        {
+          202: jsonResponse('One result per container', data(list(recreateResult))),
+          400: errorResponse('Invalid request'),
+          409: errorResponse('The selection no longer matches the build, or nothing was accepted'),
+          422: errorResponse('A selected container cannot be recreated from a build'),
+        },
+      ),
+      requestBody: body(
+        object(
+          {
+            imageId: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
+            containers: {
+              type: 'array',
+              items: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+              minItems: 1,
+              maxItems: 100,
+              uniqueItems: true,
+            },
+          },
+          ['imageId', 'containers'],
+        ),
       ),
     },
   },

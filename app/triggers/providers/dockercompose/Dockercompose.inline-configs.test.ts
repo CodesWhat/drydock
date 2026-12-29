@@ -160,6 +160,12 @@ describe('Dockercompose Compose inline configs', () => {
     oldHandle.remove.mockImplementation(async () => {
       order.push('remove old');
     });
+    oldHandle.rename.mockImplementation(async () => {
+      order.push('rename old');
+    });
+    oldHandle.stop.mockImplementation(async () => {
+      order.push('stop old');
+    });
     mockDockerApi.getContainer.mockReturnValueOnce(oldHandle);
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'inspectContainer').mockResolvedValue(spec);
@@ -194,13 +200,18 @@ describe('Dockercompose Compose inline configs', () => {
       '/etc/repro/inline.txt',
       '/run/env.txt',
     ]);
-    const removeIndex = order.indexOf('remove old');
-    const createIndex = order.indexOf('create new');
-    const startIndex = order.indexOf('start new');
-    expect(order.lastIndexOf('getArchive old /run/env.txt')).toBeLessThan(removeIndex);
-    expect(removeIndex).toBeLessThan(createIndex);
-    expect(order.indexOf('putArchive new')).toBeGreaterThan(createIndex);
-    expect(order.lastIndexOf('putArchive new')).toBeLessThan(startIndex);
+    expect(order.filter((step) => !step.startsWith('getArchive'))).toEqual([
+      'rename old',
+      'create new',
+      'putArchive new',
+      'putArchive new',
+      'stop old',
+      'start new',
+      'remove old',
+    ]);
+    expect(order.lastIndexOf('getArchive old /run/env.txt')).toBeLessThan(
+      order.indexOf('rename old'),
+    );
     expect(newContainer.putArchive).toHaveBeenCalledTimes(2);
     expect(newContainer.putArchive).toHaveBeenCalledWith(expect.any(Buffer), { path: '/' });
     const written = newContainer.putArchive.mock.calls[0][0] as Buffer;
@@ -275,19 +286,28 @@ describe('Dockercompose Compose inline configs', () => {
     expect(newContainer.putArchive).not.toHaveBeenCalled();
   });
 
-  test('restores the files into the original container when the update has to roll back', async () => {
+  test('restores the files into a container rebuilt because Docker deleted it on stop', async () => {
+    vi.spyOn(trigger, 'waitContainerRemoved').mockResolvedValue(undefined);
     const container = arrange();
+    vi.mocked(trigger.inspectContainer).mockResolvedValue({
+      ...spec,
+      HostConfig: { ...spec.HostConfig, AutoRemove: true },
+    });
+    const replacement = createNewContainer();
+    replacement.start.mockRejectedValue(new Error('start failed'));
     const restored = createNewContainer();
     mockDockerApi.createContainer
-      .mockRejectedValueOnce(new Error('create failed'))
+      .mockResolvedValueOnce(replacement)
       .mockResolvedValueOnce(restored);
 
     await expect(
       trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container),
-    ).rejects.toThrow('create failed');
+    ).rejects.toThrow('start failed');
 
     expect(mockDockerApi.createContainer).toHaveBeenCalledTimes(2);
     expect(restored.putArchive).toHaveBeenCalledTimes(2);
-    expect(order.indexOf('putArchive new')).toBeLessThan(order.indexOf('start new'));
+    expect(restored.putArchive.mock.invocationCallOrder[1]).toBeLessThan(
+      restored.start.mock.invocationCallOrder[0],
+    );
   });
 });

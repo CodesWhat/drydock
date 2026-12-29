@@ -92,6 +92,7 @@ The [quick start guide](https://getdrydock.com/docs/quickstart) also covers `doc
 - **Rolls back.** It keeps a backup of the old image. Set `dd.rollback.auto=true` and it restores that backup when the health check fails.
 - **Blocks unsafe images.** [Set up a scanner](https://getdrydock.com/docs/configuration/security) and Grype or Trivy checks the new image first. It can also check cosign signatures and export an SBOM.
 - **Follows your rules.** Filter tags by regex, wait until a release is a few days old, or keep automatic updates to a maintenance window.
+- **Watches your GPUs.** It reads NVIDIA and AMD GPU exporters for utilization, memory, temperature and power, and can alert you when a GPU runs hot or full.
 - **Covers remote hosts.** Agents report to one dashboard, and [Portwing](https://github.com/CodesWhat/portwing) can dial out so no inbound port is needed.
 - **Fits your setup.** REST API, webhooks, Prometheus metrics, Home Assistant over MQTT, OIDC, two-factor sign-in, and a UI in 17 languages.
 
@@ -106,7 +107,9 @@ The [quick start guide](https://getdrydock.com/docs/quickstart) also covers `doc
 
 **[28 notification channels](https://getdrydock.com/docs/configuration/triggers):** Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · AMQP\* · Bark\* · NATS\* · Opsgenie\* · PagerDuty\* · Prowl\* · Signal\* · Uptime Kuma\* · WhatsApp\* · XMPP\* · Zulip\*
 
-**[6 update actions](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command · GitHub Dispatch\* · GitLab Pipeline\*
+**[4 update actions](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command
+
+**[2 CI triggers](https://getdrydock.com/docs/configuration/triggers):** GitHub Dispatch\* · GitLab Pipeline\*
 
 \* From v1.9.
 

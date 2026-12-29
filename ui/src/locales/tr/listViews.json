@@ -20,6 +20,7 @@
       "nextPage": "Sonraki sayfa"
     },
     "emptyFiltered": "Filtrelerinizle eşleşen denetim girişi yok",
+    "emptyUnfiltered": "Henüz denetim girişi yok",
     "systemActor": "Sistem",
     "exportError": "Denetim günlüğü dışa aktarılamadı",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Bilgi"
     },
     "actions": {
+      "gpu-threshold": "GPU eşiği",
       "webhook-watch": "Webhook ile kontrol",
       "webhook-watch-container": "Webhook ile konteyner kontrolü",
       "webhook-update": "Webhook ile güncelleme",
@@ -213,6 +215,10 @@
         "name": "Konteyner yeniden başlatma döngüsünde",
         "description": "İzlenen bir konteyner sürekli çöküp yeniden başladığında"
       },
+      "gpu-threshold": {
+        "name": "GPU eşiği",
+        "description": "GPU bir sınırın üzerinde kaldığında, izleme durduğunda veya durum normale döndüğünde"
+      },
       "auth-abuse": {
         "name": "Tekrarlanan başarısız girişler",
         "description": "Başarısız girişler bir hesabı veya kaynak adresini kilitlediğinde"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "Bildirim kuralını değiştir",
     "emptyFiltered": "Filtrelerinizle eşleşen bildirim kuralı yok",
+    "emptyUnfiltered": "Henüz yapılandırılmış bildirim kuralı yok",
     "detail": {
       "ruleStatusLabel": "Kural durumu",
       "ruleStatusAriaLabel": "Kural durumu",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "Ada veya türe göre filtreleyin...",
     "clear": "Temizle",
     "emptyFiltered": "Filtrelerinizle eşleşen kayıt yok",
+    "emptyUnfiltered": "Henüz yapılandırılmış kayıt yok",
     "columns": {
       "registry": "Kayıt defteri",
       "type": "Tür",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "Ada veya adrese göre filtrele...",
     "clear": "Temizle",
     "emptyFiltered": "Filtrelerinizle eşleşen ana makine yok",
+    "emptyUnfiltered": "Henüz yapılandırılmış ana makine yok",
     "justNow": "Az önce",
     "never": "Asla",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "Ada göre filtrele...",
     "clear": "Temizle",
     "emptyFiltered": "Filtrelerinizle eşleşen tetikleyici yok",
+    "emptyUnfiltered": "Henüz yapılandırılmış tetikleyici yok",
     "testContainerName": "Test konteyneri",
     "columns": {
       "trigger": "Tetikleyici",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "Ada göre filtrele...",
     "clear": "Temizle",
     "emptyFiltered": "Filtrelerinizle eşleşen izleyici yok",
+    "emptyUnfiltered": "Henüz yapılandırılmış izleyici yok",
     "columns": {
       "watcher": "gözlemci",
       "status": "Durum",

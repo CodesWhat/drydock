@@ -1824,14 +1824,22 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(client.getVolume).toHaveBeenCalledWith('drydock-scan-input-old-1');
   });
 
-  test('removes only labelled containers older than the threshold, before the volumes', async () => {
+  test('removes only scanner worker containers older than the threshold, before the volumes', async () => {
     const { backend, client } = createHarness({
       containers: [
-        { Id: 'stale-stager', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
-        { Id: 'fresh-worker', Created: (NOW - 60_000) / 1000, Labels: { 'dd.scan-input': 'b' } },
+        {
+          Id: 'stale-stager',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
+        {
+          Id: 'fresh-worker',
+          Created: (NOW - 60_000) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'b' },
+        },
         { Id: 'unlabelled', Created: (NOW - 9 * HOUR) / 1000, Labels: {} },
         { Id: 'no-labels', Created: (NOW - 9 * HOUR) / 1000, Labels: null },
-        { Id: 'undated', Labels: { 'dd.scan-input': 'c' } },
+        { Id: 'undated', Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'c' } },
       ],
       volumes: [volume('old-1', old)],
     });
@@ -1841,7 +1849,7 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(result).toEqual({ containers: 1, volumes: 1 });
     expect(client.listContainers).toHaveBeenCalledWith({
       all: true,
-      filters: { label: ['dd.scan-input'] },
+      filters: { label: ['dd.scan-worker=true'] },
     });
     expect(client.getContainer).toHaveBeenCalledWith('stale-stager');
     expect(client.getContainer).not.toHaveBeenCalledWith('fresh-worker');
@@ -1850,11 +1858,77 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(client.getContainer).not.toHaveBeenCalledWith('undated');
   });
 
+  test('removes a leftover worker that scanned by image reference, started or not', async () => {
+    const { backend, client } = createHarness({
+      containers: [
+        // A registry scan stages no input, so its worker carries no scan-input label.
+        {
+          Id: 'registry-worker',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.watch': 'false', 'dd.scan-worker': 'true' },
+        },
+      ],
+    });
+
+    await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+      containers: 1,
+      volumes: 0,
+    });
+    expect(client.getContainer).toHaveBeenCalledWith('registry-worker');
+    // `v` takes the worker's anonymous scratch volume with it.
+    expect(client.containerRemove).toHaveBeenCalledWith({ force: false, v: true });
+  });
+
+  test('leaves a worker that another Drydock is still running, and its volume', async () => {
+    const { backend, client } = createHarness({
+      containers: [
+        {
+          Id: 'running-elsewhere',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
+      ],
+      volumeUsers: [{ Id: 'running-elsewhere' }],
+      volumes: [volume('a', old)],
+    });
+    // What Docker answers for a running container, and for a volume something mounts.
+    const refused = Object.assign(new Error('conflict'), { statusCode: 409 });
+    client.containerRemove.mockRejectedValue(refused);
+    client.volumeRemove.mockRejectedValue(refused);
+
+    await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+      containers: 0,
+      volumes: 0,
+    });
+    expect(client.containerRemove.mock.calls).toEqual([[{ force: false, v: true }]]);
+    expect(client.volumeRemove.mock.calls).toEqual([[{ force: false }]]);
+  });
+
+  test('counts a leftover volume that is already gone', async () => {
+    const { backend, client } = createHarness({ volumes: [volume('old-1', old)] });
+    client.volumeRemove.mockRejectedValueOnce(
+      Object.assign(new Error('no such volume'), { statusCode: 404 }),
+    );
+
+    await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+      containers: 0,
+      volumes: 1,
+    });
+  });
+
   test('a failed removal does not stop the pass and is not counted', async () => {
     const { backend, client } = createHarness({
       containers: [
-        { Id: 'stuck', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
-        { Id: 'fine', Created: (NOW - 5 * HOUR) / 1000, Labels: { 'dd.scan-input': 'b' } },
+        {
+          Id: 'stuck',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
+        {
+          Id: 'fine',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'b' },
+        },
       ],
       volumes: [volume('old-1', old), volume('old-2', old)],
     });
@@ -1890,5 +1964,171 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
 
     await expect(backend.reapStaleInputs(0, NOW)).rejects.toThrow(/olderThanMs/);
     expect(client.listContainers).not.toHaveBeenCalled();
+  });
+});
+
+describe('createDockerScannerBackend reads that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('gives up listing the containers that mount a scan input', async () => {
+    const { backend, client } = createHarness();
+    client.listContainers.mockImplementation(stalled);
+
+    const refused = expect(backend.removeInput('scan-1')).rejects.toThrow(
+      'Container listing did not answer within 30000ms',
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(client.volumeRemove).not.toHaveBeenCalled();
+  });
+
+  test('gives up inspecting the worker image', async () => {
+    const { backend, inspect } = createHarness();
+    inspect.mockImplementation(stalled);
+
+    const refused = expect(backend.inspectImage(PINNED_IMAGE)).rejects.toThrow(
+      'did not answer within 30000ms',
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+
+  test('gives up on the image check before a run, without pulling', async () => {
+    const { backend, client, inspect, pull } = createHarness();
+    inspect.mockImplementation(stalled);
+
+    const refused = expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['scan'],
+        timeoutMs: 120_000,
+        maxOutputBytes: 1_024,
+      }),
+    ).rejects.toThrow('did not answer within 30000ms');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(pull).not.toHaveBeenCalled();
+    expect(client.createContainer).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('does not pull when the image check answers after a short scan timeout', async () => {
+    const { backend, inspect, pull } = createHarness();
+    inspect.mockImplementation(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          setTimeout(
+            () => reject(Object.assign(new Error('no such image'), { statusCode: 404 })),
+            20_000,
+          );
+        }),
+    );
+
+    const refused = expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['scan'],
+        timeoutMs: 10_000,
+        maxOutputBytes: 1_024,
+      }),
+    ).rejects.toThrow('timed out after 10000ms');
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    await refused;
+    expect(pull).not.toHaveBeenCalled();
+  });
+
+  test('never pulls a missing image for a run that forbids it', async () => {
+    const { backend, inspect, pull } = createHarness();
+    inspect.mockRejectedValue(Object.assign(new Error('no such image'), { statusCode: 404 }));
+
+    await expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['version'],
+        timeoutMs: 10_000,
+        maxOutputBytes: 1_024,
+        pullMissingImage: false,
+      }),
+    ).rejects.toThrow('no such image');
+    expect(pull).not.toHaveBeenCalled();
+  });
+
+  test('reports a killed worker without waiting on the OOM inspect', async () => {
+    const { backend } = createHarness({ exitCode: 137, containerInspect: stalled });
+
+    const refused = expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['scan'],
+        timeoutMs: 120_000,
+        maxOutputBytes: 1_024,
+      }),
+    ).rejects.toThrow('137');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+});
+
+describe('createDockerScannerBackend clean-up requests that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+  const runOptions = {
+    image: PINNED_IMAGE,
+    args: ['image', 'alpine:3.20'],
+    timeoutMs: 1_000,
+    maxOutputBytes: 1024,
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('gives up removing a finished worker and keeps the scan result', async () => {
+    const { backend, container } = createHarness({ stdout: '{"Results":[]}' });
+    container.remove.mockImplementation(stalled);
+
+    const kept = expect(backend.run(runOptions)).resolves.toMatchObject({
+      stdout: '{"Results":[]}',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await kept;
+  });
+
+  test('gives up stopping, killing and removing a timed out worker', async () => {
+    const { backend, container } = createHarness({ wait: stalled });
+    container.stop.mockImplementation(stalled);
+    container.kill.mockImplementation(stalled);
+    container.remove.mockImplementation(stalled);
+
+    const timedOut = expect(backend.run(runOptions)).rejects.toThrow(
+      'Scanner worker timed out after 1000ms',
+    );
+    await vi.advanceTimersByTimeAsync(91_000);
+
+    await timedOut;
+    expect(container.kill).toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalled();
+  });
+
+  test.each([
+    ['worker', 'containerRemove', 'Removal of a scanner worker'],
+    ['volume', 'volumeRemove', 'Removal of a scan-input volume'],
+  ] as const)('gives up removing a scan input %s', async (_label, request, message) => {
+    const { backend, client } = createHarness({ volumeUsers: [{ Id: 'worker-1' }] });
+    client[request].mockImplementation(stalled);
+
+    const refused = expect(backend.removeInput('scan-1')).rejects.toThrow(
+      `${message} did not answer within 30000ms`,
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
   });
 });

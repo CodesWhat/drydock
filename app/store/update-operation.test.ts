@@ -3715,3 +3715,61 @@ describe('container snapshot env redaction (#1523)', () => {
     expect(clean.id).toBeDefined();
   });
 });
+
+describe('refreshActiveOperation', () => {
+  beforeEach(() => {
+    updateOperation.createCollections(createDb());
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-29T00:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function insert(status: 'queued' | 'in-progress') {
+    return updateOperation.insertOperation({ containerName: 'web', status });
+  }
+
+  const later = () => vi.setSystemTime(new Date('2026-12-29T00:20:00.000Z'));
+
+  test.each(['queued', 'in-progress'] as const)('moves the clock of a %s operation', (status) => {
+    const { id, phase } = insert(status);
+    later();
+
+    updateOperation.refreshActiveOperation(id);
+
+    expect(updateOperation.getOperationById(id)).toMatchObject({
+      status,
+      phase,
+      updatedAt: '2026-12-29T00:20:00.000Z',
+    });
+  });
+
+  test('leaves a finished operation as it is', () => {
+    const { id } = insert('in-progress');
+    updateOperation.markOperationTerminal(id, { status: 'failed' });
+    const finished = updateOperation.getOperationById(id);
+    later();
+
+    updateOperation.refreshActiveOperation(id);
+
+    expect(updateOperation.getOperationById(id)).toEqual(finished);
+  });
+
+  test('leaves an operation that was asked to cancel as it is', () => {
+    const { id } = insert('in-progress');
+    updateOperation.requestOperationCancellation(id);
+    const cancelling = updateOperation.getOperationById(id);
+    later();
+
+    updateOperation.refreshActiveOperation(id);
+
+    expect(updateOperation.getOperationById(id)).toEqual(cancelling);
+  });
+
+  test('ignores an operation it does not know', () => {
+    expect(() => updateOperation.refreshActiveOperation('missing')).not.toThrow();
+    expect(updateOperation.getOperationById('missing')).toBeUndefined();
+  });
+});

@@ -22,6 +22,7 @@ import {
   isDockerAccessDenied,
   noteBundledTrivyRemoval,
   resolveProviderExecution,
+  resolveTrivyServer,
 } from './backend-resolution.js';
 import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
@@ -32,7 +33,7 @@ import {
   buildScanProvenance,
   invalidateTrivyProvenance,
   recordScannerProvenance,
-  resolveTrivyProvenance,
+  rememberTrivyProvenance,
   type ScannerProvenance,
   type ScanProvenance,
 } from './provenance.js';
@@ -42,7 +43,8 @@ import {
   buildGrypeWarmupArgs,
   parseGrypeReport,
 } from './providers/grype.js';
-import { hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
+import { getTrivyDatabaseStatus, hasValidCommandPath } from './runtime.js';
+import { createScanLimiter, normalizeScanConcurrency } from './scan-concurrency.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
@@ -153,7 +155,16 @@ interface LocalImageArchive {
   stagedScanId?: string;
 }
 
-interface ScanImageOptions {
+/** Where a scan stands in the queues it waits in. */
+interface ScanQueueOptions {
+  signal?: AbortSignal;
+  /** A scheduled or bulk scan: it waits behind update-gate and manual scans. */
+  background?: boolean;
+  /** Set by a shared scan: whether anyone waiting on it needs it ahead of background scans. */
+  isUrgent?: () => boolean;
+}
+
+interface ScanImageOptions extends ScanQueueOptions {
   image: string;
   /**
    * Set for a locally built image, which has no registry copy. The scan exports it from the
@@ -166,9 +177,10 @@ interface ScanImageOptions {
   /** `os/arch[/variant]` the scanner must scan; unset keeps the scanner's own selection. */
   platform?: string;
   retryTransient?: boolean;
-  /** Trivy DB status the scheduler tracks; a change makes the next scan reload Trivy's provenance. */
+  /** Database status read before the scan, for Trivy's provenance; read by the scan if absent. */
   trivyDbUpdatedAt?: string;
-  signal?: AbortSignal;
+  /** Set by a shared scan, which shares its read after the scan. */
+  trivyProvenance?: () => Promise<ScannerProvenance | undefined>;
   auth?: {
     username?: string;
     password?: string;
@@ -226,7 +238,10 @@ export const DIGEST_SCAN_CACHE_MAX_ENTRIES = toPositiveInteger(
   DEFAULT_DIGEST_SCAN_CACHE_MAX_ENTRIES,
 );
 
-let trivyQueue: Promise<void> = Promise.resolve();
+/** Trivy runs one command at a time, because its runs share one cache. */
+let trivyQueue = createScanLimiter();
+/** Image scans running in this process, limited to DD_SECURITY_SCAN_CONCURRENCY. */
+let imageScanSlots = createScanLimiter();
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
@@ -234,36 +249,23 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
   }
 }
 
-function enqueueTrivy<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  const previousTail = trivyQueue;
-  let resolve: () => void;
-  const gate = new Promise<void>((r) => {
-    resolve = r;
+/** Only scheduled and bulk scans wait for the rest; a shared scan asks all of its callers. */
+function isUrgentScan(options: ScanQueueOptions): boolean {
+  return options.isUrgent?.() ?? !options.background;
+}
+
+function enqueueTrivy<T>(operation: () => Promise<T>, options: ScanQueueOptions = {}): Promise<T> {
+  return trivyQueue(operation, {
+    limit: 1,
+    signal: options.signal,
+    isUrgent: () => isUrgentScan(options),
   });
-  trivyQueue = gate;
-  return previousTail
-    .catch(() => undefined)
-    .then(async () => {
-      try {
-        throwIfAborted(signal);
-        return await operation();
-      } finally {
-        // Stryker disable next-line OptionalChaining: the Promise executor above runs synchronously, so `resolve` is always assigned before this finally block can run
-        resolve?.();
-      }
-    });
 }
 
-/** @internal — test-only reset */
+/** @internal — test-only reset of the Trivy queue and the image scan slots */
 export function _resetTrivyQueueForTesting(): void {
-  trivyQueue = Promise.resolve();
-}
-
-/** @internal — test-only reject queue to exercise defensive recovery path */
-// Stryker disable next-line BlockStatement: test-only helper; enqueueTrivy swallows a rejected tail with `.catch(() => undefined)`, so a queue left resolved behaves identically
-export function _setTrivyQueueRejectedForTesting(): void {
-  // Stryker disable next-line StringLiteral: the rejection message of this test-only helper is swallowed and never observed
-  trivyQueue = Promise.reject(new Error('forced queue rejection'));
+  trivyQueue = createScanLimiter();
+  imageScanSlots = createScanLimiter();
 }
 
 function createEmptySummary(): ContainerVulnerabilitySummary {
@@ -373,6 +375,9 @@ const SCAN_HEARTBEAT_INTERVAL_MS = 30_000;
 
 const logScanHeartbeat = log.child({ component: 'security.scan' });
 
+/** How long a command told to stop has before it is killed, and then to exit. */
+const COMMAND_KILL_GRACE_MS = 5_000;
+
 function runCommand(options: {
   command: string;
   args: string[];
@@ -393,7 +398,10 @@ function runCommand(options: {
     }
 
     let settled = false;
+    let aborted = false;
+    let overdue = false;
     let child: ReturnType<typeof execFile> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const cleanupAbortListener = () => {
       options.signal?.removeEventListener('abort', handleAbort);
@@ -410,18 +418,32 @@ function runCommand(options: {
         return;
       }
       settled = true;
+      clearTimeout(killTimer);
       stopHeartbeat();
       cleanupAbortListener();
       operation();
     };
+    const abortReason = () =>
+      getAbortReason(options.signal as AbortSignal, 'Security scan aborted');
+    const processTimeoutMessage = () =>
+      `${options.commandName} process timed out after ${options.timeout}ms (configured timeout ${options.reportedTimeout ?? options.timeout}ms)`;
+    // The caller holds a scan slot until this settles, so it waits for the command to exit:
+    // SIGKILL after `delayMs`, and it is given up on if even that doesn't end it.
+    const killAfter = (delayMs: number, giveUp: () => Error) => {
+      clearTimeout(killTimer);
+      killTimer = setTimeout(() => {
+        overdue = true;
+        killTimer = setTimeout(() => settle(() => reject(giveUp())), COMMAND_KILL_GRACE_MS);
+        child?.kill('SIGKILL');
+      }, delayMs);
+    };
     const handleAbort = () => {
-      try {
-        child?.kill('SIGTERM');
-      } finally {
-        settle(() =>
-          reject(getAbortReason(options.signal as AbortSignal, 'Security scan aborted')),
-        );
-      }
+      aborted = true;
+      killAfter(COMMAND_KILL_GRACE_MS, abortReason);
+      // The output is thrown away, and a pipe left open would hold back the exit callback.
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
+      child?.kill('SIGTERM');
     };
 
     child = execFile(
@@ -433,6 +455,10 @@ function runCommand(options: {
         env: options.env,
       },
       (error, stdout, stderr) => {
+        if (aborted) {
+          settle(() => reject(abortReason()));
+          return;
+        }
         if (error) {
           const commandError = error as NodeJS.ErrnoException & {
             killed?: boolean;
@@ -444,7 +470,8 @@ function runCommand(options: {
           const maxBufferExceeded = commandError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
           const processTimedOut =
             !maxBufferExceeded &&
-            (commandError.code === 'ETIMEDOUT' ||
+            (overdue ||
+              commandError.code === 'ETIMEDOUT' ||
               (commandError.killed === true && commandError.signal === 'SIGTERM'));
           const commandTimedOut =
             !maxBufferExceeded &&
@@ -454,7 +481,7 @@ function runCommand(options: {
           if (processTimedOut || commandTimedOut) {
             const configuredTimeout = options.reportedTimeout ?? options.timeout;
             const timeoutMessage = processTimedOut
-              ? `${options.commandName} process timed out after ${options.timeout}ms (configured timeout ${configuredTimeout}ms)`
+              ? processTimeoutMessage()
               : `${options.commandName} command timed out after ${configuredTimeout}ms`;
             settle(() =>
               reject(
@@ -507,6 +534,14 @@ function runCommand(options: {
       heartbeat.unref?.();
     }
 
+    // execFile's own timeout only sends SIGTERM.
+    if (!settled && options.timeout > 0) {
+      killAfter(
+        options.timeout + COMMAND_KILL_GRACE_MS,
+        () => new CommandExecutionError(processTimeoutMessage(), true),
+      );
+    }
+
     if (!settled && options.signal) {
       options.signal.addEventListener('abort', handleAbort, { once: true });
       if (options.signal.aborted) {
@@ -546,7 +581,11 @@ export const warmTrivyDatabase = createTrivyDatabaseWarmup({
   getConfiguration: () => {
     const configuration = getSecurityConfiguration();
     return usesLocalCommand('trivy', configuration)
-      ? configuration
+      ? {
+          ...configuration,
+          // `TRIVY_SERVER` counts too, so no local database is downloaded for a server.
+          trivy: { ...configuration.trivy, server: resolveTrivyServer(configuration) },
+        }
       : { ...configuration, enabled: false };
   },
   timeoutMs: TRIVY_DB_WARMUP_TIMEOUT_MS,
@@ -873,7 +912,7 @@ function runTrivyVulnerabilityCommand(
       },
       configuration,
     );
-  }, options.signal);
+  }, options);
 }
 
 function runTrivySbomCommand(
@@ -920,7 +959,7 @@ function runTrivySbomCommand(
       },
       configuration,
     );
-  }, options.signal);
+  }, options);
 }
 
 async function runTrivyVulnerabilityCommandWithRetry(
@@ -1209,6 +1248,10 @@ type ProviderScanResult = {
 };
 
 async function warmTrivyWorker(configuration: SecurityConfiguration): Promise<void> {
+  // The server owns the database. The scan's own worker run pulls the image if it is missing.
+  if (resolveTrivyServer(configuration)) {
+    return;
+  }
   if (isBundledTrivyMigration(configuration)) {
     noteBundledTrivyRemoval();
   }
@@ -1246,16 +1289,12 @@ async function scanWithProvider(
       const output = await runTrivyVulnerabilityCommandWithRetry(options, configuration);
       const report = parseTrivyReport(output, configuration.trivy.maxOutputBytes);
       assertPlatformScanned(options.platform, report.reportedPlatform);
-      // After the scan, so the database it used (Trivy may refresh it) is the one reported.
-      const provenance = await resolveTrivyProvenance(
-        () => loadTrivyVersionPayload(),
-        options.trivyDbUpdatedAt,
-      );
-      return { provider, vulnerabilities: report.vulnerabilities, provenance };
+      return { provider, vulnerabilities: report.vulnerabilities };
     }
     await warmGrypeDatabase(options.signal);
     throwIfAborted(options.signal);
     const output = await runGrypeVulnerabilityCommandWithRetry(options, configuration);
+    throwIfAborted(options.signal);
     const report = parseGrypeReport(output, configuration.grype.maxOutputBytes);
     assertPlatformScanned(options.platform, report.reportedPlatform);
     if (report.provenance) {
@@ -1437,6 +1476,11 @@ function getScanErrorMessage(error: unknown, fallback: string): string {
 }
 
 const LOCAL_IMAGE_ARCHIVE_NAME = 'local-image.tar';
+/**
+ * How long the engine may take to start an export, and then to send the next piece of it. Far
+ * above the Docker read deadline: a large image on a slow disk takes a while to begin.
+ */
+const LOCAL_IMAGE_EXPORT_STALL_MS = 120_000;
 
 /** The locally built image could not be exported from its engine; the message is shown as is. */
 class LocalImageExportError extends Error {
@@ -1458,6 +1502,51 @@ function describeLocalImageExportFailure(image: string, error: unknown): string 
   return `Could not export locally built image ${image} from the Docker engine (${reason}).${diskHint}`;
 }
 
+type ExportStream = NodeJS.ReadableStream & { destroy?: (error?: Error) => void };
+
+/**
+ * Ask the engine for the export, giving up after the stall limit or when `request` is aborted.
+ * A stream that turns up after that is destroyed.
+ */
+function openLocalImageExport(
+  source: LocalImageSource,
+  request: AbortController,
+): Promise<ExportStream> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () =>
+        request.abort(
+          new Error(`the engine did not start the export within ${LOCAL_IMAGE_EXPORT_STALL_MS}ms`),
+        ),
+      LOCAL_IMAGE_EXPORT_STALL_MS,
+    );
+    const giveUp = () => {
+      clearTimeout(timer);
+      reject(request.signal.reason);
+    };
+    request.signal.addEventListener('abort', giveUp, { once: true });
+    const settled = () => {
+      clearTimeout(timer);
+      request.signal.removeEventListener('abort', giveUp);
+    };
+    source.exportImage(request.signal).then(
+      (stream: ExportStream) => {
+        settled();
+        if (request.signal.aborted) {
+          stream.on?.('error', () => {});
+          stream.destroy?.();
+          return;
+        }
+        resolve(stream);
+      },
+      (error: unknown) => {
+        settled();
+        reject(error);
+      },
+    );
+  });
+}
+
 async function exportLocalImageArchive(
   source: LocalImageSource,
   directory: string,
@@ -1470,24 +1559,38 @@ async function exportLocalImageArchive(
   // The file opens before the engine export is requested, so a failure here never leaves an
   // export stream open behind it.
   const file = await fs.promises.open(archive.hostPath, 'w', 0o600);
-  let stream: NodeJS.ReadableStream | undefined;
-  // Streamed to disk chunk by chunk: a locally built image can be gigabytes. A cancelled scan
-  // destroys the engine stream, which ends the read loop with the abort reason.
-  const abortStream = () => {
-    (stream as { destroy?: (error?: Error) => void }).destroy?.(
-      getAbortReason(signal as AbortSignal, 'Security scan aborted'),
+  const request = new AbortController();
+  let stream: ExportStream | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  // The stream goes first, so the read loop ends with this reason and not the request's.
+  const cancel = (reason: Error) => {
+    stream?.destroy?.(reason);
+    request.abort(reason);
+  };
+  const abortExport = () => cancel(getAbortReason(signal as AbortSignal, 'Security scan aborted'));
+  // Only the engine is timed: the clock is stopped while a chunk is written to disk.
+  const awaitData = () => {
+    idle = setTimeout(
+      () => cancel(new Error(`the engine sent no data for ${LOCAL_IMAGE_EXPORT_STALL_MS}ms`)),
+      LOCAL_IMAGE_EXPORT_STALL_MS,
     );
   };
   try {
-    stream = await source.exportImage();
-    signal?.addEventListener('abort', abortStream, { once: true });
+    throwIfAborted(signal);
+    signal?.addEventListener('abort', abortExport, { once: true });
+    // Streamed to disk chunk by chunk: a locally built image can be gigabytes.
+    stream = await openLocalImageExport(source, request);
+    awaitData();
     for await (const chunk of stream) {
+      clearTimeout(idle);
       throwIfAborted(signal);
       await file.appendFile(chunk);
+      awaitData();
     }
   } finally {
-    signal?.removeEventListener('abort', abortStream);
-    (stream as { destroy?: () => void } | undefined)?.destroy?.();
+    clearTimeout(idle);
+    signal?.removeEventListener('abort', abortExport);
+    stream?.destroy?.();
     await file.close();
   }
   if ((await fs.promises.stat(archive.hostPath)).size === 0) {
@@ -1739,6 +1842,22 @@ async function withScanTarget<T>(
   }
 }
 
+/** Wait for every run, then fail with the first failure, so no scanner outlives its slot. */
+async function settleAll<T>(runs: Promise<T>[]): Promise<T[]> {
+  let failure: { error: unknown } | undefined;
+  const results = await Promise.all(
+    runs.map((run) =>
+      run.catch((error: unknown) => {
+        failure ??= { error };
+      }),
+    ),
+  );
+  if (failure) {
+    throw failure.error;
+  }
+  return results as T[];
+}
+
 /** Run a vulnerability scan with the configured provider set. */
 export async function scanImageForVulnerabilities(
   options: ScanImageOptions,
@@ -1766,17 +1885,48 @@ export async function scanImageForVulnerabilities(
 
   const scanner = configuration.scanner as SecurityScanner;
   const providers = getScanProviders(scanner);
+  // A Trivy server scans against its own database, not the local one.
+  const usesLocalTrivyDatabase = providers.includes('trivy') && !resolveTrivyServer(configuration);
+  let { trivyProvenance } = options;
+  // One slot covers the whole image scan, `both` scanners included. Callers that join or reuse
+  // a shared scan never get here, and nothing inside asks for a second slot.
+  const runScanners = async () => {
+    if (usesLocalTrivyDatabase && !trivyProvenance) {
+      const before = options.trivyDbUpdatedAt || (await getTrivyDatabaseStatus())?.updatedAt || '';
+      trivyProvenance = trivyProvenanceAfterScan(
+        before,
+        () => getTrivyDatabaseStatus({ fresh: true }),
+        options.signal,
+      );
+    }
+    return withScanTarget(options, configuration, providers, (target) =>
+      settleAll(providers.map((provider) => scanWithProvider(provider, target, configuration))),
+    );
+  };
   let providerResults: ProviderScanResult[];
   try {
-    providerResults = await withScanTarget(options, configuration, providers, (target) =>
-      Promise.all(providers.map((provider) => scanWithProvider(provider, target, configuration))),
-    );
+    providerResults = await imageScanSlots(runScanners, {
+      // Trivy runs one command at a time, so on its own a second slot would only park a scan in
+      // the Trivy queue, where an urgent one can't get past it. 4 is the setting's default, for
+      // a configuration that carries no scan section.
+      limit:
+        scanner === 'trivy' ? 1 : normalizeScanConcurrency(configuration.scan?.concurrency ?? 4),
+      signal: options.signal,
+      isUrgent: () => isUrgentScan(options),
+    });
   } catch (error: unknown) {
     if (!(error instanceof LocalImageExportError)) {
       throw error;
     }
     logSecurity.error(`Security scan failed (${sanitizeLogParam(error.message)})`);
     return mapToErrorResult(options.image, blockSeverities, error.message, scanner);
+  }
+  // Once every scanner is done, so the database Trivy used (it may refresh it) is reported.
+  const trivyResult = providerResults.find(
+    (result) => result.provider === 'trivy' && !result.error,
+  );
+  if (trivyResult && usesLocalTrivyDatabase) {
+    trivyResult.provenance = await trivyProvenance?.();
   }
   const errors = providerResults
     .filter((result) => result.error)
@@ -1988,11 +2138,15 @@ interface DigestScanInFlightEntry {
   controller: AbortController;
   promise: Promise<DigestScanResult>;
   retryTransient: boolean;
+  /** True until a caller that is not a scheduled or bulk scan waits on this run. */
+  background: boolean;
   waiterCount: number;
 }
 
 const digestScanCache = new Map<string, DigestScanCacheEntry>();
 const digestScansInFlight = new Map<string, DigestScanInFlightEntry>();
+/** The latest started scan of each cache key, the only one allowed to store its outcome. */
+const latestDigestScans = new Map<string, DigestScanInFlightEntry>();
 
 function waitForDigestScan(
   entry: DigestScanInFlightEntry,
@@ -2042,16 +2196,21 @@ function waitForDigestScan(
 function setDigestScanCacheEntry(
   digest: string,
   scanResult: ContainerSecurityScan,
-  assetUpdatedAt: string,
+  scannerFingerprint: string,
 ): void {
   // Stryker disable next-line ConditionalExpression: deleting an absent key is a no-op
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
+  // A scanner failed, or a database can't be read right now: the verdict must never answer for
+  // a later scan, and neither may the one before it.
+  if (scanResult.error || !scannerFingerprint) {
+    return;
+  }
   digestScanCache.set(digest, {
     digest,
     scanResult,
-    scannerFingerprint: getScannerFingerprint(assetUpdatedAt),
+    scannerFingerprint,
     cachedAt: Date.now(),
   });
 
@@ -2079,20 +2238,54 @@ export function updateDigestScanCache(
   scanResult: ContainerSecurityScan,
   assetUpdatedAt: string,
 ): void {
-  setDigestScanCacheEntry(digest, { ...scanResult, imageDigest: digest }, assetUpdatedAt);
+  setDigestScanCacheEntry(
+    digest,
+    { ...scanResult, imageDigest: digest },
+    assetUpdatedAt && getScannerFingerprint(assetUpdatedAt),
+  );
 }
 
-function getScannerFingerprint(assetUpdatedAt: string): string {
+/** How a scan runs and which databases it reads; `databases` is the status read for it. */
+function getScannerFingerprint(databases: string): string {
   const configuration = getSecurityConfiguration();
-  return `${configuration.scanner}:${configuration.backend}:${assetUpdatedAt}`;
+  const executions = getScanProviders(configuration.scanner).map((provider) =>
+    resolveProviderExecution(provider, configuration),
+  );
+  return [configuration.scanner, configuration.backend, ...executions, databases].join(':');
+}
+
+function findTrivyDatabase(databases: string): string | undefined {
+  return databases.split('|').find((part) => part.startsWith('trivy:'));
+}
+
+/**
+ * Trivy's provenance for one scan. The read after the scan is the current database, but only one
+ * that did not move during the scan is known to be the one Trivy used.
+ */
+function trivyProvenanceAfterScan(
+  before: string,
+  readAfter: () => ReturnType<typeof getTrivyDatabaseStatus>,
+  signal: AbortSignal | undefined,
+): () => Promise<ScannerProvenance | undefined> {
+  return async () => {
+    const after = before ? await readAfter() : undefined;
+    // A cancelled scan publishes nothing.
+    if (!after || signal?.aborted) {
+      return undefined;
+    }
+    const current = rememberTrivyProvenance(after.trivyVersion);
+    return findTrivyDatabase(after.updatedAt) === findTrivyDatabase(before) ? current : undefined;
+  };
 }
 
 /**
  * One scanner run per image digest, shared by every caller.
  *
- * By default a fresh cached result (same scanner fingerprint, inside `scanIntervalMs`) is served
+ * By default a fresh cached result (same setup and databases, inside `scanIntervalMs`) is served
  * and an in-flight scan of the same key is joined. That suits the scheduled scan, bulk "scan
- * all" and the update gate, where an unchanged digest needs no new verdict.
+ * all" and the update gate, where an unchanged digest needs no new verdict. The update gate
+ * sets `requireIdentifiedDatabase`, so it only takes a cached verdict whose databases are all
+ * named and unchanged.
  *
  * `reuseCachedResult: false` is for a deliberate rescan (a user clicking "scan" on one
  * container, the fast lane's candidate scan). It never serves the cache or the error retry
@@ -2105,6 +2298,7 @@ export async function scanImageWithDedup(
     digest: string;
     trivyDbUpdatedAt?: string;
     reuseCachedResult?: boolean;
+    requireIdentifiedDatabase?: boolean;
   },
   scanIntervalMs: number,
 ): Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }> {
@@ -2113,9 +2307,12 @@ export async function scanImageWithDedup(
   // share a verdict. Callers that pass no platform keep the digest-only key.
   const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
   const reuseCachedResult = options.reuseCachedResult !== false;
-  const cached = reuseCachedResult ? digestScanCache.get(key) : undefined;
-  const dbUpdatedAt = options.trivyDbUpdatedAt;
-  const scannerFingerprint = getScannerFingerprint(dbUpdatedAt || '');
+  const databases = options.trivyDbUpdatedAt || '';
+  const scannerFingerprint = getScannerFingerprint(databases);
+  // The update gate takes no cached verdict unless every database behind it is named. A status
+  // that can't be read stores nothing, so no caller finds one under it.
+  const unnamed = options.requireIdentifiedDatabase && databases.includes(':unnamed');
+  const cached = reuseCachedResult && !unnamed ? digestScanCache.get(key) : undefined;
 
   // A real digest only serves a scan that was taken by that digest. A tag scan cached under
   // it (a bulk or on-demand scan of the mutable tag) would otherwise come back stamped as the
@@ -2152,32 +2349,46 @@ export async function scanImageWithDedup(
     };
   }
 
-  const existingEntry = digestScansInFlight.get(key);
+  const inFlightKey = `${key}|${scannerFingerprint}`;
+  const existingEntry = digestScansInFlight.get(inFlightKey);
   if (existingEntry) {
     // Stryker disable next-line BlockStatement: the new run overwrites this map entry with digestScansInFlight.set below, so deleting the aborted one first changes nothing
     if (existingEntry.controller.signal.aborted) {
       // No await between reading `existingEntry` above and deleting here, so
       // nothing can replace the map entry in between. The identity recheck
       // this used to carry could never be false.
-      digestScansInFlight.delete(key);
+      digestScansInFlight.delete(inFlightKey);
     } else {
       if (options.retryTransient) {
         existingEntry.retryTransient = true;
       }
+      if (!options.background) {
+        existingEntry.background = false;
+      }
       return waitForDigestScan(existingEntry, options.signal);
     }
   }
+
+  // One read after the scan serves both Trivy's provenance and the check below.
+  let statusAfterScan: ReturnType<typeof getTrivyDatabaseStatus> | undefined;
+  const readStatusAfterScan = () => {
+    statusAfterScan ??= getTrivyDatabaseStatus({ fresh: true });
+    return statusAfterScan;
+  };
 
   const controller = new AbortController();
   const entry: DigestScanInFlightEntry = {
     controller,
     promise: Promise.resolve(undefined as never),
     retryTransient: options.retryTransient === true,
+    background: options.background === true,
     waiterCount: 0,
   };
   const providerOptions: ScanImageOptions = {
     ...options,
+    trivyProvenance: trivyProvenanceAfterScan(databases, readStatusAfterScan, controller.signal),
     signal: controller.signal,
+    isUrgent: () => !entry.background,
     get retryTransient() {
       return entry.retryTransient;
     },
@@ -2191,8 +2402,22 @@ export async function scanImageWithDedup(
   entry.promise = (async () => {
     const rawScanResult = await scanImageForVulnerabilities(providerOptions);
     const scanResult = { ...rawScanResult, imageDigest: options.digest };
+    // Trivy or a warm-up may have replaced a database during the scan.
+    const finished =
+      databases && !scanResult.error ? (await readStatusAfterScan())?.updatedAt || '' : databases;
+    const storable =
+      !controller.signal.aborted &&
+      latestDigestScans.get(key) === entry &&
+      getScannerFingerprint(finished) === scannerFingerprint;
 
-    if (scanResult.status === 'error') {
+    if (scanResult.status === 'blocked' && (scanResult.error || !storable)) {
+      // Not kept, but no older pass may outlive it. A newer blocked verdict stays.
+      if (digestScanCache.get(key)?.scanResult.status === 'passed') {
+        digestScanCache.delete(key);
+      }
+    } else if (!storable) {
+      // Nobody waits for this scan, a later one owns the entry, or the database moved.
+    } else if (scanResult.status === 'error') {
       // Record the error so we can enforce the retry floor on subsequent calls.
       // Do not cache the error in the main cache — a later successful scan
       // should always overwrite without a TTL barrier.
@@ -2201,20 +2426,24 @@ export async function scanImageWithDedup(
         scanResult,
         scannerFingerprint,
       });
-    } else if (!scanResult.error) {
+    } else {
       // Clear any previous error floor entry and store the successful result.
       errorRetryFloor.delete(key);
-      setDigestScanCacheEntry(key, scanResult, dbUpdatedAt || '');
+      setDigestScanCacheEntry(key, scanResult, databases && scannerFingerprint);
     }
 
     return { scanResult, fromCache: false };
   })().finally(async () => {
-    if (digestScansInFlight.get(key) === entry) {
-      digestScansInFlight.delete(key);
+    if (digestScansInFlight.get(inFlightKey) === entry) {
+      digestScansInFlight.delete(inFlightKey);
+    }
+    if (latestDigestScans.get(key) === entry) {
+      latestDigestScans.delete(key);
     }
     await exportedImage?.release();
   });
-  digestScansInFlight.set(key, entry);
+  digestScansInFlight.set(inFlightKey, entry);
+  latestDigestScans.set(key, entry);
   void entry.promise.catch(() => undefined);
   return waitForDigestScan(entry, options.signal);
 }

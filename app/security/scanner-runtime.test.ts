@@ -186,6 +186,24 @@ test('a run with no staged scan keeps the scratch TMPDIR and passes no input vol
   expect(call.env).toEqual({ GRYPE_DB_CACHE_DIR: '/cache', TMPDIR: '/scratch' });
 });
 
+test('passes on that a run must not pull its image', async () => {
+  const grype = createBackend();
+  const runtime = createScannerRuntime({
+    configuration: createConfiguration({ scanner: 'grype', sbom: { enabled: false } }),
+    backends: { grype },
+  });
+
+  await runtime.run({
+    provider: 'grype',
+    args: ['db', 'status'],
+    timeoutMs: 1000,
+    maxOutputBytes: 1,
+    pullMissingImage: false,
+  });
+
+  expect(grype.run).toHaveBeenCalledWith(expect.objectContaining({ pullMissingImage: false }));
+});
+
 describe('staged scan input', () => {
   const archive = {
     hostPath: '/tmp/drydock-local-image-x/local-image.tar',
@@ -251,6 +269,8 @@ describe('staged scan input', () => {
     await expect(runtime.reapStaleInputs()).resolves.toEqual({ containers: 1, volumes: 2 });
 
     expect(grype.reapStaleInputs).toHaveBeenCalledWith(2 * 60 * 60 * 1000);
+    // The follow-up pass after startup waits this long, so both read one value.
+    expect(runtime.staleInputAgeMs()).toBe(2 * 60 * 60 * 1000);
   });
 
   test('reaps leftovers older than twice the longest scanner timeout when that is longer', async () => {
@@ -267,6 +287,41 @@ describe('staged scan input', () => {
     await runtime.reapStaleInputs();
 
     expect(trivy.reapStaleInputs).toHaveBeenCalledWith(8 * 60 * 60 * 1000);
+  });
+
+  test('never reaps a Cosign worker that could still be running', async () => {
+    const trivy = createBackend();
+    const base = createConfiguration({ scanner: 'trivy', sbom: { enabled: false } });
+    const runtime = createScannerRuntime({
+      configuration: {
+        ...base,
+        signature: {
+          verify: false,
+          cosign: {
+            workerImage: `ghcr.io/sigstore/cosign/cosign@sha256:${'d'.repeat(64)}`,
+            timeout: 3 * 60 * 60 * 1000,
+          },
+        },
+      },
+      backends: { trivy },
+    });
+
+    await runtime.reapStaleInputs();
+
+    expect(trivy.reapStaleInputs).toHaveBeenCalledWith(6 * 60 * 60 * 1000);
+  });
+
+  test('reaps without any signature settings', async () => {
+    const grype = createBackend();
+    const { signature: _signature, ...configuration } = createConfiguration({
+      scanner: 'grype',
+      sbom: { enabled: false },
+    });
+    const runtime = createScannerRuntime({ configuration, backends: { grype } });
+
+    await runtime.reapStaleInputs();
+
+    expect(grype.reapStaleInputs).toHaveBeenCalledWith(2 * 60 * 60 * 1000);
   });
 
   test('reaps nothing when no worker backend is configured', async () => {

@@ -63,7 +63,7 @@ describe('dashboardWidgetLayout', () => {
       expect(breakdown?.w).toBe(4);
     });
 
-    test('operations-history spans full width at the bottom', () => {
+    test('places the full-width operations history above the optional GPU widget', () => {
       const updates = layout.find((item) => item.i === 'operations-history');
       expect(updates?.x).toBe(0);
       expect(updates?.w).toBe(12);
@@ -72,6 +72,7 @@ describe('dashboardWidgetLayout', () => {
           .filter(
             (i) =>
               i.i !== 'operations-history' &&
+              i.i !== 'gpu' &&
               !DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS.includes(i.i as never),
           )
           .map((i) => i.y + i.h),

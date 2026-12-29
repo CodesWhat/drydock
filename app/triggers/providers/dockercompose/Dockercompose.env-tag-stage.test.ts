@@ -517,7 +517,7 @@ describe('Dockercompose env-file tag staging (S2)', () => {
         expect.objectContaining({ newImage }),
         appContainer,
         expect.anything(),
-        expect.objectContaining({ setPhase: expect.any(Function) }),
+        expect.objectContaining({ operationId: 'op-1', setPhase: expect.any(Function) }),
       );
       expect(updateOperationStore.updateOperation).toHaveBeenCalledWith('op-1', {
         phase: 'scanning',

@@ -9,7 +9,7 @@ The dashboard is the landing page after login. It provides a real-time overview 
 
 ## Widgets
 
-A new dashboard shows 12 of the **15 widgets**. You can turn on Triggers, Watchers and Recent Activity in the Widgets panel. Upgrading keeps your saved layout.
+A new dashboard shows 12 of the **15 widgets**. You can turn on Triggers, Watchers and Recent Activity in the Widgets panel. A GPU widget is added once you set up [GPU monitoring](/docs/configuration/gpu). Upgrading keeps your saved layout.
 
 ### Stat cards
 
@@ -24,11 +24,11 @@ Select a card to open the corresponding page. Larger cards can show more detail.
 | **Images** | Distinct images in use and how many have an update | `/images` |
 | **Approvals** | Pending requests and the oldest wait. Taller cards list up to three requests. | `/approvals` |
 
-Stat cards are color-coded — green when healthy, amber or red as the severity ratio increases.
+Stat cards are color-coded, green when healthy, amber or red as the severity ratio increases.
 
 #### Optional stat cards
 
-These cards are hidden by default. Open the Customize panel (pencil icon, then the checkbox list) and tick them to show them. They appear at the bottom of the grid, so drag them where you want them.
+These cards are hidden by default. Open the Widgets panel (the pencil icon) and tick them to show them. They appear at the bottom of the grid, so drag them where you want them.
 
 | Widget | Shows | Click navigates to |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ Select the pencil in the dashboard header. The Widgets panel floats over the das
 - Drag a widget by its handle, or choose its position under **Reorder**.
 - Drag the bottom-right corner to resize a widget. Each widget has a minimum and maximum size.
 - Select **Close empty rows** to pack the layout after moving or hiding widgets.
-- Preview **Updates Available**, **Security** or **Reset to Default** to replace the layout.
+- Preview **Updates available**, **Security** or **Reset to default** to replace the layout.
 
 Choose **Save** to keep your changes. **Cancel** or **Escape** restores the saved board, including any gaps you left between widgets.
 
@@ -89,9 +89,9 @@ On narrow screens stat cards stack vertically and detail widgets fill the full w
 
 The dashboard refreshes automatically via SSE events from the server:
 
-- **Container change** — triggers a quick summary refresh (debounced to 1 second).
-- **Recent Activity** — when shown, the widget re-reads the audit log on update and container events (debounced to 1 second) and every 60 seconds while the tab is visible. The audit log has no SSE channel of its own.
-- **SSE reconnected** — triggers a full data refresh after a connection drop.
+- **Container change:** triggers a quick summary refresh (debounced to 1 second).
+- **Recent Activity:** when shown, the widget re-reads the audit log on update and container events (debounced to 1 second) and every 60 seconds while the tab is visible. The audit log has no SSE channel of its own.
+- **SSE reconnected:** triggers a full data refresh after a connection drop.
 
 Container-change events patch the affected dashboard data and refresh the summary. Security-scan completion does not force a separate full-dashboard refresh; the security surfaces update through their own data flow.
 
@@ -103,8 +103,8 @@ The Approvals card refreshes its oldest requests when the queue changes or the e
 
 Dashboard preferences are stored under the `dd-preferences` key in the browser's `localStorage`:
 
-- **Widget order** — the sequence widgets appear in the grid.
-- **Hidden widgets** — which widgets are toggled off. The optional widgets above start in this list, and upgrading from a version without them adds them once, so your existing layout is unchanged. Unhiding one is remembered.
-- **Grid layout** — each widget's position (x, y) and size (width, height).
+- **Widget order:** the sequence widgets appear in the grid.
+- **Hidden widgets:** which widgets are toggled off. The optional widgets above start in this list, and upgrading from a version without them adds them once, so your existing layout is unchanged. Unhiding one is remembered.
+- **Grid layout:** each widget's position (x, y) and size (width, height).
 
 <Callout type="info">Dashboard preferences are per-browser by default. Signed-in users can opt into per-account cross-device synchronization in **Settings > General > Appearance**; anonymous sessions remain local-only.</Callout>

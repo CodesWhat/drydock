@@ -142,4 +142,43 @@ describe('ContainerFilterSearch', () => {
     await input.trigger('keydown', { key: 'Escape' });
     expect(input.element.value).toBe('nginx');
   });
+
+  it('caps a long list of values until typing narrows it', async () => {
+    const options = Array.from({ length: 120 }, (_, index) => ({
+      value: `key${index}`,
+      label: `key${index}`,
+    }));
+    const wrapper = mount(ContainerFilterSearch, {
+      props: {
+        modelValue: '',
+        fields: [{ key: 'label', label: 'Label', options }],
+        placeholder: 'Search containers',
+      },
+    });
+    const input = wrapper.get('input');
+    await input.trigger('focus');
+    await input.setValue('label:');
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(50);
+    await input.setValue('label:key119');
+    expect(wrapper.findAll('[role="option"]').map((option) => option.text())).toEqual(['key119']);
+    const matches = Array.from({ length: 60 }, (_, index) => ({
+      value: `app${index}-proxy`,
+      label: `app${index}-proxy`,
+    }));
+    await wrapper.setProps({
+      fields: [
+        {
+          key: 'network',
+          label: 'Network',
+          options: [...matches, { value: 'proxy', label: 'proxy' }],
+        },
+      ],
+    });
+    await input.setValue('network:proxy');
+    const results = wrapper.findAll('[role="option"]');
+    expect(results).toHaveLength(50);
+    expect(results[0]?.text()).toBe('proxy');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.emitted('select')).toEqual([['network', 'proxy']]);
+  });
 });

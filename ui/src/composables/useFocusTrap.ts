@@ -9,6 +9,8 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+const RETURN_FOCUS_WAIT_MS = 30_000;
+
 /**
  * Focus trap for a genuinely modal container.
  *
@@ -19,7 +21,10 @@ const FOCUSABLE_SELECTOR = [
  * of escaping it. On deactivation (`active` transitions to `false`, or the
  * enclosing effect scope is disposed while still active), the keydown
  * listener is removed and focus is restored to the previously focused
- * element — but only if it is still attached to the document.
+ * element — but only if it is still attached to the document and nothing
+ * outside the container has taken focus in the meantime. A previously focused
+ * element that is disabled at that point gets focus once it is enabled again,
+ * unless the user moves first or the wait runs out.
  *
  * Do not use this for non-modal UI (e.g. a sticky sidebar the user keeps
  * open while clicking through rows) — stealing focus on every activation
@@ -44,6 +49,8 @@ export function useFocusTrap(
 ) {
   let previouslyFocused: HTMLElement | null = null;
   let trapEngaged = false;
+  let trapElement: HTMLElement | null = null;
+  let cancelReturn: (() => void) | null = null;
 
   function getFocusableElements(): HTMLElement[] {
     return Array.from(containerRef.value?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []);
@@ -64,7 +71,11 @@ export function useFocusTrap(
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
 
-    if (event.shiftKey && document.activeElement === first) {
+    // The container itself holds focus on activation; going backwards from it must wrap too.
+    if (
+      event.shiftKey &&
+      (document.activeElement === first || document.activeElement === containerRef.value)
+    ) {
       event.preventDefault();
       last.focus();
       return;
@@ -76,19 +87,54 @@ export function useFocusTrap(
     }
   }
 
+  function isUnclaimed(trap: HTMLElement | null) {
+    const focused = document.activeElement;
+    return !trap || focused === document.body || trap.contains(focused);
+  }
+
+  function returnFocusWhenEnabled(target: HTMLElement, trap: HTMLElement | null) {
+    const stop = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      document.removeEventListener('focusin', stop, true);
+      document.removeEventListener('pointerdown', stop, true);
+      cancelReturn = null;
+    };
+    const observer = new MutationObserver(() => {
+      if (target.matches(':disabled')) {
+        return;
+      }
+      stop();
+      if (isUnclaimed(trap)) {
+        target.focus();
+      }
+    });
+    const timer = setTimeout(stop, RETURN_FOCUS_WAIT_MS);
+    observer.observe(target, { attributeFilter: ['disabled'] });
+    document.addEventListener('focusin', stop, true);
+    document.addEventListener('pointerdown', stop, true);
+    cancelReturn = stop;
+  }
+
   function activate() {
     previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    containerRef.value?.focus();
+    trapElement = containerRef.value;
+    trapElement?.focus();
     document.addEventListener('keydown', handleKeydown);
   }
 
   function deactivate() {
     document.removeEventListener('keydown', handleKeydown);
-    if (previouslyFocused?.isConnected) {
+    // Leave focus alone if something outside the trap has already claimed it.
+    if (isUnclaimed(trapElement) && previouslyFocused?.isConnected) {
       previouslyFocused.focus();
+      if (previouslyFocused.matches(':disabled')) {
+        returnFocusWhenEnabled(previouslyFocused, trapElement);
+      }
     }
     previouslyFocused = null;
+    trapElement = null;
   }
 
   watchEffect(
@@ -110,5 +156,6 @@ export function useFocusTrap(
       trapEngaged = false;
       deactivate();
     }
+    cancelReturn?.();
   });
 }

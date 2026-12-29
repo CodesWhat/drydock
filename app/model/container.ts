@@ -64,6 +64,22 @@ export function isLocalBuildContainer(container: Pick<Container, 'image'> | unde
   return container?.image?.isLocalImage === true;
 }
 
+/** Whether the image a container runs can be pulled again from a registry. */
+export function hasRegistryCopy(container: Pick<Container, 'image'>): boolean {
+  return container.image.isLocalImage !== true && Boolean(container.image.digest?.repo);
+}
+
+export const REGISTRY_DIGEST_REQUIRED_MESSAGE =
+  'A local image ID cannot satisfy the required registry digest policy';
+
+/** Whether the update policy only admits an image a registry digest identifies. */
+export function requiresRegistryDigest(container: Container): boolean {
+  const pinnedDigest = container.approvedDigest || container.dispatchedDigest;
+  const maturityGated =
+    container.maturityAdmission || container.updatePolicy?.maturityMode === 'mature';
+  return Boolean(pinnedDigest || container.securityFastLane || maturityGated);
+}
+
 export const LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE =
   'This container runs a locally built image. A base image update is notification-only; rebuild the image to apply it.';
 
@@ -254,6 +270,8 @@ export interface ContainerUpdateRollbackState {
   recordedAt: string;
   /** Registry digest of the candidate image that was attempted, or tag when digest is unavailable. */
   targetDigest: string;
+  /** Tag of an undone version that `targetDigest` names by digest. */
+  targetTag?: string;
   /** Human-readable reason for the rollback (from operation.rollbackReason). */
   reason: string;
   /** Last error message from the failed update attempt (from operation.lastError). */
@@ -267,12 +285,32 @@ export interface ContainerRuntimeEnv {
   sensitive?: boolean;
 }
 
+export const GPU_ASSIGNMENT_VENDORS = ['NVIDIA', 'AMD'] as const;
+export const MAX_GPU_ASSIGNMENTS = 64;
+
+/** The values `by: index`, `uuid` and `count` accept. `all` and `unknown` carry none. */
+export const GPU_ASSIGNMENT_VALUE_PATTERNS = {
+  index: /^\d{1,3}$/,
+  uuid: /^(?:(?:GPU-)?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|0x[0-9a-fA-F]{1,32})$/,
+  count: /^(?:[1-9]|[1-5]\d|6[0-4])$/,
+} as const;
+
+export interface ContainerGpuAssignment {
+  vendor: (typeof GPU_ASSIGNMENT_VENDORS)[number];
+  by: 'all' | 'unknown' | keyof typeof GPU_ASSIGNMENT_VALUE_PATTERNS;
+  value?: string;
+}
+
 export interface ContainerRuntimeDetails {
   ports: string[];
   volumes: string[];
   env: ContainerRuntimeEnv[];
   networks?: string[];
+  /** Id or name of the container whose network this one uses (`container:<ref>`). */
+  networkParent?: string;
   gpuVendors?: string[];
+  /** Which GPUs the container was given, as its inspect data says. */
+  gpus?: ContainerGpuAssignment[];
   startedAt?: string;
 }
 
@@ -316,6 +354,15 @@ export interface ApprovedDigest {
   digest: string;
   /** Digest of the manifest list the platform digest was picked from. */
   indexDigest?: string;
+}
+
+/** The confirmed local build a container is being recreated from (see `Container.buildRecreate`). */
+export interface BuildRecreateMarker {
+  buildId: string;
+  imageId: string;
+  tag: string;
+  /** The admin who asked, for the audit row written when the operation ends. */
+  actor: string;
 }
 
 export interface Container {
@@ -421,6 +468,12 @@ export interface Container {
    * binds the install to this digest. Absent for a tag-only approval and every other update path.
    */
   approvedDigest?: ApprovedDigest;
+  /**
+   * Never on the stored container record: the local build an admin chose to recreate this
+   * container from, attached to the dispatched copy. That copy is the queued operation's
+   * snapshot, so startup recovery never replays the recreation as a registry update.
+   */
+  buildRecreate?: BuildRecreateMarker;
   updateEligibility?: import('./update-eligibility.js').UpdateEligibility;
   // Attached by the container API only, never persisted: the auto-rollback settings once each
   // dd.rollback.* label is resolved against its DD_ROLLBACK_* default.
@@ -641,6 +694,24 @@ function stripUnsafeReleaseNotes(container: unknown): unknown {
   };
 }
 
+const gpuAssignmentSchema = joi
+  .object({
+    vendor: joi
+      .string()
+      .valid(...GPU_ASSIGNMENT_VENDORS)
+      .required(),
+    by: joi.string().valid('all', 'unknown', 'index', 'uuid', 'count').required(),
+    value: joi.when('by', {
+      switch: Object.entries(GPU_ASSIGNMENT_VALUE_PATTERNS).map(([by, pattern]) => ({
+        is: by,
+        then: joi.string().pattern(pattern).required(),
+      })),
+      otherwise: joi.forbidden(),
+    }),
+  })
+  // Records are validated with unknown keys allowed. An agent's entry keeps only these.
+  .prefs({ stripUnknown: true });
+
 const schema = joi.object({
   id: joi.string().min(1).required(),
   name: joi.string().min(1).required(),
@@ -756,6 +827,7 @@ const schema = joi.object({
   updateRollback: joi.object({
     recordedAt: joi.string().isoDate().required(),
     targetDigest: joi.string().required(),
+    targetTag: joi.string(),
     reason: joi.string().allow('').required(),
     lastError: joi.string().allow('').required(),
   }),
@@ -865,7 +937,9 @@ const schema = joi.object({
       )
       .required(),
     networks: joi.array().items(joi.string()).optional(),
+    networkParent: joi.string().optional(),
     gpuVendors: joi.array().items(joi.string()).optional(),
+    gpus: joi.array().max(MAX_GPU_ASSIGNMENTS).items(gpuAssignmentSchema).optional(),
     startedAt: joi.string().isoDate().optional(),
   }),
 });

@@ -8,6 +8,7 @@ const titleKeys = [
   'dashboardView.stats.registries',
   'dashboardView.stats.approvals',
   'dashboardView.recentUpdates.title',
+  'gpuView.title',
   'dashboardView.securityOverview.title',
   'dashboardView.resourceUsage.title',
   'dashboardView.hostStatus.title',

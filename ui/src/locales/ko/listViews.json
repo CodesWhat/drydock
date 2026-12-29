@@ -20,6 +20,7 @@
       "nextPage": "다음 페이지"
     },
     "emptyFiltered": "필터와 일치하는 감사 항목이 없습니다",
+    "emptyUnfiltered": "아직 감사 항목이 없습니다",
     "systemActor": "시스템",
     "exportError": "감사 로그를 내보내지 못했습니다",
     "export": {
@@ -54,6 +55,7 @@
       "info": "정보"
     },
     "actions": {
+      "gpu-threshold": "GPU 임계값",
       "webhook-watch": "웹훅 감시",
       "webhook-watch-container": "웹훅 컨테이너 감시",
       "webhook-update": "웹훅 업데이트",
@@ -213,6 +215,10 @@
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
       },
+      "gpu-threshold": {
+        "name": "GPU 임계값",
+        "description": "GPU가 일정 시간 한도를 넘거나 모니터링이 중단되거나 정상 상태로 돌아왔을 때"
+      },
       "auth-abuse": {
         "name": "반복된 로그인 실패",
         "description": "로그인 실패로 계정 또는 소스 주소가 잠길 때"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "알림 규칙 켜기/끄기",
     "emptyFiltered": "필터와 일치하는 알림 규칙이 없습니다",
+    "emptyUnfiltered": "아직 구성된 알림 규칙이 없습니다",
     "detail": {
       "ruleStatusLabel": "규칙 상태",
       "ruleStatusAriaLabel": "규칙 상태",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "이름 또는 유형으로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 레지스트리가 없습니다",
+    "emptyUnfiltered": "아직 구성된 레지스트리가 없습니다",
     "columns": {
       "registry": "레지스트리",
       "type": "유형",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "이름 또는 주소로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 호스트가 없습니다",
+    "emptyUnfiltered": "아직 구성된 호스트가 없습니다",
     "justNow": "방금",
     "never": "없음",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "이름으로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 트리거가 없습니다",
+    "emptyUnfiltered": "아직 구성된 트리거가 없습니다",
     "testContainerName": "테스트 컨테이너",
     "columns": {
       "trigger": "트리거",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "이름으로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 워처가 없습니다",
+    "emptyUnfiltered": "아직 구성된 워처가 없습니다",
     "columns": {
       "watcher": "워처",
       "status": "상태",

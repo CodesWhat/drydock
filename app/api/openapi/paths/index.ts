@@ -19,6 +19,7 @@ import { componentReadPaths } from './component-read.js';
 import { configPaths } from './config.js';
 import { containerPaths } from './containers.js';
 import { dependencyGroupPaths } from './dependency-groups.js';
+import { gpuPaths } from './gpus.js';
 import { groupPolicyPaths } from './group-policies.js';
 import { imagePaths } from './images.js';
 import { labelOverridePaths } from './label-overrides.js';
@@ -498,6 +499,7 @@ export const openApiPaths = {
   },
   ...containerPaths,
   ...statsPaths,
+  ...gpuPaths,
   ...imagePaths,
   ...buildPaths,
   ...cleanupPaths,
@@ -512,7 +514,8 @@ export const openApiPaths = {
         'Counts finished update operations per UTC day over the last 7, 30 or 90 days, ' +
         'zero-filled so every day is present. succeeded counts as applied, failed as failed ' +
         'and rolled-back as rolledBack. Queued, in-progress, expired and skipped-dependency ' +
-        'operations are not counted. Operations run by agents are included. ' +
+        'operations are not counted, and neither are dry runs and staged writes, which ' +
+        'replace no container. Operations run by agents are included. ' +
         'by=agent adds a per-agent total.',
       operationId: 'getOperationsSummary',
       parameters: [

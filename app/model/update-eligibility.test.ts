@@ -543,6 +543,33 @@ describe('computeUpdateEligibility', () => {
       expect(blocker?.details?.targetDigest).toBe('1.1.0');
     });
 
+    describe('a record that holds both the digest and the tag', () => {
+      const record = { ...ROLLBACK_STATE, targetTag: '1.1.0' };
+      const blocked = (result: Container['result']) =>
+        computeUpdateEligibility(
+          makeContainerWithTagUpdate({ result, updateRollback: record }),
+          makeContext({ now: FIXED_NOW }),
+        ).blockers.some((b) => b.reason === 'last-update-rolled-back');
+
+      test.each([
+        ['the same tag with no digest to compare', { tag: '1.1.0' }],
+        ['the same image under a new tag', { tag: '1.2.0', digest: ROLLBACK_DIGEST }],
+        [
+          'the same image by its manifest list digest',
+          { tag: '1.2.0', digest: OTHER_DIGEST, indexDigest: ROLLBACK_DIGEST },
+        ],
+      ])('blocks %s', (_label, result) => {
+        expect(blocked(result)).toBe(true);
+      });
+
+      test.each([
+        ['a repaired tag with a new digest', { tag: '1.1.0', digest: OTHER_DIGEST }],
+        ['a newer tag with no digest', { tag: '1.2.0' }],
+      ])('does not block %s', (_label, result) => {
+        expect(blocked(result)).toBe(false);
+      });
+    });
+
     test('does NOT emit blocker when dd.update.rollback-gate=off', () => {
       const trigger = makeTrigger();
       const container = makeContainerWithTagUpdate({

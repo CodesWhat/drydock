@@ -276,7 +276,7 @@ test('historical rc.10 notes preserve its post-promotion fixes', () => {
   const changelog = extractMarkdownSection(read('CHANGELOG.md'), '## [1.7.0-rc.10] — 2026-09-04');
   const updates = extractMarkdownSection(
     read('content/docs/current/updates/index.mdx'),
-    '## v1.7.0-rc.10 Highlights — September 4, 2026',
+    '## v1.7.0-rc.10 Highlights - September 4, 2026 {#v170-rc10-highlights--september-4-2026}',
   );
 
   for (const issue of [972]) {
@@ -675,9 +675,12 @@ test('current and archived docs describe destructive and recovery behavior accur
         authentications,
         /Authentication protects protected API routes and UI data unless anonymous access is enabled\. Fresh installs and upgrades alike must opt in with `DD_ANONYMOUS_AUTH_CONFIRM=true`/u,
       );
+      // Frozen archives keep the dash form the current page no longer uses.
       assert.match(
         authentications,
-        /Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` \| Starts fail-closed — protected API requests return `401`; auth discovery\/status stays public; `\/health` returns `503`/u,
+        root === 'content/docs/current'
+          ? /Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` \| Starts fail-closed\. Protected API requests return `401`; auth discovery\/status stays public; `\/health` returns `503`/u
+          : /Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` \| Starts fail-closed — protected API requests return `401`; auth discovery\/status stays public; `\/health` returns `503`/u,
       );
       assert.match(
         authentications,

@@ -10,6 +10,7 @@
       "filterPlaceholder": "名前で絞り込む...",
       "clearFilter": "クリア",
       "emptyFiltered": "フィルターに一致するエージェントがありません",
+      "emptyUnfiltered": "エージェントはまだ設定されていません",
       "loadError": "エージェントの読み込みに失敗しました",
       "status": {
         "connected": "接続済み",

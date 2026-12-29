@@ -5,19 +5,19 @@ description: "Customize the drydock dashboard appearance with themes, icon libra
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-All UI preferences are configured in **Settings > General > Appearance** and persisted in the browser's localStorage by default. No server-side environment variables are needed. Signed-in users can optionally turn on cross-device sync — see [Sync across devices](#sync-across-devices) below.
+All UI preferences are configured in **Settings > General > Appearance** and persisted in the browser's localStorage by default. No server-side environment variables are needed. Signed-in users can optionally turn on cross-device sync. See [Sync across devices](#sync-across-devices) below.
 
 ## Installable App (PWA)
 
 Drydock is an installable Progressive Web App. Browsers that support installation (Chromium-based desktop and Android browsers, and Safari on iOS/iPadOS via "Add to Home Screen") can add Drydock as a standalone app with its own icon, launching in its own window without browser chrome.
 
-On supported desktop and Android browsers, a dismissible install banner appears automatically once the browser signals the app is installable. Dismissing it is remembered in the browser's localStorage and the banner won't reappear. You can also trigger installation manually from the browser's own UI (for example, the install icon in Chrome's address bar) at any time, banner or not. iOS/iPadOS has no `beforeinstallprompt` event, so there the banner never appears — use Safari's Share menu → **Add to Home Screen** instead.
+On supported desktop and Android browsers, a dismissible install banner appears automatically once the browser signals the app is installable. Dismissing it is remembered in the browser's localStorage and the banner won't reappear. You can also trigger installation manually from the browser's own UI (for example, the install icon in Chrome's address bar) at any time, banner or not. iOS/iPadOS has no `beforeinstallprompt` event, so there the banner never appears. Use Safari's Share menu → **Add to Home Screen** instead.
 
 ### Offline behavior
 
-The installed app (and the regular browser tab) is backed by a service worker that precaches the SPA shell — the HTML, JS, and CSS needed to boot Drydock — so the dashboard still loads without a network connection. The service worker updates itself automatically in the background and takes over immediately on the next load; there's no "update available" prompt to act on and no way to get stuck on a stale shell.
+The installed app (and the regular browser tab) is backed by a service worker that precaches the SPA shell (the HTML, JS, and CSS needed to boot Drydock) so the dashboard still loads without a network connection. The service worker updates itself automatically in the background and takes over immediately on the next load; there's no "update available" prompt to act on and no way to get stuck on a stale shell.
 
-<Callout type="info">All `/api/*` requests are always network-only and are never served from the service worker's cache, offline or not. Drydock is a live dashboard — showing stale container/update state would be worse than a request failing outright, so API calls always hit the live server. The offline copy described below lives in the app, not in the service worker.</Callout>
+<Callout type="info">All `/api/*` requests are always network-only and are never served from the service worker's cache, offline or not. Drydock is a live dashboard, and showing stale container/update state would be worse than a request failing outright, so API calls always hit the live server. The offline copy described below lives in the app, not in the service worker.</Callout>
 
 ### Offline indicator and last-known data
 
@@ -76,7 +76,7 @@ An icon size slider in **Settings > General > Appearance** adjusts icon scale ac
 | **Commit Mono** | Lazy-loaded from local `/fonts/` |
 | **Comic Mono** | Lazy-loaded from local `/fonts/` |
 
-All non-default fonts are served locally from the container's `/fonts/` directory — no external network requests are made. In internetless mode, all fonts fall back to IBM Plex Mono which is bundled in the image.
+All non-default fonts are served locally from the container's `/fonts/` directory, so no external network requests are made. In internetless mode, all fonts fall back to IBM Plex Mono which is bundled in the image.
 
 ## Font Size
 
@@ -114,7 +114,7 @@ Select a preset in **Settings > General > Appearance**. The choice is persisted 
 
 ## Dashboard
 
-The dashboard is a customizable grid of 9 widgets — 4 stat cards and 5 detail widgets — with drag-to-reorder, resize, and per-widget visibility controls. v1.6 uses a zero-dependency CSS Grid implementation with natural same-row reorder, touch support, bounded resizing, and separate responsive layouts. See the dedicated [Dashboard guide](/docs/configuration/dashboard) for full details on widgets, edit mode, responsive breakpoints, and real-time updates.
+The dashboard is a customizable grid of stat cards and detail widgets, with drag-to-reorder, resize, and per-widget visibility controls. v1.6 uses a zero-dependency CSS Grid implementation with natural same-row reorder, touch support, bounded resizing, and separate responsive layouts. See the dedicated [Dashboard guide](/docs/configuration/dashboard) for full details on widgets, edit mode, responsive breakpoints, and real-time updates.
 
 ## Data Tables
 
@@ -139,7 +139,7 @@ Data views that expose view-mode controls toggle between table and card presenta
 | **Table** (default) | Rows with shared sizing, interactive column resizing, persisted widths, and sticky actions where relevant |
 | **Cards** | Grid layout |
 
-Toggle between modes using the view mode buttons in the toolbar where they are available. The choice is persisted per view. Below ~640px the layout automatically reflows to cards and the now-redundant toggle is hidden. Utility pages with naturally tabular data may use table-only presentation. The old three-way `list` (accordion) mode was removed in v1.6 — it's table or cards.
+Toggle between modes using the view mode buttons in the toolbar where they are available. The choice is persisted per view. Below ~640px the layout automatically reflows to cards and the now-redundant toggle is hidden. Utility pages with naturally tabular data may use table-only presentation. The old three-way `list` (accordion) mode was removed in v1.6, leaving table and cards.
 
 ### Agent Table Spacing
 
@@ -149,7 +149,7 @@ The Agents toolbar offers **Normal spacing** (the default) and **Compact spacing
 
 Containers, Agents, Audit, Security, Servers, and Watchers each expose a column show/hide picker in the toolbar, letting you hide low-priority columns from the table. Hidden columns are persisted per view and have no effect in card mode.
 
-On Containers, a column you still have checked "on" but that responsive sizing folded away to fit the viewport stays checked in the picker with a muted "{column} — hidden to fit" annotation, and the toolbar's "+N" hidden-columns badge tooltip names the auto-hidden columns — the picker never silently claims a column is showing when it isn't. At constrained laptop widths the secondary **Software Version** metadata column folds before **Host**, keeping the selected host identity visible while the Tag column still shows current and newer tags.
+On Containers, a column you still have checked "on" but that responsive sizing folded away to fit the viewport stays checked in the picker with a muted "{column} — hidden to fit" annotation, and the toolbar's "+N" hidden-columns badge tooltip names the auto-hidden columns. The picker never silently claims a column is showing when it isn't. At constrained laptop widths the secondary **Software Version** metadata column folds before **Host**, keeping the selected host identity visible while the Tag column still shows current and newer tags.
 
 ### Container grouping
 
@@ -165,6 +165,22 @@ If a link contains both `groupByStack=true` (or `1`) and `group-by-label`, expli
 
 Containers, Agents, and Security cards include a sort-field and ascending/descending control in the toolbar when in card mode, so cards can be ordered the same way table rows can.
 
+## Network view
+
+Switch the Containers page from **List** to **Network** to see which containers share a Docker network. The view is part of the address (`/containers?view=network`), so reload, back, forward and shared links keep it. It needs no extra Docker permission: Drydock reads network names and `NetworkMode` from the container data it already collects. An agent too old to report networks gets a plain note asking you to update it.
+
+- Stacks are on the left and networks on the right, one diagram per agent and watcher. On narrow screens the view is a list of networks with their containers under each one.
+- Hover or focus a container, stack or network to trace its connections. The open container stays traced while its detail panel is open, and **Escape** clears the trace.
+- Select a container to open its detail panel. Select a network to trace it, or use its filter button to show only containers on that network. Use the up and down arrows to move within a diagram column. Use the left and right arrows to move between a network node and its filter.
+- Rows show state (including unhealthy), the pending update kind, the first published port, and the list's snoozed, skipped, waiting, blocked and pinned marks.
+- A container using `network_mode: container:<name>` sits under that container and says whose network it uses. `host` shows as **Host network**, the default `bridge` notes that containers on it can't look each other up by name, and `none` shows as **No network**.
+- **Shared networks only** hides networks used by a single stack and says how many it hid.
+- On hosts with more than 60 visible containers, stacks start collapsed and networks used by a single stack are grouped behind a Show button. Disconnected agents show their last known inventory and last seen time when available.
+
+The search filters apply to both views. Filter by **Stack**, **Network** or **Label** (`key` or `key=value`) from the filter chips, or in the address with `filterStack`, `filterNetwork` and `filterLabel`.
+
+Use `!key` to find containers missing a label. Drydock quotes keys that start with `!` or `"` or contain `=` in shared links. For example, `"a=b"` looks for a key named `a=b`, while `a=b` matches the key `a` with value `b`.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -176,7 +192,7 @@ Containers, Agents, and Security cards include a sort-field and ascending/descen
 
 ## Announcement Banner
 
-A dismissible banner appears at the top of the dashboard to surface release notes and important notices after upgrades. Once dismissed, the banner does not reappear until the next release. No configuration is needed — the banner is managed automatically by the UI.
+A dismissible banner appears at the top of the dashboard to surface release notes and important notices after upgrades. Once dismissed, the banner does not reappear until the next release. No configuration is needed. The banner is managed automatically by the UI.
 
 ## Detail Panels
 
@@ -218,8 +234,8 @@ Preferences are local to the browser by default. Signed-in users can turn on **S
 
 - **Off by default.** Nothing changes until the toggle is turned on.
 - **Live propagation.** Once enabled, changes push to the server and are pushed out to every other signed-in device or open tab in real time, so a change made on one device shows up on others without a manual refresh.
-- **Turning it off** stops syncing but keeps the server-side copy — localStorage becomes authoritative on that device again. Turning it back on overwrites the server copy with the device's current local state.
-- **Not available in anonymous mode.** With authentication disabled or an anonymous session, the toggle doesn't appear — there's no durable per-user identity to key a synced copy on.
+- **Turning it off** stops syncing but keeps the server-side copy. localStorage becomes authoritative on that device again. Turning it back on overwrites the server copy with the device's current local state.
+- **Not available in anonymous mode.** With authentication disabled or an anonymous session, the toggle doesn't appear, because there's no durable per-user identity to key a synced copy on.
 - **Conflict handling.** If two devices change preferences around the same time, the last write wins; there's no merge.
 
 <Callout type="info">UI preferences are stored in the browser's localStorage by default. Enable **Sync across devices** in Settings > General > Appearance to also store them server-side and propagate changes to your other signed-in devices.</Callout>

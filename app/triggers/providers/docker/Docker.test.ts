@@ -88,6 +88,8 @@ vi.mock('../../../security/scheduler.js', () => ({
 vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
   getContainers: vi.fn().mockReturnValue([]),
+  discardUpdateRollback: vi.fn(),
+  retainUpdateRollback: vi.fn(),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
 }));
@@ -156,6 +158,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   getOperationById: (...args: any[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: any[]) => mockMarkOperationTerminal(...args),
   emitSelfUpdateTerminalLifecycleEvent: vi.fn(),
+  getUpdateOperationActiveTtlMs: () => 1_800_000,
   getInProgressOperationByContainerIdentity: (...args: any[]) =>
     mockGetInProgressOperationByContainerIdentity(...args),
   getInProgressOperationByContainerId: (...args: any[]) =>
@@ -501,6 +504,15 @@ beforeEach(async () => {
   }));
   mockUpdateOperation.mockImplementation((id, patch = {}) => ({ id, ...patch }));
   mockGetInProgressOperationByContainerIdentity.mockReturnValue(undefined);
+});
+
+test('the update gate reads the scanner database fresh, not from the last few minutes', async () => {
+  mockGetTrivyDatabaseStatus.mockResolvedValue({ updatedAt: '2026-07-12T01:00:00.000Z' });
+
+  await expect(docker.getSecurityGate().scanCache.getTrivyDbUpdatedAt?.()).resolves.toBe(
+    '2026-07-12T01:00:00.000Z',
+  );
+  expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledWith({ fresh: true });
 });
 
 test('getSelfUpdateFinalizeUrl should keep loopback finalize callbacks on plain HTTP even when public TLS is enabled', () => {
@@ -6033,6 +6045,7 @@ describe('extracted lifecycle delegation', () => {
             phase: 'rolled-back',
             rollbackReason: 'compose_runtime_refresh_failed',
             lastError: 'compose refresh failed after replacement start',
+            attemptedImage: 'library/nginx:2.0.0@sha256:beef',
           },
         },
       );
@@ -6074,7 +6087,7 @@ describe('extracted lifecycle delegation', () => {
         expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
         const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
         expect(saved.updateRollback).toMatchObject({
-          targetDigest: 'sha256:bad-target',
+          targetDigest: 'sha256:beef',
           reason: 'compose_runtime_refresh_failed',
           lastError: 'compose refresh failed after replacement start',
         });
@@ -6315,6 +6328,45 @@ describe('extracted lifecycle delegation', () => {
         expect(storeContainer.updateContainer).not.toHaveBeenCalled();
       } finally {
         docker.containerUpdateExecutor.persistRollbackState = originalPersistRollbackState;
+        docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
+      }
+    });
+
+    test('does not hold back the version of a cancelled compose update', async () => {
+      const originalUpdateLifecycleExecutor = docker.updateLifecycleExecutor;
+      const composeRollbackError = Object.assign(new Error('Cancelled by operator'), {
+        composeRollbackOutcome: {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+        },
+      });
+      docker.updateLifecycleExecutor = { run: vi.fn().mockRejectedValue(composeRollbackError) };
+      const container = createTriggerContainer({ id: 'compose-container-id', name: 'web' });
+      const persist = vi.spyOn(docker.containerUpdateExecutor, 'persistRollbackState');
+      mockGetOperationById.mockReturnValue({
+        id: 'op-compose-cancelled',
+        containerId: 'compose-container-id',
+        containerName: 'web',
+        status: 'in-progress',
+        phase: 'rollback-started',
+        cancelRequested: true,
+      });
+
+      try {
+        await expect(
+          docker.runContainerUpdateLifecycle(container, { operationId: 'op-compose-cancelled' }),
+        ).rejects.toThrow('Cancelled by operator');
+
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-compose-cancelled', {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+          lastError: 'Cancelled by operator',
+        });
+        expect(persist).not.toHaveBeenCalled();
+      } finally {
+        persist.mockRestore();
         docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
       }
     });
@@ -6851,7 +6903,7 @@ describe('additional direct wrapper coverage', () => {
         'old-owner',
         'vpn',
         logContainer,
-        container,
+        { container },
       );
 
       expect(recreateSpy).toHaveBeenCalledWith(
@@ -7971,7 +8023,7 @@ describe('additional direct wrapper coverage', () => {
       const rejection = expect(waitPromise).rejects.toThrow('Health gate timed out');
       await vi.advanceTimersByTimeAsync(5_000);
       await rejection;
-      expect(containerToCheck.inspect).toHaveBeenCalledTimes(1);
+      expect(containerToCheck.inspect).toHaveBeenCalledTimes(2);
     } finally {
       dateNowSpy.mockRestore();
       vi.useRealTimers();
@@ -8026,11 +8078,12 @@ describe('additional direct wrapper coverage', () => {
 });
 
 describe('persistRollbackState callback', () => {
-  test('success outcome clears updateRollback from container', async () => {
+  test('success outcome clears updateRollback from the replacement the watcher stored', async () => {
     const storeContainer = await import('../../../store/container.js');
     const containerWithRollback = {
-      id: 'abc123',
+      id: 'new-id',
       name: 'my-container',
+      watcher: 'local',
       result: { digest: 'sha256:aabbcc' },
       updateRollback: {
         recordedAt: '2026-01-01T00:00:00.000Z',
@@ -8039,17 +8092,21 @@ describe('persistRollbackState callback', () => {
         lastError: 'container unhealthy',
       },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+    // The old id is gone from the store by now.
+    (storeContainer.getContainers as ReturnType<typeof vi.fn>).mockReturnValueOnce([
       containerWithRollback,
-    );
+    ]);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+    const updated = { id: 'abc123', name: 'my-container', watcher: 'local' };
 
-    docker.containerUpdateExecutor.persistRollbackState?.('abc123', 'succeeded');
+    docker.containerUpdateExecutor.persistRollbackState?.(updated, 'succeeded');
+
+    expect(storeContainer.discardUpdateRollback).toHaveBeenCalledWith(updated);
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(saved.updateRollback).toBeUndefined();
-    expect(saved.id).toBe('abc123');
+    expect(saved.id).toBe('new-id');
   });
 
   test('rolled-back outcome writes updateRollback to container', async () => {
@@ -8059,15 +8116,19 @@ describe('persistRollbackState callback', () => {
       name: 'other-container',
       result: { digest: 'sha256:ddeeff' },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollback,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollback)
+      .mockReturnValueOnce(containerNoRollback);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('def456', 'rolled-back', {
-      reason: 'pull-failed',
-      lastError: 'network timeout',
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'def456', name: 'other-container', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'pull-failed',
+        lastError: 'network timeout',
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -8086,15 +8147,19 @@ describe('persistRollbackState callback', () => {
       name: 'tag-only-container',
       result: { tag: '3.13.7-alpine' },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollback,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollback)
+      .mockReturnValueOnce(containerNoRollback);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('tag123', 'rolled-back', {
-      reason: 'start_new_failed',
-      lastError: 'container exited',
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'tag123', name: 'tag-only-container', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'start_new_failed',
+        lastError: 'container exited',
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -8111,12 +8176,15 @@ describe('persistRollbackState callback', () => {
       id: 'ghi789',
       name: 'container-without-details',
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollbackDetails,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollbackDetails)
+      .mockReturnValueOnce(containerNoRollbackDetails);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('ghi789', 'rolled-back');
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'ghi789', name: 'container-without-details', watcher: 'local' },
+      'rolled-back',
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -8127,12 +8195,93 @@ describe('persistRollbackState callback', () => {
     });
   });
 
+  test.each([
+    ['the attempted candidate, not a newer one the store picked up', { tag: '2' }, '2', 1],
+    ['the stored candidate when the attempted container names none', {}, '3', 2],
+    ['the stored candidate when the attempted container was never checked', undefined, '3', 2],
+  ])('rolled-back outcome records %s', async (_name, result, targetDigest, reads) => {
+    const storeContainer = await import('../../../store/container.js');
+    const stored = { id: 'jkl012', name: 'web', result: { tag: '3' } };
+    for (let read = 0; read < reads; read += 1) {
+      (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    }
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'jkl012', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result },
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...stored,
+      updateRollback: expect.objectContaining({ targetDigest }),
+    });
+  });
+
+  test.each([
+    ['the pulled digest over the discovered one', { digest: 'sha256:aa', tag: '1' }, 'sha256:bb'],
+    ['the stored candidate as it is when the attempt names none', undefined, 'sha256:cc'],
+  ])('rolled-back outcome with a pulled image records %s', async (_name, result, targetDigest) => {
+    const storeContainer = await import('../../../store/container.js');
+    const stored = { id: 'mno345', name: 'web', result: { tag: '1', digest: 'sha256:cc' } };
+    for (let read = 0; read < (result ? 1 : 2); read += 1) {
+      (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    }
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'mno345', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result },
+        pulledImage: 'repo:1@sha256:bb',
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...stored,
+      updateRollback: expect.objectContaining({ targetDigest }),
+    });
+  });
+
+  test('rolled-back outcome reaches the row that already has the restored container', async () => {
+    const storeContainer = await import('../../../store/container.js');
+    const restored = { id: 'restored-id', name: 'web', watcher: 'local', result: { tag: '2' } };
+    (storeContainer.getContainers as ReturnType<typeof vi.fn>).mockReturnValueOnce([restored]);
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'attempted-id', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'compose',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result: { tag: '2' } },
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...restored,
+      updateRollback: expect.objectContaining({ targetDigest: '2', reason: 'compose' }),
+    });
+  });
+
   test('no-op when container is not found in store', async () => {
     const storeContainer = await import('../../../store/container.js');
     (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(undefined);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('missing-id', 'succeeded');
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'missing-id', name: 'gone', watcher: 'local' },
+      'rolled-back',
+    );
 
     expect(storeContainer.updateContainer).not.toHaveBeenCalled();
   });

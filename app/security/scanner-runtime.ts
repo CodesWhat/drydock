@@ -17,7 +17,7 @@ import {
   SCANNER_WORKER_WORK_TARGET,
 } from './scanner-worker-paths.js';
 
-/** Staged input older than this is a leftover, whatever the scan timeouts; see `reapStaleInputs`. */
+/** A worker or staged input younger than this is never reaped; see `reapStaleInputs`. */
 const MIN_STALE_INPUT_AGE_MS = 2 * 60 * 60 * 1000;
 
 type ScannerBackend = {
@@ -28,6 +28,7 @@ type ScannerBackend = {
     env?: Record<string, string>;
     timeoutMs: number;
     maxOutputBytes: number;
+    pullMissingImage?: boolean;
     signal?: AbortSignal;
   }): Promise<{ stdout: string }>;
   stageInput(options: {
@@ -83,6 +84,8 @@ export interface ScannerWorkerInvocation {
    */
   inputScanId?: string;
   env?: NodeJS.ProcessEnv | Record<string, string>;
+  /** `false` fails the run on a missing image instead of pulling it. */
+  pullMissingImage?: boolean;
   timeoutMs: number;
   maxOutputBytes: number;
   signal?: AbortSignal;
@@ -220,6 +223,8 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
   stageInput: (stage: ScannerInputStage) => Promise<void>;
   removeInput: (provider: ScannerAssetProviderId, scanId: string) => Promise<void>;
   reapStaleInputs: () => Promise<{ containers: number; volumes: number }>;
+  /** How old a leftover has to be before `reapStaleInputs` removes it. */
+  staleInputAgeMs: () => number;
   assets: ScannerAssetManager;
   sbomGenerator: 'trivy' | 'syft';
 } {
@@ -254,6 +259,7 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
       ),
       timeoutMs: invocation.timeoutMs,
       maxOutputBytes: invocation.maxOutputBytes,
+      pullMissingImage: invocation.pullMissingImage,
       signal: invocation.signal,
     });
     return result.stdout;
@@ -274,20 +280,28 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
     await requireBackend(options.backends, provider).removeInput(scanId);
   }
 
+  // A worker never outlives its provider's timeout (Trivy's run gets 30s of grace), so the age
+  // limit is 2 hours or twice the longest timeout, whichever is more: a scan still running here
+  // is never reaped. Another Drydock on the same engine may allow longer, which is why the
+  // backend never removes a running worker.
+  function staleInputAgeMs(): number {
+    const longestTimeoutMs = Math.max(
+      ...(['trivy', 'grype', 'syft'] as const).map((provider) =>
+        getProviderTimeout(options.configuration, provider),
+      ),
+      options.configuration.signature?.cosign.timeout ?? 0,
+    );
+    return Math.max(MIN_STALE_INPUT_AGE_MS, 2 * longestTimeoutMs);
+  }
+
   // Every provider backend talks to the same Docker engine, so any one of them can list and
-  // remove the leftovers. Older than twice the longest scan timeout, so a scan still running is
-  // never reaped.
+  // remove the leftovers.
   async function reapStaleInputs(): Promise<{ containers: number; volumes: number }> {
     const backend = Object.values(options.backends)[0];
     if (!backend) {
       return { containers: 0, volumes: 0 };
     }
-    const longestTimeoutMs = Math.max(
-      ...(['trivy', 'grype', 'syft'] as const).map((provider) =>
-        getProviderTimeout(options.configuration, provider),
-      ),
-    );
-    return backend.reapStaleInputs(Math.max(MIN_STALE_INPUT_AGE_MS, 2 * longestTimeoutMs));
+    return backend.reapStaleInputs(staleInputAgeMs());
   }
 
   const providers: ScannerAssetProvider[] = providerIds.map((provider) => {
@@ -351,6 +365,7 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
     stageInput,
     removeInput,
     reapStaleInputs,
+    staleInputAgeMs,
     assets: createScannerAssetManager({ providers, audit: options.audit }),
     sbomGenerator,
   };

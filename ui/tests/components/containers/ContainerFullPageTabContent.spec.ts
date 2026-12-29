@@ -673,8 +673,8 @@ describe('ContainerFullPageTabContent', () => {
     const wrapper = mountComponent();
     const actionLabels = wrapper.findAll('button').map((button) => button.text().trim());
 
-    expect(actionLabels).not.toContain('Update Now');
-    expect(actionLabels).not.toContain('Force Update');
+    expect(actionLabels).not.toContain('Update now');
+    expect(actionLabels).not.toContain('Force update');
     expect(actionLabels).not.toContain('Blocked');
   });
 
@@ -739,17 +739,17 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(findButtonByText(wrapper, 'Force Update')).toBeUndefined();
-    const updateNowButton = findButtonByText(wrapper, 'Update Now');
+    expect(findButtonByText(wrapper, 'Force update')).toBeUndefined();
+    const updateNowButton = findButtonByText(wrapper, 'Update now');
     expect(updateNowButton).toBeDefined();
 
-    await findButtonByText(wrapper, 'Preview Update')?.trigger('click');
+    await findButtonByText(wrapper, 'Preview update')?.trigger('click');
     await updateNowButton?.trigger('click');
-    await findButtonByText(wrapper, 'Scan Now')?.trigger('click');
-    await findButtonByText(wrapper, 'Skip This Update')?.trigger('click');
+    await findButtonByText(wrapper, 'Scan now')?.trigger('click');
+    await findButtonByText(wrapper, 'Skip this update')?.trigger('click');
     await findButtonByText(wrapper, 'Snooze 1d')?.trigger('click');
     await findButtonByText(wrapper, 'Snooze 7d')?.trigger('click');
-    await findButtonByText(wrapper, 'Snooze Until')?.trigger('click');
+    await findButtonByText(wrapper, 'Snooze until')?.trigger('click');
     await findButtonByText(wrapper, 'Unsnooze')?.trigger('click');
 
     expect(mockRunContainerPreview).toHaveBeenCalledTimes(1);
@@ -771,8 +771,8 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(findButtonByText(wrapper, 'Update Now')).toBeUndefined();
-    const forceUpdateButton = findButtonByText(wrapper, 'Force Update');
+    expect(findButtonByText(wrapper, 'Update now')).toBeUndefined();
+    const forceUpdateButton = findButtonByText(wrapper, 'Force update');
     expect(forceUpdateButton).toBeDefined();
 
     await forceUpdateButton?.trigger('click');
@@ -793,8 +793,8 @@ describe('ContainerFullPageTabContent', () => {
     await maturityDaysInput.setValue('21');
     expect(maturityMinAgeDaysInput.value).toBe(21);
 
-    const applyMaturityButton = findButtonByText(wrapper, 'Apply Maturity');
-    const clearMaturityButton = findButtonByText(wrapper, 'Clear Maturity');
+    const applyMaturityButton = findButtonByText(wrapper, 'Apply maturity');
+    const clearMaturityButton = findButtonByText(wrapper, 'Clear maturity');
     expect(applyMaturityButton).toBeDefined();
     expect(clearMaturityButton).toBeDefined();
     expect(clearMaturityButton?.attributes('disabled')).toBeUndefined();
@@ -825,7 +825,7 @@ describe('ContainerFullPageTabContent', () => {
     const wrapper = mountComponent();
 
     expect(wrapper.text()).toContain('No active update policy.');
-    const clearMaturityButton = findButtonByText(wrapper, 'Clear Maturity');
+    const clearMaturityButton = findButtonByText(wrapper, 'Clear maturity');
     expect(clearMaturityButton?.attributes('disabled')).toBeDefined();
   });
 
@@ -836,8 +836,8 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    await findButtonByText(wrapper, 'Clear Skips')?.trigger('click');
-    await findButtonByText(wrapper, 'Clear Policy')?.trigger('click');
+    await findButtonByText(wrapper, 'Clear skips')?.trigger('click');
+    await findButtonByText(wrapper, 'Clear policy')?.trigger('click');
 
     expect(mockClearSkipsSelected).toHaveBeenCalledTimes(1);
     expect(mockClearPolicySelected).toHaveBeenCalledTimes(1);
@@ -1068,7 +1068,7 @@ describe('ContainerFullPageTabContent', () => {
     await runTriggerButton?.trigger('click');
     expect(mockRunAssociatedTrigger).toHaveBeenCalledWith(detailTriggers.value[0]);
 
-    const rollbackLatestButton = findButtonByText(wrapper, 'Rollback Latest');
+    const rollbackLatestButton = findButtonByText(wrapper, 'Rollback latest');
     const rollbackSpecificButton = findButtonByText(wrapper, 'Use');
     expect(rollbackLatestButton).toBeDefined();
     expect(rollbackSpecificButton).toBeDefined();
@@ -1122,7 +1122,7 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(wrapper.text()).toContain('Unavailable Triggers');
+    expect(wrapper.text()).toContain('Unavailable triggers');
     const row = wrapper.get('[data-unassociated-trigger-key="portainer.update"]');
     expect(row.text()).toContain('portainer.update');
     expect(row.text()).toContain('watchtower');
@@ -1322,7 +1322,7 @@ describe('ContainerFullPageTabContent', () => {
     expect(wrapper.text()).toContain('No triggers associated with this container');
     expect(wrapper.text()).toContain('No backups available yet');
     expect(wrapper.text()).toContain('No update operations recorded yet');
-    expect(findButtonByText(wrapper, 'Rollback Latest')?.attributes('disabled')).toBeDefined();
+    expect(findButtonByText(wrapper, 'Rollback latest')?.attributes('disabled')).toBeDefined();
   });
 
   it('renders overview rich-state branches and wires security refresh controls', async () => {
@@ -1360,7 +1360,7 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(wrapper.text()).toContain('Compose Files');
+    expect(wrapper.text()).toContain('Compose files');
     expect(wrapper.text()).toContain('#1');
     expect(wrapper.text()).toContain('/stack/compose.yml');
     expect(wrapper.text()).toContain('Latest:');
@@ -1850,7 +1850,7 @@ describe('ContainerFullPageTabContent', () => {
 
   it('renders and clicks the Recheck for Updates button', async () => {
     const wrapper = mountComponent();
-    const recheckButton = findButtonByText(wrapper, 'Recheck for Updates');
+    const recheckButton = findButtonByText(wrapper, 'Recheck for updates');
     expect(recheckButton).toBeDefined();
     await recheckButton?.trigger('click');
     expect(mockRecheckContainer).toHaveBeenCalledWith(
@@ -1888,15 +1888,15 @@ describe('update buttons during a tracked update operation', () => {
   it.each([
     ['in progress', isContainerUpdateInProgress],
     ['queued', isContainerUpdateQueued],
-  ])('disables Update Now while the update is %s', async (_state, predicate) => {
-    const updateNow = () => findButtonByText(wrapper, 'Update Now');
+  ])('disables Update now while the update is %s', async (_state, predicate) => {
+    const updateNow = () => findButtonByText(wrapper, 'Update now');
     const wrapper = mountComponent();
     expect(updateNow()!.attributes('disabled')).toBeUndefined();
     wrapper.unmount();
 
     predicate.mockReturnValue(true);
     const busy = mountComponent();
-    expect(findButtonByText(busy, 'Update Now')!.attributes('disabled')).toBeDefined();
+    expect(findButtonByText(busy, 'Update now')!.attributes('disabled')).toBeDefined();
     busy.unmount();
   });
 });

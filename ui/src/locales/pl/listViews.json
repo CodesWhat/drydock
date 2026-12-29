@@ -20,6 +20,7 @@
       "nextPage": "Następna strona"
     },
     "emptyFiltered": "Żadne wpisy audytu nie pasują do wybranych filtrów",
+    "emptyUnfiltered": "Brak wpisów audytu",
     "systemActor": "System",
     "exportError": "Nie udało się wyeksportować dziennika audytu",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Informacja"
     },
     "actions": {
+      "gpu-threshold": "Próg GPU",
       "webhook-watch": "Sprawdzenie przez webhook",
       "webhook-watch-container": "Sprawdzenie kontenera przez webhook",
       "webhook-update": "Aktualizacja przez webhook",
@@ -213,6 +215,10 @@
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
       },
+      "gpu-threshold": {
+        "name": "Próg GPU",
+        "description": "Gdy GPU przekracza limit przez dłuższy czas, monitorowanie zostaje przerwane lub sytuacja wraca do normy"
+      },
       "auth-abuse": {
         "name": "Powtarzające się nieudane logowania",
         "description": "Gdy nieudane logowania blokują konto lub adres źródłowy"
@@ -245,6 +251,7 @@
     },
     "toggleAriaLabel": "Przełącz regułę powiadamiania",
     "emptyFiltered": "Żadne reguły powiadomień nie pasują do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych reguł powiadomień",
     "detail": {
       "ruleStatusLabel": "Stan reguły",
       "ruleStatusAriaLabel": "Stan reguły",
@@ -417,6 +424,7 @@
     "filterPlaceholder": "Filtruj według nazwy lub typu...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żadne rejestry nie pasują do wybranych filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych rejestrów",
     "columns": {
       "registry": "Rejestr",
       "type": "Wpisz",
@@ -450,6 +458,7 @@
     "filterPlaceholder": "Filtruj według nazwy lub adresu...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żaden host nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych hostów",
     "justNow": "Właśnie teraz",
     "never": "Nigdy",
     "status": {
@@ -484,6 +493,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żadne wyzwalacze nie pasują do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych wyzwalaczy",
     "testContainerName": "Kontener testowy",
     "columns": {
       "trigger": "Wyzwalacz",
@@ -531,6 +541,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żaden obserwator nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych obserwatorów",
     "columns": {
       "watcher": "Obserwator",
       "status": "Stan",

@@ -1,3 +1,4 @@
+import { retryStalledRead } from '../docker/docker-read-deadline.js';
 import { waitForExecStream } from '../exec-stream.js';
 
 const POST_START_ENVIRONMENT_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -169,7 +170,10 @@ class PostStartExecutor {
       return null;
     }
     const containerToUpdate = dockerApi.getContainer(`${container.name}`);
-    const containerState = await containerToUpdate.inspect();
+    const containerState = await retryStalledRead(
+      () => containerToUpdate.inspect(),
+      `Inspect of container ${container.name}`,
+    );
     if (!containerState?.State?.Running) {
       this.getLog()?.info?.(
         `Skip compose post_start hooks for ${container.name} (${serviceKey}) because container is not running`,
@@ -233,14 +237,14 @@ class PostStartExecutor {
     container: { name?: string },
     serviceKey: string,
     hook: PostStartHook,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const hookConfiguration = this.normalizePostStartHookConfiguration(
       hook,
       `${container.name}`,
       serviceKey,
     );
     if (!hookConfiguration) {
-      return;
+      return false;
     }
 
     const execOptions = this.buildPostStartHookExecOptions(hookConfiguration);
@@ -254,32 +258,41 @@ class PostStartExecutor {
       execStream.resume();
     }
     await this.waitForPostStartHookExecStream(execStream);
-    const execResult = await exec.inspect();
+    const execResult = await retryStalledRead(
+      () => exec.inspect(),
+      `Inspect of post_start hook exec for ${container.name}`,
+    );
     this.ensurePostStartHookExecSucceeded(execResult, `${container.name}`, serviceKey);
+    return true;
   }
 
+  /** Whether any hook ran. False when they were all skipped or there are none. */
   async runServicePostStartHooks(
     container: { name?: string },
     serviceKey: string,
     service: { post_start?: unknown } | null | undefined,
-  ) {
+  ): Promise<boolean> {
     if (this.isDryRun() || !service?.post_start) {
-      return;
+      return false;
     }
 
     const hooks = normalizePostStartHooks(service.post_start);
     if (hooks.length === 0) {
-      return;
+      return false;
     }
 
     const containerToUpdate = await this.resolvePostStartHooksContainer(container, serviceKey);
     if (!containerToUpdate) {
-      return;
+      return false;
     }
 
+    let ran = false;
     for (const hook of hooks) {
-      await this.runPostStartHook(containerToUpdate, container, serviceKey, hook);
+      if (await this.runPostStartHook(containerToUpdate, container, serviceKey, hook)) {
+        ran = true;
+      }
     }
+    return ran;
   }
 }
 

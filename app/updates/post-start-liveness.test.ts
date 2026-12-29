@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   POST_START_LIVENESS_GRACE_MS,
   PostStartLivenessFailedError,
+  PostStartUninspectableError,
   parsePostStartLivenessGraceMs,
   verifyContainerStillRunning,
 } from './post-start-liveness.js';
@@ -515,5 +516,147 @@ describe('verifyContainerStillRunning final exit and deadline', () => {
     await expect(run).rejects.toThrow(
       'Container web restarted after start and there is no time left to watch it',
     );
+  });
+});
+
+describe('verifyContainerStillRunning with an inspect that never answers', () => {
+  const STALLED = 'Inspect of container web did not answer within 30000ms';
+  const running = { State: { Running: true } };
+  const stalled = () => new Promise<never>(() => {});
+  const check = (inspect: () => Promise<unknown>, extra: Record<string, unknown> = {}) => {
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const run = verifyContainerStillRunning({
+      container: { inspect: inspect as never },
+      containerName: 'web',
+      graceMs: 2000,
+      logger,
+      sleep: async () => {},
+      ...extra,
+    });
+    return { run, logger };
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('asks again and passes a container that is up', async () => {
+    const inspect = vi.fn(async (): Promise<unknown> => running).mockImplementationOnce(stalled);
+    const { run, logger } = check(inspect);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(run).resolves.toBeUndefined();
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  test('asks again and still fails a container that exited', async () => {
+    const inspect = vi
+      .fn(async (): Promise<unknown> => ({ State: { Running: false, ExitCode: 1 } }))
+      .mockImplementationOnce(stalled);
+    const { run } = check(inspect);
+    const refused = expect(run).rejects.toThrow('exited within 2000ms of start');
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+
+  test('only warns after three tries, like any failed inspect', async () => {
+    const inspect = vi.fn(stalled);
+    const { run, logger } = check(inspect);
+
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    await expect(run).resolves.toBeUndefined();
+    expect(inspect).toHaveBeenCalledTimes(3);
+    expect(logger.warn).toHaveBeenCalledWith(
+      `Unable to verify post-start liveness for container web (${STALLED})`,
+    );
+  });
+
+  test('fails a required check after three tries', async () => {
+    const inspect = vi.fn(stalled);
+    const { run } = check(inspect, { requireInspection: true });
+    const refused = expect(run).rejects.toThrow(
+      `Unable to verify post-start liveness for container web (${STALLED})`,
+    );
+
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    await refused;
+    expect(inspect).toHaveBeenCalledTimes(3);
+  });
+
+  test('gives a retry only the time left before the deadline', async () => {
+    const inspect = vi.fn(stalled);
+    const { run } = check(inspect, { requireInspection: true, deadlineAt: 40_000 });
+    const refused = expect(run).rejects.toThrow('did not answer within 10000ms');
+
+    await vi.advanceTimersByTimeAsync(40_000);
+
+    await refused;
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not ask again once the deadline has passed', async () => {
+    const inspect = vi.fn(stalled);
+    const { run } = check(inspect, { requireInspection: true, deadlineAt: 10_000 });
+    const refused = expect(run).rejects.toThrow('Unable to verify post-start liveness');
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('verifyContainerStillRunning on a container that is gone', () => {
+  const gone = Object.assign(new Error('(HTTP code 404) no such container'), { statusCode: 404 });
+  const run = (inspect: () => Promise<unknown>, requireInspection = false) =>
+    verifyContainerStillRunning({
+      container: { inspect } as never,
+      containerName: 'web',
+      graceMs: 2000,
+      logger: { info: vi.fn(), warn: vi.fn() },
+      sleep: vi.fn().mockResolvedValue(undefined),
+      requireInspection,
+    });
+
+  test('fails when the first look finds no such container', async () => {
+    await expect(run(vi.fn().mockRejectedValue(gone))).rejects.toThrow(
+      new PostStartLivenessFailedError(
+        'Container web was removed within 2000ms of start (an AutoRemove container that exits is removed too)',
+      ),
+    );
+  });
+
+  test('fails when it is removed while a restart is being watched', async () => {
+    const inspect = vi
+      .fn()
+      .mockResolvedValueOnce({ State: { Running: true }, RestartCount: 1 })
+      .mockRejectedValueOnce(gone);
+
+    await expect(run(inspect)).rejects.toThrow(PostStartLivenessFailedError);
+  });
+
+  test('stays a check that could not be made for a caller that requires one', async () => {
+    const inspect = vi.fn().mockRejectedValue(gone);
+
+    await expect(run(inspect, true)).rejects.toThrow(PostStartUninspectableError);
+    expect(inspect).toHaveBeenCalledTimes(3);
+  });
+
+  test('still tolerates any other inspect error', async () => {
+    const inspect = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('boom'), { statusCode: 500 }));
+
+    await expect(run(inspect)).resolves.toBeUndefined();
   });
 });

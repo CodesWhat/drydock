@@ -26,7 +26,12 @@ const {
   mockSetAuthReadyFn,
 } = vi.hoisted(() => {
   const mockHttpServer = { on: vi.fn(), prependListener: vi.fn() };
-  const mockHttpsServer = { on: vi.fn(), listen: vi.fn((_port: number, cb: () => void) => cb()) };
+  const mockHttpsServer = {
+    on: vi.fn(),
+    once: vi.fn(),
+    off: vi.fn(),
+    listen: vi.fn((_port: number, cb: () => void) => cb()),
+  };
   const mockLog = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   return {
     mockHttpServer,

@@ -6,7 +6,7 @@ registerServerAvailabilityCheck(test);
 test.describe('Security view', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/security');
-    await expect(page.locator('main')).toContainText('Scan Now', { timeout: 30_000 });
+    await expect(page.locator('main')).toContainText('Scan now', { timeout: 30_000 });
   });
 
   test('CVE breakdown renders and SBOM download control is available', async ({ page }) => {

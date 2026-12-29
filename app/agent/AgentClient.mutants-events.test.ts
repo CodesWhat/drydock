@@ -491,6 +491,18 @@ describe('container events', () => {
 });
 
 describe('update operations', () => {
+  test.each([['failed'], ['skipped-dependency']])(
+    'keeps the reason a %s operation-changed event gives',
+    async (status) => {
+      seed('c1', 'web');
+      insertRow({ container: createContainerFixture({ id: 'c1', name: 'web', agent: AGENT }) });
+
+      await progress({ status, lastError: 'would be killed' });
+
+      expect(row()).toMatchObject({ status, lastError: 'would be killed' });
+    },
+  );
+
   test('files an event that names no container id against the container of that name', async () => {
     seed('c1', 'web');
 
