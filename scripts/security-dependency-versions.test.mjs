@@ -276,7 +276,7 @@ const septemberSecurityFloors = {
   next: { 16: '16.3.8' },
   nodemailer: { 10: '10.1.4' },
   undici: { 7: '7.30.1', 8: '8.12.2' },
-  '@grpc/grpc-js': { 1: '1.14.5' },
+  '@grpc/grpc-js': { 1: '1.14.7' },
   moment: { 2: '2.31.0' },
   'fast-uri': { 4: '4.2.3' },
   'body-parser': { 2: '2.4.0' },

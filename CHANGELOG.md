@@ -219,6 +219,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - ACR and ECR webhooks can be scoped to one registry instance. Set `DD_REGISTRY_ACR_{REGISTRY_NAME}_LOGINSERVER` or `DD_REGISTRY_ECR_{REGISTRY_NAME}_ACCOUNTID`. Without one, webhooks keep covering every host of the provider and a warning names the option, with the exact ECR account once the component has authorized.
 - Update Axios to 1.22.0 for CVE-2026-144616 (GHSA-26pv-57r2-4g6r), where a slash-only `baseURL` could let a request path redirect browser requests to another host.
 - Update cron-parser to 5.10.1 for CVE-2026-137058. The Axios update above also covers CVE-2026-139876. parse5 and domutils are updated in build and test tooling.
+- Update gRPC to 1.14.7 for CVE-2026-101915. It affects gRPC servers built with that library, and Drydock doesn't run one.
 
 ### Performance
 
