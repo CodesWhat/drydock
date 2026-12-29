@@ -655,3 +655,59 @@ configs:
     expect(mockReadFile).toHaveBeenCalledWith('/srv/stack/compose.yaml', 'utf8');
   });
 });
+
+describe('captureInlineConfigs with a read deadline', () => {
+  const STALLED = 'Archive of /cfg did not answer within 30000ms';
+  const capture = (getArchive: () => Promise<NodeJS.ReadableStream>) =>
+    captureInlineConfigs({
+      oldContainer: { getArchive },
+      targets: ['/cfg'],
+      log: createLog(),
+      readDeadline: true,
+    });
+  const silentStream = () => new Readable({ read() {} });
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('fails when the archive never opens, and destroys a stream that arrives late', async () => {
+    const stream = silentStream();
+    let open: (value: Readable) => void = () => {};
+    const refused = expect(
+      capture(() => new Promise<Readable>((resolve) => (open = resolve))),
+    ).rejects.toThrow(STALLED);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await refused;
+
+    open(stream);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(stream.destroyed).toBe(true);
+  });
+
+  test('fails and destroys a stream that stops sending', async () => {
+    const stream = silentStream();
+    const refused = expect(capture(async () => stream)).rejects.toThrow(STALLED);
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(stream.destroyed).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('has no total limit while data keeps arriving', async () => {
+    const stream = silentStream();
+    const archive = fileArchive('cfg', 'text');
+    const captured = capture(async () => stream);
+
+    for (const part of [archive.subarray(0, 100), archive.subarray(100)]) {
+      await vi.advanceTimersByTimeAsync(29_000);
+      stream.push(part);
+    }
+    await vi.advanceTimersByTimeAsync(29_000);
+    stream.push(null);
+
+    await expect(captured).resolves.toMatchObject({ entries: [{ target: '/cfg' }] });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

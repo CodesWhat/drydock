@@ -9,6 +9,7 @@ import { buildComposeProjectLockKey } from '../../../updates/update-locks.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import Docker, { type DockerTriggerConfiguration } from '../docker/Docker.js';
+import { readWithDeadline } from '../docker/docker-read-deadline.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
@@ -1071,7 +1072,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     if (!dockerApi || typeof dockerApi.getImage !== 'function') {
       throw new Error('Unable to verify pulled image because Docker getImage is unavailable');
     }
-    const inspected = await dockerApi.getImage(image).inspect();
+    const inspected = await readWithDeadline(
+      dockerApi.getImage(image).inspect(),
+      `Inspect of image ${image}`,
+    );
     const imageId = inspected.Id || inspected.id;
     if (typeof imageId !== 'string' || imageId.trim() === '') {
       throw new Error('Unable to verify pulled image because its image ID is unavailable');
@@ -1151,7 +1155,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     let local: DockerContainerInspectLike;
     let remote: PortainerDockerApiContext;
     try {
-      local = await dockerApi.getContainer(containerId).inspect();
+      local = await readWithDeadline(
+        dockerApi.getContainer(containerId).inspect(),
+        `Inspect of container ${containerId}`,
+      );
       remote = await this.portainerFetch<PortainerDockerApiContext>(
         `/api/endpoints/${endpointId}/docker/containers/${encodeURIComponent(containerId)}/json`,
       );
@@ -1603,7 +1610,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         'Unable to update Portainer stack because Docker listContainers is unavailable',
       );
     }
-    const currentContainers = await dockerApi.listContainers({ all: true });
+    const currentContainers = await readWithDeadline(
+      dockerApi.listContainers({ all: true }),
+      'Container listing',
+    );
     const matchingCurrent = currentContainers.filter((item) =>
       isMatchingServiceContainer(item, container, resolved),
     );
@@ -1793,7 +1803,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     const listRunning = async () => {
       let summaries: Awaited<ReturnType<typeof dockerApi.listContainers>>;
       try {
-        summaries = await dockerApi.listContainers({ all: true });
+        summaries = await readWithDeadline(
+          dockerApi.listContainers({ all: true }),
+          'Container listing',
+        );
       } catch (error: unknown) {
         throw new PortainerRecoveryUnavailableError(
           `Portainer runtime is unavailable for operation ${pending.id}: ${getErrorMessage(error)}`,

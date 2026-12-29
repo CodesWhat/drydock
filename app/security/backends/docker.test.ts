@@ -1892,3 +1892,71 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(client.listContainers).not.toHaveBeenCalled();
   });
 });
+
+describe('createDockerScannerBackend reads that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('gives up listing the containers that mount a scan input', async () => {
+    const { backend, client } = createHarness();
+    client.listContainers.mockImplementation(stalled);
+
+    const refused = expect(backend.removeInput('scan-1')).rejects.toThrow(
+      'Container listing did not answer within 30000ms',
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(client.volumeRemove).not.toHaveBeenCalled();
+  });
+
+  test('gives up inspecting the worker image', async () => {
+    const { backend, inspect } = createHarness();
+    inspect.mockImplementation(stalled);
+
+    const refused = expect(backend.inspectImage(PINNED_IMAGE)).rejects.toThrow(
+      'did not answer within 30000ms',
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+
+  test('gives up on the image check before a run, without pulling', async () => {
+    const { backend, client, inspect, pull } = createHarness();
+    inspect.mockImplementation(stalled);
+
+    const refused = expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['scan'],
+        timeoutMs: 120_000,
+        maxOutputBytes: 1_024,
+      }),
+    ).rejects.toThrow('did not answer within 30000ms');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(pull).not.toHaveBeenCalled();
+    expect(client.createContainer).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('reports a killed worker without waiting on the OOM inspect', async () => {
+    const { backend } = createHarness({ exitCode: 137, containerInspect: stalled });
+
+    const refused = expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['scan'],
+        timeoutMs: 120_000,
+        maxOutputBytes: 1_024,
+      }),
+    ).rejects.toThrow('137');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+});

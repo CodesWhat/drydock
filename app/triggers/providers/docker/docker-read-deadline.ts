@@ -1,18 +1,30 @@
 const DOCKER_READ_TIMEOUT_MS = 30_000;
 
-/** A read that never answers must not hold up startup or keep an update lock. */
-export async function readWithDeadline<T>(read: Promise<T>, what: string): Promise<T> {
+export class DockerReadTimeoutError extends Error {
+  // The status of a gateway timeout, so callers treat it as unanswered.
+  readonly statusCode = 504;
+}
+
+/** For the places that tolerate a failed read but must not tolerate one that never answered. */
+export function isDockerReadTimeout(error: unknown): error is DockerReadTimeoutError {
+  return error instanceof DockerReadTimeoutError;
+}
+
+/**
+ * A read that never answers must not hold up startup or keep an update lock.
+ * Never use this on a call that changes something: its outcome would be unknown.
+ */
+export async function readWithDeadline<Read>(
+  // Inferred from the whole argument so an untyped Docker handle stays untyped.
+  read: Read,
+  what: string,
+  timeoutMs = DOCKER_READ_TIMEOUT_MS,
+): Promise<Awaited<Read>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(
-      () =>
-        reject(
-          // The status of a gateway timeout, so callers treat it as unanswered.
-          Object.assign(new Error(`${what} did not answer within ${DOCKER_READ_TIMEOUT_MS}ms`), {
-            statusCode: 504,
-          }),
-        ),
-      DOCKER_READ_TIMEOUT_MS,
+      () => reject(new DockerReadTimeoutError(`${what} did not answer within ${timeoutMs}ms`)),
+      timeoutMs,
     );
   });
   try {

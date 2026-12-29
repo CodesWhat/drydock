@@ -1437,6 +1437,11 @@ function getScanErrorMessage(error: unknown, fallback: string): string {
 }
 
 const LOCAL_IMAGE_ARCHIVE_NAME = 'local-image.tar';
+/**
+ * How long the engine may take to start an export, and then to send the next piece of it. Far
+ * above the Docker read deadline: a large image on a slow disk takes a while to begin.
+ */
+const LOCAL_IMAGE_EXPORT_STALL_MS = 120_000;
 
 /** The locally built image could not be exported from its engine; the message is shown as is. */
 class LocalImageExportError extends Error {
@@ -1458,6 +1463,51 @@ function describeLocalImageExportFailure(image: string, error: unknown): string 
   return `Could not export locally built image ${image} from the Docker engine (${reason}).${diskHint}`;
 }
 
+type ExportStream = NodeJS.ReadableStream & { destroy?: (error?: Error) => void };
+
+/**
+ * Ask the engine for the export, giving up after the stall limit or when `request` is aborted.
+ * A stream that turns up after that is destroyed.
+ */
+function openLocalImageExport(
+  source: LocalImageSource,
+  request: AbortController,
+): Promise<ExportStream> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () =>
+        request.abort(
+          new Error(`the engine did not start the export within ${LOCAL_IMAGE_EXPORT_STALL_MS}ms`),
+        ),
+      LOCAL_IMAGE_EXPORT_STALL_MS,
+    );
+    const giveUp = () => {
+      clearTimeout(timer);
+      reject(request.signal.reason);
+    };
+    request.signal.addEventListener('abort', giveUp, { once: true });
+    const settled = () => {
+      clearTimeout(timer);
+      request.signal.removeEventListener('abort', giveUp);
+    };
+    source.exportImage(request.signal).then(
+      (stream: ExportStream) => {
+        settled();
+        if (request.signal.aborted) {
+          stream.on?.('error', () => {});
+          stream.destroy?.();
+          return;
+        }
+        resolve(stream);
+      },
+      (error: unknown) => {
+        settled();
+        reject(error);
+      },
+    );
+  });
+}
+
 async function exportLocalImageArchive(
   source: LocalImageSource,
   directory: string,
@@ -1470,24 +1520,38 @@ async function exportLocalImageArchive(
   // The file opens before the engine export is requested, so a failure here never leaves an
   // export stream open behind it.
   const file = await fs.promises.open(archive.hostPath, 'w', 0o600);
-  let stream: NodeJS.ReadableStream | undefined;
-  // Streamed to disk chunk by chunk: a locally built image can be gigabytes. A cancelled scan
-  // destroys the engine stream, which ends the read loop with the abort reason.
-  const abortStream = () => {
-    (stream as { destroy?: (error?: Error) => void }).destroy?.(
-      getAbortReason(signal as AbortSignal, 'Security scan aborted'),
+  const request = new AbortController();
+  let stream: ExportStream | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  // The stream goes first, so the read loop ends with this reason and not the request's.
+  const cancel = (reason: Error) => {
+    stream?.destroy?.(reason);
+    request.abort(reason);
+  };
+  const abortExport = () => cancel(getAbortReason(signal as AbortSignal, 'Security scan aborted'));
+  // Only the engine is timed: the clock is stopped while a chunk is written to disk.
+  const awaitData = () => {
+    idle = setTimeout(
+      () => cancel(new Error(`the engine sent no data for ${LOCAL_IMAGE_EXPORT_STALL_MS}ms`)),
+      LOCAL_IMAGE_EXPORT_STALL_MS,
     );
   };
   try {
-    stream = await source.exportImage();
-    signal?.addEventListener('abort', abortStream, { once: true });
+    throwIfAborted(signal);
+    signal?.addEventListener('abort', abortExport, { once: true });
+    // Streamed to disk chunk by chunk: a locally built image can be gigabytes.
+    stream = await openLocalImageExport(source, request);
+    awaitData();
     for await (const chunk of stream) {
+      clearTimeout(idle);
       throwIfAborted(signal);
       await file.appendFile(chunk);
+      awaitData();
     }
   } finally {
-    signal?.removeEventListener('abort', abortStream);
-    (stream as { destroy?: () => void } | undefined)?.destroy?.();
+    clearTimeout(idle);
+    signal?.removeEventListener('abort', abortExport);
+    stream?.destroy?.();
     await file.close();
   }
   if ((await fs.promises.stat(archive.hostPath)).size === 0) {
@@ -2048,6 +2112,10 @@ function setDigestScanCacheEntry(
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
+  // Nothing says which database took this verdict, so it must never answer for a later scan.
+  if (isDatabaseFreshnessUnknown(assetUpdatedAt)) {
+    return;
+  }
   digestScanCache.set(digest, {
     digest,
     scanResult,
@@ -2080,6 +2148,21 @@ export function updateDigestScanCache(
   assetUpdatedAt: string,
 ): void {
   setDigestScanCacheEntry(digest, { ...scanResult, imageDigest: digest }, assetUpdatedAt);
+}
+
+/**
+ * A worker-backed scanner's assets always give a fingerprint, so an empty one means the engine
+ * could not be asked just now. A command that reports no database version never has one, and
+ * its verdicts are cached without it.
+ */
+function isDatabaseFreshnessUnknown(assetUpdatedAt: string): boolean {
+  if (assetUpdatedAt !== '') {
+    return false;
+  }
+  const configuration = getSecurityConfiguration();
+  return getScanProviders(configuration.scanner).some(
+    (provider) => !usesLocalCommand(provider, configuration),
+  );
 }
 
 function getScannerFingerprint(assetUpdatedAt: string): string {

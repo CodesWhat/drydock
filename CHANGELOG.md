@@ -72,6 +72,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - The update dialog on the Security page takes keyboard focus when it opens, keeps Tab inside and gives focus back when it closes. On the Approvals page, row shortcuts no longer act on the row behind an open dialog. After you confirm an action such as Stop, focus returns to its button once the action finishes.
+- A Docker daemon or socket proxy that accepts a request and never answers no longer leaves an update stuck before it touches the old container, blocking later ones. If the update needs the answer it fails with a message naming the read and the old container keeps running, otherwise it warns and goes on. A stalled image export fails the security scan. While a scanner worker's database can't be checked, earlier scan results are no longer reused.
 - A failed cleanup of old update history no longer makes a saved update look like an error or drops its notifications and audit row, and the dashboard no longer pairs an image ID with a registry tag while an update or recreation is running.
 - Enter and Space on a button or link inside a table row, card or group header now press that control, so keyboard users can stop, update and delete containers from the list instead of opening the details.
 - Pressing Enter on **Cancel** or a link in a confirmation dialog no longer runs the action, and the dialog now takes focus, keeps Tab inside it and returns focus when it closes.

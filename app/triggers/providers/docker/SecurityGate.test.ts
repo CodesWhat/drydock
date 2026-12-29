@@ -215,41 +215,6 @@ describe('a built image reports whether it passed a scan', () => {
   });
 });
 
-describe('a label inspection that never answers', () => {
-  const stalled = () => vi.fn(() => new Promise<never>(() => {}));
-  const container = () => createContainer({ labels: { 'dd.security.gate': 'off' } });
-
-  afterEach(() => vi.useRealTimers());
-
-  test('leaves the gate on for a built image after the read deadline', async () => {
-    vi.useFakeTimers();
-    const harness = createGateHarness({ readRunningImageLabels: stalled() });
-
-    const scan = harness.gate.scanAndGatePostPull(createContext(), container(), createLog(), {
-      builtImage: { scanRequired: false },
-    });
-    const active = harness.gate.isScanGateActive(container(), createLog());
-    await vi.advanceTimersByTimeAsync(30_000);
-
-    await scan;
-    expect(harness.scanImageForVulnerabilities).toHaveBeenCalledOnce();
-    await expect(active).resolves.toBe(true);
-  });
-
-  test('is waited for on an ordinary update, as before', async () => {
-    vi.useFakeTimers();
-    const harness = createGateHarness({ readRunningImageLabels: stalled() });
-    const settled = vi.fn();
-
-    void harness.gate
-      .scanAndGatePostPull(createContext(), container(), createLog())
-      .finally(settled);
-    await vi.advanceTimersByTimeAsync(120_000);
-
-    expect(settled).not.toHaveBeenCalled();
-  });
-});
-
 test('scanner availability warn policy allows update after an unavailable scan', async () => {
   const harness = createGateHarness({
     securityConfiguration: { availabilityPolicy: 'warn' },

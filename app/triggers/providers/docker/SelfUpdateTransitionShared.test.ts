@@ -1606,6 +1606,34 @@ describe('SelfUpdateTransitionShared', () => {
     );
   });
 
+  test.each([
+    ['rolls back a new container', 'newContainer'],
+    ['carries on past a helper', 'helperContainer'],
+  ])('%s that cannot be inspected in time', async (_name, handle) => {
+    vi.useFakeTimers();
+    try {
+      const context = createContext();
+      context[handle as 'newContainer'].inspect = vi.fn(() => new Promise<never>(() => {}));
+      const dependencies = createDependencies({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        helperExitCheckDelayMs: 0,
+      });
+      const log = { info: vi.fn(), warn: vi.fn() };
+
+      const run = executeSelfUpdateTransition(dependencies, context, createContainer(), log).then(
+        () => 'finished',
+        (error: Error) => error.message,
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      await expect(run).resolves.toContain(
+        handle === 'newContainer' ? 'did not answer within 30000ms' : 'finished',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('touchOperation is called with the operation id before helper container is spawned', async () => {
     const context = createContext();
     const touchOperation = vi.fn();

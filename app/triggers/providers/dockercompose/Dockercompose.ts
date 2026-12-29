@@ -41,6 +41,7 @@ import Docker, {
   type DockerContainerHandle,
   type DockerTriggerConfiguration,
 } from '../docker/Docker.js';
+import { isDockerReadTimeout, readWithDeadline } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
@@ -1234,11 +1235,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
       this._hostToContainerBindMountsLoaded = true;
       try {
-        this._hostToContainerBindMounts = await getSelfContainerBindMounts(
-          dockerApi,
-          selfContainerIdentifier,
+        this._hostToContainerBindMounts = await readWithDeadline(
+          getSelfContainerBindMounts(dockerApi, selfContainerIdentifier),
+          'Inspect of own bind mounts',
         );
       } catch (e: unknown) {
+        if (isDockerReadTimeout(e)) {
+          // Caching no mounts would point every later update at the wrong compose path.
+          this._hostToContainerBindMountsLoaded = false;
+          throw e;
+        }
         this.log.debug(
           `Unable to inspect bind mounts for compose host-path remapping (${getErrorMessage(e)})`,
         );
@@ -1645,13 +1651,20 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
 
     try {
-      const inspectedContainer = await dockerApi.getContainer(container.name).inspect();
+      const inspectedContainer = await readWithDeadline(
+        dockerApi.getContainer(container.name).inspect(),
+        `Inspect of container ${container.name}`,
+      );
       return this.getComposeFilesFromProjectLabels(
         inspectedContainer?.Config?.Labels,
         container.name,
         context,
       );
     } catch (e: unknown) {
+      // The default compose file may not be the one this container came from.
+      if (isDockerReadTimeout(e)) {
+        throw e;
+      }
       this.log.warn(
         `Unable to inspect compose labels for container ${container.name}; falling back to default compose file resolution (${getErrorMessage(e)})`,
       );
@@ -2932,7 +2945,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const mappingsByService = new Map<string, ComposeRuntimeUpdateMapping[]>();
     for (const mapping of mappingsNeedingRuntimeUpdate) {
       const serviceMappings = mappingsByService.get(mapping.service);
-      // Stryker disable next-line BlockStatement: equivalent, only serviceMappings[0] is read below, so the replicas pushed here never matter
       if (serviceMappings) {
         serviceMappings.push(mapping);
       } else {
@@ -2962,12 +2974,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const serviceTargets = [...mappingsByService.entries()].map(([service, serviceMappings]) => ({
       service,
       container: serviceMappings[0].container,
+      replicas: serviceMappings.map((mapping) => mapping.container),
       newImage: this.resolveComposeFileOnceServiceTarget(
         service,
         allMappingsByService.get(service) as ComposeRuntimeUpdateMapping[],
       ),
     }));
-    for (const { service, container: runtimeContainer, newImage } of serviceTargets) {
+    for (const { service, container: runtimeContainer, replicas, newImage } of serviceTargets) {
       const logContainer = this.log.child({
         container: runtimeContainer.name,
       });
@@ -2998,6 +3011,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           logContainer,
           undefined,
           'optional',
+          replicas,
         );
         // Pre-flight guard (DR-41): confirm the bound image runs on this host
         // before any service in the batch is touched. A single-arch image
@@ -4532,12 +4546,15 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return undefined;
     }
     try {
-      const info = await dockerApi.info();
+      const info = await readWithDeadline(dockerApi.info(), 'Daemon info');
       /* v8 ignore next 3 -- Docker info normally reports a nonblank Architecture string. */
       return typeof info?.Architecture === 'string' && info.Architecture.trim() !== ''
         ? info.Architecture.trim()
         : undefined;
-    } catch {
+    } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        throw error;
+      }
       /* v8 ignore next -- Docker info failures skip the architecture gate. */
       return undefined;
     }
@@ -4583,8 +4600,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     }
     let imageInspect: { Architecture?: string; Os?: string } | undefined;
     try {
-      imageInspect = await dockerApi.getImage(newImage).inspect();
+      imageInspect = await readWithDeadline(
+        dockerApi.getImage(newImage).inspect(),
+        `Inspect of image ${newImage}`,
+      );
     } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        throw error;
+      }
       if (options.requireLocalImage === true) {
         throw new Error(
           `Cannot recreate from ${newImage}: the image is not available locally and this operation does not pull it (${getErrorMessage(error)}). ` +
@@ -4752,7 +4775,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return undefined;
     }
     try {
-      if ((await dockerApi.getImage(originalImage).inspect()).Id === originalImageId) {
+      const original = await readWithDeadline(
+        dockerApi.getImage(originalImage).inspect(),
+        `Inspect of image ${originalImage}`,
+      );
+      if (original.Id === originalImageId) {
         return undefined;
       }
     } catch {
@@ -4763,7 +4790,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       originalContainerSpec,
       originalImageId,
       logContainer,
-      true,
+      // The old container is gone by now, so carry on as after any failed read.
+      { pinTargetImage: true, tolerateReadTimeout: true },
     );
     return { ...runtimeConfig, targetImageId: originalImageId };
   }
@@ -4845,7 +4873,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
       return undefined;
     }
-    return captureInlineConfigs({ oldContainer, targets, log: logContainer });
+    // The old container is still in place, so a stalled read can fail the update and keep it.
+    return captureInlineConfigs({ oldContainer, targets, log: logContainer, readDeadline: true });
   }
 
   private async cleanupFailedReplacementCandidate(

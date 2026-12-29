@@ -7,6 +7,7 @@ import {
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import type { SelfUpdateHelperCompletion } from './self-update-helper-completion.js';
 import {
@@ -373,7 +374,7 @@ async function detectEarlyHelperExit(
   }
   await sleep(delayMs);
   try {
-    const state = (await helperContainer.inspect()).State;
+    const state = (await readWithDeadline(helperContainer.inspect(), 'Inspect of helper')).State;
     if (state?.Running === true) {
       return undefined;
     }
@@ -690,7 +691,8 @@ async function executeSelfUpdateTransition(
 
   let newContainerId;
   try {
-    newContainerId = (await newContainer.inspect()).Id;
+    newContainerId = (await readWithDeadline(newContainer.inspect(), 'Inspect of new container'))
+      .Id;
   } catch (e: unknown) {
     logContainer.warn(
       `Failed to inspect new container, rolling back: ${getErrorMessage(e, String(e))}`,

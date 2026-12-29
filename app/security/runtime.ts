@@ -352,7 +352,9 @@ export async function getTrivyDatabaseStatus(): Promise<TrivyDatabaseStatus | un
       const selected = assets.filter((asset) =>
         scannerProviderIds.includes(asset.provider as 'trivy' | 'grype'),
       );
-      if (selected.length === 0) {
+      // An asset that could not be inspected keeps its old metadata, which must not stand in
+      // for the current database and let a cached verdict be served.
+      if (selected.length === 0 || selected.some((asset) => asset.state === 'error')) {
         return undefined;
       }
       return {

@@ -1,7 +1,11 @@
 import type { Container } from '../model/container.js';
 import { findWatcherDockerApi } from '../watchers/providers/docker/watcher-docker-api.js';
 import { getLocalImageId } from './digest.js';
-import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
+import {
+  exportDockerImage,
+  type LocalImageSource,
+  LocalImageUnsupportedError,
+} from './local-image-source.js';
 
 type ImageExportDockerApi = {
   getImage: (name: string) => { get: () => Promise<NodeJS.ReadableStream> };
@@ -52,7 +56,7 @@ export function createLocalImageSourceResolver(dependencies: {
     }
     return {
       imageId,
-      exportImage: () => dockerApi.getImage(imageId).get(),
+      exportImage: (abortSignal) => exportDockerImage(dockerApi.getImage(imageId), abortSignal),
     };
   };
 }
