@@ -635,10 +635,13 @@ describe('API Router', () => {
 
   test('should mark only the /triggers routes as deprecated', async () => {
     const triggerRoutes = await import('./trigger-routes.js');
-    expect(router.use).toHaveBeenCalledWith(
-      '/triggers',
-      triggerRoutes.deprecateLegacyTriggerRoutes,
+    const calls: unknown[][] = router.use.mock.calls;
+    const deprecated = calls.filter((call) =>
+      call.includes(triggerRoutes.deprecateLegacyTriggerRoutes),
     );
+    expect(deprecated).toEqual([['/triggers', triggerRoutes.deprecateLegacyTriggerRoutes]]);
+    // After the router, a handled request would never get the deprecation headers.
+    expect(calls.filter(([path]) => path === '/triggers')[0]).toBe(deprecated[0]);
   });
 
   test('should retain the secure default outer API request budget', () => {
