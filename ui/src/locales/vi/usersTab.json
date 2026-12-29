@@ -45,7 +45,7 @@
       "username": "Tên người dùng",
       "usernameHint": "1 đến 64 ký tự: chữ cái (A-Z, a-z), chữ số và . _ {'@'} -",
       "password": "Mật khẩu",
-      "passwordHint": "12 đến 1024 ký tự, không có dấu hai chấm",
+      "passwordHint": "12 đến 1024 ký tự",
       "role": "Vai trò",
       "submit": "Tạo",
       "resetTitle": "Đặt lại mật khẩu của {name}",

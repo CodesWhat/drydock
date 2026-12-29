@@ -18,8 +18,8 @@ Lifecycle hooks let you run shell commands before or after a container is update
 
 | Label | Type | Default | Description |
 | --- | --- | --- | --- |
-| `dd.hook.pre` | string | — | Shell command to execute before the update |
-| `dd.hook.post` | string | — | Shell command to execute after the update |
+| `dd.hook.pre` | string | None | Shell command to execute before the update |
+| `dd.hook.post` | string | None | Shell command to execute after the update |
 | `dd.hook.pre.abort` | boolean | `true` | Abort the update if the pre-hook exits with a non-zero code |
 | `dd.hook.timeout` | number (ms) | `60000` | Maximum execution time for each hook |
 
@@ -32,7 +32,7 @@ Lifecycle hooks let you run shell commands before or after a container is update
 | Env var | Required | Description | Supported values | Default |
 | --- | --- | --- | --- | --- |
 | `DD_HOOKS_ENABLED` | ⚪ | Enable execution of lifecycle hook labels (`dd.hook.*`) | `true`, `false` | `false` |
-| `DD_HOOKS_ALLOWED_COMMANDS` | ⚪ | Comma-separated list of allowed first-token binary names or paths | e.g. `sh,jq,/usr/local/bin/notify.sh` | (unset — see below) |
+| `DD_HOOKS_ALLOWED_COMMANDS` | ⚪ | Comma-separated list of allowed first-token binary names or paths | e.g. `sh,jq,/usr/local/bin/notify.sh` | (unset, see below) |
 | `DD_HOOKS_ALLOW_IMAGE_LABELS` | ⚪ | Trust `dd.hook.*` labels baked into an image with `LABEL`, not just labels set on the container | `true`, `false` | `false` |
 
 <Callout type="warn">Hooks sourced from labels are skipped by default. Set `DD_HOOKS_ENABLED=true` to opt in.</Callout>
@@ -52,7 +52,7 @@ DD_HOOKS_ALLOWED_COMMANDS=jq,/usr/local/bin/notify.sh
 
 This permits `jq ...` and `/usr/local/bin/notify.sh`, but not `notify.sh` or `/other/path/jq`.
 
-<Callout type="warn">`curl` was removed from the Docker image in v1.7.0 (see [Deprecations](/docs/deprecations#curl-healthcheck-override)). BusyBox itself is still present, so `/bin/busybox wget` remains available for a simple HTTP call from a hook — it lacks curl's flags (no `-u`/basic-auth shorthand, no custom headers beyond `--header`, no request-method flexibility), so a hook with heavier HTTP needs still requires a mounted script or binary with its own HTTP client.</Callout>
+<Callout type="warn">`curl` was removed from the Docker image in v1.7.0 (see [Deprecations](/docs/deprecations#curl-healthcheck-override)). BusyBox itself is still present, so `/bin/busybox wget` remains available for a simple HTTP call from a hook. It lacks curl's flags (no `-u`/basic-auth shorthand, no custom headers beyond `--header`, no request-method flexibility), so a hook with heavier HTTP needs still requires a mounted script or binary with its own HTTP client.</Callout>
 
 ## Labels baked into images
 

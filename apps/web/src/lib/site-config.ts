@@ -22,10 +22,10 @@ const releases = {
 
 const providers: Record<
   string,
-  { registries: number; notifications: number; actions: number; roles: boolean }
+  { registries: number; notifications: number; ciTriggers: number; actions: number; roles: boolean }
 > = {
-  "v1.8": { registries: 23, notifications: 17, actions: 4, roles: false },
-  "v1.9": { registries: 27, notifications: 28, actions: 6, roles: true },
+  "v1.8": { registries: 23, notifications: 17, ciTriggers: 0, actions: 4, roles: false },
+  "v1.9": { registries: 27, notifications: 28, ciTriggers: 2, actions: 4, roles: true },
 } as const;
 
 export function stableCapabilities({
@@ -49,7 +49,7 @@ export function stableCapabilities({
   return {
     ...counts,
     line,
-    triggers: counts.notifications + counts.actions,
+    triggers: counts.notifications + counts.ciTriggers + counts.actions,
     roleDescription,
     roleNote,
   };

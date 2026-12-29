@@ -30,7 +30,7 @@ curl http://drydock:3000/api/v1/actions
 }
 ```
 
-## Get a action by id
+## Get an action by id {#get-a-action-by-id}
 
 ```bash
 curl http://drydock:3000/api/v1/actions/docker/local
@@ -38,7 +38,7 @@ curl http://drydock:3000/api/v1/actions/docker/local
 
 To fetch one registered on a specific agent, append the agent name: `/api/v1/actions/docker/local/agent1`.
 
-## Running a action
+## Running an action {#running-a-action}
 
 Run an action against a container drydock already watches. Local routes are `POST /api/v1/actions/:type/:name`; for containers managed by a remote agent use `POST /api/v1/actions/:type/:name/:agent`.
 
