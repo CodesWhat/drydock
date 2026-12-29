@@ -619,6 +619,28 @@ describe('API Router', () => {
     );
   });
 
+  test.each([
+    ['outer', 0],
+    ['per-key', 1],
+  ])(
+    'should send only standard rate-limit headers from the %s limiter and accept a forwarded-for header',
+    (_label, index) => {
+      expect(mockRateLimit.mock.calls[index]?.[0]).toMatchObject({
+        standardHeaders: true,
+        legacyHeaders: false,
+        validate: { xForwardedForHeader: false },
+      });
+    },
+  );
+
+  test('should mark only the /triggers routes as deprecated', async () => {
+    const triggerRoutes = await import('./trigger-routes.js');
+    expect(router.use).toHaveBeenCalledWith(
+      '/triggers',
+      triggerRoutes.deprecateLegacyTriggerRoutes,
+    );
+  });
+
   test('should retain the secure default outer API request budget', () => {
     expect(mockRateLimit.mock.calls[0]?.[0]).toMatchObject({
       max: 1000,
