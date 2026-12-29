@@ -67,9 +67,12 @@ const buttonClasses = computed(() => [
   props.disabled ? 'opacity-40 cursor-not-allowed' : '',
 ]);
 
-const resolvedAriaLabel = computed(
-  () => props.ariaLabel || (typeof props.tooltip === 'string' ? props.tooltip : undefined),
-);
+const resolvedAriaLabel = computed(() => {
+  if (props.ariaLabel) return props.ariaLabel;
+  // The tooltip's fallback title goes away while it is open, so it can't be the only name.
+  const text = typeof props.tooltip === 'string' ? props.tooltip : props.tooltip?.value;
+  return typeof text === 'string' && text ? text : undefined;
+});
 </script>
 
 <template>
