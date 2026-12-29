@@ -56,6 +56,7 @@ import {
   retryStalledRead,
 } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
+import { assertVisibleCreateConfig } from '../docker/redacted-create-config.js';
 import { recordDependentFailures } from '../docker/rollback-operation.js';
 import { clearUpdateRollback } from '../docker/rollback-state.js';
 import {
@@ -4656,6 +4657,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     logContainer.info(`Create container ${containerName}`);
     let newContainer: DockerContainerHandle | undefined;
     try {
+      assertVisibleCreateConfig(containerToCreate, containerName);
       let containerToCreatePayload = containerToCreate;
       /* v8 ignore next -- Docker create payloads normally include NetworkingConfig.EndpointsConfig. */
       const endpointsConfig = containerToCreate.NetworkingConfig?.EndpointsConfig || {};

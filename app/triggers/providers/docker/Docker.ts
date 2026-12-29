@@ -112,6 +112,7 @@ import {
 } from './pull-pacing.js';
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
+import { assertVisibleCreateConfig } from './redacted-create-config.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import {
   cancelRollbackMonitor,
@@ -1634,6 +1635,7 @@ class Docker<
     logContainer.info(`Create container ${containerName}`);
     let newContainer: DockerContainerHandle | undefined;
     try {
+      assertVisibleCreateConfig(containerToCreate, containerName);
       let containerToCreatePayload = containerToCreate;
       const endpointsConfig = containerToCreate.NetworkingConfig?.EndpointsConfig || {};
       const endpointNetworkNames = Object.keys(endpointsConfig);
@@ -2108,6 +2110,11 @@ class Docker<
     // Stopping its owner can have killed it already, so there is nothing to stop.
     const startOnly = !wasRunning && dependentSpec.startAfterRecreate === true;
 
+    // The old container is stopped before the create, so check before touching it.
+    assertVisibleCreateConfig(
+      this.cloneContainer({ ...dependentSpec, HostConfig: hostConfig }, image, {}),
+      dependentName,
+    );
     logContainer.info(`Rename container ${dependentName} to ${tempName}`);
     await oldContainer.rename({ name: tempName });
     let replacement: unknown;
@@ -2252,6 +2259,15 @@ class Docker<
       if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
         throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
       }
+      // The container is removed before the create, so check what will be created now.
+      assertVisibleCreateConfig(
+        this.cloneContainer(
+          currentContainerSpec,
+          rollbackRuntimeConfig.targetImageId ?? rollback.image,
+          rollbackRuntimeConfig,
+        ),
+        container.name,
+      );
     }
     if (currentContainerSpec.State.Running) {
       await this.stopContainer(
