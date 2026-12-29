@@ -38,12 +38,12 @@ const emit = defineEmits<{
 const OUTCOMES = [
   {
     key: 'applied',
-    color: 'var(--dd-success-text)',
+    color: 'var(--dd-success)',
     text: 'var(--dd-success-badge)',
     icon: 'check',
   },
-  { key: 'failed', color: 'var(--dd-danger-text)', text: 'var(--dd-danger-badge)', icon: 'xmark' },
-  { key: 'rolledBack', color: 'var(--dd-warning-text)', text: 'var(--dd-warning-badge)', icon: '' },
+  { key: 'failed', color: 'var(--dd-danger)', text: 'var(--dd-danger-badge)', icon: 'xmark' },
+  { key: 'rolledBack', color: 'var(--dd-warning)', text: 'var(--dd-warning-badge)', icon: '' },
 ] as const;
 
 const totalCount = computed(() => {

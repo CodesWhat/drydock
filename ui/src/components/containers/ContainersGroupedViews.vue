@@ -21,6 +21,7 @@ import {
 import { formatShortDigest, getDigestDelta } from '../../utils/digest-format';
 import { formatUptimeFromIso } from '../../utils/uptime';
 import { updateInsightColor } from '../../utils/display';
+import { toneFillColor } from '../../utils/tone-fill';
 import { useNow } from '../../composables/useNow';
 import { formatLiftCountdown } from '../../composables/useUpdateStatus';
 import { useColumnVisibility } from '../../composables/useColumnVisibility';
@@ -100,6 +101,7 @@ const {
   clearFilters,
   error,
   containers,
+  loading,
   updateMode: configuredUpdateMode,
 } = useContainersViewTemplateContext();
 const updateMode = computed(() => configuredUpdateMode?.value ?? 'manual');
@@ -1024,7 +1026,7 @@ onScopeDispose(() => {
               :style="{ color: getContainerUpdateStateColor(c) }"
               v-tooltip.top="tt(getContainerUpdateStateTooltip(c))"
             >
-              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerUpdateStateColor(c) }"></span>
+              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerUpdateStateColor(c)) }"></span>
               <span class="truncate">{{ getContainerUpdateStateLabel(c) }}</span>
             </span>
             <span
@@ -1065,7 +1067,7 @@ onScopeDispose(() => {
                 :size="12"
                 :class="isContainerUpdating(c) || isContainerScanning(c) ? 'dd-spin' : ''"
               />
-              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerStatusColor(c) }"></span>
+              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerStatusColor(c)) }"></span>
               <span class="dd-cell-show-80">{{ getContainerStatusLabel(c) }}</span>
             </span>
           </div>
@@ -1327,7 +1329,7 @@ onScopeDispose(() => {
                 :style="{ color: getContainerUpdateStateColor(c) }"
                 v-tooltip.top="tt(getContainerUpdateStateTooltip(c))"
               >
-                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerUpdateStateColor(c) }"></span>
+                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerUpdateStateColor(c)) }"></span>
                 {{ getContainerUpdateStateLabel(c) }}
               </span>
               <span v-if="hasRegistryError(c)"
@@ -1524,7 +1526,7 @@ onScopeDispose(() => {
                 :size="12"
                 :class="isContainerUpdating(c) || isContainerScanning(c) ? 'dd-spin' : ''"
               />
-              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerStatusColor(c) }"></span>
+              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerStatusColor(c)) }"></span>
               {{ getContainerStatusLabel(c) }}
             </span>
             <span
@@ -1735,7 +1737,7 @@ onScopeDispose(() => {
       </Teleport>
 
       <!-- EMPTY STATE -->
-      <EmptyState v-if="filteredContainers.length === 0 && !(error && containers.length === 0)"
+      <EmptyState v-if="filteredContainers.length === 0 && !loading && !(error && containers.length === 0)"
                   :icon="containers.length === 0 && activeFilterCount === 0 && !filterSearch ? 'containers' : 'filter'"
                   :message="containers.length === 0 && activeFilterCount === 0 && !filterSearch
                     ? t('containerComponents.groupedViews.emptyStateUnfiltered')

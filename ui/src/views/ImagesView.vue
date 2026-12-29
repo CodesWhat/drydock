@@ -87,6 +87,9 @@ const selectedHostSummary = computed<ImageHostSummary | null>(
   () => hosts.value.find((host) => host.id === selectedHostId.value) ?? null,
 );
 
+// "No images yet" isn't known to be true while a host couldn't be read.
+const allHostsRead = computed(() => hosts.value.every((host) => host.supported && !host.error));
+
 const unsupportedHostNames = computed(() =>
   hosts.value
     .filter((host) => !host.supported)
@@ -488,7 +491,7 @@ async function handlePrune(mode: PruneMode) {
     </DataTable>
 
     <EmptyState
-      v-if="tableRows.length === 0 && !loading && !error"
+      v-if="tableRows.length === 0 && !loading && !error && (activeFilterCount > 0 || allHostsRead)"
       icon="images"
       :message="activeFilterCount > 0 ? t('imagesView.empty.description') : t('imagesView.empty.none')"
     />

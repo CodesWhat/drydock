@@ -171,12 +171,12 @@ async function fetchAgents() {
             }
           : { total: 0, running: 0, stopped: 0 },
       images: Number.isFinite(a.images) ? Number(a.images) : undefined,
-      lastSeen:
-        typeof a.lastSeen === 'string'
+      // A connected agent's stamp ages until the next load, so it reads as current.
+      lastSeen: a.connected
+        ? t('serversView.justNow')
+        : typeof a.lastSeen === 'string'
           ? a.lastSeen
-          : a.connected
-            ? undefined
-            : t('agentsView.detail.fields.never'),
+          : t('agentsView.detail.fields.never'),
       version: typeof a.version === 'string' ? a.version : undefined,
       build: distinctBuild(a.version, a.build),
       hookLabelsTrusted: a.warnings?.includes('hook-labels-trusted') ?? false,

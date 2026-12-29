@@ -675,6 +675,15 @@ describe('ServersView', () => {
         images: 3,
       },
       {
+        name: 'Edge-3',
+        connected: false,
+        host: '10.0.0.23',
+        port: 2376,
+        lastSeen: '2026-08-07T18:00:00.000Z',
+        containers: { total: 0, running: 0, stopped: 0, updatesAvailable: 0 },
+        images: 0,
+      },
+      {
         name: 'Edge-2',
         connected: true,
         host: '10.0.0.22',
@@ -706,8 +715,9 @@ describe('ServersView', () => {
     expect(localCard.text()).not.toContain('Just now');
     expect(localCard.text()).toContain('—');
     const seenCard = wrapper.get('[data-card-id="Edge-2"]');
-    expect(seenCard.text()).toContain('Aug');
-    expect(seenCard.text()).not.toContain('Just now');
+    // A connected agent's stamp is only as fresh as the last page load.
+    expect(seenCard.text()).toContain('Just now');
+    expect(seenCard.text()).not.toContain('Aug');
     expect(localCard.text()).toContain('3/4 running');
 
     const edgeCard = wrapper.get('[data-card-id="Edge-1"]');
@@ -715,6 +725,10 @@ describe('ServersView', () => {
     expect(edgeCard.text()).toContain('Disconnected');
     expect(edgeCard.text()).toContain('Never');
     expect(edgeCard.text()).toContain('0/2 running');
+
+    const droppedCard = wrapper.get('[data-card-id="Edge-3"]');
+    expect(droppedCard.text()).toContain('Aug');
+    expect(droppedCard.text()).not.toContain('Just now');
 
     await wrapper.get('.force-card-reflow').trigger('click');
     await nextTick();

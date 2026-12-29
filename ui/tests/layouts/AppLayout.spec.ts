@@ -1,6 +1,7 @@
 import { flushPromises, type VueWrapper } from '@vue/test-utils';
 import { i18n, SUPPORTED_LOCALES, setI18nLocale } from '@/boot/i18n';
 import { setCurrentAuthority } from '@/composables/useCan';
+import { useShortcutsOverlay } from '@/composables/useShortcutsOverlay';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { mountWithPlugins } from '../helpers/mount';
 
@@ -128,8 +129,11 @@ vi.mock('@/services/sse', () => ({
   },
 }));
 
+// Every layout listens on the window, so one left mounted would take the next test's keys.
+const mountedWrappers: VueWrapper[] = [];
+
 function mountLayout(stubs: Record<string, unknown> = {}, attachTo?: Element) {
-  return mountWithPlugins(AppLayout, {
+  const wrapper = mountWithPlugins(AppLayout, {
     shallow: true,
     ...(attachTo ? { attachTo } : {}),
     global: {
@@ -145,16 +149,19 @@ function mountLayout(stubs: Record<string, unknown> = {}, attachTo?: Element) {
       },
     },
   });
+  mountedWrappers.push(wrapper);
+  return wrapper;
 }
 
 describe('AppLayout', () => {
-  const mountedWrappers: VueWrapper[] = [];
   let mockFetch: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     mobile.value = false;
     mockRoute.path = '/';
+    // Module-level state: a test that presses '?' would leave it open for the next.
+    useShortcutsOverlay().close();
     setI18nLocale('en');
     localStorage.clear();
     sessionStorage.clear();
@@ -186,7 +193,7 @@ describe('AppLayout', () => {
   });
 
   afterEach(() => {
-    for (const wrapper of mountedWrappers.splice(0)) {
+    for (const wrapper of new Set(mountedWrappers.splice(0))) {
       wrapper.unmount();
     }
     vi.unstubAllGlobals();
@@ -1814,6 +1821,84 @@ describe('AppLayout', () => {
 
       expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).toBeNull();
       expect(document.activeElement).toBe(trigger);
+    });
+  });
+
+  describe('overlay Escape', () => {
+    const teleported = {
+      teleport: false,
+      AppIconButton: {
+        inheritAttrs: false,
+        template: '<button v-bind="$attrs"><slot /></button>',
+      },
+    };
+
+    function pressEscapeWithListenerBehind() {
+      const behind = vi.fn();
+      globalThis.addEventListener('keydown', behind);
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      globalThis.removeEventListener('keydown', behind);
+      return behind;
+    }
+
+    it.each([
+      ['About', 'button[aria-label="About Drydock"]'],
+      ['user menu', 'button[aria-label="User menu"]'],
+      ['mobile menu', 'button[aria-label="Open menu"]'],
+    ])('closes the %s without reaching what is behind it', async (name, selector) => {
+      mobile.value = name === 'mobile menu';
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      await wrapper.get(selector).trigger('click');
+      await flushPromises();
+
+      const behind = pressEscapeWithListenerBehind();
+      await flushPromises();
+
+      expect(behind).not.toHaveBeenCalled();
+      // Closed, so the next Escape belongs to the page again.
+      expect(pressEscapeWithListenerBehind()).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the search overlay without reaching what is behind it', async () => {
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
+      await flushPromises();
+
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(pressEscapeWithListenerBehind()).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the page shortcuts menu without reaching what is behind it', async () => {
+      mockRoute.path = '/registries';
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const menu = wrapper.get('details').element as HTMLDetailsElement;
+      menu.open = true;
+
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      expect(menu.open).toBe(false);
+    });
+
+    it('closes the keyboard shortcuts overlay first', async () => {
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      await wrapper.get('button[aria-label="About Drydock"]').trigger('click');
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }));
+      await flushPromises();
+
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).not.toBeNull();
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).toBeNull();
     });
   });
 

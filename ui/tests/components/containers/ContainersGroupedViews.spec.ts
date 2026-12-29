@@ -2075,6 +2075,54 @@ describe('ContainersGroupedViews', () => {
     expect(wrapper.find('.empty-state-stub').exists()).toBe(false);
   });
 
+  it.each([0, 1])(
+    'shows no empty message while the first load is running (%i filters)',
+    async (filterCount) => {
+      const { context, refs } = makeContext();
+      refs.filteredContainers.value = [];
+      refs.activeFilterCount.value = filterCount;
+      const loading = ref(true);
+      mocked.context = { ...context, containers: ref([]), loading };
+
+      const wrapper = mountSubject();
+      expect(wrapper.find('.empty-state-stub').exists()).toBe(false);
+
+      loading.value = false;
+      await nextTick();
+      expect(wrapper.find('.empty-state-stub').exists()).toBe(true);
+    },
+  );
+
+  it.each(['table', 'cards'])(
+    'fills status dots with base tones and keeps labels in text colours (%s)',
+    async (mode) => {
+      const { context, refs } = makeContext();
+      const rows = [makeContainer({ updateKind: null, status: 'running' })];
+      refs.containerViewMode.value = mode as 'table' | 'cards';
+      refs.filteredContainers.value = rows;
+      refs.displayContainers.value = rows;
+      refs.renderGroups.value = [{ key: '__flat__', name: null, containers: rows }] as never;
+      mocked.context = {
+        ...context,
+        tableColumns: ref([
+          { key: 'name', label: 'Container' },
+          { key: 'kind', label: 'Update' },
+          { key: 'status', label: 'Status' },
+        ]),
+      };
+
+      const wrapper = mountSubjectWithRealDataTable(mode === 'cards' ? 800 : 1400);
+      await nextTick();
+
+      const dots = wrapper.findAll('span.rounded-full.h-2.w-2');
+      expect(dots.length).toBeGreaterThan(0);
+      for (const dot of dots) {
+        expect(dot.attributes('style')).not.toMatch(/-(text|badge)\)/);
+      }
+      expect(wrapper.html()).toContain('color: var(--dd-success-text)');
+    },
+  );
+
   it('shows empty state and clears filters', async () => {
     const { context, refs, spies } = makeContext();
     refs.filteredContainers.value = [];

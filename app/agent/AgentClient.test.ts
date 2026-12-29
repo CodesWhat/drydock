@@ -1898,6 +1898,22 @@ describe('AgentClient', () => {
         return stream;
       }
 
+      test('moves lastSeen forward on every heartbeat and event without refreshing anything', async () => {
+        const stream = await openStream();
+        vi.spyOn(client, 'handleEvent').mockResolvedValue(undefined);
+        const statsSpy = vi.spyOn(client, 'scheduleStatsChanged' as never);
+        client.info = { version: '1.0', lastSeen: '2026-01-01T00:00:00.000Z' };
+
+        vi.setSystemTime(new Date('2026-03-01T00:00:00.000Z'));
+        stream.emit('data', HEARTBEAT);
+        expect(client.info).toEqual({ version: '1.0', lastSeen: '2026-03-01T00:00:00.000Z' });
+
+        vi.setSystemTime(new Date('2026-03-01T00:00:15.000Z'));
+        stream.emit('data', Buffer.from('data: {"type":"dd:container-updated","data":{}}\n\n'));
+        expect(client.info.lastSeen).toBe('2026-03-01T00:00:15.000Z');
+        expect(statsSpy).not.toHaveBeenCalled();
+      });
+
       test('ignores heartbeat comment lines in the parser', async () => {
         const stream = await openStream();
         const handleSpy = vi.spyOn(client, 'handleEvent').mockResolvedValue(undefined);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { toneFillColor } from '../utils/tone-fill';
 
 type Tone = 'success' | 'danger' | 'warning' | 'caution' | 'info' | 'primary' | 'alt' | 'neutral';
 
@@ -43,7 +44,7 @@ const colorStyle = computed(() => {
 
 const dotStyle = computed(() => {
   if (props.custom) {
-    return { backgroundColor: props.custom.text };
+    return { backgroundColor: toneFillColor(props.custom.text) };
   }
   return { backgroundColor: `var(--dd-${props.tone})` };
 });

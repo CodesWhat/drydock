@@ -214,8 +214,10 @@ async function fetchServers() {
           stopped: agent.containers?.stopped ?? 0,
         },
         images: typeof agent.images === 'number' ? agent.images : 0,
-        lastSeen:
-          formatAbsoluteTime(agent.lastSeen) || (agentConnected ? '—' : t('serversView.never')),
+        // A connected agent's stamp ages until the next load, so it reads as current.
+        lastSeen: agentConnected
+          ? t('serversView.justNow')
+          : formatAbsoluteTime(agent.lastSeen) || t('serversView.never'),
       });
     }
 

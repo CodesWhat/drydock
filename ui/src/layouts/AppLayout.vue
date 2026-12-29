@@ -1271,13 +1271,27 @@ function handleKeydown(e: KeyboardEvent) {
   }
 }
 
-useKeyboardShortcuts({
+const { shortcutsOverlay } = useKeyboardShortcuts({
   onFocusSearch: () => openSearch(),
-  onEscapeSearch: () => {
-    showSearch.value = false;
-    showAbout.value = false;
-  },
 });
+
+// Closes the topmost open layer. The user menu handles its own Escape.
+function closeOverlay(): boolean {
+  if (shortcutsOverlay.visible.value) shortcutsOverlay.close();
+  else if (showSearch.value) showSearch.value = false;
+  else if (showAbout.value) showAbout.value = false;
+  else if (shortcutMenu.value?.open) closeShortcuts(true);
+  else if (isMobile.value && isMobileMenuOpen.value) isMobileMenuOpen.value = false;
+  else return false;
+  return true;
+}
+
+// Capture phase, so an open panel underneath never sees the same Escape.
+function handleOverlayEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !closeOverlay()) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
 
 watch(showSearch, async (val) => {
   if (val) {
@@ -1626,6 +1640,7 @@ async function refreshApprovalCount() {
 
 onMounted(async () => {
   globalThis.addEventListener('keydown', handleKeydown);
+  globalThis.addEventListener('keydown', handleOverlayEscape, true);
   sseService.connect({
     emit: (event, payload) => handleSseEvent(event, payload),
   });
@@ -1651,6 +1666,7 @@ onMounted(async () => {
 onUnmounted(() => {
   clearTimeout(sidebarRefreshDebounceTimer);
   globalThis.removeEventListener('keydown', handleKeydown);
+  globalThis.removeEventListener('keydown', handleOverlayEscape, true);
   stopConnectivityPolling();
   sseService.disconnect();
 });

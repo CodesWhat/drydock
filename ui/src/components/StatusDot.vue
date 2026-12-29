@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { toneFillColor } from '../utils/tone-fill';
 
 type Status = 'connected' | 'disconnected' | 'running' | 'stopped' | 'warning' | 'idle';
 
@@ -31,7 +32,7 @@ const statusColorMap: Record<Status, string> = {
 };
 
 const resolvedColor = computed(() => {
-  if (props.color) return props.color;
+  if (props.color) return toneFillColor(props.color);
   if (props.status) return statusColorMap[props.status];
   return 'var(--dd-text-muted)';
 });
