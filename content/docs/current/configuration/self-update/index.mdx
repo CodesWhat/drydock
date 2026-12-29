@@ -10,33 +10,33 @@ Drydock can gracefully update itself when a new version is available, using a sa
 
 ## How it works
 
-Drydock detects when its own container image has an update available, just like any other monitored container. When the Docker trigger runs for the Drydock container, it uses a rollback-capable replacement flow: it prepares the replacement and stops the old container before starting its replacement.
+Drydock detects when its own container image has an update available, just like any other monitored container. When a Docker or Docker Compose action updates the Drydock container, it uses a rollback-capable replacement flow: it prepares the replacement and stops the old container before starting its replacement.
 
 ## Requirements
 
-- Drydock must be able to reach the Docker daemon — either by bind-mounting the socket at `/var/run/docker.sock` **or** by pointing the watcher at a TCP Docker host (`host` / `port` / `protocol`)
-- The Docker trigger must be enabled
+- Drydock must be able to reach the Docker daemon, either by bind-mounting the socket at `/var/run/docker.sock` **or** by pointing the watcher at a TCP Docker host (`host` / `port` / `protocol`)
+- A Docker or Docker Compose action must be configured
 - Drydock must be able to create temporary helper containers
 
 The examples below pin the stable `1.9.0` image and discover newer `1.9.x` patch releases. Their `local` Docker action uses `AUTO=onauto` with `dd.action.include=local`, so self-updates are manually available and automatic installs remain opt-in through `dd.action.auto=local`. Other update eligibility still applies. Before anything is replaced, the new image is pulled and pinned to its digest, its signature is verified against that digest when signature verification is configured, and the configured vulnerability scan gate runs against it. The replacement container is created from that pinned image, and a failed check stops the update with the running container untouched. See [action execution policy](/docs/configuration/triggers#common-trigger-configuration).
 
-<Callout type="warn">Lifecycle hooks (`dd.hook.pre` / `dd.hook.post`) are NOT executed during self-update.</Callout>
+<Callout type="warn">A `dd.hook.pre` [lifecycle hook](/docs/configuration/hooks) on the Drydock container still runs before a self-update when `DD_HOOKS_ENABLED=true`. `dd.hook.post` is NOT executed.</Callout>
 
 <Callout type="info">When self-update cannot run (socket not bind-mounted and no TCP watcher configured), the per-container Update button is locked with a **Self-update unavailable** tooltip and `POST /api/v1/containers/:id/update` returns `409`.</Callout>
 
 ## Update sequence
 
-1. **Notify UI** — A `dd:self-update` SSE event is broadcast to all connected browsers, displaying an animated full-screen overlay. The SSE connection is intentionally closed as the update begins; the UI then polls `GET /api/v1/self-update/{operationId}/status` every 5 seconds and reloads itself once the operation reaches a terminal status (see [Status polling](#status-polling) and [SSE acknowledgment](#sse-acknowledgment) below). The server waits for at least one browser to acknowledge receipt before proceeding.
-2. **Backup current image** — The running image is backed up before proceeding
-3. **Pull new image** — The updated image is pulled while the current container is still running
-4. **Rename old container** — The current container is renamed to `drydock-old-{timestamp}` to free the original name
-5. **Create new container** — A new container is created with the original name and updated image (not started yet)
-6. **Helper container** — A temporary container (`drydock-self-update-<timestamp>`, `dd.watch=false`) is spawned with its own access to the Docker daemon. The helper's connection is resolved in this order: if the Drydock container has `/var/run/docker.sock` bind-mounted, the helper uses that direct socket path. Otherwise, if the watcher is configured with a TCP Docker host, the helper connects over TCP (receiving `DD_SELF_UPDATE_DOCKER_HOST` / `DD_SELF_UPDATE_DOCKER_PORT` / `DD_SELF_UPDATE_DOCKER_PROTOCOL`) and is attached to Drydock's Docker network so it can resolve the proxy by DNS. It:
+1. **Notify UI**. A `dd:self-update` SSE event is broadcast to all connected browsers, displaying an animated full-screen overlay. The SSE connection is intentionally closed as the update begins; the UI then polls `GET /api/v1/self-update/{operationId}/status` every 5 seconds and reloads itself once the operation reaches a terminal status (see [Status polling](#status-polling) and [SSE acknowledgment](#sse-acknowledgment) below). The server waits for at least one browser to acknowledge receipt before proceeding.
+2. **Backup current image**. The running image is backed up before proceeding
+3. **Pull new image**. The updated image is pulled while the current container is still running
+4. **Rename old container**. The current container is renamed to `{name}-old-{timestamp}` to free the original name
+5. **Create new container**. A new container is created with the original name and updated image (not started yet)
+6. **Helper container**. A temporary container (`drydock-self-update-<id>`, `dd.watch=false`) is spawned with its own access to the Docker daemon. The helper's connection is resolved in this order: if the Drydock container has `/var/run/docker.sock` bind-mounted, the helper uses that direct socket path. Otherwise, if the watcher is configured with a TCP Docker host, the helper connects over TCP (receiving `DD_SELF_UPDATE_DOCKER_HOST` / `DD_SELF_UPDATE_DOCKER_PORT` / `DD_SELF_UPDATE_DOCKER_PROTOCOL`) and is attached to Drydock's Docker network so it can resolve the proxy by DNS. It:
    - Stops the old container
    - Starts the new container
    - Deletes the old container on success
    - If the new container fails to start, restarts the old container as a fallback
-7. **Finalize** — The helper calls back into the new container to record the outcome. The operation is then marked `succeeded` and the UI overlay clears on the next poll.
+7. **Finalize**. The helper calls back into the new container to record the outcome. The operation is then marked `succeeded` and the UI overlay clears on the next poll.
 
 ## Error recovery
 
@@ -45,6 +45,7 @@ If any step fails, drydock attempts to restore the previous state:
 - If new container creation fails, the old container is renamed back to its original name
 - If the helper container fails to spawn, the new container is removed and the old container is renamed back
 - If the new container fails to start, the helper restarts the old container
+- If the new container has a `HEALTHCHECK` and reports `unhealthy`, or isn't `healthy` within 2 minutes, the helper restores the old container
 - If the new container has no `HEALTHCHECK` and exits or keeps restarting within the [post-start liveness check](/docs/configuration/actions#post-start-liveness-check), the helper restores the old container
 
 ## SSE acknowledgment
@@ -66,7 +67,7 @@ Once the self-update begins, the UI closes its SSE connection and polls the foll
 GET /api/v1/self-update/{operationId}/status
 ```
 
-This endpoint is **unauthenticated** — the operation UUID itself acts as the access capability, allowing the UI to check progress even while the session may be unavailable during the container swap. Returns `404` when the operation ID is unknown.
+This endpoint is **unauthenticated**. The operation UUID itself acts as the access capability, allowing the UI to check progress even while the session may be unavailable during the container swap. Returns `404` when the operation ID is unknown.
 
 Example response:
 
@@ -83,13 +84,13 @@ Example response:
 | `operationId` | string | UUID of the self-update operation |
 | `status` | string | Current status: `queued`, `in-progress`, `succeeded`, `rolled-back`, `failed`, or `expired` |
 | `phase` | string | Current phase within the operation |
-| `completedAt` | string | ISO 8601 timestamp when the operation reached a terminal status — omitted while the operation is still active |
+| `completedAt` | string | ISO 8601 timestamp when the operation reached a terminal status. Omitted while the operation is still active |
 
-When `status` is one of the terminal values — `succeeded`, `rolled-back`, `failed`, or `expired` — the UI performs a one-time hard reload to reconnect to the new (or restored) container. No manual refresh is needed.
+When `status` is one of the terminal values (`succeeded`, `rolled-back`, `failed`, or `expired`), the UI performs a one-time hard reload to reconnect to the new (or restored) container. No manual refresh is needed.
 
 ## Dry-run mode
 
-When `DD_ACTION_DOCKER_{trigger_name}_DRYRUN=true`, the self-update is logged but not executed. The new image is pulled ahead of time but no container replacement occurs. The full-screen overlay is not shown in dry-run mode.
+When `DD_ACTION_DOCKER_{trigger_name}_DRYRUN=true` (or the Docker Compose action's `DRYRUN`), the self-update is logged but not executed. The new image is pulled and checked ahead of time, but the pre-update hook doesn't run and the container isn't replaced. The full-screen overlay is not shown in dry-run mode.
 
 ## TCP deployments (socket proxy)
 
@@ -99,19 +100,19 @@ When Drydock reaches the Docker daemon through a TCP host (e.g. a socket proxy),
 
 | Env var (injected into helper) | Description |
 | --- | --- |
-| `DD_SELF_UPDATE_DOCKER_HOST` | TCP hostname or IP — derived from the watcher's configured host (bare hostname, no `http://` prefix) |
-| `DD_SELF_UPDATE_DOCKER_PORT` | TCP port — derived from the watcher's port (default `2375`) |
-| `DD_SELF_UPDATE_DOCKER_PROTOCOL` | Protocol — derived from the watcher's protocol (`http` or `https`) |
+| `DD_SELF_UPDATE_DOCKER_HOST` | TCP hostname or IP, derived from the watcher's configured host (bare hostname, no `http://` prefix) |
+| `DD_SELF_UPDATE_DOCKER_PORT` | TCP port, derived from the watcher's port (default `2375`) |
+| `DD_SELF_UPDATE_DOCKER_PROTOCOL` | Protocol, derived from the watcher's protocol (`http` or `https`) |
 
-These variables are injected by Drydock — you do not set them manually. The host value is validated before use: URL scheme prefixes, userinfo segments (`@`), whitespace, and path separators are rejected with a descriptive error.
+These variables are injected by Drydock. You do not set them manually. The host value is validated before use: URL scheme prefixes, userinfo segments (`@`), whitespace, and path separators are rejected with a descriptive error.
 
 The helper's network mode is cloned from the Drydock container so it can resolve the proxy by its service name.
 
 <Callout type="warn">
 A *filtering* socket proxy must be configured to permit the self-update helper.
 
-- **Container ownership** — proxies that scope operations by an ownership label (for example sockguard's `com.sockguard.owner`) reject the helper's attempt to stop and replace the Drydock container unless the Drydock container itself carries that label. Add the label to the Drydock container so the helper is allowed to act on it.
-- **Finalize `exec`** — after the swap the helper runs `node dist/triggers/providers/docker/self-update-finalize-entrypoint.js` inside the new container via `docker exec`. A proxy with an exec allowlist must include that command. This step is non-fatal: if it is blocked the update still completes, but the operation cannot reach `succeeded` — the UI overlay will remain visible until the grace window (~10 minutes from when the helper was spawned) expires the operation. To avoid this, allowlist `node dist/triggers/providers/docker/self-update-finalize-entrypoint.js` in the proxy exec allowlist.
+- **Container ownership**. Proxies that scope operations by an ownership label (for example sockguard's `com.sockguard.owner`) reject the helper's attempt to stop and replace the Drydock container unless the Drydock container itself carries that label. Add the label to the Drydock container so the helper is allowed to act on it.
+- **Finalize `exec`**. After the swap the helper runs `node dist/triggers/providers/docker/self-update-finalize-entrypoint.js` inside the new container via `docker exec`. A proxy with an exec allowlist must include that command. This step is non-fatal: if it is blocked the update still completes, but the operation cannot reach `succeeded`. The UI overlay will remain visible until the grace window (~10 minutes from when the helper was spawned) expires the operation. To avoid this, allowlist `node dist/triggers/providers/docker/self-update-finalize-entrypoint.js` in the proxy exec allowlist.
 </Callout>
 
 ## Infrastructure update mode
@@ -153,7 +154,7 @@ services:
 
 <Callout type="info">`dd.update.mode=infrastructure` is only needed for the socket proxy container (or another infrastructure container that Drydock routes through). Regular application containers do not need this label.</Callout>
 
-During an infrastructure update, the helper container runs Drydock's own currently-running image, resolved to the same name the Docker daemon has locally (for example `codeswhat/drydock:1.6.0` on Docker Hub installs). No extra image pull happens for the helper — the image is already present on the host running Drydock. The image is taken from Drydock's own container, matched by its container ID. Containers reported by remote agents are never used as the source, and if Drydock can't identify its own container it only falls back to a single local Drydock container, never a guess between several.
+During an infrastructure update, the helper container runs Drydock's own currently-running image, resolved to the same name the Docker daemon has locally (for example `codeswhat/drydock:1.6.0` on Docker Hub installs). No extra image pull happens for the helper, because the image is already present on the host running Drydock. The image is taken from Drydock's own container, matched by its container ID. Containers reported by remote agents are never used as the source, and if Drydock can't identify its own container it only falls back to a single local Drydock container, never a guess between several.
 
 Drydock doesn't need its own Docker socket mount for this. Through a proxy, it starts the helper only after it finds its own container on the Docker host behind the proxy. It looks for a container ID that starts with its hostname, so don't set `hostname` on the Drydock container. If it can't find itself, it refuses the update before changing anything.
 
@@ -165,6 +166,7 @@ For ordinary container updates, by the Docker or Docker Compose action, restart 
 | --- | --- |
 | `queued` | Remains queued and resumes automatically after startup |
 | `pulling` | Reset to `queued` and resumed (pull is idempotent) |
+| `scanning`, `sbom-generating` | No container has been changed yet. A Docker action records the operation as `failed` and the old container keeps running, so run the update again |
 | `prepare`, `renamed`, `new-created`, `old-stopped`, `new-started`, `health-gate`, `health-gate-passed`, `rollback-*` | Checked against the containers Docker has, as described below |
 
 For these phases Drydock looks at the container under the original name and at the renamed old container:
@@ -172,15 +174,19 @@ For these phases Drydock looks at the container under the original name and at t
 - **Docker can't be read.** An inspect that fails for any reason other than "no such container", or gets no answer within 30 seconds, changes nothing. The same goes for a start, stop or rename that gets no answer. The operation stays in progress and Drydock tries again every 10 seconds, for up to about 30 minutes. A new update of that container is refused until the check works.
 - **Both exist but aren't the pair the update created.** Neither is changed and the operation is recorded as `failed`, naming both containers. A container that has been started under the original name, when the update stopped before it could have started one and no replacement ID was recorded, counts as someone else's.
 - **The replacement is kept** when it had passed the health gate (Drydock starts it if it's stopped and checks that it stays up), when it is healthy, or when it has no `HEALTHCHECK` and passes the [post-start liveness check](/docs/configuration/actions#post-start-liveness-check). A replacement that is still `starting` gets the same health gate as the update. The old container is then removed.
-- **The old container is restored** when the update was already rolling back, when the replacement was never started, or when it is stopped, restarting or unhealthy. The replacement is removed, the old container gets its name back and is started if it was running before. The operation is recorded as `rolled-back` only once it is running, and as `failed` if that can't be done.
+- **The old container is restored** when the update was already rolling back, when the replacement was never started, or when it is gone, stopped, restarting or unhealthy. The replacement is removed, the old container gets its name back and is started if it was running before. The operation is recorded as `rolled-back` only once it is running, and as `failed` if that can't be done.
 
 If **only the replacement** is left there's nothing to restore. The update is recorded as `succeeded` when the replacement is healthy (or passes the liveness check). A replacement that was prepared but never started, or had already passed the health gate, is started first. Otherwise, including when the update was already rolling back, the operation is recorded as `failed` and the container is left in place for you to check.
 
-If **only the old container** is left, it gets its name back and is started if it was running before.
+If **only the old container** is left, it gets its name back and is started if it was running before. If it was never renamed, nothing was replaced. It's left as it is and the operation is recorded as `failed`.
 
 When the replacement is kept, containers that share its network or volumes are recreated as they would be after a normal update.
 
-A container that was stopped before the update stays stopped. An operation whose container or update action can no longer be found is marked `expired`.
+A container that was stopped before the update stays stopped. An operation whose container or update action can no longer be found is marked `failed` if it was still queued, and `expired` if it was in progress.
+
+For a Compose service, recovery also [runs its `post_start` hooks](/docs/configuration/actions#post_start-hooks-after-a-restart) on the container it leaves.
+
+Docker deletes an `AutoRemove` container when it stops, and recovery doesn't have its configuration after a restart. If both containers are gone, the operation is recorded as `failed` and you create the container again.
 
 For a Compose service, recovery doesn't change the compose file back. If the old container is restored, the operation's last error says which file still names the new image.
 
@@ -190,7 +196,7 @@ For a Compose service, recovery doesn't change the compose file back. If the old
 
 | Env var | Required | Description | Default |
 | --- | :---: | --- | --- |
-| `DD_UPDATE_RECOVERY_BOOT_CONCURRENCY` | ⚪ | Maximum number of queued update operations that are resumed in parallel when Drydock starts. Increasing this value speeds up recovery when many containers have pending updates after a crash. Must be a positive integer (`≥ 1`); a value of `0` or a non-integer causes a startup error. | `4` |
+| `DD_UPDATE_RECOVERY_BOOT_CONCURRENCY` | ⚪ | Maximum number of queued update operations that are resumed in parallel when Drydock starts. Increasing this value speeds up recovery when many containers have pending updates after a crash. Must be a positive integer (`≥ 1`); a value of `0` or a non-integer causes a startup error when there are queued operations to resume. | `4` |
 
 ## Example
 
@@ -222,7 +228,7 @@ volumes:
 </Tab>
 <Tab value="Docker Compose (TCP)">
 
-Plain TCP deployment — Drydock connects to the Docker daemon over TCP (no bind-mounted socket required). On self-update, Drydock automatically attaches a TCP helper container to its own Docker network so the helper can reach the daemon by hostname.
+Plain TCP deployment. Drydock connects to the Docker daemon over TCP (no bind-mounted socket required). On self-update, Drydock automatically attaches a TCP helper container to its own Docker network so the helper can reach the daemon by hostname.
 
 ```yaml
 services:

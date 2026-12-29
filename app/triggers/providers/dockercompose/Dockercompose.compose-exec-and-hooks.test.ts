@@ -524,6 +524,7 @@ describe('Dockercompose Trigger', () => {
     const stopContainerSpy = vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     const removeContainerSpy = vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const postStartHookSpy = vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
+    const createContainerSpy = vi.spyOn(trigger, 'createContainer');
     const postPullHook = vi.fn().mockResolvedValue(undefined);
 
     const updated = await trigger.performContainerUpdate(
@@ -548,7 +549,11 @@ describe('Dockercompose Trigger', () => {
     expect(updated).toBe(false);
     expect(postPullHook).toHaveBeenCalledTimes(1);
     expect(postPullHook).toHaveBeenCalledWith('op-compose-dryrun');
-    expect(pullImageSpy).not.toHaveBeenCalled();
+    expect(pullImageSpy).toHaveBeenCalledTimes(1);
+    expect(pullImageSpy.mock.invocationCallOrder[0]).toBeLessThan(
+      postPullHook.mock.invocationCallOrder[0],
+    );
+    expect(createContainerSpy).not.toHaveBeenCalled();
     expect(stopContainerSpy).not.toHaveBeenCalled();
     expect(removeContainerSpy).not.toHaveBeenCalled();
     expect(postStartHookSpy).toHaveBeenCalledTimes(1);
@@ -1083,7 +1088,10 @@ describe('Dockercompose Trigger', () => {
     );
   });
 
-  test('dry-run compose refresh should invoke the post-pull hook without Docker mutation', async () => {
+  test('dry-run compose refresh should pull and run the post-pull hook without Docker mutation', async () => {
+    const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
+    const stopContainerSpy = vi.spyOn(trigger, 'stopContainer');
+    const createContainerSpy = vi.spyOn(trigger, 'createContainer');
     const postPullHook = vi.fn().mockResolvedValue(undefined);
 
     await (trigger as any).refreshComposeServiceWithDockerApi(
@@ -1093,8 +1101,10 @@ describe('Dockercompose Trigger', () => {
       { postPullHook },
     );
 
+    expect(pullImageSpy).toHaveBeenCalledTimes(1);
     expect(postPullHook).toHaveBeenCalledWith('');
-    expect(mockDockerApi.getContainer).not.toHaveBeenCalled();
+    expect(stopContainerSpy).not.toHaveBeenCalled();
+    expect(createContainerSpy).not.toHaveBeenCalled();
   });
 
   test('compose refresh should reuse a supplied image identity without recapturing it', async () => {

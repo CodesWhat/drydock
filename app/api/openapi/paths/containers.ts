@@ -819,12 +819,16 @@ export const containerPaths = {
           name: 'stdout',
           in: 'query',
           required: false,
+          description:
+            'Include stdout. Portwing hosts honor it from Portwing v1.13 on, older ones return both streams.',
           schema: { type: 'boolean' },
         },
         {
           name: 'stderr',
           in: 'query',
           required: false,
+          description:
+            'Include stderr. Portwing hosts honor it from Portwing v1.13 on, older ones return both streams.',
           schema: { type: 'boolean' },
         },
         {
@@ -868,6 +872,7 @@ export const containerPaths = {
             },
           },
         },
+        400: errorResponse('At least one of stdout or stderr must be true'),
         ...containerLookupErrorResponses,
         500: errorResponse('Unable to fetch logs'),
       },
@@ -968,7 +973,7 @@ export const containerPaths = {
         428: errorResponse('Destructive confirmation header is required'),
         404: errorResponse('Container, backup, or trigger not found'),
         409: errorResponse(
-          'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+          'Rollback refused and nothing changed. For example, the only compatible update action is in dry-run mode, or the backup came from a Portainer action, which does not support manual rollback.',
         ),
         500: errorResponse('Rollback failed'),
       },

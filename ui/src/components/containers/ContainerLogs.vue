@@ -82,6 +82,15 @@ const levelOptions = computed(() => {
 
 const hasJsonEntries = computed(() => entries.value.some((entry) => entry.json !== null));
 
+const noStreamShown = computed(() => !showStdout.value && !showStderr.value);
+
+// The server refuses a request for neither stream, so ask for both and let the
+// local filter hide the lines.
+const streamChoice = computed(() => ({
+  stdout: showStdout.value || noStreamShown.value,
+  stderr: showStderr.value || noStreamShown.value,
+}));
+
 const visibleEntries = computed(() => {
   return entries.value.filter((entry) => {
     if (entry.channel === 'stdout' && !showStdout.value) {
@@ -126,8 +135,7 @@ function connectStream(): void {
   streamConnection = createContainerLogStreamConnection({
     containerId: props.containerId,
     query: {
-      stdout: showStdout.value,
-      stderr: showStderr.value,
+      ...streamChoice.value,
       tail: toLogTailValue(tailSize.value),
       since: lastSince.value,
       follow: true,
@@ -221,8 +229,7 @@ async function downloadLogs(): Promise<void> {
 
   try {
     const logBlob = await downloadContainerLogs(props.containerId, {
-      stdout: showStdout.value,
-      stderr: showStderr.value,
+      ...streamChoice.value,
       tail: toLogTailValue(tailSize.value),
       since: lastSince.value,
     });
@@ -237,9 +244,12 @@ async function downloadLogs(): Promise<void> {
 }
 
 watch([showStdout, showStderr], () => {
+  // Both off only hides lines, so the open stream is left alone.
+  if (noStreamShown.value) {
+    return;
+  }
   streamConnection?.update({
-    stdout: showStdout.value,
-    stderr: showStderr.value,
+    ...streamChoice.value,
     since: lastSince.value,
     tail: toLogTailValue(tailSize.value),
     follow: true,
@@ -297,7 +307,8 @@ onBeforeUnmount(() => {
           type="button"
           data-test="container-log-download"
           class="inline-flex items-center"
-          :class="downloadInProgress ? 'opacity-50 pointer-events-none' : ''"
+          :class="downloadInProgress || noStreamShown ? 'opacity-50 pointer-events-none' : ''"
+          :disabled="noStreamShown"
           @click="downloadLogs"
         >
           <span class="inline-flex items-center gap-1">

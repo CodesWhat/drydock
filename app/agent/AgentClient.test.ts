@@ -6868,6 +6868,18 @@ describe('AgentClient', () => {
       expect(result).toEqual({ logs: 'hello world' });
     });
 
+    test.each([
+      [{ stdout: false, stderr: true }, '&stdout=false'],
+      [{ stdout: true, stderr: false }, '&stderr=false'],
+      [{ stdout: true, stderr: true }, ''],
+    ])('should forward the stream filters %o to the agent', async (streams, filters) => {
+      axios.get.mockResolvedValue({ data: { logs: '' } });
+      await client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true, ...streams });
+      expect(axios.get.mock.calls[0][0]).toMatch(
+        new RegExp(`/api/containers/c1/logs\\?tail=100&since=0&timestamps=true${filters}$`),
+      );
+    });
+
     test('should throw on failure', async () => {
       axios.get.mockRejectedValue(new Error('logs failed'));
       await expect(
@@ -6990,6 +7002,26 @@ describe('AgentClient', () => {
         timestamps: true,
       });
       expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      { stdout: false, stderr: true },
+      { stdout: true, stderr: false },
+    ])('getContainerLogs hands the stream choice %o to the edge adapter', async (streams) => {
+      const edgeAdapter = {
+        requestContainerLogs: vi.fn().mockResolvedValue(''),
+        deleteContainer: vi.fn(),
+      };
+      client.edgeAdapter = edgeAdapter;
+
+      await client.getContainerLogs('c1', { tail: 100, since: 0, timestamps: true, ...streams });
+
+      expect(edgeAdapter.requestContainerLogs).toHaveBeenCalledWith('c1', {
+        tail: 100,
+        since: '0',
+        timestamps: true,
+        ...streams,
+      });
     });
 
     test('deleteContainer delegates to edgeAdapter.deleteContainer instead of axios', async () => {

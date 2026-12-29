@@ -51,7 +51,10 @@ import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
-import { POST_START_LIVENESS_GRACE_MS } from '../../../updates/post-start-liveness.js';
+import {
+  POST_START_LIVENESS_GRACE_MS,
+  verifyContainerStillRunning,
+} from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -122,6 +125,7 @@ import {
   recreateSharedNamespaceDependents,
   restartSharedNamespaceSharers,
   type SharerFollowUp,
+  type SharerRecord,
 } from './SharedNamespaceDependents.js';
 import {
   markSelfUpdateOperationFailed as markSelfUpdateOperationFailedFromStore,
@@ -528,6 +532,8 @@ const CONTAINER_UPDATE_ORCHESTRATOR_METHODS = [
   'waitForContainerHealthy',
   'bindPulledImageIdentity',
   'describeComposeFileLeftover',
+  'resolveRecoveryPostStartHook',
+  'rebuildRemovedContainer',
 ] as const;
 const ROLLBACK_MONITOR_ORCHESTRATOR_METHODS = ['getCurrentContainer', 'inspectContainer'] as const;
 const UPDATE_LIFECYCLE_ORCHESTRATOR_METHODS = [
@@ -989,7 +995,7 @@ class Docker<
         getRollbackConfig: updateLifecycleCallbacks.getRollbackConfig,
         maybeStartAutoRollbackMonitor: updateLifecycleCallbacks.maybeStartAutoRollbackMonitor,
         pruneOldBackups: (container, backupCount) =>
-          backupStore.pruneOldBackups(this.resolveContainerBackupScope(container), backupCount),
+          this.pruneContainerBackups(container, backupCount),
         getBackupCount: () => this.configuration?.backupcount,
       },
       telemetry: {
@@ -2526,7 +2532,12 @@ class Docker<
     return this.hookExecutor.getHookFailureDetails(prefix, hookResult, hookTimeout);
   }
 
+  /** Every update runs this ahead of the backup and prune, so a dry run is reported here. */
   async runPreUpdateHook(container, hookConfig, logContainer) {
+    if (this.configuration.dryrun) {
+      logContainer.info('Skip pre-update hook, backup and prune because dry-run mode is enabled');
+      return;
+    }
     await this.hookExecutor.runPreUpdateHook(container, hookConfig, logContainer);
   }
 
@@ -3494,6 +3505,14 @@ class Docker<
     return createContainerBackupScope(container);
   }
 
+  /** Drop the backup rows beyond the retention count. A dry run deletes none. */
+  pruneContainerBackups(container, backupCount: number | undefined) {
+    if (this.configuration.dryrun) {
+      return;
+    }
+    backupStore.pruneOldBackups(this.resolveContainerBackupScope(container), backupCount);
+  }
+
   /**
    * A compose file this trigger changed that no longer matches a container
    * recovery left on its old image. Only the compose trigger changes one first.
@@ -3506,7 +3525,102 @@ class Docker<
     return undefined;
   }
 
+  /**
+   * The post_start hooks of the container's service, for recovery to run after a restart.
+   * Only Compose has any.
+   */
+  async resolveRecoveryPostStartHook(
+    _container,
+    _image: string | undefined,
+  ): Promise<(() => Promise<boolean>) | undefined> {
+    return undefined;
+  }
+
+  /**
+   * A same-tag pull moves the original reference to the candidate, so restoring
+   * from it would recreate the build that just failed. Returns options that pin
+   * the restore to the old image ID unless the reference is known to still name
+   * it. An ID Docker cannot create from then fails the restore.
+   */
+  async resolveRestoreRuntimeConfig(
+    dockerApi,
+    originalContainerSpec,
+    originalImage: string,
+    logContainer,
+  ) {
+    const originalImageId: string | undefined = originalContainerSpec.Image;
+    if (!originalImageId || originalImage.includes('@')) {
+      return undefined;
+    }
+    try {
+      const original = await readWithDeadline(
+        dockerApi.getImage(originalImage).inspect(),
+        `Inspect of image ${originalImage}`,
+      );
+      if (original.Id === originalImageId) {
+        return undefined;
+      }
+    } catch {
+      // The reference no longer resolves locally: pin by ID.
+    }
+    const runtimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+      dockerApi,
+      originalContainerSpec,
+      originalImageId,
+      logContainer,
+      // The old container is gone by now, so carry on as after any failed read.
+      { pinTargetImage: true, tolerateReadTimeout: true },
+    );
+    return { ...runtimeConfig, targetImageId: originalImageId };
+  }
+
+  /**
+   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec, on
+   * the image it ran, check that it stays up and point what shares its namespace at it.
+   * Returns the containers that could not follow.
+   */
+  async rebuildRemovedContainer(
+    dockerApi,
+    spec,
+    container,
+    logContainer,
+    {
+      inlineConfigs,
+      sharerRecord,
+    }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
+  ) {
+    const image: string = spec.Config.Image;
+    // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
+    await Docker.prototype.recreateContainer.call(
+      this,
+      dockerApi,
+      spec,
+      image,
+      container,
+      logContainer,
+      undefined,
+      await this.resolveRestoreRuntimeConfig(dockerApi, spec, image, logContainer),
+      inlineConfigs,
+    );
+    await verifyContainerStillRunning({
+      container: dockerApi.getContainer(container.name),
+      containerName: container.name,
+      graceMs: this.postStartLivenessGraceMs,
+      logger: logContainer,
+    });
+    return this.recreateSharedNamespaceDependents(
+      dockerApi,
+      spec.Id,
+      container.name,
+      logContainer,
+      { container, record: sharerRecord, restored: true },
+    );
+  }
+
   async runPreRuntimeUpdateLifecycle(context, container, logContainer, _runtimeContext?: unknown) {
+    if (this.configuration.dryrun) {
+      return;
+    }
     const { dockerApi, registry, keepImageIds } = context;
 
     if (this.configuration.prune) {
@@ -3756,7 +3870,10 @@ class Docker<
       async () => {
         // The update replaces the container a health or liveness monitor is
         // watching; a rollback queued behind this lock would undo this update.
-        cancelRollbackMonitor(container);
+        // A dry run replaces nothing, so the monitor keeps watching.
+        if (!this.configuration.dryrun) {
+          cancelRollbackMonitor(container);
+        }
         const requestedOperationId = getRequestedOperationId(container, runtimeContext);
         try {
           const lifecycleResult: unknown = await this.updateLifecycleExecutor.run(
@@ -3957,10 +4074,7 @@ class Docker<
       }
     };
     const pruneOldBackups = () =>
-      backupStore.pruneOldBackups(
-        this.resolveContainerBackupScope(container),
-        this.configuration.backupcount,
-      );
+      this.pruneContainerBackups(container, this.configuration.backupcount);
 
     // Run under the update lock: a later recreation must not replace the container
     // between the hook, the monitor and the prune.

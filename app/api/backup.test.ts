@@ -3153,3 +3153,116 @@ describe('manual rollback of the container that was inspected', () => {
     );
   });
 });
+
+describe('rollback through a dry-run update action', () => {
+  const DRY_RUN_ERROR =
+    "This container's update action is in dry-run mode, so it can't be rolled back. Turn off DRYRUN on the action to roll back.";
+  const container = {
+    id: 'c1',
+    name: 'nginx',
+    watcher: 'local',
+    image: { name: 'nginx', registry: { name: 'hub' }, tag: { value: '1.25' } },
+    updateKind: { kind: 'tag', remoteValue: '1.25' },
+  };
+  const latestBackup = {
+    id: 'b1',
+    containerName: 'nginx',
+    imageName: 'library/nginx',
+    imageTag: '1.24',
+    imageDigest: 'sha256:kept',
+  };
+  const currentContainerSpec = {
+    Id: 'c1',
+    Name: '/nginx',
+    Config: { Image: 'nginx:1.25', Env: [], Labels: {} },
+    HostConfig: { AutoRemove: false },
+    NetworkSettings: { Networks: {} },
+    State: { Running: true },
+  };
+  const dockerApi = {
+    getContainer: vi.fn(),
+    getImage: vi.fn(),
+    info: vi.fn(),
+  };
+
+  /** A real action with the Docker calls a rollback makes spied out. */
+  function createAction(type: 'docker' | 'dockercompose', dryrun: boolean) {
+    const action = type === 'docker' ? new Docker() : new Dockercompose();
+    action.type = type;
+    action.name = dryrun ? 'preview' : 'live';
+    action.configuration = { dryrun, backup: false, prune: false } as any;
+    action.log = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+      error: vi.fn(),
+      child: vi.fn().mockReturnThis(),
+    } as any;
+    vi.spyOn(action, 'getWatcher').mockReturnValue({ dockerApi } as any);
+    vi.spyOn(action, 'getCurrentContainer').mockResolvedValue({} as any);
+    vi.spyOn(action, 'inspectContainer').mockResolvedValue(currentContainerSpec as any);
+    return {
+      action,
+      pullImage: vi.spyOn(action, 'pullImage').mockResolvedValue(),
+      stopAndRemove: vi.spyOn(action, 'stopAndRemoveContainer').mockResolvedValue(undefined as any),
+      recreate: vi.spyOn(action, 'recreateContainer').mockResolvedValue(undefined as any),
+    };
+  }
+
+  async function rollback(...actions: ReturnType<typeof createAction>[]) {
+    mockGetState.mockReturnValue({
+      trigger: Object.fromEntries(actions.map(({ action }) => [action.getId(), action])),
+      registry: {
+        hub: {
+          getAuthPull: vi.fn().mockResolvedValue({}),
+          getImageFullName: (image, tag) => `library/${image.name}:${tag}`,
+        },
+      },
+      watcher: { 'docker.local': { dockerApi } },
+    });
+    const res = createMockResponse();
+    await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+    return res;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockServerConfiguration.mockReturnValue({ feature: { containeractions: true } });
+    mockInsertOperation.mockReturnValue({ id: 'rollback-op-1' });
+    mockGetContainer.mockReturnValue(container);
+    mockGetBackupsByName.mockReturnValue([latestBackup]);
+  });
+
+  test.each(['docker', 'dockercompose'] as const)(
+    'answers 409 and touches nothing when the only %s action is in dry-run mode',
+    async (type) => {
+      const preview = createAction(type, true);
+      const monitor = new AbortController();
+      registerRollbackMonitor(container, monitor);
+
+      const res = await rollback(preview);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({ error: DRY_RUN_ERROR, code: 'conflict' });
+      expect(preview.pullImage).not.toHaveBeenCalled();
+      expect(preview.stopAndRemove).not.toHaveBeenCalled();
+      expect(preview.recreate).not.toHaveBeenCalled();
+      expect(mockInsertOperation).not.toHaveBeenCalled();
+      expect(mockUpdateContainer).not.toHaveBeenCalled();
+      expect(recordAuditEvent).not.toHaveBeenCalled();
+      expect(monitor.signal.aborted).toBe(false);
+    },
+  );
+
+  test('rolls back through a compatible action that is not in dry-run mode', async () => {
+    const preview = createAction('dockercompose', true);
+    const live = createAction('docker', false);
+
+    const res = await rollback(preview, live);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(live.recreate).toHaveBeenCalledTimes(1);
+    expect(preview.pullImage).not.toHaveBeenCalled();
+    expect(preview.recreate).not.toHaveBeenCalled();
+  });
+});

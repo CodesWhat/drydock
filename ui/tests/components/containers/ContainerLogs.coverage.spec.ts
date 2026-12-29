@@ -169,9 +169,8 @@ describe('ContainerLogs coverage', () => {
     const stdoutToggle = wrapper.findAll('button').find((b) => b.text() === 'stdout');
     expect(stdoutToggle).toBeDefined();
     await stdoutToggle?.trigger('click');
-    expect(latestHandle().update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ stdout: false, stderr: false }),
-    );
+    // Both off leaves the open stream alone.
+    expect(latestHandle().update).toHaveBeenCalledTimes(1);
 
     await wrapper.findAll('select')[0].setValue('all');
     await nextTick();

@@ -4113,11 +4113,13 @@ test('preview handles absent and errored base previews and enriches a valid prev
 test('runPreRuntimeUpdateLifecycle skips dry-run preparation and delegates otherwise', async () => {
   const trigger = makeTrigger();
   const baseLifecycle = vi.spyOn(DockerBase.prototype, 'runPreRuntimeUpdateLifecycle');
+  const insertBackup = vi.spyOn(trigger, 'insertContainerImageBackup');
   trigger.configuration.dryrun = true;
   await expect(
     trigger.runPreRuntimeUpdateLifecycle({}, makeContainer(), trigger.log),
   ).resolves.toBeUndefined();
-  expect(baseLifecycle).not.toHaveBeenCalled();
+  expect(insertBackup).not.toHaveBeenCalled();
+  baseLifecycle.mockClear();
   trigger.configuration.dryrun = false;
   baseLifecycle.mockResolvedValueOnce(undefined);
   await trigger.runPreRuntimeUpdateLifecycle({}, makeContainer(), trigger.log, {

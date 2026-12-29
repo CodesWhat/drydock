@@ -83,6 +83,41 @@ describe('api/container/logs', () => {
     });
   });
 
+  describe('a request for neither stream', () => {
+    test.each([undefined, 'edge-agent'])(
+      'is refused with 400 before any call to Docker or agent %s',
+      async (agent) => {
+        const getAgent = vi.fn();
+        const getWatchers = vi.fn(() => ({}));
+        const handlers = createLogHandlers({
+          storeContainer: {
+            getContainer: vi.fn(() => ({ id: 'c1', name: 'web', watcher: 'local', agent })),
+          },
+          getAgent,
+          getWatchers,
+          getErrorMessage: vi.fn(),
+        } as any);
+        const response = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+
+        await handlers.getContainerLogs(
+          {
+            params: { id: 'c1' },
+            query: { stdout: 'false', stderr: 'false' },
+            headers: {},
+          } as any,
+          response as any,
+        );
+
+        expect(response.status).toHaveBeenCalledWith(400);
+        expect(response.json).toHaveBeenCalledWith(
+          expect.objectContaining({ error: 'At least one of stdout or stderr must be true' }),
+        );
+        expect(getAgent).not.toHaveBeenCalled();
+        expect(getWatchers).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('parseContainerLogDownloadQuery', () => {
     test('returns expected defaults', () => {
       expect(parseContainerLogDownloadQuery({} as any)).toEqual({
