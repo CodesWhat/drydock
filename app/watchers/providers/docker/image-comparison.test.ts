@@ -350,6 +350,69 @@ describe('image-comparison', () => {
       }
     });
 
+    function holdNextListing(getTags: ReturnType<typeof vi.fn>) {
+      let resolve!: (tags: string[]) => void;
+      let reject!: (error: Error) => void;
+      getTags.mockImplementationOnce(
+        () =>
+          new Promise<string[]>((onResolve, onReject) => {
+            resolve = onResolve;
+            reject = onReject;
+          }),
+      );
+      return {
+        resolve: (tags: string[]) => resolve(tags),
+        reject: (error: Error) => reject(error),
+      };
+    }
+
+    test('a lookup that finishes late leaves a newer check-all result cached', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      const held = holdNextListing(getTags);
+      const slow = scan();
+      requestTagSuggestionRefresh();
+      getTags.mockResolvedValueOnce(['1.9.0']);
+      await scan({ useRegistryPollCache: false });
+      held.resolve(['1.3.0']);
+      await slow;
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      ['a recheck', () => {}],
+      ['a later check-all', () => requestTagSuggestionRefresh()],
+    ])('a failed refresh keeps what %s stored while it was listing', async (_label, newer) => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      getTags.mockResolvedValueOnce(['1.3.0']);
+      await scan();
+      requestTagSuggestionRefresh();
+      const held = holdNextListing(getTags);
+      const slow = scan();
+      newer();
+      getTags.mockResolvedValueOnce(['1.9.0']);
+      await scan({ useRegistryPollCache: false });
+      held.reject(new Error('429'));
+      expect((await slow).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(3);
+    });
+
+    test('a failed first listing returns what a recheck stored meanwhile', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      const held = holdNextListing(getTags);
+      const slow = scan();
+      getTags.mockResolvedValueOnce(['1.9.0']);
+      await scan({ useRegistryPollCache: false });
+      held.reject(new Error('429'));
+      expect((await slow).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
     test('skips the list for strict pins without insight, but keeps it for loose tags and filters', async () => {
       const { scan, current, getTags } = setup('1.2.3', true);
       await scan({ pinInfoEnabled: false });

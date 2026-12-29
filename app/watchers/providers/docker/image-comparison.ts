@@ -503,9 +503,10 @@ export interface FindNewVersionOptions {
   useRegistryPollCache?: boolean;
 }
 
+type SuggestionEntry = { value: string | null; expires: number; generation: number };
 const suggestionCaches = new WeakMap<
   ContainerTagLookupProvider,
-  LruCache<string, { value: string | null; expires: number; generation: number }>
+  LruCache<string, SuggestionEntry>
 >();
 const suggestionTtlMs = 24 * 60 * 60 * 1000;
 
@@ -520,6 +521,32 @@ function getSuggestionCache(provider: ContainerTagLookupProvider) {
     suggestionCaches.set(provider, cache);
   }
   return cache;
+}
+
+// The only cache write. Lookups overlap, so one never replaces a newer generation's entry.
+function writeSuggestion(
+  cache: LruCache<string, SuggestionEntry>,
+  key: string,
+  entry: SuggestionEntry,
+) {
+  if ((cache.get(key)?.generation ?? entry.generation) <= entry.generation) {
+    cache.set(key, entry);
+  }
+}
+
+// A failed refresh keeps what is cached now, which another check may have stored while this
+// one was listing, and later polls don't retry it.
+function keepCachedSuggestion(
+  cache: LruCache<string, SuggestionEntry>,
+  key: string,
+  generation: number,
+): string | null {
+  const current = cache.get(key);
+  if (!current || current.expires <= Date.now()) {
+    return null;
+  }
+  writeSuggestion(cache, key, { ...current, generation });
+  return current.value;
 }
 
 async function loadComparisonTags(
@@ -541,7 +568,7 @@ async function loadComparisonTags(
   // Read before listing, so a "check now" that lands meanwhile still counts as newer.
   const generation = getTagSuggestionGeneration();
   const rememberSuggestion = (value: string | null) =>
-    getSuggestionCache(provider).set(key, {
+    writeSuggestion(getSuggestionCache(provider), key, {
       value,
       expires: Date.now() + suggestionTtlMs,
       generation,
@@ -575,11 +602,7 @@ async function loadComparisonTags(
     tags = await provider.getTags(image, options);
   } catch (error) {
     logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
-    // A failed refresh keeps what the last listing found, and later polls don't retry it.
-    if (unexpired) {
-      cache.set(key, { ...unexpired, generation });
-    }
-    return { tags: undefined, suggestion: unexpired?.value ?? null };
+    return { tags: undefined, suggestion: keepCachedSuggestion(cache, key, generation) };
   }
   const suggestion = suggestTag(container, tags, logger);
   rememberSuggestion(suggestion);
