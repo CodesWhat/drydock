@@ -157,7 +157,7 @@ A test recomputes the rejected-key list from every direct `process.env.DD_*` rea
 
 ## Reload and what needs a restart
 
-`POST /api/v1/config/reload` re-reads the file and reconciles running components by difference. An unchanged component is left running, a changed or removed one is torn down, and an added or changed one is (re)constructed and registered. It doesn't tear everything down and starting over. A section either reloads live or needs a restart to take effect:
+`POST /api/v1/config/reload` re-reads the file and reconciles running components by difference. An unchanged component is left running, a changed or removed one is torn down, and an added or changed one is (re)constructed and registered. It doesn't tear everything down and start over. A section either reloads live or needs a restart to take effect:
 
 | Section | Takes effect | Why |
 | --- | --- | --- |

@@ -93,7 +93,7 @@ The body hash is the SHA-256 of an empty body (`e3b0c44298fc1c149afbf4c8996fb924
 
 ## Key registry
 
-The key registry is mounted at `/api/v1/portwing/keys`. Unlike the WebSocket endpoint below, there's no unversioned alias here: the bare `/api/*` prefix was removed in v1.6.0. The unversioned path now fails fast with a 410-style rejection instead of routing anywhere (see [Deprecations](/docs/deprecations#unversioned-api-paths)). All routes need a signed-in drydock session with the admin role. API keys get `403`.
+The key registry is mounted at `/api/v1/portwing/keys`. Unlike the WebSocket endpoint below, there's no unversioned alias here: the bare `/api/*` prefix was removed in v1.6.0. The unversioned path now fails fast with a 410-style rejection instead of routing anywhere (see [Deprecations](/docs/deprecations#unversioned-api-paths)). All routes need the admin role, and API keys get `403`. Anonymous access holds the admin role unless you set `DD_ANONYMOUS_AUTH_ROLE`, so it can list and revoke keys, but it can't register one.
 
 ### List keys
 
@@ -205,7 +205,7 @@ A code looks like `dde_<codeId>_<secret>`: a fixed `dde_` prefix for secret scan
 
 ### Manage codes
 
-These routes are session-only, like the key registry: an API key gets `403` whatever its scopes, and a session that signed in with a two-factor recovery code cannot mint (an enrolled key outlives a factor reset). It can still list and revoke. Both need the admin role, the same as registering a key.
+These routes are session-only, like the key registry: an API key gets `403` whatever its scopes, and a session that signed in with a two-factor recovery code cannot mint (an enrolled key outlives a factor reset). It can still list and revoke. Minting, listing and revoking all need the admin role, the same as registering a key.
 
 | Endpoint | Description |
 | --- | --- |
@@ -528,7 +528,7 @@ Or skip steps 1 and 2 with an [enrollment code](#enrollment-codes): mint one in 
 
 ### Registering and revoking keys from the UI
 
-The Agents view has an **Edge agent keys** panel that wraps the key registry API above. It needs a signed-in admin session. API keys and sessions that signed in with a two-factor recovery code get a `403`, and the panel then shows a notice and hides its write controls.
+The Agents view has an **Edge agent keys** panel that wraps the key registry API above. It needs the admin role. API keys and sessions that signed in with a two-factor recovery code get a `403`, and the panel then shows a notice and hides its write controls.
 
 - **Register key** takes a label and the public key. Paste the 44-character base64 key or the full `ed25519 <key> <comment>` line that `portwing keygen -pub-from` prints. If you leave the label empty, the line's comment fills it in.
 - The key list shows the label, key ID, creation time and status. A key is either active or revoked. Keys have no expiry and are not single-use, and a key stays registered until you revoke it.

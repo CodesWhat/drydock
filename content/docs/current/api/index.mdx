@@ -357,7 +357,7 @@ The response contains rendered `simpleTitle`, `simpleBody`, and `batchTitle` str
 
 ## Notification outbox
 
-The notification outbox stores failed notification delivery attempts so admins can inspect, retry, or discard them. Access has three levels: listing entries needs `read`, retrying one (`POST /api/v1/notifications/outbox/:id/retry`) needs `triggers:test` (an action trigger entry also needs `containers:update`), and discarding one (`DELETE /api/v1/notifications/outbox/:id`) needs `admin`. See [roles](/docs/configuration/authentications/roles) for what each means.
+The notification outbox stores failed notification delivery attempts so admins can inspect, retry, or discard them. Access has three levels: listing entries needs `read`, retrying one (`POST /api/v1/notifications/outbox/:id/retry`) needs `triggers:test` (an entry for an action or CI trigger, or for a trigger that is no longer registered, also needs `containers:update`), and discarding one (`DELETE /api/v1/notifications/outbox/:id`) needs `admin`. See [roles](/docs/configuration/authentications/roles) for what each means.
 
 ### Error body retention
 

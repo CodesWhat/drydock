@@ -93,8 +93,7 @@ is writable but its parent directory isn't. See the
 
 `GET /api/v1/agents/:name/key-rotation` returns public credential status for a
 known agent, or `{ "enabled": false }` when rotation is unavailable. Status is
-the controller's current view, not an independent remote proof. Both rotation
-routes need a signed-in session with the admin role.
+the controller's current view, not an independent remote proof. Both rotation routes need the admin role, which anonymous access holds unless you set `DD_ANONYMOUS_AUTH_ROLE`.
 
 `POST /api/v1/agents/:name/key-rotation` accepts exactly one property:
 `{ "action": "rotate" }` or `{ "action": "abort" }`. API keys are
@@ -131,7 +130,7 @@ Returns application log entries from a connected agent, proxied through the cont
 curl "http://drydock:3000/api/v1/agents/agent1/log/entries?level=warn&tail=50"
 ```
 
-Returns 400 for an invalid query parameter, 404 if the agent is not found, 502 if the fetch from the agent fails, or 503 if the agent is not connected.
+Returns 400 for an invalid query parameter, 404 if the agent is not found, 501 for a Portwing agent, 502 if the fetch from the agent fails, or 503 if the agent is not connected.
 
 ---
 
