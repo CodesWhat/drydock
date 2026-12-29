@@ -24,7 +24,7 @@ services:
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./drydock-store:/store
+      - drydock-store:/store
     environment:
       # Poll every 6 hours, like the default. Replaces WATCHTOWER_POLL_INTERVAL.
       - DD_WATCHER_LOCAL_CRON=0 */6 * * *
@@ -37,6 +37,9 @@ services:
       - DD_AUTH_BASIC_ADMIN_HASH=<hash from the quickstart>
     ports:
       - 3000:3000
+
+volumes:
+  drydock-store:
 ```
 
 Drydock's Docker action defaults to `AUTO=oninclude`, so it only updates containers carrying a `dd.action.include` label. Setting `DD_ACTION_DOCKER_LOCAL_AUTO=true` selects every watched container, but it isn't enough on its own. The global update mode defaults to `manual`, which suppresses automatic updates, and there's no environment variable for it. Sign in, then switch Settings -> General -> Update mode to `auto`. See [update eligibility](/docs/configuration/actions/update-eligibility#global-update-mode). Leave `AUTO` out if you want to start watch-only and opt containers in one at a time. See [Docker action](/docs/configuration/triggers/docker) for the full list.

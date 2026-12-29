@@ -214,6 +214,11 @@ function isAnotherApp(
   );
 }
 
+function isComposeFileLeftChanged(error: Error): boolean {
+  const { composeRollbackOutcome } = error as { composeRollbackOutcome?: { status?: string } };
+  return composeRollbackOutcome?.status === 'rollback-failed';
+}
+
 /**
  * Rollback a container to its latest backup image.
  */
@@ -493,12 +498,13 @@ async function rollbackContainer(req: Request, res: Response) {
     });
   } catch (e: unknown) {
     finishRollbackOperation(operationId, { error: getErrorMessage(e) });
-    if (
+    const refused =
       e instanceof RollbackDigestRequiredError ||
       e instanceof ContainerReplacedError ||
       e instanceof NamespaceOwnerDownError ||
-      e instanceof RedactedCreateConfigError
-    ) {
+      e instanceof RedactedCreateConfigError;
+    // A refusal changed nothing, unless Compose couldn't put its file back.
+    if (refused && !isComposeFileLeftChanged(e)) {
       sendErrorResponse(res, 409, e.message);
       return;
     }

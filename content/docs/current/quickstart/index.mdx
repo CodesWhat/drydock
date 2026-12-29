@@ -33,7 +33,7 @@ services:
       socket-proxy:
         condition: service_healthy
     volumes:
-      - ./drydock-store:/store
+      - drydock-store:/store
     environment:
       - DD_WATCHER_LOCAL_HOST=socket-proxy
       - DD_WATCHER_LOCAL_PORT=2375
@@ -66,6 +66,9 @@ services:
       retries: 3
       start_period: 5s
     restart: unless-stopped
+
+volumes:
+  drydock-store:
 ```
 
 </Tab>
@@ -82,13 +85,16 @@ services:
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./drydock-store:/store
+      - drydock-store:/store
     environment:
       - DD_AUTH_BASIC_ADMIN_USER=admin
       - "DD_AUTH_BASIC_ADMIN_HASH=argon2id$$65536$$3$$4$$H/LzIyo+5tbepUCiuRU2bFai+nbf+y/ZjMYH7h+vf1g=$$GeCkn8cI/+DbKXUiPydlqKUvj5Ujb4wL5sUkSm83rQWyIejvWoejrk6zWmQ2x5an7qvSHYL9gZHpibCXAJNdYw=="
       # - DD_SERVER_TRUSTPROXY=1  # uncomment if a TLS-terminating reverse proxy sits in front of Drydock
     ports:
       - 3000:3000
+
+volumes:
+  drydock-store:
 ```
 
 <Callout type="info">If you need a **read-only** socket mount (`:ro`), break-glass root mode requires both `DD_RUN_AS_ROOT=true` and `DD_ALLOW_INSECURE_ROOT=true`. Prefer socket proxy mode for least privilege. See [Docker Socket Security](/docs/configuration/watchers#docker-socket-security) for details.</Callout>
@@ -100,7 +106,7 @@ services:
 ```bash
 docker run -d --name drydock \
   -v "/var/run/docker.sock:/var/run/docker.sock" \
-  -v "$(pwd)/drydock-store:/store" \
+  -v drydock-store:/store \
   -e DD_AUTH_BASIC_ADMIN_USER=admin \
   -e 'DD_AUTH_BASIC_ADMIN_HASH=argon2id$65536$3$4$H/LzIyo+5tbepUCiuRU2bFai+nbf+y/ZjMYH7h+vf1g=$GeCkn8cI/+DbKXUiPydlqKUvj5Ujb4wL5sUkSm83rQWyIejvWoejrk6zWmQ2x5an7qvSHYL9gZHpibCXAJNdYw==' \
   -p 3000:3000 \
@@ -136,6 +142,8 @@ Release tags use the same channel names in every registry:
 | `latest` | Newest GA release; resolves to `1.9.0` and never points at a prerelease |
 
 Use the exact version tag when reporting a regression. The 1.9.0 GA image retains the `1.9.0-rc.15` build identity because promotion reuses the tested image. Use `1.9-rc` only when you intentionally want each candidate cut without editing your Compose file.
+
+<Callout type="info">The examples keep their data in a Docker volume. If you already run Drydock with a `./drydock-store` folder, keep that line, because the volume starts empty. To use a folder on a new install, create it first and give it to user 1000: `sudo install -d -m 0700 -o 1000 -g 1000 ./drydock-store`.</Callout>
 
 <Callout type="warn">Authentication is **required by default** on fresh installs. The examples above use Basic auth with username `admin` and password `password`. See the [auth docs](/docs/configuration/authentications) for OIDC, anonymous access, and other options.</Callout>
 

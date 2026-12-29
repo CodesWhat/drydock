@@ -1452,6 +1452,23 @@ describe('Backup Router', () => {
         expect(recordAuditEvent).not.toHaveBeenCalled();
       });
 
+      test("reports a refusal as a failure when the compose file couldn't be put back", async () => {
+        const trigger = setup();
+        trigger.recreateContainer.mockRejectedValue(
+          Object.assign(new RedactedCreateConfigError('hidden'), {
+            composeRollbackOutcome: { status: 'rollback-failed' },
+          }),
+        );
+        const res = createMockResponse();
+
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(recordAuditEvent).toHaveBeenCalledWith(
+          expect.objectContaining({ action: 'rollback', status: 'error' }),
+        );
+      });
+
       test('has cancelled the monitor after a success the trigger did not announce', async () => {
         setup();
         const monitor = new AbortController();

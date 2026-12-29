@@ -1091,6 +1091,43 @@ describe('Dockercompose compose refresh operation records', () => {
   });
 
   test.each([
+    ['running', true],
+    ['stopped', false],
+  ])('a rollback asks before it changes a %s container, and backs out', async (_name, running) => {
+    const { docker, trigger } = arrange([{ ...oldContainer(true), running }]);
+    vi.mocked(trigger.resolveComposeServiceContext).mockRestore();
+    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(
+      Buffer.from(`services:\n  nginx:\n    image: ${OLD_IMAGE}\n`),
+    );
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
+      makeCompose({ nginx: { image: OLD_IMAGE } }),
+    );
+    vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue(undefined);
+    const container = composeContainer();
+    const spec = await docker.dockerApi.getContainer('old-id').inspect();
+    const before = structuredClone(docker.containers);
+    const onStop = vi.fn(() => {
+      throw new Error('recreated meanwhile');
+    });
+
+    await trigger.stopAndRemoveContainer({}, spec, container, trigger.log, { onStop });
+    // The monitor hands over a copy of the spec, so it can't be what links the two.
+    await expect(
+      trigger.recreateContainer(
+        docker.dockerApi,
+        { ...spec },
+        'nginx:0.9.0',
+        container,
+        trigger.log,
+      ),
+    ).rejects.toThrow('recreated meanwhile');
+
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(docker.containers).toEqual(before);
+    expect(docker.calls.filter((call) => call.startsWith('stop nginx-old'))).toEqual([]);
+  });
+
+  test.each([
     ['a batch of two services', false, ['nginx', 'redis']],
     ['compose-file-once with replicas', true, ['nginx', 'nginx']],
   ])('records each container of %s on its own operation', async (_name, once, services) => {

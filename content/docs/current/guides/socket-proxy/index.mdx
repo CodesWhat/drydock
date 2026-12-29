@@ -50,19 +50,28 @@ services:
     depends_on:
       - sockguard
     volumes:
-      - ./drydock-store:/store
+      - drydock-store:/store
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
       - DD_AUTH_BASIC_ADMIN_USER=admin
-      - "DD_AUTH_BASIC_ADMIN_HASH=argon2id$$65536$$3$$4$$H/LzIyo+5tbepUCiuRU2bFai+nbf+y/ZjMYH7h+vf1g=$$GeCkn8cI/+DbKXUiPydlqKUvj5Ujb4wL5sUkSm83rQWyIejvWoejrk6zWmQ2x5an7qvSHYL9gZHpibCXAJNdYw=="
+      - "DD_AUTH_BASIC_ADMIN_HASH=${DRYDOCK_ADMIN_HASH:?set to your password hash}"
       # Leave this out to only watch
       - DD_ACTION_DOCKER_LOCAL_AUTO=oninclude
     ports:
       - 3000:3000
+
+volumes:
+  drydock-store:
 ```
 
-Sign in as `admin` with the password `password`, then replace the hash with [your own](/docs/configuration/authentications/basic), because anyone who reads this page knows that one. `DD_ACTION_DOCKER_LOCAL_AUTO=oninclude` lets you update from the UI and only updates containers by itself when their `dd.action.include` label names the action.
+[Create a password hash](/docs/configuration/authentications/basic#how-to-create-a-password-hash) and put it in `.env` next to the Compose file, in single quotes because it contains `$` characters. Compose won't start without it.
+
+```bash title=".env"
+DRYDOCK_ADMIN_HASH='<your hash>'
+```
+
+`DD_ACTION_DOCKER_LOCAL_AUTO=oninclude` lets you update from the UI and only updates containers by itself when their `dd.action.include` label names the action.
 
 Don't publish port `2375`. Drydock reaches sockguard over the private Compose network by service name, and the plain TCP settings above are only safe there. `DOCKER_SOCK_GID` is the group ID of `/var/run/docker.sock` on the host, so sockguard can read it without running as root.
 

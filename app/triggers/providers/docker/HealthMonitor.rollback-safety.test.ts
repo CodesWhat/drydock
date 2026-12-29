@@ -456,10 +456,16 @@ describe('rollbacks are recorded as operations so state alerts stay quiet', () =
     const docker = createRealDocker(log);
     const coveredDuringStop: boolean[] = [];
     const realStop = docker.stopAndRemoveContainer.bind(docker);
-    vi.spyOn(docker, 'stopAndRemoveContainer').mockImplementation(async (...args) => {
-      coveredDuringStop.push(isDrydockInitiatedStateChange({ id: 'replacement-1' } as never));
-      return realStop(...args);
-    });
+    vi.spyOn(docker, 'stopAndRemoveContainer').mockImplementation(
+      async (current, spec, container, logContainer, rollback) =>
+        realStop(current, spec, container, logContainer, {
+          ...rollback!,
+          onStop: () => {
+            rollback!.onStop!();
+            coveredDuringStop.push(isDrydockInitiatedStateChange({ id: 'replacement-1' } as never));
+          },
+        }),
+    );
     // Nothing covers the container before the rollback begins.
     expect(isDrydockInitiatedStateChange({ id: 'replacement-1' } as never)).toBe(false);
     const controller = arm(dockerApi, docker, log);

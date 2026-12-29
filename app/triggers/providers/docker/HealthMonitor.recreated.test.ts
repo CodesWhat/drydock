@@ -588,7 +588,8 @@ describe('a read before the rollback stop that fails', () => {
 test('a stop that fails during a recreate is still a failed rollback', async () => {
   const { triggerInstance, goBad } = start();
   let done = () => {};
-  triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async () => {
+  triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async (...args) => {
+    (args[4] as { onStop: () => void }).onStop();
     done = markContainerRecreating('web-1');
     throw new Error('stop failed');
   });
@@ -597,5 +598,56 @@ test('a stop that fails during a recreate is still a failed rollback', async () 
   done();
 
   expect(finishRollbackOperation).toHaveBeenCalledWith('op-1', { error: 'stop failed' });
+  expect(mockRollbackFailed).toHaveBeenCalledTimes(1);
+});
+
+describe('a recreate while the trigger reads what it recreates from', () => {
+  type Rollback = { onStop: () => void };
+
+  test('that is done by the stop moves the watch to the new container', async () => {
+    const { dockerApi, triggerInstance, controller, recreate, goBad } = start();
+    triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async (...args) => {
+      recreate('web-2');
+      (args[4] as Rollback).onStop();
+    });
+    goBad();
+    await poll();
+
+    expect(triggerInstance.recreateContainer).not.toHaveBeenCalled();
+    expect(startRollbackOperation).not.toHaveBeenCalled();
+    expect(mockRollbackFailed).not.toHaveBeenCalled();
+    expect(controller.signal.aborted).toBe(false);
+    await poll();
+    expect(inspected(dockerApi).at(-1)).toBe('web-2');
+  });
+
+  test('that fails before the rollback has backed out leaves it to a later poll', async () => {
+    const { triggerInstance, controller, goBad } = start();
+    triggerInstance.stopAndRemoveContainer.mockImplementationOnce(async (...args) => {
+      const done = markContainerRecreating('web-1');
+      try {
+        (args[4] as Rollback).onStop();
+      } finally {
+        done();
+      }
+    });
+    goBad();
+    await poll();
+
+    expect(mockRollbackFailed).not.toHaveBeenCalled();
+    expect(controller.signal.aborted).toBe(false);
+    await poll();
+    expect(triggerInstance.stopAndRemoveContainer).toHaveBeenCalledTimes(2);
+  });
+});
+
+test('a rollback refused before the stop is recorded as failed', async () => {
+  const { triggerInstance, goBad } = start();
+  triggerInstance.stopAndRemoveContainer.mockRejectedValueOnce(new Error('hidden settings'));
+  goBad();
+  await poll();
+
+  expect(startRollbackOperation).toHaveBeenCalledTimes(1);
+  expect(finishRollbackOperation).toHaveBeenCalledWith('op-1', { error: 'hidden settings' });
   expect(mockRollbackFailed).toHaveBeenCalledTimes(1);
 });

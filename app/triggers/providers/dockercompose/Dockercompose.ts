@@ -1185,7 +1185,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   _stagedEnvTagContainerKeys = new Set<string>();
   /** post_start hooks of the updates in flight, run by the refresh right after start. */
   private _pendingPostStartHooks = new WeakMap<object, ComposePostStartHook>();
-  /** A rollback's `onStop`, by the spec it goes on to recreate from. */
+  /** A rollback's `onStop`, by the container it goes on to recreate. */
   private rollbackStopCallbacks = new WeakMap<object, () => void>();
 
   get _composeCacheMaxEntries() {
@@ -5303,7 +5303,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
       if (replacement.wasRunning) {
         executor.throwIfCancelled(operationId);
-        replacement.onStop?.();
+      }
+      // One that isn't running is only removed, at the end, when it's too late to undo.
+      replacement.onStop?.();
+      if (replacement.wasRunning) {
         await executor.stopReplacedContainer(replacement, progress, logContainer);
       }
       if (replacement.shouldStart) {
@@ -5319,8 +5322,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       }
       throw error;
     }
-    // One that wasn't running is only removed, here.
-    replacement.onStop?.();
     await executor.cleanupRenamedContainer(replacement, logContainer);
     return keptMovedTagAudit;
   }
@@ -5855,7 +5856,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    */
   async stopAndRemoveContainer(
     _currentContainer,
-    currentContainerSpec,
+    _currentContainerSpec,
     container,
     logContainer,
     rollback?: { onStop?: () => void },
@@ -5865,7 +5866,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     );
     // recreateContainer() does the stopping, so it is the one to call this.
     if (rollback?.onStop) {
-      this.rollbackStopCallbacks.set(currentContainerSpec, rollback.onStop);
+      this.rollbackStopCallbacks.set(container, rollback.onStop);
     }
     return undefined;
   }
@@ -5920,7 +5921,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       forceRecreate: true,
       restoring: true,
       expectedContainerId: currentContainerSpec?.Id,
-      onStop: this.rollbackStopCallbacks.get(currentContainerSpec),
+      onStop: this.rollbackStopCallbacks.get(container),
       // The caller names the image this recreates from, and the compose file
       // was just rewritten to it above. Without handing it to the runtime
       // refresh, that refresh re-derives its own target from the container's

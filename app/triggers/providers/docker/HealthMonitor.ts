@@ -68,7 +68,12 @@ interface TriggerInstanceLike {
     containerSpec: unknown,
     containerRef: ContainerRef,
     log: LoggerLike,
-    rollback: { dockerApi: DockerApiLike; image: string },
+    rollback: {
+      dockerApi: DockerApiLike;
+      image: string;
+      /** Called once nothing can refuse any more. Throwing leaves the container alone. */
+      onStop?: () => void;
+    },
   ): Promise<RuntimeConfigOptions | undefined>;
   recreateContainer(
     dockerApi: DockerApiLike,
@@ -338,6 +343,15 @@ async function assertRestoredContainerRunning(
   });
 }
 
+/** The container was recreated, or is being, by the time the rollback was about to stop it. */
+class RecreatedBeforeStopError extends Error {}
+
+function assertNotRecreated({ watchedId, containerRef }: RollbackContext): void {
+  if (watchedId() !== containerRef.id || isContainerRecreating(containerRef.id)) {
+    throw new RecreatedBeforeStopError();
+  }
+}
+
 /**
  * Whether Drydock recreated the container since its failure was seen and the
  * monitor moved to the new one, which never failed, or is recreating it now,
@@ -409,12 +423,16 @@ function giveUpOnMissingContainer(
 async function endFailedRollback(
   context: RollbackContext,
   error: unknown,
-  { stopStarted, operationId }: { stopStarted: boolean; operationId: string | undefined },
+  {
+    stopStarted,
+    openOperation,
+  }: { stopStarted: boolean; openOperation?: () => string | undefined },
   announce: (outcome: 'failed', reason: string) => void,
 ): Promise<DeferredRollback | undefined> {
   const putOff = stopStarted ? undefined : putOffForRecreate(context);
-  if (putOff) {
-    return putOff;
+  // That recreate can have failed since, which leaves the old one to a later poll.
+  if (putOff || error instanceof RecreatedBeforeStopError) {
+    return putOff ?? {};
   }
   const { containerName, log } = context;
   // recreateContainer may have created a replacement before a later step
@@ -423,7 +441,7 @@ async function endFailedRollback(
   // just reclaim the orphan so it doesn't squat the container name.
   await cleanupCreatedContainerCandidate(getCreatedContainerCandidate(error), containerName, log);
   const message = getErrorMessage(error);
-  finishRollbackOperation(operationId, { error: message });
+  finishRollbackOperation(openOperation?.(), { error: message });
   log.error(`Auto-rollback failed for container ${containerName}: ${message}`);
   recordRollbackError(containerName, message);
   announce('failed', message);
@@ -479,6 +497,8 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     });
 
   let operationId: string | undefined;
+  // Set once the reads are done. A failure before that is not recorded as a rollback.
+  let openOperation: (() => string | undefined) | undefined;
   // Set from the stop onwards, when a failure is the rollback's own.
   let stopStarted = false;
   try {
@@ -555,20 +575,29 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     if (deferred) {
       return deferred;
     }
-    // Opened just before the container is stopped: state alerts hold off while
-    // an operation covers the container, so Drydock's own stop isn't reported.
-    operationId = startRollbackOperation(containerRef, {
-      fromVersion: backupImageTag,
-      toVersion: latestBackup.imageTag,
-      reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
-    });
-    stopStarted = true;
+    const rollbackReason = mode === 'liveness' ? 'liveness-failure' : 'health-check-failure';
+    openOperation = () => {
+      operationId ??= startRollbackOperation(containerRef, {
+        fromVersion: backupImageTag,
+        toVersion: latestBackup.imageTag,
+        reason: rollbackReason,
+      });
+      return operationId;
+    };
+    // The trigger still reads what it recreates from, and a recreate can begin
+    // meanwhile. Opened just before the container is stopped: state alerts hold off
+    // while an operation covers the container, so Drydock's own stop isn't reported.
+    const onStop = () => {
+      assertNotRecreated(context);
+      openOperation?.();
+      stopStarted = true;
+    };
     const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
       currentContainer,
       currentContainerSpec,
       containerRef,
       log,
-      { dockerApi, image: backupImage },
+      { dockerApi, image: backupImage, onStop },
     );
     // The container the monitor found is usually dead (liveness) and a spec
     // that says it isn't running makes both recreate paths leave the restored
@@ -603,7 +632,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       log,
       { container: containerRef, record: sharerRecord, restored: true },
     );
-    recordDependentFailures(operationId, sharerFailures);
+    recordDependentFailures(openOperation(), sharerFailures);
 
     recordUpdateRollback(
       {
@@ -618,15 +647,15 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
           backupImageTag,
           (currentContainerSpec as { Config?: { Image?: string } }).Config?.Image,
         ),
-        reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
+        reason: rollbackReason,
       },
     );
-    finishRollbackOperation(operationId, {});
+    finishRollbackOperation(openOperation(), {});
     recordRollbackSuccess(containerName, backupImageTag, latestBackup.imageTag, mode);
     announce('rolled-back', failureReason);
     log.info(`Auto-rollback of container ${containerName} completed successfully`);
   } catch (error: unknown) {
-    return endFailedRollback(context, error, { stopStarted, operationId }, announce);
+    return endFailedRollback(context, error, { stopStarted, openOperation }, announce);
   }
 }
 
