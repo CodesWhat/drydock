@@ -192,7 +192,10 @@ test('v1.7 archive preserves the promoted rc.7 source with exact release and cre
       if (change.kind === 'security-example') {
         assert.ok(
           readFileSync(join('content/docs/current', path), 'utf8').includes(
-            change.replacement.replaceAll('codeswhat/drydock\n', 'codeswhat/drydock:1.8.0-rc.14\n'),
+            change.replacement
+              .replaceAll('codeswhat/drydock\n', 'codeswhat/drydock:1.8.0-rc.14\n')
+              // The current docs moved the store from a host folder to a volume.
+              .replaceAll('"$(pwd)/drydock-store:/store"', 'drydock-store:/store'),
           ),
           path,
         );
