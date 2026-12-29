@@ -32,6 +32,9 @@ export function createCollections(database: Database): void {
   db = database;
 }
 
+/** Equal in the newest record and the next one when an update is only tried again. */
+const REPEAT_FIELDS = ['containerId', 'imageName', 'imageTag', 'imageDigest'] as const;
+
 /**
  * Insert a new backup record. An update that fails and is tried again backs up
  * the same container each time, so a repeat of the newest record returns that
@@ -40,13 +43,7 @@ export function createCollections(database: Database): void {
  */
 export function insertBackup(backup: ImageBackup): ImageBackup {
   const [newest] = getBackupsForContainer(backup);
-  if (
-    newest &&
-    newest.containerId === backup.containerId &&
-    newest.imageName === backup.imageName &&
-    newest.imageTag === backup.imageTag &&
-    newest.imageDigest === backup.imageDigest
-  ) {
+  if (newest && REPEAT_FIELDS.every((field) => newest[field] === backup[field])) {
     return newest;
   }
   const backupToSave: ImageBackup = {
