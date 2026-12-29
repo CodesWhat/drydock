@@ -148,7 +148,10 @@ async function clickSidebarNavItem(page: Page, label: string): Promise<void> {
     Activity: ['Audit', 'Outbox', 'System logs'],
   };
   const group = Object.keys(groups).find((name) => groups[name].includes(label));
-  const item = page.locator('aside nav').getByRole('button', { name: group ?? label, exact: true });
+  // The accessible name carries the item's count too, as in "Inventory 21".
+  const item = page
+    .locator('aside nav')
+    .getByRole('button', { name: new RegExp(`^${escapeRegExp(group ?? label)}(?: \\d+\\+?)?$`) });
   await expect(item).toBeVisible();
   await item.click();
   if (group)
