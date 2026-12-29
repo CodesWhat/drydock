@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Pagerduty from './Pagerduty.js';
 
 vi.mock('axios', () => ({
@@ -75,7 +75,7 @@ test('trigger should post a trigger event with container details', async () => {
     {
       headers: { 'Content-Type': 'application/json' },
       timeout: expect.any(Number),
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: rejectCredentialRedirect,
     },
   );
 });

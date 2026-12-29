@@ -2,7 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface GotifyConfiguration extends TriggerConfiguration {
@@ -67,7 +67,7 @@ class Gotify extends Trigger<GotifyConfiguration> {
       // Like the fetch() Gotify was sent with before: HTTP_PROXY applies only with Node's
       // env proxy on, so LAN servers stay reachable.
       proxy: this.usesNodeEnvProxy() ? undefined : false,
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: rejectCredentialRedirect,
     };
   }
 

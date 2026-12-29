@@ -1,7 +1,7 @@
 import axios from 'axios';
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios');
 
@@ -93,7 +93,7 @@ test('trigger should send POST http request to notify endpoint', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -123,7 +123,7 @@ test('trigger should use config and tag when configured', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -151,7 +151,7 @@ test('trigger should use config without tag', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
   expect(axios.mock.calls[0][0].data).not.toHaveProperty('tag');
 });
@@ -180,7 +180,7 @@ test('trigger should URL-encode config path segment', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/my%2Fconfig%3Ffoo%3Dbar',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -216,7 +216,7 @@ test('triggerBatch should send batch notification', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -247,7 +247,7 @@ test('triggerBatch should URL-encode config path segment', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/my%2Fconfig%3Ffoo%3Dbar',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -280,7 +280,7 @@ test('triggerBatch should use config and tag when configured', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -311,7 +311,7 @@ test('triggerBatch should use config without tag', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
-    beforeRedirect: rejectBodyDroppingRedirect,
+    beforeRedirect: rejectCredentialRedirect,
   });
   expect(axios.mock.calls[0][0].data).not.toHaveProperty('tag');
 });
