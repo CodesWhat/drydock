@@ -145,7 +145,7 @@ Release tags use the same channel names in every registry:
 
 Use the exact version tag when reporting a regression. The 1.9.0 GA image retains the `1.9.0-rc.15` build identity because promotion reuses the tested image. Use `1.10-rc` only when you intentionally want each candidate cut without editing your Compose file.
 
-<Callout type="info">The examples keep their data in a Docker volume. If you already run Drydock with a `./drydock-store` folder, keep that line, because the volume starts empty. To use a folder on a new install, create it first and give it to user 1000 with `sudo install -d -m 0700 -o 1000 -g 1000 ./drydock-store`. Then change the mount to `./drydock-store:/store` in Compose and remove the `volumes:` block at the end, or to `-v "$(pwd)/drydock-store:/store"` with `docker run`.</Callout>
+<Callout type="info">The examples keep their data in a Docker volume. If you already run Drydock with a `./drydock-store` folder, keep that line, because the volume starts empty. To use a folder on a new install, create it first in the folder that holds your Compose file and give it to user 1000 with `sudo install -d -m 0700 -o 1000 -g 1000 ./drydock-store`. Then change the mount to `./drydock-store:/store` in Compose and remove the `volumes:` block at the end, or to `-v "$(pwd)/drydock-store:/store"` with `docker run`.</Callout>
 
 <Callout type="warn">Authentication is **required by default** on fresh installs. The examples above use Basic auth with username `admin` and password `password`. See the [auth docs](/docs/configuration/authentications) for OIDC, anonymous access, and other options.</Callout>
 

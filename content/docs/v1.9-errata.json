@@ -62,7 +62,7 @@
       "startLine": 136,
       "endLine": 136,
       "beforeSha256": "c3d11e9463d7d9fb5fa8c67f5a6a2b8d72b7761e83aed4d488cf8358025e8201",
-      "replacement": "Use the exact version tag when reporting a regression. The 1.9.0 GA image retains the `1.9.0-rc.15` build identity because promotion reuses the tested image. Use `1.9-rc` only when you intentionally want each candidate cut without editing your Compose file.\n\n<Callout type=\"info\">The examples keep their data in a Docker volume. If you already run Drydock with a `./drydock-store` folder, keep that line, because the volume starts empty. To use a folder on a new install, create it first and give it to user 1000 with `sudo install -d -m 0700 -o 1000 -g 1000 ./drydock-store`. Then change the mount to `./drydock-store:/store` in Compose and remove the `volumes:` block at the end, or to `-v \"$(pwd)/drydock-store:/store\"` with `docker run`.</Callout>\n"
+      "replacement": "Use the exact version tag when reporting a regression. The 1.9.0 GA image retains the `1.9.0-rc.15` build identity because promotion reuses the tested image. Use `1.9-rc` only when you intentionally want each candidate cut without editing your Compose file.\n\n<Callout type=\"info\">The examples keep their data in a Docker volume. If you already run Drydock with a `./drydock-store` folder, keep that line, because the volume starts empty. To use a folder on a new install, create it first in the folder that holds your Compose file and give it to user 1000 with `sudo install -d -m 0700 -o 1000 -g 1000 ./drydock-store`. Then change the mount to `./drydock-store:/store` in Compose and remove the `volumes:` block at the end, or to `-v \"$(pwd)/drydock-store:/store\"` with `docker run`.</Callout>\n"
     }
   ]
 }
