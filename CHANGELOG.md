@@ -71,6 +71,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- The update dialog on the Security page takes keyboard focus when it opens, keeps Tab inside and gives focus back when it closes. On the Approvals page, row shortcuts no longer act on the row behind an open dialog. After you confirm an action such as Stop, focus returns to its button once the action finishes.
 - Enter and Space on a button or link inside a table row, card or group header now press that control, so keyboard users can stop, update and delete containers from the list instead of opening the details.
 - Pressing Enter on **Cancel** or a link in a confirmation dialog no longer runs the action, and the dialog now takes focus, keeps Tab inside it and returns focus when it closes.
 - A bare IPv6 address in `NO_PROXY` that ends in digits, such as `::1` or `fd00::10`, now bypasses the proxy. Its last group was read as a port, so it never matched.

@@ -187,3 +187,24 @@ describe('ConfirmDialog focus and keys', () => {
     expect(document.activeElement).toBe(inner);
   });
 });
+
+describe('ConfirmDialog opener disabled by the action', () => {
+  it('gets focus back once the action finishes', async () => {
+    confirm.dismiss();
+    document.body.innerHTML = '';
+    const opener = addButton('opener');
+    opener.focus();
+    mount(ConfirmDialog, { attachTo: document.body });
+    await open({
+      accept: () => {
+        opener.disabled = true;
+      },
+    });
+    buttons()[1].click();
+    await flushPromises();
+    expect(document.activeElement).not.toBe(opener);
+    opener.disabled = false;
+    await flushPromises();
+    expect(document.activeElement).toBe(opener);
+  });
+});

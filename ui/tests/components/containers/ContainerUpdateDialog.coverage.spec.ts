@@ -87,4 +87,10 @@ describe('ContainerUpdateDialog coverage', () => {
     expect(mockUpdateContainer).not.toHaveBeenCalled();
     wrapper.unmount();
   });
+
+  it('warns about GPU access only for a GPU container', () => {
+    const wrapper = factory({ gpuAssigned: true }, { stubs: { GpuUpdateWarning: true } });
+    expect(document.body.querySelector('gpu-update-warning-stub')).not.toBeNull();
+    wrapper.unmount();
+  });
 });

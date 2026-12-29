@@ -2,6 +2,7 @@
 import { isFromControl } from '../../utils/interactive-target';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useFocusTrap } from '../../composables/useFocusTrap';
 import { useToast } from '../../composables/useToast';
 import { useUpdateMode } from '../../composables/useUpdateMode';
 import {
@@ -40,6 +41,8 @@ const inProgress = ref(false);
 const actionError = ref<string | null>(null);
 
 const isOpen = computed(() => props.containerId !== null);
+const dialogRef = ref<HTMLElement | null>(null);
+useFocusTrap(dialogRef, isOpen);
 const hardBlocker = computed(() => getPrimaryHardBlocker(props.updateEligibility));
 const managedUpdatesAllowed = computed(() => updateMode.value !== 'notify');
 const updateBlocked = computed(
@@ -97,6 +100,8 @@ async function confirm() {
   }
   inProgress.value = true;
   actionError.value = null;
+  // The button about to be disabled would drop focus out of the dialog.
+  dialogRef.value?.focus();
   const name = props.containerName ?? id;
   try {
     const result = await runContainerUpdateRequest({
@@ -127,6 +132,8 @@ function handleKeydown(e: KeyboardEvent) {
     return;
   }
   if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
     close();
     return;
   }
@@ -151,11 +158,13 @@ function handleKeydown(e: KeyboardEvent) {
       <div
         v-if="isOpen"
         class="fixed inset-0 z-overlay bg-black/50 backdrop-blur-sm flex items-start justify-center pt-[20vh]"
-        @pointerdown.self="close"
+        @pointerdown.self.prevent="close"
         @keydown="handleKeydown">
         <div
-          class="relative w-full max-w-[var(--dd-layout-dialog-max-width)] min-w-[var(--dd-layout-dialog-min-width)] mx-4 dd-rounded-lg overflow-hidden"
+          ref="dialogRef"
+          class="relative w-full max-w-[var(--dd-layout-dialog-max-width)] min-w-[var(--dd-layout-dialog-min-width)] mx-4 dd-rounded-lg overflow-hidden outline-none"
           role="dialog"
+          tabindex="-1"
           aria-modal="true"
           aria-labelledby="container-update-dialog-title"
           aria-describedby="container-update-dialog-desc"
