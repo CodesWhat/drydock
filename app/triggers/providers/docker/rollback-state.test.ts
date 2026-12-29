@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { mockGetContainer, mockGetContainers, mockUpdateContainer, mockWarn } = vi.hoisted(() => ({
+const {
+  mockGetContainer,
+  mockGetContainers,
+  mockRetainUpdateRollback,
+  mockUpdateContainer,
+  mockWarn,
+} = vi.hoisted(() => ({
+  mockRetainUpdateRollback: vi.fn(),
   mockGetContainer: vi.fn(),
   mockGetContainers: vi.fn(),
   mockUpdateContainer: vi.fn(),
@@ -11,6 +18,7 @@ vi.mock('../../../store/container.js', () => ({
   getContainer: mockGetContainer,
   getContainers: mockGetContainers,
   updateContainer: mockUpdateContainer,
+  retainUpdateRollback: mockRetainUpdateRollback,
 }));
 vi.mock('../../../log/index.js', () => ({
   default: { child: () => ({ warn: mockWarn, info: vi.fn() }) },
@@ -77,14 +85,35 @@ describe('recordUpdateRollback', () => {
     );
   });
 
-  test('warns and writes nothing when the container is not in the store', () => {
+  test('holds the record for the replacement while the store has neither container', () => {
     mockGetContainer.mockReturnValue(undefined);
     mockGetContainers.mockReturnValue([]);
 
     recordUpdateRollback(reference, { targetDigest: 'x', reason: 'r' });
 
     expect(mockUpdateContainer).not.toHaveBeenCalled();
-    expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('container not found'));
+    expect(mockRetainUpdateRollback).toHaveBeenCalledWith(
+      reference,
+      expect.objectContaining({ targetDigest: 'x' }),
+    );
+  });
+
+  test('holds the record when only the removed container is stored', () => {
+    mockGetContainer.mockReturnValue({ id: 'old-id', name: 'web' });
+
+    recordUpdateRollback(reference, { targetDigest: 'x', reason: 'r' });
+
+    expect(mockRetainUpdateRollback).toHaveBeenCalledTimes(1);
+  });
+
+  test('writes straight to a replacement that is already stored', () => {
+    mockGetContainer.mockReturnValue(undefined);
+    mockGetContainers.mockReturnValue([{ id: 'new-id', name: 'web' }]);
+
+    recordUpdateRollback(reference, { targetDigest: 'x', reason: 'r' });
+
+    expect(mockUpdateContainer).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-id' }));
+    expect(mockRetainUpdateRollback).not.toHaveBeenCalled();
   });
 
   test.each([

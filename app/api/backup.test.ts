@@ -76,6 +76,7 @@ vi.mock('../store/container', () => ({
   // Read lazily by the security gate the compose action builds on its first
   // post-pull identity check, so the rollback path reaches them.
   updateContainer: mockUpdateContainer,
+  retainUpdateRollback: vi.fn(),
   cacheSecurityState: vi.fn(),
 }));
 

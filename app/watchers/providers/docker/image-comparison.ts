@@ -21,6 +21,7 @@ import { suggest as suggestTag } from '../../../tag/suggest.js';
 import { computeUpdateCandidates } from '../../../tag/update-candidates.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { LruCache } from '../../../util/lru-cache.js';
+import { getTagSuggestionGeneration } from '../../tag-suggestion-refresh.js';
 import { getImageForRegistryLookup } from './docker-helpers.js';
 import { ddTagSuggest } from './label.js';
 import {
@@ -504,12 +505,21 @@ export interface FindNewVersionOptions {
 
 const suggestionCaches = new WeakMap<
   ContainerTagLookupProvider,
-  LruCache<string, { value: string | null; expires: number }>
+  LruCache<string, { value: string | null; expires: number; generation: number }>
 >();
 const suggestionTtlMs = 24 * 60 * 60 * 1000;
 
 function isTagSuggestionDisabled(container: Container): boolean {
   return container.labels?.[ddTagSuggest]?.trim().toLowerCase() === 'false';
+}
+
+function getSuggestionCache(provider: ContainerTagLookupProvider) {
+  let cache = suggestionCaches.get(provider);
+  if (!cache) {
+    cache = new LruCache(2048);
+    suggestionCaches.set(provider, cache);
+  }
+  return cache;
 }
 
 async function loadComparisonTags(
@@ -522,6 +532,20 @@ async function loadComparisonTags(
   const image = getImageForRegistryQuery(container.image, provider);
   const tag = container.image.tag;
   const suggestionDisabled = isTagSuggestionDisabled(container);
+  // The cache answers only an unfiltered latest or untagged watch, so only those may fill it.
+  const usesSuggestionCache =
+    !suggestionDisabled &&
+    !container.includeTags &&
+    (tag.value.trim().toLowerCase() === 'latest' || tag.value.trim() === '');
+  const key = JSON.stringify([image.registry.url, image.name, container.excludeTags]);
+  // Read before listing, so a "check now" that lands meanwhile still counts as newer.
+  const generation = getTagSuggestionGeneration();
+  const rememberSuggestion = (value: string | null) =>
+    getSuggestionCache(provider).set(key, {
+      value,
+      expires: Date.now() + suggestionTtlMs,
+      generation,
+    });
   if (
     !options.usePollCycleCache ||
     policy.collectMaturity ||
@@ -529,35 +553,36 @@ async function loadComparisonTags(
     (tag.semver && (policy.pinInfoEnabled || !isPinGateGoverned(container)))
   ) {
     const tags = await provider.getTags(image, options);
-    return { tags, suggestion: suggestionDisabled ? null : suggestTag(container, tags, logger) };
+    const suggestion = suggestionDisabled ? null : suggestTag(container, tags, logger);
+    if (usesSuggestionCache) {
+      rememberSuggestion(suggestion);
+    }
+    return { tags, suggestion };
   }
 
   // Only the badge needs a list on a digest-only latest watch. Never reuse it for update decisions.
-  if (
-    suggestionDisabled ||
-    (tag.value.trim().toLowerCase() !== 'latest' && tag.value.trim() !== '')
-  ) {
+  if (!usesSuggestionCache) {
     return { tags: undefined, suggestion: null };
   }
-  let cache = suggestionCaches.get(provider);
-  if (!cache) {
-    cache = new LruCache(2048);
-    suggestionCaches.set(provider, cache);
-  }
-  const key = JSON.stringify([image.registry.url, image.name, container.excludeTags]);
+  const cache = getSuggestionCache(provider);
   const cached = cache.get(key);
-  if (cached && cached.expires > Date.now()) {
-    return { tags: undefined, suggestion: cached.value };
+  const unexpired = cached && cached.expires > Date.now() ? cached : undefined;
+  if (unexpired?.generation === generation) {
+    return { tags: undefined, suggestion: unexpired.value };
   }
   let tags: string[];
   try {
     tags = await provider.getTags(image, options);
   } catch (error) {
     logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
-    return { tags: undefined, suggestion: null };
+    // A failed refresh keeps what the last listing found, and later polls don't retry it.
+    if (unexpired) {
+      cache.set(key, { ...unexpired, generation });
+    }
+    return { tags: undefined, suggestion: unexpired?.value ?? null };
   }
   const suggestion = suggestTag(container, tags, logger);
-  cache.set(key, { value: suggestion, expires: Date.now() + suggestionTtlMs });
+  rememberSuggestion(suggestion);
   return { tags, suggestion };
 }
 
