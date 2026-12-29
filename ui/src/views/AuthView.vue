@@ -229,7 +229,7 @@ onMounted(async () => {
           </div>
         </template>
         <template #empty>
-          <EmptyState icon="filter" :message="t('authView.emptyFiltered')" :show-clear="activeFilterCount > 0" @clear="searchQuery = ''" />
+          <EmptyState v-if="!error" icon="filter" :message="t('authView.emptyFiltered')" :show-clear="activeFilterCount > 0" @clear="searchQuery = ''" />
         </template>
       </DataTable>
 

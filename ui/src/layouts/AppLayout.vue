@@ -14,6 +14,7 @@ import { useBreakpoints } from '@/composables/useBreakpoints';
 import { useCan } from '@/composables/useCan';
 import { useConnectivity } from '@/composables/useConnectivity';
 import { useDeprecationBanner } from '@/composables/useDeprecationBanner';
+import { useFocusTrap } from '@/composables/useFocusTrap';
 import { useHeaderPopover } from '@/composables/useHeaderPopover';
 import { useIcons } from '@/composables/useIcons';
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts';
@@ -281,17 +282,25 @@ const sidebarGroups = computed(() => [
     ),
   },
 ]);
-const currentPageLabel = computed(() =>
-  route.path === ROUTES.CONFIG && route.query?.tab === 'apiKeys'
-    ? t('configView.tabs.apiKeys')
-    : route.path === ROUTES.CONFIG && route.query?.tab === 'appearance'
-      ? t('configView.tabs.appearance')
-      : (workspace.value?.label ??
-        pages.value.get(route.path)?.label ??
-        (route.path === ROUTES.CONFIG
-          ? t('appShell.layout.topbar.profile')
-          : t('appShell.layout.nav.dashboardFallback'))),
-);
+const SETTINGS_TAB_TITLES: Record<string, string> = {
+  apiKeys: 'configView.tabs.apiKeys',
+  appearance: 'configView.tabs.appearance',
+  profile: 'configView.tabs.profile',
+  groupPolicies: 'groupPolicyEditor.tab',
+  users: 'usersTab.tab',
+};
+const currentPageLabel = computed(() => {
+  const tabTitle =
+    route.path === ROUTES.CONFIG ? SETTINGS_TAB_TITLES[String(route.query?.tab)] : undefined;
+  if (tabTitle) return t(tabTitle);
+  return (
+    workspace.value?.label ??
+    pages.value.get(route.path)?.label ??
+    (route.path === ROUTES.CONFIG
+      ? t('appShell.layout.topbar.profile')
+      : t('appShell.layout.nav.dashboardFallback'))
+  );
+});
 const currentPageIcon = computed(
   () =>
     pages.value.get(sidebarPath.value)?.icon ??
@@ -439,6 +448,8 @@ async function handleSignOut() {
 
 // About modal
 const showAbout = ref(false);
+const aboutDialog = ref<HTMLElement | null>(null);
+useFocusTrap(aboutDialog, showAbout);
 const appVersion = ref('');
 const appBuild = ref('');
 
@@ -1264,6 +1275,7 @@ useKeyboardShortcuts({
   onFocusSearch: () => openSearch(),
   onEscapeSearch: () => {
     showSearch.value = false;
+    showAbout.value = false;
   },
 });
 
@@ -1691,7 +1703,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Nav groups -->
-      <nav class="flex-1 overflow-y-auto overflow-x-hidden pt-1 pb-3 px-2 space-y-4">
+      <nav :aria-label="t('appShell.layout.search.group.navigation')" class="flex-1 overflow-y-auto overflow-x-hidden pt-1 pb-3 px-2 space-y-4">
         <div v-for="group in sidebarGroups" :key="group.label">
           <div v-if="group.label && !isCollapsed"
                class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider dd-text-muted">
@@ -1701,7 +1713,7 @@ onUnmounted(() => {
             <div class="w-1 h-1 rounded-full dd-bg-elevated" />
           </div>
 
-          <AppButton size="none" variant="plain" weight="none" type="button" :aria-label="item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
+          <AppButton size="none" variant="plain" weight="none" type="button" :aria-label="item.badge ? `${item.label} ${item.badge}` : item.label" :aria-current="sidebarPath === item.route ? 'page' : undefined" v-for="item in group.items" :key="item.route"
                class="nav-item-wrapper block w-full text-start relative mt-0.5"
                @click="navigateTo(item.route)">
             <div
@@ -1990,7 +2002,9 @@ onUnmounted(() => {
            @pointerdown.self="showAbout = false">
         <div class="flex items-start justify-center pt-[20vh] min-h-full px-4"
              @pointerdown.self="showAbout = false">
-          <div role="dialog"
+          <div ref="aboutDialog"
+               role="dialog"
+               tabindex="-1"
                aria-modal="true"
                aria-labelledby="about-dialog-title"
                class="relative w-full max-w-[var(--dd-layout-about-max-width)] dd-rounded-lg overflow-hidden shadow-2xl"

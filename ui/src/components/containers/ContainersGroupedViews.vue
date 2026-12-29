@@ -98,6 +98,8 @@ const {
   activeFilterCount,
   filterSearch,
   clearFilters,
+  error,
+  containers,
   updateMode: configuredUpdateMode,
 } = useContainersViewTemplateContext();
 const updateMode = computed(() => configuredUpdateMode?.value ?? 'manual');
@@ -746,7 +748,8 @@ onScopeDispose(() => {
               data-test="container-select"
               class="size-[16px] z-20 accent-[var(--dd-secondary)]"
               @click.stop="toggle(c.id)"
-              @keydown.stop
+              @keydown.enter.stop
+              @keydown.space.stop
             />
             <ContainerIcon :icon="c.icon" :size="32" />
           </div>
@@ -1295,7 +1298,8 @@ onScopeDispose(() => {
                   data-test="container-select"
                   class="shrink-0 accent-[var(--dd-secondary)]"
                   @click.stop="toggle(c.id)"
-                  @keydown.stop
+                  @keydown.enter.stop
+                  @keydown.space.stop
                 />
               </label>
               <ContainerIcon :icon="c.icon" :size="44" class="shrink-0" />
@@ -1731,7 +1735,7 @@ onScopeDispose(() => {
       </Teleport>
 
       <!-- EMPTY STATE -->
-      <EmptyState v-if="filteredContainers.length === 0"
+      <EmptyState v-if="filteredContainers.length === 0 && !(error && containers.length === 0)"
                   icon="filter"
                   :message="t('containerComponents.groupedViews.emptyState')"
                   :show-clear="activeFilterCount > 0 || !!filterSearch"

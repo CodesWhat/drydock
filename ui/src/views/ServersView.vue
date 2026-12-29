@@ -10,6 +10,7 @@ import { useViewMode } from '../preferences/useViewMode';
 import { getAgents } from '../services/agent';
 import { getServer } from '../services/server';
 import { getAllWatchers } from '../services/watcher';
+import { formatAbsoluteTime } from '../utils/audit-helpers';
 import { errorMessage } from '../utils/error';
 
 interface ServerEntry {
@@ -195,7 +196,7 @@ async function fetchServers() {
         status: 'connected',
         containers: readContainerCounts(watcher.metadata),
         images: readImageCount(watcher.metadata),
-        lastSeen: t('serversView.justNow'),
+        lastSeen: '—',
       });
     }
 
@@ -213,7 +214,8 @@ async function fetchServers() {
           stopped: agent.containers?.stopped ?? 0,
         },
         images: typeof agent.images === 'number' ? agent.images : 0,
-        lastSeen: agentConnected ? t('serversView.justNow') : t('serversView.never'),
+        lastSeen:
+          formatAbsoluteTime(agent.lastSeen) || (agentConnected ? '—' : t('serversView.never')),
       });
     }
 
@@ -391,7 +393,7 @@ onMounted(fetchServers);
 
         <!-- Empty state -->
         <EmptyState
-          v-if="filteredServers.length === 0 && !loading"
+          v-if="filteredServers.length === 0 && !loading && !error"
           icon="servers"
           :message="t('serversView.emptyFiltered')"
           :show-clear="activeFilterCount > 0"

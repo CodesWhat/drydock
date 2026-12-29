@@ -4,14 +4,14 @@
       "general": "General",
       "appearance": "Appearance",
       "profile": "Profile",
-      "apiKeys": "API Keys"
+      "apiKeys": "API keys"
     },
     "apiKeys": {
-      "title": "API Keys",
+      "title": "API keys",
       "description": "Scoped keys for scripts and integrations. A key authenticates one request at a time and never creates a session.",
       "loading": "Loading API keys",
       "empty": "No API keys yet. Create one to give a script access without sharing a password.",
-      "createButton": "Create Key",
+      "createButton": "Create key",
       "never": "Never",
       "revokeButton": "Revoke",
       "form": {
@@ -121,18 +121,18 @@
       "network": {
         "title": "Network",
         "internetlessMode": {
-          "label": "Internetless Mode",
+          "label": "Internetless mode",
           "description": "Block all outbound requests (container icons, external fetches)"
         }
       },
       "iconCache": {
-        "title": "Container Icon Cache",
+        "title": "Container icon cache",
         "cachedIcons": {
           "label": "Cached Icons",
           "description": "Common icons are bundled; other icons are cached to disk on first fetch"
         },
         "cleared": "{count} cleared",
-        "clearButton": "Clear Cache"
+        "clearButton": "Clear cache"
       },
       "diagnostics": {
         "title": "Diagnostics",
@@ -140,7 +140,7 @@
           "label": "Diagnostic Debug Dump",
           "description": "Download a redacted JSON snapshot of runtime state for troubleshooting",
           "preparing": "Preparing...",
-          "download": "Download Debug Dump"
+          "download": "Download debug dump"
         }
       },
       "fields": {
@@ -172,14 +172,14 @@
     "appearance": {
       "sync": {
         "title": "Sync",
-        "label": "Sync Across Devices",
+        "label": "Sync across devices",
         "description": "Keep your appearance and layout preferences in sync across every device you sign in from"
       },
       "language": {
         "title": "Language"
       },
       "colorTheme": {
-        "title": "Color Theme",
+        "title": "Color theme",
         "descriptions": {
           "oneDark": "Clean and balanced",
           "github": "Clean and familiar",
@@ -190,21 +190,21 @@
         }
       },
       "fontFamily": {
-        "title": "Font Family",
+        "title": "Font family",
         "defaultBadge": "default",
         "preview": "The quick brown fox jumps over the lazy dog"
       },
       "fontSize": {
-        "title": "Font Size"
+        "title": "Font size"
       },
       "iconLibrary": {
-        "title": "Icon Library"
+        "title": "Icon library"
       },
       "iconSize": {
-        "title": "Icon Size"
+        "title": "Icon size"
       },
       "borderRadius": {
-        "title": "Border Radius",
+        "title": "Border radius",
         "labels": {
           "none": "None",
           "sharp": "Sharp",

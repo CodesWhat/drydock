@@ -488,7 +488,7 @@ describe('ImagesView', () => {
       .find((option) => option.text() === 'Blocked (edge)');
     expect(blockedOption).toBeDefined();
     expect(blockedOption?.attributes('disabled')).toBeDefined();
-    expect(wrapper.text()).toContain('does not expose the Docker API');
+    expect(wrapper.text()).toContain('expose the Docker API to the controller');
     expect(wrapper.text()).toContain('Blocked (edge)');
   });
 
@@ -497,7 +497,7 @@ describe('ImagesView', () => {
 
     const wrapper = await mountImagesView();
 
-    expect(wrapper.text()).not.toContain('does not expose the Docker API');
+    expect(wrapper.text()).not.toContain('expose the Docker API to the controller');
   });
 
   it('keys rows per host so the same image id on two hosts stays distinct', async () => {

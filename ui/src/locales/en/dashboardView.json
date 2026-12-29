@@ -15,27 +15,27 @@
       "compact": "Close empty rows",
       "title": "Widgets",
       "closePanel": "Close panel",
-      "resetToDefault": "Reset to Default"
+      "resetToDefault": "Reset to default"
     },
     "confirm": {
       "updateContainer": {
-        "header": "Update Container",
+        "header": "Update container",
         "message": "Update {name} now? This will apply the latest discovered image.",
         "accept": "Update"
       },
       "updateAll": {
-        "header": "Update All Containers",
+        "header": "Update all containers",
         "message": "{count} containers will be updated. Continue?",
-        "accept": "Update All"
+        "accept": "Update all"
       }
     },
     "toast": {
       "updated": "Updated: {name}",
       "updateFailed": "Update failed: {name}",
-      "updateFailedWithReason": "Update failed: {name} — {reason}",
+      "updateFailedWithReason": "Update failed: {name}. {reason}",
       "cancelled": "Cancelled: {name}",
       "rolledBack": "Rolled back: {name}",
-      "rolledBackWithReason": "Rolled back: {name} — {reason}",
+      "rolledBackWithReason": "Rolled back: {name}. {reason}",
       "updateError": "Failed to update {name}",
       "updateAllError": "Failed to update all containers"
     },
@@ -68,11 +68,11 @@
     },
     "resourceUsage": {
       "title": "Resource usage",
-      "totalUsage": "Total Usage ({watched} watched)",
+      "totalUsage": "Totals across watched containers: {watched}",
       "cpu": "Average CPU",
       "memory": "Memory",
       "topCpu": "Top CPU",
-      "topMemory": "Top Memory",
+      "topMemory": "Top memory",
       "noCpuData": "No live CPU data",
       "noMemoryData": "No live memory data",
       "high": "High usage",
@@ -85,12 +85,12 @@
       "clean": "Clean",
       "issues": "Issues",
       "notScanned": "Not Scanned",
-      "severityBreakdown": "Severity Breakdown",
+      "severityBreakdown": "Severity breakdown",
       "critical": "{count} Critical",
       "high": "{count} High",
       "medium": "{count} Medium",
       "low": "{count} Low",
-      "topVulnerabilities": "Top Vulnerabilities",
+      "topVulnerabilities": "Top vulnerabilities",
       "noVulnerabilities": "No vulnerabilities reported",
       "headline": "{issues} of {total} images have issues"
     },
@@ -132,7 +132,7 @@
     "dataLoadFailed": "Failed to load dashboard data",
     "widgets": {
       "statContainers": "Containers",
-      "statUpdates": "Updates Available",
+      "statUpdates": "Updates available",
       "statSecurity": "Security Issues",
       "statRegistries": "Registries",
       "recentUpdates": "Updates Available",

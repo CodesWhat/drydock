@@ -706,6 +706,13 @@ function sizeColor(size: string): { bg: string; fg: string } {
   return { bg: 'var(--dd-neutral-muted)', fg: 'var(--dd-neutral)' };
 }
 
+// The label replaces the card's text for screen readers, so it has to carry the detail line too.
+function statAriaLabel(id: DashboardWidgetId) {
+  const stat = statById.value.get(id);
+  const name = `${stat?.label ?? ''}: ${stat?.value ?? ''}`;
+  return stat?.detail ? `${name}, ${stat.detail}` : name;
+}
+
 function handleStatClick(id: DashboardWidgetId) {
   if (editMode.value) return;
   const route = statById.value.get(id)?.route;
@@ -957,7 +964,7 @@ function confirmDashboardUpdateAll() {
               :is="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : 'div'"
               v-if="isStatWidget(item.i)"
               :type="!editMode && statById.get(item.i as DashboardWidgetId)?.route ? 'button' : undefined"
-              :aria-label="(statById.get(item.i as DashboardWidgetId)?.label ?? '') + ': ' + (statById.get(item.i as DashboardWidgetId)?.value ?? '')"
+              :aria-label="statAriaLabel(item.i as DashboardWidgetId)"
               class="stat-card dd-rounded px-2.5 py-1.5 text-start relative w-full overflow-y-auto break-words @container/stat sm:px-3.5"
               :class="[
                 editMode ? 'm-[3px] h-[calc(100%-6px)]' : 'h-full',

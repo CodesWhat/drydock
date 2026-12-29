@@ -505,8 +505,8 @@ describe('ConfigView', () => {
       expect(text).toContain('prod.json');
     });
 
-    it('shows default values when server fetch fails', async () => {
-      mockGetServer.mockRejectedValue(new Error('fail'));
+    it('reports a failed server request instead of showing default settings as live', async () => {
+      mockGetServer.mockRejectedValue(new Error('Failed to load server data (HTTP 500)'));
       mockGetAppInfos.mockRejectedValue(new Error('fail'));
 
       const w = factory();
@@ -515,9 +515,11 @@ describe('ConfigView', () => {
       });
 
       const text = w.text();
-      // Falls back to defaults when all fetches fail (each is .catch(() => null))
+      expect(text).toContain('Failed to load server data (HTTP 500)');
       expect(text).toContain('unknown');
-      expect(text).toContain('3000');
+      expect(text).not.toContain('3000');
+      expect(text).not.toContain('Metrics Auth');
+      expect(text).not.toContain('Webhook API');
     });
 
     it('does not render a legacy compatibility inputs card in general settings', async () => {
@@ -574,9 +576,9 @@ describe('ConfigView', () => {
       await appearanceTab?.trigger('click');
       await nextTick();
 
-      expect(w.text()).toContain('Color Theme');
-      expect(w.text()).toContain('Font Family');
-      expect(w.text()).toContain('Icon Library');
+      expect(w.text()).toContain('Color theme');
+      expect(w.text()).toContain('Font family');
+      expect(w.text()).toContain('Icon library');
     });
 
     it('switches and persists the UI language from appearance settings', async () => {
@@ -831,7 +833,7 @@ describe('ConfigView', () => {
         await nextTick();
         const clearButton = wrapper
           .findAll('button')
-          .find((button) => button.text().includes('Clear Cache'))!;
+          .find((button) => button.text().includes('Clear cache'))!;
         expect(fetchSpy).not.toHaveBeenCalled();
         await clearButton.trigger('click');
         await vi.waitFor(() => expect(wrapper.text()).toContain('HTTP 503'));
@@ -858,7 +860,7 @@ describe('ConfigView', () => {
       await nextTick();
 
       const allButtons = w.findAll('button');
-      const clearBtn = allButtons.find((b) => b.text().includes('Clear Cache'));
+      const clearBtn = allButtons.find((b) => b.text().includes('Clear cache'));
       expect(clearBtn).toBeDefined();
       await clearBtn?.trigger('click');
 
@@ -1176,7 +1178,8 @@ describe('ConfigView', () => {
             element.element.children.length === 2 &&
             element.element.children[0].textContent === 'Active Sessions',
         );
-      expect(sessions?.element.children[1].textContent).toBe('0');
+      // Nothing supplies a session count, so it must not read as zero sessions.
+      expect(sessions?.element.children[1].textContent).toBe('—');
     });
 
     it('shows profile error state when user fetch fails', async () => {
@@ -1218,14 +1221,14 @@ describe('ConfigView', () => {
       await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
       await nextTick();
 
-      expect(w.findAll('button').some((b) => b.text().includes('API Keys'))).toBe(true);
+      expect(w.findAll('button').some((b) => b.text().includes('API keys'))).toBe(true);
     });
 
     it.each([
       { role: 'admin', scopes: ['read', 'admin', 'api-keys:manage'], visible: true },
       { role: 'operator', scopes: ['read', 'containers:update'], visible: true },
       { role: 'viewer', scopes: ['read'], visible: false },
-    ])('sets API Keys tab visibility for $role', async ({ role, scopes, visible }) => {
+    ])('sets API keys tab visibility for $role', async ({ role, scopes, visible }) => {
       setCurrentAuthority({ role, scopes });
       const w = factory();
       await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
@@ -1233,7 +1236,7 @@ describe('ConfigView', () => {
 
       const labels = w.findAll('button').map((button) => button.text());
       expect(labels).toContain('Profile');
-      expect(labels.includes('API Keys')).toBe(visible);
+      expect(labels.includes('API keys')).toBe(visible);
     });
 
     it('selects the api keys tab from the query param and loads the keys', async () => {
@@ -1308,7 +1311,7 @@ describe('ConfigView', () => {
       await nextTick();
       expect(w.text()).not.toContain('No users yet');
       expect(w.findAll('button').map((b) => b.text())).not.toContain('Group policies');
-      expect(w.findAll('button').map((b) => b.text())).not.toContain('API Keys');
+      expect(w.findAll('button').map((b) => b.text())).not.toContain('API keys');
     });
 
     it('renders the users tab from the query param and loads the users', async () => {

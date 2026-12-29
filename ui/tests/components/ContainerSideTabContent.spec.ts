@@ -616,8 +616,8 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     const wrapper = mountComponent();
     const actionLabels = wrapper.findAll('button').map((button) => button.text().trim());
 
-    expect(actionLabels).not.toContain('Update Now');
-    expect(actionLabels).not.toContain('Force Update');
+    expect(actionLabels).not.toContain('Update now');
+    expect(actionLabels).not.toContain('Force update');
     expect(actionLabels).not.toContain('Blocked');
   });
 
@@ -822,7 +822,7 @@ describe('ContainerSideTabContent - Environment Variables', () => {
 
     const wrapper = mountComponent();
 
-    expect(wrapper.text()).toContain('Compose Files');
+    expect(wrapper.text()).toContain('Compose files');
     expect(wrapper.text()).toContain('/opt/stack/compose.yml');
     expect(wrapper.text()).toContain('/opt/stack/compose.override.yml');
   });
@@ -907,11 +907,11 @@ describe('ContainerSideTabContent - Environment Variables', () => {
 
     const wrapper = mountComponent();
     expect(wrapper.text()).toContain('Maturity');
-    expect(wrapper.text()).toContain('Apply Maturity');
+    expect(wrapper.text()).toContain('Apply maturity');
 
     const controls = wrapper.findAll('button');
-    const applyButton = controls.find((button) => button.text().includes('Apply Maturity'));
-    const clearButton = controls.find((button) => button.text().includes('Clear Maturity'));
+    const applyButton = controls.find((button) => button.text().includes('Apply maturity'));
+    const clearButton = controls.find((button) => button.text().includes('Clear maturity'));
     expect(applyButton).toBeDefined();
     expect(clearButton).toBeDefined();
 
@@ -931,7 +931,7 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     const maturityAgeInput = wrapper.find('input[type="number"]');
     const applyButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Apply Maturity'));
+      .find((button) => button.text().includes('Apply maturity'));
 
     await maturityModeSelect.setValue('mature');
     await maturityAgeInput.setValue('14');
@@ -953,7 +953,7 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     const wrapper = mountComponent();
     const clearButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Clear Maturity'));
+      .find((button) => button.text().includes('Clear maturity'));
 
     expect(wrapper.text()).toContain('No active update policy.');
     expect(clearButton?.attributes('disabled')).toBeDefined();
@@ -1056,7 +1056,7 @@ describe('ContainerSideTabContent - Environment Variables', () => {
 
     const wrapper = mountComponent();
 
-    expect(wrapper.text()).toContain('Unavailable Triggers');
+    expect(wrapper.text()).toContain('Unavailable triggers');
     const dockerRow = wrapper.get('[data-unassociated-trigger-key="docker.deploy"]');
     expect(dockerRow.text()).toContain('docker.deploy');
     expect(dockerRow.text()).toContain('Belongs to a different agent than this container.');
@@ -1231,17 +1231,17 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     ];
 
     const wrapper = mountComponent();
-    const previewButton = findButtonByText(wrapper, 'Preview Update');
-    const updateNowButton = findButtonByText(wrapper, 'Update Now');
-    const scanNowButton = findButtonByText(wrapper, 'Scan Now');
-    const skipButton = findButtonByText(wrapper, 'Skip This Update');
+    const previewButton = findButtonByText(wrapper, 'Preview update');
+    const updateNowButton = findButtonByText(wrapper, 'Update now');
+    const scanNowButton = findButtonByText(wrapper, 'Scan now');
+    const skipButton = findButtonByText(wrapper, 'Skip this update');
     const snooze1dButton = findButtonByText(wrapper, 'Snooze 1d');
     const snooze7dButton = findButtonByText(wrapper, 'Snooze 7d');
-    const snoozeUntilButton = findButtonByText(wrapper, 'Snooze Until');
+    const snoozeUntilButton = findButtonByText(wrapper, 'Snooze until');
     const unsnoozeButton = findButtonByText(wrapper, 'Unsnooze');
-    const clearSkipsButton = findButtonByText(wrapper, 'Clear Skips');
-    const clearPolicyButton = findButtonByText(wrapper, 'Clear Policy');
-    const rollbackLatestButton = findButtonByText(wrapper, 'Rollback Latest');
+    const clearSkipsButton = findButtonByText(wrapper, 'Clear skips');
+    const clearPolicyButton = findButtonByText(wrapper, 'Clear policy');
+    const rollbackLatestButton = findButtonByText(wrapper, 'Rollback latest');
     const dateInput = wrapper.find('input[type="date"]');
 
     await previewButton?.trigger('click');
@@ -1366,7 +1366,7 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     selectedContainer.value = blockedContainer;
 
     const wrapper = mountComponent();
-    const forceUpdateButton = findButtonByText(wrapper, 'Force Update');
+    const forceUpdateButton = findButtonByText(wrapper, 'Force update');
 
     await forceUpdateButton?.trigger('click');
 
@@ -1749,7 +1749,7 @@ describe('ContainerSideTabContent - Environment Variables', () => {
     const wrapper = mountComponent();
     const recheckButton = wrapper
       .findAll('button')
-      .find((btn) => btn.text().includes('Recheck for Updates'));
+      .find((btn) => btn.text().includes('Recheck for updates'));
     expect(recheckButton).toBeDefined();
     await recheckButton?.trigger('click');
     expect(mockRecheckContainer).toHaveBeenCalledWith(
@@ -1791,15 +1791,15 @@ describe('update buttons during a tracked update operation', () => {
   it.each([
     ['in progress', isContainerUpdateInProgress],
     ['queued', isContainerUpdateQueued],
-  ])('disables Update Now while the update is %s', async (_state, predicate) => {
-    const updateNow = () => findButtonByText(wrapper, 'Update Now');
+  ])('disables Update now while the update is %s', async (_state, predicate) => {
+    const updateNow = () => findButtonByText(wrapper, 'Update now');
     const wrapper = mountComponent();
     expect(updateNow()!.attributes('disabled')).toBeUndefined();
     wrapper.unmount();
 
     predicate.mockReturnValue(true);
     const busy = mountComponent();
-    expect(findButtonByText(busy, 'Update Now')!.attributes('disabled')).toBeDefined();
+    expect(findButtonByText(busy, 'Update now')!.attributes('disabled')).toBeDefined();
     busy.unmount();
   });
 });

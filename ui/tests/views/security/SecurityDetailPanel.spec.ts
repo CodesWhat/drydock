@@ -196,7 +196,7 @@ describe('SecurityDetailPanel', () => {
     const wrapper = factory();
     const buttons = wrapper.findAll('button');
 
-    await buttons.find((button) => button.text().trim() === 'Download Report')?.trigger('click');
+    await buttons.find((button) => button.text().trim() === 'Download report')?.trigger('click');
     await buttons.find((button) => button.text().trim() === 'Download')?.trigger('click');
 
     expect(wrapper.emitted('downloadVulnReport')).toHaveLength(1);

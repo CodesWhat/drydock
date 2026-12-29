@@ -674,6 +674,15 @@ describe('ServersView', () => {
         containers: { total: 2, running: 0, stopped: 2, updatesAvailable: 0 },
         images: 3,
       },
+      {
+        name: 'Edge-2',
+        connected: true,
+        host: '10.0.0.22',
+        port: 2376,
+        lastSeen: '2026-08-07T18:00:00.000Z',
+        containers: { total: 1, running: 1, stopped: 0, updatesAvailable: 0 },
+        images: 1,
+      },
     ]);
 
     const wrapper = await mountServersCardView();
@@ -693,7 +702,12 @@ describe('ServersView', () => {
     expect(localCard.text()).toContain('Last seen');
     expect(localCard.text()).toContain('4');
     expect(localCard.text()).toContain('6');
-    expect(localCard.text()).toContain('Just now');
+    // Nothing records a last-seen time for the local socket, so none is claimed.
+    expect(localCard.text()).not.toContain('Just now');
+    expect(localCard.text()).toContain('—');
+    const seenCard = wrapper.get('[data-card-id="Edge-2"]');
+    expect(seenCard.text()).toContain('Aug');
+    expect(seenCard.text()).not.toContain('Just now');
     expect(localCard.text()).toContain('3/4 running');
 
     const edgeCard = wrapper.get('[data-card-id="Edge-1"]');

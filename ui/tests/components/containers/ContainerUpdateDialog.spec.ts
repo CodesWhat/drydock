@@ -416,7 +416,7 @@ describe('ContainerUpdateDialog', () => {
       expect(dialog?.getAttribute('aria-labelledby')).toBe('container-update-dialog-title');
       expect(dialog?.getAttribute('aria-describedby')).toBe('container-update-dialog-desc');
       expect(document.getElementById('container-update-dialog-title')?.textContent).toContain(
-        'Update Container',
+        'Update container',
       );
       w.unmount();
     });

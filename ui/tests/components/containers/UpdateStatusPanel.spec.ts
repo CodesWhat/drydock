@@ -53,7 +53,7 @@ describe('UpdateStatusPanel', () => {
     });
 
     expect(wrapper.get('[data-test="update-status-summary"]').text()).toContain(
-      'Update available — ready to apply manually.',
+      'Update available, ready to apply manually.',
     );
     await wrapper.get('[data-test="update-status-manual-cta"]').trigger('click');
     expect(wrapper.emitted('update')).toHaveLength(1);
@@ -126,12 +126,12 @@ describe('UpdateStatusPanel', () => {
       'insight',
     );
     expect(wrapper.get('[data-test="update-status-summary"]').text()).toBe(
-      'Newer version available — this tag is pinned.',
+      'Newer version available. This tag is pinned.',
     );
     const insightRow = wrapper.get('[data-reason="update-insight"]');
     expect(insightRow.attributes('data-tone')).toBe('info');
     expect(insightRow.text()).toBe(
-      "Newer version available: v3.0.2-openvino. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v3.0.2-openvino. This tag is pinned, so drydock won't update it automatically.",
     );
     expect(wrapper.find('[data-test="update-status-manual-cta"]').exists()).toBe(false);
   });

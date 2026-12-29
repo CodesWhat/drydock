@@ -3,7 +3,7 @@
     "tab": "Users",
     "title": "Users",
     "description": "Sign-in accounts for this Drydock instance. Admins manage the accounts stored in Drydock here.",
-    "createButton": "Create User",
+    "createButton": "Create user",
     "loading": "Loading users...",
     "empty": "No users yet",
     "environmentHint": "Environment users are managed by DD_AUTH_BASIC_* variables and can only be changed there.",

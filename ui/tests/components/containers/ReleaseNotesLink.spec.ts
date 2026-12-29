@@ -294,7 +294,7 @@ describe('ReleaseNotesLink', () => {
         global: globalConfig,
       });
       const button = wrapper.find('[data-test="current-release-notes-panel"] button');
-      expect(button.text()).toContain('Release notes — v1.5.0 Release (current)');
+      expect(button.text()).toContain('Release notes: v1.5.0 Release (current)');
     });
 
     it('expanding the current panel reveals title, body, and view-full link', async () => {
@@ -335,7 +335,7 @@ describe('ReleaseNotesLink', () => {
         global: globalConfig,
       });
       const updateButton = wrapper.find('[data-test="update-release-notes-panel"] button');
-      expect(updateButton.text()).toContain(`Release notes — ${sampleNotes.title} (available)`);
+      expect(updateButton.text()).toContain(`Release notes: ${sampleNotes.title} (available)`);
     });
 
     it('hides the current panel when current and update notes share a URL', () => {

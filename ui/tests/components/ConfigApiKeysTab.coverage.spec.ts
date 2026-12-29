@@ -91,7 +91,7 @@ describe('ConfigApiKeysTab coverage', () => {
       }),
     );
     const wrapper = await mountTab();
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
     await wrapper.get('input[type="text"]').setValue('ci');
 
     const create = buttonByText(wrapper, 'Create');

@@ -575,7 +575,7 @@ onBeforeUnmount(removeIconPopoverListeners);
         @click.stop="currentExpanded = !currentExpanded"
       >
         <AppIcon name="file-text" :size="12" />
-        {{ t('containerComponents.releaseNotesLink.releaseNotes') }} — {{ props.currentReleaseNotes?.title }} {{ t('containerComponents.releaseNotesLink.currentSuffix') }}
+        {{ t('containerComponents.releaseNotesLink.releaseNotes') }}: {{ props.currentReleaseNotes?.title }} {{ t('containerComponents.releaseNotesLink.currentSuffix') }}
         <AppIcon :name="currentExpanded ? 'chevron-up' : 'chevron-down'" :size="10" />
       </AppButton>
       <div
@@ -609,7 +609,7 @@ onBeforeUnmount(removeIconPopoverListeners);
       >
         <AppIcon name="file-text" :size="12" />
         <template v-if="props.currentReleaseNotes && !sameNotes">
-          {{ t('containerComponents.releaseNotesLink.releaseNotes') }} — {{ props.releaseNotes.title }} {{ t('containerComponents.releaseNotesLink.availableSuffix') }}
+          {{ t('containerComponents.releaseNotesLink.releaseNotes') }}: {{ props.releaseNotes.title }} {{ t('containerComponents.releaseNotesLink.availableSuffix') }}
         </template>
         <template v-else>
           {{ t('containerComponents.releaseNotesLink.releaseNotes') }}

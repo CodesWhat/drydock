@@ -413,7 +413,7 @@ onMounted(async () => {
 
     <!-- Empty state -->
     <EmptyState
-      v-if="filteredWatchers.length === 0 && !loading"
+      v-if="filteredWatchers.length === 0 && !loading && !error"
       icon="watchers"
       :message="t('watchersView.emptyFiltered')"
       :show-clear="activeFilterCount > 0"

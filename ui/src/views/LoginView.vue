@@ -493,6 +493,7 @@ onUnmounted(() => {
         <!-- Error message -->
         <div
           v-if="error"
+          role="alert"
           class="mb-4 px-3 py-2 text-xs dd-rounded dd-bg-danger-muted dd-text-danger"
         >
           {{ error }}
@@ -521,7 +522,7 @@ onUnmounted(() => {
         <!-- Basic auth form -->
         <form v-if="hasBasic && !challenge" @submit.prevent="handleBasicLogin" class="space-y-5">
           <div>
-            <label class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
+            <label for="username" class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
               {{ t('loginView.username.label') }}
             </label>
             <input
@@ -538,7 +539,7 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <label class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
+            <label for="password" class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
               {{ t('loginView.password.label') }}
             </label>
             <div class="relative">
@@ -558,7 +559,6 @@ onUnmounted(() => {
                 size="xs"
                 variant="muted"
                 :aria-label="showPassword ? t('loginView.password.hide') : t('loginView.password.show')"
-                tabindex="-1"
                 class="absolute right-3 top-1/2 -translate-y-1/2"
                 @click="showPassword = !showPassword"
               />

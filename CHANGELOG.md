@@ -71,6 +71,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Failed loads in the web app no longer look like real data. General settings stopped showing default values when the server request fails, list pages stopped saying nothing matches your filters, Profile no longer claims zero active sessions, and Hosts shows the agent's real last-seen time instead of "Just now".
+- Web app accessibility: sign-in fields have labels and the password reveal button is reachable by keyboard, the About dialog traps focus and closes on Escape, Escape closes the container panel from a row checkbox, sidebar counts and dashboard card details are read aloud, and the log viewer is readable in light themes.
+- Missing icons, approval actions drawn over their row, clipped activity log columns, wrong settings page titles, and inconsistent capitalization and punctuation in English text are fixed.
 - The OpenAPI document lists the `403` answers of container rollback and the Portwing key and enrollment code routes, including a signed-in user without the admin role.
 - The user form no longer says a password can't contain a colon. It can.
 - `DD_SECURITY_SCAN_CONCURRENCY` now limits all image scans together. Scheduled scans, Scan all, single scans and update checks each had their own limit, so several times as many scans could run at once. Update checks and single scans go first when scans are waiting.

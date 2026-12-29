@@ -611,7 +611,7 @@ function toggleSortOrder(): void {
 
 <template>
   <div
-    class="dd-rounded overflow-hidden flex flex-col flex-1 min-h-0"
+    class="log-surface dd-rounded overflow-hidden flex flex-col flex-1 min-h-0"
     :style="{ backgroundColor: 'var(--dd-bg-code)' }"
     data-test="app-log-viewer"
   >
@@ -813,7 +813,7 @@ function toggleSortOrder(): void {
 
       <div class="flex items-center gap-1.5">
         <StatusDot :color="props.statusColor" size="md" />
-        <span class="font-semibold" :style="{ color: props.statusColor }">
+        <span class="log-status-label font-semibold" :style="{ '--log-status': props.statusColor }">
           {{ props.statusLabel ?? t('appShell.logViewer.footer.defaultStatusLabel') }}
         </span>
       </div>
@@ -822,11 +822,16 @@ function toggleSortOrder(): void {
 </template>
 
 <style scoped>
-.log-controls {
+/* The viewer is dark in every theme, so the theme's light-surface colours don't apply inside it. */
+.log-surface {
   --dd-text: color-mix(in srgb, var(--dd-log-text) 35%, white);
   --dd-text-secondary: color-mix(in srgb, var(--dd-log-text) 60%, white);
-  --dd-text-muted: color-mix(in srgb, var(--dd-log-text) 80%, white);
+  --dd-text-muted: color-mix(in srgb, var(--dd-log-text) 70%, white);
+  --dd-bg: var(--dd-log-footer-bg);
   --dd-bg-elevated: var(--dd-log-footer-bg);
+}
+.log-status-label {
+  color: color-mix(in srgb, var(--log-status) 45%, white);
 }
 .log-controls input::placeholder {
   color: var(--dd-text-muted);

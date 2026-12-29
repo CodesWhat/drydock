@@ -248,7 +248,10 @@ async function loadGeneralSettingsData() {
   settingsError.value = '';
   try {
     const [serverData, appData, storeData] = await Promise.all([
-      getServer().catch(() => null),
+      getServer().catch((e: unknown) => {
+        serverError.value = errorMessage(e, t('configView.general.errors.loadServerInfo'));
+        return null;
+      }),
       getAppInfos().catch(() => null),
       getStore().catch(() => null),
       loadUpdateMode(),
@@ -267,27 +270,35 @@ async function loadGeneralSettingsData() {
         value: appData?.version ?? t('common.unknown'),
       },
       ...(appBuild ? [{ label: t('configView.general.fields.build'), value: appBuild }] : []),
-      { label: t('configView.general.fields.serverPort'), value: String(config.port ?? 3000) },
-      {
-        label: t('configView.general.fields.containerActions'),
-        value: config.feature?.containeractions ? enabled : disabled,
-      },
-      {
-        label: t('configView.general.fields.webhook'),
-        value: config.webhook?.enabled ? enabled : disabled,
-      },
-      {
-        label: t('configView.general.fields.deleteEnabled'),
-        value: config.feature?.delete ? yes : no,
-      },
-      {
-        label: t('configView.general.fields.trustProxy'),
-        value: config.trustproxy ? enabled : disabled,
-      },
-      {
-        label: t('configView.general.fields.metricsAuth'),
-        value: config.metrics?.auth !== false ? enabled : disabled,
-      },
+      // Without a server response there is nothing to report, and a default would read as live.
+      ...(serverData
+        ? [
+            {
+              label: t('configView.general.fields.serverPort'),
+              value: String(config.port ?? 3000),
+            },
+            {
+              label: t('configView.general.fields.containerActions'),
+              value: config.feature?.containeractions ? enabled : disabled,
+            },
+            {
+              label: t('configView.general.fields.webhook'),
+              value: config.webhook?.enabled ? enabled : disabled,
+            },
+            {
+              label: t('configView.general.fields.deleteEnabled'),
+              value: config.feature?.delete ? yes : no,
+            },
+            {
+              label: t('configView.general.fields.trustProxy'),
+              value: config.trustproxy ? enabled : disabled,
+            },
+            {
+              label: t('configView.general.fields.metricsAuth'),
+              value: config.metrics?.auth !== false ? enabled : disabled,
+            },
+          ]
+        : []),
     ];
     const storeConfigFields = [
       {

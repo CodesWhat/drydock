@@ -695,7 +695,8 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               </div>
             </template>
             <template #empty>
-              <EmptyState icon="filter"
+              <EmptyState v-if="!error"
+                          icon="filter"
                           :message="t('agentsView.list.emptyFiltered')"
                           :show-clear="activeFilterCount > 0"
                           @clear="searchQuery = ''" />

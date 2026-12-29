@@ -126,7 +126,7 @@ async function performSignOutOthers() {
           </div>
           <div class="flex items-center justify-between py-2">
             <span class="dd-text-label dd-text-muted">{{ t('configView.profile.fields.activeSessions') }}</span>
-            <span class="dd-text-value font-medium dd-text">{{ props.profileData.sessions }}</span>
+            <span class="dd-text-value font-medium dd-text">{{ props.profileData.sessions || '—' }}</span>
           </div>
           <div v-if="props.profileData.sessionLogin" class="space-y-2">
             <AppButton

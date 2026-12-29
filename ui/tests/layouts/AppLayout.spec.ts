@@ -128,9 +128,10 @@ vi.mock('@/services/sse', () => ({
   },
 }));
 
-function mountLayout(stubs: Record<string, unknown> = {}) {
+function mountLayout(stubs: Record<string, unknown> = {}, attachTo?: Element) {
   return mountWithPlugins(AppLayout, {
     shallow: true,
+    ...(attachTo ? { attachTo } : {}),
     global: {
       stubs: {
         RouterLink: true,
@@ -544,7 +545,7 @@ describe('AppLayout', () => {
       setCurrentAuthority({ role: 'operator', scopes: ['read'] });
       const wrapper = await mountPage('/api-explorer');
       const button = menuFor(wrapper).get('button');
-      expect(button.text()).toBe('API Keys');
+      expect(button.text()).toBe('API keys');
       await button.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith('/config?tab=apiKeys');
     });
@@ -556,8 +557,11 @@ describe('AppLayout', () => {
     });
 
     it.each([
-      ['apiKeys', 'API Keys'],
+      ['apiKeys', 'API keys'],
       ['appearance', 'Appearance'],
+      ['profile', 'Profile'],
+      ['groupPolicies', 'Group policies'],
+      ['users', 'Users'],
     ])('titles the %s settings tab', async (tab, title) => {
       Object.assign(mockRoute, { query: { tab } });
       const wrapper = await mountPage('/config');
@@ -607,7 +611,7 @@ describe('AppLayout', () => {
       ['/images', 'Inventory', 'Images'],
       ['/images/builds/build-1', 'Inventory', 'Builds'],
       ['/triggers', 'Automation', 'Triggers'],
-      ['/containers/abc123/logs', 'Activity', 'System Logs'],
+      ['/containers/abc123/logs', 'Activity', 'System logs'],
     ])('groups %s and marks the active tab', async (path, group, tab) => {
       const previous = mockRoute.path;
       mockRoute.path = path;
@@ -787,7 +791,7 @@ describe('AppLayout', () => {
         expect(navRoutes(wrapper)).not.toContain('/config');
 
         const item = wrapper.get('[data-testid="user-menu-api-keys"]');
-        expect(item.text()).toBe('API Keys');
+        expect(item.text()).toBe('API keys');
         await item.trigger('click');
         expect(mockRouterPush).toHaveBeenCalledWith({
           path: '/config',
@@ -847,6 +851,8 @@ describe('AppLayout', () => {
       mountedWrappers.push(wrapper);
       await flushPromises();
       expect(wrapper.text()).toContain('4');
+      // aria-label replaces the button's text, so the count has to be part of it.
+      expect(wrapper.find('aside nav button[aria-label="Approvals 4"]').exists()).toBe(true);
     });
 
     it('shows no badge when there are no pending approvals', async () => {
@@ -1774,6 +1780,43 @@ describe('AppLayout', () => {
     expect(rendered).toContain('; use');
   });
 
+  describe('sidebar landmark', () => {
+    it('names the sidebar navigation so it can be told apart from the other landmarks', async () => {
+      const wrapper = await mountLayout();
+      expect(wrapper.find('aside nav').attributes('aria-label')).toBe('Navigation');
+    });
+  });
+
+  describe('about dialog keyboard access', () => {
+    it('takes focus, then closes on Escape and hands focus back', async () => {
+      const wrapper = mountLayout(
+        {
+          teleport: false,
+          AppIconButton: {
+            inheritAttrs: false,
+            template: '<button v-bind="$attrs"><slot /></button>',
+          },
+        },
+        document.body,
+      );
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const trigger = wrapper.get('button[aria-label="About Drydock"]')
+        .element as HTMLButtonElement;
+      trigger.focus();
+      trigger.click();
+      await flushPromises();
+      const dialog = document.querySelector('[aria-labelledby="about-dialog-title"]');
+      expect(dialog?.contains(document.activeElement)).toBe(true);
+
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+
+      expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
+  });
+
   describe('about dialog version', () => {
     async function openAboutDialog(appInfos: Record<string, unknown>) {
       mockFetch.mockImplementation(async (url: string) =>
@@ -1845,7 +1888,7 @@ describe('AppLayout', () => {
     it('shows no version or build when app infos carry no version', async () => {
       const rendered = await openAboutDialog({});
 
-      expect(rendered).toContain('Docker Container Update Manager');
+      expect(rendered).toContain('Docker container update manager');
       expect(rendered).not.toContain('Build');
     });
   });

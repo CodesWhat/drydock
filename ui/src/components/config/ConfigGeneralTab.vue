@@ -204,6 +204,7 @@ function isStaticTableRow() {
     </div>
 
     <div
+      v-if="!props.serverError"
       class="dd-rounded overflow-hidden"
       :style="{
         backgroundColor: 'var(--dd-bg-card)',
@@ -247,6 +248,7 @@ function isStaticTableRow() {
         <div>
           <div class="dd-text-label dd-text-muted mb-1.5">{{ t('configView.general.webhookApi.example') }}</div>
           <pre
+            tabindex="0"
             class="px-3 py-2 dd-text-code dd-rounded overflow-x-auto"
             :style="{
               backgroundColor: 'var(--dd-bg-inset)',
@@ -279,6 +281,7 @@ function isStaticTableRow() {
           </div>
           <ToggleSwitch
             data-test="internetless-mode-toggle"
+            :aria-label="t('configView.general.network.internetlessMode.label')"
             :model-value="props.internetlessMode"
             :disabled="props.settingsLoading"
             @update:model-value="emit('toggle-internetless-mode')"

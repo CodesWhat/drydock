@@ -339,7 +339,8 @@ onMounted(async () => {
           </div>
         </template>
         <template #empty>
-          <EmptyState icon="registries"
+          <EmptyState v-if="!error"
+                      icon="registries"
                       :message="t('registriesView.emptyFiltered')"
                       :show-clear="activeFilterCount > 0"
                       @clear="searchQuery = ''" />

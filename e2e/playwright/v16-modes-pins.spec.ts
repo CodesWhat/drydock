@@ -158,7 +158,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const notifyPanel = page.locator('[data-test="update-status-panel"]');
     await expect(notifyPanel).toHaveAttribute('data-state', 'notify');
     await expect(notifyPanel.locator('[data-test="update-status-summary"]')).toHaveText(
-      "Notifications only — Drydock won't apply updates.",
+      "Notifications only. Drydock won't apply updates.",
     );
     await expect(notifyPanel.locator('[data-test="update-status-manual-cta"]')).toBeDisabled();
 
@@ -168,7 +168,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const autoPanel = page.locator('[data-test="update-status-panel"]');
     await expect(autoPanel).toHaveAttribute('data-state', 'ready');
     await expect(autoPanel.locator('[data-test="update-status-summary"]')).toHaveText(
-      'Update available — eligible for automatic dispatch.',
+      'Update available, eligible for automatic dispatch.',
     );
     await expect(autoPanel.locator('[data-test="update-status-manual-cta"]')).toBeEnabled();
 

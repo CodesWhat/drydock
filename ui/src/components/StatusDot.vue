@@ -41,6 +41,6 @@ const resolvedColor = computed(() => {
   <span
     :class="['rounded-full shrink-0 inline-block', sizeClass[props.size], props.pulse && 'animate-pulse']"
     :style="{ backgroundColor: resolvedColor }"
-    role="presentation"
+    :role="$attrs['aria-label'] ? 'img' : 'presentation'"
   />
 </template>

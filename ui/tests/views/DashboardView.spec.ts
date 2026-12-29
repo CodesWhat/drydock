@@ -950,6 +950,7 @@ describe('DashboardView', () => {
 
       expect(containersCard?.text()).toContain('2 running');
       expect(containersCard?.text()).toContain('1 stopped');
+      expect(containersCard?.attributes('aria-label')).toContain('1 stopped');
     });
 
     it('computes updates available count', async () => {
@@ -1598,7 +1599,7 @@ describe('DashboardView', () => {
       const resourceWidget = wrapper.find('[data-widget-id="resource-usage"]');
       expect(resourceWidget.text()).toContain('Resource usage');
       expect(resourceWidget.text()).toContain('Top CPU');
-      expect(resourceWidget.text()).toContain('Top Memory');
+      expect(resourceWidget.text()).toContain('Top memory');
       expect(resourceWidget.text()).toContain('db');
       expect(resourceWidget.text()).toContain('web');
       expect(resourceWidget.text()).toContain('55.0%');

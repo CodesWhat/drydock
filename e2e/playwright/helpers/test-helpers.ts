@@ -143,9 +143,9 @@ async function clickSidebarNavItem(page: Page, label: string): Promise<void> {
   await dismissAnnouncementBanners(page);
   const groups: Record<string, string[]> = {
     Inventory: ['Containers', 'Images', 'Registries'],
-    Fleet: ['Fleet Health', 'Hosts', 'Agents'],
+    Fleet: ['Fleet health', 'Hosts', 'Agents'],
     Automation: ['Watchers', 'Triggers', 'Notifications'],
-    Activity: ['Audit', 'Outbox', 'System Logs'],
+    Activity: ['Audit', 'Outbox', 'System logs'],
   };
   const group = Object.keys(groups).find((name) => groups[name].includes(label));
   const item = page.locator('aside nav').getByRole('button', { name: group ?? label, exact: true });
