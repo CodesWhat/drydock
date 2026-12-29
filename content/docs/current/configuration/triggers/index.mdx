@@ -182,7 +182,7 @@ These start a CI run and use the `DD_NOTIFICATION_*` prefix.
 - [**WhatsApp**](/docs/configuration/triggers/whatsapp) -- WhatsApp Cloud API message
 - [**XMPP**](/docs/configuration/triggers/xmpp) -- XMPP chat message
 
-<Callout type="info">Notification triggers that send over HTTP fail on a redirect that would drop the message (`301`, `302` or `303` in answer to a `POST`). Set the URL to its final address. `307` and `308` redirects are followed. The [`http`](/docs/configuration/triggers/http) trigger follows no redirects, and Slack and Pushover use their own client libraries, which don't follow them either. Rocket.Chat, Gotify, Bark, Prowl, Apprise and PagerDuty also fail on any redirect to another host, or from HTTPS to HTTP, because the request carries a credential.</Callout>
+<Callout type="info">Notification triggers that send over HTTP fail on a redirect that would drop the message (`301`, `302` or `303` in answer to a `POST`). Set the URL to its final address. `307` and `308` redirects are followed. The [`http`](/docs/configuration/triggers/http) trigger follows no redirects, and Slack and Pushover use their own client libraries, which don't follow them either. Rocket.Chat, Gotify, Bark, Prowl, Apprise and PagerDuty also fail on any redirect to another host, or from HTTPS to HTTP, because the request carries a credential. Drydock adds the path itself for Rocket.Chat (`/api/v1/chat.postMessage`), Gotify (`/message`), Bark (`/push`) and Apprise (`/notify`), so leave that part out of the URL. PagerDuty's address is fixed, so a redirect there has to be removed from your network or proxy.</Callout>
 
 ## Common trigger configuration
 
