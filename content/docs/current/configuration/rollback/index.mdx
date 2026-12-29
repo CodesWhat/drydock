@@ -113,6 +113,8 @@ A rollback, whether automatic or from the manual rollback action, remembers the 
 
 Rollbacks take the same per-container lock updates do, so a rollback never runs at the same time as an update of that container. Starting an update, or a manual rollback, cancels any health or liveness watch still running for that container. An operator stopping the container by hand during a watch window still counts as an exit and triggers the rollback, the same as before.
 
+When Drydock recreates a watched container because a container it shares a namespace or volumes with was updated or rolled back, the watch moves to the new container for the rest of its window.
+
 Each rollback is recorded as an operation, so container state alerts don't report the stop and restart Drydock does for it.
 
 ### Rollback notifications

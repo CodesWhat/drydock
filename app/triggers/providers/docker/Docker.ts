@@ -107,7 +107,11 @@ import {
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
-import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import {
+  cancelRollbackMonitor,
+  markContainerRecreating,
+  notifyContainerRecreated,
+} from './rollback-monitor-registry.js';
 import {
   clearUpdateRollback,
   getRollbackCandidateTarget,
@@ -1919,6 +1923,7 @@ class Docker<
     logContainer,
     { container, record, restored }: SharerFollowUp<any> = {},
   ): Promise<string[]> {
+    const recreating = new Map<string, () => void>();
     const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
@@ -1929,9 +1934,25 @@ class Docker<
       onReplaced: (oldId, newId) => {
         const replaced = replacedContainerIds.get(dockerApi) ?? new Map<string, string>();
         replacedContainerIds.set(dockerApi, replaced.set(oldId, newId));
+        notifyContainerRecreated(oldId, newId);
+        // Only now: a monitor has to be on the new id before the old one reads as gone.
+        recreating.get(oldId)?.();
       },
-      recreateDependent: (dependentSpec, hostConfig) =>
-        this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
+      recreateDependent: async (dependentSpec, hostConfig) => {
+        const done = markContainerRecreating(dependentSpec.Id);
+        recreating.set(dependentSpec.Id, done);
+        try {
+          return await this.recreateSharedNamespaceDependent(
+            dockerApi,
+            dependentSpec,
+            hostConfig,
+            logContainer,
+          );
+        } catch (error: unknown) {
+          done();
+          throw error;
+        }
+      },
     });
     const problems = [
       failures.length > 0

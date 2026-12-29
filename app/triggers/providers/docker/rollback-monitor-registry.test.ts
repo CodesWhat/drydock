@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   cancelRollbackMonitor,
+  isContainerRecreating,
   isRollbackMonitorActive,
+  markContainerRecreating,
+  notifyContainerRecreated,
+  onContainerRecreated,
   registerRollbackMonitor,
 } from './rollback-monitor-registry.js';
 
@@ -77,4 +81,33 @@ describe('rollback monitor registry', () => {
       expect(cancelRollbackMonitor(container)).toBe(false);
     });
   });
+});
+
+describe('recreated containers', () => {
+  test('are told to every listener until it stops listening', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const stopFirst = onContainerRecreated(first);
+    const stopSecond = onContainerRecreated(second);
+
+    notifyContainerRecreated('old-id', 'new-id');
+    stopFirst();
+    notifyContainerRecreated('new-id', 'newer-id');
+    stopSecond();
+
+    expect(first.mock.calls).toEqual([['old-id', 'new-id']]);
+    expect(second.mock.calls).toEqual([
+      ['old-id', 'new-id'],
+      ['new-id', 'newer-id'],
+    ]);
+  });
+});
+
+test('a container is being recreated until the mark is cleared', () => {
+  const done = markContainerRecreating('old-id');
+
+  expect(isContainerRecreating('old-id')).toBe(true);
+  expect(isContainerRecreating('other-id')).toBe(false);
+  done();
+  expect(isContainerRecreating('old-id')).toBe(false);
 });
