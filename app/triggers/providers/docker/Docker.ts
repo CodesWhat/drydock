@@ -102,13 +102,16 @@ import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
-import type { SelfContainerProbe } from './SelfContainerIdentity.js';
+import { isDrydockImageReference, type SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
 import {
   pickHelperAccessSpec,
   RetainSelfUpdateLifecycleError,
 } from './SelfUpdateTransitionShared.js';
-import { recreateSharedNamespaceDependents } from './SharedNamespaceDependents.js';
+import {
+  recreateSharedNamespaceDependents,
+  restartSharedNamespaceSharers,
+} from './SharedNamespaceDependents.js';
 import {
   markSelfUpdateOperationFailed as markSelfUpdateOperationFailedFromStore,
   markSelfUpdateOperationSkipped as markSelfUpdateOperationSkippedFromStore,
@@ -271,14 +274,6 @@ function readControllerHelperSettings(inspected: ControllerInspect): ControllerH
     ...(helperImage ? { helperImage } : {}),
     ...(controllerSpec ? { controllerSpec } : {}),
   };
-}
-
-function isDrydockImageReference(reference: unknown): boolean {
-  if (typeof reference !== 'string') {
-    return false;
-  }
-  const { path } = parse(reference);
-  return path === 'drydock' || path?.endsWith('/drydock') === true;
 }
 
 /**
@@ -471,6 +466,7 @@ const CONTAINER_UPDATE_ORCHESTRATOR_METHODS = [
   'pullImage',
   'cloneContainer',
   'recreateSharedNamespaceDependents',
+  'restartSharedNamespaceSharers',
   'isContainerNotFoundError',
   'recordRollbackTelemetry',
   'hasHealthcheckConfigured',
@@ -1879,6 +1875,35 @@ class Docker<
   }
 
   /**
+   * Restart the containers that share a namespace of a container that was
+   * stopped and started again under the same id, and record an error audit
+   * entry on the owner for any that did not come back.
+   */
+  async restartSharedNamespaceSharers(
+    dockerApi,
+    ownerId,
+    containerName,
+    logContainer,
+    container?,
+  ): Promise<string[]> {
+    const failures = await restartSharedNamespaceSharers({
+      dockerApi,
+      ownerId,
+      containerName,
+      logContainer,
+    });
+    if (failures.length > 0 && container?.image) {
+      this.recordAudit(
+        'container-update',
+        container,
+        'error',
+        `Restored ${containerName}, but containers sharing its namespace were not all restarted: ${failures.join('; ')}`,
+      );
+    }
+    return failures;
+  }
+
+  /**
    * The image to recreate a borrower from: the image it is running now, not
    * whatever its tag points at today. The tag is kept when it still names the
    * running image so the container keeps its readable reference; when the tag
@@ -1924,6 +1949,8 @@ class Docker<
     const oldContainer = dockerApi.getContainer(dependentSpec.Id);
     const image = await this.resolveRunningImageReference(dockerApi, dependentSpec);
     const wasRunning = dependentSpec.State?.Running === true;
+    // Stopping its owner can have killed it already, so there is nothing to stop.
+    const startOnly = !wasRunning && dependentSpec.startAfterRecreate === true;
 
     logContainer.info(`Rename container ${dependentName} to ${tempName}`);
     await oldContainer.rename({ name: tempName });
@@ -1942,7 +1969,11 @@ class Docker<
       await Docker.prototype.recreateContainer.call(
         this,
         dockerApi,
-        { ...dependentSpec, HostConfig: hostConfig },
+        {
+          ...dependentSpec,
+          HostConfig: hostConfig,
+          ...(startOnly ? { State: { ...dependentSpec.State, Running: true } } : {}),
+        },
         image,
         { name: dependentName },
         logContainer,

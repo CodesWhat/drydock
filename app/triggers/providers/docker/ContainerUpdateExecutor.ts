@@ -36,7 +36,10 @@ import { readWithDeadline } from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
-import { assertNoSharedNamespaceDependents } from './SharedNamespaceDependents.js';
+import {
+  assertNoSharedNamespaceDependents,
+  recordSharedNamespaceSharers,
+} from './SharedNamespaceDependents.js';
 import type { PostPullHookOptions } from './UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from './update-runtime-context.js';
 
@@ -508,6 +511,14 @@ type ContainerUpdateExecutorDependencies = {
     logContainer: ContainerUpdateLogger,
     container?: unknown,
   ) => Promise<string[] | undefined>;
+  /** Optional for the same reason. */
+  restartSharedNamespaceSharers?: (
+    dockerApi: DockerApiLike,
+    ownerId: string,
+    containerName: string,
+    logContainer: ContainerUpdateLogger,
+    container?: unknown,
+  ) => Promise<string[]>;
   getCloneRuntimeConfigOptions: (
     dockerApi: DockerApiLike,
     currentContainerSpec: ContainerSpecLike,
@@ -669,6 +680,8 @@ class ContainerUpdateExecutor {
   bindPulledImageIdentity?: ContainerUpdateExecutorDependencies['bindPulledImageIdentity'];
 
   recreateSharedNamespaceDependents?: ContainerUpdateExecutorDependencies['recreateSharedNamespaceDependents'];
+
+  restartSharedNamespaceSharers?: ContainerUpdateExecutorDependencies['restartSharedNamespaceSharers'];
 
   hasHealthcheckConfigured: ContainerUpdateExecutorDependencies['hasHealthcheckConfigured'];
 
@@ -1336,11 +1349,26 @@ class ContainerUpdateExecutor {
       this.recordFailedRestore(context, getErrorMessage(error));
       return undefined;
     }
-    this.recordRestored(context, cause);
+    // A local build recreation never restarts a container outside its selection.
+    const sharerFailures =
+      pending.oldContainerWasRunning && !(pending.targetImage && IMAGE_ID.test(pending.targetImage))
+        ? await this.restartSharedNamespaceSharersBestEffort(
+            dockerApi,
+            oldId,
+            pending.oldName!,
+            logContainer,
+            context.container,
+          )
+        : undefined;
+    this.recordRestored(context, cause, sharerFailures);
     return 'restored';
   }
 
-  private recordRestored({ pending, container }: RecoveryContext, cause?: string): void {
+  private recordRestored(
+    { pending, container }: RecoveryContext,
+    cause?: string,
+    sharerFailures?: string,
+  ): void {
     this.announceDeferredHealthGateRestore(
       pending,
       container,
@@ -1351,6 +1379,11 @@ class ContainerUpdateExecutor {
       status: 'rolled-back',
       phase: 'recovered-rollback',
       ...(cause && !pending.lastError ? { lastError: cause } : {}),
+      ...(sharerFailures
+        ? {
+            lastError: [pending.lastError ?? cause, sharerFailures].filter(Boolean).join('; '),
+          }
+        : {}),
       recoveredAt: new Date().toISOString(),
     });
     // An image ID target is a local build. Its rollback says nothing about the registry
@@ -1929,6 +1962,11 @@ class ContainerUpdateExecutor {
 
       updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
 
+      // Read while the old container is untouched. A build recreation refuses sharers.
+      if (!builtImage) {
+        await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, logContainer);
+      }
+
       logContainer.info(`Rename container ${oldName} to ${tempName}`);
       await currentContainer.rename({ name: tempName });
       updateOperationStore.updateOperation(operation.id, { phase: 'renamed' });
@@ -2263,6 +2301,34 @@ class ContainerUpdateExecutor {
     }
   }
 
+  /** Returns what to record on the operation when a sharer did not come back. */
+  private async restartSharedNamespaceSharersBestEffort(
+    dockerApi: DockerApiLike,
+    ownerId: string,
+    containerName: string,
+    logContainer: ContainerUpdateLogger,
+    container: ContainerForUpdate,
+  ): Promise<string | undefined> {
+    try {
+      const failures = await this.restartSharedNamespaceSharers?.(
+        dockerApi,
+        ownerId,
+        containerName,
+        logContainer,
+        container,
+      );
+      return failures && failures.length > 0
+        ? `dependents_restart_failed: ${failures.join('; ')}`
+        : undefined;
+    } catch (error: unknown) {
+      // The restore is done either way; its outcome must not change here.
+      logContainer.warn(
+        `Unable to restart containers sharing the namespace of ${containerName} (${getErrorMessage(error)})`,
+      );
+      return undefined;
+    }
+  }
+
   private markOperationSucceeded(operationId: string) {
     updateOperationStore.markOperationTerminal(operationId, {
       status: 'succeeded',
@@ -2318,6 +2384,21 @@ class ContainerUpdateExecutor {
         (restored === 'failed' && isConnectionError(error)));
     const rollbackSucceeded = !shouldDeferReconciliation && restored === 'restored';
 
+    // The old container keeps its id but has new namespaces once it was stopped.
+    const sharerFailures =
+      rollbackSucceeded &&
+      !preparedExecution.builtImage &&
+      preparedExecution.wasRunning &&
+      attemptState.oldContainerStopAttempted
+        ? await this.restartSharedNamespaceSharersBestEffort(
+            preparedExecution.dockerApi,
+            preparedExecution.currentContainerSpec.Id,
+            preparedExecution.oldName,
+            logContainer,
+            container,
+          )
+        : undefined;
+
     if (shouldDeferReconciliation) {
       updateOperationStore.updateOperation(preparedExecution.operationId, {
         status: 'in-progress',
@@ -2338,7 +2419,7 @@ class ContainerUpdateExecutor {
         phase: 'rolled-back',
         oldContainerStopped: attemptState.oldContainerStopped,
         rollbackReason: attemptState.failureReason,
-        lastError: getErrorMessage(error),
+        lastError: [getErrorMessage(error), sharerFailures].filter(Boolean).join('; '),
       });
       if (!preparedExecution.builtImage) {
         this.persistRollbackState?.(container.id, 'rolled-back', {

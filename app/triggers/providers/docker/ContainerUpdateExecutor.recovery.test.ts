@@ -1866,3 +1866,66 @@ describe('forward recovery and containers sharing the namespace', () => {
     expect(executor.recreateSharedNamespaceDependents).not.toHaveBeenCalled();
   });
 });
+
+describe('a restore during recovery and containers sharing the namespace', () => {
+  const restoring = (failures: string[] = []) =>
+    createExecutor({
+      restartSharedNamespaceSharers: vi.fn().mockResolvedValue(failures),
+    });
+  const onlyTheOldContainer = () => createDaemon(oldContainer());
+
+  test('restarts them once the previous container is back', async () => {
+    const daemon = onlyTheOldContainer();
+    const executor = restoring();
+
+    await reconcile(daemon, pendingOperation({ phase: 'old-stopped' }), executor);
+
+    expect(executor.restartSharedNamespaceSharers).toHaveBeenCalledWith(
+      daemon,
+      'old-id',
+      'web',
+      expect.anything(),
+      container,
+    );
+    expect(terminalPatch()).toMatchObject({ status: 'rolled-back' });
+    expect(terminalPatch()).not.toHaveProperty('lastError');
+  });
+
+  test('records the ones that did not restart', async () => {
+    await reconcile(
+      onlyTheOldContainer(),
+      pendingOperation({ phase: 'old-stopped', lastError: 'unhealthy' }),
+      restoring(['Unable to restart app (x)']),
+    );
+
+    expect(terminalPatch()).toMatchObject({
+      status: 'rolled-back',
+      lastError: 'unhealthy; dependents_restart_failed: Unable to restart app (x)',
+    });
+  });
+
+  test('records them alone when the update left no error of its own', async () => {
+    await reconcile(
+      onlyTheOldContainer(),
+      pendingOperation({ phase: 'old-stopped' }),
+      restoring(['Unable to restart app (x)']),
+    );
+
+    expect(terminalPatch().lastError).toBe('dependents_restart_failed: Unable to restart app (x)');
+  });
+
+  test.each([
+    ['the container was stopped', { oldContainerWasRunning: false }],
+    ['the target was a local build', { targetImage: `sha256:${'a'.repeat(64)}` }],
+  ])('does not restart them when %s', async (_name, pending) => {
+    const executor = restoring();
+
+    await reconcile(
+      onlyTheOldContainer(),
+      pendingOperation({ phase: 'old-stopped', ...pending }),
+      executor,
+    );
+
+    expect(executor.restartSharedNamespaceSharers).not.toHaveBeenCalled();
+  });
+});

@@ -437,6 +437,47 @@ describe('HealthMonitor', () => {
     abortController.abort();
   });
 
+  test('should read shared-namespace containers before it stops the container', async () => {
+    var log = createMockLog();
+    var triggerInstance = createMockTriggerInstance();
+    var dockerApi = createMockDockerApi({
+      State: { Running: true, Health: { Status: 'unhealthy' } },
+    });
+    var listContainers = vi.fn().mockResolvedValue([]);
+    dockerApi.listContainers = listContainers;
+    mockGetBackupsByName.mockReturnValue([
+      {
+        id: 'backup-1',
+        containerId: 'container-123',
+        containerName: 'test-container',
+        imageName: 'registry/test-image',
+        imageTag: '1.0.0',
+        timestamp: new Date().toISOString(),
+        triggerName: 'docker.update',
+      },
+    ]);
+
+    var abortController = startHealthMonitor({
+      dockerApi,
+      container: createMonitoredContainer(),
+      containerId: 'container-123',
+      containerName: 'test-container',
+      backupImageTag: '2.0.0',
+      backupScope: { containerName: 'test-container' },
+      window: 300000,
+      interval: 10000,
+      triggerInstance,
+      log,
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(listContainers.mock.invocationCallOrder[0]).toBeLessThan(
+      triggerInstance.stopAndRemoveContainer.mock.invocationCallOrder[0],
+    );
+
+    abortController.abort();
+  });
+
   test('should create audit entry on successful auto-rollback', async () => {
     var log = createMockLog();
     var triggerInstance = createMockTriggerInstance();

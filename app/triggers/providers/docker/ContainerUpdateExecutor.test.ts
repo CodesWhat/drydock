@@ -2226,6 +2226,87 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
+  describe('containers sharing a namespace when the update is rolled back', () => {
+    function setup(executorOverrides = {}) {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({ State: { Running: true } }),
+      });
+      context.dockerApi.listContainers = vi.fn().mockResolvedValue([]);
+      const restartSharedNamespaceSharers = vi.fn().mockResolvedValue([]);
+      const executor = createExecutor({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi.fn().mockRejectedValue(new Error('unhealthy')),
+        restartSharedNamespaceSharers,
+        ...executorOverrides,
+      });
+      context.currentContainer.start = vi.fn().mockResolvedValue(undefined);
+      const log = createLog();
+      return {
+        context,
+        executor,
+        restart: restartSharedNamespaceSharers,
+        execute: () => executor.execute(context, createContainer(), log),
+      };
+    }
+
+    test('reads the sharers before the old container is touched', async () => {
+      const harness = setup();
+
+      await expect(harness.execute()).rejects.toThrow('unhealthy');
+
+      expect(harness.context.dockerApi.listContainers.mock.invocationCallOrder[0]).toBeLessThan(
+        harness.context.currentContainer.rename.mock.invocationCallOrder[0],
+      );
+    });
+
+    test('restarts them once the old container is back, and records what failed', async () => {
+      const harness = setup({
+        restartSharedNamespaceSharers: vi.fn().mockResolvedValue(['Unable to restart app (x)']),
+      });
+
+      await expect(harness.execute()).rejects.toThrow('unhealthy');
+
+      expect(harness.executor.restartSharedNamespaceSharers).toHaveBeenCalledWith(
+        harness.context.dockerApi,
+        'old-container-id',
+        'web',
+        expect.anything(),
+        expect.objectContaining({ name: 'web' }),
+      );
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({
+          status: 'rolled-back',
+          lastError: 'unhealthy; dependents_restart_failed: Unable to restart app (x)',
+        }),
+      );
+    });
+
+    test('keeps the rollback outcome when restarting them throws', async () => {
+      const harness = setup({
+        restartSharedNamespaceSharers: vi.fn().mockRejectedValue(new Error('boom')),
+      });
+
+      await expect(harness.execute()).rejects.toThrow('unhealthy');
+
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({ status: 'rolled-back', lastError: 'unhealthy' }),
+      );
+    });
+
+    test('leaves them alone when the old container was never stopped', async () => {
+      const harness = setup({
+        createContainer: vi.fn().mockRejectedValue(new Error('create failed')),
+      });
+
+      await expect(harness.execute()).rejects.toThrow('create failed');
+
+      expect(harness.restart).not.toHaveBeenCalled();
+    });
+  });
+
   describe('health gate decided by the replacement', () => {
     function setup({ oldHealthcheck, replacement, running = true, executorOverrides = {} }) {
       const context = createContext({

@@ -821,10 +821,11 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { Id: 'old-id', State: { Running: true } };
+      const mockContainerSpec = { Id: 'old-id', Name: '/nginx', State: { Running: true } };
+      const listContainers = vi.fn().mockResolvedValue([]);
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -845,15 +846,20 @@ describe('Backup Router', () => {
         containerName: 'nginx',
         containerIdentityKey: '::local::nginx',
       });
+      const dockerApi = { listContainers };
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        dockerApi,
         {},
         'library/nginx:1.24@sha256:old',
         expect.anything(),
       );
       expect(mockTrigger.stopAndRemoveContainer).toHaveBeenCalled();
+      // The containers sharing its namespace are read while it is still up.
+      expect(listContainers.mock.invocationCallOrder[0]).toBeLessThan(
+        mockTrigger.stopAndRemoveContainer.mock.invocationCallOrder[0],
+      );
       expect(mockTrigger.recreateContainer).toHaveBeenCalledWith(
-        {},
+        dockerApi,
         mockContainerSpec,
         'library/nginx:1.24@sha256:old',
         container,
@@ -862,7 +868,7 @@ describe('Backup Router', () => {
         undefined,
       );
       expect(mockTrigger.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
-        {},
+        dockerApi,
         mockContainerSpec.Id,
         'nginx',
         expect.anything(),

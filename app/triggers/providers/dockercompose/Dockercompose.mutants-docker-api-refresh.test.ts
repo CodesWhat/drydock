@@ -1065,4 +1065,56 @@ describe('Dockercompose post_start hooks and restored containers', () => {
       lastError: message,
     });
   });
+
+  test.each([
+    ['the update', false],
+    ['a restore', true],
+  ])('starts a PID sharer that the stop killed, after %s', async (_name, createFails) => {
+    const running = {
+      Id: 'old',
+      Name: '/nginx',
+      State: { Running: true },
+      HostConfig: {},
+      Config: { Image: 'nginx:1.0.0' },
+      NetworkSettings: { Networks: {} },
+    };
+    const owner = makeDockerContainerHandle();
+    owner.inspect.mockResolvedValue(running);
+    let ownerStopped = false;
+    const sharerHandle = {
+      inspect: vi.fn(async () => ({
+        Id: 'sharer',
+        Name: '/sharer',
+        State: { Running: !ownerStopped, ExitCode: ownerStopped ? 137 : 0 },
+        HostConfig: { PidMode: 'container:old' },
+      })),
+    };
+    mockDockerApi.listContainers.mockResolvedValue([{ Id: 'sharer' }]);
+    mockDockerApi.getContainer.mockImplementation((id: string) =>
+      id === 'sharer' ? sharerHandle : owner,
+    );
+    vi.mocked(trigger.stopContainer).mockImplementation(async () => {
+      ownerStopped = true;
+    });
+    const create = vi.spyOn(trigger, 'createContainer');
+    if (createFails) {
+      create.mockRejectedValueOnce(new Error('create failed'));
+    }
+    create.mockResolvedValue(
+      candidateInspecting(vi.fn().mockResolvedValue({ State: { Running: true } })) as never,
+    );
+    vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue(undefined);
+    const recreate = vi
+      .spyOn(trigger, 'recreateSharedNamespaceDependent')
+      .mockResolvedValue(undefined);
+
+    await update().catch((error) => error);
+
+    expect(recreate).toHaveBeenCalledWith(
+      mockDockerApi,
+      expect.objectContaining({ Name: '/sharer', startAfterRecreate: true }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
 });

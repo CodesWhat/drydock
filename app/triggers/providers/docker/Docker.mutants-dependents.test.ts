@@ -7,9 +7,11 @@ import {
 } from './Docker.test.helpers.js';
 
 const mockRecreateDependents = vi.hoisted(() => vi.fn());
+const mockRestartSharers = vi.hoisted(() => vi.fn());
 vi.mock('./SharedNamespaceDependents.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./SharedNamespaceDependents.js')>()),
   recreateSharedNamespaceDependents: (...args: unknown[]) => mockRecreateDependents(...args),
+  restartSharedNamespaceSharers: (...args: unknown[]) => mockRestartSharers(...args),
 }));
 
 registerCommonDockerBeforeEach();
@@ -104,6 +106,53 @@ describe('recreateSharedNamespaceDependents', () => {
       { NetworkMode: 'x' },
       logContainer,
     );
+  });
+});
+
+describe('restartSharedNamespaceSharers', () => {
+  test('returns what did not restart and records it against the owner', async () => {
+    mockRestartSharers.mockResolvedValue(['Unable to restart db (boom)']);
+    const logContainer = logs();
+
+    await expect(
+      docker.restartSharedNamespaceSharers(
+        {},
+        'old-id',
+        'web',
+        logContainer,
+        createTriggerContainer(),
+      ),
+    ).resolves.toEqual(['Unable to restart db (boom)']);
+
+    expect(mockRestartSharers).toHaveBeenCalledWith({
+      dockerApi: {},
+      ownerId: 'old-id',
+      containerName: 'web',
+      logContainer,
+    });
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'container-update',
+        status: 'error',
+        details:
+          'Restored web, but containers sharing its namespace were not all restarted: Unable to restart db (boom)',
+      }),
+    );
+  });
+
+  test('records nothing when they all came back, or the owner is unknown', async () => {
+    mockRestartSharers.mockResolvedValue([]);
+    await docker.restartSharedNamespaceSharers(
+      {},
+      'old-id',
+      'web',
+      logs(),
+      createTriggerContainer(),
+    );
+    mockRestartSharers.mockResolvedValue(['x']);
+    await docker.restartSharedNamespaceSharers({}, 'old-id', 'web', logs());
+
+    expect(mockInsertAudit).not.toHaveBeenCalled();
   });
 });
 
@@ -263,5 +312,29 @@ describe('recreateSharedNamespaceDependent', () => {
       'Unable to restore dep after a failed recreate (rename failed)',
     );
     expect(oldContainer.start).not.toHaveBeenCalled();
+  });
+
+  test('starts an exited sharer that was running before, without stopping it again', async () => {
+    const { dockerApi, dependentSpec, oldContainer } = setup({ State: { Running: false } });
+    const stop = vi.spyOn(docker, 'stopContainer').mockResolvedValue(undefined);
+    const recreate = vi.spyOn(dockerPrototype, 'recreateContainer').mockResolvedValue();
+    vi.spyOn(docker, 'removeContainer').mockResolvedValue(undefined);
+
+    await docker.recreateSharedNamespaceDependent(
+      dockerApi,
+      { ...dependentSpec, startAfterRecreate: true },
+      {},
+      logs(),
+    );
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(oldContainer.start).not.toHaveBeenCalled();
+    expect(recreate).toHaveBeenCalledWith(
+      dockerApi,
+      expect.objectContaining({ State: { Running: true } }),
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 });

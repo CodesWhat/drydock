@@ -20,6 +20,7 @@ import {
   getRollbackCandidateTarget,
   recordUpdateRollback,
 } from '../triggers/providers/docker/rollback-state.js';
+import { recordSharedNamespaceSharers } from '../triggers/providers/docker/SharedNamespaceDependents.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import {
   createContainerBackupScope,
@@ -251,6 +252,7 @@ async function rollbackContainer(req: Request, res: Response) {
           reason: 'manual-rollback',
         });
 
+        await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
           currentContainer,

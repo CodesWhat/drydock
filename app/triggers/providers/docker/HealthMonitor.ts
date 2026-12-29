@@ -14,6 +14,7 @@ import {
 import { announceRollbackOutcome } from './rollback-events.js';
 import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
+import { recordSharedNamespaceSharers } from './SharedNamespaceDependents.js';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -404,6 +405,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
       toVersion: latestBackup.imageTag,
       reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
     });
+    await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
     const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
       currentContainer,
       currentContainerSpec,

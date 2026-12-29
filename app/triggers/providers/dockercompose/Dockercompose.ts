@@ -43,6 +43,7 @@ import Docker, {
 } from '../docker/Docker.js';
 import { isDockerReadTimeout, readWithDeadline } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
+import { recordSharedNamespaceSharers } from '../docker/SharedNamespaceDependents.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
@@ -5309,6 +5310,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       container,
       logContainer,
     );
+
+    // The stop kills whatever shares the PID namespace, so read the sharers first.
+    // The recreate after this refresh, or after a restore, starts them again.
+    await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, logContainer);
 
     // Intentionally bypass Dockercompose.stopAndRemoveContainer() no-op: this
     // internal Engine API refresh path must perform the real stop/remove.
