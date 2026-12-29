@@ -80,6 +80,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - With the no-worse-than-current gate on and digest watching off, a blocked running image can now be updated to a newer tag that is no worse. Before, the update stayed held because the new tag had no digest to tie its scan to.
 - An update that the no-worse-than-current gate refuses because the running image has no current scan, such as right after a rollback, now says to scan the container and update again.
 - A manual rollback now blocks the version you rolled back from, not a newer version that was already waiting.
+- A manual rollback is refused with `409` if an update replaces the container while the rollback is being prepared, instead of removing the version that was just installed.
 - A successful Docker Compose update now clears the "last update rolled back" record, as the Docker action does.
 - Checking one container while the registry rate limits its tag list now still checks the digest of a `latest` or untagged image instead of showing an error.
 - A tag suggestion found by rechecking a container, or by checking all containers, is now kept. The next scheduled check used to bring back the old one for up to a day.

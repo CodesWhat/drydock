@@ -623,7 +623,7 @@ describe('scan input names', () => {
     const NOW = Date.parse('2026-12-14T12:00:00Z');
     const HOUR = 60 * 60 * 1000;
 
-    test('force-removes a stale container together with its anonymous volumes', async () => {
+    test('removes a stale container together with its anonymous volumes', async () => {
       const { backend, client } = createStageBackend();
       const remove = vi.fn(async () => undefined);
       client.listContainers.mockResolvedValueOnce([
@@ -639,7 +639,7 @@ describe('scan input names', () => {
         containers: 1,
         volumes: 0,
       });
-      expect(remove).toHaveBeenCalledWith({ force: true, v: true });
+      expect(remove).toHaveBeenCalledWith({ force: false, v: true });
     });
 
     test('keeps a container and a volume that are exactly as old as the threshold', async () => {

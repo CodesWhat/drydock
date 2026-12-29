@@ -469,20 +469,24 @@ export function computeUpdateEligibility(
   // container was rolled back and the candidate image target is unchanged. This prevents
   // the user from immediately re-triggering the same broken update.
   //
-  // The record names the undone version by digest, or by tag when it had no
-  // usable digest; a tag only matches a tag update, so a rolled-back `latest`
-  // doesn't block every later digest. A different candidate target (e.g. a
+  // Digests decide when the record and the candidate both have one, so the same
+  // image under a new tag stays blocked and a repaired tag doesn't. Otherwise the
+  // tag does, and only for a tag update, so a rolled-back `latest` doesn't block
+  // every later digest. A different candidate target (e.g. a
   // newer release) is never blocked. The operator can also opt out via
   // dd.update.rollback-gate=off.
   if (container.updateRollback) {
-    const { targetDigest } = container.updateRollback;
+    const { targetDigest, targetTag } = container.updateRollback;
     const { result, image } = container;
     // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
-    const candidateTarget = result?.digest ?? result?.tag;
-    const rolledBackCandidate =
-      targetDigest === candidateTarget ||
-      targetDigest === result?.indexDigest ||
-      (targetDigest === result?.tag && result?.tag !== image?.tag?.value);
+    const candidateDigests = [result?.digest, result?.indexDigest].filter(Boolean);
+    // A tag cannot contain a colon.
+    const digestsComparable = targetDigest.includes(':') && candidateDigests.length > 0;
+    const undoneTag = targetTag ?? targetDigest;
+    const rolledBackCandidate = digestsComparable
+      ? candidateDigests.includes(targetDigest)
+      : targetDigest === (result?.digest ?? result?.tag) ||
+        (undoneTag === result?.tag && result?.tag !== image?.tag?.value);
     const rollbackGateLabelRaw = container.labels?.['dd.update.rollback-gate'];
     const rollbackGateOff =
       typeof rollbackGateLabelRaw === 'string' &&

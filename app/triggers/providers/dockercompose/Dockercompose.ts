@@ -3113,6 +3113,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       assertAdmittedDigest(container, imageIdentity, false);
       await this.verifySignaturePreUpdate(gateContext, container, logContainer);
       await this.scanAndGatePostPull(gateContext, container, logContainer, {
+        operationId,
         setPhase: (phase) => {
           if (operationId) {
             updateOperationStore.updateOperation(operationId, { phase });
@@ -4138,6 +4139,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     try {
       await this.verifySignaturePreUpdate({ newImage, auth }, container, logContainer);
       await this.scanAndGatePostPull({ newImage, auth }, container, logContainer, {
+        operationId,
         setPhase: (phase) => {
           if (operationId) {
             updateOperationStore.updateOperation(operationId, { phase });

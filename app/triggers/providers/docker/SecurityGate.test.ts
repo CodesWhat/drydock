@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { SharedLocalImage } from '../../../security/scan.js';
 import SecurityGate from './SecurityGate.js';
 
@@ -2836,5 +2836,95 @@ describe('locally built images', () => {
     ).rejects.toMatchObject({ code: 'security-signature-failed' });
 
     expect(harness.updateContainer).not.toHaveBeenCalled();
+  });
+});
+
+describe('an update operation that waits for its scan', () => {
+  const passed = {
+    status: 'passed',
+    summary: { critical: 0, high: 0, medium: 0, low: 0, unknown: 0 },
+    blockingCount: 0,
+    blockSeverities: [],
+  };
+
+  function createWaitingScan(overrides = {}) {
+    const touchOperation = vi.fn();
+    const harness = createGateHarness({ touchOperation, ...overrides });
+    let finish!: (failure?: Error) => void;
+    harness.scanImageForVulnerabilities.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = (failure) => (failure ? reject(failure) : resolve(passed));
+        }),
+    );
+    const log = createLog();
+    const run = (options?: { operationId?: string }) =>
+      harness.gate.scanAndGatePostPull(createContext(), createContainer(), log, options);
+    return { ...harness, touchOperation, log, run, finish: (failure?: Error) => finish(failure) };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('is kept alive until the scan ends', async () => {
+    const waiting = createWaitingScan();
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(waiting.touchOperation.mock.calls).toEqual([['op-1'], ['op-1'], ['op-1']]);
+    waiting.finish();
+    await run;
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(waiting.touchOperation).toHaveBeenCalledTimes(3);
+  });
+
+  test('is left alone once the scan has failed', async () => {
+    const waiting = createWaitingScan();
+    const failed = expect(waiting.run({ operationId: 'op-1' })).rejects.toThrow('no scanner');
+    await vi.advanceTimersByTimeAsync(0);
+
+    waiting.finish(new Error('no scanner'));
+    await failed;
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    expect(waiting.touchOperation).not.toHaveBeenCalled();
+  });
+
+  test('carries on when a refresh fails, and says so', async () => {
+    const waiting = createWaitingScan();
+    waiting.touchOperation.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    waiting.finish();
+
+    await expect(run).resolves.toBeUndefined();
+    expect(waiting.log.warn).toHaveBeenCalledWith(
+      'Unable to refresh update operation op-1 (database is locked)',
+    );
+  });
+
+  test('is nothing to keep alive without an operation', async () => {
+    const waiting = createWaitingScan();
+    const run = waiting.run();
+
+    await vi.advanceTimersByTimeAsync(90_000);
+    waiting.finish();
+    await run;
+
+    expect(waiting.touchOperation).not.toHaveBeenCalled();
+  });
+
+  test('needs no store to run the scan', async () => {
+    const waiting = createWaitingScan({ touchOperation: undefined });
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    waiting.finish();
+
+    await expect(run).resolves.toBeUndefined();
+    expect(waiting.log.warn).not.toHaveBeenCalled();
   });
 });

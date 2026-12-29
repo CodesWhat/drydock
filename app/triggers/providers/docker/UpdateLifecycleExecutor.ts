@@ -106,7 +106,10 @@ type UpdateLifecycleExecutorCallbacks = {
     context: UpdateLifecycleContext,
     container: UpdateLifecycleContainer,
     logger: UpdateLifecycleOperationLogger,
-    options?: { setPhase?: (phase: 'scanning' | 'sbom-generating') => void },
+    options?: {
+      operationId?: string;
+      setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
+    },
   ) => Promise<void>;
   buildHookConfig: (
     container: UpdateLifecycleContainer,
@@ -385,7 +388,9 @@ class UpdateLifecycleExecutor {
         }
         await this.security.verifySignaturePreUpdate(context, container, containerLogger);
         if (binding.skipSecurityGate !== true) {
-          await this.security.scanAndGatePostPull(context, container, containerLogger);
+          await this.security.scanAndGatePostPull(context, container, containerLogger, {
+            operationId: requestedOperationId,
+          });
         }
       } else if (!context.deferSignatureVerification) {
         await this.security.verifySignaturePreUpdate(context, container, containerLogger);
@@ -480,6 +485,7 @@ class UpdateLifecycleExecutor {
             await this.security.verifySignaturePreUpdate(gateContext, container, containerLogger);
           }
           await this.security.scanAndGatePostPull(gateContext, container, containerLogger, {
+            operationId,
             setPhase: (phase) => {
               this.runtimeUpdate.setOperationPhase?.(operationId, phase);
             },

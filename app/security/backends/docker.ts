@@ -20,6 +20,7 @@ const MAX_ARGUMENTS = 256;
 const MAX_ARGUMENT_BYTES = 64 * 1024;
 const MAX_ENVIRONMENT_ENTRIES = 128;
 const DEFAULT_PULL_TIMEOUT_MS = 10 * 60 * 1000;
+const CLEANUP_TIMEOUT_MS = 30_000;
 const PINNED_IMAGE_PATTERN = /^[^\s@]+@sha256:[a-fA-F0-9]{64}$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const VOLUME_CACHE_PATTERN = /^volume:([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$/;
@@ -626,12 +627,24 @@ async function readWorkerLogs(
   return { stdout: collectors.stdoutText(), stderr: collectors.stderrText() };
 }
 
+/**
+ * A clean-up request that never answers must not keep a scan, and with it a scan slot, waiting.
+ * What it leaves behind is removed by the reaper.
+ */
+function limitCleanup(request: Promise<unknown>, what: string): Promise<unknown> {
+  return readWithDeadline(request, what, CLEANUP_TIMEOUT_MS);
+}
+
+function removeWorker(container: DockerScannerContainer): Promise<unknown> {
+  return limitCleanup(container.remove({ force: true, v: true }), 'Removal of a scanner worker');
+}
+
 async function terminateWorker(container: DockerScannerContainer): Promise<void> {
   try {
-    await container.stop({ t: 0 });
+    await limitCleanup(container.stop({ t: 0 }), 'Stop of a scanner worker');
   } catch {
     try {
-      await container.kill();
+      await limitCleanup(container.kill(), 'Kill of a scanner worker');
     } catch {
       // Removal below is the final cleanup attempt.
     }
@@ -947,7 +960,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       cancellation.clear();
       if (container) {
         try {
-          await container.remove({ force: true, v: true });
+          await removeWorker(container);
         } catch {
           // Best-effort cleanup must not hide the scanner result or primary failure.
         }
@@ -968,10 +981,24 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     );
     await Promise.all(
       users.map(({ Id }) =>
-        ignoreNotFound(options.client.getContainer(Id).remove({ force: true, v: true })),
+        ignoreNotFound(
+          limitCleanup(
+            options.client.getContainer(Id).remove({ force: true, v: true }),
+            'Removal of a scanner worker',
+          ),
+        ),
       ),
     );
-    await ignoreNotFound(options.client.getVolume(volumeName).remove({ force: true }));
+    await removeVolume(volumeName, true);
+  }
+
+  async function removeVolume(name: string, force: boolean): Promise<void> {
+    await ignoreNotFound(
+      limitCleanup(
+        options.client.getVolume(name).remove({ force }),
+        'Removal of a scan-input volume',
+      ),
+    );
   }
 
   /**
@@ -1048,7 +1075,9 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       timeout.clear();
       cancellation.clear();
       try {
-        await container?.remove({ force: true, v: true });
+        if (container) {
+          await removeWorker(container);
+        }
         if (!staged) {
           await removeInput(scanId);
         }
@@ -1064,6 +1093,10 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
    * that scan by image reference and so have no `dd.scan-input`) with their anonymous volumes,
    * then `dd.scan-input` volumes. Anything unlabelled or younger is left alone, and one failed
    * removal does not stop the rest.
+   *
+   * Nothing is taken from a running worker: it may belong to another Drydock on the same engine
+   * whose timeouts are longer than this one's. Docker refuses to remove a running container
+   * without force, and a volume a container still mounts; both wait for a later pass.
    */
   async function reapStaleInputs(
     olderThanMs: number,
@@ -1085,7 +1118,12 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
         continue;
       }
       try {
-        await ignoreNotFound(options.client.getContainer(Id).remove({ force: true, v: true }));
+        await ignoreNotFound(
+          limitCleanup(
+            options.client.getContainer(Id).remove({ force: false, v: true }),
+            'Removal of a scanner worker',
+          ),
+        );
         result.containers += 1;
       } catch {
         // Left for the next pass.
@@ -1099,7 +1137,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
         continue;
       }
       try {
-        await removeInput(scanId);
+        await removeVolume(Name, false);
         result.volumes += 1;
       } catch {
         // Left for the next pass.

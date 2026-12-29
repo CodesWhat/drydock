@@ -829,6 +829,36 @@ describe('recovery with both containers', () => {
     }
   });
 
+  test.each([
+    ['restores when a later poll says unhealthy after one went unanswered', 'restored'],
+    ['decides nothing when the last poll went unanswered', 'deferred'],
+  ])('%s', async (_name, expected) => {
+    const answers = expected === 'restored' ? [serverError()] : [undefined, serverError()];
+    const daemon = createDaemon(
+      oldContainer(),
+      replacement({ state: running('starting'), errors: { inspect: [undefined, ...answers] } }),
+    );
+    const waitForContainerHealthy = vi.fn(async (handle) => {
+      await handle.inspect().catch(() => undefined);
+      await handle.inspect().catch(() => undefined);
+      throw new Error('Health gate failed: unhealthy');
+    });
+
+    const { outcome } = await reconcile(
+      daemon,
+      pendingOperation(),
+      createExecutor({ waitForContainerHealthy }),
+    );
+
+    expect(outcome).toBe(expected);
+    if (expected === 'deferred') {
+      expectUntouched(daemon);
+    } else {
+      expectRestored(daemon);
+      expect(terminalPatch().lastError).toBe('Health gate failed: unhealthy');
+    }
+  });
+
   test('never removes a container that took the name while the health gate ran', async () => {
     const daemon = createDaemon(oldContainer(), replacement({ state: running('starting') }));
     const executor = createExecutor({

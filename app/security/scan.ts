@@ -375,6 +375,9 @@ const SCAN_HEARTBEAT_INTERVAL_MS = 30_000;
 
 const logScanHeartbeat = log.child({ component: 'security.scan' });
 
+/** How long a command told to stop has before it is killed, and then to exit. */
+const COMMAND_KILL_GRACE_MS = 5_000;
+
 function runCommand(options: {
   command: string;
   args: string[];
@@ -395,7 +398,10 @@ function runCommand(options: {
     }
 
     let settled = false;
+    let aborted = false;
+    let overdue = false;
     let child: ReturnType<typeof execFile> | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const cleanupAbortListener = () => {
       options.signal?.removeEventListener('abort', handleAbort);
@@ -412,18 +418,32 @@ function runCommand(options: {
         return;
       }
       settled = true;
+      clearTimeout(killTimer);
       stopHeartbeat();
       cleanupAbortListener();
       operation();
     };
+    const abortReason = () =>
+      getAbortReason(options.signal as AbortSignal, 'Security scan aborted');
+    const processTimeoutMessage = () =>
+      `${options.commandName} process timed out after ${options.timeout}ms (configured timeout ${options.reportedTimeout ?? options.timeout}ms)`;
+    // The caller holds a scan slot until this settles, so it waits for the command to exit:
+    // SIGKILL after `delayMs`, and it is given up on if even that doesn't end it.
+    const killAfter = (delayMs: number, giveUp: () => Error) => {
+      clearTimeout(killTimer);
+      killTimer = setTimeout(() => {
+        overdue = true;
+        killTimer = setTimeout(() => settle(() => reject(giveUp())), COMMAND_KILL_GRACE_MS);
+        child?.kill('SIGKILL');
+      }, delayMs);
+    };
     const handleAbort = () => {
-      try {
-        child?.kill('SIGTERM');
-      } finally {
-        settle(() =>
-          reject(getAbortReason(options.signal as AbortSignal, 'Security scan aborted')),
-        );
-      }
+      aborted = true;
+      killAfter(COMMAND_KILL_GRACE_MS, abortReason);
+      // The output is thrown away, and a pipe left open would hold back the exit callback.
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
+      child?.kill('SIGTERM');
     };
 
     child = execFile(
@@ -435,6 +455,10 @@ function runCommand(options: {
         env: options.env,
       },
       (error, stdout, stderr) => {
+        if (aborted) {
+          settle(() => reject(abortReason()));
+          return;
+        }
         if (error) {
           const commandError = error as NodeJS.ErrnoException & {
             killed?: boolean;
@@ -446,7 +470,8 @@ function runCommand(options: {
           const maxBufferExceeded = commandError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
           const processTimedOut =
             !maxBufferExceeded &&
-            (commandError.code === 'ETIMEDOUT' ||
+            (overdue ||
+              commandError.code === 'ETIMEDOUT' ||
               (commandError.killed === true && commandError.signal === 'SIGTERM'));
           const commandTimedOut =
             !maxBufferExceeded &&
@@ -456,7 +481,7 @@ function runCommand(options: {
           if (processTimedOut || commandTimedOut) {
             const configuredTimeout = options.reportedTimeout ?? options.timeout;
             const timeoutMessage = processTimedOut
-              ? `${options.commandName} process timed out after ${options.timeout}ms (configured timeout ${configuredTimeout}ms)`
+              ? processTimeoutMessage()
               : `${options.commandName} command timed out after ${configuredTimeout}ms`;
             settle(() =>
               reject(
@@ -507,6 +532,14 @@ function runCommand(options: {
         );
       }, SCAN_HEARTBEAT_INTERVAL_MS);
       heartbeat.unref?.();
+    }
+
+    // execFile's own timeout only sends SIGTERM.
+    if (!settled && options.timeout > 0) {
+      killAfter(
+        options.timeout + COMMAND_KILL_GRACE_MS,
+        () => new CommandExecutionError(processTimeoutMessage(), true),
+      );
     }
 
     if (!settled && options.signal) {
@@ -1809,6 +1842,22 @@ async function withScanTarget<T>(
   }
 }
 
+/** Wait for every run, then fail with the first failure, so no scanner outlives its slot. */
+async function settleAll<T>(runs: Promise<T>[]): Promise<T[]> {
+  let failure: { error: unknown } | undefined;
+  const results = await Promise.all(
+    runs.map((run) =>
+      run.catch((error: unknown) => {
+        failure ??= { error };
+      }),
+    ),
+  );
+  if (failure) {
+    throw failure.error;
+  }
+  return results as T[];
+}
+
 /** Run a vulnerability scan with the configured provider set. */
 export async function scanImageForVulnerabilities(
   options: ScanImageOptions,
@@ -1851,14 +1900,17 @@ export async function scanImageForVulnerabilities(
       );
     }
     return withScanTarget(options, configuration, providers, (target) =>
-      Promise.all(providers.map((provider) => scanWithProvider(provider, target, configuration))),
+      settleAll(providers.map((provider) => scanWithProvider(provider, target, configuration))),
     );
   };
   let providerResults: ProviderScanResult[];
   try {
     providerResults = await imageScanSlots(runScanners, {
-      // 4 is the setting's default, for a configuration that carries no scan section.
-      limit: normalizeScanConcurrency(configuration.scan?.concurrency ?? 4),
+      // Trivy runs one command at a time, so on its own a second slot would only park a scan in
+      // the Trivy queue, where an urgent one can't get past it. 4 is the setting's default, for
+      // a configuration that carries no scan section.
+      limit:
+        scanner === 'trivy' ? 1 : normalizeScanConcurrency(configuration.scan?.concurrency ?? 4),
       signal: options.signal,
       isUrgent: () => isUrgentScan(options),
     });

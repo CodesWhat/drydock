@@ -29,6 +29,7 @@ import {
   resolveRollbackImageReference,
 } from '../util/backup.js';
 import { getErrorMessage } from '../util/error.js';
+import parseImageName from '../util/parse-image-name.js';
 import { recordAuditEvent } from './audit-events.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
 import {
@@ -119,6 +120,42 @@ function getContainerBackups(req: Request, res: Response) {
   });
 }
 
+class ContainerReplacedError extends Error {
+  constructor() {
+    super(
+      'The container was replaced while the rollback was being prepared, so nothing was rolled back. Check the running version and try again.',
+    );
+    this.name = 'ContainerReplacedError';
+  }
+}
+
+type StoredContainer = NonNullable<ReturnType<typeof storeContainer.getContainer>>;
+
+/**
+ * The version a rollback undoes, in the shape the stored row has. Right after an
+ * update the store can still hold the previous container's row, so a container
+ * it doesn't know is named by the image reference it was created from.
+ */
+function getUndoneVersion(
+  container: StoredContainer,
+  running: { Id?: string; Config?: { Image?: string } },
+): Parameters<typeof getRunningVersionTarget>[0] {
+  const reference = running.Config?.Image;
+  if (running.Id === container.id || !reference || reference.startsWith('sha256:')) {
+    return container;
+  }
+  const { path, tag, digest } = parseImageName(reference);
+  if (!path) {
+    return container;
+  }
+  return {
+    image: {
+      tag: { value: tag ?? (digest ? undefined : 'latest') },
+      digest: { watch: digest !== undefined, value: digest },
+    },
+  };
+}
+
 /**
  * Rollback a container to its latest backup image.
  */
@@ -195,6 +232,23 @@ async function rollbackContainer(req: Request, res: Response) {
     const { dockerApi } = watcher;
     const reg = registry.getState().registry[container.image.registry.name];
 
+    // Looked up by name since the Docker ID may have changed after the most
+    // recent update recreated the container.
+    const inspectRunning = async () => {
+      const handle = await trigger.getCurrentContainer(dockerApi, { id: container.name });
+      return handle ? { handle, spec: await trigger.inspectContainer(handle, log) } : undefined;
+    };
+    // What this rollback was asked about. The pull and the lock take long enough
+    // for an update to install something else.
+    const preparedFor = (await inspectRunning())?.spec.Id;
+    const inspectUnreplaced = async () => {
+      const running = await inspectRunning();
+      if (running && running.spec.Id !== preparedFor) {
+        throw new ContainerReplacedError();
+      }
+      return running;
+    };
+
     // Backups written before digest capture carry no imageDigest; resolve one
     // from the retained local image so a registry retag between the backup
     // and this rollback can't change what gets deployed (DR-43).
@@ -228,26 +282,25 @@ async function rollbackContainer(req: Request, res: Response) {
     // with an update. A health or liveness monitor still watching this
     // container is cancelled first: it would otherwise roll back again once
     // this rollback releases the lock.
+    // Checked first: the monitor of an update that replaced the container stays.
+    await inspectUnreplaced();
     cancelRollbackMonitor(container);
+    let undone: Parameters<typeof getRunningVersionTarget>[0] = container;
     const lockKeys = trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)];
     const restored = await withContainerUpdateLocks(
       lockKeys,
       async () => {
-        // Get current container (look up by name since the Docker ID may have
-        // changed after the most recent update recreated the container)
-        const currentContainer = await trigger.getCurrentContainer(dockerApi, {
-          id: container.name,
-        });
-        if (!currentContainer) {
+        const running = await inspectUnreplaced();
+        if (!running) {
           return false;
         }
-
-        const currentContainerSpec = await trigger.inspectContainer(currentContainer, log);
+        const { handle: currentContainer, spec: currentContainerSpec } = running;
+        undone = getUndoneVersion(container, currentContainerSpec);
 
         // Recorded like an update so container state alerts hold off while the
         // container is stopped and recreated on purpose.
         operationId = startRollbackOperation(container, {
-          fromVersion: container.image.tag?.value,
+          fromVersion: undone.image?.tag?.value,
           toVersion: latestBackup.imageTag,
           triggerName: trigger.getId?.(),
           reason: 'manual-rollback',
@@ -299,14 +352,14 @@ async function rollbackContainer(req: Request, res: Response) {
     // in-update rollback does. That is the version that was running, not a newer
     // one that may be pending.
     recordUpdateRollback(container, {
-      targetDigest: getRunningVersionTarget(container),
+      ...getRunningVersionTarget(undone),
       reason: 'manual-rollback',
     });
 
     recordAuditEvent({
       action: 'rollback',
       container,
-      fromVersion: container.image.tag?.value,
+      fromVersion: undone.image?.tag?.value,
       toVersion: latestBackup.imageTag,
       status: 'success',
     });
@@ -317,7 +370,7 @@ async function rollbackContainer(req: Request, res: Response) {
     });
   } catch (e: unknown) {
     finishRollbackOperation(operationId, { error: getErrorMessage(e) });
-    if (e instanceof RollbackDigestRequiredError) {
+    if (e instanceof RollbackDigestRequiredError || e instanceof ContainerReplacedError) {
       sendErrorResponse(res, 409, e.message);
       return;
     }

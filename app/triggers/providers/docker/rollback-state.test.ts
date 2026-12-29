@@ -42,54 +42,50 @@ beforeEach(() => {
 
 describe('getRollbackCandidateTarget', () => {
   test('prefers the digest, then the tag, then the fallback', () => {
-    expect(getRollbackCandidateTarget({ result: { digest: 'sha256:a', tag: '2' } }, '3')).toBe(
-      'sha256:a',
-    );
-    expect(getRollbackCandidateTarget({ result: { tag: '2' } }, '3')).toBe('2');
-    expect(getRollbackCandidateTarget({}, '3')).toBe('3');
-    expect(getRollbackCandidateTarget({}, undefined)).toBe('');
-  });
-});
-
-describe('getRollbackCandidateTarget without digest watch', () => {
-  const image = { tag: { value: '1' }, digest: { watch: false } };
-
-  test('names a tag update by its tag, since a later check may resolve no digest', () => {
+    const image = { tag: { value: '2' } };
     expect(
       getRollbackCandidateTarget({ image, result: { digest: 'sha256:a', tag: '2' } }, '3'),
-    ).toBe('2');
+    ).toStrictEqual({ targetDigest: 'sha256:a' });
+    expect(getRollbackCandidateTarget({ result: { tag: '2' } }, '3')).toStrictEqual({
+      targetDigest: '2',
+    });
+    expect(getRollbackCandidateTarget({}, '3')).toStrictEqual({ targetDigest: '3' });
+    expect(getRollbackCandidateTarget({}, undefined)).toStrictEqual({ targetDigest: '' });
   });
 
-  test('keeps the digest when the tag did not change or digest watch is on', () => {
-    expect(
-      getRollbackCandidateTarget({ image, result: { digest: 'sha256:a', tag: '1' } }, '3'),
-    ).toBe('sha256:a');
-    expect(
-      getRollbackCandidateTarget(
-        {
-          image: { ...image, digest: { watch: true } },
-          result: { digest: 'sha256:a', tag: '2' },
-        },
-        '3',
-      ),
-    ).toBe('sha256:a');
-    expect(getRollbackCandidateTarget({ image, result: { digest: 'sha256:a' } }, '3')).toBe(
-      'sha256:a',
-    );
-  });
+  test.each([true, false])(
+    'names a tag update by its digest and its tag, with digest watch %s',
+    (watch) => {
+      const image = { tag: { value: '1' }, digest: { watch } };
+      expect(
+        getRollbackCandidateTarget({ image, result: { digest: 'sha256:a', tag: '2' } }, '3'),
+      ).toStrictEqual({ targetDigest: 'sha256:a', targetTag: '2' });
+      expect(getRollbackCandidateTarget({ image, result: { tag: '2' } }, '3')).toStrictEqual({
+        targetDigest: '2',
+      });
+      expect(
+        getRollbackCandidateTarget({ image, result: { digest: 'sha256:a' } }, '3'),
+      ).toStrictEqual({ targetDigest: 'sha256:a' });
+    },
+  );
 });
 
 describe('getRunningVersionTarget', () => {
-  test('names the running version by digest with digest watch, otherwise by tag', () => {
+  test('names the running version by digest and tag with digest watch, otherwise by tag', () => {
     const tag = { value: '2' };
     expect(
       getRunningVersionTarget({ image: { tag, digest: { watch: true, value: 'sha256:r' } } }),
-    ).toBe('sha256:r');
-    expect(getRunningVersionTarget({ image: { tag, digest: { watch: true } } })).toBe('2');
+    ).toStrictEqual({ targetDigest: 'sha256:r', targetTag: '2' });
+    expect(
+      getRunningVersionTarget({ image: { tag: {}, digest: { watch: true, value: 'sha256:r' } } }),
+    ).toStrictEqual({ targetDigest: 'sha256:r' });
+    expect(getRunningVersionTarget({ image: { tag, digest: { watch: true } } })).toStrictEqual({
+      targetDigest: '2',
+    });
     expect(
       getRunningVersionTarget({ image: { tag, digest: { watch: false, value: 'sha256:r' } } }),
-    ).toBe('2');
-    expect(getRunningVersionTarget({})).toBe('');
+    ).toStrictEqual({ targetDigest: '2' });
+    expect(getRunningVersionTarget({})).toStrictEqual({ targetDigest: '' });
   });
 });
 

@@ -13,7 +13,8 @@ export function isDockerReadTimeout(error: unknown): error is DockerReadTimeoutE
 
 /**
  * A read that never answers must not hold up startup or keep an update lock.
- * Never use this on a call that changes something: its outcome would be unknown.
+ * On a call that changes something its outcome would be unknown, so only use it there where
+ * that is acceptable, as it is for removing a leftover.
  */
 export async function readWithDeadline<Read>(
   // Inferred from the whole argument so an untyped Docker handle stays untyped.

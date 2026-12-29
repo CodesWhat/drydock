@@ -1876,7 +1876,44 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     });
     expect(client.getContainer).toHaveBeenCalledWith('registry-worker');
     // `v` takes the worker's anonymous scratch volume with it.
-    expect(client.containerRemove).toHaveBeenCalledWith({ force: true, v: true });
+    expect(client.containerRemove).toHaveBeenCalledWith({ force: false, v: true });
+  });
+
+  test('leaves a worker that another Drydock is still running, and its volume', async () => {
+    const { backend, client } = createHarness({
+      containers: [
+        {
+          Id: 'running-elsewhere',
+          Created: (NOW - 5 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
+      ],
+      volumeUsers: [{ Id: 'running-elsewhere' }],
+      volumes: [volume('a', old)],
+    });
+    // What Docker answers for a running container, and for a volume something mounts.
+    const refused = Object.assign(new Error('conflict'), { statusCode: 409 });
+    client.containerRemove.mockRejectedValue(refused);
+    client.volumeRemove.mockRejectedValue(refused);
+
+    await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+      containers: 0,
+      volumes: 0,
+    });
+    expect(client.containerRemove.mock.calls).toEqual([[{ force: false, v: true }]]);
+    expect(client.volumeRemove.mock.calls).toEqual([[{ force: false }]]);
+  });
+
+  test('counts a leftover volume that is already gone', async () => {
+    const { backend, client } = createHarness({ volumes: [volume('old-1', old)] });
+    client.volumeRemove.mockRejectedValueOnce(
+      Object.assign(new Error('no such volume'), { statusCode: 404 }),
+    );
+
+    await expect(backend.reapStaleInputs(2 * HOUR, NOW)).resolves.toEqual({
+      containers: 0,
+      volumes: 1,
+    });
   });
 
   test('a failed removal does not stop the pass and is not counted', async () => {
@@ -2034,6 +2071,62 @@ describe('createDockerScannerBackend reads that never answer', () => {
         maxOutputBytes: 1_024,
       }),
     ).rejects.toThrow('137');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+});
+
+describe('createDockerScannerBackend clean-up requests that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+  const runOptions = {
+    image: PINNED_IMAGE,
+    args: ['image', 'alpine:3.20'],
+    timeoutMs: 1_000,
+    maxOutputBytes: 1024,
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('gives up removing a finished worker and keeps the scan result', async () => {
+    const { backend, container } = createHarness({ stdout: '{"Results":[]}' });
+    container.remove.mockImplementation(stalled);
+
+    const kept = expect(backend.run(runOptions)).resolves.toMatchObject({
+      stdout: '{"Results":[]}',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await kept;
+  });
+
+  test('gives up stopping, killing and removing a timed out worker', async () => {
+    const { backend, container } = createHarness({ wait: stalled });
+    container.stop.mockImplementation(stalled);
+    container.kill.mockImplementation(stalled);
+    container.remove.mockImplementation(stalled);
+
+    const timedOut = expect(backend.run(runOptions)).rejects.toThrow(
+      'Scanner worker timed out after 1000ms',
+    );
+    await vi.advanceTimersByTimeAsync(91_000);
+
+    await timedOut;
+    expect(container.kill).toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalled();
+  });
+
+  test.each([
+    ['worker', 'containerRemove', 'Removal of a scanner worker'],
+    ['volume', 'volumeRemove', 'Removal of a scan-input volume'],
+  ] as const)('gives up removing a scan input %s', async (_label, request, message) => {
+    const { backend, client } = createHarness({ volumeUsers: [{ Id: 'worker-1' }] });
+    client[request].mockImplementation(stalled);
+
+    const refused = expect(backend.removeInput('scan-1')).rejects.toThrow(
+      `${message} did not answer within 30000ms`,
+    );
     await vi.advanceTimersByTimeAsync(30_000);
 
     await refused;

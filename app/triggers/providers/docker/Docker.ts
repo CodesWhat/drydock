@@ -847,7 +847,7 @@ class Docker<
           updateRollback: {
             recordedAt: new Date().toISOString(),
             // The rollback gate compares against this on the next update attempt.
-            targetDigest: getRollbackCandidateTarget(containerCurrent, undefined),
+            ...getRollbackCandidateTarget(containerCurrent, undefined),
             reason: rollbackInfo?.reason ?? '',
             lastError: rollbackInfo?.lastError ?? '',
           },
@@ -1000,6 +1000,7 @@ class Docker<
           return status?.updatedAt;
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),
+        touchOperation: (operationId) => updateOperationStore.refreshActiveOperation(operationId),
         readRunningImageLabels: (container) => this.readRunningImageLabels(container),
         offloadSbom: async (sbom, subjectDigest) => {
           if (isMemoryStore()) {
@@ -3874,6 +3875,7 @@ class Docker<
       await this.verifySignaturePreUpdate(securityContext, container, logContainer);
       scanPassed = false;
       await this.scanAndGatePostPull(securityContext, container, logContainer, {
+        operationId,
         setPhase: (phase: 'scanning' | 'sbom-generating') => {
           updateOperationStore.updateOperation(operationId, { phase });
         },

@@ -522,11 +522,13 @@ describe('UpdateLifecycleExecutor', () => {
           : { isInfrastructureUpdate: vi.fn(() => true) }),
       });
 
-      await harness.executor.run(createContainer());
+      await harness.executor.run(createContainer(), { operationId: 'op-queued' });
 
       expect(callOrder).toEqual(['pull', 'verify', 'scan', 'hook', 'execute']);
       expect(verifySignaturePreUpdate.mock.calls[0][0].newImage).toBe(pinned);
       expect(scanAndGatePostPull.mock.calls[0][0].newImage).toBe(pinned);
+      // The gate keeps this operation alive while the scan waits for a slot.
+      expect(scanAndGatePostPull.mock.calls[0][3]).toEqual({ operationId: 'op-queued' });
       expect(executeSelfUpdate.mock.calls[0][0].newImage).toBe(pinned);
     },
   );

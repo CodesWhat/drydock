@@ -1288,6 +1288,110 @@ describe('sharers watched after they are started', () => {
     deep: sharer('deep', { PidMode: 'container:net' }),
   });
 
+  /** From `afterMs` on, inspecting `id` fails with `error`. */
+  function failsLater(
+    api: ReturnType<typeof createApi>,
+    id: string,
+    error: Error,
+    afterMs: number,
+  ) {
+    const real = api.getContainer.getMockImplementation()!;
+    setTimeout(() => {
+      api.getContainer.mockImplementation((asked: string) =>
+        asked === id ? { ...real(asked), inspect: vi.fn().mockRejectedValue(error) } : real(asked),
+      );
+    }, afterMs);
+  }
+  const stopsWhileWaiting = { State: { Running: false, ExitCode: 0, StartedAt: BEFORE } };
+
+  test('does not start a sharer that was stopped while its source was watched', async () => {
+    const api = createSharerApi({ [NEW_ID]: owner, ...chain() });
+    const recreate = createStartingRecreate(api);
+
+    const run = watch(api, recreate);
+    later(api, 'deep', stopsWhileWaiting, 500);
+
+    await expect(settle(run, 10_000)).resolves.toEqual({ failures: [], unchecked: [] });
+    expect(startFlags(recreate)).toEqual({ net: false, deep: false });
+    expect(recreate.mock.calls[1][0].State).toMatchObject({ Running: false });
+  });
+
+  test('reads again the sharers that are reached after a wait', async () => {
+    const api = createSharerApi({
+      [NEW_ID]: owner,
+      net: sharer('net', { NetworkMode: borrowed }),
+      data: sharer('data', { PidMode: 'container:net' }, stopped),
+      tail: sharer('tail', { VolumesFrom: ['data'] }),
+    });
+    const recreate = createStartingRecreate(api);
+
+    const run = watch(api, recreate);
+    later(api, 'tail', stopsWhileWaiting, 500);
+
+    await settle(run, 10_000);
+    expect(recreate.mock.calls.map(([spec]) => [spec.Name, spec.State?.Running])).toEqual([
+      ['/net', true],
+      ['/data', false],
+      ['/tail', false],
+    ]);
+  });
+
+  test('does not restart a sharer that was stopped while its source was watched', async () => {
+    const api = createSharerApi({ [OLD_ID]: restartedOwner, ...chain() });
+
+    const run = rewatch(api);
+    later(api, 'deep', stopsWhileWaiting, 500);
+
+    await expect(settle(run, 10_000)).resolves.toEqual([]);
+    expect(api.restarted).toEqual(['net']);
+  });
+
+  test.each([
+    ['recreate', watch],
+    ['restart', rewatch],
+  ])('skips a sharer removed while it waited to %s', async (action, run) => {
+    const api = createSharerApi({
+      [action === 'recreate' ? NEW_ID : OLD_ID]: action === 'recreate' ? owner : restartedOwner,
+      ...chain(),
+    });
+    const recreate = createStartingRecreate(api);
+
+    const running = run(api, recreate);
+    failsLater(
+      api,
+      'deep',
+      Object.assign(new Error('no such container'), { statusCode: 404 }),
+      500,
+    );
+    const result = await settle<unknown>(running, 10_000);
+
+    expect(result).toEqual(action === 'recreate' ? { failures: [], unchecked: [] } : []);
+    expect(api.restarted).toEqual(action === 'recreate' ? [] : ['net']);
+    expect(recreate).toHaveBeenCalledTimes(action === 'recreate' ? 1 : 0);
+  });
+
+  test.each([
+    ['recreate', watch],
+    ['restart', rewatch],
+  ])('leaves alone a sharer it cannot read again to %s', async (action, run) => {
+    const api = createSharerApi({
+      [action === 'recreate' ? NEW_ID : OLD_ID]: action === 'recreate' ? owner : restartedOwner,
+      ...chain(),
+    });
+    const recreate = createStartingRecreate(api);
+
+    const running = run(api, recreate);
+    failsLater(api, 'deep', Object.assign(new Error('daemon busy'), { statusCode: 500 }), 500);
+    const result = await settle<unknown>(running, 10_000);
+
+    const message = 'Unable to check deep again, so it was left alone (daemon busy)';
+    expect(result).toEqual(
+      action === 'recreate' ? { failures: [message], unchecked: [] } : [message],
+    );
+    expect(api.restarted).toEqual(action === 'recreate' ? [] : ['net']);
+    expect(recreate).toHaveBeenCalledTimes(action === 'recreate' ? 1 : 0);
+  });
+
   test('starts a borrower only once what it borrows from has stayed up', async () => {
     const api = createSharerApi({ [NEW_ID]: owner, ...chain() });
     const recreate = createStartingRecreate(api);

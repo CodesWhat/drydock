@@ -221,15 +221,24 @@ function inspectWithDeadline(handle: DockerContainerHandle): Promise<ContainerIn
 }
 
 /** Inspects that remember a failure, for checks that tolerate one and carry on. */
-type InspectSamples = { inspect: () => Promise<ContainerInspection>; error?: unknown };
+type InspectSamples = {
+  inspect: () => Promise<ContainerInspection>;
+  /** The last failure, even if a later sample answered. */
+  error?: unknown;
+  /** The failure of the latest sample, unset once one answers. */
+  lastError?: unknown;
+};
 
 function sampleContainer(handle: DockerContainerHandle): InspectSamples {
   const samples: InspectSamples = {
     inspect: async () => {
       try {
-        return await inspectWithDeadline(handle);
+        const inspection = await inspectWithDeadline(handle);
+        samples.lastError = undefined;
+        return inspection;
       } catch (error: unknown) {
         samples.error = error;
+        samples.lastError = error;
         throw error;
       }
     },
@@ -1238,8 +1247,8 @@ class ContainerUpdateExecutor {
       );
       return FORWARD;
     } catch (error: unknown) {
-      return samples.error && !this.isContainerNotFoundError(samples.error)
-        ? unknownReplacement(samples.error)
+      return samples.lastError && !this.isContainerNotFoundError(samples.lastError)
+        ? unknownReplacement(samples.lastError)
         : rejectReplacement(getErrorMessage(error));
     } finally {
       cancelHeartbeat();

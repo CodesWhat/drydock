@@ -161,6 +161,7 @@ vi.mock('../../../store/update-operation.js', () => ({
     mockGetActiveOperationByContainerIdentity(...args),
   getActiveOperationByContainerId: (...args: any[]) => mockGetActiveOperationByContainerId(...args),
   isOperationCancelRequested: (...args: any[]) => mockIsOperationCancelRequested(...args),
+  refreshActiveOperation: vi.fn(),
   OperationCancelledError: class OperationCancelledError extends Error {
     constructor(operationId: string) {
       super(`Operation ${operationId} was cancelled`);

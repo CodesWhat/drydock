@@ -1416,6 +1416,14 @@ export function updateOperation(
   });
 }
 
+/** Restart an operation's active-TTL clock. A finished or cancelled one is left as it is. */
+export function refreshActiveOperation(id: string): void {
+  const existing = getOperationById(id);
+  if (existing && isActiveOperationStatus(existing.status) && !existing.cancelRequested) {
+    persistOperationPatch(id);
+  }
+}
+
 export function reopenTerminalOperation(
   id: string,
   patch: ReopenTerminalOperationPatch,

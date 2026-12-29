@@ -15,9 +15,15 @@ export interface StoredContainerReference {
   agent?: string;
 }
 
-interface RecordUpdateRollbackOptions {
-  /** The candidate the rollback undid, in the form the eligibility gate compares. */
+/** The version a rollback undid, in the form the eligibility gate compares. */
+interface RollbackTarget {
+  /** Its digest, or its tag when no digest was known. */
   targetDigest: string;
+  /** Its tag, for a later check that resolves no digest. */
+  targetTag?: string;
+}
+
+interface RecordUpdateRollbackOptions extends RollbackTarget {
   reason: string;
   lastError?: string;
 }
@@ -25,31 +31,33 @@ interface RecordUpdateRollbackOptions {
 /**
  * The candidate identity the "last update rolled back" gate compares against:
  * digest when the registry result has one, otherwise the tag. A tag update
- * without digest watch is named by its tag: its digest is only looked up while
- * the fast lane or the relative gate needs it, so a later check may have none.
+ * keeps its tag as well: without digest watch a candidate's digest is only
+ * looked up while the fast lane or the relative gate needs it, so a later check
+ * may have none.
  */
 export function getRollbackCandidateTarget(
   container: RollbackCandidateSource,
   fallback: string | undefined,
-): string {
+): RollbackTarget {
   const tag = container.result?.tag;
-  if (
-    container.image?.digest?.watch === false &&
-    tag !== undefined &&
-    tag !== container.image.tag?.value
-  ) {
-    return tag;
+  const digest = container.result?.digest;
+  if (digest && tag !== undefined && tag !== container.image?.tag?.value) {
+    return { targetDigest: digest, targetTag: tag };
   }
-  return container.result?.digest ?? tag ?? fallback ?? '';
+  return { targetDigest: digest ?? tag ?? fallback ?? '' };
 }
 
 /**
  * The same identity for the running version, which a manual rollback undoes.
  * `result` can't name it: it holds whatever is pending, maybe something newer.
  */
-export function getRunningVersionTarget(container: RollbackCandidateSource): string {
-  const digest = container.image?.digest;
-  return (digest?.watch ? digest.value : undefined) ?? container.image?.tag?.value ?? '';
+export function getRunningVersionTarget(container: RollbackCandidateSource): RollbackTarget {
+  const tag = container.image?.tag?.value;
+  const digest = container.image?.digest?.watch ? container.image.digest.value : undefined;
+  if (digest === undefined) {
+    return { targetDigest: tag ?? '' };
+  }
+  return { targetDigest: digest, ...(tag === undefined ? {} : { targetTag: tag }) };
 }
 
 function findStoredContainer(container: StoredContainerReference) {
@@ -103,6 +111,7 @@ export function recordUpdateRollback(
     const updateRollback = {
       recordedAt: new Date().toISOString(),
       targetDigest: options.targetDigest,
+      ...(options.targetTag === undefined ? {} : { targetTag: options.targetTag }),
       reason: options.reason,
       lastError: options.lastError ?? '',
     };

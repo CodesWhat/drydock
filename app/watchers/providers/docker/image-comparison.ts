@@ -504,7 +504,14 @@ export interface FindNewVersionOptions {
   useRegistryPollCache?: boolean;
 }
 
-type SuggestionEntry = { value: string | null; expires: number; generation: number };
+type SuggestionEntry = {
+  value: string | null;
+  expires: number;
+  generation: number;
+  /** Order the lookups started listing in: two of one generation can overlap. */
+  sequence: number;
+};
+let suggestionSequence = 0;
 const suggestionCaches = new WeakMap<
   ContainerTagLookupProvider,
   LruCache<string, SuggestionEntry>
@@ -524,15 +531,21 @@ function getSuggestionCache(provider: ContainerTagLookupProvider) {
   return cache;
 }
 
-// The only cache write. Lookups overlap, so one never replaces a newer generation's entry.
+// The only cache write. Lookups overlap, so one never replaces what a later one listed, and
+// is given that newer suggestion instead of its own.
 function writeSuggestion(
   cache: LruCache<string, SuggestionEntry>,
   key: string,
   entry: SuggestionEntry,
-) {
-  if ((cache.get(key)?.generation ?? entry.generation) <= entry.generation) {
-    cache.set(key, entry);
+): string | null {
+  const current = cache.get(key);
+  if (current && current.sequence > entry.sequence) {
+    return current.expires > Date.now() ? current.value : entry.value;
   }
+  // A later lookup that failed may have marked the entry with a newer generation.
+  const generation = Math.max(entry.generation, current?.generation ?? entry.generation);
+  cache.set(key, { ...entry, generation });
+  return entry.value;
 }
 
 // A failed refresh keeps what is cached now, which another check may have stored while this
@@ -546,8 +559,7 @@ function keepCachedSuggestion(
   if (!current || current.expires <= Date.now()) {
     return null;
   }
-  writeSuggestion(cache, key, { ...current, generation });
-  return current.value;
+  return writeSuggestion(cache, key, { ...current, generation });
 }
 
 async function loadComparisonTags(
@@ -566,11 +578,13 @@ async function loadComparisonTags(
   const key = JSON.stringify([image.registry.url, image.name, container.excludeTags]);
   // Read before listing, so a "check now" that lands meanwhile still counts as newer.
   const generation = getTagSuggestionGeneration();
+  const sequence = ++suggestionSequence;
   const rememberSuggestion = (value: string | null) =>
     writeSuggestion(getSuggestionCache(provider), key, {
       value,
       expires: Date.now() + suggestionTtlMs,
       generation,
+      sequence,
     });
   const decisionNeedsTags =
     policy.collectMaturity ||
@@ -593,10 +607,8 @@ async function loadComparisonTags(
         : null;
       return { tags: undefined, suggestion };
     }
-    const suggestion = suggestionDisabled ? null : suggestTag(container, tags, logger);
-    if (usesSuggestionCache) {
-      rememberSuggestion(suggestion);
-    }
+    const listed = suggestionDisabled ? null : suggestTag(container, tags, logger);
+    const suggestion = usesSuggestionCache ? rememberSuggestion(listed) : listed;
     return { tags, suggestion };
   }
 
@@ -617,8 +629,7 @@ async function loadComparisonTags(
     logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
     return { tags: undefined, suggestion: keepCachedSuggestion(cache, key, generation) };
   }
-  const suggestion = suggestTag(container, tags, logger);
-  rememberSuggestion(suggestion);
+  const suggestion = rememberSuggestion(suggestTag(container, tags, logger));
   return { tags, suggestion };
 }
 

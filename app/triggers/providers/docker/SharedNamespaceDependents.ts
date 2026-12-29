@@ -123,6 +123,43 @@ async function inspectListedContainer<T>(
   }
 }
 
+/**
+ * Read each sharer once what it borrows from has been watched. After a wait,
+ * someone may have stopped or removed one, so from then on it is inspected again
+ * and not taken from the listing. Resolves undefined for one to leave alone.
+ */
+function createSharerReader<T extends { Name: string }>(options: {
+  dockerApi: SharedNamespaceInspectApi<T>;
+  specs: Map<string, T>;
+  checks: Map<string, Promise<void>>;
+  logContainer: { info: (message: string) => void };
+  fail: (message: string) => void;
+}): (id: string, sources: string[]) => Promise<T | undefined> {
+  const { dockerApi, specs, checks, logContainer, fail } = options;
+  let waited = false;
+  return async (id, sources) => {
+    waited ||= sources.some((source) => checks.has(source));
+    await Promise.all(sources.map((source) => checks.get(source)));
+    const listed = specs.get(id)!;
+    if (!waited) {
+      return listed;
+    }
+    const name = listed.Name.replace(/^\//, '');
+    try {
+      const current = await inspectListedContainer(dockerApi, id);
+      if (!current) {
+        logContainer.info(
+          `Skipped ${name} because it was removed while Drydock waited for a container it shares with`,
+        );
+      }
+      return current;
+    } catch (error: unknown) {
+      fail(`Unable to check ${name} again, so it was left alone (${getErrorMessage(error)})`);
+      return undefined;
+    }
+  };
+}
+
 function getNamespaceReferences(hostConfig: HostConfigLike | undefined): string[] {
   const references: string[] = [];
   for (const mode of NAMESPACE_MODES) {
@@ -371,8 +408,17 @@ function diedWithOwner(
   return before?.State?.Running === true && spec.State?.ExitCode === 137 && pidSharers.has(spec.Id);
 }
 
-function describeLeftStopped(name: string): string {
-  return `${name} was already exited (137) and there's no record it was running, so it was left stopped`;
+/** What to report about a sharer left stopped: nothing, unless it may have died unrecorded. */
+function describeLeftStopped(
+  spec: SharedNamespaceContainerSpec,
+  name: string,
+  recorded: boolean,
+): string[] {
+  return !recorded && mayHaveDiedWithOwner(spec)
+    ? [
+        `${name} was already exited (137) and there's no record it was running, so it was left stopped`,
+      ]
+    : [];
 }
 
 /**
@@ -589,12 +635,16 @@ export async function recreateSharedNamespaceDependents(options: {
   const failedIds = new Set<string>();
   const downIds = new Set<string>();
   const checks = new Map<string, Promise<void>>();
+  const readSharer = createSharerReader({ dockerApi, specs, checks, logContainer, fail });
   for (const id of order) {
-    const dependentSpec = specs.get(id)!;
-    const dependentName = dependentSpec.Name.replace(/^\//, '');
+    const dependentName = specs.get(id)!.Name.replace(/^\//, '');
     const sources = [...borrowsFrom.get(id)!];
     // What it borrows from is watched first; the rest are watched side by side.
-    await Promise.all(sources.map((source) => checks.get(source)));
+    const dependentSpec = await readSharer(id, sources);
+    if (!dependentSpec) {
+      failedIds.add(id);
+      continue;
+    }
     const isRunning = dependentSpec.State?.Running === true;
     const killed = !isRunning && diedWithOwner(dependentSpec, record?.sharers.get(id), pidSharers);
     const starts = isRunning || killed;
@@ -655,9 +705,9 @@ export async function recreateSharedNamespaceDependents(options: {
     } else {
       // Nothing that borrows its namespace can start against it.
       downIds.add(id);
-      if (!record?.sharers.has(id) && mayHaveDiedWithOwner(dependentSpec)) {
-        fail(describeLeftStopped(dependentName));
-      }
+      describeLeftStopped(dependentSpec, dependentName, record?.sharers.has(id) === true).forEach(
+        fail,
+      );
     }
   }
   await Promise.all(checks.values());
@@ -793,17 +843,20 @@ export async function restartSharedNamespaceSharers(options: {
   starts.set(ownerId, ownerStart);
   const down = new Set<string>();
   const checks = new Map<string, Promise<void>>();
+  const readSharer = createSharerReader({ dockerApi, specs, checks, logContainer, fail });
   for (const id of order) {
-    const spec = specs.get(id)!;
-    const name = spec.Name.replace(/^\//, '');
+    const name = specs.get(id)!.Name.replace(/^\//, '');
     const sources = [...borrowsFrom.get(id)!];
-    await Promise.all(sources.map((source) => checks.get(source)));
+    const spec = await readSharer(id, sources);
+    if (!spec) {
+      down.add(id);
+      continue;
+    }
+    starts.set(id, getStartTime(spec));
     const before = record?.sharers.get(id);
     if (spec.State?.Running !== true && !diedWithOwner(spec, before, pidSharers)) {
       down.add(id);
-      if (!before && mayHaveDiedWithOwner(spec)) {
-        fail(describeLeftStopped(name));
-      }
+      describeLeftStopped(spec, name, before !== undefined).forEach(fail);
       continue;
     }
     const sourceStart = Math.max(ownerStart, ...sources.map((source) => starts.get(source)!));

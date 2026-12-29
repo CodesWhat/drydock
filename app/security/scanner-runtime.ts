@@ -281,8 +281,9 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
   }
 
   // A worker never outlives its provider's timeout (Trivy's run gets 30s of grace), so the age
-  // limit is 2 hours or twice the longest timeout, whichever is more: a scan still running, here
-  // or in another Drydock on the same engine, is never reaped.
+  // limit is 2 hours or twice the longest timeout, whichever is more: a scan still running here
+  // is never reaped. Another Drydock on the same engine may allow longer, which is why the
+  // backend never removes a running worker.
   function staleInputAgeMs(): number {
     const longestTimeoutMs = Math.max(
       ...(['trivy', 'grype', 'syft'] as const).map((provider) =>

@@ -457,6 +457,58 @@ describe('image-comparison', () => {
       expect(getTags).toHaveBeenCalledTimes(2);
     });
 
+    test.each([
+      ['a poll', {}],
+      ['another recheck', { useRegistryPollCache: false }],
+    ])(
+      '%s that finishes after a later recheck gives its newer suggestion',
+      async (_label, slowScan) => {
+        const { scan, getTags } = setup();
+        mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+        const held = holdNextListing(getTags);
+        const slow = scan(slowScan);
+        getTags.mockResolvedValueOnce(['1.9.0']);
+        await scan({ useRegistryPollCache: false });
+        held.resolve(['1.3.0']);
+        expect((await slow).suggestedTag).toBe('1.9.0');
+        expect((await scan()).suggestedTag).toBe('1.9.0');
+        expect(getTags).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    test('a late lookup gives its own suggestion once the newer one has expired', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const { scan, getTags } = setup();
+        mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+        const held = holdNextListing(getTags);
+        const slow = scan();
+        getTags.mockResolvedValueOnce(['1.9.0']);
+        await scan({ useRegistryPollCache: false });
+        vi.advanceTimersByTime(25 * 60 * 60 * 1000);
+        held.resolve(['1.3.0']);
+        expect((await slow).suggestedTag).toBe('1.3.0');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('a listing older than a failed refresh is still cached, and not asked for again', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      getTags.mockResolvedValueOnce(['1.0.0']);
+      await scan();
+      const held = holdNextListing(getTags);
+      const slow = scan({ useRegistryPollCache: false });
+      requestTagSuggestionRefresh();
+      getTags.mockRejectedValueOnce(new Error('429'));
+      expect((await scan()).suggestedTag).toBe('1.0.0');
+      held.resolve(['1.3.0']);
+      expect((await slow).suggestedTag).toBe('1.3.0');
+      expect((await scan()).suggestedTag).toBe('1.3.0');
+      expect(getTags).toHaveBeenCalledTimes(3);
+    });
+
     test('skips the list for strict pins without insight, but keeps it for loose tags and filters', async () => {
       const { scan, current, getTags } = setup('1.2.3', true);
       await scan({ pinInfoEnabled: false });

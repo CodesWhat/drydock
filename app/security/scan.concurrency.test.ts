@@ -1,6 +1,12 @@
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const running = vi.hoisted(
-  () => [] as Array<{ command: string; image: string; finish: (error?: Error) => void }>,
+  () =>
+    [] as Array<{
+      command: string;
+      image: string;
+      kill: ReturnType<typeof vi.fn>;
+      finish: (error?: Error) => void;
+    }>,
 );
 const started = vi.hoisted(() => [] as string[]);
 
@@ -39,6 +45,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
     const run = {
       command,
       image,
+      kill: vi.fn(),
       finish: (error?: Error) => {
         running.splice(running.indexOf(run), 1);
         const report = command === 'trivy' ? { Results: [] } : { matches: [] };
@@ -47,7 +54,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
     };
     running.push(run);
     started.push(`${command} ${image}`);
-    return { kill: vi.fn() };
+    return { kill: run.kill };
   },
 }));
 
@@ -186,10 +193,11 @@ describe('one process-wide limit on running image scans', () => {
     const next = scanImageForVulnerabilities({ image: 'img:b' });
     await settle();
 
+    const outcome = expect(cancelled).rejects.toThrow('stopped');
     controller.abort(new Error('stopped'));
-    await expect(cancelled).rejects.toThrow('stopped');
-    await settle();
-    expect(images()).toContain('img:b');
+    await finish('img:a', new Error('terminated'));
+    await outcome;
+    expect(images()).toEqual(['img:b']);
     await finish('img:b');
     await next;
   });
@@ -246,7 +254,10 @@ describe('one process-wide limit on running image scans', () => {
   });
 
   test('runs waiting update Trivy commands before background ones', async () => {
-    configure('trivy', 4);
+    // With Grype as well, several scans hold slots and meet in the Trivy queue.
+    configure('both', 4);
+    const trivyImages = () =>
+      running.filter((run) => run.command === 'trivy').map((run) => run.image);
     const scans = [
       scanImageForVulnerabilities({ image: 'img:first', background: true }),
       scanImageForVulnerabilities({ image: 'img:scheduled', background: true }),
@@ -255,7 +266,7 @@ describe('one process-wide limit on running image scans', () => {
     await settle();
 
     for (const image of ['img:first', 'img:update', 'img:scheduled']) {
-      expect(images()).toEqual([image]);
+      expect(trivyImages()).toEqual([image]);
       await finish(image);
     }
     await Promise.all(scans);
@@ -287,5 +298,127 @@ describe('one process-wide limit on running image scans', () => {
     await finish('img:sbom');
     await finish('img:a');
     await Promise.all([holder, sbom]);
+  });
+
+  test('keeps the slot until an aborted scanner has exited', async () => {
+    configure('grype', 1);
+    const controller = new AbortController();
+    const aborted = scanImageForVulnerabilities({ image: 'img:a', signal: controller.signal });
+    const outcome = expect(aborted).rejects.toThrow('cancelled');
+    const next = scanImageForVulnerabilities({ image: 'img:b' });
+    await settle();
+
+    controller.abort(new Error('cancelled'));
+    await settle();
+
+    expect(running[0].kill).toHaveBeenCalledWith('SIGTERM');
+    expect(images()).toEqual(['img:a']);
+    await finish('img:a', new Error('terminated'));
+    await outcome;
+    expect(images()).toEqual(['img:b']);
+    await finish('img:b');
+    await next;
+  });
+
+  test('keeps the slot until both scanners of an aborted scan have exited', async () => {
+    configure('both', 1);
+    const controller = new AbortController();
+    const aborted = scanImageForVulnerabilities({ image: 'img:a', signal: controller.signal });
+    const outcome = expect(aborted).rejects.toThrow('cancelled');
+    const next = scanImageForVulnerabilities({ image: 'img:b' });
+    await settle();
+    expect(running.map((run) => run.command).sort()).toEqual(['grype', 'trivy']);
+
+    controller.abort(new Error('cancelled'));
+    running.find((run) => run.command === 'grype')?.finish(new Error('terminated'));
+    await settle();
+
+    expect(running.map((run) => `${run.command} ${run.image}`)).toEqual(['trivy img:a']);
+    await finish('img:a', new Error('terminated'));
+    await outcome;
+    expect(images()).toEqual(['img:b', 'img:b']);
+    await finish('img:b');
+    await next;
+  });
+
+  test('lets an urgent Trivy scan pass a background one that has not started', async () => {
+    configure('trivy', 2);
+    const scans = [
+      scanImageForVulnerabilities({ image: 'img:first', background: true }),
+      scanImageForVulnerabilities({ image: 'img:scheduled', background: true }),
+      scanImageForVulnerabilities({ image: 'img:update' }),
+    ];
+    await settle();
+
+    for (const image of ['img:first', 'img:update', 'img:scheduled']) {
+      expect(images()).toEqual([image]);
+      await finish(image);
+    }
+    await Promise.all(scans);
+  });
+
+  describe('a scanner that does not exit', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+
+    test('is killed after an abort, and given up on so the slot frees', async () => {
+      configure('grype', 1);
+      const controller = new AbortController();
+      const aborted = scanImageForVulnerabilities({ image: 'img:a', signal: controller.signal });
+      const outcome = expect(aborted).rejects.toThrow('cancelled');
+      const next = scanImageForVulnerabilities({ image: 'img:b' });
+      await flush();
+      const { kill } = running[0];
+
+      controller.abort(new Error('cancelled'));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(kill.mock.calls).toEqual([['SIGTERM']]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+      expect(images()).toEqual(['img:a']);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await outcome;
+      expect(images()).toEqual(['img:a', 'img:b']);
+      // It exits long after being given up on, which changes nothing.
+      running[0].finish(new Error('terminated'));
+      running[0].finish();
+      await next;
+    });
+
+    test('is killed after its timeout, and reported as timed out', async () => {
+      configure('grype', 1);
+      const scan = scanImageForVulnerabilities({ image: 'img:a' });
+      await flush();
+      const { kill } = running[0];
+
+      await vi.advanceTimersByTimeAsync(125_000);
+      expect(kill.mock.calls).toEqual([['SIGKILL']]);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      await expect(scan).resolves.toMatchObject({
+        status: 'error',
+        error: expect.stringContaining('Grype process timed out after 120000ms'),
+      });
+    });
+
+    test('that exits on SIGKILL after its timeout is reported as timed out', async () => {
+      configure('grype', 1);
+      const scan = scanImageForVulnerabilities({ image: 'img:a' });
+      await flush();
+
+      await vi.advanceTimersByTimeAsync(125_000);
+      running[0].finish(
+        Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL', code: null }),
+      );
+      await flush();
+
+      await expect(scan).resolves.toMatchObject({
+        status: 'error',
+        error: expect.stringContaining('Grype process timed out after 120000ms'),
+      });
+    });
   });
 });

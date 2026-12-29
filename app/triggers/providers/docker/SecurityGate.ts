@@ -30,6 +30,8 @@ import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
 const DEFAULT_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
+/** Far inside the active-operation TTL, which a wait for a scan slot can outlast. */
+const OPERATION_TOUCH_INTERVAL_MS = 30_000;
 const GATE_LABEL = SECURITY_GATE_LABEL;
 
 type SecurityContainer = Container;
@@ -160,6 +162,8 @@ type SecurityGateDependencies = {
   getScanIntervalMs?: () => number;
   pruneImage?: PruneImageFn;
   offloadSbom?: (sbom: SbomResult, subjectDigest?: string) => Promise<SbomResult>;
+  /** Restarts an active update operation's TTL clock; a finished one is left alone. */
+  touchOperation?: (operationId: string) => void;
   /**
    * Labels of the image the running container was created from, read by image
    * ID. Resolves undefined when they cannot be read. Without it a
@@ -182,6 +186,7 @@ type SecurityGateConstructorOptions = Omit<
   | 'getScanIntervalMs'
   | 'pruneImage'
   | 'offloadSbom'
+  | 'touchOperation'
   | 'readRunningImageLabels'
   | 'resolveCosignPolicy'
   | 'getCosignTrustPolicyConfiguration'
@@ -192,6 +197,7 @@ type SecurityGateConstructorOptions = Omit<
   getScanIntervalMs?: SecurityGateDependencies['getScanIntervalMs'];
   pruneImage?: SecurityGateDependencies['pruneImage'];
   offloadSbom?: SecurityGateDependencies['offloadSbom'];
+  touchOperation?: SecurityGateDependencies['touchOperation'];
   readRunningImageLabels?: SecurityGateDependencies['readRunningImageLabels'];
   resolveCosignPolicy?: SecurityGateDependencies['resolveCosignPolicy'];
   getCosignTrustPolicyConfiguration?: SecurityGateDependencies['getCosignTrustPolicyConfiguration'];
@@ -265,6 +271,8 @@ class SecurityGate {
 
   offloadSbom: NonNullable<SecurityGateDependencies['offloadSbom']>;
 
+  touchOperation: NonNullable<SecurityGateDependencies['touchOperation']>;
+
   readRunningImageLabels: NonNullable<SecurityGateDependencies['readRunningImageLabels']>;
 
   resolveCosignPolicy: NonNullable<SecurityGateDependencies['resolveCosignPolicy']>;
@@ -306,6 +314,7 @@ class SecurityGate {
       pruneImage: options.pruneImage,
     };
     this.offloadSbom = options.offloadSbom ?? (async (sbom) => sbom);
+    this.touchOperation = options.touchOperation ?? (() => undefined);
     this.readRunningImageLabels = options.readRunningImageLabels ?? (async () => undefined);
     this.resolveCosignPolicy = options.resolveCosignPolicy ?? resolveCosignPolicyDefault;
     this.getCosignTrustPolicyConfiguration =
@@ -865,11 +874,33 @@ class SecurityGate {
     }
   }
 
+  /** Refresh the update's operation while it waits. Returns what stops the refreshing. */
+  keepOperationAlive(
+    operationId: string | undefined,
+    logContainer: SecurityGateLogger,
+  ): () => void {
+    if (!operationId) {
+      return () => undefined;
+    }
+    const timer = setInterval(() => {
+      try {
+        this.touchOperation(operationId);
+      } catch (error: unknown) {
+        logContainer.warn(
+          `Unable to refresh update operation ${operationId} (${getErrorMessage(error)})`,
+        );
+      }
+    }, OPERATION_TOUCH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }
+
   async scanAndGatePostPull(
     context: SecurityGateUpdateContext,
     container: SecurityContainer,
     logContainer: SecurityGateLogger,
     options: {
+      /** The update's operation, kept from expiring while its scan waits. */
+      operationId?: string;
       setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
       /** A recreation from a build. `scanRequired` means a blocker was set aside for it. */
       builtImage?: { scanRequired: boolean; onScanPassed?: () => void };
@@ -907,6 +938,7 @@ class SecurityGate {
     // One export feeds the scanners and the SBOM generator, and this gate owns it.
     const localImage = context.localImage ? new SharedLocalImage(context.localImage) : undefined;
     const scanContext = localImage ? { ...context, localImage } : context;
+    const stopKeepingAlive = this.keepOperationAlive(options.operationId, logContainer);
     try {
       options.setPhase?.('scanning');
       let rawScanResult: VulnerabilityScanResult;
@@ -975,6 +1007,7 @@ class SecurityGate {
       }
       throw error;
     } finally {
+      stopKeepingAlive();
       await localImage?.release();
     }
   }

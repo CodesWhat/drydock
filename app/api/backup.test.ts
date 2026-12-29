@@ -1112,6 +1112,7 @@ describe('Backup Router', () => {
             updateRollback: {
               recordedAt: expect.any(String),
               targetDigest: 'sha256:bad',
+              targetTag: '2.0.0',
               reason: 'manual-rollback',
               lastError: '',
             },
@@ -1170,6 +1171,110 @@ describe('Backup Router', () => {
 
         expect(res.status).toHaveBeenCalledWith(500);
         expect(mockUpdateContainer).not.toHaveBeenCalled();
+      });
+
+      const spec = (Id: string, Image?: string) => ({
+        Id,
+        State: { Running: true },
+        ...(Image ? { Config: { Image } } : {}),
+      });
+
+      test.each([
+        ['while the backup image was pulled', ['first', 'second']],
+        ['while the rollback waited for the lock', ['first', 'first', 'second']],
+      ])('refuses when the container is replaced %s', async (_when, ids) => {
+        const inspectContainer = vi.fn();
+        for (const id of ids) {
+          inspectContainer.mockResolvedValueOnce(spec(id));
+        }
+        const trigger = setup({ inspectContainer });
+        const res = createMockResponse();
+
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error:
+              'The container was replaced while the rollback was being prepared, so nothing was rolled back. Check the running version and try again.',
+          }),
+        );
+        expect(inspectContainer.mock.invocationCallOrder[0]).toBeLessThan(
+          trigger.pullImage.mock.invocationCallOrder[0],
+        );
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        expect(mockInsertOperation).not.toHaveBeenCalled();
+        expect(mockUpdateContainer).not.toHaveBeenCalled();
+      });
+
+      test('leaves the monitor of an update that replaced the container alone', async () => {
+        const inspectContainer = vi
+          .fn()
+          .mockResolvedValueOnce(spec('first'))
+          .mockResolvedValue(spec('second'));
+        setup({ inspectContainer });
+        const monitor = new AbortController();
+        registerRollbackMonitor(container, monitor);
+
+        await getHandler('post', '/:id/rollback')(
+          createMockRequest({ params: { id: 'c1' } }),
+          createMockResponse(),
+        );
+
+        expect(monitor.signal.aborted).toBe(false);
+      });
+
+      test.each([
+        ['its tag', 'nginx:2.1.0', '2.1.0', '2.1.0'],
+        ['the latest tag it left out', 'nginx', 'latest', 'latest'],
+        ['its digest', `nginx:2.1.0@sha256:${'a'.repeat(64)}`, '2.1.0', `sha256:${'a'.repeat(64)}`],
+        [
+          'its digest alone',
+          `nginx@sha256:${'b'.repeat(64)}`,
+          undefined,
+          `sha256:${'b'.repeat(64)}`,
+        ],
+        ['the stored row, for an image id', `sha256:${'c'.repeat(64)}`, '2.0.0', 'sha256:bad'],
+        ['the stored row, for no reference', 'NOT A REFERENCE', '2.0.0', 'sha256:bad'],
+      ])(
+        'names the undone version of a container the store has not seen by %s',
+        async (_by, reference, fromVersion, targetDigest) => {
+          setup({ inspectContainer: vi.fn().mockResolvedValue(spec('new-id', reference)) });
+          const res = createMockResponse();
+
+          await getHandler('post', '/:id/rollback')(
+            createMockRequest({ params: { id: 'c1' } }),
+            res,
+          );
+
+          expect(res.status).toHaveBeenCalledWith(200);
+          expect(mockInsertOperation).toHaveBeenCalledWith(
+            expect.objectContaining({ fromVersion }),
+          );
+          expect(recordAuditEvent).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'rollback', fromVersion }),
+          );
+          expect(mockUpdateContainer).toHaveBeenCalledWith(
+            expect.objectContaining({
+              updateRollback: expect.objectContaining({ targetDigest }),
+            }),
+          );
+        },
+      );
+
+      test('names the undone version by the stored row while it is the one running', async () => {
+        setup({ inspectContainer: vi.fn().mockResolvedValue(spec('c1', 'nginx:9.9.9')) });
+
+        await getHandler('post', '/:id/rollback')(
+          createMockRequest({ params: { id: 'c1' } }),
+          createMockResponse(),
+        );
+
+        expect(mockUpdateContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            updateRollback: expect.objectContaining({ targetDigest: 'sha256:bad' }),
+          }),
+        );
       });
 
       test('waits for the container update lock and cancels the active monitor', async () => {
@@ -1454,6 +1559,8 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockTrigger = {
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
         pullImage: vi.fn().mockResolvedValue(undefined),
@@ -1509,6 +1616,8 @@ describe('Backup Router', () => {
         })),
       };
       const mockTrigger = {
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi })),
         pullImage: vi.fn().mockResolvedValue(undefined),

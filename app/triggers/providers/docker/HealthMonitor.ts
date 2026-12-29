@@ -473,7 +473,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
         agent: monitoredContainer.agent,
       },
       {
-        targetDigest: getRollbackCandidateTarget(monitoredContainer, backupImageTag),
+        ...getRollbackCandidateTarget(monitoredContainer, backupImageTag),
         reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
       },
     );

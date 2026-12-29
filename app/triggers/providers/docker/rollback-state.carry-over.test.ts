@@ -236,4 +236,17 @@ describe('clearing a rollback record after a good update', () => {
 
     expect(storeContainer.getContainer('new-id')?.updateRollback).toBeUndefined();
   });
+
+  test('a record written while both rows were stored leaves nothing behind', () => {
+    storeContainer.insertContainer(record('old-id'));
+    addReplacement();
+    recordUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' }, rollback);
+    removeOld();
+
+    clearUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' });
+    storeContainer.deleteContainer('new-id', { replacementExpected: true });
+    storeContainer.insertContainer(record('newer-id'));
+
+    expect(storeContainer.getContainer('newer-id')?.updateRollback).toBeUndefined();
+  });
 });

@@ -354,8 +354,15 @@ test('scanImageForVulnerabilities should catch cancellation that races command l
     }),
     removeEventListener: vi.fn(),
   } as unknown as AbortSignal;
-  const kill = vi.fn(() => true);
-  childProcessControl.execFileImpl = () => ({ exitCode: null, kill });
+  let exit: (() => void) | undefined;
+  const kill = vi.fn(() => {
+    exit?.();
+    return true;
+  });
+  childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+    exit = () => queueMicrotask(() => callback(new Error('terminated'), '', ''));
+    return { exitCode: null, kill };
+  };
 
   await expect(
     scanImageForVulnerabilities({
@@ -3836,6 +3843,7 @@ describe('runCommand heartbeat', () => {
     expect(heartbeatLines()).toHaveLength(1);
 
     controller.abort(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+    captured.callback?.(new Error('terminated'), '', '');
     await expect(outcome).resolves.toBe('rejected');
     expect(captured.kill).toHaveBeenCalledWith('SIGTERM');
     expect(vi.getTimerCount()).toBe(0);
@@ -4302,9 +4310,16 @@ describe('scan decisions pinned by mutation testing', () => {
     });
 
     test('drops a stuck Trivy queue when it is reset', async () => {
-      const kill = vi.fn(() => true);
       const controller = new AbortController();
-      childProcessControl.execFileImpl = () => ({ exitCode: null, kill });
+      let exit: (() => void) | undefined;
+      const kill = vi.fn(() => {
+        exit?.();
+        return true;
+      });
+      childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+        exit = () => queueMicrotask(() => callback(new Error('terminated'), '', ''));
+        return { exitCode: null, kill };
+      };
       const stuck = scanImageForVulnerabilities({
         image: 'img:stuck',
         signal: controller.signal,
@@ -4343,8 +4358,15 @@ describe('scan decisions pinned by mutation testing', () => {
     });
 
     test('reports a cosign verification cancelled mid-run with the default abort message', async () => {
-      const kill = vi.fn(() => true);
-      const execFileMock = vi.fn(() => ({ exitCode: null, kill }));
+      let exit: (() => void) | undefined;
+      const kill = vi.fn(() => {
+        exit?.();
+        return true;
+      });
+      const execFileMock = vi.fn((_command, _args, _options, callback) => {
+        exit = () => queueMicrotask(() => callback(new Error('terminated'), '', ''));
+        return { exitCode: null, kill };
+      });
       childProcessControl.execFileImpl = execFileMock;
       const controller = new AbortController();
 
@@ -5373,6 +5395,11 @@ describe('scan decisions pinned by mutation testing', () => {
     });
 
     test('a finished scan of an abandoned digest does not drop the scan that replaced it', async () => {
+      // With Trivy alone the abandoned scan would keep the only slot through its warm-up.
+      mockGetSecurityConfiguration.mockReturnValue({
+        ...createEnabledConfiguration(),
+        scanner: 'both',
+      });
       const releases: Array<() => void> = [];
       mockWarmTrivyDatabase.mockImplementation(
         () =>

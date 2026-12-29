@@ -1173,3 +1173,13 @@ describe('stop timeout from the inspected spec', () => {
     expect(stop).toHaveBeenCalledWith({ t: 45 });
   });
 });
+
+test('getSecurityGate should keep a waiting update operation alive through the store', async () => {
+  // Imported here, after the helpers have registered their store mock.
+  const updateOperationStore = await import('../../../store/update-operation.js');
+  (docker as any).securityGate = undefined;
+
+  docker.getSecurityGate().touchOperation('op-1');
+
+  expect(updateOperationStore.refreshActiveOperation).toHaveBeenCalledWith('op-1');
+});
