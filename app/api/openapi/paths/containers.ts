@@ -968,7 +968,7 @@ export const containerPaths = {
         428: errorResponse('Destructive confirmation header is required'),
         404: errorResponse('Container, backup, or trigger not found'),
         409: errorResponse(
-          'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+          'Rollback refused and nothing changed. For example, the only compatible update action is in dry-run mode, or the backup came from a Portainer action, which does not support manual rollback.',
         ),
         500: errorResponse('Rollback failed'),
       },
