@@ -174,7 +174,7 @@ For these phases Drydock looks at the container under the original name and at t
 - **Docker can't be read.** An inspect that fails for any reason other than "no such container", or gets no answer within 30 seconds, changes nothing. The same goes for a start, stop or rename that gets no answer. The operation stays in progress and Drydock tries again every 10 seconds, for up to about 30 minutes. A new update of that container is refused until the check works.
 - **Both exist but aren't the pair the update created.** Neither is changed and the operation is recorded as `failed`, naming both containers. A container that has been started under the original name, when the update stopped before it could have started one and no replacement ID was recorded, counts as someone else's.
 - **The replacement is kept** when it had passed the health gate (Drydock starts it if it's stopped and checks that it stays up), when it is healthy, or when it has no `HEALTHCHECK` and passes the [post-start liveness check](/docs/configuration/actions#post-start-liveness-check). A replacement that is still `starting` gets the same health gate as the update. The old container is then removed.
-- **The old container is restored** when the update was already rolling back, when the replacement was never started, or when it is stopped, restarting or unhealthy. The replacement is removed, the old container gets its name back and is started if it was running before. The operation is recorded as `rolled-back` only once it is running, and as `failed` if that can't be done.
+- **The old container is restored** when the update was already rolling back, when the replacement was never started, or when it is gone, stopped, restarting or unhealthy. The replacement is removed, the old container gets its name back and is started if it was running before. The operation is recorded as `rolled-back` only once it is running, and as `failed` if that can't be done.
 
 If **only the replacement** is left there's nothing to restore. The update is recorded as `succeeded` when the replacement is healthy (or passes the liveness check). A replacement that was prepared but never started, or had already passed the health gate, is started first. Otherwise, including when the update was already rolling back, the operation is recorded as `failed` and the container is left in place for you to check.
 
@@ -183,6 +183,10 @@ If **only the old container** is left, it gets its name back and is started if i
 When the replacement is kept, containers that share its network or volumes are recreated as they would be after a normal update.
 
 A container that was stopped before the update stays stopped. An operation whose container or update action can no longer be found is marked `failed` if it was still queued, and `expired` if it was in progress.
+
+For a Compose service, recovery also [runs its `post_start` hooks](/docs/configuration/actions#post_start-hooks-after-a-restart) on the container it leaves.
+
+Docker deletes an `AutoRemove` container when it stops, and recovery doesn't have its configuration after a restart. If both containers are gone, the operation is recorded as `failed` and you create the container again.
 
 For a Compose service, recovery doesn't change the compose file back. If the old container is restored, the operation's last error says which file still names the new image.
 

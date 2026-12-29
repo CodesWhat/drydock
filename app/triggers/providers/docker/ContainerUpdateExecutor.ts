@@ -1,5 +1,6 @@
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import type { ContainerRollbackTrigger } from '../../../event/index.js';
+import { withDeadline } from '../../../image-builds/deadline.js';
 import type { BuildRecreatePlan } from '../../../image-builds/recreate.js';
 import {
   BUILT_IMAGE_REFERENCE_LABEL,
@@ -295,6 +296,17 @@ async function startUnlessAlreadyStarted(start: () => Promise<void>): Promise<vo
   }
 }
 
+/** Whether the old container has been stopped and started again since the update began. */
+function wasStartedAgain(
+  pending: PendingContainerUpdateOperation,
+  old: ContainerInspection,
+): boolean {
+  return (
+    pending.oldContainerStopped === true ||
+    Date.parse(old.State?.StartedAt as string) >= Date.parse(pending.createdAt)
+  );
+}
+
 function isRecordedOldContainer(
   pending: PendingContainerUpdateOperation,
   inspection: ContainerInspection,
@@ -474,6 +486,24 @@ type ContainerUpdateOperationStartFields = {
 
 type RestoreResult = 'restored' | 'failed' | 'unknown';
 
+/** How putting the old container back went after a failed update. */
+type OldContainerRestore = {
+  restored: RestoreResult;
+  /** Set when it was created again, with any containers that could not follow its new id. */
+  rebuilt?: { dependentFailures?: string[] };
+};
+
+/** What recovery's run of a service's post_start hooks leaves to report. */
+type RecoveredPostStart = {
+  /** A hook failed, which fails the update on the replacement. */
+  failure?: string;
+  /** The hooks are not known to have run: they could not be read, or had not finished. */
+  note?: string;
+};
+
+/** How long recovery waits for a service's post_start hooks. The API starts after it. */
+const RECOVERY_POST_START_WAIT_MS = 60_000;
+
 type ContainerUpdateAttemptState = ReplacementProgress & {
   newContainer: DockerContainerHandle | undefined;
   failureReason: string;
@@ -598,6 +628,26 @@ type ContainerUpdateExecutorDependencies = {
     logContainer: ContainerUpdateLogger,
   ) => Promise<{ imageIdentity?: string; skipSecurityGate?: boolean }>;
   hasHealthcheckConfigured: (currentContainerSpec: ContainerSpecLike) => boolean;
+  /**
+   * The post_start hooks of the container's service, read again for recovery to run: an
+   * update that was interrupted no longer holds them. Optional; only Compose has any.
+   * Throws when they cannot be read.
+   */
+  resolveRecoveryPostStartHook?: (
+    container: ContainerForUpdate,
+    image: string | undefined,
+  ) => Promise<(() => Promise<void>) | undefined>;
+  /**
+   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec and
+   * start it. Returns the containers sharing its namespace that could not follow. Optional.
+   */
+  rebuildRemovedContainer?: (
+    dockerApi: DockerApiLike,
+    spec: ContainerSpecLike,
+    container: ContainerForUpdate,
+    logContainer: ContainerUpdateLogger,
+    carried: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
+  ) => Promise<string[] | undefined>;
   /**
    * What the operator still has to fix when recovery leaves the old container in
    * place, such as a compose file already naming the new image. Optional.
@@ -772,6 +822,10 @@ class ContainerUpdateExecutor {
 
   waitForContainerHealthy: ContainerUpdateExecutorDependencies['waitForContainerHealthy'];
 
+  resolveRecoveryPostStartHook?: ContainerUpdateExecutorDependencies['resolveRecoveryPostStartHook'];
+
+  rebuildRemovedContainer?: ContainerUpdateExecutorDependencies['rebuildRemovedContainer'];
+
   scheduleDeferredReconciliation?: ContainerUpdateExecutorDependencies['scheduleDeferredReconciliation'];
 
   persistRollbackState?: ContainerUpdateExecutorDependencies['persistRollbackState'];
@@ -792,6 +846,10 @@ class ContainerUpdateExecutor {
 
   /** What the deferred reconciliation runs if it has to start the old container. */
   private readonly deferredPostStartHooks = new Map<string, () => Promise<void>>();
+
+  /** By operation id, so later looks in this process don't run recovery's hooks again. */
+  private readonly replacementPostStarts = new Map<string, RecoveredPostStart>();
+  private readonly restoredPostStarts = new Map<string, RecoveredPostStart>();
 
   constructor(options: ContainerUpdateExecutorConstructorOptions) {
     const dependencies = resolveFunctionDependencies<ContainerUpdateExecutorDependencies>(options, {
@@ -893,6 +951,8 @@ class ContainerUpdateExecutor {
     this.deferredSharerRecords.delete(operationId);
     this.deferredPulledImages.delete(operationId);
     this.deferredPostStartHooks.delete(operationId);
+    this.replacementPostStarts.delete(operationId);
+    this.restoredPostStarts.delete(operationId);
     this.stopGraceWaited.delete(operationId);
   }
 
@@ -1110,8 +1170,10 @@ class ContainerUpdateExecutor {
       return this.deferReconciliation(pending, logContainer, verdict.reason);
     }
     if (verdict.action === 'reject') {
-      // A start is only recorded once it answered, so Docker is asked too.
-      if (pending.phase === 'old-stopped' && active.inspection.State?.Status === 'created') {
+      // A start is only recorded once it answered, so Docker is asked too. A rollback can
+      // follow a start Docker refused.
+      const startUnrecorded = pending.phase === 'old-stopped' || ROLLBACK_PHASES.has(pending.phase);
+      if (startUnrecorded && active.inspection.State?.Status === 'created') {
         pending.replacementNeverStarted = true;
       }
       return this.restoreInterruptedUpdate(
@@ -1138,12 +1200,16 @@ class ContainerUpdateExecutor {
       container,
       logContainer,
     );
-    updateOperationStore.markOperationTerminal(pending.id, {
-      status: 'succeeded',
-      phase: 'recovered-cleanup-temp',
-      ...(dependentFailures ? { lastError: dependentFailures } : {}),
-      recoveredAt: new Date().toISOString(),
-    });
+    if (
+      !this.recordRecoveredReplacement(
+        pending,
+        container,
+        'recovered-cleanup-temp',
+        dependentFailures,
+      )
+    ) {
+      return;
+    }
     this.recordRollbackTelemetry({
       container,
       outcome: 'info',
@@ -1202,6 +1268,176 @@ class ContainerUpdateExecutor {
       fromVersion: pending.fromVersion,
       toVersion: pending.toVersion,
     });
+  }
+
+  /**
+   * Close an operation whose replacement recovery keeps. A failing post_start hook fails it
+   * with the replacement left running, as it does in an update that was not interrupted.
+   */
+  private recordRecoveredReplacement(
+    pending: PendingContainerUpdateOperation,
+    container: ContainerForUpdate,
+    phase: 'recovered-cleanup-temp' | 'recovered-active',
+    dependentFailures: string | undefined,
+  ): boolean {
+    const postStart = this.replacementPostStarts.get(pending.id);
+    const lastError = [postStart?.failure, postStart?.note, dependentFailures]
+      .filter(Boolean)
+      .join('; ');
+    const recorded = {
+      ...(lastError ? { lastError } : {}),
+      recoveredAt: new Date().toISOString(),
+    };
+    if (!postStart?.failure) {
+      updateOperationStore.markOperationTerminal(pending.id, {
+        status: 'succeeded',
+        phase,
+        ...recorded,
+      });
+      return true;
+    }
+    updateOperationStore.markOperationTerminal(pending.id, {
+      status: 'failed',
+      phase: 'failed',
+      ...recorded,
+    });
+    this.recordRollbackTelemetry({
+      container,
+      outcome: 'error',
+      reason: 'startup_reconcile_post_start_failed',
+      details: postStart.failure,
+      fromVersion: pending.fromVersion,
+      toVersion: pending.toVersion,
+    });
+    return false;
+  }
+
+  /**
+   * Written once a service's post_start hooks have run on the replacement, so a restart does
+   * not run them again. The phase changes nothing else about how recovery judges it.
+   */
+  recordPostStartHooksRan(operationId: string | undefined) {
+    try {
+      this.recordPhase(operationId, { phase: 'health-gate' });
+    } catch {
+      // The active-TTL sweep may have closed the row. Only a restart reads this.
+    }
+  }
+
+  private async readRecoveryPostStartHook(
+    { pending, container, logContainer }: Omit<RecoveryContext, 'dockerApi'>,
+    image: string | undefined,
+  ): Promise<{ run?: () => Promise<void>; unread?: string }> {
+    try {
+      return {
+        run: await this.resolveRecoveryPostStartHook?.(
+          { ...container, name: pending.oldName! },
+          image,
+        ),
+      };
+    } catch (error: unknown) {
+      const unread = `any post_start hooks of ${pending.oldName} were not run because its compose file could not be read (${getErrorMessage(error)})`;
+      logContainer.warn(unread);
+      return { unread };
+    }
+  }
+
+  /**
+   * Run a service's hooks, leaving a slow one running so that startup goes on. Returns what
+   * to report when the wait ran out. Throws for a hook that failed in time.
+   */
+  private async waitForRecoveryPostStartHooks(
+    run: () => Promise<void>,
+    name: string,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<string | undefined> {
+    const hooks = run();
+    let wait: AbortSignal;
+    try {
+      await withDeadline(RECOVERY_POST_START_WAIT_MS, (signal) => {
+        wait = signal;
+        return hooks;
+      });
+      return undefined;
+    } catch (error: unknown) {
+      if (!wait!.aborted) {
+        throw error;
+      }
+    }
+    hooks.catch((error: unknown) => {
+      logContainer.warn(
+        `Compose post_start hook for ${name} failed after recovery stopped waiting for it (${getErrorMessage(error)})`,
+      );
+    });
+    const note = `the post_start hooks of ${name} were still running after ${RECOVERY_POST_START_WAIT_MS / 1000} seconds and recovery went on without waiting for them`;
+    logContainer.warn(note);
+    return note;
+  }
+
+  /**
+   * An interrupted update may not have run the hooks on the replacement. Unless the row says
+   * it did, they run, which can be a second time.
+   */
+  private async runReplacementPostStartHooks(
+    pending: PendingContainerUpdateOperation,
+    container: ContainerForUpdate,
+    inspection: ContainerInspection,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<void> {
+    if (
+      this.replacementPostStarts.has(pending.id) ||
+      pending.phase === 'health-gate' ||
+      pending.oldContainerWasRunning === false
+    ) {
+      return;
+    }
+    const { run, unread } = await this.readRecoveryPostStartHook(
+      { pending, container, logContainer },
+      inspection.Config?.Image,
+    );
+    let failure: string | undefined;
+    let note = unread;
+    if (run) {
+      try {
+        note = await this.waitForRecoveryPostStartHooks(run, pending.oldName!, logContainer);
+        if (!note) {
+          this.recordPostStartHooksRan(pending.id);
+        }
+      } catch (error: unknown) {
+        failure = getErrorMessage(error);
+        logContainer.warn(`Compose post_start hook for ${pending.oldName} failed (${failure})`);
+      }
+    }
+    this.replacementPostStarts.set(pending.id, { failure, note });
+  }
+
+  /** As in an update's own undo, a failing hook on the restored container only warns. */
+  private async runRestoredPostStartHooks(
+    context: RecoveryContext,
+    old: ContainerInspection,
+  ): Promise<void> {
+    const { pending, logContainer } = context;
+    if (this.restoredPostStarts.has(pending.id)) {
+      return;
+    }
+    // The update's own hook, when this process put the rollback off.
+    const kept = this.deferredPostStartHooks.get(pending.id);
+    // Once, however many checks it takes.
+    this.deferredPostStartHooks.delete(pending.id);
+    const { run, unread } = kept
+      ? { run: kept, unread: undefined }
+      : await this.readRecoveryPostStartHook(context, old.Config?.Image);
+    this.restoredPostStarts.set(pending.id, { note: unread });
+    try {
+      if (run) {
+        const note = await this.waitForRecoveryPostStartHooks(run, pending.oldName!, logContainer);
+        this.restoredPostStarts.set(pending.id, { note });
+      }
+    } catch (error: unknown) {
+      logContainer.warn(
+        `Compose post_start hook for restored ${pending.oldName} failed (${getErrorMessage(error)})`,
+      );
+    }
   }
 
   private async judgeRecoveredReplacement(
@@ -1277,6 +1513,8 @@ class ContainerUpdateExecutor {
     if (health === 'unhealthy') {
       return rejectReplacement('the replacement is unhealthy');
     }
+    // Before the checks, as after a start: the service may need its hook to stay up.
+    await this.runReplacementPostStartHooks(pending, container, inspection, logContainer);
     if (!this.hasHealthcheckConfigured(inspection as unknown as ContainerSpecLike)) {
       return this.checkReplacementStaysUp(pending, replacement, logContainer);
     }
@@ -1346,9 +1584,11 @@ class ContainerUpdateExecutor {
         ? FORWARD
         : rejectReplacement('the replacement is not running');
     } catch (error: unknown) {
-      return error instanceof PostStartLivenessFailedError
+      // A removed replacement is reported as one recovery finds missing.
+      const gone = getErrorStatusCode(samples.error) === 404;
+      return error instanceof PostStartLivenessFailedError && !gone
         ? rejectReplacement(error.message)
-        : this.judgeInspectError(error);
+        : this.judgeInspectError(gone ? samples.error : error);
     }
   }
 
@@ -1361,7 +1601,12 @@ class ContainerUpdateExecutor {
     const samples = sampleContainer(replacement);
     const watched: DockerContainerHandle = { ...replacement, inspect: samples.inspect };
     const markWaiting = (operationId: string) => {
-      updateOperationStore.updateOperation(operationId, { phase: 'health-gate' });
+      // That phase says the post_start hooks ran, which they may not have.
+      const postStart = this.replacementPostStarts.get(operationId);
+      updateOperationStore.updateOperation(
+        operationId,
+        postStart?.failure || postStart?.note ? {} : { phase: 'health-gate' },
+      );
     };
     markWaiting(pending.id);
     const cancelHeartbeat = startHealthGateHeartbeat(pending.id, markWaiting);
@@ -1515,10 +1760,11 @@ class ContainerUpdateExecutor {
     const oldId = old.inspection.Id!;
     // Written first, so an interrupted restore is picked up as a rollback and
     // the old container is not mistaken for one the update never touched.
-    if (!ROLLBACK_PHASES.has(pending.phase)) {
+    const rollingBack = ROLLBACK_PHASES.has(pending.phase);
+    if (!rollingBack || pending.replacementNeverStarted) {
       try {
         updateOperationStore.updateOperation(pending.id, {
-          phase: 'rollback-started',
+          ...(rollingBack ? {} : { phase: 'rollback-started' }),
           // Kept on the row: the replacement is about to go, and Drydock can restart.
           ...(pending.replacementNeverStarted ? { replacementNeverStarted: true } : {}),
         });
@@ -1531,6 +1777,10 @@ class ContainerUpdateExecutor {
       await putBack();
       if (pending.oldContainerWasRunning) {
         const restored = dockerApi.getContainer(oldId);
+        // With the update's hook still held, this process knows what has run.
+        const restartedEarlier =
+          !this.deferredPostStartHooks.has(pending.id) && wasStartedAgain(pending, old.inspection);
+        let started = false;
         await this.ensureContainerRunning(
           restored,
           pending.oldName!,
@@ -1538,13 +1788,15 @@ class ContainerUpdateExecutor {
           logContainer,
           {
             afterStart: async () => {
-              const hook = this.deferredPostStartHooks.get(pending.id);
-              // Once, however many checks it takes.
-              this.deferredPostStartHooks.delete(pending.id);
-              await hook?.();
+              started = true;
+              await this.runRestoredPostStartHooks(context, old.inspection);
             },
           },
         );
+        // Started before this look, with nothing to say its hooks ran after that.
+        if (!started && restartedEarlier) {
+          await this.runRestoredPostStartHooks(context, old.inspection);
+        }
       }
     } catch (error: unknown) {
       if (isOutcomeUnknown(error)) {
@@ -1565,10 +1817,11 @@ class ContainerUpdateExecutor {
           )
         : undefined;
     const leftover = await this.describeLeftover(pending, context.container, old.inspection);
+    const note = this.restoredPostStarts.get(pending.id)?.note;
     this.recordRestored(
       context,
       cause,
-      [sharerFailures, leftover].filter(Boolean).join('; ') || undefined,
+      [note, sharerFailures, leftover].filter(Boolean).join('; ') || undefined,
     );
     return 'restored';
   }
@@ -1773,12 +2026,11 @@ class ContainerUpdateExecutor {
       container,
       logContainer,
     );
-    updateOperationStore.markOperationTerminal(pending.id, {
-      status: 'succeeded',
-      phase: 'recovered-active',
-      ...(dependentFailures ? { lastError: dependentFailures } : {}),
-      recoveredAt: new Date().toISOString(),
-    });
+    if (
+      !this.recordRecoveredReplacement(pending, container, 'recovered-active', dependentFailures)
+    ) {
+      return;
+    }
     this.recordRollbackTelemetry({
       container,
       outcome: 'info',
@@ -2842,35 +3094,46 @@ class ContainerUpdateExecutor {
       logContainer,
     );
 
-    const restored = await this.restoreOriginalContainerState(
+    const { restored, rebuilt } = await this.restoreOrRebuildOldContainer(
       preparedExecution,
-      attemptState.oldContainerStopAttempted,
+      attemptState,
+      error,
+      container,
       logContainer,
     );
 
-    const shouldDeferReconciliation = this.deferUnsettledRollback(
-      preparedExecution,
-      attemptState,
-      restored,
-      error,
-      attemptState.failureReason,
-    );
+    // A rebuild has no old container left for a later check to look for.
+    const shouldDeferReconciliation =
+      !rebuilt &&
+      this.deferUnsettledRollback(
+        preparedExecution,
+        attemptState,
+        restored,
+        error,
+        attemptState.failureReason,
+      );
     const rollbackSucceeded = !shouldDeferReconciliation && restored === 'restored';
+    // A rebuild has already pointed what shares the container at its new id.
+    const sameContainerRestored = rollbackSucceeded && !rebuilt;
 
     // The old container keeps its id but has new namespaces once it was stopped.
-    const sharerFailures =
-      rollbackSucceeded &&
+    let sharerFailures = rebuilt?.dependentFailures?.length
+      ? `dependents_recreate_failed: ${rebuilt.dependentFailures.join('; ')}`
+      : undefined;
+    if (
+      sameContainerRestored &&
       !preparedExecution.builtImage &&
       preparedExecution.wasRunning &&
       attemptState.oldContainerStopAttempted
-        ? await this.restartSharedNamespaceSharersBestEffort(
-            preparedExecution.dockerApi,
-            preparedExecution.currentContainerSpec.Id,
-            preparedExecution.oldName,
-            logContainer,
-            { container, record: preparedExecution.sharerRecord },
-          )
-        : undefined;
+    ) {
+      sharerFailures = await this.restartSharedNamespaceSharersBestEffort(
+        preparedExecution.dockerApi,
+        preparedExecution.currentContainerSpec.Id,
+        preparedExecution.oldName,
+        logContainer,
+        { container, record: preparedExecution.sharerRecord },
+      );
+    }
 
     if (rollbackSucceeded) {
       updateOperationStore.markOperationTerminal(preparedExecution.operationId, {
@@ -2981,6 +3244,122 @@ class ContainerUpdateExecutor {
           removeError,
         )})`,
       );
+    }
+  }
+
+  /**
+   * Whether Docker has removed a container, waiting out a removal in progress. One that
+   * cannot be read is not gone.
+   */
+  async isContainerRemoved(
+    {
+      handle,
+      name,
+      id,
+      stopMayHaveLanded = false,
+    }: { handle: unknown; name: string; id: string; stopMayHaveLanded?: boolean },
+    logContainer: ContainerUpdateLogger,
+  ): Promise<boolean> {
+    const container = handle as DockerContainerHandle;
+    const waitForRemoval = () => this.waitContainerRemoved(container, name, id, logContainer);
+    if (stopMayHaveLanded) {
+      // A wait that answers has seen it go. One that does not says nothing either way.
+      try {
+        await waitForRemoval();
+        return true;
+      } catch {
+        // Ask for the container itself.
+      }
+    }
+    try {
+      const { State } = await inspectWithDeadline(container);
+      if (State?.Status !== 'removing') {
+        return false;
+      }
+      await waitForRemoval();
+      return true;
+    } catch (error: unknown) {
+      return getErrorStatusCode(error) === 404;
+    }
+  }
+
+  /**
+   * Put the old container back. Docker deletes an AutoRemove container when it stops, so
+   * that one is created again from the spec read before the update.
+   */
+  private async restoreOrRebuildOldContainer(
+    preparedExecution: PreparedContainerUpdateExecution,
+    attemptState: ContainerUpdateAttemptState,
+    error: unknown,
+    container: ContainerForUpdate,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<OldContainerRestore> {
+    const { currentContainer, currentContainerSpec, tempName, wasRunning } = preparedExecution;
+    const autoRemove =
+      this.rebuildRemovedContainer !== undefined &&
+      currentContainerSpec.HostConfig?.AutoRemove === true &&
+      attemptState.oldContainerStopAttempted;
+    const isRemoved = (stopMayHaveLanded: boolean) =>
+      this.isContainerRemoved(
+        {
+          handle: currentContainer,
+          name: tempName,
+          id: currentContainerSpec.Id,
+          stopMayHaveLanded,
+        },
+        logContainer,
+      );
+    const rebuild = () =>
+      this.rebuildOldContainer(preparedExecution, attemptState, container, logContainer);
+    const stopMayHaveLanded =
+      attemptState.oldContainerStopped || this.isStopUnanswered(wasRunning, attemptState, error);
+    if (autoRemove && (await isRemoved(stopMayHaveLanded))) {
+      return rebuild();
+    }
+    const restored = await this.restoreOriginalContainerState(
+      preparedExecution,
+      attemptState.oldContainerStopAttempted,
+      logContainer,
+    );
+    // It can also disappear while it is being restored.
+    if (restored !== 'restored' && autoRemove && (await isRemoved(false))) {
+      return rebuild();
+    }
+    return { restored };
+  }
+
+  private async rebuildOldContainer(
+    preparedExecution: PreparedContainerUpdateExecution,
+    { newContainer }: ContainerUpdateAttemptState,
+    container: ContainerForUpdate,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<OldContainerRestore> {
+    const { dockerApi, currentContainerSpec, oldName, inlineConfigs, sharerRecord } =
+      preparedExecution;
+    // The replacement is AutoRemove too, and holds the name until Docker has finished.
+    await this.isContainerRemoved(
+      { handle: newContainer, name: oldName, id: oldName },
+      logContainer,
+    );
+    try {
+      const dependentFailures = await this.rebuildRemovedContainer!(
+        dockerApi,
+        currentContainerSpec,
+        { ...container, name: oldName },
+        logContainer,
+        { inlineConfigs, sharerRecord },
+      );
+      return { restored: 'restored', rebuilt: { dependentFailures } };
+    } catch (rebuildError: unknown) {
+      logContainer.warn(
+        `Failed to create the previous container ${oldName} again (${getErrorMessage(rebuildError)}). Manual intervention may be required.`,
+      );
+      await this.cleanupNewContainerBestEffort(
+        getCreatedContainerCandidate<DockerContainerHandle>(rebuildError),
+        oldName,
+        logContainer,
+      );
+      return { restored: 'failed', rebuilt: {} };
     }
   }
 

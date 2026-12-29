@@ -71,7 +71,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image.
+- A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image. The service's `post_start` hooks run on the container that's left.
+- A Docker or Docker Compose update whose new container is removed as soon as it exits (`--rm`, `AutoRemove`) now fails and brings the old version back. It was recorded as a success with nothing left running. A Docker action also creates an old `--rm` container again after a failed update, since Docker deletes it when it stops.
 - Cancelling a Docker Compose update while its image is pulling now stops it before the container is touched, and the compose file is put back. It used to carry on and recreate the container.
 - A new version is no longer held back when you cancel its update, or when an interrupted update is restored before that version started. It was recorded as rolled back, so auto-updates skipped it.
 - A failed update on an agent now keeps the agent's reason on the controller. The operation could end with no reason, and the failure notification just said "Update failed".

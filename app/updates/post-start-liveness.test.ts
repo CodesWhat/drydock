@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   POST_START_LIVENESS_GRACE_MS,
   PostStartLivenessFailedError,
+  PostStartUninspectableError,
   parsePostStartLivenessGraceMs,
   verifyContainerStillRunning,
 } from './post-start-liveness.js';
@@ -612,5 +613,50 @@ describe('verifyContainerStillRunning with an inspect that never answers', () =>
 
     await refused;
     expect(inspect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('verifyContainerStillRunning on a container that is gone', () => {
+  const gone = Object.assign(new Error('(HTTP code 404) no such container'), { statusCode: 404 });
+  const run = (inspect: () => Promise<unknown>, requireInspection = false) =>
+    verifyContainerStillRunning({
+      container: { inspect } as never,
+      containerName: 'web',
+      graceMs: 2000,
+      logger: { info: vi.fn(), warn: vi.fn() },
+      sleep: vi.fn().mockResolvedValue(undefined),
+      requireInspection,
+    });
+
+  test('fails when the first look finds no such container', async () => {
+    await expect(run(vi.fn().mockRejectedValue(gone))).rejects.toThrow(
+      new PostStartLivenessFailedError(
+        'Container web was removed within 2000ms of start (an AutoRemove container is removed when it exits)',
+      ),
+    );
+  });
+
+  test('fails when it is removed while a restart is being watched', async () => {
+    const inspect = vi
+      .fn()
+      .mockResolvedValueOnce({ State: { Running: true }, RestartCount: 1 })
+      .mockRejectedValueOnce(gone);
+
+    await expect(run(inspect)).rejects.toThrow(PostStartLivenessFailedError);
+  });
+
+  test('stays a check that could not be made for a caller that requires one', async () => {
+    const inspect = vi.fn().mockRejectedValue(gone);
+
+    await expect(run(inspect, true)).rejects.toThrow(PostStartUninspectableError);
+    expect(inspect).toHaveBeenCalledTimes(3);
+  });
+
+  test('still tolerates any other inspect error', async () => {
+    const inspect = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error('boom'), { statusCode: 500 }));
+
+    await expect(run(inspect)).resolves.toBeUndefined();
   });
 });

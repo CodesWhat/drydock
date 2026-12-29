@@ -250,6 +250,19 @@ A container that has to be restored after a failed update gets the same check. I
 
 A restart policy can hide a crash, because Docker reports a restarting container as running. When the container is restarting or has already restarted, Drydock waits again (the grace period, and at least 5 seconds) and fails the update only if the container is down, still restarting or has restarted again. A container that exits once on first start and then stays up still counts as updated.
 
+### `post_start` hooks after a restart
+
+If Drydock restarts during a Compose update, [restart recovery](/docs/configuration/self-update#restart-recovery) reads the compose files again and runs the service's `post_start` hooks:
+
+- on a new container it keeps, unless they're recorded as already run
+- on the old container it restores, once that container is running again
+
+Recovery waits up to 60 seconds in total for a service's hooks, because the API starts after it. Hooks still running then are left to finish, the operation's last error says so, and the update isn't failed for it.
+
+Drydock records that the hooks ran after all of them succeed on the new container. If the restart lands between a hook finishing and that record, the hook runs again, so write hooks that are safe to run twice.
+
+A hook that fails on the new container fails the update and leaves that container running. A hook that fails on the restored container is only logged. If the compose files can't be read, recovery carries on, logs a warning and notes it in the operation's last error. No hooks run for a container that was stopped before the update, or in dry-run mode.
+
 | Env var | Required | Description | Default |
 | --- | :---: | --- | --- |
 | `DD_UPDATE_POST_START_LIVENESS_GRACE_MS` | ⚪ | Grace period (ms) to wait after container start before re-inspecting for an immediate exit. Set to `0` to disable the check entirely. | `2000` (2 s) |
@@ -261,7 +274,11 @@ A restart policy can hide a crash, because Docker reports a restarting container
 - Positive integer ≥ 100 → wait this many milliseconds, then re-inspect.
 - Values between 1 and 99 (inclusive) → drydock fails fast at startup with a descriptive error (minimum enforced to prevent accidental near-zero values that would be indistinguishable from `0`).
 
-A failed inspect is logged and tolerated, since Drydock can't prove the container died, and fields the Docker API leaves out (some proxies and Podman) are ignored. Containers that pass the check continue to the health gate as normal. Differences by action:
+A "no such container" answer for the new container fails the update. The container is gone, as an `--rm` (`AutoRemove`) one is as soon as it exits. Any other failed inspect is logged and tolerated, since Drydock can't prove the container died, and fields the Docker API leaves out (some proxies and Podman) are ignored.
+
+Docker deletes an `AutoRemove` container when it stops, so the previous one is gone by the time an update fails. The Docker and Docker Compose actions create it again from the configuration they read before the update. That configuration is only held in memory. If Drydock restarts after the old container stopped, it can't be created again.
+
+Containers that pass the check continue to the health gate as normal. Differences by action:
 
 - **Docker Compose** restores the previous container when the check fails. `post_start` hooks run right after start, before the check, and run again on a restored container. Containers that borrow the service's network, PID or IPC namespace or volumes are pointed at the restored container. Services that were stopped stay stopped and aren't checked. There's no health gate on this path. Every service that is recreated adds the grace period to the update. The containers that share its namespace or volumes are watched side by side, so they add it once, or once per step when one borrows from another.
 - **Portainer** lists the service again after the grace period and expects the same containers to still be running. It reads restart counts when the Docker API allows inspect. If the containers changed or restarted it keeps waiting until `REDEPLOYTIMEOUT`, then restores the previous stack. The waits end at that timeout, and a listing that fails is retried until then. A redeploy picked up again after a Drydock restart is checked the same way.

@@ -1,11 +1,13 @@
 import { watch } from 'node:fs';
 import { emitContainerUpdateFailed } from '../../../event/index.js';
+import log from '../../../log/index.js';
 import { isRollbackContainerName } from '../../../model/container.js';
 import { getState } from '../../../registry/index.js';
 import type { Database } from '../../../store/db/driver.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
 import { recoverInProgressOperationsOnStartup } from '../../../updates/recovery.js';
+import Docker from '../docker/Docker.js';
 import Dockercompose from './Dockercompose.js';
 import {
   makeCompose,
@@ -91,6 +93,7 @@ interface FakeContainer {
   autoRemove?: boolean;
   /** Docker is deleting it: it is gone once the removal is waited for. */
   removing?: boolean;
+  startedAt?: string;
 }
 
 interface Snapshot {
@@ -102,7 +105,11 @@ const dockerError = (statusCode: number, message: string) =>
   Object.assign(new Error(message), { statusCode });
 
 /** A Docker daemon that keeps names and running state, the two things recovery reads. */
-function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {}) {
+function createFakeDocker(
+  initial: FakeContainer[],
+  onCall: () => void = () => {},
+  { stampStarts = false } = {},
+) {
   const containers = structuredClone(initial);
   const calls: string[] = [];
   const removals: unknown[] = [];
@@ -117,6 +124,8 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
     inspectRenamed?: Error;
     /** The old container disappears as it gets its name back. */
     vanishOnRenameBack?: boolean;
+    /** A container of this image exits as soon as it is started. */
+    imageThatExits?: string;
   } = {};
   let created = 0;
   const vanish = (container: FakeContainer) => containers.splice(containers.indexOf(container), 1);
@@ -156,6 +165,7 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
           },
           RestartCount: 0,
           State: {
+            StartedAt: container.startedAt,
             Running: container.running,
             Status: container.removing
               ? 'removing'
@@ -196,6 +206,15 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
         }
         container.running = true;
         container.started = true;
+        if (stampStarts) {
+          container.startedAt = new Date().toISOString();
+        }
+        if (container.image === failures.imageThatExits) {
+          container.running = false;
+          if (container.autoRemove) {
+            vanish(container);
+          }
+        }
       }),
     stop: () =>
       observed(() => {
@@ -234,7 +253,11 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
   const dockerApi = {
     modem: { socketPath: '/var/run/docker.sock' },
     getContainer: handle,
-    createContainer: (spec: { name: string; Image: string }) =>
+    createContainer: (spec: {
+      name: string;
+      Image: string;
+      HostConfig?: { AutoRemove?: boolean };
+    }) =>
       observed(() => {
         if (containers.some(({ name }) => name === spec.name)) {
           throw dockerError(409, `name ${spec.name} is already in use`);
@@ -247,6 +270,7 @@ function createFakeDocker(initial: FakeContainer[], onCall: () => void = () => {
           image: spec.Image,
           running: false,
           started: false,
+          ...(spec.HostConfig?.AutoRemove ? { autoRemove: true } : {}),
         });
         return handle(id);
       }),
@@ -343,9 +367,62 @@ const queueOperation = () =>
     phase: 'queued',
   } as never);
 
+/** Keeps the row and the containers as they are around every Docker call. */
+function snapshotRecorder(containers: () => FakeContainer[]) {
+  const snapshots: Snapshot[] = [];
+  const seen = new Set<string>();
+  const record = () => {
+    const operation = updateOperationStore.getOperationById('op-1') as Record<string, any>;
+    if (!operation) {
+      return;
+    }
+    const snapshot = {
+      operation: structuredClone(operation),
+      containers: structuredClone(containers()),
+    };
+    const key = JSON.stringify([{ ...operation, updatedAt: '' }, snapshot.containers]);
+    if (!seen.has(key)) {
+      seen.add(key);
+      snapshots.push(snapshot);
+    }
+  };
+  return { snapshots, record };
+}
+
+/** The hooks a service declares, recorded by the image of the container each run found. */
+function declarePostStart(
+  trigger: any,
+  docker: { containers: FakeContainer[] },
+  run: () => Promise<void> = async () => {},
+) {
+  vi.mocked(trigger.resolveComposeServiceContext).mockResolvedValue({
+    composeFile: COMPOSE_FILE,
+    compose: { services: { nginx: { image: NEW_IMAGE, post_start: ['echo ready'] } } },
+    service: 'nginx',
+  });
+  const ranOn: string[] = [];
+  vi.spyOn(trigger, 'runServicePostStartHooks').mockImplementation(async (container: any) => {
+    // As the real run does, look at the container before the first hook.
+    await (docker as ReturnType<typeof createFakeDocker>).dockerApi
+      .getContainer(container.name)
+      .inspect();
+    ranOn.push(docker.containers.find(({ name }) => name === container.name)!.image);
+    await run();
+  });
+  return ranOn;
+}
+
 /** Run an update, keeping the row and the containers as they were around every Docker call. */
 async function runUpdate(
-  { running = true, fail }: { running?: boolean; fail?: 'start' | 'stop' } = {},
+  {
+    running = true,
+    fail,
+    postStart,
+  }: {
+    running?: boolean;
+    fail?: 'start' | 'stop' | 'exit';
+    postStart?: () => Promise<void>;
+  } = {},
   runtimeContext: Record<string, unknown> = { operationId: 'op-1' },
   { queued = true } = {},
 ) {
@@ -353,23 +430,12 @@ async function runUpdate(
   if (queued) {
     queueOperation();
   }
-  const snapshots: Snapshot[] = [];
-  const seen = new Set<string>();
-  const docker = createFakeDocker([oldContainer(running)], () => {
-    const operation = updateOperationStore.getOperationById('op-1') as Record<string, any>;
-    if (!operation) {
-      return;
-    }
-    const snapshot = {
-      operation: structuredClone(operation),
-      containers: structuredClone(docker.containers),
-    };
-    const key = JSON.stringify([{ ...operation, updatedAt: '' }, snapshot.containers]);
-    if (!seen.has(key)) {
-      seen.add(key);
-      snapshots.push(snapshot);
-    }
-  });
+  const { snapshots, record } = snapshotRecorder(() => docker.containers);
+  // A real daemon reports when a container was last started, which hook recovery reads.
+  const old = postStart
+    ? { ...oldContainer(running), startedAt: new Date(0).toISOString() }
+    : oldContainer(running);
+  const docker = createFakeDocker([old], record, { stampStarts: !!postStart });
   if (fail === 'start') {
     docker.failures.startOfNewImage = dockerError(500, 'port is already allocated');
   }
@@ -377,25 +443,48 @@ async function runUpdate(
     docker.failures.stopOfOldImage = dockerError(500, 'stop failed');
   }
   const { trigger } = createTrigger(docker.dockerApi);
-  const error = await trigger
-    .updateContainerWithCompose(COMPOSE_FILE, 'nginx', composeContainer(), {
-      runtimeContext: {
-        dockerApi: docker.dockerApi,
-        auth: {},
-        newImage: NEW_IMAGE,
-        ...runtimeContext,
-      },
-    })
+  if (fail === 'exit') {
+    docker.failures.imageThatExits = NEW_IMAGE;
+    trigger.postStartLivenessGraceMs = 1;
+  }
+  const context = {
+    dockerApi: docker.dockerApi,
+    auth: {},
+    newImage: NEW_IMAGE,
+    ...runtimeContext,
+  };
+  let update: () => Promise<unknown> = () =>
+    trigger.updateContainerWithCompose(COMPOSE_FILE, 'nginx', composeContainer(), {
+      runtimeContext: context,
+    });
+  if (postStart) {
+    declarePostStart(trigger, docker, postStart);
+    // Only the lifecycle's own path holds the hooks of the service being updated.
+    update = () =>
+      trigger.performContainerUpdate(context, composeContainer(), trigger.log, {
+        composeFile: COMPOSE_FILE,
+        service: 'nginx',
+        serviceDefinition: { post_start: ['echo ready'] },
+      });
+  }
+  const error = await update()
     .then(() => undefined)
     .catch((failure: unknown) => failure);
-  return { docker, snapshots, error };
+  return { docker, snapshots, error, trigger };
 }
 
-async function recover(snapshot: Snapshot) {
+async function recover(
+  snapshot: Snapshot,
+  arrange: (trigger: any, docker: ReturnType<typeof createFakeDocker>) => void = () => {},
+  onCall?: () => void,
+) {
   openStore();
   updateOperationStore.insertOperation(structuredClone(snapshot.operation) as never);
-  const docker = createFakeDocker(snapshot.containers);
+  const docker = createFakeDocker(snapshot.containers, onCall, {
+    stampStarts: snapshot.containers.some(({ startedAt }) => startedAt),
+  });
   const { trigger } = createTrigger(docker.dockerApi);
+  arrange(trigger, docker);
   // What blocks the version from being offered again.
   const blocked = vi.spyOn(trigger.containerUpdateExecutor, 'persistRollbackState');
   const later: number[] = [];
@@ -412,7 +501,12 @@ async function recover(snapshot: Snapshot) {
       'op-1',
     );
   }
-  return { docker, operation: updateOperationStore.getOperationById('op-1') as any, blocked };
+  return {
+    docker,
+    trigger,
+    operation: updateOperationStore.getOperationById('op-1') as any,
+    blocked,
+  };
 }
 
 const stateOf = ({ operation, containers }: Snapshot) =>
@@ -520,11 +614,11 @@ describe('Dockercompose compose refresh across a restart', () => {
   });
 
   test('a restart after the new version was started blocks it', async () => {
-    const { snapshots } = await runUpdate({ fail: 'start' });
+    const { snapshots } = await runUpdate({ fail: 'exit' });
+    const rollingBack = snapshots.filter(({ operation }) => operation.phase === 'rollback-started');
 
-    for (const snapshot of snapshots.filter(
-      ({ operation }) => operation.phase === 'rollback-started',
-    )) {
+    expect(rollingBack.length).toBeGreaterThan(0);
+    for (const snapshot of rollingBack) {
       const { blocked } = await recover(snapshot);
       expect(blocked, stateOf(snapshot)).toHaveBeenCalledWith(
         expect.anything(),
@@ -1761,5 +1855,714 @@ describe('Dockercompose compose refresh operation records', () => {
         describeLeftover(trigger, new Error('unreadable'), OLD_IMAGE, OLD_IMAGE),
       ).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('compose post_start hooks across a restart', () => {
+  const ready = async () => {};
+  const failingHook = async () => {
+    throw new Error('hook exited 1');
+  };
+  /** The update's state at a phase, with the replacement or the old container running. */
+  const atPhase = (snapshots: Snapshot[], phase: string) =>
+    snapshots.findLast(({ operation }) => operation.phase === phase)!;
+
+  /** What startup recovery warns about. */
+  function watchRecoveryWarnings() {
+    const warn = vi.fn();
+    vi.spyOn(log, 'child').mockReturnValue({ info: vi.fn(), warn, debug: vi.fn() } as never);
+    return warn;
+  }
+
+  /** The old container stopped and the replacement not started, which recovery undoes. */
+  const beforeStart = (snapshots: Snapshot[]) =>
+    snapshots.find(({ operation }) => operation.phase === 'old-stopped')!;
+
+  async function recoverWithHooks(snapshot: Snapshot, run: () => Promise<void> = ready) {
+    let ranOn: string[] = [];
+    const recovered = await recover(snapshot, (trigger, docker) => {
+      ranOn = declarePostStart(trigger, docker, run);
+    });
+    return { ...recovered, ranOn };
+  }
+
+  test('records them as run only once they have', async () => {
+    const hooked = await runUpdate({ postStart: ready });
+    const failed = await runUpdate({ postStart: failingHook });
+    const none = await runUpdate();
+
+    expect(hooked.error).toBeUndefined();
+    expect(hooked.snapshots.map(({ operation }) => operation.phase)).toContain('health-gate');
+    expect((failed.error as Error).message).toBe('hook exited 1');
+    expect(failed.snapshots.map(({ operation }) => operation.phase)).not.toContain('health-gate');
+    expect(none.snapshots.map(({ operation }) => operation.phase)).not.toContain('health-gate');
+  });
+
+  test('a record that cannot be written does not fail the update', async () => {
+    const real = updateOperationStore.updateOperation;
+    vi.spyOn(updateOperationStore, 'updateOperation').mockImplementation((id, patch) => {
+      if (patch?.phase === 'health-gate') {
+        throw new Error('updateOperation cannot modify terminal operations');
+      }
+      return real(id, patch);
+    });
+
+    const { error, docker } = await runUpdate({ postStart: ready });
+
+    expect(error).toBeUndefined();
+    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+  });
+
+  test('a restart at any point of a good update runs them once on what is left', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const seen = new Set<string>();
+
+    for (const snapshot of snapshots) {
+      const { docker, operation, ranOn } = await recoverWithHooks(snapshot);
+      const at = stateOf(snapshot);
+      const [service] = docker.containers;
+      let expected: string[] = [];
+      if (service.image === OLD_IMAGE) {
+        expected = docker.calls.some((call) => call.startsWith('start ')) ? [OLD_IMAGE] : [];
+      } else if (operation.status === 'succeeded' && snapshot.operation.phase !== 'health-gate') {
+        expected = snapshot.operation.status === 'succeeded' ? [] : [NEW_IMAGE];
+      }
+      expect(ranOn, at).toEqual(expected);
+      seen.add(`${service.image} ${ranOn.length}`);
+    }
+
+    expect([...seen].sort()).toEqual([
+      'nginx:1.0.0 0',
+      'nginx:1.0.0 1',
+      'nginx:1.1.0 0',
+      'nginx:1.1.0 1',
+    ]);
+  });
+
+  test('a second restart during the recovery still leaves them run on the old container', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    let checked = 0;
+
+    for (const first of snapshots) {
+      const nested = snapshotRecorder(() => running!.containers);
+      let running: ReturnType<typeof createFakeDocker> | undefined;
+      let ranFirst: string[] = [];
+      await recover(
+        first,
+        (trigger, docker) => {
+          running = docker;
+          ranFirst = declarePostStart(trigger, docker);
+        },
+        () => running && nested.record(),
+      );
+      if (!ranFirst.includes(OLD_IMAGE)) {
+        continue;
+      }
+      // Cut wherever the first recovery had not yet closed the operation.
+      for (const second of nested.snapshots.filter(
+        ({ operation }) => operation.status === 'in-progress',
+      )) {
+        const { ranOn } = await recoverWithHooks(second);
+        expect(ranOn, `${stateOf(first)} then ${stateOf(second)}`).toEqual([OLD_IMAGE]);
+        checked += 1;
+      }
+    }
+
+    expect(checked).toBeGreaterThan(3);
+  });
+
+  test('a container that was stopped runs none wherever the restart comes', async () => {
+    const { snapshots } = await runUpdate({ running: false, postStart: ready });
+
+    for (const snapshot of snapshots) {
+      const { ranOn } = await recoverWithHooks(snapshot);
+      expect(ranOn, stateOf(snapshot)).toEqual([]);
+    }
+  });
+
+  test('a stopped container someone started again since runs none', async () => {
+    const { snapshots } = await runUpdate({ running: false, postStart: ready });
+    const cut = structuredClone(snapshots.findLast(({ containers }) => containers.length === 2)!);
+    for (const container of cut.containers) {
+      container.running = container.image === NEW_IMAGE;
+    }
+
+    const { ranOn } = await recoverWithHooks(cut);
+
+    expect(ranOn).toEqual([]);
+  });
+
+  test('leaves alone an old container that was never stopped', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const cut = atPhase(
+      snapshots.filter(({ containers }) => containers.some(({ name }) => name === 'nginx')),
+      'renamed',
+    );
+
+    const { docker, ranOn } = await recoverWithHooks(cut);
+
+    expect(docker.containers).toMatchObject([{ id: 'old-id', running: true }]);
+    expect(ranOn).toEqual([]);
+  });
+
+  test('runs them when the old container is found started again since the update began', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const cut = structuredClone(atPhase(snapshots, 'new-created'));
+    cut.containers.find(({ image }) => image === OLD_IMAGE)!.startedAt = new Date(
+      Date.now() + 60_000,
+    ).toISOString();
+
+    const { ranOn } = await recoverWithHooks(cut);
+
+    expect(ranOn).toEqual([OLD_IMAGE]);
+  });
+
+  test('a failing hook fails the operation and keeps the replacement', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+
+    const { docker, operation } = await recoverWithHooks(
+      atPhase(snapshots, 'new-started'),
+      failingHook,
+    );
+
+    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+    expect(operation).toMatchObject({
+      status: 'failed',
+      phase: 'failed',
+      lastError: 'hook exited 1',
+    });
+    expect(emitContainerUpdateFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ error: 'hook exited 1' }),
+    );
+  });
+
+  test('a failing hook fails the operation when only the replacement is left', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const cut = structuredClone(
+      snapshots.find(
+        ({ operation, containers }) => operation.phase === 'new-started' && containers.length === 2,
+      )!,
+    );
+    cut.containers = cut.containers.filter(({ image }) => image === NEW_IMAGE);
+
+    const { docker, operation } = await recoverWithHooks(cut, failingHook);
+
+    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+    expect(operation).toMatchObject({ status: 'failed', lastError: 'hook exited 1' });
+  });
+
+  test('a failing hook on a restored container only warns', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+
+    const warn = watchRecoveryWarnings();
+
+    const { operation } = await recoverWithHooks(beforeStart(snapshots), failingHook);
+
+    expect(operation).toMatchObject({ status: 'rolled-back' });
+    expect(operation.lastError).not.toContain('hook exited 1');
+    expect(warn).toHaveBeenCalledWith(
+      'Compose post_start hook for restored nginx failed (hook exited 1)',
+    );
+  });
+
+  test.each([
+    ['the replacement it keeps', 'succeeded', 'nginx:1.1.0'],
+    ['the container it restores', 'rolled-back', 'nginx:1.0.0'],
+  ])('records an unreadable compose file against %s', async (_which, status, image) => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const cut = status === 'succeeded' ? atPhase(snapshots, 'new-started') : beforeStart(snapshots);
+
+    const warn = watchRecoveryWarnings();
+
+    const { docker, operation } = await recover(cut, (trigger) => {
+      vi.mocked(trigger.resolveComposeServiceContext).mockRejectedValue(new Error('ENOENT'));
+    });
+
+    const note =
+      'any post_start hooks of nginx were not run because its compose file could not be read (ENOENT)';
+    expect(docker.containers).toMatchObject([{ image, running: true }]);
+    expect(operation.status).toBe(status);
+    expect(operation.lastError).toContain(note);
+    expect(warn).toHaveBeenCalledWith(note);
+  });
+
+  test.each([
+    ['succeeded', ready],
+    ['failed', failingHook],
+  ])('a later look does not run them again when they %s', async (status, run) => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    let ranOn: string[] = [];
+    let unreachable = false;
+    let delayed: any;
+
+    const { operation, trigger, docker } = await recover(
+      atPhase(snapshots, 'new-started'),
+      (trigger, docker) => {
+        delayed = docker;
+        ranOn = declarePostStart(trigger, docker, async () => {
+          unreachable = true;
+          await run();
+        });
+        trigger.postStartLivenessGraceMs = 1;
+        const { getContainer } = docker.dockerApi;
+        docker.dockerApi.getContainer = (reference: string) => {
+          const handle = getContainer(reference);
+          return {
+            ...handle,
+            inspect: async () => {
+              if (unreachable && reference === 'new-1') {
+                throw new Error('connect ECONNREFUSED');
+              }
+              return handle.inspect();
+            },
+          };
+        };
+      },
+    );
+    // The first look was put off and the recovery helper looked again while still cut off.
+    expect(operation.status).toBe('in-progress');
+    expect(operation.phase).toBe(status === 'succeeded' ? 'health-gate' : 'new-started');
+
+    unreachable = false;
+    await trigger.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+      delayed.dockerApi,
+      composeContainer(),
+      trigger.log,
+      'op-1',
+    );
+
+    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+    expect(updateOperationStore.getOperationById('op-1')).toMatchObject({ status });
+    expect(ranOn).toEqual([NEW_IMAGE]);
+  });
+
+  test.each([
+    ['succeeded', ready, 'health-gate'],
+    ['failed', failingHook, 'new-started'],
+  ])('a health wait after hooks that %s leaves the record of that', async (_how, run, phase) => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const phases: string[] = [];
+
+    await recover(atPhase(snapshots, 'new-started'), (trigger, docker) => {
+      declarePostStart(trigger, docker, run);
+      trigger.containerUpdateExecutor.hasHealthcheckConfigured = () => true;
+      trigger.containerUpdateExecutor.waitForContainerHealthy = async () => {
+        phases.push((updateOperationStore.getOperationById('op-1') as any).phase);
+      };
+    });
+
+    expect(phases).toEqual([phase]);
+  });
+
+  describe('recovery waits no longer than 60 seconds for them', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A hook that says when it was started and ends when it is told to. */
+    function heldHook() {
+      let started!: () => void;
+      let finish!: () => void;
+      let fail!: (error: Error) => void;
+      const running = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const ended = new Promise<void>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+      const run = () => {
+        started();
+        return ended;
+      };
+      return { run, running, finish, fail };
+    }
+
+    const stillRunning =
+      'the post_start hooks of nginx were still running after 60 seconds and recovery went on without waiting for them';
+
+    test.each([
+      ['the replacement it keeps', 'succeeded', 'nginx:1.1.0'],
+      ['the container it restores', 'rolled-back', 'nginx:1.0.0'],
+    ])('carries on without them on %s', async (_which, status, image) => {
+      const { snapshots } = await runUpdate({ postStart: ready });
+      const cut =
+        status === 'succeeded' ? atPhase(snapshots, 'new-started') : beforeStart(snapshots);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const warn = watchRecoveryWarnings();
+      const phases = vi.spyOn(updateOperationStore, 'updateOperation');
+      const hook = heldHook();
+      let done = false;
+
+      const recovering = recoverWithHooks(cut, hook.run).then((recovered) => {
+        done = true;
+        return recovered;
+      });
+      await hook.running;
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const { docker, operation } = await recovering;
+
+      expect(docker.containers).toMatchObject([{ image, running: true }]);
+      expect(operation.status).toBe(status);
+      expect(operation.lastError).toContain(stillRunning);
+      expect(warn).toHaveBeenCalledWith(stillRunning);
+
+      hook.fail(new Error('gave up'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(warn).toHaveBeenCalledWith(
+        'Compose post_start hook for nginx failed after recovery stopped waiting for it (gave up)',
+      );
+      expect(updateOperationStore.getOperationById('op-1')).toMatchObject({ status });
+      expect(phases.mock.calls.filter(([, patch]) => patch?.phase === 'health-gate')).toEqual([]);
+    });
+
+    test('a hook that finishes after the operation is closed is not recorded as run', async () => {
+      const { snapshots } = await runUpdate({ postStart: ready });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const hook = heldHook();
+
+      const recovering = recoverWithHooks(atPhase(snapshots, 'new-started'), hook.run);
+      await hook.running;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await recovering;
+      const phases = vi.spyOn(updateOperationStore, 'updateOperation');
+
+      hook.finish();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(phases).not.toHaveBeenCalled();
+      expect(updateOperationStore.getOperationById('op-1')).toMatchObject({
+        status: 'succeeded',
+        lastError: stillRunning,
+      });
+    });
+
+    test('hooks that finish in time leave no timer behind', async () => {
+      const { snapshots } = await runUpdate({ postStart: ready });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+      const { operation } = await recoverWithHooks(atPhase(snapshots, 'new-started'));
+
+      expect(operation).toMatchObject({ status: 'succeeded' });
+      expect(operation.lastError).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('an update that was not interrupted waits for them however long they take', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const hook = heldHook();
+      let done = false;
+
+      const updating = runUpdate({ postStart: hook.run }).then((updated) => {
+        done = true;
+        return updated;
+      });
+      await hook.running;
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(done).toBe(false);
+      hook.finish();
+
+      expect((await updating).error).toBeUndefined();
+    });
+  });
+
+  test.each([
+    ['before the replacement was removed', false],
+    ['and again right after the removal', true],
+  ])(
+    'does not hold back a version whose replacement never started when restarted %s',
+    async (_when, twice) => {
+      const { snapshots } = await runUpdate({ fail: 'start', postStart: ready });
+      let cut = snapshots.find(
+        ({ operation, containers }) =>
+          operation.phase === 'rollback-started' &&
+          containers.some(({ image }) => image === NEW_IMAGE),
+      )!;
+      expect(cut.containers.find(({ image }) => image === NEW_IMAGE)).toMatchObject({
+        started: false,
+      });
+
+      if (twice) {
+        const nested = snapshotRecorder(() => daemon!.containers);
+        let daemon: ReturnType<typeof createFakeDocker> | undefined;
+        await recover(
+          cut,
+          (_trigger, docker) => {
+            daemon = docker;
+          },
+          () => daemon && nested.record(),
+        );
+        cut = nested.snapshots.find(
+          ({ operation, containers }) =>
+            operation.status === 'in-progress' &&
+            !containers.some(({ image }) => image === NEW_IMAGE),
+        )!;
+      }
+
+      const { docker, operation, blocked } = await recoverWithHooks(cut);
+
+      expect(docker.containers).toMatchObject([{ image: OLD_IMAGE, running: true }]);
+      expect(operation).toMatchObject({ status: 'rolled-back' });
+      expect(blocked).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a later look does not run them again on a container it has already restored', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    let ranOn: string[] = [];
+    let unreachable = false;
+    let delayed: any;
+
+    const { trigger, docker } = await recover(beforeStart(snapshots), (trigger, docker) => {
+      delayed = docker;
+      ranOn = declarePostStart(trigger, docker, async () => {
+        unreachable = true;
+      });
+      const { getContainer } = docker.dockerApi;
+      docker.dockerApi.getContainer = (reference: string) => {
+        const handle = getContainer(reference);
+        return {
+          ...handle,
+          inspect: async () => {
+            if (unreachable && reference === 'old-id') {
+              throw new Error('connect ECONNREFUSED');
+            }
+            return handle.inspect();
+          },
+        };
+      };
+    });
+    unreachable = false;
+    await trigger.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+      delayed.dockerApi,
+      composeContainer(),
+      trigger.log,
+      'op-1',
+    );
+
+    expect(docker.containers).toMatchObject([{ id: 'old-id', running: true }]);
+    expect(updateOperationStore.getOperationById('op-1')).toMatchObject({ status: 'rolled-back' });
+    expect(ranOn).toEqual([OLD_IMAGE]);
+  });
+
+  test.each([
+    ['in dry-run mode', (trigger) => Object.assign(trigger.configuration, { dryrun: true }), {}],
+    ['for a workload on an agent', () => {}, { agent: 'edge' }],
+  ])('has none to run %s', async (_when, arrange, extra) => {
+    openStore();
+    const docker = createFakeDocker([oldContainer(true)]);
+    const { trigger } = createTrigger(docker.dockerApi);
+    declarePostStart(trigger, docker);
+    arrange(trigger);
+
+    await expect(
+      trigger.resolveRecoveryPostStartHook({ ...composeContainer(), ...extra }, OLD_IMAGE),
+    ).resolves.toBeUndefined();
+  });
+
+  test('a Docker action has none to run', async () => {
+    openStore();
+
+    await expect(
+      new Docker().resolveRecoveryPostStartHook(composeContainer(), OLD_IMAGE),
+    ).resolves.toBeUndefined();
+  });
+
+  test('has none for a service that declares none', async () => {
+    openStore();
+    const { trigger } = createTrigger(createFakeDocker([oldContainer(true)]).dockerApi);
+
+    await expect(
+      trigger.resolveRecoveryPostStartHook(composeContainer(), OLD_IMAGE),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe('a replacement Docker removed when it exited (AutoRemove)', () => {
+  const rmContainer = () => ({ ...oldContainer(true), autoRemove: true });
+
+  function arrangeRemoval(initial: FakeContainer[], Ctor: any = Dockercompose) {
+    openStore();
+    queueOperation();
+    const docker = createFakeDocker(initial);
+    const { trigger } =
+      Ctor === Dockercompose ? createTrigger(docker.dockerApi) : createDockerTrigger(Ctor, docker);
+    trigger.postStartLivenessGraceMs = 1;
+    trigger.containerUpdateExecutor.postStartLivenessGraceMs = 1;
+    trigger.containerUpdateExecutor.sleep = async () => {};
+    return { docker, trigger };
+  }
+
+  function createDockerTrigger(Ctor: any, docker: ReturnType<typeof createFakeDocker>) {
+    const trigger = new Ctor();
+    trigger.type = 'docker';
+    trigger.name = 'test';
+    trigger.configuration = { dryrun: false, autoremovetimeout: 10_000, prune: false };
+    trigger.log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    vi.spyOn(trigger, 'getWatcher').mockReturnValue({ dockerApi: docker.dockerApi } as any);
+    vi.spyOn(trigger, 'pullImage').mockResolvedValue(undefined);
+    return { trigger };
+  }
+
+  /** The Compose refresh hands its rollback outcome to the caller; the Docker action records it. */
+  const outcomeOf = (failure: any) => failure.composeRollbackOutcome ?? operation();
+
+  const composeUpdate = (trigger: any, docker: ReturnType<typeof createFakeDocker>) =>
+    trigger.updateContainerWithCompose(COMPOSE_FILE, 'nginx', composeContainer(), {
+      runtimeContext: {
+        dockerApi: docker.dockerApi,
+        auth: {},
+        newImage: NEW_IMAGE,
+        operationId: 'op-1',
+      },
+    });
+
+  const dockerUpdate = async (trigger: any, docker: ReturnType<typeof createFakeDocker>) => {
+    const currentContainer = docker.dockerApi.getContainer('old-id');
+    return trigger.executeContainerUpdate(
+      {
+        dockerApi: docker.dockerApi,
+        auth: {},
+        newImage: NEW_IMAGE,
+        currentContainer,
+        currentContainerSpec: await currentContainer.inspect(),
+      },
+      composeContainer(),
+      trigger.log,
+      { operationId: 'op-1' },
+    );
+  };
+
+  const operation = () => updateOperationStore.getOperationById('op-1') as any;
+
+  test.each([
+    ['Docker Compose', Dockercompose, composeUpdate],
+    ['Docker', Docker, dockerUpdate],
+  ])('%s fails the update and leaves the old version running', async (_action, Ctor, update) => {
+    const { docker, trigger } = arrangeRemoval([rmContainer()], Ctor);
+    docker.failures.imageThatExits = NEW_IMAGE;
+
+    const failure = await update(trigger, docker).catch((error) => error);
+
+    expect(failure.message).toContain('was removed within 1ms of start');
+    expect(docker.containers).toMatchObject([
+      { id: 'new-2', name: 'nginx', image: OLD_IMAGE, running: true, autoRemove: true },
+    ]);
+    expect(outcomeOf(failure)).toMatchObject({ status: 'rolled-back' });
+    expect(outcomeOf(failure).lastError).toContain('was removed within 1ms of start');
+  });
+
+  test.each([
+    ['Docker Compose', Dockercompose, composeUpdate],
+    ['Docker', Docker, dockerUpdate],
+  ])(
+    '%s reports a failed rollback when the old version is removed as well',
+    async (_action, Ctor, update) => {
+      const { docker, trigger } = arrangeRemoval([rmContainer()], Ctor);
+      docker.failures.imageThatExits = NEW_IMAGE;
+      const { createContainer } = docker.dockerApi;
+      let rebuilt = false;
+      docker.dockerApi.createContainer = async (spec) => {
+        if (spec.Image === OLD_IMAGE) {
+          rebuilt = true;
+          docker.failures.imageThatExits = OLD_IMAGE;
+        }
+        return createContainer(spec);
+      };
+
+      const failure = await update(trigger, docker).catch((error) => error);
+
+      expect(failure.message).toContain('was removed within 1ms of start');
+      expect(rebuilt).toBe(true);
+      expect(docker.containers).toEqual([]);
+      expect(outcomeOf(failure)).toMatchObject({ phase: 'rollback-failed' });
+    },
+  );
+
+  test('Docker names what could not follow the container it created again', async () => {
+    const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
+    docker.failures.imageThatExits = NEW_IMAGE;
+    vi.spyOn(trigger, 'recreateSharedNamespaceDependents').mockResolvedValue(['sidecar: in use']);
+
+    await expect(dockerUpdate(trigger, docker)).rejects.toThrow();
+
+    expect(operation()).toMatchObject({ status: 'rolled-back' });
+    expect(operation().lastError).toContain('dependents_recreate_failed: sidecar: in use');
+  });
+
+  test('Docker creates it again when it disappears while being restored', async () => {
+    const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
+    // The stop fails without landing, so the old container is there to be renamed back.
+    docker.failures.stopOfOldImage = dockerError(500, 'stop failed');
+    docker.failures.vanishOnRenameBack = true;
+
+    await expect(dockerUpdate(trigger, docker)).rejects.toThrow();
+
+    expect(docker.containers).toMatchObject([
+      { id: 'new-2', name: 'nginx', image: OLD_IMAGE, running: true },
+    ]);
+    expect(operation()).toMatchObject({ status: 'rolled-back' });
+  });
+
+  test('Docker restores a replacement removed by someone else without AutoRemove', async () => {
+    const { docker, trigger } = arrangeRemoval([oldContainer(true)], Docker);
+    const { createContainer } = docker.dockerApi;
+    docker.dockerApi.createContainer = async (spec) => {
+      const handle = await createContainer(spec);
+      return {
+        ...handle,
+        start: async () => {
+          await handle.start();
+          await handle.remove({ force: true });
+        },
+      };
+    };
+
+    await expect(dockerUpdate(trigger, docker)).rejects.toThrow('was removed within 1ms of start');
+
+    expect(docker.containers).toEqual([oldContainer(true)]);
+    expect(operation()).toMatchObject({ status: 'rolled-back' });
+  });
+
+  test('a health gate that finds it gone restores the old version', async () => {
+    const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
+    trigger.containerUpdateExecutor.postStartLivenessGraceMs = 0;
+    trigger.containerUpdateExecutor.hasHealthcheckConfigured = () => true;
+    docker.failures.imageThatExits = NEW_IMAGE;
+
+    await expect(dockerUpdate(trigger, docker)).rejects.toThrow('no such container');
+
+    expect(docker.containers).toMatchObject([{ image: OLD_IMAGE, running: true }]);
+    expect(operation()).toMatchObject({ status: 'rolled-back' });
+  });
+
+  test('a restart after it was removed puts the old container back', async () => {
+    const { snapshots } = await runUpdate();
+    const cut = structuredClone(
+      snapshots.find(
+        ({ operation, containers }) => operation.phase === 'new-started' && containers.length === 2,
+      )!,
+    );
+    cut.containers = cut.containers.filter(({ image }) => image === OLD_IMAGE);
+
+    const { docker, operation } = await recover(cut);
+
+    expect(docker.containers).toEqual([oldContainer(true)]);
+    expect(operation.status).toBe('rolled-back');
+  });
+
+  test('a restart that finds it removed while checking it restores nothing for an AutoRemove one', async () => {
+    const { snapshots } = await runUpdate();
+    const cut = structuredClone(
+      snapshots.findLast(({ operation }) => operation.phase === 'new-started')!,
+    );
+    cut.containers = [];
+
+    const { operation } = await recover(cut);
+
+    expect(operation).toMatchObject({ status: 'failed', phase: 'recovery-missing-containers' });
   });
 });
