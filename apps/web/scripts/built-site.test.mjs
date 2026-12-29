@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import nextConfig from "../next.config.mjs";
 import { staleBuildReason } from "./built-site-staleness.mjs";
+import { escapeRegExp, versions } from "./docs-versions.mjs";
 
 const next = new URL("../.next/", import.meta.url);
 const staleReason = staleBuildReason(fileURLToPath(new URL("BUILD_ID", next)), [
@@ -119,14 +120,23 @@ test(
   },
 );
 
-test("pre-release docs lines show a notice linking to the stable line", opts, () => {
+test("pre-release docs lines show a notice linking to the stable line", opts, async () => {
+  const { isPreReleaseDocsLine, STABLE_DOCS_VERSION } = await import("../src/lib/site-config.ts");
   const notice = /Pre-release docs/u;
-  const html = read("server/app/docs/v1.9.html");
-  assert.match(html, notice, "/docs/v1.9 has no pre-release notice");
-  assert.match(html, /href="\/docs\/v1\.8[^"]*"/u, "/docs/v1.9 notice does not link to v1.8");
-  assert.doesNotMatch(read("server/app/docs/v1.8.html"), notice);
-  assert.doesNotMatch(read("server/app/docs/v1.7.html"), notice);
-  assert.doesNotMatch(read("server/app/docs/v1.6.html"), notice);
+  const stableLink = new RegExp(
+    `href="/docs/${escapeRegExp(STABLE_DOCS_VERSION)}[^"]*"[^>]*>(?:matching page|docs)`,
+    "u",
+  );
+  // Right after a GA there is no pre-release line, and no page may show the notice.
+  for (const { slug } of versions) {
+    const html = read(`server/app/docs/${slug}.html`);
+    if (isPreReleaseDocsLine(slug)) {
+      assert.match(html, notice, `/docs/${slug} has no pre-release notice`);
+      assert.match(html, stableLink, `/docs/${slug} notice does not link to the stable line`);
+    } else {
+      assert.doesNotMatch(html, notice, `/docs/${slug} shows a pre-release notice`);
+    }
+  }
 });
 
 test("robots.txt does not disallow archived docs versions", opts, () => {

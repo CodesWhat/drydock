@@ -1,13 +1,11 @@
 import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { ComparisonCellChip, ComparisonCellIcon } from "@/components/comparison-cell-icon";
+import { COMPARISON_CELLS, type FeatureKey } from "@/lib/comparison-cells";
 import { SITE_CONFIG } from "@/lib/site-config";
 
 // Full comparison matrix for /compare. Each competitor row links to its
-// dedicated deep-dive page. Cell values are derived from the per-tool
-// comparison data in lib/comparison-route-data/.
-
-type Cell = "yes" | "partial" | "no";
+// dedicated deep-dive page. Cell values live in lib/comparison-cells.ts.
 
 const FEATURES = [
   { key: "webui", label: "Web UI" },
@@ -21,183 +19,36 @@ const FEATURES = [
   { key: "opensource", label: "Open source" },
 ] as const;
 
-type FeatureKey = (typeof FEATURES)[number]["key"];
+const TOOLS = [
+  { name: SITE_CONFIG.name, slug: null, cells: COMPARISON_CELLS.drydock },
+  { name: "Arcane", slug: "arcane", cells: COMPARISON_CELLS.arcane },
+  { name: "Portainer", slug: "portainer", cells: COMPARISON_CELLS.portainer },
+  { name: "Komodo", slug: "komodo", cells: COMPARISON_CELLS.komodo },
+  { name: "Diun", slug: "diun", cells: COMPARISON_CELLS.diun },
+  { name: "Dockge", slug: "dockge", cells: COMPARISON_CELLS.dockge },
+  { name: "Dockhand", slug: "dockhand", cells: COMPARISON_CELLS.dockhand },
+  { name: "Dozzle", slug: "dozzle", cells: COMPARISON_CELLS.dozzle },
+  { name: "WUD", slug: "wud", cells: COMPARISON_CELLS.wud },
+  { name: "Watchtower", slug: "watchtower", cells: COMPARISON_CELLS.watchtower },
+  { name: "Ouroboros", slug: "ouroboros", cells: COMPARISON_CELLS.ouroboros },
+] satisfies { name: string; slug: string | null; cells: Record<FeatureKey, unknown> }[];
 
-type Tool = {
-  name: string;
-  slug: string | null;
-  highlight?: boolean;
-  cells: Record<FeatureKey, Cell>;
-};
-
-const TOOLS: Tool[] = [
-  {
-    name: SITE_CONFIG.name,
-    slug: null,
-    highlight: true,
-    cells: {
-      webui: "yes",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "yes",
-      vulnscan: "yes",
-      multiregistry: "yes",
-      agents: "yes",
-      maintained: "yes",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Arcane",
-    slug: "arcane",
-    cells: {
-      webui: "yes",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "yes",
-      multiregistry: "partial",
-      agents: "yes",
-      maintained: "yes",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Portainer",
-    slug: "portainer",
-    cells: {
-      webui: "yes",
-      notifications: "partial",
-      autoupdate: "yes",
-      rollback: "partial",
-      vulnscan: "no",
-      multiregistry: "partial",
-      agents: "partial",
-      maintained: "yes",
-      opensource: "partial",
-    },
-  },
-  {
-    name: "Komodo",
-    slug: "komodo",
-    cells: {
-      webui: "yes",
-      notifications: "partial",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "partial",
-      agents: "yes",
-      maintained: "yes",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Diun",
-    slug: "diun",
-    cells: {
-      webui: "no",
-      notifications: "yes",
-      autoupdate: "no",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "partial",
-      agents: "no",
-      maintained: "yes",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Dockge",
-    slug: "dockge",
-    cells: {
-      webui: "yes",
-      notifications: "no",
-      autoupdate: "no",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "no",
-      agents: "partial",
-      maintained: "partial",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Dockhand",
-    slug: "dockhand",
-    cells: {
-      webui: "yes",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "yes",
-      multiregistry: "partial",
-      agents: "yes",
-      maintained: "yes",
-      opensource: "partial",
-    },
-  },
-  {
-    name: "Dozzle",
-    slug: "dozzle",
-    cells: {
-      webui: "yes",
-      notifications: "partial",
-      autoupdate: "no",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "no",
-      agents: "partial",
-      maintained: "yes",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "WUD",
-    slug: "wud",
-    cells: {
-      webui: "yes",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "yes",
-      agents: "partial",
-      maintained: "yes",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Watchtower",
-    slug: "watchtower",
-    cells: {
-      webui: "no",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "partial",
-      agents: "partial",
-      maintained: "no",
-      opensource: "yes",
-    },
-  },
-  {
-    name: "Ouroboros",
-    slug: "ouroboros",
-    cells: {
-      webui: "no",
-      notifications: "yes",
-      autoupdate: "yes",
-      rollback: "no",
-      vulnscan: "no",
-      multiregistry: "no",
-      agents: "no",
-      maintained: "no",
-      opensource: "yes",
-    },
-  },
-];
+const DEFINITIONS = [
+  ["Notify", "Partial means only a few channel types, or paid only."],
+  [
+    "Rollback",
+    "Yes means automatic when an update fails its health or stability check. Partial means only when the new container fails to create or start, or manual or limited in scope.",
+  ],
+  ["Registries", "Yes means an integration for each provider. Partial means generic credentials."],
+  [
+    "Agents",
+    "Yes means a dedicated agent. Partial means a remote Docker API or full peer instances.",
+  ],
+  [
+    "Portainer",
+    "Judged on Community Edition, LTS. Its page says what needs Business Edition or the STS line.",
+  ],
+] as const;
 
 const SCROLL_CN = "website-matrix-scroll relative overflow-x-auto";
 
@@ -228,7 +79,7 @@ export function CompareMatrix() {
                 key={tool.name}
                 className={[
                   "border-b border-[var(--dd-border-strong)] last:border-0 border-[var(--dd-border-strong)]",
-                  tool.highlight ? "website-matrix-row--highlight" : "",
+                  tool.slug ? "" : "website-matrix-row--highlight",
                 ].join(" ")}
               >
                 <th
@@ -273,6 +124,15 @@ export function CompareMatrix() {
           · Click a tool for the full breakdown
         </span>
       </div>
+
+      <dl className="space-y-1 border-t border-[var(--dd-border-strong)] px-4 py-3 text-xs text-[var(--tx-sec)]">
+        {DEFINITIONS.map(([term, meaning]) => (
+          <div key={term}>
+            <dt className="inline font-semibold">{term}: </dt>
+            <dd className="inline">{meaning}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

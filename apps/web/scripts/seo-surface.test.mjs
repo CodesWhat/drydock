@@ -163,14 +163,8 @@ test("homepage comparison is Drydock, WUD, Arcane and Portainer with sourced cel
   assert.match(source, /const tools = \[SITE_CONFIG\.name, "WUD", "Arcane", "Portainer"\]/);
   assert.doesNotMatch(source, /Diun|diun/);
   assert.doesNotMatch(source, /watchtower: "|Archived/);
-  assert.match(
-    source,
-    /label: "Distributed agents",\s*drydock: "yes",\s*wud: "partial",\s*arcane: "yes",\s*portainer: "yes"/,
-  );
-  assert.match(
-    source,
-    /label: "Vulnerability scanning",\s*drydock: "yes",\s*wud: "no",\s*arcane: "yes",\s*portainer: "partial"/,
-  );
+  assert.match(source, /label: "Distributed agents", \.\.\.shared\("agents"\)/);
+  assert.match(source, /label: "Vulnerability scanning", \.\.\.shared\("vulnscan"\)/);
   assert.match(
     source,
     /label: "RBAC \/ multi-user roles",\s*drydock: STABLE_CAPABILITIES\.roles \? "yes" : "no",\s*wud: "yes",\s*arcane: "yes",\s*portainer: "partial"/,

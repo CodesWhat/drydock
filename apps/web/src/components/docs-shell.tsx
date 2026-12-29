@@ -21,13 +21,13 @@ export function DocsShell({ tree, children }: { tree: PageTree; children: ReactN
   return (
     <div className="website-docs flex min-h-screen flex-col">
       <a
-        href="#main-content"
+        href="#nd-page"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-neutral-900 focus:shadow-lg dark:focus:bg-neutral-900 dark:focus:text-neutral-100"
       >
         Skip to content
       </a>
       <SiteHeader maxWidthClassName="max-w-[var(--fd-layout-width)]" variant="docs" />
-      <main id="main-content">
+      <div>
         <DocsLayout
           tree={tree}
           nav={{ component: <DocsMobileBar /> }}
@@ -42,7 +42,7 @@ export function DocsShell({ tree, children }: { tree: PageTree; children: ReactN
         >
           {children}
         </DocsLayout>
-      </main>
+      </div>
       <Footer maxWidthClassName="max-w-[var(--fd-layout-width)]" />
     </div>
   );
