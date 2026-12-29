@@ -185,11 +185,15 @@ When a Docker action updates a running container and the new container has a hea
 
 When a Docker or Docker Compose action replaces a running container, it also recreates the containers that use its network, PID or IPC namespace (`network_mode`, `pid` or `ipc` set to `container:<name>` or `service:<name>`) or its volumes (`volumes_from`), so they follow the new container. They keep the image they were running. A container with `AutoRemove` set can't be recreated this way, so Drydock reports it for you to recreate.
 
-A container that's still running when Drydock gets to it is started again, and so is a PID sharer that stopped along with the old container. One that stopped for another reason, such as you stopping it during the health gate, stays stopped, and a running container that shares its namespace is left alone and named.
+A container that's still running when Drydock gets to it is started again, and so is a PID sharer that stopped along with the old container, or with another container Drydock replaced. One that stopped for another reason, such as you stopping it during the health gate, stays stopped, and a running container that shares its namespace is left alone and named.
 
-When an update fails and Drydock starts the old container again, it restarts the containers that share its network, PID or IPC namespace and are still running, plus the PID sharers that stopped along with it, so they rejoin it. Containers that only use its volumes aren't restarted. Any container Drydock can't recreate or restart is logged and recorded on the update. A container Drydock recognizes as itself, or as another Drydock or agent, is left alone and named for you to handle, because stopping it could cut the update short.
+When an update fails and Drydock starts the old container again, it restarts the containers that share its network, PID or IPC namespace and are still running, plus the PID sharers that stopped along with it, or with another container Drydock restarted, so they rejoin it. Containers that only use its volumes aren't restarted. Any container Drydock can't recreate or restart is logged and recorded on the update. A container Drydock recognizes as itself, or as another Drydock or agent, is left alone and named for you to handle, because stopping it could cut the update short.
 
 If Drydock itself restarts in the middle of an update, it no longer knows what was running. It names any PID sharer it finds exited with code 137 and leaves it stopped for you to start. The same can happen without a restart when a replacement exits by itself before auto-rollback has read which containers were running. Stopping or restarting a container yourself doesn't restart the containers that share its namespace.
+
+If a Drydock container uses `pid: container:<name>` or `service:<name>`, stopping that container would kill Drydock. A Docker or Docker Compose update, a manual rollback and an auto-rollback of it are refused before anything changes on the host, so update it by hand or remove `pid:` from Drydock. Sharing only the network or IPC namespace is fine, and so is Drydock's own self update. The Stop and Restart actions, dependency restarts and auto-heal aren't checked.
+
+Auto-rollback doesn't blame a version for its owner's downtime. When a monitored container fails while a container it joins (`network_mode`, `pid` or `ipc`) is down, gone or was started after it, Drydock keeps watching and doesn't roll back. A manual rollback is refused while that container is down or gone.
 
 ## Health-gate SSE heartbeat
 

@@ -190,8 +190,8 @@ describe('runCommand lifecycle', () => {
     const scan = scanImageForVulnerabilities({ image: 'img:1', signal: controller.signal });
     await vi.waitFor(() => expect(callback).toBeTypeOf('function'));
     controller.abort(abortError);
-    await expect(scan).rejects.toBe(abortError);
     callback?.(Object.assign(new Error('terminated'), { killed: true, signal: 'SIGTERM' }), '', '');
+    await expect(scan).rejects.toBe(abortError);
 
     expect(removeSpy).toHaveBeenCalledTimes(1);
   });
@@ -212,13 +212,18 @@ describe('runCommand lifecycle', () => {
       }),
       removeEventListener: vi.fn(),
     } as unknown as AbortSignal;
-    childProcessControl.execFileImpl = () => undefined;
+    let callback: ExecCallback | undefined;
+    childProcessControl.execFileImpl = (_command, _args, _options, cb) => {
+      callback = cb as ExecCallback;
+      return undefined;
+    };
 
     const scan = scanImageForVulnerabilities({ image: 'img:1', signal });
     await vi.waitFor(() => expect(abortHandler).toBeTypeOf('function'));
     aborted = true;
 
     expect(() => abortHandler?.()).not.toThrow();
+    callback?.(new Error('terminated'), '', '');
     await expect(scan).rejects.toBe(abortError);
   });
 

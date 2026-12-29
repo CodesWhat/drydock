@@ -773,7 +773,7 @@ describe('Backup Router', () => {
       mockGetAgent.mockReturnValue({ hasControllerDockerTransport: vi.fn(() => true) });
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         agent: 'edge-1',
@@ -866,7 +866,7 @@ describe('Backup Router', () => {
         dockerApi,
         mockContainerSpec,
         'library/nginx:1.24@sha256:old',
-        container,
+        { ...container, id: 'old-id' },
         expect.anything(),
         undefined,
         undefined,
@@ -1021,7 +1021,11 @@ describe('Backup Router', () => {
         id: 'c1',
         name: 'nginx-safety',
         watcher: 'local',
-        image: { registry: { name: 'hub' }, tag: { value: '2.0.0' } },
+        image: {
+          registry: { name: 'hub' },
+          tag: { value: '2.0.0' },
+          digest: { watch: true, value: 'sha256:bad' },
+        },
         result: { tag: '2.0.0', digest: 'sha256:bad' },
       };
       const latestBackup = {
@@ -1054,6 +1058,107 @@ describe('Backup Router', () => {
         });
         return mockTrigger;
       }
+
+      const joiningSpec = (extra: Record<string, unknown>) => ({
+        Id: 'old-id',
+        State: { Running: true, StartedAt: '2026-01-02T00:00:00Z' },
+        ...extra,
+      });
+
+      async function rollback() {
+        const res = createMockResponse();
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+        return res;
+      }
+
+      test.each([
+        [
+          "isn't running",
+          () => Promise.resolve({ Name: '/db', State: { Running: false } }),
+          "db, which it joins, isn't running",
+        ],
+        [
+          'is gone',
+          () => Promise.reject(Object.assign(new Error('gone'), { statusCode: 404 })),
+          'db, which it joins, no longer exists',
+        ],
+      ])('refuses with 409 when a container it joins %s', async (_label, inspect, reason) => {
+        const trigger = setup({
+          getWatcher: vi.fn(() => ({ dockerApi: { getContainer: () => ({ inspect }) } })),
+          inspectContainer: vi
+            .fn()
+            .mockResolvedValue(joiningSpec({ HostConfig: { PidMode: 'container:db' } })),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error: `Nothing was rolled back: ${reason}, so the old version could not be started.`,
+          }),
+        );
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        expect(trigger.recreateContainer).not.toHaveBeenCalled();
+        expect(mockInsertOperation).not.toHaveBeenCalled();
+      });
+
+      test('rolls back when a container it joins was only restarted since', async () => {
+        const trigger = setup({
+          getWatcher: vi.fn(() => ({
+            dockerApi: {
+              getContainer: () => ({
+                inspect: async () => ({
+                  Name: '/db',
+                  State: { Running: true, StartedAt: '2026-01-03T00:00:00Z' },
+                }),
+              }),
+            },
+          })),
+          inspectContainer: vi
+            .fn()
+            .mockResolvedValue(joiningSpec({ HostConfig: { NetworkMode: 'container:db' } })),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(trigger.stopAndRemoveContainer).toHaveBeenCalled();
+      });
+
+      test('refuses with 409, before the pull, a rollback that would kill a Drydock', async () => {
+        const containers = [
+          { Id: 'old-id', Name: '/nginx-safety', State: { Running: true }, HostConfig: {} },
+          {
+            Id: 'drydock-id',
+            Name: '/drydock',
+            State: { Running: true },
+            HostConfig: { PidMode: 'container:nginx-safety' },
+            Config: { Image: 'codeswhat/drydock:1.0.0' },
+          },
+        ];
+        const trigger = setup({
+          getWatcher: vi.fn(() => ({
+            dockerApi: {
+              listContainers: async () => containers,
+              getContainer: (id: string) => ({
+                inspect: async () => containers.find((candidate) => candidate.Id === id),
+              }),
+            },
+          })),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error: expect.stringContaining('because drydock shares its PID namespace'),
+          }),
+        );
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+      });
 
       test('records a rollback operation so state alerts hold off, and closes it as rolled-back', async () => {
         const trigger = setup({ getId: vi.fn(() => 'docker.default') });
@@ -1108,6 +1213,7 @@ describe('Backup Router', () => {
             updateRollback: {
               recordedAt: expect.any(String),
               targetDigest: 'sha256:bad',
+              targetTag: '2.0.0',
               reason: 'manual-rollback',
               lastError: '',
             },
@@ -1115,9 +1221,38 @@ describe('Backup Router', () => {
         );
       });
 
-      test('falls back to the running tag when the container carries no registry result', async () => {
+      test.each([
+        ['its digest with digest watch', true, 'sha256:bad'],
+        ['its digest without digest watch', false, 'sha256:bad'],
+      ])(
+        'records the undone version, not a newer pending one, by %s',
+        async (_l, watch, target) => {
+          setup();
+          mockGetContainer.mockReturnValue({
+            ...container,
+            image: { ...container.image, digest: { watch, value: 'sha256:bad' } },
+            result: { tag: '3.0.0', digest: 'sha256:newer' },
+          });
+          await getHandler('post', '/:id/rollback')(
+            createMockRequest({ params: { id: 'c1' } }),
+            createMockResponse(),
+          );
+
+          expect(mockUpdateContainer).toHaveBeenCalledWith(
+            expect.objectContaining({
+              updateRollback: expect.objectContaining({ targetDigest: target }),
+            }),
+          );
+        },
+      );
+
+      test('falls back to the running tag when the container carries no digest', async () => {
         setup();
-        mockGetContainer.mockReturnValue({ ...container, result: undefined });
+        mockGetContainer.mockReturnValue({
+          ...container,
+          image: { ...container.image, digest: { watch: true } },
+          result: undefined,
+        });
         await getHandler('post', '/:id/rollback')(
           createMockRequest({ params: { id: 'c1' } }),
           createMockResponse(),
@@ -1137,6 +1272,110 @@ describe('Backup Router', () => {
 
         expect(res.status).toHaveBeenCalledWith(500);
         expect(mockUpdateContainer).not.toHaveBeenCalled();
+      });
+
+      const spec = (Id: string, Image?: string) => ({
+        Id,
+        State: { Running: true },
+        ...(Image ? { Config: { Image } } : {}),
+      });
+
+      test.each([
+        ['while the backup image was pulled', ['first', 'second']],
+        ['while the rollback waited for the lock', ['first', 'first', 'second']],
+      ])('refuses when the container is replaced %s', async (_when, ids) => {
+        const inspectContainer = vi.fn();
+        for (const id of ids) {
+          inspectContainer.mockResolvedValueOnce(spec(id));
+        }
+        const trigger = setup({ inspectContainer });
+        const res = createMockResponse();
+
+        await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error:
+              'The container was replaced while the rollback was being prepared, so nothing was rolled back. Check the running version and try again.',
+          }),
+        );
+        expect(inspectContainer.mock.invocationCallOrder[0]).toBeLessThan(
+          trigger.pullImage.mock.invocationCallOrder[0],
+        );
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        expect(mockInsertOperation).not.toHaveBeenCalled();
+        expect(mockUpdateContainer).not.toHaveBeenCalled();
+      });
+
+      test('leaves the monitor of an update that replaced the container alone', async () => {
+        const inspectContainer = vi
+          .fn()
+          .mockResolvedValueOnce(spec('first'))
+          .mockResolvedValue(spec('second'));
+        setup({ inspectContainer });
+        const monitor = new AbortController();
+        registerRollbackMonitor(container, monitor);
+
+        await getHandler('post', '/:id/rollback')(
+          createMockRequest({ params: { id: 'c1' } }),
+          createMockResponse(),
+        );
+
+        expect(monitor.signal.aborted).toBe(false);
+      });
+
+      test.each([
+        ['its tag', 'nginx:2.1.0', '2.1.0', '2.1.0'],
+        ['the latest tag it left out', 'nginx', 'latest', 'latest'],
+        ['its digest', `nginx:2.1.0@sha256:${'a'.repeat(64)}`, '2.1.0', `sha256:${'a'.repeat(64)}`],
+        [
+          'its digest alone',
+          `nginx@sha256:${'b'.repeat(64)}`,
+          undefined,
+          `sha256:${'b'.repeat(64)}`,
+        ],
+        ['the stored row, for an image id', `sha256:${'c'.repeat(64)}`, '2.0.0', 'sha256:bad'],
+        ['the stored row, for no reference', 'NOT A REFERENCE', '2.0.0', 'sha256:bad'],
+      ])(
+        'names the undone version of a container the store has not seen by %s',
+        async (_by, reference, fromVersion, targetDigest) => {
+          setup({ inspectContainer: vi.fn().mockResolvedValue(spec('new-id', reference)) });
+          const res = createMockResponse();
+
+          await getHandler('post', '/:id/rollback')(
+            createMockRequest({ params: { id: 'c1' } }),
+            res,
+          );
+
+          expect(res.status).toHaveBeenCalledWith(200);
+          expect(mockInsertOperation).toHaveBeenCalledWith(
+            expect.objectContaining({ fromVersion }),
+          );
+          expect(recordAuditEvent).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'rollback', fromVersion }),
+          );
+          expect(mockUpdateContainer).toHaveBeenCalledWith(
+            expect.objectContaining({
+              updateRollback: expect.objectContaining({ targetDigest }),
+            }),
+          );
+        },
+      );
+
+      test('names the undone version by the stored row while it is the one running', async () => {
+        setup({ inspectContainer: vi.fn().mockResolvedValue(spec('c1', 'nginx:9.9.9')) });
+
+        await getHandler('post', '/:id/rollback')(
+          createMockRequest({ params: { id: 'c1' } }),
+          createMockResponse(),
+        );
+
+        expect(mockUpdateContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            updateRollback: expect.objectContaining({ targetDigest: 'sha256:bad' }),
+          }),
+        );
       });
 
       test('waits for the container update lock and cancels the active monitor', async () => {
@@ -1190,7 +1429,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -1249,7 +1488,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -1316,7 +1555,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -1367,7 +1606,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -1421,6 +1660,8 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockTrigger = {
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
         pullImage: vi.fn().mockResolvedValue(undefined),
@@ -1476,6 +1717,8 @@ describe('Backup Router', () => {
         })),
       };
       const mockTrigger = {
+        getCurrentContainer: vi.fn().mockResolvedValue({}),
+        inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi })),
         pullImage: vi.fn().mockResolvedValue(undefined),
@@ -1527,7 +1770,7 @@ describe('Backup Router', () => {
         })),
       };
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi })),
@@ -1588,7 +1831,7 @@ describe('Backup Router', () => {
         })),
       };
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi })),
@@ -1645,7 +1888,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const composeTrigger = {
         type: 'dockercompose',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -1806,7 +2049,7 @@ describe('Backup Router', () => {
       mockGetBackup.mockReturnValue(selectedBackup);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -2166,7 +2409,7 @@ describe('Backup Router', () => {
       attachCreatedContainerCandidate(connectError, orphanCandidate);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -2219,7 +2462,7 @@ describe('Backup Router', () => {
       attachCreatedContainerCandidate(connectError, orphanCandidate);
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi: {} })),
@@ -2281,7 +2524,7 @@ describe('Backup Router', () => {
       };
 
       const mockCurrentContainer = {};
-      const mockContainerSpec = { State: { Running: true } };
+      const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
         getWatcher: vi.fn(() => ({ dockerApi })),
@@ -2475,5 +2718,360 @@ describe('Backup Router', () => {
         }),
       );
     });
+  });
+});
+
+describe('manual rollback of the container that was inspected', () => {
+  // The stored row: right after an update it still names the removed container.
+  const row = {
+    id: 'c1',
+    name: 'nginx',
+    watcher: 'local',
+    image: { name: 'nginx', registry: { name: 'hub' }, tag: { value: '2.0.0' } },
+  };
+  const spec = (Id: string) => ({ Id, State: { Running: true } });
+
+  function setup({ holder = () => 'new-id', inspect, dockerApi = {} }: any = {}) {
+    mockGetContainer.mockReturnValue(row);
+    mockGetBackupsByName.mockReturnValue([
+      { id: 'b1', containerName: 'nginx', imageName: 'library/nginx', imageTag: '1.24' },
+    ]);
+    const trigger = {
+      type: 'docker',
+      getWatcher: vi.fn(() => ({ dockerApi })),
+      pullImage: vi.fn().mockResolvedValue(undefined),
+      // A handle goes on naming what it was asked for.
+      getCurrentContainer: vi.fn(async (_api: unknown, { id }: { id: string }) => ({ ref: id })),
+      inspectContainer: vi.fn(
+        inspect ??
+          (async ({ ref }: { ref: string }) => {
+            if (ref !== 'nginx' && ref !== holder()) {
+              throw Object.assign(new Error(`no such container: ${ref}`), { statusCode: 404 });
+            }
+            return spec(holder());
+          }),
+      ),
+      stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
+      recreateContainer: vi.fn().mockResolvedValue(undefined),
+      recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
+    };
+    mockGetState.mockReturnValue({
+      trigger: { 'docker.default': trigger },
+      registry: { hub: { getAuthPull: vi.fn().mockResolvedValue({}) } },
+    });
+    return trigger;
+  }
+
+  async function rollback() {
+    const res = createMockResponse();
+    await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
+    return res;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockServerConfiguration.mockReturnValue({ feature: { containeractions: true } });
+    mockInsertOperation.mockReturnValue({ id: 'rollback-op-1' });
+  });
+
+  test('stops and recreates by the inspected id, keeping the row for records', async () => {
+    const trigger = setup();
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(trigger.stopAndRemoveContainer).toHaveBeenCalledWith(
+      { ref: 'new-id' },
+      spec('new-id'),
+      { ...row, id: 'new-id' },
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(trigger.recreateContainer.mock.calls[0][3]).toStrictEqual({ ...row, id: 'new-id' });
+    expect(trigger.recreateSharedNamespaceDependents.mock.calls[0][4].container).toBe(row);
+    expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ container: row }));
+    expect(mockInsertOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ containerId: 'c1' }),
+    );
+  });
+
+  test('never stops a container that took the name after the inspection', async () => {
+    let holder = 'new-id';
+    let listings = 0;
+    // The Drydock check lists first; the sharer record lists under the lock.
+    const listContainers = async () => {
+      listings += 1;
+      if (listings === 2) {
+        holder = 'newer-id';
+      }
+      return [];
+    };
+    const trigger = setup({ holder: () => holder, dockerApi: { listContainers } });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('was replaced') }),
+    );
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(mockInsertOperation).not.toHaveBeenCalled();
+  });
+
+  test('answers 409 when the id is followed to a replacement', async () => {
+    // The trigger follows ids it replaced itself, so the handle can land on a newer one.
+    const trigger = setup({
+      inspect: async ({ ref }: { ref: string }) => spec(ref === 'nginx' ? 'new-id' : 'newer-id'),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+  });
+
+  test('reports another failure to read the container by its id', async () => {
+    const trigger = setup({
+      inspect: async ({ ref }: { ref: string }) => {
+        if (ref === 'new-id') {
+          throw Object.assign(new Error('daemon busy'), { statusCode: 500 });
+        }
+        return spec('new-id');
+      },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+  });
+
+  const composeLabels = {
+    'com.docker.compose.project': 'stack',
+    'com.docker.compose.service': 'web',
+  };
+  /** A container the store has not seen, under the name, both by name and by id. */
+  const unseen = (fields: Record<string, unknown>) => async () => ({
+    ...spec('new-id'),
+    ...fields,
+  });
+
+  test.each([
+    ['another image', { Image: 'caddy:2' }],
+    ['another repository on the same registry', { Image: 'ghcr.io/other/nginx:2.0.0' }],
+    [
+      'another Compose project',
+      { Image: 'nginx:2.0.0', Labels: { 'com.docker.compose.project': 'other' } },
+    ],
+    [
+      'another Compose service',
+      { Image: 'nginx:2.0.0', Labels: { ...composeLabels, 'com.docker.compose.service': 'api' } },
+    ],
+  ])('refuses to remove %s that took the name of a stale row', async (_name, Config) => {
+    const trigger = setup({ inspect: unseen({ Config }) });
+    mockGetContainer.mockReturnValue({ ...row, labels: composeLabels });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('was replaced') }),
+    );
+    expect(trigger.pullImage).not.toHaveBeenCalled();
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["Docker Hub's long name", 'nginx', { Config: { Image: 'docker.io/library/nginx:2.0.0' } }],
+    ['the library prefix', 'library/nginx', { Config: { Image: 'nginx:2.0.0' } }],
+    ['another registry host', 'nginx', { Config: { Image: 'mirror.example.com:5000/nginx:2' } }],
+    ['an image id', 'nginx', { Config: { Image: `sha256:${'c'.repeat(64)}` } }],
+    [
+      'a short image id',
+      'nginx',
+      { Config: { Image: 'abcdef123456' }, Image: `sha256:abcdef123456${'0'.repeat(52)}` },
+    ],
+    ['no readable name', 'nginx', { Config: { Image: 'NOT A REFERENCE' } }],
+    ['no image at all', 'nginx', { Config: {} }],
+    ['no stored name', undefined, { Config: { Image: 'caddy:2' } }],
+    [
+      'a stored row named by its image id',
+      `library/sha256:${'d'.repeat(64)}`,
+      { Config: { Image: 'caddy:2' } },
+    ],
+    [
+      'no Compose labels of its own',
+      'nginx',
+      { Config: { Image: 'nginx:2.0.0', Labels: { unrelated: 'yes' } } },
+    ],
+  ])('rolls back a stale row that differs only by %s', async (_name, storedName, fields) => {
+    setup({ inspect: unseen(fields) });
+    mockGetContainer.mockReturnValue({
+      ...row,
+      labels: composeLabels,
+      image: { ...row.image, name: storedName },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('does not compare the image of the container the row is about', async () => {
+    setup({
+      holder: () => 'c1',
+      inspect: async () => ({ ...spec('c1'), Config: { Image: 'caddy:2' } }),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('answers 409 when the container taken by id has been renamed', async () => {
+    const trigger = setup({
+      inspect: async ({ ref }: { ref: string }) => ({
+        ...spec('new-id'),
+        Name: ref === 'nginx' ? '/nginx' : '/nginx-old',
+      }),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(mockInsertOperation).not.toHaveBeenCalled();
+  });
+
+  test('resolves a backup without a digest against the inspected image, not the stored row', async () => {
+    const trigger = Object.assign(
+      setup({
+        dockerApi: { getImage: () => ({ inspect: async () => ({ Id: 'sha256:new' }) }) },
+        inspect: unseen({ Image: 'sha256:new' }),
+      }),
+      {
+        bindPulledImageIdentity: vi
+          .fn()
+          .mockResolvedValue({ imageIdentity: 'library/nginx@sha256:newdigest' }),
+        getRollbackIdentityBindingPolicy: () => 'required',
+      },
+    );
+    mockGetContainer.mockReturnValue({ ...row, image: { ...row.image, id: 'sha256:old' } });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(trigger.bindPulledImageIdentity).not.toHaveBeenCalled();
+    expect(trigger.pullImage).not.toHaveBeenCalled();
+  });
+
+  test('refuses when a container it joins goes down while the sharers are recorded', async () => {
+    let ownerUp = true;
+    let listings = 0;
+    const trigger = setup({
+      dockerApi: {
+        // The Drydock check lists first; the sharer record lists under the lock.
+        listContainers: async () => {
+          listings += 1;
+          ownerUp = listings < 2;
+          return [];
+        },
+        getContainer: () => ({
+          inspect: async () => ({ Name: '/db', State: { Running: ownerUp } }),
+        }),
+      },
+      inspect: unseen({ HostConfig: { PidMode: 'container:db' } }),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining("db, which it joins, isn't") }),
+    );
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(mockInsertOperation).not.toHaveBeenCalled();
+  });
+
+  test('rolls back right after an update through the REAL Dockercompose.recreateContainer', async () => {
+    mockGetContainer.mockReturnValue(row);
+    mockGetBackupsByName.mockReturnValue([
+      { id: 'b1', containerName: 'nginx', imageName: 'library/nginx', imageTag: '1.24' },
+    ]);
+    const running = {
+      Id: 'new-id',
+      Name: '/nginx',
+      Config: { Image: 'nginx:2.0.0', Env: [], Labels: {} },
+      HostConfig: { AutoRemove: false },
+      NetworkSettings: { Networks: {} },
+      State: { Running: true },
+    };
+    const handle = {
+      inspect: vi.fn().mockResolvedValue(running),
+      stop: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+    const gone = {
+      inspect: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('no such container'), { statusCode: 404 })),
+    };
+    const dockerApi = {
+      getContainer: vi.fn((ref: string) => (ref === 'c1' ? gone : handle)),
+      getImage: vi.fn(() => ({ inspect: vi.fn().mockResolvedValue({}) })),
+      info: vi.fn().mockResolvedValue({}),
+    };
+    const realCompose = new Dockercompose();
+    realCompose.log = {
+      info: vi.fn(),
+      warn: vi.fn(),
+      debug: vi.fn(),
+      error: vi.fn(),
+      child: vi.fn().mockReturnThis(),
+    } as any;
+    realCompose.configuration = {
+      dryrun: false,
+      backup: false,
+      composeFileLabel: 'dd.compose.file',
+    } as any;
+    vi.spyOn(realCompose, 'resolveComposeServiceContext').mockResolvedValue({
+      composeFile: '/opt/drydock/stack.yml',
+      composeFiles: ['/opt/drydock/stack.yml'],
+      service: 'web',
+    } as any);
+    vi.spyOn(realCompose, 'mutateComposeFile').mockResolvedValue({} as any);
+    const createContainerSpy = vi
+      .spyOn(realCompose, 'createContainer')
+      .mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) } as any);
+    mockGetState.mockReturnValue({
+      trigger: {
+        'dockercompose.default': {
+          type: 'dockercompose',
+          getWatcher: vi.fn(() => ({ dockerApi })),
+          pullImage: vi.fn().mockResolvedValue(undefined),
+          getCurrentContainer: realCompose.getCurrentContainer.bind(realCompose),
+          inspectContainer: realCompose.inspectContainer.bind(realCompose),
+          stopAndRemoveContainer: realCompose.stopAndRemoveContainer.bind(realCompose),
+          recreateContainer: realCompose.recreateContainer.bind(realCompose),
+        },
+      },
+      registry: {
+        hub: {
+          getAuthPull: vi.fn().mockResolvedValue({}),
+          getImageFullName: (image, tag) => `library/${image.name}:${tag}`,
+        },
+      },
+      watcher: { 'docker.local': { dockerApi } },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(createContainerSpy).toHaveBeenCalledWith(
+      dockerApi,
+      expect.objectContaining({ Image: 'library/nginx:1.24' }),
+      'nginx',
+      expect.anything(),
+    );
   });
 });

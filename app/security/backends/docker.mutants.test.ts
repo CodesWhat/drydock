@@ -623,11 +623,15 @@ describe('scan input names', () => {
     const NOW = Date.parse('2026-12-14T12:00:00Z');
     const HOUR = 60 * 60 * 1000;
 
-    test('force-removes a stale container together with its anonymous volumes', async () => {
+    test('removes a stale container together with its anonymous volumes', async () => {
       const { backend, client } = createStageBackend();
       const remove = vi.fn(async () => undefined);
       client.listContainers.mockResolvedValueOnce([
-        { Id: 'stale', Created: (NOW - 3 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+        {
+          Id: 'stale',
+          Created: (NOW - 3 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
       ] as never);
       client.getContainer.mockReturnValueOnce({ remove });
 
@@ -635,13 +639,17 @@ describe('scan input names', () => {
         containers: 1,
         volumes: 0,
       });
-      expect(remove).toHaveBeenCalledWith({ force: true, v: true });
+      expect(remove).toHaveBeenCalledWith({ force: false, v: true });
     });
 
     test('keeps a container and a volume that are exactly as old as the threshold', async () => {
       const { backend, client } = createStageBackend();
       client.listContainers.mockResolvedValueOnce([
-        { Id: 'boundary', Created: (NOW - 2 * HOUR) / 1000, Labels: { 'dd.scan-input': 'a' } },
+        {
+          Id: 'boundary',
+          Created: (NOW - 2 * HOUR) / 1000,
+          Labels: { 'dd.scan-worker': 'true', 'dd.scan-input': 'a' },
+        },
       ] as never);
       client.listVolumes.mockResolvedValueOnce({
         Volumes: [

@@ -30,6 +30,12 @@ import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
 const DEFAULT_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
+/**
+ * An operation that waits for a scan slot is refreshed this often, or twice per
+ * active-operation TTL when that is configured shorter.
+ */
+const MAX_OPERATION_TOUCH_INTERVAL_MS = 30_000;
+const MIN_OPERATION_TOUCH_INTERVAL_MS = 100;
 const GATE_LABEL = SECURITY_GATE_LABEL;
 
 type SecurityContainer = Container;
@@ -160,6 +166,9 @@ type SecurityGateDependencies = {
   getScanIntervalMs?: () => number;
   pruneImage?: PruneImageFn;
   offloadSbom?: (sbom: SbomResult, subjectDigest?: string) => Promise<SbomResult>;
+  /** Restarts an active update operation's TTL clock; a finished one is left alone. */
+  touchOperation?: (operationId: string) => void;
+  getOperationActiveTtlMs?: () => number;
   /**
    * Labels of the image the running container was created from, read by image
    * ID. Resolves undefined when they cannot be read. Without it a
@@ -182,6 +191,8 @@ type SecurityGateConstructorOptions = Omit<
   | 'getScanIntervalMs'
   | 'pruneImage'
   | 'offloadSbom'
+  | 'touchOperation'
+  | 'getOperationActiveTtlMs'
   | 'readRunningImageLabels'
   | 'resolveCosignPolicy'
   | 'getCosignTrustPolicyConfiguration'
@@ -192,6 +203,8 @@ type SecurityGateConstructorOptions = Omit<
   getScanIntervalMs?: SecurityGateDependencies['getScanIntervalMs'];
   pruneImage?: SecurityGateDependencies['pruneImage'];
   offloadSbom?: SecurityGateDependencies['offloadSbom'];
+  touchOperation?: SecurityGateDependencies['touchOperation'];
+  getOperationActiveTtlMs?: SecurityGateDependencies['getOperationActiveTtlMs'];
   readRunningImageLabels?: SecurityGateDependencies['readRunningImageLabels'];
   resolveCosignPolicy?: SecurityGateDependencies['resolveCosignPolicy'];
   getCosignTrustPolicyConfiguration?: SecurityGateDependencies['getCosignTrustPolicyConfiguration'];
@@ -265,6 +278,10 @@ class SecurityGate {
 
   offloadSbom: NonNullable<SecurityGateDependencies['offloadSbom']>;
 
+  touchOperation: NonNullable<SecurityGateDependencies['touchOperation']>;
+
+  getOperationActiveTtlMs: NonNullable<SecurityGateDependencies['getOperationActiveTtlMs']>;
+
   readRunningImageLabels: NonNullable<SecurityGateDependencies['readRunningImageLabels']>;
 
   resolveCosignPolicy: NonNullable<SecurityGateDependencies['resolveCosignPolicy']>;
@@ -306,6 +323,9 @@ class SecurityGate {
       pruneImage: options.pruneImage,
     };
     this.offloadSbom = options.offloadSbom ?? (async (sbom) => sbom);
+    this.touchOperation = options.touchOperation ?? (() => undefined);
+    this.getOperationActiveTtlMs =
+      options.getOperationActiveTtlMs ?? (() => Number.POSITIVE_INFINITY);
     this.readRunningImageLabels = options.readRunningImageLabels ?? (async () => undefined);
     this.resolveCosignPolicy = options.resolveCosignPolicy ?? resolveCosignPolicyDefault;
     this.getCosignTrustPolicyConfiguration =
@@ -803,9 +823,13 @@ class SecurityGate {
       return;
     }
 
+    const scanNeeded =
+      scanResult.relativeGate?.reason === 'current-scan-unavailable'
+        ? '. The relative gate had no current scan of the running image to compare with. Run a security scan on this container, then update again.'
+        : '';
     throw this.createSecurityFailure(
       'security-scan-blocked',
-      `Security scan blocked update (${scanResult.blockingCount} vulnerabilities matched block severities: ${scanResult.blockSeverities.join(', ')}). Summary: ${details}`,
+      `Security scan blocked update (${scanResult.blockingCount} vulnerabilities matched block severities: ${scanResult.blockSeverities.join(', ')}). Summary: ${details}${scanNeeded}`,
     );
   }
 
@@ -861,11 +885,37 @@ class SecurityGate {
     }
   }
 
+  /** Refresh the update's operation while it waits. Returns what stops the refreshing. */
+  keepOperationAlive(
+    operationId: string | undefined,
+    logContainer: SecurityGateLogger,
+  ): () => void {
+    if (!operationId) {
+      return () => undefined;
+    }
+    const intervalMs = Math.max(
+      MIN_OPERATION_TOUCH_INTERVAL_MS,
+      Math.min(MAX_OPERATION_TOUCH_INTERVAL_MS, this.getOperationActiveTtlMs() / 2),
+    );
+    const timer = setInterval(() => {
+      try {
+        this.touchOperation(operationId);
+      } catch (error: unknown) {
+        logContainer.warn(
+          `Unable to refresh update operation ${operationId} (${getErrorMessage(error)})`,
+        );
+      }
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }
+
   async scanAndGatePostPull(
     context: SecurityGateUpdateContext,
     container: SecurityContainer,
     logContainer: SecurityGateLogger,
     options: {
+      /** The update's operation, kept from expiring while its scan waits. */
+      operationId?: string;
       setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
       /** A recreation from a build. `scanRequired` means a blocker was set aside for it. */
       builtImage?: { scanRequired: boolean; onScanPassed?: () => void };
@@ -903,6 +953,7 @@ class SecurityGate {
     // One export feeds the scanners and the SBOM generator, and this gate owns it.
     const localImage = context.localImage ? new SharedLocalImage(context.localImage) : undefined;
     const scanContext = localImage ? { ...context, localImage } : context;
+    const stopKeepingAlive = this.keepOperationAlive(options.operationId, logContainer);
     try {
       options.setPhase?.('scanning');
       let rawScanResult: VulnerabilityScanResult;
@@ -971,6 +1022,7 @@ class SecurityGate {
       }
       throw error;
     } finally {
+      stopKeepingAlive();
       await localImage?.release();
     }
   }

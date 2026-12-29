@@ -137,8 +137,8 @@ if (commandExitCode !== null) {
     // off. Not awaited: startup must not wait on the feed's network fetch.
     void initKevFeed();
 
-    // Remove scan-input volumes an earlier crash left behind (never throws).
-    void reapStaleScanInputs();
+    // Remove scanner workers and volumes an earlier crash left behind (never throws).
+    void reapStaleScanInputs({ onceMoreWhenAged: true });
 
     // Init scheduled maturity gate sweep
     maturityScheduler.init();

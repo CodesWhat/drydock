@@ -270,6 +270,8 @@ export interface ContainerUpdateRollbackState {
   recordedAt: string;
   /** Registry digest of the candidate image that was attempted, or tag when digest is unavailable. */
   targetDigest: string;
+  /** Tag of an undone version that `targetDigest` names by digest. */
+  targetTag?: string;
   /** Human-readable reason for the rollback (from operation.rollbackReason). */
   reason: string;
   /** Last error message from the failed update attempt (from operation.lastError). */
@@ -825,6 +827,7 @@ const schema = joi.object({
   updateRollback: joi.object({
     recordedAt: joi.string().isoDate().required(),
     targetDigest: joi.string().required(),
+    targetTag: joi.string(),
     reason: joi.string().allow('').required(),
     lastError: joi.string().allow('').required(),
   }),

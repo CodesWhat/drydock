@@ -32,10 +32,15 @@ import {
 } from './compose-inline-configs.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
-import { readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
+import {
+  HealthGateUnansweredError,
+  readWithDeadline,
+  retryStalledRead,
+} from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import type { RollbackCandidateSource, StoredContainerReference } from './rollback-state.js';
 import {
   assertNoSharedNamespaceDependents,
   recordSharedNamespaceSharers,
@@ -110,6 +115,8 @@ type ContainerSpecLike = {
 type ContainerForUpdate = {
   id: string;
   name: string;
+  watcher: string;
+  agent?: string;
   identityKey?: string;
   image: {
     id?: string;
@@ -218,15 +225,31 @@ function inspectWithDeadline(handle: DockerContainerHandle): Promise<ContainerIn
 }
 
 /** Inspects that remember a failure, for checks that tolerate one and carry on. */
-type InspectSamples = { inspect: () => Promise<ContainerInspection>; error?: unknown };
+type InspectSamples = {
+  inspect: () => Promise<ContainerInspection>;
+  /** The last failure, even if a later sample answered. */
+  error?: unknown;
+  /** The failure of the latest sample, unset once one answers. */
+  lastError?: unknown;
+};
 
 function sampleContainer(handle: DockerContainerHandle): InspectSamples {
+  let taken = 0;
   const samples: InspectSamples = {
     inspect: async () => {
+      const sample = ++taken;
       try {
-        return await inspectWithDeadline(handle);
+        const inspection = await inspectWithDeadline(handle);
+        if (sample === taken) {
+          samples.lastError = undefined;
+        }
+        return inspection;
       } catch (error: unknown) {
         samples.error = error;
+        // One the caller gave up on can settle after a later one did.
+        if (sample === taken) {
+          samples.lastError = error;
+        }
         throw error;
       }
     },
@@ -574,9 +597,18 @@ type ContainerUpdateExecutorDependencies = {
    *   - 'succeeded': operation succeeded; caller clears any prior rollback state.
    */
   persistRollbackState?: (
-    containerId: string,
-    outcome: 'rolled-back' | 'succeeded',
-    rollbackInfo?: { reason: string; lastError: string },
+    ...args:
+      | [container: StoredContainerReference, outcome: 'succeeded', rollbackInfo?: never]
+      | [
+          container: StoredContainerReference,
+          outcome: 'rolled-back',
+          rollbackInfo?: {
+            reason: string;
+            lastError: string;
+            /** The container as the update attempted it, with its candidate. */
+            attempted?: RollbackCandidateSource;
+          },
+        ]
   ) => void;
 };
 
@@ -1231,8 +1263,11 @@ class ContainerUpdateExecutor {
       );
       return FORWARD;
     } catch (error: unknown) {
-      return samples.error && !this.isContainerNotFoundError(samples.error)
-        ? unknownReplacement(samples.error)
+      // The gate's last look can give up before the inspect under it fails.
+      const unanswered =
+        samples.lastError ?? (error instanceof HealthGateUnansweredError ? error : undefined);
+      return unanswered && !this.isContainerNotFoundError(unanswered)
+        ? unknownReplacement(unanswered)
         : rejectReplacement(getErrorMessage(error));
     } finally {
       cancelHeartbeat();
@@ -1404,9 +1439,10 @@ class ContainerUpdateExecutor {
     // An image ID target is a local build. Its rollback says nothing about the registry
     // candidate the stored rollback record gates.
     if (!pending.targetImage || !IMAGE_ID.test(pending.targetImage)) {
-      this.persistRollbackState?.(container.id, 'rolled-back', {
+      this.persistRollbackState?.(container, 'rolled-back', {
         reason: pending.rollbackReason ?? '',
         lastError: pending.lastError ?? cause ?? '',
+        attempted: pending.container,
       });
     }
     this.recordRollbackTelemetry({
@@ -1740,7 +1776,7 @@ class ContainerUpdateExecutor {
       }
       this.markOperationSucceeded(preparedExecution.operationId);
       if (!builtImage) {
-        this.persistRollbackState?.(container.id, 'succeeded');
+        this.persistRollbackState?.(container, 'succeeded');
       }
       return true;
     } catch (e: unknown) {
@@ -2459,9 +2495,10 @@ class ContainerUpdateExecutor {
         lastError: [getErrorMessage(error), sharerFailures].filter(Boolean).join('; '),
       });
       if (!preparedExecution.builtImage) {
-        this.persistRollbackState?.(container.id, 'rolled-back', {
+        this.persistRollbackState?.(container, 'rolled-back', {
           reason: attemptState.failureReason,
           lastError: getErrorMessage(error),
+          attempted: container,
         });
       }
     } else {

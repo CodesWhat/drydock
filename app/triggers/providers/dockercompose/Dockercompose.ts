@@ -48,7 +48,9 @@ import {
 } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
 import { recordDependentFailures } from '../docker/rollback-operation.js';
+import { clearUpdateRollback } from '../docker/rollback-state.js';
 import {
+  getDrydockPidNamespaceRefusal,
   recordSharedNamespaceSharers,
   type SharerRecord,
 } from '../docker/SharedNamespaceDependents.js';
@@ -2490,6 +2492,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     if (this.configuration.dryrun) {
       this.markRequestedOperationDryRun(container, runtimeContext);
+    } else {
+      clearUpdateRollback(container);
     }
     return !this.configuration.dryrun;
   }
@@ -3110,6 +3114,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       assertAdmittedDigest(container, imageIdentity, false);
       await this.verifySignaturePreUpdate(gateContext, container, logContainer);
       await this.scanAndGatePostPull(gateContext, container, logContainer, {
+        operationId,
         setPhase: (phase) => {
           if (operationId) {
             updateOperationStore.updateOperation(operationId, { phase });
@@ -3878,6 +3883,54 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
   }
 
   /**
+   * Leave out every service whose update would kill a Drydock, before anything
+   * is pulled or written, and close its operations as failed. The rest of the
+   * batch goes on; with nothing left, the refusal is thrown.
+   */
+  private async withoutUpdatesThatKillDrydock(
+    runtimeMappings: ComposeRuntimeUpdateMapping[],
+    composeMappings: ComposeRuntimeUpdateMapping[],
+    runtimeContext: unknown,
+    lifecycleClassifications: Map<object, 'current' | 'peer' | 'indeterminate'>,
+  ) {
+    const refused = new Map<string, Error>();
+    for (const { container, service } of runtimeMappings) {
+      // A self update has a helper that brings Drydock back.
+      if (lifecycleClassifications.get(container) === 'current') {
+        continue;
+      }
+      const refusal = await getDrydockPidNamespaceRefusal(
+        this.getWatcher(container).dockerApi,
+        container.name,
+        this.log,
+      );
+      if (refusal) {
+        refused.set(service, refusal);
+      }
+    }
+    for (const mapping of runtimeMappings) {
+      const refusal = refused.get(mapping.service);
+      if (refusal) {
+        this.log.warn(refusal.message);
+        this.terminalizeComposeFileOncePreflightOperations(
+          [mapping],
+          runtimeContext as Record<string, unknown> | undefined,
+          refusal,
+        );
+      }
+    }
+    const allowed = ({ service }: ComposeRuntimeUpdateMapping) => !refused.has(service);
+    const allowedRuntimeMappings = runtimeMappings.filter(allowed);
+    if (allowedRuntimeMappings.length === 0) {
+      throw refused.values().next().value;
+    }
+    return {
+      runtimeMappings: allowedRuntimeMappings,
+      composeMappings: composeMappings.filter(allowed),
+    };
+  }
+
+  /**
    * Process a specific compose file with its associated containers.
    * @param composeFile
    * @param containers
@@ -4010,14 +4063,20 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
             selfUpdateOperationId = operationId;
           }
         };
+        const { runtimeMappings, composeMappings } = await this.withoutUpdatesThatKillDrydock(
+          mappingsNeedingRuntimeUpdate,
+          mappingsNeedingComposeUpdate,
+          runtimeContext,
+          lifecycleClassifications,
+        );
         return this.applyComposeMutationsAndRuntimeUpdates(
           composeFile,
           composeFileChain,
           composeByFile,
           composeFileChainSummary,
           compose,
-          mappingsNeedingComposeUpdate,
-          mappingsNeedingRuntimeUpdate,
+          composeMappings,
+          runtimeMappings,
           runtimeContext,
           true,
           onSelfUpdateOperationId,
@@ -4135,6 +4194,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     try {
       await this.verifySignaturePreUpdate({ newImage, auth }, container, logContainer);
       await this.scanAndGatePostPull({ newImage, auth }, container, logContainer, {
+        operationId,
         setPhase: (phase) => {
           if (operationId) {
             updateOperationStore.updateOperation(operationId, { phase });

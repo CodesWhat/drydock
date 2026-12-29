@@ -12,8 +12,17 @@ export function isDockerReadTimeout(error: unknown): error is DockerReadTimeoutE
 }
 
 /**
+ * A health gate that ran out of time without an answer to its last look, so the
+ * container may be healthy. No status code: an update still rolls back on it.
+ */
+export class HealthGateUnansweredError extends Error {
+  override readonly name = 'HealthGateUnansweredError';
+}
+
+/**
  * A read that never answers must not hold up startup or keep an update lock.
- * Never use this on a call that changes something: its outcome would be unknown.
+ * On a call that changes something its outcome would be unknown, so only use it there where
+ * that is acceptable, as it is for removing a leftover.
  */
 export async function readWithDeadline<Read>(
   // Inferred from the whole argument so an untyped Docker handle stays untyped.

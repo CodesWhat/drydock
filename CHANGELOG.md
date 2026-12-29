@@ -71,9 +71,18 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- `DD_SECURITY_SCAN_CONCURRENCY` now limits all image scans together. Scheduled scans, Scan all, single scans and update checks each had their own limit, so several times as many scans could run at once. Update checks and single scans go first when scans are waiting.
+- Scanner containers left behind when Drydock is killed are now removed, including ones that scanned an image straight from a registry. Cleanup only removes containers more than 2 hours old, or twice your longest scan timeout. It runs at startup, once more after that long so a restart right after a kill is covered, and before each scheduled scan.
+- Grype's database check now gets 2 minutes, so a slow disk no longer makes every update scan again.
 - An update no longer waits forever, holding its lock, when the Docker daemon or socket proxy stops answering a read after the old container has been touched. A short stall doesn't undo a healthy update.
 - A Docker action update now decides its health gate from the new container. A new image that adds a failing `HEALTHCHECK` is rolled back instead of being reported as updated, and one that drops its `HEALTHCHECK` is no longer rolled back after waiting for a health status that never comes.
 - After a Docker or Docker Compose update, containers that share the replaced container's PID or IPC namespace are recreated to follow the new one, like containers that share its network or volumes, and the ones that were running are started again. Before, they kept pointing at the removed container. After a failed update, the containers that share the restored container's network, PID or IPC namespace are restarted.
+- With the no-worse-than-current gate on and digest watching off, a blocked running image can now be updated to a newer tag that is no worse. Before, the update stayed held because the new tag had no digest to tie its scan to.
+- An update that the no-worse-than-current gate refuses because the running image has no current scan, such as right after a rollback, now says to scan the container and update again.
+- A manual rollback now blocks the version you rolled back from, not a newer version that was already waiting.
+- A manual rollback is refused with `409` if an update replaces the container while the rollback is being prepared, instead of removing the version that was just installed.
+- A successful Docker Compose update now clears the "last update rolled back" record, as the Docker action does.
+- Checking one container while the registry rate limits its tag list now still checks the digest of a `latest` or untagged image instead of showing an error.
 - A tag suggestion found by rechecking a container, or by checking all containers, is now kept. The next scheduled check used to bring back the old one for up to a day.
 - A manual rollback now keeps blocking the version it undid. The record was lost when the recreated container was picked up, so the same version was offered again.
 - Drydock now logs the port and exits when its web or agent port is already in use, instead of running on with no server.
@@ -174,6 +183,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - OIDC users keep their synced settings when their username changes at the identity provider, and a reused username doesn't inherit someone else's. Drydock now identifies an OIDC user by issuer and subject. The first login after upgrading links the existing settings stored under that username, and a different subject that later signs in under the same username starts with empty settings. OIDC sessions and bearer requests now carry that identity, so settings, the concurrent-session limit, "sign out other sessions" and bearer rate limits follow the subject instead of the username. Sessions signed in before the upgrade have no identity yet and keep matching by username until they sign in again. API keys an OIDC user mints are owned by that identity too (`createdBy` reads `user:oidc:<identityId>`, with the username in `createdByName`), so a rename keeps listing and revoking them and a reused username gets none. Keys minted under an OIDC username before this move to the identity on that user's first OIDC login, unless a local user has the same name, and keys local users minted are unchanged. Audit rows for OIDC users gain an `actorIdentityId` next to the unchanged actor name.
 - A `file` watcher whose invalid list was deleted and then put back unchanged kept saying it couldn't read the file. It now shows what's wrong with the list again.
 - Renaming a container and starting a new one under its old name no longer leaves the new one missing until the next inventory refresh. Docker lists the newest container first, so Drydock checked the new one before it had saved the rename and reported the refresh as incomplete.
+- Auto-rollback no longer rolls back, and removes, a container that failed only because a container whose network, PID or IPC namespace it joins was stopped, removed or restarted. A manual rollback is refused with `409` while that container is down or gone.
+- An update or rollback that would kill Drydock, because Drydock shares the PID namespace of the container being stopped, is now refused before anything changes. With Docker Compose it could leave Drydock dying on every start.
 
 ### Security
 

@@ -65,6 +65,9 @@ const COMMAND_CHECK_BUFFER_BYTES = 256 * 1024;
 const TRIVY_DB_STATUS_CACHE_TTL_MS = 5 * 60 * 1000;
 const TRIVY_DB_STATUS_TIMEOUT_MS = 10_000;
 const TRIVY_DB_STATUS_MAX_BUFFER = 512 * 1024;
+// `grype db status` checksums the whole database, about 4 GB, which takes over 30s on a disk
+// slower than about 140 MB/s, in a worker or as a local command.
+const GRYPE_DB_STATUS_TIMEOUT_MS = 2 * 60 * 1000;
 const DISALLOWED_COMMAND_CHARACTERS_PATTERN = /[;|$]/;
 
 let databaseStatusCache: { status: TrivyDatabaseStatus; expiresAt: number } | undefined;
@@ -249,6 +252,7 @@ export function clearTrivyDatabaseStatusCache(): void {
 async function runDatabaseStatusCommand(
   command: string,
   args: string[],
+  timeoutMs: number,
 ): Promise<ScannerDatabaseStatusPayload | undefined> {
   try {
     const exited = new Promise<string>((resolve, reject) => {
@@ -256,7 +260,7 @@ async function runDatabaseStatusCommand(
         command,
         args,
         {
-          timeout: TRIVY_DB_STATUS_TIMEOUT_MS,
+          timeout: timeoutMs,
           // A command may ignore SIGTERM and never exit.
           killSignal: 'SIGKILL',
           maxBuffer: TRIVY_DB_STATUS_MAX_BUFFER,
@@ -272,11 +276,7 @@ async function runDatabaseStatusCommand(
       );
     });
     // A killed process can still take arbitrarily long to be reaped.
-    const output = await readWithDeadline(
-      exited,
-      `Database status from ${command}`,
-      TRIVY_DB_STATUS_TIMEOUT_MS,
-    );
+    const output = await readWithDeadline(exited, `Database status from ${command}`, timeoutMs);
     const parsed: unknown = JSON.parse(output);
     return typeof parsed === 'object' && parsed !== null
       ? (parsed as ScannerDatabaseStatusPayload)
@@ -303,7 +303,8 @@ function runDatabaseStatusWorker(
   args: string[],
   providerTimeoutMs: number,
 ): Promise<string> {
-  const timeoutMs = Math.min(DOCKER_READ_TIMEOUT_MS, providerTimeoutMs);
+  const deadlineMs = provider === 'grype' ? GRYPE_DB_STATUS_TIMEOUT_MS : DOCKER_READ_TIMEOUT_MS;
+  const timeoutMs = Math.min(deadlineMs, providerTimeoutMs);
   return readWithDeadline(
     getDefaultScannerRuntime().run({
       provider,
@@ -331,7 +332,7 @@ export async function loadTrivyVersionPayload(): Promise<unknown> {
   if (!hasValidCommandPath(command)) {
     throw new Error(`Trivy command "${command}" is invalid`);
   }
-  const payload = await runDatabaseStatusCommand(command, args);
+  const payload = await runDatabaseStatusCommand(command, args, TRIVY_DB_STATUS_TIMEOUT_MS);
   if (payload === undefined) {
     throw new Error('Trivy did not report its version');
   }
@@ -367,7 +368,8 @@ async function askForDatabase(
     return { updatedAt: readGrypeBuilt(JSON.parse(output) ?? undefined) };
   }
   const command = `${configuration.grype.command || ''}`.trim() || 'grype';
-  return { updatedAt: readGrypeBuilt(await runDatabaseStatusCommand(command, args)) };
+  const timeoutMs = Math.min(GRYPE_DB_STATUS_TIMEOUT_MS, configuration.grype.timeout);
+  return { updatedAt: readGrypeBuilt(await runDatabaseStatusCommand(command, args, timeoutMs)) };
 }
 
 // Flags that load a config file, which can send a scanner to a database the status read never

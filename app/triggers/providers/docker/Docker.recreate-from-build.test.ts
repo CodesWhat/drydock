@@ -205,6 +205,7 @@ describe('recreateFromBuild', () => {
       await harness.run();
 
       expect(harness.scan.mock.calls[0][3]).toStrictEqual({
+        operationId: expect.any(String),
         setPhase: expect.any(Function),
         builtImage: { scanRequired, onScanPassed: expect.any(Function) },
       });

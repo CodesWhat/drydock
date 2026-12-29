@@ -342,6 +342,7 @@ describe('rollbacks record updateRollback so the eligibility gate blocks the can
     expect(written.updateRollback).toEqual({
       recordedAt: expect.any(String),
       targetDigest: 'sha256:bad',
+      targetTag: '2.0.0',
       reason,
       lastError: '',
     });

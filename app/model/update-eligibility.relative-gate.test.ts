@@ -281,3 +281,57 @@ describe('security-scan-blocked with the relative gate', () => {
     });
   });
 });
+
+describe('computeUpdateEligibility, rolled back candidate', () => {
+  const INDEX_DIGEST = `sha256:${'e'.repeat(64)}`;
+
+  function rolledBack(targetDigest: string, result: Record<string, unknown>) {
+    const container = makeContainer({}, result);
+    container.updateRollback = {
+      recordedAt: new Date(FIXED_NOW).toISOString(),
+      targetDigest,
+      reason: 'manual-rollback',
+      lastError: '',
+    };
+    return computeUpdateEligibility(container, context()).blockers.some(
+      (blocker) => blocker.reason === 'last-update-rolled-back',
+    );
+  }
+
+  test.each([
+    ['the candidate digest', CANDIDATE_DIGEST, { tag: '1.1.0', digest: CANDIDATE_DIGEST }],
+    [
+      'the manifest list digest',
+      INDEX_DIGEST,
+      {
+        tag: '1.1.0',
+        digest: CANDIDATE_DIGEST,
+        indexDigest: INDEX_DIGEST,
+      },
+    ],
+    ['the tag of a tag update with a digest', '1.1.0', { tag: '1.1.0', digest: CANDIDATE_DIGEST }],
+    ['the tag of a tag update', '1.1.0', { tag: '1.1.0' }],
+  ])('blocks a record of %s', (_label, record, result) => {
+    expect(rolledBack(record, result)).toBe(true);
+  });
+
+  test.each([
+    ['another digest', INDEX_DIGEST, { tag: '1.1.0', digest: CANDIDATE_DIGEST }],
+    ['another tag', '1.0.5', { tag: '1.1.0', digest: CANDIDATE_DIGEST }],
+    ['the running tag of a digest update', '1.0.0', { tag: '1.0.0', digest: CANDIDATE_DIGEST }],
+  ])('does not block a record of %s', (_label, record, result) => {
+    const container = makeContainer({}, result);
+    container.image.digest = { watch: true, value: `sha256:${'c'.repeat(64)}` };
+    container.updateRollback = {
+      recordedAt: new Date(FIXED_NOW).toISOString(),
+      targetDigest: record,
+      reason: 'manual-rollback',
+      lastError: '',
+    };
+    const reasons = computeUpdateEligibility(container, context()).blockers.map(
+      (blocker) => blocker.reason,
+    );
+    expect(reasons).not.toContain('no-update-available');
+    expect(reasons).not.toContain('last-update-rolled-back');
+  });
+});

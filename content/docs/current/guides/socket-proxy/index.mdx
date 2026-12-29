@@ -285,7 +285,7 @@ Scanning a locally built image in a worker also stages the image once per scan i
 | --- | --- |
 | `POST /volumes/create` | Create the scan's input volume |
 | `GET /volumes` | Find leftover `dd.scan-input` volumes |
-| `GET /containers/json` | Find the workers that still mount a volume |
+| `GET /containers/json` | Find leftover `dd.scan-worker` containers, and the workers that still mount a volume |
 | `DELETE /volumes/{id}` | Remove the volume when the scan ends |
 
 **Volume browser.** Listing or downloading a Docker volume starts a short-lived helper container from Drydock's own image with the volume mounted read-only, runs one command in it and removes it. Uploading a file does the same with the volume mounted read-write for that one request. Besides the create, start and remove calls from the update group, it needs:

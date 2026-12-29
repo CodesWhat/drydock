@@ -2040,6 +2040,15 @@ export function retainUpdateRollback(
   }
 }
 
+/** Drop the record held for a replacement, once a good update has superseded it. */
+export function discardUpdateRollback(removed: {
+  watcher: string;
+  name: string;
+  agent?: string;
+}): void {
+  retainedUpdateRollbacks.delete(container.getContainerIdentityKey(removed) as string);
+}
+
 function restoreRetainedUpdateRollback(
   incoming: container.Container,
   consumed: Array<() => void>,

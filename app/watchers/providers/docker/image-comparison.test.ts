@@ -30,6 +30,7 @@ vi.mock('../../../log/index.js', () => ({
   },
 }));
 
+import { ddEnvVars } from '../../../configuration/index.js';
 import { validate } from '../../../model/container.js';
 import Registry from '../../../registries/Registry.js';
 import { createContainerFixture } from '../../../test/helpers.js';
@@ -289,9 +290,52 @@ describe('image-comparison', () => {
       mockSuggestTag.mockReturnValueOnce('1.3.0');
       await scan();
       getTags.mockRejectedValueOnce(new Error('429'));
-      await expect(scan({ useRegistryPollCache: false })).rejects.toThrow('429');
+      expect((await scan({ useRegistryPollCache: false })).suggestedTag).toBe('1.3.0');
       expect((await scan()).suggestedTag).toBe('1.3.0');
       expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test.each(['latest', ''])(
+      'a recheck of tag %j still checks the digest when the tag list fails',
+      async (value) => {
+        const { scan, getTags, getImageManifestDigest, log } = setup(value);
+        getTags.mockRejectedValueOnce(new Error('429'));
+        const result = await scan({ useRegistryPollCache: false });
+        expect(result.digest).toBe('sha256:def456');
+        expect(result.lookupError).toBeUndefined();
+        expect(result).not.toHaveProperty('suggestedTag');
+        expect(getImageManifestDigest).toHaveBeenCalled();
+        expect(log.debug).toHaveBeenCalledWith('Tag suggestion unavailable (429)');
+      },
+    );
+
+    test('a recheck with suggestions off ignores a warm cache when the tag list fails', async () => {
+      const { scan, current, getTags } = setup();
+      mockSuggestTag.mockReturnValueOnce('1.3.0');
+      await scan();
+      Object.assign(current, { labels: { 'dd.tag.suggest': 'false' } });
+      getTags.mockRejectedValueOnce(new Error('429'));
+      const result = await scan({ useRegistryPollCache: false });
+      expect(result.digest).toBe('sha256:def456');
+      expect(result).not.toHaveProperty('suggestedTag');
+    });
+
+    test.each([
+      ['an include filter', { includeTags: '^1' }, {}],
+      ['release maturity', {}, { collectReleaseMaturity: true }],
+      ['a version tag', { image: { tag: { value: '16', semver: true } } }, {}],
+      ['another floating tag', { image: { tag: { value: 'stable', semver: false } } }, {}],
+      ['digest watch off', { image: { digest: { watch: false } } }, {}],
+      ['no repository digest', { image: { digest: { watch: true } } }, {}],
+    ])('a recheck of a container with %s still fails on the tag list', async (_l, other, extra) => {
+      const { scan, current, getTags } = setup();
+      const { image, ...rest } = other as { image?: Record<string, object> };
+      Object.assign(current, rest);
+      for (const [key, value] of Object.entries(image ?? {})) {
+        Object.assign(current.image, { [key]: value });
+      }
+      getTags.mockRejectedValueOnce(new Error('429'));
+      await expect(scan({ useRegistryPollCache: false, ...extra })).rejects.toThrow('429');
     });
 
     test.each([
@@ -411,6 +455,58 @@ describe('image-comparison', () => {
       expect((await slow).suggestedTag).toBe('1.9.0');
       expect((await scan()).suggestedTag).toBe('1.9.0');
       expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      ['a poll', {}],
+      ['another recheck', { useRegistryPollCache: false }],
+    ])(
+      '%s that finishes after a later recheck gives its newer suggestion',
+      async (_label, slowScan) => {
+        const { scan, getTags } = setup();
+        mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+        const held = holdNextListing(getTags);
+        const slow = scan(slowScan);
+        getTags.mockResolvedValueOnce(['1.9.0']);
+        await scan({ useRegistryPollCache: false });
+        held.resolve(['1.3.0']);
+        expect((await slow).suggestedTag).toBe('1.9.0');
+        expect((await scan()).suggestedTag).toBe('1.9.0');
+        expect(getTags).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    test('a late lookup gives its own suggestion once the newer one has expired', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const { scan, getTags } = setup();
+        mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+        const held = holdNextListing(getTags);
+        const slow = scan();
+        getTags.mockResolvedValueOnce(['1.9.0']);
+        await scan({ useRegistryPollCache: false });
+        vi.advanceTimersByTime(25 * 60 * 60 * 1000);
+        held.resolve(['1.3.0']);
+        expect((await slow).suggestedTag).toBe('1.3.0');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('a listing older than a failed refresh is still cached, and not asked for again', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      getTags.mockResolvedValueOnce(['1.0.0']);
+      await scan();
+      const held = holdNextListing(getTags);
+      const slow = scan({ useRegistryPollCache: false });
+      requestTagSuggestionRefresh();
+      getTags.mockRejectedValueOnce(new Error('429'));
+      expect((await scan()).suggestedTag).toBe('1.0.0');
+      held.resolve(['1.3.0']);
+      expect((await slow).suggestedTag).toBe('1.3.0');
+      expect((await scan()).suggestedTag).toBe('1.3.0');
+      expect(getTags).toHaveBeenCalledTimes(3);
     });
 
     test('skips the list for strict pins without insight, but keeps it for loose tags and filters', async () => {
@@ -3457,6 +3553,69 @@ describe('image-comparison', () => {
       expect(result.indexDigest).toBeUndefined();
     });
   });
+  describe('relative gate tag candidate digests', () => {
+    const PLATFORM = `sha256:${'b'.repeat(64)}`;
+
+    function setup() {
+      const getImageManifestDigest = vi.fn().mockResolvedValue({ digest: PLATFORM, version: 2 });
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: {
+            getTags: vi.fn().mockResolvedValue(['1.3.0']),
+            getImageManifestDigest,
+            match: () => true,
+            normalizeImage: identityNormalizeImage,
+          },
+        },
+      });
+      return getImageManifestDigest;
+    }
+
+    function createContainer(scanStatus?: string) {
+      return {
+        image: {
+          id: 'image-1',
+          registry: { name: 'hub' },
+          name: 'library/app',
+          tag: { value: '1.2.3', semver: true, tagPrecision: 'specific' },
+          digest: { watch: false },
+          architecture: 'amd64',
+          os: 'linux',
+        },
+        tagFamily: 'loose',
+        ...(scanStatus ? { security: { scan: { status: scanStatus } } } : {}),
+      };
+    }
+
+    const log = () => ({ error: vi.fn(), warn: vi.fn(), debug: vi.fn() });
+
+    afterEach(() => {
+      delete ddEnvVars.DD_SECURITY_GATE_RELATIVE;
+    });
+
+    test('looks up the new tag digest once when the running image scan is blocked', async () => {
+      ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'true';
+      const lookup = setup();
+      const result = await findNewVersion(createContainer('blocked') as never, log());
+      expect(result.tag).toBe('1.3.0');
+      expect(result.digest).toBe(PLATFORM);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0][0].tag.value).toBe('1.3.0');
+    });
+
+    test.each([
+      ['the running image passed its scan', 'true', 'passed'],
+      ['the running image has not been scanned', 'true', undefined],
+      ['the relative gate is off', 'false', 'blocked'],
+    ])('makes no extra lookup when %s', async (_label, relative, status) => {
+      ddEnvVars.DD_SECURITY_GATE_RELATIVE = relative;
+      const lookup = setup();
+      const result = await findNewVersion(createContainer(status) as never, log());
+      expect(lookup).not.toHaveBeenCalled();
+      expect(result.digest).toBeUndefined();
+    });
+  });
+
   describe('release proof cache across scans', () => {
     const quietLog = () => ({ error: vi.fn(), warn: vi.fn(), debug: vi.fn() });
     const isProofCall = ([image]: [{ tag: { value: string } }]) => image.tag.value.includes('.');

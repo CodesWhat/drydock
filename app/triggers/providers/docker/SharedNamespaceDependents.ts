@@ -9,7 +9,7 @@ import {
   verifyContainerStillRunning,
 } from '../../../updates/post-start-liveness.js';
 import { getErrorMessage } from '../../../util/error.js';
-import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
+import { isDockerReadTimeout, readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
 import { isDrydockImageReference } from './SelfContainerIdentity.js';
 
 /**
@@ -95,14 +95,18 @@ function isContainerGoneError(error: unknown): boolean {
 /**
  * Inspect a listed container, retrying once. Returns undefined when it was
  * removed since the list, so it cannot be a borrower any more. Any other error
- * leaves that unknown and is thrown.
+ * leaves that unknown and is thrown. One that never answers is asked
+ * `stallAttempts` times.
  */
 async function inspectListedContainer<T>(
   dockerApi: SharedNamespaceInspectApi<T>,
   id: string,
+  stallAttempts = 1,
 ): Promise<T | undefined> {
-  const inspect = async () =>
-    readWithDeadline((await dockerApi.getContainer(id)).inspect(), 'inspect');
+  const inspect = async () => {
+    const handle = await dockerApi.getContainer(id);
+    return retryStalledRead(() => handle.inspect(), 'inspect', stallAttempts);
+  };
   try {
     try {
       return await inspect();
@@ -121,6 +125,43 @@ async function inspectListedContainer<T>(
     }
     throw error;
   }
+}
+
+/**
+ * Read each sharer once what it borrows from has been watched. Only the first is
+ * taken from the listing: dealing with the ones before takes long enough for
+ * someone to stop or remove one. Resolves undefined for one to leave alone.
+ */
+function createSharerReader<T extends { Name: string }>(options: {
+  dockerApi: SharedNamespaceInspectApi<T>;
+  specs: Map<string, T>;
+  checks: Map<string, Promise<void>>;
+  logContainer: { info: (message: string) => void };
+  fail: (message: string) => void;
+}): (id: string, sources: string[]) => Promise<T | undefined> {
+  const { dockerApi, specs, checks, logContainer, fail } = options;
+  let first = true;
+  return async (id, sources) => {
+    await Promise.all(sources.map((source) => checks.get(source)));
+    const listed = specs.get(id)!;
+    if (first) {
+      first = false;
+      return listed;
+    }
+    const name = listed.Name.replace(/^\//, '');
+    try {
+      const current = await inspectListedContainer(dockerApi, id);
+      if (!current) {
+        logContainer.info(
+          `Skipped ${name} because it was removed while Drydock handled other containers`,
+        );
+      }
+      return current;
+    } catch (error: unknown) {
+      fail(`Unable to check ${name} again, so it was left alone (${getErrorMessage(error)})`);
+      return undefined;
+    }
+  };
 }
 
 function getNamespaceReferences(hostConfig: HostConfigLike | undefined): string[] {
@@ -150,18 +191,20 @@ async function inspectListedContainers(
   dockerApi: SharedNamespaceDockerApi,
   skip: (id: string) => boolean,
   unreadable: (name: string, error: unknown) => void,
+  stallAttempts = 1,
 ): Promise<Map<string, SharedNamespaceContainerSpec>> {
   const specs = new Map<string, SharedNamespaceContainerSpec>();
-  const listed = await readWithDeadline(
-    dockerApi.listContainers({ all: true }),
+  const listed = await retryStalledRead(
+    () => dockerApi.listContainers({ all: true }),
     'container listing',
+    stallAttempts,
   );
   for (const { Id, Names } of listed) {
     if (skip(Id)) {
       continue;
     }
     try {
-      const spec = await inspectListedContainer(dockerApi, Id);
+      const spec = await inspectListedContainer(dockerApi, Id, stallAttempts);
       if (spec) {
         specs.set(Id, spec);
       }
@@ -360,19 +403,55 @@ function getPidReferences(hostConfig: HostConfigLike | undefined): string[] {
 }
 
 /**
- * Stopping an owner kills its PID namespace, directly and down a chain. A sharer
- * in it that was running and exited 137 died that way; any other stop stands.
+ * The containers whose stop takes others' PID namespace with it: the owner's PID
+ * chain, plus the PID sharers of every other container Drydock stops on the way.
+ */
+function trackPidSharers(
+  specs: Map<string, SharedNamespaceContainerSpec>,
+  owner: { Id: string; Name: string },
+) {
+  const { affected: pidSharers } = orderBorrowers(specs, owner, getPidReferences);
+  const { borrowsFrom } = buildBorrowGraph(specs, owner, getPidReferences);
+  return {
+    pidSharers,
+    stopping: (stoppedId: string) => {
+      for (const [id, sources] of borrowsFrom) {
+        if (sources.has(stoppedId)) {
+          pidSharers.add(id);
+        }
+      }
+    },
+  };
+}
+
+/**
+ * Stopping a container kills its PID namespace, directly and down a chain. A
+ * sharer in it that was running, when recorded or when listed afterwards, and
+ * exited 137 died that way; any other stop stands.
  */
 function diedWithOwner(
   spec: SharedNamespaceContainerSpec,
-  before: SharedNamespaceContainerSpec | undefined,
+  seen: Array<SharedNamespaceContainerSpec | undefined>,
   pidSharers: Set<string>,
 ): boolean {
-  return before?.State?.Running === true && spec.State?.ExitCode === 137 && pidSharers.has(spec.Id);
+  return (
+    seen.some((before) => before?.State?.Running === true) &&
+    spec.State?.ExitCode === 137 &&
+    pidSharers.has(spec.Id)
+  );
 }
 
-function describeLeftStopped(name: string): string {
-  return `${name} was already exited (137) and there's no record it was running, so it was left stopped`;
+/** What to report about a sharer left stopped: nothing, unless it may have died unrecorded. */
+function describeLeftStopped(
+  spec: SharedNamespaceContainerSpec,
+  name: string,
+  recorded: boolean,
+): string[] {
+  return !recorded && mayHaveDiedWithOwner(spec)
+    ? [
+        `${name} was already exited (137) and there's no record it was running, so it was left stopped`,
+      ]
+    : [];
 }
 
 /**
@@ -400,6 +479,127 @@ function looksLikeThisDrydock(spec: SharedNamespaceContainerSpec): boolean {
     (spec.Config?.Hostname === runtimeHostname &&
       getNetworkNamespaceReference(spec.HostConfig?.NetworkMode) === undefined)
   );
+}
+
+/** A container another one joins that isn't the way that one left it. */
+export type NamespaceOwnerOutage = {
+  /** Its name, or the reference to it once it is gone. */
+  owner: string;
+  /** `restarted`: it is up, but started after the container that joins it. */
+  state: 'gone' | 'stopped' | 'restarted';
+};
+
+const NAMESPACE_OWNER_OUTAGES: Record<NamespaceOwnerOutage['state'], string> = {
+  gone: 'no longer exists',
+  stopped: "isn't running",
+  restarted: 'was restarted after it',
+};
+
+export function describeNamespaceOwnerOutage({ owner, state }: NamespaceOwnerOutage): string {
+  return `${owner}, which it joins, ${NAMESPACE_OWNER_OUTAGES[state]}`;
+}
+
+/**
+ * Why a failure of `container` (its inspect) isn't its own: a container whose
+ * namespace it joins is gone, can't be joined, or was started after it. A gone
+ * or stopped one is reported ahead of a restarted one. An owner that can't be
+ * read for another reason is thrown.
+ */
+export async function findNamespaceOwnerOutage(
+  dockerApi: unknown,
+  container: unknown,
+): Promise<NamespaceOwnerOutage | undefined> {
+  const api = dockerApi as SharedNamespaceInspectApi<SharedNamespaceContainerSpec>;
+  const { HostConfig, State } = container as SharedNamespaceContainerSpec;
+  const startedAt = Date.parse(String(State?.StartedAt));
+  let restarted: NamespaceOwnerOutage | undefined;
+  for (const reference of getNamespaceReferences(HostConfig)) {
+    let owner: SharedNamespaceContainerSpec;
+    try {
+      owner = await readWithDeadline(
+        api.getContainer(reference).inspect(),
+        `Inspect of container ${reference}`,
+      );
+    } catch (error: unknown) {
+      if (isContainerGoneError(error)) {
+        return { owner: reference.replace(/^([a-f0-9]{12})[a-f0-9]{52}$/, '$1'), state: 'gone' };
+      }
+      throw error;
+    }
+    const name = owner.Name.replace(/^\//, '');
+    // Docker refuses to join a container that is between restarts.
+    if (owner.State?.Running !== true || owner.State.Restarting === true) {
+      return { owner: name, state: 'stopped' };
+    }
+    if (Date.parse(String(owner.State.StartedAt)) > startedAt) {
+      restarted = { owner: name, state: 'restarted' };
+    }
+  }
+  return restarted;
+}
+
+export class DrydockPidNamespaceError extends Error {
+  /** Without `drydockName`, Docker never answered, so whether one does is unknown. */
+  constructor(name: string, drydockName?: string) {
+    super(
+      drydockName === undefined
+        ? `${name} wasn't stopped: Drydock couldn't check whether stopping it would kill Drydock, because Docker didn't answer in time. Try again.`
+        : `${name} can't be updated by Drydock because ${drydockName} shares its PID namespace and would be killed. Update it by hand, or remove pid: container:... from Drydock.`,
+    );
+    this.name = 'DrydockPidNamespaceError';
+  }
+}
+
+/**
+ * Why `ownerName` must not be stopped: a running Drydock is in its PID
+ * namespace, directly or down a chain, and would die with it. Ask before
+ * anything changes. A listing that fails only warns, as for the sharer record,
+ * so a restricted socket proxy blocks nothing. One that never answers, even
+ * when asked again, refuses.
+ */
+export async function getDrydockPidNamespaceRefusal(
+  dockerApi: unknown,
+  ownerName: string,
+  logContainer: unknown,
+): Promise<DrydockPidNamespaceError | undefined> {
+  const api = dockerApi as SharedNamespaceDockerApi;
+  if (!api.listContainers) {
+    return undefined;
+  }
+  const log = logContainer as SharedNamespaceLogger;
+  const name = ownerName.replace(/^\//, '');
+  try {
+    const specs = await inspectListedContainers(
+      api,
+      () => false,
+      (unreadableName, error) => {
+        if (isDockerReadTimeout(error)) {
+          throw error;
+        }
+        log.warn(
+          `Unable to check whether ${unreadableName} is a Drydock sharing the PID namespace of ${name} (${getErrorMessage(error)})`,
+        );
+      },
+      2,
+    );
+    const owner = [...specs.values()].find((spec) => spec.Name.replace(/^\//, '') === name);
+    if (owner?.State?.Running !== true) {
+      return undefined;
+    }
+    specs.delete(owner.Id);
+    const { borrowsFrom } = buildBorrowGraph(specs, owner, getPidReferences);
+    const drydock = [...collectBorrowers(borrowsFrom, owner.Id)]
+      .map((id) => specs.get(id)!)
+      .find((spec) => spec.State?.Running === true && looksLikeThisDrydock(spec));
+    return drydock
+      ? new DrydockPidNamespaceError(name, drydock.Name.replace(/^\//, ''))
+      : undefined;
+  } catch (error: unknown) {
+    log.warn(
+      `Unable to check whether a Drydock shares the PID namespace of ${name} (${getErrorMessage(error)})`,
+    );
+    return isDockerReadTimeout(error) ? new DrydockPidNamespaceError(name) : undefined;
+  }
 }
 
 /** Explicit recreation must never restart a borrower outside its selection. */
@@ -583,20 +783,26 @@ export async function recreateSharedNamespaceDependents(options: {
     previousOwner,
     getBorrowedReferences,
   );
-  const { affected: pidSharers } = orderBorrowers(specs, previousOwner, getPidReferences);
+  const { pidSharers, stopping } = trackPidSharers(specs, previousOwner);
 
   const newIds = new Map<string, string>([[previousContainerId, ownerNewId]]);
   const failedIds = new Set<string>();
   const downIds = new Set<string>();
   const checks = new Map<string, Promise<void>>();
+  const readSharer = createSharerReader({ dockerApi, specs, checks, logContainer, fail });
   for (const id of order) {
-    const dependentSpec = specs.get(id)!;
-    const dependentName = dependentSpec.Name.replace(/^\//, '');
+    const dependentName = specs.get(id)!.Name.replace(/^\//, '');
     const sources = [...borrowsFrom.get(id)!];
     // What it borrows from is watched first; the rest are watched side by side.
-    await Promise.all(sources.map((source) => checks.get(source)));
+    const dependentSpec = await readSharer(id, sources);
+    if (!dependentSpec) {
+      failedIds.add(id);
+      continue;
+    }
     const isRunning = dependentSpec.State?.Running === true;
-    const killed = !isRunning && diedWithOwner(dependentSpec, record?.sharers.get(id), pidSharers);
+    const killed =
+      !isRunning &&
+      diedWithOwner(dependentSpec, [record?.sharers.get(id), specs.get(id)], pidSharers);
     const starts = isRunning || killed;
     const blocker = describeRecreateBlocker(dependentSpec, dependentName, {
       failed: sources.some((source) => failedIds.has(source)),
@@ -621,6 +827,9 @@ export async function recreateSharedNamespaceDependents(options: {
     logContainer.info(
       `Recreate ${dependentName} so it follows the replaced container ${containerName}`,
     );
+    if (starts) {
+      stopping(id);
+    }
     let replacement: { id: string };
     try {
       replacement = await recreateDependent(
@@ -655,9 +864,9 @@ export async function recreateSharedNamespaceDependents(options: {
     } else {
       // Nothing that borrows its namespace can start against it.
       downIds.add(id);
-      if (!record?.sharers.has(id) && mayHaveDiedWithOwner(dependentSpec)) {
-        fail(describeLeftStopped(dependentName));
-      }
+      describeLeftStopped(dependentSpec, dependentName, record?.sharers.has(id) === true).forEach(
+        fail,
+      );
     }
   }
   await Promise.all(checks.values());
@@ -788,22 +997,25 @@ export async function restartSharedNamespaceSharers(options: {
   describeRemovedSharers(record, specs, containerName).forEach(fail);
   const restoredOwner = { Id: ownerId, Name: containerName };
   const { order, borrowsFrom } = orderBorrowers(specs, restoredOwner, getNamespaceReferences);
-  const { affected: pidSharers } = orderBorrowers(specs, restoredOwner, getPidReferences);
+  const { pidSharers, stopping } = trackPidSharers(specs, restoredOwner);
   const starts = new Map([...specs.values()].map((spec) => [spec.Id, getStartTime(spec)]));
   starts.set(ownerId, ownerStart);
   const down = new Set<string>();
   const checks = new Map<string, Promise<void>>();
+  const readSharer = createSharerReader({ dockerApi, specs, checks, logContainer, fail });
   for (const id of order) {
-    const spec = specs.get(id)!;
-    const name = spec.Name.replace(/^\//, '');
+    const name = specs.get(id)!.Name.replace(/^\//, '');
     const sources = [...borrowsFrom.get(id)!];
-    await Promise.all(sources.map((source) => checks.get(source)));
-    const before = record?.sharers.get(id);
-    if (spec.State?.Running !== true && !diedWithOwner(spec, before, pidSharers)) {
+    const spec = await readSharer(id, sources);
+    if (!spec) {
       down.add(id);
-      if (!before && mayHaveDiedWithOwner(spec)) {
-        fail(describeLeftStopped(name));
-      }
+      continue;
+    }
+    starts.set(id, getStartTime(spec));
+    const before = record?.sharers.get(id);
+    if (spec.State?.Running !== true && !diedWithOwner(spec, [before, specs.get(id)], pidSharers)) {
+      down.add(id);
+      describeLeftStopped(spec, name, before !== undefined).forEach(fail);
       continue;
     }
     const sourceStart = Math.max(ownerStart, ...sources.map((source) => starts.get(source)!));
@@ -815,8 +1027,11 @@ export async function restartSharedNamespaceSharers(options: {
       spec,
       name,
       dependencyDown: sources.some((source) => down.has(source)),
-      announce: () =>
-        logContainer.info(`Restart ${name} so it rejoins the namespace of ${containerName}`),
+      // Called only when it is about to be restarted.
+      announce: () => {
+        stopping(id);
+        logContainer.info(`Restart ${name} so it rejoins the namespace of ${containerName}`);
+      },
     });
     if (problem) {
       down.add(id);

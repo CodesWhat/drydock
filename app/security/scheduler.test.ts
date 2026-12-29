@@ -1802,6 +1802,8 @@ describe('runScheduledScans', () => {
         auth: { username: 'user', password: 'pass' },
         digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
         trivyDbUpdatedAt: '2026-03-04T02:55:00.000Z',
+        // Scheduled scans wait behind update-gate and manual scans.
+        background: true,
       }),
       86400000,
     );

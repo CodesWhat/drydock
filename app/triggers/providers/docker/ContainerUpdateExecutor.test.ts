@@ -80,6 +80,7 @@ vi.mock('../../../updates/health-gate-heartbeat.js', () => ({
 }));
 
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
+import { HealthGateUnansweredError } from './docker-read-deadline.js';
 
 function createContainer(overrides = {}) {
   return {
@@ -1424,10 +1425,14 @@ describe('ContainerUpdateExecutor', () => {
       createLog(),
     );
 
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'rolled-back', {
-      reason: '',
-      lastError: '',
-    });
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'rolled-back',
+      {
+        reason: '',
+        lastError: '',
+      },
+    );
   });
 
   test('reconcile restores old name without restart when the old container is still running', async () => {
@@ -3063,7 +3068,10 @@ describe('ContainerUpdateExecutor', () => {
       status: 'succeeded',
       phase: 'succeeded',
     });
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'succeeded',
+    );
     expect(context.newContainer.stop).not.toHaveBeenCalled();
     expect(context.newContainer.remove).not.toHaveBeenCalled();
     expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
@@ -3108,7 +3116,10 @@ describe('ContainerUpdateExecutor', () => {
       status: 'succeeded',
       phase: 'succeeded',
     });
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'succeeded',
+    );
     expect(context.newContainer.stop).not.toHaveBeenCalled();
     expect(context.newContainer.remove).not.toHaveBeenCalled();
     expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
@@ -3160,7 +3171,10 @@ describe('ContainerUpdateExecutor', () => {
       status: 'succeeded',
       phase: 'succeeded',
     });
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'succeeded',
+    );
     expect(context.newContainer.stop).not.toHaveBeenCalled();
     expect(context.newContainer.remove).not.toHaveBeenCalled();
     expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
@@ -3710,7 +3724,10 @@ describe('ContainerUpdateExecutor', () => {
 
       await executor.execute(context, createContainer(), createLog());
 
-      expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'succeeded');
+      expect(persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'container-id' }),
+        'succeeded',
+      );
     });
 
     test('calls persistRollbackState with rolled-back when rollback succeeds', async () => {
@@ -3730,7 +3747,7 @@ describe('ContainerUpdateExecutor', () => {
       );
 
       expect(persistRollbackState).toHaveBeenCalledWith(
-        'container-id',
+        expect.objectContaining({ id: 'container-id' }),
         'rolled-back',
         expect.objectContaining({
           reason: expect.any(String),
@@ -3824,6 +3841,39 @@ describe('ContainerUpdateExecutor', () => {
       expect(mockUpdateOperation).not.toHaveBeenCalledWith(
         'op-1',
         expect.objectContaining({ phase: 'health-gate-passed' }),
+      );
+    });
+
+    test('an unanswered last look still rolls the update back, recording what was attempted', async () => {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({
+          State: { Running: true },
+          HostConfig: { AutoRemove: false },
+        }),
+      });
+      const persistRollbackState = vi.fn();
+      const executor = createExecutor({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi
+          .fn()
+          .mockRejectedValue(new HealthGateUnansweredError('Health gate timed out')),
+        persistRollbackState,
+      });
+      const container = createContainer();
+
+      await expect(executor.execute(context, container, createLog())).rejects.toThrow(
+        'Health gate timed out',
+      );
+
+      expect(persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'container-id' }),
+        'rolled-back',
+        {
+          reason: 'health_gate_failed',
+          lastError: 'Health gate timed out',
+          attempted: container,
+        },
       );
     });
 
@@ -3930,7 +3980,7 @@ describe('ContainerUpdateExecutor', () => {
       await executor.reconcileInProgressContainerUpdateOperation(dockerApi, container, createLog());
 
       expect(persistRollbackState).toHaveBeenCalledWith(
-        'container-id',
+        expect.objectContaining({ id: 'container-id' }),
         'rolled-back',
         expect.objectContaining({
           reason: 'start_new_failed',

@@ -7,7 +7,7 @@ import * as labelOverride from '../../../store/label-override.js';
 import * as updateLifecycleCacheStore from '../../../store/update-lifecycle-cache.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
-import { recordUpdateRollback } from './rollback-state.js';
+import { clearUpdateRollback, recordUpdateRollback } from './rollback-state.js';
 
 vi.mock('../../../event/index.js');
 
@@ -211,5 +211,42 @@ describe('retained rollback records', () => {
         { recordedAt: new Date().toISOString(), targetDigest: 'x', reason: 'r', lastError: '' },
       ),
     ).not.toThrow();
+  });
+});
+
+describe('clearing a rollback record after a good update', () => {
+  test('a record held for a replacement does not reach it', () => {
+    storeContainer.insertContainer(record('old-id'));
+    recordUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' }, rollback);
+    removeOld();
+
+    clearUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' });
+    addReplacement();
+
+    expect(storeContainer.getContainer('new-id')?.updateRollback).toBeUndefined();
+  });
+
+  test('a record already on the replacement is cleared', () => {
+    storeContainer.insertContainer(record('old-id'));
+    recordUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' }, rollback);
+    removeOld();
+    addReplacement();
+
+    clearUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' });
+
+    expect(storeContainer.getContainer('new-id')?.updateRollback).toBeUndefined();
+  });
+
+  test('a record written while both rows were stored leaves nothing behind', () => {
+    storeContainer.insertContainer(record('old-id'));
+    addReplacement();
+    recordUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' }, rollback);
+    removeOld();
+
+    clearUpdateRollback({ id: 'old-id', name: 'web', watcher: 'local' });
+    storeContainer.deleteContainer('new-id', { replacementExpected: true });
+    storeContainer.insertContainer(record('newer-id'));
+
+    expect(storeContainer.getContainer('newer-id')?.updateRollback).toBeUndefined();
   });
 });

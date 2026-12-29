@@ -80,7 +80,11 @@ import {
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
 import { assertDispatchedDigest } from './dispatched-digest.js';
-import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
+import {
+  HealthGateUnansweredError,
+  isDockerReadTimeout,
+  readWithDeadline,
+} from './docker-read-deadline.js';
 import { assertAdmittedDigest, isHeldToAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
@@ -101,6 +105,11 @@ import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import {
+  clearUpdateRollback,
+  getRollbackCandidateTarget,
+  recordUpdateRollback,
+} from './rollback-state.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import { isDrydockImageReference, type SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
@@ -109,6 +118,7 @@ import {
   RetainSelfUpdateLifecycleError,
 } from './SelfUpdateTransitionShared.js';
 import {
+  getDrydockPidNamespaceRefusal,
   recreateSharedNamespaceDependents,
   restartSharedNamespaceSharers,
   type SharerFollowUp,
@@ -830,32 +840,29 @@ class Docker<
       ...pickOrchestratorCallbacks(this, CONTAINER_UPDATE_ORCHESTRATOR_METHODS),
       getCloneRuntimeConfigOptions,
       buildRuntimeConfigCompatibilityError,
-      persistRollbackState: (containerId, outcome, rollbackInfo) => {
-        const containerCurrent = storeContainer.getContainer(containerId);
-        if (!containerCurrent) {
+      persistRollbackState: (...args) => {
+        const [target, outcome, rollbackInfo] = args;
+        // Success passes the container: the watcher may already have replaced its row.
+        if (outcome === 'succeeded') {
+          clearUpdateRollback(target);
           return;
         }
-        if (outcome === 'rolled-back') {
-          storeContainer.updateContainer({
-            ...containerCurrent,
-            updateRollback: {
-              recordedAt: new Date().toISOString(),
-              // Use the strongest candidate identity from the registry result.
-              // Digest is preferred, but some registries only provide tag data.
-              // The rollback gate compares against this same field on the next
-              // update attempt so tag-only updates can still be blocked.
-              targetDigest: containerCurrent.result?.digest ?? containerCurrent.result?.tag ?? '',
-              reason: rollbackInfo?.reason ?? '',
-              lastError: rollbackInfo?.lastError ?? '',
-            },
-          });
-        } else {
-          // Success — clear any prior rollback state
-          storeContainer.updateContainer({
-            ...containerCurrent,
-            updateRollback: undefined,
-          } as typeof containerCurrent);
+        // The store can hold a newer candidate by now than the one rolled back.
+        const attempted = rollbackInfo?.attempted?.result;
+        const source =
+          attempted?.digest || attempted?.tag
+            ? rollbackInfo!.attempted!
+            : storeContainer.getContainer(target.id!);
+        if (!source) {
+          return;
         }
+        // The stored row can already have the restored container's new id.
+        recordUpdateRollback(target, {
+          // The rollback gate compares against this on the next update attempt.
+          ...getRollbackCandidateTarget(source, undefined),
+          reason: rollbackInfo?.reason ?? '',
+          lastError: rollbackInfo?.lastError ?? '',
+        });
       },
       scheduleDeferredReconciliation: (containerName, operationId, delayMs) => {
         setTimeout(async () => {
@@ -1004,6 +1011,8 @@ class Docker<
           return status?.updatedAt;
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),
+        touchOperation: (operationId) => updateOperationStore.refreshActiveOperation(operationId),
+        getOperationActiveTtlMs: () => updateOperationStore.getUpdateOperationActiveTtlMs(),
         readRunningImageLabels: (container) => this.readRunningImageLabels(container),
         offloadSbom: async (sbom, subjectDigest) => {
           if (isMemoryStore()) {
@@ -2455,10 +2464,12 @@ class Docker<
     }
 
     // One last look, so polls that hung don't roll back a container that got healthy.
-    if ((await poll(pollLimit(deadlineAt + HEALTH_GATE_OVERRUN_MS - Date.now()))) === 'healthy') {
+    const last = await poll(pollLimit(deadlineAt + HEALTH_GATE_OVERRUN_MS - Date.now()));
+    if (last === 'healthy') {
       return;
     }
-    throw new Error(
+    const TimedOut = last === 'unanswered' ? HealthGateUnansweredError : Error;
+    throw new TimedOut(
       `Health gate timed out after ${healthGateTimeoutMs}ms for container ${containerName}`,
     );
   }
@@ -3381,6 +3392,13 @@ class Docker<
     }
 
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    // Ahead of the pull, hooks and prune. A self update has a helper that brings Drydock back.
+    if (!this.isSelfUpdate(container)) {
+      const refusal = await getDrydockPidNamespaceRefusal(dockerApi, container.name, logContainer);
+      if (refusal) {
+        throw refusal;
+      }
+    }
     const currentImageLabels = await this.inspectImageLabels(
       dockerApi,
       currentContainerSpec?.Image ?? currentContainerSpec?.Config?.Image,
@@ -3640,10 +3658,16 @@ class Docker<
       if (composeRollbackPatch.status === 'rolled-back') {
         const rollbackContainerId = getRollbackStateContainerId(operation, container);
         if (rollbackContainerId) {
-          this.containerUpdateExecutor.persistRollbackState?.(rollbackContainerId, 'rolled-back', {
-            reason: composeRollbackPatch.rollbackReason ?? '',
-            lastError: composeRollbackPatch.lastError,
-          });
+          const { name, watcher, agent } = container;
+          this.containerUpdateExecutor.persistRollbackState?.(
+            { id: rollbackContainerId, name, watcher, agent },
+            'rolled-back',
+            {
+              reason: composeRollbackPatch.rollbackReason ?? '',
+              lastError: composeRollbackPatch.lastError,
+              attempted: container,
+            },
+          );
         }
       }
     } else if (
@@ -3878,6 +3902,7 @@ class Docker<
       await this.verifySignaturePreUpdate(securityContext, container, logContainer);
       scanPassed = false;
       await this.scanAndGatePostPull(securityContext, container, logContainer, {
+        operationId,
         setPhase: (phase: 'scanning' | 'sbom-generating') => {
           updateOperationStore.updateOperation(operationId, { phase });
         },
