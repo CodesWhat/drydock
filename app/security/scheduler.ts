@@ -186,10 +186,9 @@ async function scanDigestGroup(options: {
   group: Container[];
   signal: AbortSignal;
   scanIntervalMs: number;
-  trivyDbUpdatedAt?: string;
   cycleId: string;
 }): Promise<ScanDigestGroupResult> {
-  const { digest, group, signal, scanIntervalMs, trivyDbUpdatedAt, cycleId } = options;
+  const { digest, group, signal, scanIntervalMs, cycleId } = options;
   let startedBroadcast = false;
   const releaseScanStates: Array<() => void> = [];
 
@@ -207,6 +206,10 @@ async function scanDigestGroup(options: {
       releaseScanStates.push(beginContainerScan(container.id));
     }
     startedBroadcast = true;
+
+    // Read for each group (the answer is reused for a few minutes), so a database that changes
+    // during a batch costs the scans in flight, not the rest of the batch.
+    const trivyDbUpdatedAt = (await withAbortSignal(getTrivyDatabaseStatus(), signal))?.updatedAt;
 
     // The group key is the digest every container in the group is pinned to.
     const { scanResult, fromCache } = await scanImageWithDedup(
@@ -400,7 +403,6 @@ type ScheduledBatchPreparation = {
   scanIntervalMs: number;
   scanConcurrency: number;
   batchTimeoutMs: number;
-  trivyDbUpdatedAt?: string;
 };
 
 async function prepareScheduledBatch(
@@ -418,9 +420,6 @@ async function prepareScheduledBatch(
   const scanIntervalMs = getSchedulerScanIntervalMs();
   const scanConcurrency = normalizeScanConcurrency(securityConfig.scan.concurrency);
   const batchTimeoutMs = normalizeBatchTimeoutMs(securityConfig.scan.batchTimeout);
-  const trivyDbStatus = await getTrivyDatabaseStatus();
-  const trivyDbUpdatedAt = trivyDbStatus?.updatedAt;
-
   const timeoutLabel = batchTimeoutMs > 0 ? `${batchTimeoutMs}ms` : 'disabled';
   logScheduler.info(
     `Scanning ${digestGroups.size} unique digests across ${containersWithDigest.length} containers (concurrency: ${scanConcurrency}, batch timeout: ${timeoutLabel})`,
@@ -431,7 +430,6 @@ async function prepareScheduledBatch(
     scanIntervalMs,
     scanConcurrency,
     batchTimeoutMs,
-    trivyDbUpdatedAt,
   };
 }
 
@@ -492,17 +490,9 @@ async function runScheduledBatchDigestWorkers(options: {
   digestEntries: Array<[string, Container[]]>;
   scanConcurrency: number;
   scanIntervalMs: number;
-  trivyDbUpdatedAt?: string;
   cycleId: string;
 }): Promise<ScheduledBatchExecutionResult> {
-  const {
-    batchController,
-    digestEntries,
-    scanConcurrency,
-    scanIntervalMs,
-    trivyDbUpdatedAt,
-    cycleId,
-  } = options;
+  const { batchController, digestEntries, scanConcurrency, scanIntervalMs, cycleId } = options;
   const workerCount = Math.min(scanConcurrency, digestEntries.length);
   const outcomeCounts = createInitialScheduledScanOutcomeCounts();
   let nextDigestIndex = 0;
@@ -531,7 +521,6 @@ async function runScheduledBatchDigestWorkers(options: {
           group,
           signal: batchController.signal,
           scanIntervalMs,
-          trivyDbUpdatedAt,
           cycleId,
         });
         incrementScheduledScanOutcomeCount(outcomeCounts, result, group.length);
@@ -574,8 +563,7 @@ export async function runScheduledScans(): Promise<void> {
       return;
     }
 
-    const { digestGroups, scanIntervalMs, scanConcurrency, batchTimeoutMs, trivyDbUpdatedAt } =
-      scheduledBatch;
+    const { digestGroups, scanIntervalMs, scanConcurrency, batchTimeoutMs } = scheduledBatch;
     const digestEntries = Array.from(digestGroups.entries());
 
     batchController = new AbortController();
@@ -595,7 +583,6 @@ export async function runScheduledScans(): Promise<void> {
       digestEntries,
       scanConcurrency,
       scanIntervalMs,
-      trivyDbUpdatedAt,
       cycleId,
     });
     totalScannedForCycle = scannedContainerCount;

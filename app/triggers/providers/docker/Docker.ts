@@ -1000,7 +1000,7 @@ class Docker<
         fullName,
         scanImageWithDedup,
         getTrivyDbUpdatedAt: async () => {
-          const status = await getTrivyDatabaseStatus();
+          const status = await getTrivyDatabaseStatus({ fresh: true });
           return status?.updatedAt;
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),

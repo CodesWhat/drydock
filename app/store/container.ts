@@ -170,6 +170,20 @@ const updatePolicyRetentionCache = new Map<string, UpdatePolicyRetentionCacheEnt
  */
 const supersededPredecessors = new Map<string, { replacementId: string; expiresAt: number }>();
 
+/**
+ * The record of an undone update, held until the replacement is stored. A recreate arrives
+ * through insertContainer, which cannot merge from its predecessor. Keyed by agent, watcher
+ * and name, so one compose replica never takes another's.
+ */
+const retainedUpdateRollbacks = new Map<
+  string,
+  {
+    updateRollback: container.ContainerUpdateRollbackState;
+    removedContainerId?: string;
+    expiresAt: number;
+  }
+>();
+
 interface ContainerListPaginationOptions {
   limit?: number;
   offset?: number;
@@ -2007,6 +2021,40 @@ function applyLabelOwnedLayer(
   applyLabelOwnedState(next, state, overrides);
 }
 
+export function retainUpdateRollback(
+  removed: { id?: string; watcher: string; name: string; agent?: string },
+  updateRollback: container.ContainerUpdateRollbackState,
+): void {
+  const cacheKey = container.getContainerIdentityKey(removed);
+  if (cacheKey === undefined) {
+    return;
+  }
+  retainedUpdateRollbacks.delete(cacheKey);
+  retainedUpdateRollbacks.set(cacheKey, {
+    updateRollback,
+    removedContainerId: removed.id,
+    expiresAt: Date.now() + UPDATE_POLICY_RETENTION_CACHE_TTL_MS,
+  });
+  while (retainedUpdateRollbacks.size > UPDATE_POLICY_RETENTION_CACHE_MAX_ENTRIES) {
+    retainedUpdateRollbacks.delete(retainedUpdateRollbacks.keys().next().value as string);
+  }
+}
+
+function restoreRetainedUpdateRollback(
+  incoming: container.Container,
+  consumed: Array<() => void>,
+): void {
+  const cacheKey = container.getContainerIdentityKey(incoming);
+  const entry = cacheKey === undefined ? undefined : retainedUpdateRollbacks.get(cacheKey);
+  if (!entry || entry.removedContainerId === incoming.id) {
+    return;
+  }
+  consumed.push(() => retainedUpdateRollbacks.delete(cacheKey as string));
+  if (entry.expiresAt > Date.now()) {
+    incoming.updateRollback ??= entry.updateRollback;
+  }
+}
+
 /**
  * Insert new Container.
  * @param container
@@ -2017,6 +2065,7 @@ export function insertContainer(container, context?: ContainerLifecycleEventCont
   // for the next attempt.
   const consumeCaches: Array<() => void> = [];
   restoreRetainedUpdatePolicy(container, consumeCaches);
+  restoreRetainedUpdateRollback(container, consumeCaches);
   // #386: skip the security-state cache entirely for remote-agent containers;
   // the cache is only written by the controller's local Docker trigger and is
   // meaningless (and cross-contaminating) for containers owned by an agent.
@@ -2126,6 +2175,10 @@ export function updateContainer(
   const hasDetails = Object.hasOwn(container, 'details');
   const containerCurrentRow = db.prepare(CONTAINER_SELECT_BY_ID_SQL).get(container.id);
   const containerCurrent = containerCurrentRow ? rowToContainer(containerCurrentRow) : undefined;
+  // A rollback cleared by a later update must not come back on the next recreate.
+  if (containerCurrent?.updateRollback && hasUpdateRollback && !container.updateRollback) {
+    retainedUpdateRollbacks.delete(toContainerFreshStateKey(containerCurrent) as string);
+  }
   const containerMerged = {
     ...container,
     updatePolicy: hasUpdatePolicy ? container.updatePolicy : containerCurrent?.updatePolicy,
@@ -3085,6 +3138,15 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
     if (options.identityChangeExpected === true) {
       stashUpdatePolicyForIdentityChange(containerRaw);
     }
+    // Held again here for a restart between the rollback and the replacement being seen.
+    if (
+      options.replacementExpected === true &&
+      containerRaw.updateRollback &&
+      !isRollbackContainerName(containerRaw.name) &&
+      findIdentitySiblings(containerRaw).length === 0
+    ) {
+      retainUpdateRollback(containerRaw, containerRaw.updateRollback);
+    }
     if (
       options.replacementExpected === true &&
       !isAgentOwnedContainer(containerRaw) &&
@@ -3229,6 +3291,7 @@ export function _resetContainerStoreStateForTests() {
   updateLifecycleCache.clear();
   updatePolicyRetentionCache.clear();
   supersededPredecessors.clear();
+  retainedUpdateRollbacks.clear();
   pendingFreshStateAfterManualUpdate.clear();
   containerSecurityStateHashCache.clear();
   securityStateObjectHashCache = new WeakMap<object, string>();

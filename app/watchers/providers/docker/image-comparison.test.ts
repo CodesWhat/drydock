@@ -33,6 +33,7 @@ vi.mock('../../../log/index.js', () => ({
 import { validate } from '../../../model/container.js';
 import Registry from '../../../registries/Registry.js';
 import { createContainerFixture } from '../../../test/helpers.js';
+import { requestTagSuggestionRefresh } from '../../tag-suggestion-refresh.js';
 import { findNewVersion, normalizeContainer, probeManifestDigest } from './image-comparison.js';
 import {
   buildReleaseProofCacheKey,
@@ -271,6 +272,145 @@ describe('image-comparison', () => {
       expect(getTags).toHaveBeenCalledTimes(2);
       expect(await scan({ useRegistryPollCache: false })).not.toHaveProperty('suggestedTag');
       expect(getTags).toHaveBeenCalledTimes(3);
+    });
+
+    test('an explicit check stores its fresh suggestion for later polls', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockReturnValueOnce('1.3.0').mockReturnValueOnce('1.9.0');
+      await scan();
+      expect((await scan({ useRegistryPollCache: false })).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test('a failed explicit check leaves the cached suggestion alone', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockReturnValueOnce('1.3.0');
+      await scan();
+      getTags.mockRejectedValueOnce(new Error('429'));
+      await expect(scan({ useRegistryPollCache: false })).rejects.toThrow('429');
+      expect((await scan()).suggestedTag).toBe('1.3.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      ['a version tag', { image: { tag: { value: '16', semver: false } } }],
+      ['an include filter', { includeTags: '^2' }],
+      ['suggestions turned off', { labels: { 'dd.tag.suggest': 'false' } }],
+    ])('a check of a container with %s does not fill the shared cache', async (_label, other) => {
+      const { scan, current, getTags } = setup();
+      mockSuggestTag.mockReturnValue('1.3.0');
+      await scan();
+      const original = structuredClone(current);
+      mockSuggestTag.mockReturnValue(null);
+      const { image, ...rest } = other as { image?: { tag: object } };
+      Object.assign(current, rest);
+      Object.assign(current.image.tag, image?.tag);
+      await scan({ useRegistryPollCache: false });
+      Object.assign(current, original, { includeTags: undefined, labels: undefined });
+      expect((await scan()).suggestedTag).toBe('1.3.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test('a check-all request lists once more and keeps the fresh suggestion', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockReturnValueOnce('1.3.0').mockReturnValueOnce('1.9.0');
+      await scan();
+      requestTagSuggestionRefresh();
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test('a rate-limited check-all keeps the cached suggestion without retrying on polls', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockReturnValueOnce('1.3.0');
+      await scan();
+      requestTagSuggestionRefresh();
+      getTags.mockRejectedValueOnce(new Error('429'));
+      expect((await scan()).suggestedTag).toBe('1.3.0');
+      expect((await scan()).suggestedTag).toBe('1.3.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test('a failed listing after the cache expired shows no suggestion and retries', async () => {
+      const { scan, getTags } = setup();
+      const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+      try {
+        mockSuggestTag.mockReturnValueOnce('1.3.0');
+        await scan();
+        now.mockReturnValue(1000 + 86400000);
+        getTags.mockRejectedValueOnce(new Error('429'));
+        expect(await scan()).not.toHaveProperty('suggestedTag');
+        await scan();
+        expect(getTags).toHaveBeenCalledTimes(3);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    function holdNextListing(getTags: ReturnType<typeof vi.fn>) {
+      let resolve!: (tags: string[]) => void;
+      let reject!: (error: Error) => void;
+      getTags.mockImplementationOnce(
+        () =>
+          new Promise<string[]>((onResolve, onReject) => {
+            resolve = onResolve;
+            reject = onReject;
+          }),
+      );
+      return {
+        resolve: (tags: string[]) => resolve(tags),
+        reject: (error: Error) => reject(error),
+      };
+    }
+
+    test('a lookup that finishes late leaves a newer check-all result cached', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      const held = holdNextListing(getTags);
+      const slow = scan();
+      requestTagSuggestionRefresh();
+      getTags.mockResolvedValueOnce(['1.9.0']);
+      await scan({ useRegistryPollCache: false });
+      held.resolve(['1.3.0']);
+      await slow;
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+      ['a recheck', () => {}],
+      ['a later check-all', () => requestTagSuggestionRefresh()],
+    ])('a failed refresh keeps what %s stored while it was listing', async (_label, newer) => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      getTags.mockResolvedValueOnce(['1.3.0']);
+      await scan();
+      requestTagSuggestionRefresh();
+      const held = holdNextListing(getTags);
+      const slow = scan();
+      newer();
+      getTags.mockResolvedValueOnce(['1.9.0']);
+      await scan({ useRegistryPollCache: false });
+      held.reject(new Error('429'));
+      expect((await slow).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(3);
+    });
+
+    test('a failed first listing returns what a recheck stored meanwhile', async () => {
+      const { scan, getTags } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      const held = holdNextListing(getTags);
+      const slow = scan();
+      getTags.mockResolvedValueOnce(['1.9.0']);
+      await scan({ useRegistryPollCache: false });
+      held.reject(new Error('429'));
+      expect((await slow).suggestedTag).toBe('1.9.0');
+      expect((await scan()).suggestedTag).toBe('1.9.0');
+      expect(getTags).toHaveBeenCalledTimes(2);
     });
 
     test('skips the list for strict pins without insight, but keeps it for loose tags and filters', async () => {

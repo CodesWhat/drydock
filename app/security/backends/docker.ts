@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
 import { destroyPullStream, type PullStream, readPullStream } from '../../docker/pull-stream.js';
-import { readWithDeadline } from '../../triggers/providers/docker/docker-read-deadline.js';
+import {
+  DOCKER_READ_TIMEOUT_MS,
+  readWithDeadline,
+} from '../../triggers/providers/docker/docker-read-deadline.js';
 import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
@@ -77,6 +80,8 @@ interface DockerScannerInputVolume {
 export interface DockerScannerRunOptions {
   image: string;
   args: string[];
+  /** `false` fails the run on a missing image instead of pulling it. */
+  pullMissingImage?: boolean;
   env?: Record<string, string>;
   inputVolume?: DockerScannerInputVolume;
   timeoutMs: number;
@@ -757,12 +762,18 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     image: string,
     auth: DockerScannerRegistryAuth | undefined,
     timeoutMs: number,
+    pullMissingImage = true,
   ): Promise<void> {
     try {
       // Only a missing image is pulled. A stalled inspect rejects as a 504.
-      await readWithDeadline(options.client.getImage(image).inspect(), `Inspect of image ${image}`);
+      await readWithDeadline(
+        options.client.getImage(image).inspect(),
+        `Inspect of image ${image}`,
+        // The caller gives up after timeoutMs, so a later 404 must not start a pull.
+        Math.min(DOCKER_READ_TIMEOUT_MS, timeoutMs),
+      );
     } catch (error: unknown) {
-      if ((error as { statusCode?: unknown })?.statusCode !== 404) {
+      if ((error as { statusCode?: unknown })?.statusCode !== 404 || !pullMissingImage) {
         throw error;
       }
       await pullImage(image, auth, timeoutMs);
@@ -784,7 +795,12 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     const cancellation = waitForAbort(runOptions.signal);
     try {
       await Promise.race([
-        ensureImage(runOptions.image, runOptions.auth, runOptions.timeoutMs),
+        ensureImage(
+          runOptions.image,
+          runOptions.auth,
+          runOptions.timeoutMs,
+          runOptions.pullMissingImage,
+        ),
         preparationTimeout.promise,
         cancellation.promise,
       ]);

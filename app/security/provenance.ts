@@ -3,8 +3,7 @@
  * only when it was made by the same scanner, scanner version and DB build as the current ones,
  * so a scan from an older scanner or database can never look the same as a fresh one.
  *
- * Provenance is resolved without a per-scan subprocess: Grype reports it in its own JSON, and
- * Trivy's is loaded once and cached until the database moves.
+ * Grype reports it in its own JSON. Trivy's comes from the database status read around a scan.
  */
 
 type ProvenanceProvider = 'trivy' | 'grype';
@@ -34,9 +33,6 @@ function toTrimmedString(value: unknown): string | undefined {
 
 export function resetScannerProvenance(): void {
   currentByProvider.clear();
-  trivyEntry = undefined;
-  trivyInFlight = undefined;
-  trivyGeneration += 1;
 }
 
 export function recordScannerProvenance(provenance: ScannerProvenance): void {
@@ -105,51 +101,16 @@ export function parseTrivyVersionProvenance(payload: unknown): ScannerProvenance
   return { scanner: 'trivy', version, dbBuild };
 }
 
-let trivyEntry: { provenance: ScannerProvenance; hint?: string } | undefined;
-let trivyInFlight: Promise<ScannerProvenance | undefined> | undefined;
-let trivyGeneration = 0;
-
 /** Forget Trivy's provenance after its database was downloaded or the worker was re-warmed. */
 export function invalidateTrivyProvenance(): void {
-  trivyEntry = undefined;
-  trivyInFlight = undefined;
-  trivyGeneration += 1;
   currentByProvider.delete('trivy');
 }
 
-/**
- * Trivy's version and DB build, loaded once. It reloads only after `invalidateTrivyProvenance`
- * or when `hint` (the DB status the scheduler already tracks) differs from the one it was
- * loaded under; a scan without a hint reuses the cached value.
- */
-export async function resolveTrivyProvenance(
-  load: () => Promise<unknown>,
-  hint?: string,
-): Promise<ScannerProvenance | undefined> {
-  if (trivyEntry && (hint === undefined || hint === trivyEntry.hint)) {
-    return trivyEntry.provenance;
+/** Take a `trivy version` answer already read for the database status. */
+export function rememberTrivyProvenance(payload: unknown): ScannerProvenance | undefined {
+  const provenance = parseTrivyVersionProvenance(payload);
+  if (provenance) {
+    recordScannerProvenance(provenance);
   }
-  if (trivyInFlight) {
-    return trivyInFlight;
-  }
-  const generation = trivyGeneration;
-  const attempt = (async () => {
-    let provenance: ScannerProvenance | undefined;
-    try {
-      provenance = parseTrivyVersionProvenance(await load());
-    } catch {
-      provenance = undefined;
-    }
-    if (provenance && generation === trivyGeneration) {
-      trivyEntry = { provenance, hint };
-      recordScannerProvenance(provenance);
-    }
-    return provenance;
-  })().finally(() => {
-    if (trivyInFlight === attempt) {
-      trivyInFlight = undefined;
-    }
-  });
-  trivyInFlight = attempt;
-  return attempt;
+  return provenance;
 }

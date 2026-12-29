@@ -82,8 +82,12 @@ vi.mock('./backend-resolution.js', async () => {
   };
 });
 
+// The database the post-scan read reports; most tests pass this same one in.
+const scannedDatabase = vi.hoisted(() => ({ updatedAt: '2025-01-01T00:00:00Z' }));
+
 vi.mock('./runtime.js', () => ({
   hasValidCommandPath: (...args: unknown[]) => mockHasValidCommandPath(...args),
+  getTrivyDatabaseStatus: async () => ({ updatedAt: scannedDatabase.updatedAt }),
 }));
 
 vi.mock('./scanner-runtime.js', () => ({
@@ -656,6 +660,16 @@ test('Trivy warm-up adapter should reject an invalid command path and tolerate f
     'invalid',
   );
   expect(() => adapter?.onFailure(new Error('registry unavailable'))).not.toThrow();
+});
+
+test('Trivy warm-up adapter treats TRIVY_SERVER in the environment as server mode', () => {
+  vi.stubEnv('TRIVY_SERVER', 'http://trivy:4954');
+  mockGetSecurityConfiguration.mockReturnValue(createEnabledConfiguration());
+
+  expect(warmupFactoryControl.options?.getConfiguration()).toMatchObject({
+    trivy: { server: 'http://trivy:4954' },
+  });
+  vi.unstubAllEnvs();
 });
 
 test('scanImageForVulnerabilities should parse trivy output and block by severity', async () => {
@@ -5334,7 +5348,12 @@ describe('scan decisions pinned by mutation testing', () => {
         const first = dedupScan('sha256:shared');
         await vi.waitFor(() => expect(callbacks).toHaveLength(1));
         const second = scanImageWithDedup(
-          { image: 'img:test', digest: 'sha256:shared', retryTransient: true },
+          {
+            image: 'img:test',
+            digest: 'sha256:shared',
+            trivyDbUpdatedAt: noTrivyDbUpdate,
+            retryTransient: true,
+          },
           3_600_000,
         );
 
@@ -6491,7 +6510,12 @@ describe('locally built images', () => {
       useLocalConfiguration({ scanner: 'grype' });
       const seen = stubScanner(JSON.stringify({ matches: [] }));
       const localImage = createLocalImage();
-      const scanOptions = { image, localImage, digest: imageId };
+      const scanOptions = {
+        image,
+        localImage,
+        digest: imageId,
+        trivyDbUpdatedAt: scannedDatabase.updatedAt,
+      };
 
       const first = await scanImageWithDedup(scanOptions, 3_600_000);
       const second = await scanImageWithDedup(
