@@ -1,0 +1,33 @@
+{
+  "title": "Registries",
+  "pages": [
+    "index",
+    "acr",
+    "alicr",
+    "artifactory",
+    "codeberg",
+    "custom",
+    "dhi",
+    "docr",
+    "ecr",
+    "elastic",
+    "forgejo",
+    "gar",
+    "gcr",
+    "ghcr",
+    "gitea",
+    "gitlab",
+    "harbor",
+    "hub",
+    "ibmcr",
+    "linode",
+    "lscr",
+    "mau",
+    "nexus",
+    "ocir",
+    "proget",
+    "quay",
+    "scaleway",
+    "trueforge"
+  ]
+}

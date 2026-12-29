@@ -11,7 +11,7 @@ This guide picks up where the [Quick Start](/docs/quickstart) left off. You have
 
 The guide walks through each decision in order, from "what should I watch?" to "notify me on Slack" to "auto-update my containers." Skip any section that doesn't apply to your setup.
 
-## Filter the Containers list (v1.10 development branch)
+## Filter the Containers list (v1.10)
 
 In **Containers**, type a name or image to search. To narrow the results, add a space and type `status:run`, then press Enter to apply **Running**. You can also pick a field and value from the suggestions. Use the arrow keys to move, Enter to select and Escape to close the list.
 
@@ -365,7 +365,7 @@ environment:
 ```yaml
 services:
   drydock-agent:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     command: --agent
     ports:
       - "3000:3000"  # agent API, the controller connects to this port
@@ -390,13 +390,13 @@ Here's a complete single-host setup with notifications, auto-updates, and safety
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     container_name: drydock
     depends_on:
       socket-proxy:
         condition: service_healthy
     volumes:
-      - /opt/drydock/store:/store
+      - drydock-store:/store
       - /path/to/my-stack/compose.yml:/compose/stack.yml
     environment:
       # Watcher
@@ -446,6 +446,9 @@ services:
 secrets:
   admin_hash:
     file: ./secrets/admin_hash.txt
+
+volumes:
+  drydock-store:
 ```
 
 This example does not auto-update anything yet. The global update mode on a fresh install is `manual`, so switch it to `auto` under **Settings → General → Update mode**, and add a `dd.action.include=<trigger-name>` label to each container you want updated (the trigger name is the `STACK` part of `DD_ACTION_DOCKERCOMPOSE_STACK_FILE`, so `dd.action.include=stack`), because action triggers default to `AUTO=oninclude`. The socket proxy needs `POST=1` for Drydock to create and remove containers and `NETWORKS=1` to reattach them to their networks when it recreates them.

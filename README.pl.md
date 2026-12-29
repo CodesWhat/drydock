@@ -125,7 +125,7 @@ Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się j
 | --- | --- | --- |
 | **v1.8** | Stabilna | Magazyn danych SQLite, kolejka zatwierdzania, `drydock.yml`, polityki grup, klucze API, logowanie dwuskładnikowe |
 | **v1.9** | Stabilna | Konta użytkowników i role, alerty o stanie, godziny ciszy, narzędzia migracji z WUD i Watchtower, więcej dostawców |
-| **v1.10** | W trakcie prac | [Budowanie obrazów](https://github.com/CodesWhat/drydock/discussions/1460), przeglądarka woluminów, graf sieci, monitorowanie GPU, [zależności między hostami](https://github.com/CodesWhat/drydock/discussions/219), [tagi Compose w plikach env](https://github.com/CodesWhat/drydock/discussions/1831), [filtry wyszukiwania kontenerów](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Wersja kandydująca | [Budowanie obrazów](https://github.com/CodesWhat/drydock/discussions/1460), przeglądarka woluminów, graf sieci, monitorowanie GPU, [zależności między hostami](https://github.com/CodesWhat/drydock/discussions/219), [tagi Compose w plikach env](https://github.com/CodesWhat/drydock/discussions/1831), [filtry wyszukiwania kontenerów](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planowane | Watchery Swarm i Kubernetes, terminal webowy, LDAP/AD |
 
 Plan obejmuje najbliższy rok, do października 2027. Wszystkie wydania znajdziesz w [`CHANGELOG.md`](CHANGELOG.md) i na [stronie wydań](https://github.com/CodesWhat/drydock/releases).

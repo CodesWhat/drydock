@@ -47,7 +47,7 @@ services:
       start_period: 5s
 
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     depends_on:
       socket-proxy:
         condition: service_healthy
@@ -81,7 +81,7 @@ services:
     restart: unless-stopped
 
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     depends_on:
       - sockguard
     environment:
@@ -425,12 +425,12 @@ services:
       start_period: 5s
 
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     depends_on:
       socket-proxy:
         condition: service_healthy
     volumes:
-      - /opt/drydock/store:/store
+      - drydock-store:/store
     environment:
       # Socket proxy
       - DD_WATCHER_LOCAL_HOST=socket-proxy
@@ -467,6 +467,9 @@ services:
 secrets:
   admin_hash:
     file: ./secrets/admin_hash.txt
+
+volumes:
+  drydock-store:
 ```
 
 ## Security checklist

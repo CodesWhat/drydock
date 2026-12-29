@@ -43,7 +43,7 @@ The socket-proxy setup is the one to prefer. It's the default-image config from 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-hardened
+    image: codeswhat/drydock:1.10.0-rc.1-hardened
     container_name: drydock
     restart: unless-stopped
     depends_on:
@@ -74,7 +74,7 @@ Then use that number:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-hardened
+    image: codeswhat/drydock:1.10.0-rc.1-hardened
     group_add:
       - "999"
     volumes:

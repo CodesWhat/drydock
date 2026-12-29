@@ -56,12 +56,20 @@ test("every sitemap URL maps to a prerendered route (no 404s)", opts, () => {
 
 test("sitemap lists only current docs, never an archived version", opts, () => {
   const body = read("server/app/sitemap.xml.body");
-  assert.match(body, /\/docs\/v1\.9/u);
-  assert.doesNotMatch(body, /\/docs\/v1\.[0-8]\b/u);
+  assert.match(body, /\/docs\/v1\.10/u);
+  assert.doesNotMatch(body, /\/docs\/v1\.[0-9]\b/u);
 });
 
 test("marketing pages and every docs version are prerendered, none is dynamic", opts, () => {
-  for (const path of ["/", "/compare", "/security", "/docs/v1.9", "/docs/v1.7", "/docs/v1.3"]) {
+  for (const path of [
+    "/",
+    "/compare",
+    "/security",
+    "/docs/v1.10",
+    "/docs/v1.9",
+    "/docs/v1.7",
+    "/docs/v1.3",
+  ]) {
     assert.ok(prerendered.has(path), `${path} is not prerendered`);
   }
   assert.ok(!existsSync(new URL("server/middleware.js", next)), "a middleware/proxy bundle exists");
@@ -73,7 +81,7 @@ test("every internal link on / and the docs landing resolves", opts, () => {
   let checked = 0;
   for (const [page, file] of [
     ["/", "server/app/index.html"],
-    ["/docs/v1.9", "server/app/docs/v1.9.html"],
+    ["/docs/v1.10", "server/app/docs/v1.10.html"],
   ]) {
     for (const href of internalHrefs(read(file))) {
       checked += 1;
