@@ -20,6 +20,12 @@ export const errorResponse = (description: string) => ({
   content: jsonContent({ $ref: '#/components/schemas/ErrorResponse' }),
 });
 
+// The errors shared by authenticated operations that look up a single container.
+export const containerLookupErrorResponses = {
+  401: errorResponse('Authentication required'),
+  404: errorResponse('Container not found'),
+};
+
 export const noContentResponse = {
   description: 'No content',
 };
