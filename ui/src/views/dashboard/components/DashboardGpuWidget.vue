@@ -158,7 +158,7 @@ function readings(gpu: GpuDevice) {
             <summary class="cursor-pointer dd-text-muted">{{ t('gpuView.matched', gpu.containers.length) }}</summary>
             <ul class="flex flex-wrap gap-x-3 gap-y-1">
               <li v-for="container in gpu.containers" :key="container.id">
-                <RouterLink :to="{ path: ROUTES.CONTAINERS, query: { containerIds: container.id } }" class="break-words dd-text-primary hover:underline">
+                <RouterLink :to="{ path: ROUTES.CONTAINERS, query: { containerIds: container.id } }" class="break-words dd-text-primary underline hover:no-underline">
                   {{ container.name }}
                 </RouterLink>
                 <span v-if="!gpu.stale && container.memoryBytes !== undefined" class="dd-text-muted"> · {{ memory(container.memoryBytes) }}</span>
@@ -167,7 +167,7 @@ function readings(gpu: GpuDevice) {
           </details>
           <ul v-else-if="gpu.containers.length" class="flex flex-wrap gap-x-3 gap-y-1 text-2xs-plus">
             <li v-for="container in gpu.containers" :key="container.id">
-              <RouterLink :to="{ path: ROUTES.CONTAINERS, query: { containerIds: container.id } }" class="break-words dd-text-primary hover:underline">
+              <RouterLink :to="{ path: ROUTES.CONTAINERS, query: { containerIds: container.id } }" class="break-words dd-text-primary underline hover:no-underline">
                 {{ container.name }}
               </RouterLink>
               <span v-if="!gpu.stale && container.memoryBytes !== undefined" class="dd-text-muted"> · {{ t('gpuView.holding', { memory: memory(container.memoryBytes) }) }}</span>

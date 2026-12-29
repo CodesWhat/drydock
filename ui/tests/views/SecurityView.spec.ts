@@ -1284,7 +1284,7 @@ describe('SecurityView', () => {
         expect(mockGetContainerSbom).toHaveBeenCalledWith('container-1', 'spdx-json');
       });
 
-      expect(w.text()).toContain('Download Report');
+      expect(w.text()).toContain('Download report');
       expect(w.text()).toContain('Download');
     });
   });
@@ -1451,6 +1451,18 @@ describe('SecurityView', () => {
         w.unmount();
         i18n.global.locale.value = originalLocale;
       }
+    });
+
+    it('does not report missing scan data when the results failed to load', async () => {
+      mockContainers([makeContainer()]);
+      mockGetSecurityVulnerabilityOverview.mockRejectedValue(new Error('Results unavailable'));
+      const wrapper = factory();
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('Results unavailable');
+      expect(
+        wrapper.findComponent(stubs.SecurityEmptyState as ComponentOptions<any>).exists(),
+      ).toBe(false);
     });
 
     it('keeps the scanned count available if the container list fails', async () => {

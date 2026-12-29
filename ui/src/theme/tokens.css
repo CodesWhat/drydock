@@ -14,9 +14,9 @@
   --dd-border: #181a1f;
   --dd-border-strong: #3e4452;
   --dd-sticky-separator: #8f97a8;
-  --dd-text: #abb2bf;
-  --dd-text-secondary: #acb2bb;
-  --dd-text-muted: #acb1c0;
+  --dd-text: #b4bac6;
+  --dd-text-secondary: #b4bac2;
+  --dd-text-muted: #b5b9c7;
   --dd-scrollbar: #4b5263;
   --dd-success: #98c379;
   --dd-danger: #ef989f;
@@ -28,14 +28,14 @@
   --dd-primary-fg: #000000;
   --dd-alt: #d59ce6;
   --dd-neutral: #acb2bb;
-  --dd-success-badge: var(--dd-success);
-  --dd-danger-badge: var(--dd-danger);
-  --dd-warning-badge: var(--dd-warning);
-  --dd-caution-badge: var(--dd-caution);
-  --dd-info-badge: var(--dd-info);
-  --dd-primary-badge: var(--dd-primary);
-  --dd-alt-badge: var(--dd-alt);
-  --dd-neutral-badge: var(--dd-neutral);
+  --dd-success-badge: var(--dd-success-text);
+  --dd-danger-badge: var(--dd-danger-text);
+  --dd-warning-badge: var(--dd-warning-text);
+  --dd-caution-badge: var(--dd-caution-text);
+  --dd-info-badge: var(--dd-info-text);
+  --dd-primary-badge: var(--dd-primary-text);
+  --dd-alt-badge: var(--dd-alt-text);
+  --dd-neutral-badge: var(--dd-neutral-text);
   --dd-success-muted: color-mix(in srgb, var(--dd-success) 15%, transparent);
   --dd-danger-muted: color-mix(in srgb, var(--dd-danger) 15%, transparent);
   --dd-warning-muted: color-mix(in srgb, var(--dd-warning) 15%, transparent);
@@ -51,11 +51,34 @@
   --dd-shadow-inset: inset 0 8px 16px -8px color-mix(in srgb, #020617 40%, transparent);
   --dd-hover-overlay: color-mix(in srgb, var(--dd-text) 8%, transparent);
   --dd-log-text: #abb2bf;
-  --dd-log-text-muted: #5c6370;
+  --dd-log-text-muted: #9ea4af;
   --dd-log-line: color-mix(in srgb, var(--dd-border) 55%, transparent);
   --dd-log-divider: color-mix(in srgb, var(--dd-border-strong) 70%, transparent);
   --dd-log-footer-bg: color-mix(in srgb, var(--dd-bg-code) 80%, var(--dd-bg-elevated) 20%);
   --dd-zebra-stripe: color-mix(in srgb, var(--dd-bg-card) 92%, var(--dd-text) 8%);
+  /* Text-only colours. Fills, borders, dots and icons keep the base colour. A theme overrides
+     one only where the base is under 4.5:1 on a surface its text sits on. */
+  --dd-success-text: var(--dd-success);
+  --dd-danger-text: var(--dd-danger);
+  --dd-warning-text: var(--dd-warning);
+  --dd-caution-text: var(--dd-caution);
+  --dd-info-text: var(--dd-info);
+  --dd-primary-text: var(--dd-primary);
+  --dd-alt-text: var(--dd-alt);
+  --dd-neutral-text: var(--dd-neutral);
+  --dd-button-text: var(--dd-text);
+}
+
+/* One Dark Dark text variants. Kept out of :root so other themes do not inherit them. */
+html.theme-one-dark.dark,
+html.dark:not([class*="theme-"]) {
+  --dd-success-text: #a4ca88;
+  --dd-danger-text: #f2aaaf;
+  --dd-warning-text: #deb691;
+  --dd-info-text: #8ac5f4;
+  --dd-primary-text: #9ebeff;
+  --dd-alt-text: #dcadea;
+  --dd-neutral-text: #babfc6;
 }
 
 html.light {
@@ -75,8 +98,8 @@ html.theme-one-dark.light {
   --dd-border-strong: #cecece;
   --dd-sticky-separator: #767676;
   --dd-text: #383a42;
-  --dd-text-secondary: #636670;
-  --dd-text-muted: #656569;
+  --dd-text-secondary: #555760;
+  --dd-text-muted: #57575b;
   --dd-scrollbar: #cecece;
   --dd-success: #50a14f;
   --dd-danger: #e45649;
@@ -88,8 +111,8 @@ html.theme-one-dark.light {
   --dd-primary-fg: #000000;
   --dd-alt: #a626a4;
   --dd-neutral: #656569;
-  --dd-log-text: #abb2bf;
-  --dd-log-text-muted: #5c6370;
+  --dd-log-text: #c8cdd6;
+  --dd-log-text-muted: #c9cdd3;
   --dd-warning-badge: #765101;
   --dd-caution-badge: #775101;
   --dd-danger-badge: #963930;
@@ -98,6 +121,14 @@ html.theme-one-dark.light {
   --dd-primary-badge: #3a4fb5;
   --dd-alt-badge: #942292;
   --dd-neutral-badge: #58585b;
+  --dd-success-text: #336833;
+  --dd-danger-text: #ae261a;
+  --dd-warning-text: #7d5501;
+  --dd-caution-text: #7a5301;
+  --dd-info-text: #0f4ed9;
+  --dd-primary-text: #143bff;
+  --dd-alt-text: #942293;
+  --dd-neutral-text: #59595d;
 }
 
 /* GitHub Dark */
@@ -112,8 +143,8 @@ html.theme-github.dark {
   --dd-border-strong: #484f58;
   --dd-sticky-separator: #8b949e;
   --dd-text: #c9d1d9;
-  --dd-text-secondary: #8b949e;
-  --dd-text-muted: #8d949d;
+  --dd-text-secondary: #969fa8;
+  --dd-text-muted: #9198a1;
   --dd-scrollbar: #484f58;
   --dd-success: #2ea850;
   --dd-danger: #e66c73;
@@ -126,7 +157,14 @@ html.theme-github.dark {
   --dd-alt: #bc8cff;
   --dd-neutral: #8d949d;
   --dd-log-text: #c9d1d9;
-  --dd-log-text-muted: #6e7681;
+  --dd-log-text-muted: #888f99;
+  --dd-success-text: #32b858;
+  --dd-danger-text: #eb8288;
+  --dd-warning-text: #d39601;
+  --dd-info-text: #5da5f9;
+  --dd-primary-text: #5da9ff;
+  --dd-alt-text: #bd8fff;
+  --dd-neutral-text: #9da3ab;
 }
 
 /* GitHub Light */
@@ -142,7 +180,7 @@ html.theme-github.light {
   --dd-sticky-separator: #6e7681;
   --dd-text: #24292e;
   --dd-text-secondary: #57606a;
-  --dd-text-muted: #6b727d;
+  --dd-text-muted: #5c626c;
   --dd-scrollbar: #c5ccd3;
   --dd-success: #1a7f37;
   --dd-danger: #cf222e;
@@ -155,14 +193,15 @@ html.theme-github.light {
   --dd-alt: #6f42c1;
   --dd-neutral: #6b727d;
   --dd-log-text: #c9d1d9;
-  --dd-log-text-muted: #6e7681;
-  --dd-warning-badge: #865a00;
-  --dd-caution-badge: #825c00;
-  --dd-danger-badge: #bc1f2a;
-  --dd-success-badge: #177232;
-  --dd-info-badge: #085fc4;
-  --dd-primary-badge: #085fc4;
-  --dd-neutral-badge: #5e646e;
+  --dd-log-text-muted: #c6c9ce;
+  --dd-success-text: #166a2e;
+  --dd-danger-text: #af1d27;
+  --dd-warning-text: #7e5400;
+  --dd-caution-text: #7e5900;
+  --dd-info-text: #0758b8;
+  --dd-primary-text: #0758b8;
+  --dd-alt-text: #6c3ebe;
+  --dd-neutral-text: #585e67;
 }
 
 /* Dracula Dark */
@@ -177,8 +216,8 @@ html.theme-dracula.dark {
   --dd-border-strong: #6272a4;
   --dd-sticky-separator: #b6bcd6;
   --dd-text: #f8f8f2;
-  --dd-text-secondary: #d4d7e3;
-  --dd-text-muted: #d3d7e5;
+  --dd-text-secondary: #d9dce7;
+  --dd-text-muted: #d9dce8;
   --dd-scrollbar: #6272a4;
   --dd-success: #50fa7b;
   --dd-danger: #ffcbcb;
@@ -191,7 +230,15 @@ html.theme-dracula.dark {
   --dd-alt: #ffc6e7;
   --dd-neutral: #d3d7e5;
   --dd-log-text: #f8f8f2;
-  --dd-log-text-muted: #6272a4;
+  --dd-log-text-muted: #a0aac8;
+  --dd-success-text: #9ffcb7;
+  --dd-danger-text: #ffe3e3;
+  --dd-warning-text: #ffe4c7;
+  --dd-info-text: #bdf3fe;
+  --dd-primary-text: #efe6fd;
+  --dd-alt-text: #ffe1f2;
+  --dd-neutral-text: #e8eaf2;
+  --dd-button-text: #fbfbf7;
 }
 
 /* Dracula Light (Alucard) */
@@ -207,7 +254,7 @@ html.theme-dracula.light {
   --dd-sticky-separator: #767676;
   --dd-text: #282a36;
   --dd-text-secondary: #44475a;
-  --dd-text-muted: #55638f;
+  --dd-text-muted: #4b577e;
   --dd-scrollbar: #bab4b0;
   --dd-success: #2d9e4f;
   --dd-danger: #d63838;
@@ -220,7 +267,7 @@ html.theme-dracula.light {
   --dd-alt: #c44a8f;
   --dd-neutral: #55638f;
   --dd-log-text: #f8f8f2;
-  --dd-log-text-muted: #6272a4;
+  --dd-log-text-muted: #c3c9dc;
   --dd-warning-badge: #774d1f;
   --dd-caution-badge: #605811;
   --dd-danger-badge: #9e2929;
@@ -228,7 +275,14 @@ html.theme-dracula.light {
   --dd-info-badge: #245d68;
   --dd-primary-badge: #614895;
   --dd-alt-badge: #8d3567;
-  --dd-neutral-badge: #4a567c;
+  --dd-success-text: #1d6533;
+  --dd-danger-text: #a32121;
+  --dd-warning-text: #7f501b;
+  --dd-caution-text: #655c12;
+  --dd-info-text: #25606b;
+  --dd-primary-text: #6342a8;
+  --dd-alt-text: #932f68;
+  --dd-neutral-text: #485479;
 }
 
 /* Catppuccin Mocha (Dark) */
@@ -243,8 +297,8 @@ html.theme-catppuccin.dark {
   --dd-border-strong: #45475a;
   --dd-sticky-separator: #9399b2;
   --dd-text: #cdd6f4;
-  --dd-text-secondary: #b0b7ce;
-  --dd-text-muted: #b4b7c3;
+  --dd-text-secondary: #b8bed3;
+  --dd-text-muted: #bbbec9;
   --dd-scrollbar: #585b70;
   --dd-success: #a6e3a1;
   --dd-danger: #f59bb4;
@@ -257,7 +311,12 @@ html.theme-catppuccin.dark {
   --dd-alt: #cba6f7;
   --dd-neutral: #b4b7c3;
   --dd-log-text: #cdd6f4;
-  --dd-log-text-muted: #6c7086;
+  --dd-log-text-muted: #9598aa;
+  --dd-danger-text: #f8b1c5;
+  --dd-warning-text: #fbba92;
+  --dd-info-text: #a5c6fb;
+  --dd-alt-text: #d6b9f9;
+  --dd-neutral-text: #c2c5ce;
 }
 
 /* Catppuccin Latte (Light) */
@@ -272,8 +331,8 @@ html.theme-catppuccin.light {
   --dd-border-strong: #acb0be;
   --dd-sticky-separator: #6c6f85;
   --dd-text: #4c4f69;
-  --dd-text-secondary: #5e6174;
-  --dd-text-muted: #5f626b;
+  --dd-text-secondary: #515364;
+  --dd-text-muted: #51545b;
   --dd-scrollbar: #acb0be;
   --dd-success: #40a02b;
   --dd-danger: #d20f39;
@@ -286,7 +345,7 @@ html.theme-catppuccin.light {
   --dd-alt: #8839ef;
   --dd-neutral: #5f626b;
   --dd-log-text: #cdd6f4;
-  --dd-log-text-muted: #6c7086;
+  --dd-log-text-muted: #c3c5cf;
   --dd-warning-badge: #8e3806;
   --dd-caution-badge: #764b0f;
   --dd-danger-badge: #a40c2c;
@@ -295,6 +354,15 @@ html.theme-catppuccin.light {
   --dd-primary-badge: #025b7e;
   --dd-alt-badge: #6b2dbd;
   --dd-neutral-badge: #53555d;
+  --dd-success-text: #29671c;
+  --dd-danger-text: #a70c2d;
+  --dd-warning-text: #9c3900;
+  --dd-caution-text: #805110;
+  --dd-info-text: #084ace;
+  --dd-primary-text: #026288;
+  --dd-alt-text: #6d12e4;
+  --dd-neutral-text: #54565f;
+  --dd-button-text: #404258;
 }
 
 /* Gruvbox Dark */
@@ -323,7 +391,15 @@ html.theme-gruvbox.dark {
   --dd-alt: #e2b0bd;
   --dd-neutral: #c5bdb4;
   --dd-log-text: #ebdbb2;
-  --dd-log-text-muted: #928374;
+  --dd-log-text-muted: #aca095;
+  --dd-success-text: #d0d42c;
+  --dd-danger-text: #febeb6;
+  --dd-warning-text: #fec08b;
+  --dd-caution-text: #fbc851;
+  --dd-info-text: #c1d2cc;
+  --dd-primary-text: #fec08c;
+  --dd-alt-text: #e9c4cd;
+  --dd-neutral-text: #d3cdc6;
 }
 
 /* Gruvbox Light */
@@ -339,7 +415,7 @@ html.theme-gruvbox.light {
   --dd-sticky-separator: #7c6f64;
   --dd-text: #3c3836;
   --dd-text-secondary: #504945;
-  --dd-text-muted: #6f6458;
+  --dd-text-muted: #60574c;
   --dd-scrollbar: #bdae93;
   --dd-success: #98971a;
   --dd-danger: #cc241d;
@@ -352,7 +428,7 @@ html.theme-gruvbox.light {
   --dd-alt: #b16286;
   --dd-neutral: #6f6458;
   --dd-log-text: #ebdbb2;
-  --dd-log-text-muted: #928374;
+  --dd-log-text-muted: #cdc7c0;
   --dd-warning-badge: #923f0a;
   --dd-caution-badge: #725111;
   --dd-danger-badge: #a71e18;
@@ -361,6 +437,14 @@ html.theme-gruvbox.light {
   --dd-primary-badge: #923f0a;
   --dd-alt-badge: #7f4760;
   --dd-neutral-badge: #61574d;
+  --dd-success-text: #626110;
+  --dd-danger-text: #ac1e18;
+  --dd-warning-text: #99420a;
+  --dd-caution-text: #7d5913;
+  --dd-info-text: #346466;
+  --dd-primary-text: #99420a;
+  --dd-alt-text: #8b4565;
+  --dd-neutral-text: #63594e;
 }
 
 /* Ayu Mirage (Dark) */
@@ -375,8 +459,8 @@ html.theme-ayu.dark {
   --dd-border-strong: #2d3342;
   --dd-sticky-separator: #9aa5b3;
   --dd-text: #cccac2;
-  --dd-text-secondary: #b3b9c2;
-  --dd-text-muted: #b0b9c5;
+  --dd-text-secondary: #b5bbc4;
+  --dd-text-muted: #b3bcc8;
   --dd-scrollbar: #475266;
   --dd-success: #87d96c;
   --dd-danger: #f49e92;
@@ -389,7 +473,12 @@ html.theme-ayu.dark {
   --dd-alt: #d4bfff;
   --dd-neutral: #b3b9c2;
   --dd-log-text: #cccac2;
-  --dd-log-text-muted: #5c697d;
+  --dd-log-text-muted: #a1abba;
+  --dd-success-text: #89da6e;
+  --dd-danger-text: #f6b2a8;
+  --dd-warning-text: #e9be66;
+  --dd-info-text: #75d1ff;
+  --dd-neutral-text: #c0c5cc;
 }
 
 /* Ayu Light */
@@ -404,8 +493,8 @@ html.theme-ayu.light {
   --dd-border-strong: #d4d5d7;
   --dd-sticky-separator: #6c7680;
   --dd-text: #5c6166;
-  --dd-text-secondary: #656f7c;
-  --dd-text-muted: #676f78;
+  --dd-text-secondary: #5b6470;
+  --dd-text-muted: #5d646c;
   --dd-scrollbar: #d4d5d7;
   --dd-success: #6cbf43;
   --dd-danger: #e65050;
@@ -417,8 +506,8 @@ html.theme-ayu.light {
   --dd-primary-fg: #000000;
   --dd-alt: #a37acc;
   --dd-neutral: #656f7c;
-  --dd-log-text: #cccac2;
-  --dd-log-text-muted: #5c697d;
+  --dd-log-text: #d8d7d1;
+  --dd-log-text-muted: #d2d7de;
   --dd-warning-badge: #88550d;
   --dd-caution-badge: #85581b;
   --dd-danger-badge: #a83a3a;
@@ -427,4 +516,36 @@ html.theme-ayu.light {
   --dd-primary-badge: #88550d;
   --dd-alt-badge: #72558f;
   --dd-neutral-badge: #59626d;
+  --dd-success-text: #3f7226;
+  --dd-danger-text: #c01b1b;
+  --dd-warning-text: #90590d;
+  --dd-caution-text: #995900;
+  --dd-info-text: #116a97;
+  --dd-primary-text: #935908;
+  --dd-alt-text: #8047b9;
+  --dd-neutral-text: #5a626e;
+  --dd-button-text: #585d62;
+}
+
+/* Code, log and editor surfaces stay dark in light themes, so their text mixes towards white. */
+html.light :is(.dd-bg-code, .log-surface, .build-log, .build-editor, .code-editor) {
+  --dd-text: color-mix(in srgb, var(--dd-log-text) 35%, white);
+  --dd-text-secondary: color-mix(in srgb, var(--dd-log-text) 60%, white);
+  --dd-text-muted: color-mix(in srgb, var(--dd-log-text) 80%, white);
+  --dd-success-text: color-mix(in srgb, var(--dd-success) 30%, white);
+  --dd-success-badge: var(--dd-success-text);
+  --dd-danger-text: color-mix(in srgb, var(--dd-danger) 30%, white);
+  --dd-danger-badge: var(--dd-danger-text);
+  --dd-warning-text: color-mix(in srgb, var(--dd-warning) 30%, white);
+  --dd-warning-badge: var(--dd-warning-text);
+  --dd-caution-text: color-mix(in srgb, var(--dd-caution) 30%, white);
+  --dd-caution-badge: var(--dd-caution-text);
+  --dd-info-text: color-mix(in srgb, var(--dd-info) 30%, white);
+  --dd-info-badge: var(--dd-info-text);
+  --dd-primary-text: color-mix(in srgb, var(--dd-primary) 30%, white);
+  --dd-primary-badge: var(--dd-primary-text);
+  --dd-alt-text: color-mix(in srgb, var(--dd-alt) 30%, white);
+  --dd-alt-badge: var(--dd-alt-text);
+  --dd-neutral-text: color-mix(in srgb, var(--dd-neutral) 30%, white);
+  --dd-neutral-badge: var(--dd-neutral-text);
 }

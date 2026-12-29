@@ -60,7 +60,7 @@ const { t } = useI18n();
       :loading="props.loading"
       :error="props.error"
       :empty-message="t('agentsView.detail.logs.emptyMessage')"
-      panel-class="flex-1 min-h-0 flex flex-col overflow-hidden"
+      panel-class="flex-1 min-h-0 flex flex-col overflow-hidden dd-bg-code"
       :panel-style="{ backgroundColor: 'var(--dd-bg-code)' }"
       container-class="px-1"
       container-style="box-shadow: var(--dd-shadow-inset);"
@@ -103,7 +103,7 @@ const { t } = useI18n();
 
           <AppButton size="none" variant="plain" weight="none"
             data-testid="agent-log-apply"
-            class="px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text hover:opacity-90"
+            class="px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text enabled:hover:inset-ring enabled:hover:inset-ring-current/40"
             :disabled="props.loading"
             @click="emit('refresh')"
           >
@@ -147,15 +147,15 @@ const { t } = useI18n();
           <span
             class="shrink-0 w-11 text-right font-semibold uppercase text-2xs"
             :style="{
-              color: asLog(entry).level === 'error' ? 'var(--dd-danger)'
-                   : asLog(entry).level === 'warn' ? 'var(--dd-warning)'
+              color: asLog(entry).level === 'error' ? 'var(--dd-danger-text)'
+                   : asLog(entry).level === 'warn' ? 'var(--dd-warning-text)'
                    : asLog(entry).level === 'debug' ? 'var(--dd-log-text-muted)'
-                   : 'var(--dd-success)'
+                   : 'var(--dd-success-text)'
             }"
           >
             {{ asLog(entry).level }}
           </span>
-          <span class="shrink-0" style="color: var(--dd-primary);">{{ asLog(entry).component || '-' }}</span>
+          <span class="shrink-0" style="color: var(--dd-primary-text);">{{ asLog(entry).component || '-' }}</span>
           <span class="break-all" style="color: var(--dd-log-text);">{{ asLog(entry).message }}</span>
         </div>
       </template>
@@ -175,7 +175,7 @@ const { t } = useI18n();
             />
             <span
               class="text-2xs font-semibold"
-              :style="{ color: props.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }"
+              :style="{ color: props.status === 'connected' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)' }"
             >
               {{ props.status === 'connected' ? t('agentsView.list.status.connected') : t('agentsView.detail.logs.statusOffline') }}
             </span>

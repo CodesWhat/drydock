@@ -352,6 +352,17 @@ describe('ApprovalsView', () => {
       expect(mockListApprovals).toHaveBeenCalledTimes(1);
     });
 
+    it('wraps versions and actions inside their columns instead of spilling over', async () => {
+      mockListApprovals.mockResolvedValue(makeListResponse());
+      const wrapper = await mountView();
+      const version = wrapper.get('[data-testid="approval-from-ref"]').element.parentElement;
+      expect(version?.classList).toContain('flex-wrap');
+      expect(wrapper.get('[data-testid="approval-row-actions"]').classes()).toContain('flex-wrap');
+      const scope = wrapper.get('[data-testid="approval-reject-scope"]').element.parentElement;
+      expect(scope?.getAttribute('data-testid')).toBe('approval-reject-group');
+      expect(scope?.querySelector('button')).not.toBeNull();
+    });
+
     it('shows the tag delta in Version for bare tags and image:tag refs', async () => {
       mockListApprovals.mockResolvedValue(
         makeListResponse([

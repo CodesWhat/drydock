@@ -60,6 +60,15 @@ describe('DashboardOperationsHistoryWidget', () => {
     expect(days[2]!.attributes('title')).toContain('2026-12-15');
   });
 
+  it('fills the bars with the base tone colours', () => {
+    const html = mountWidget().html();
+
+    for (const tone of ['success', 'danger', 'warning']) {
+      expect(html).toContain(`background-color: var(--dd-${tone});`);
+      expect(html).not.toContain(`background-color: var(--dd-${tone}-text)`);
+    }
+  });
+
   it('changes Today to its UTC date when the tab stays open across midnight', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-15T23:59:30Z'));

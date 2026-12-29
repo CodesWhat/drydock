@@ -231,7 +231,6 @@ describe('AppButton', () => {
       expect(button.classes()).toContain(bgClass);
       expect(button.classes()).toContain(textClass);
       expect(button.classes()).not.toContain('border');
-      expect(button.classes()).toContain('hover:opacity-90');
       expect(button.attributes('style')).toBeUndefined();
     }
   });
@@ -258,9 +257,40 @@ describe('AppButton', () => {
       const button = wrapper.get('button');
 
       expect(button.classes()).toContain(textClass);
-      expect(button.classes()).toContain('hover:opacity-85');
       expect(button.attributes('style')).toBeUndefined();
     }
+  });
+
+  // Hover must not fade or recolour a button's text or fill: a fade takes text under 4.5:1.
+  const ringed = [
+    'outlined',
+    'elevated',
+    'danger',
+    'success',
+    'warning',
+    'muted-subtle',
+    'danger-subtle',
+    'success-subtle',
+    'warning-subtle',
+    'info-subtle',
+  ] as const;
+  const underlined = ['text-danger', 'text-success', 'text-warning', 'text-info'] as const;
+  const hoverClasses = (variant: string, attrs: Record<string, unknown> = {}) =>
+    mount(AppButton, { props: { variant } as any, attrs, slots: { default: 'Go' } })
+      .get('button')
+      .classes()
+      .filter((name) => name.startsWith('hover:'));
+
+  it.each(ringed)('marks %s hover with an inset ring and nothing else', (variant) => {
+    expect(hoverClasses(variant)).toEqual(['hover:inset-ring', 'hover:inset-ring-current/40']);
+  });
+
+  it.each(underlined)('marks %s hover with an underline, nested labels included', (variant) => {
+    expect(hoverClasses(variant)).toEqual(['hover:underline', 'hover:*:underline']);
+  });
+
+  it.each([...ringed, ...underlined])('gives a disabled %s button no hover feedback', (variant) => {
+    expect(hoverClasses(variant, { disabled: true })).toEqual([]);
   });
 
   it('supports weight none for passthrough button styling', () => {

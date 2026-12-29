@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "Tag này được ghim vào một phiên bản chính xác — drydock sẽ không tự động chuyển lên phiên bản mới hơn. Đặt dd.tag.family=loose hoặc thêm bộ lọc dd.tag.include để cho phép.",
       "unknownKindLabel": "Không xác định",
       "emptyState": "Không có container nào khớp với bộ lọc của bạn",
+      "emptyStateUnfiltered": "Chưa có container nào được theo dõi",
       "currentLabel": "Hiện tại",
       "latestLabel": "Mới nhất",
       "blockedByBouncer": "Bị chặn bởi Bouncer",

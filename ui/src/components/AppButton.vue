@@ -56,26 +56,31 @@ const sizeClasses: Record<ButtonSize, string> = {
   'icon-lg': 'inline-flex items-center justify-center w-12 h-12 dd-text-button',
 };
 
+// Hover leaves text and fill alone, since fading them takes text under 4.5:1. The underline is
+// repeated on children because an inline-flex label does not inherit it from the button.
+const HOVER_RING = 'hover:inset-ring hover:inset-ring-current/40';
+const HOVER_UNDERLINE = 'hover:underline hover:*:underline';
+
 const variantClasses: Record<ButtonVariant, string> = {
   muted: 'dd-text-muted hover:dd-text hover:dd-bg-elevated',
-  outlined: 'dd-bg-button dd-text hover:opacity-85',
+  outlined: `dd-bg-button dd-text ${HOVER_RING}`,
   secondary: 'dd-text-secondary hover:dd-text hover:dd-bg-elevated',
-  elevated: 'dd-bg-elevated dd-text hover:opacity-90',
+  elevated: `dd-bg-elevated dd-text ${HOVER_RING}`,
   'text-muted': 'dd-text-muted hover:dd-text',
   'text-secondary': 'dd-text-secondary hover:dd-text',
   'link-secondary': 'text-drydock-secondary hover:underline',
-  'text-danger': 'dd-text-danger hover:opacity-85',
-  'text-success': 'dd-text-success hover:opacity-85',
-  'text-warning': 'dd-text-warning hover:opacity-85',
-  'text-info': 'dd-text-info hover:opacity-85',
-  danger: 'border dd-border-danger dd-bg-danger-muted dd-text-danger hover:opacity-90',
-  success: 'border dd-border-success dd-bg-success-muted dd-text-success hover:opacity-90',
-  warning: 'border dd-border-warning dd-bg-warning-muted dd-text-warning hover:opacity-90',
-  'muted-subtle': 'dd-bg-button dd-text-muted hover:opacity-90',
-  'danger-subtle': 'dd-bg-danger-muted dd-text-danger hover:opacity-90',
-  'success-subtle': 'dd-bg-success-muted dd-text-success hover:opacity-90',
-  'warning-subtle': 'dd-bg-warning-muted dd-text-warning hover:opacity-90',
-  'info-subtle': 'dd-bg-info-muted dd-text-info hover:opacity-90',
+  'text-danger': `dd-text-danger ${HOVER_UNDERLINE}`,
+  'text-success': `dd-text-success ${HOVER_UNDERLINE}`,
+  'text-warning': `dd-text-warning ${HOVER_UNDERLINE}`,
+  'text-info': `dd-text-info ${HOVER_UNDERLINE}`,
+  danger: `border dd-border-danger dd-bg-danger-muted dd-text-danger ${HOVER_RING}`,
+  success: `border dd-border-success dd-bg-success-muted dd-text-success ${HOVER_RING}`,
+  warning: `border dd-border-warning dd-bg-warning-muted dd-text-warning ${HOVER_RING}`,
+  'muted-subtle': `dd-bg-button dd-text-muted ${HOVER_RING}`,
+  'danger-subtle': `dd-bg-danger-muted dd-text-danger ${HOVER_RING}`,
+  'success-subtle': `dd-bg-success-muted dd-text-success ${HOVER_RING}`,
+  'warning-subtle': `dd-bg-warning-muted dd-text-warning ${HOVER_RING}`,
+  'info-subtle': `dd-bg-info-muted dd-text-info ${HOVER_RING}`,
   plain: '',
 };
 

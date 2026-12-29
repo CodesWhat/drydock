@@ -1068,6 +1068,7 @@ onUnmounted(() => {
         </template>
         <template #empty>
           <SecurityEmptyState
+            v-if="!error || securityVulnerabilities.length > 0"
             :has-vulnerability-data="securityVulnerabilities.length > 0"
             :scanner-setup-needed="scannerSetupNeeded"
             :scanner-message="runtimeStatus ? scannerStatusLabel(runtimeStatus.scanner) : undefined"

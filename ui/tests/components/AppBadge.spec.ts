@@ -145,6 +145,20 @@ describe('AppBadge', () => {
     expect(dot.attributes('style')).not.toContain('var(--dd-');
   });
 
+  it('fills the dot with the base tone while the label keeps the text colour', () => {
+    const wrapper = mount(AppBadge, {
+      props: {
+        dot: true,
+        custom: { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger-text)' },
+      },
+    });
+
+    expect(wrapper.get('span span').attributes('style')).toContain(
+      'background-color: var(--dd-danger);',
+    );
+    expect(wrapper.get('span').attributes('style')).toContain('color: var(--dd-danger-text)');
+  });
+
   it('renders slot content', () => {
     const wrapper = mount(AppBadge, {
       slots: { default: 'Hello Badge' },

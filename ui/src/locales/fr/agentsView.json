@@ -10,6 +10,7 @@
       "filterPlaceholder": "Filtrer par nom...",
       "clearFilter": "Effacer",
       "emptyFiltered": "Aucun agent ne correspond à vos filtres",
+      "emptyUnfiltered": "Aucun agent configuré pour l'instant",
       "loadError": "Impossible de charger les agents",
       "status": {
         "connected": "Connecté",

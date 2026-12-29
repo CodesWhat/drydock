@@ -12,7 +12,7 @@ const SIDEBAR_NAV_TARGETS: Array<{ label: string; urlPattern: RegExp }> = [
   { label: 'Containers', urlPattern: /\/containers(?:\?|$)/ },
   { label: 'Security', urlPattern: /\/security(?:\?|$)/ },
   { label: 'Audit', urlPattern: /\/audit(?:\?|$)/ },
-  { label: 'System Logs', urlPattern: /\/logs(?:\?|$)/ },
+  { label: 'System logs', urlPattern: /\/logs(?:\?|$)/ },
   { label: 'Hosts', urlPattern: /\/servers(?:\?|$)/ },
   { label: 'Registries', urlPattern: /\/registries(?:\?|$)/ },
   { label: 'Watchers', urlPattern: /\/watchers(?:\?|$)/ },

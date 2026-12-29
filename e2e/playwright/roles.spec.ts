@@ -62,7 +62,7 @@ async function checkPersonalSettings(page: Page, canManageKeys: boolean) {
   for (const name of ['Users', 'Group policies', 'General']) {
     await expect(main.getByRole('button', { name, exact: true })).toHaveCount(0);
   }
-  await expect(main.getByRole('button', { name: 'API Keys', exact: true })).toHaveCount(
+  await expect(main.getByRole('button', { name: 'API keys', exact: true })).toHaveCount(
     canManageKeys ? 1 : 0,
   );
 }

@@ -219,6 +219,7 @@ function makeContext(overrides: Record<string, unknown> = {}) {
     registryLabel: (registry: string) => registry,
     activeFilterCount,
     filterSearch,
+    containers: ref<Container[]>([]),
     clearFilters: spies.clearFilters,
   } as any;
   Object.assign(context, overrides);

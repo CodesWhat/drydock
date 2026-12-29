@@ -116,7 +116,7 @@ describe('ContainerLogsView', () => {
 
     it('shows "Container Logs" label', () => {
       const wrapper = mountView();
-      expect(wrapper.text()).toContain('Container Logs');
+      expect(wrapper.text()).toContain('Container logs');
     });
   });
 

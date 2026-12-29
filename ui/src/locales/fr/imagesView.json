@@ -25,7 +25,8 @@
     "hostError": "Impossible de lister les images sur {host} : {message}",
     "empty": {
       "title": "Aucune image",
-      "description": "Aucune image ne correspond aux filtres actuels."
+      "description": "Aucune image ne correspond aux filtres actuels.",
+      "none": "Aucune image pour l'instant"
     },
     "prune": {
       "previewLoadFailed": "Impossible de charger l’aperçu du nettoyage",

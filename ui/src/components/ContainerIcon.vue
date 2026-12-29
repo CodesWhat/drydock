@@ -68,6 +68,7 @@ const resolved = computed(() => {
        :style="{ width: size + 'px', height: size + 'px' }">
     <img v-if="!failed"
          :src="resolved.src"
+         alt=""
          class="max-w-full max-h-full object-contain"
          :class="{ 'dark:invert': resolved.mono }"
          loading="lazy"

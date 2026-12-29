@@ -5,6 +5,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clearFilter": "清除",
     "emptyFiltered": "沒有匹配篩選條件的提供者",
+    "emptyUnfiltered": "尚未設定任何驗證提供者",
     "detailRefreshing": "正在重新整理身份驗證詳情……",
     "detailLoadError": "無法載入最新的身份驗證詳情",
     "noConfig": "無配置屬性",

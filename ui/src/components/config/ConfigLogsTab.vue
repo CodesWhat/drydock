@@ -98,13 +98,13 @@ const statusColor = computed(() => {
 function levelColor(level: string | null | undefined): string {
   const value = (level || '').toLowerCase();
   if (value === 'error' || value === 'fatal') {
-    return 'var(--dd-danger)';
+    return 'var(--dd-danger-text)';
   }
   if (value === 'warn' || value === 'warning') {
-    return 'var(--dd-warning)';
+    return 'var(--dd-warning-text)';
   }
   if (value === 'info') {
-    return 'var(--dd-info)';
+    return 'var(--dd-info-text)';
   }
   if (value === 'debug' || value === 'trace') {
     return 'var(--dd-text-secondary)';

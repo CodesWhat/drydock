@@ -116,7 +116,7 @@ describe('AppLogViewer', () => {
     const row = wrapper.get('[data-test="container-log-row"]');
     const spanStyles = row.findAll('span').map((segment) => segment.attributes('style') ?? '');
 
-    expect(spanStyles.some((style) => style.includes('color: var(--dd-danger)'))).toBe(true);
+    expect(spanStyles.some((style) => style.includes('color: var(--dd-danger-text)'))).toBe(true);
     expect(spanStyles.some((style) => style.includes('font-weight: 700'))).toBe(true);
     expect(spanStyles.some((style) => style.includes('opacity: var(--dd-opacity-dim)'))).toBe(true);
   });

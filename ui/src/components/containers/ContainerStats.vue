@@ -28,7 +28,6 @@ const loadError = ref<string | null>(null);
 const streamPaused = ref(false);
 const streamState = ref<'disconnected' | 'connecting' | 'live'>('disconnected');
 const snapshots = ref<ContainerStatsSnapshot[]>([]);
-const lastHeartbeatAt = ref<string | null>(null);
 
 const { t } = useI18n();
 
@@ -88,7 +87,6 @@ function stopStream() {
   streamController = undefined;
   streamState.value = 'disconnected';
   streamPaused.value = false;
-  lastHeartbeatAt.value = null;
 }
 
 function connectStream() {
@@ -105,13 +103,9 @@ function connectStream() {
       onError: () => {
         if (!isCurrent()) return;
         streamState.value = 'connecting';
-        lastHeartbeatAt.value = null;
       },
       onSnapshot: (snapshot) => {
         if (isCurrent()) appendSnapshot(snapshot);
-      },
-      onHeartbeat: () => {
-        if (isCurrent()) lastHeartbeatAt.value = new Date().toISOString();
       },
     },
     {
@@ -126,7 +120,6 @@ async function loadStats() {
   stopStream();
   loading.value = true;
   loadError.value = null;
-  lastHeartbeatAt.value = null;
   try {
     const response = await getContainerStats(props.containerId);
     if (requestId !== loadRequestId) {
@@ -158,7 +151,6 @@ function toggleStream() {
     return;
   }
   streamPaused.value = true;
-  lastHeartbeatAt.value = null;
   streamController.pause();
 }
 
@@ -313,9 +305,6 @@ onUnmounted(() => {
           :style="{ backgroundColor: streamColor }" />
         <span class="text-2xs-plus font-semibold dd-text-secondary">
           {{ streamStatus }}
-        </span>
-        <span v-if="lastHeartbeatAt" class="text-2xs dd-text-muted">
-          {{ t('containerComponents.stats.heartbeatActive') }}
         </span>
       </div>
 

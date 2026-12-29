@@ -21,6 +21,7 @@ import {
 import { formatShortDigest, getDigestDelta } from '../../utils/digest-format';
 import { formatUptimeFromIso } from '../../utils/uptime';
 import { updateInsightColor } from '../../utils/display';
+import { toneFillColor } from '../../utils/tone-fill';
 import { useNow } from '../../composables/useNow';
 import { formatLiftCountdown } from '../../composables/useUpdateStatus';
 import { useColumnVisibility } from '../../composables/useColumnVisibility';
@@ -98,6 +99,9 @@ const {
   activeFilterCount,
   filterSearch,
   clearFilters,
+  error,
+  containers,
+  loading,
   updateMode: configuredUpdateMode,
 } = useContainersViewTemplateContext();
 const updateMode = computed(() => configuredUpdateMode?.value ?? 'manual');
@@ -473,13 +477,13 @@ function getContainerStatusIconStyle(container: DisplayContainer) {
     return { color: 'var(--dd-text-muted)' };
   }
   if (isContainerUpdating(container)) {
-    return { color: 'var(--dd-warning)' };
+    return { color: 'var(--dd-warning-text)' };
   }
   if (isContainerQueued(container)) {
     return { color: 'var(--dd-text-muted)' };
   }
   return {
-    color: container.status === 'running' ? 'var(--dd-success)' : 'var(--dd-danger)',
+    color: container.status === 'running' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)',
   };
 }
 
@@ -514,12 +518,12 @@ function getContainerUpdateStateColor(container: DisplayContainer) {
     return updateKindColor(container.updateKind).text;
   }
   if (getContainerListPolicyState(container).skipped) {
-    return 'var(--dd-warning)';
+    return 'var(--dd-warning-text)';
   }
   if (container.updateInsight) {
     return updateInsightColor().text;
   }
-  return 'var(--dd-success)';
+  return 'var(--dd-success-text)';
 }
 
 function getContainerUpdateStateTooltip(container: DisplayContainer) {
@@ -746,7 +750,8 @@ onScopeDispose(() => {
               data-test="container-select"
               class="size-[16px] z-20 accent-[var(--dd-secondary)]"
               @click.stop="toggle(c.id)"
-              @keydown.stop
+              @keydown.enter.stop
+              @keydown.space.stop
             />
             <ContainerIcon :icon="c.icon" :size="32" />
           </div>
@@ -847,7 +852,7 @@ onScopeDispose(() => {
                 <span class="container-version-tag text-2xs-plus dd-text-secondary" v-tooltip.top="c.currentDigest">{{ formatShortDigest(c.currentDigest) }}</span>
               </span>
               <AppIcon name="arrow-right" :size="8" class="container-version-arrow dd-text-muted shrink-0" />
-              <CopyableTag :tag="c.newDigest" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary);" @click.stop>{{ formatShortDigest(c.newDigest) }}</CopyableTag>
+              <CopyableTag :tag="c.newDigest" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary-text);" @click.stop>{{ formatShortDigest(c.newDigest) }}</CopyableTag>
             </div>
           </div>
           <!-- #356 / #370 regression guard: non-digest-pinned containers (floating or
@@ -899,7 +904,7 @@ onScopeDispose(() => {
                 <CopyableTag
                   :tag="c.currentTag"
                   class="container-version-tag container-version-tag-target text-2xs-plus font-semibold"
-                  style="color: var(--dd-primary);"
+                  style="color: var(--dd-primary-text);"
                   :idle-tooltip="tt(`${c.currentTag} — ${formatShortDigest(c.currentDigest)} → ${formatShortDigest(c.newDigest)}`)"
                   @click.stop
                 >{{ c.currentTag }}</CopyableTag>
@@ -921,7 +926,7 @@ onScopeDispose(() => {
                 <span class="container-version-tag text-2xs-plus dd-text-secondary" v-tooltip.top="c.currentTag">{{ c.currentTag }}</span>
               </span>
               <AppIcon name="arrow-right" :size="8" class="container-version-arrow dd-text-muted shrink-0" />
-              <CopyableTag :tag="c.newTag" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary);" @click.stop>{{ c.newTag }}</CopyableTag>
+              <CopyableTag :tag="c.newTag" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary-text);" @click.stop>{{ c.newTag }}</CopyableTag>
               <BaseImageUpdateBadge v-if="c.baseImageUpdate" />
             </div>
           </div>
@@ -1021,7 +1026,7 @@ onScopeDispose(() => {
               :style="{ color: getContainerUpdateStateColor(c) }"
               v-tooltip.top="tt(getContainerUpdateStateTooltip(c))"
             >
-              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerUpdateStateColor(c) }"></span>
+              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerUpdateStateColor(c)) }"></span>
               <span class="truncate">{{ getContainerUpdateStateLabel(c) }}</span>
             </span>
             <span
@@ -1062,7 +1067,7 @@ onScopeDispose(() => {
                 :size="12"
                 :class="isContainerUpdating(c) || isContainerScanning(c) ? 'dd-spin' : ''"
               />
-              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerStatusColor(c) }"></span>
+              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerStatusColor(c)) }"></span>
               <span class="dd-cell-show-80">{{ getContainerStatusLabel(c) }}</span>
             </span>
           </div>
@@ -1295,7 +1300,8 @@ onScopeDispose(() => {
                   data-test="container-select"
                   class="shrink-0 accent-[var(--dd-secondary)]"
                   @click.stop="toggle(c.id)"
-                  @keydown.stop
+                  @keydown.enter.stop
+                  @keydown.space.stop
                 />
               </label>
               <ContainerIcon :icon="c.icon" :size="44" class="shrink-0" />
@@ -1323,7 +1329,7 @@ onScopeDispose(() => {
                 :style="{ color: getContainerUpdateStateColor(c) }"
                 v-tooltip.top="tt(getContainerUpdateStateTooltip(c))"
               >
-                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerUpdateStateColor(c) }"></span>
+                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerUpdateStateColor(c)) }"></span>
                 {{ getContainerUpdateStateLabel(c) }}
               </span>
               <span v-if="hasRegistryError(c)"
@@ -1520,7 +1526,7 @@ onScopeDispose(() => {
                 :size="12"
                 :class="isContainerUpdating(c) || isContainerScanning(c) ? 'dd-spin' : ''"
               />
-              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerStatusColor(c) }"></span>
+              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerStatusColor(c)) }"></span>
               {{ getContainerStatusLabel(c) }}
             </span>
             <span
@@ -1731,9 +1737,11 @@ onScopeDispose(() => {
       </Teleport>
 
       <!-- EMPTY STATE -->
-      <EmptyState v-if="filteredContainers.length === 0"
-                  icon="filter"
-                  :message="t('containerComponents.groupedViews.emptyState')"
+      <EmptyState v-if="filteredContainers.length === 0 && !loading && !(error && containers.length === 0)"
+                  :icon="containers.length === 0 && activeFilterCount === 0 && !filterSearch ? 'containers' : 'filter'"
+                  :message="containers.length === 0 && activeFilterCount === 0 && !filterSearch
+                    ? t('containerComponents.groupedViews.emptyStateUnfiltered')
+                    : t('containerComponents.groupedViews.emptyState')"
                   :show-clear="activeFilterCount > 0 || !!filterSearch"
                   @clear="clearFilters" />
   </div>

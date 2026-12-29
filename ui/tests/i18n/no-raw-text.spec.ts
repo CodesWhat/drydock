@@ -223,6 +223,7 @@ function inFile(file: string, literals: string[], reason: string): [string, stri
 }
 
 const ALLOWED_IN_FILE = new Map<string, string>([
+  ...inFile('components/AppButton.vue', ['hover:underline hover:*:underline'], 'Tailwind classes'),
   ...inFile(
     'services/permission-denied.ts',
     ['Role does not permit this action'],

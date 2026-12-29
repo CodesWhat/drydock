@@ -25,7 +25,8 @@
     "hostError": "Images auf {host} konnten nicht aufgelistet werden: {message}",
     "empty": {
       "title": "Keine Images",
-      "description": "Keine Images entsprechen den aktuellen Filtern."
+      "description": "Keine Images entsprechen den aktuellen Filtern.",
+      "none": "Noch keine Images"
     },
     "prune": {
       "previewLoadFailed": "Vorschau der Image-Bereinigung konnte nicht geladen werden",

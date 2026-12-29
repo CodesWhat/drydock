@@ -183,13 +183,13 @@ function handleKeydown(e: KeyboardEvent) {
           <div
             v-if="hardBlocker"
             class="px-5 pb-2 text-2xs"
-            :style="{ color: 'var(--dd-danger)' }">
+            :style="{ color: 'var(--dd-danger-text)' }">
             {{ hardBlocker.message }}
           </div>
           <div
             v-if="actionError"
             class="px-5 pb-2 text-2xs"
-            :style="{ color: 'var(--dd-danger)' }">
+            :style="{ color: 'var(--dd-danger-text)' }">
             {{ actionError }}
           </div>
           <div class="px-5 pt-3 pb-4.5 flex items-center justify-end gap-2.5">

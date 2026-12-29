@@ -8,10 +8,10 @@
       "recheckIncomplete": "Recheck was incomplete for: {watchers}",
       "updated": "Updated: {name}",
       "updateFailed": "Update failed: {name}",
-      "updateFailedWithReason": "Update failed: {name} — {reason}",
+      "updateFailedWithReason": "Update failed: {name}. {reason}",
       "cancelled": "Cancelled: {name}",
       "rolledBack": "Rolled back: {name}",
-      "rolledBackWithReason": "Rolled back: {name} — {reason}",
+      "rolledBackWithReason": "Rolled back: {name}. {reason}",
       "updateAlreadyInProgress": "Update already in progress for some containers in this group",
       "batchUpdatedNoGroup": "Updated {count} containers",
       "batchPartialNoGroup": "Updated {succeeded} of {total} containers; {failed} failed",
@@ -33,7 +33,7 @@
     "registryError": {
       "generic": "Registry error",
       "detail": "Registry error: {error}",
-      "detailWithRegistry": "{registryHost} — {error}"
+      "detailWithRegistry": "{registryHost}: {error}"
     },
     "columns": {
       "container": "Container",

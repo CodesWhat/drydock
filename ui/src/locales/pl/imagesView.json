@@ -25,7 +25,8 @@
     "hostError": "Nie udało się wyświetlić obrazów na {host}: {message}",
     "empty": {
       "title": "Brak obrazów",
-      "description": "Żaden obraz nie pasuje do bieżących filtrów."
+      "description": "Żaden obraz nie pasuje do bieżących filtrów.",
+      "none": "Brak obrazów"
     },
     "prune": {
       "previewLoadFailed": "Nie udało się wczytać podglądu czyszczenia",

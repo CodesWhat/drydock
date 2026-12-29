@@ -997,7 +997,7 @@ describe('ContainersView', () => {
       );
       const previewButton = wrapper
         .findAll('button')
-        .find((button) => button.text() === 'Preview Update');
+        .find((button) => button.text() === 'Preview update');
       expect(previewButton).toBeDefined();
       await previewButton!.trigger('click');
       await flushPromises();
@@ -2201,11 +2201,17 @@ describe('ContainersView', () => {
 
   describe('empty state', () => {
     it('shows empty state when no containers match filters', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
       mockFilteredContainers.value = [];
-      const wrapper = await mountContainersView([]);
+      await flushPromises();
       const empty = wrapper.find('.empty-state');
       expect(empty.exists()).toBe(true);
       expect(empty.text()).toContain('No containers match your filters');
+    });
+
+    it('says no containers are watched yet when there are none and no filter is on', async () => {
+      const wrapper = await mountContainersView([]);
+      expect(wrapper.find('.empty-state').text()).toContain('No containers watched yet');
     });
   });
 
@@ -2991,7 +2997,7 @@ describe('ContainersView', () => {
         await flushPromises();
 
         expect(mockGetContainerUpdateOperations).toHaveBeenCalledWith('container-1');
-        expect(wrapper.text()).toContain('Update Operation History');
+        expect(wrapper.text()).toContain('Update operation history');
         expect(wrapper.text()).toContain('op-1');
         expect(wrapper.text()).toContain('Rolled back');
         expect(wrapper.text()).toContain('Rollback failed');
@@ -3079,7 +3085,7 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Image Metadata');
+      expect(wrapper.text()).toContain('Image metadata');
       expect(wrapper.text()).toContain('amd64');
       expect(wrapper.text()).toContain('linux');
       expect(wrapper.text()).toContain('sha256:metadata-digest');
@@ -3109,7 +3115,7 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Runtime Process');
+      expect(wrapper.text()).toContain('Runtime process');
       expect(wrapper.text()).toContain('Entrypoint');
       expect(wrapper.text()).toContain('Explicit');
       expect(wrapper.text()).toContain('Cmd');
@@ -3140,11 +3146,11 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Lifecycle Hooks');
+      expect(wrapper.text()).toContain('Lifecycle hooks');
       expect(wrapper.text()).toContain('echo before');
       expect(wrapper.text()).toContain('echo after');
       expect(wrapper.text()).toContain('30000ms');
-      expect(wrapper.text()).toContain('Template Variables');
+      expect(wrapper.text()).toContain('Template variables');
       expect(wrapper.text()).toContain('DD_CONTAINER_NAME');
       expect(wrapper.text()).toContain('DD_UPDATE_TO');
     });
@@ -4624,7 +4630,7 @@ describe('ContainersView', () => {
         [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
       );
       const vm = wrapper.vm as any;
-      expect(vm.registryErrorTooltip(c)).toBe('ghcr.io — Request failed with status code 429');
+      expect(vm.registryErrorTooltip(c)).toBe('ghcr.io: Request failed with status code 429');
     });
 
     it('registryErrorTooltip falls back to detail format when registry URL is absent', async () => {

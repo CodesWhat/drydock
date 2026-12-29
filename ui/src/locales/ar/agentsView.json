@@ -10,6 +10,7 @@
       "filterPlaceholder": "تصفية حسب الاسم...",
       "clearFilter": "مسح",
       "emptyFiltered": "لا يوجد وكلاء يطابقون عوامل التصفية",
+      "emptyUnfiltered": "لم تتم تهيئة أي وكلاء بعد",
       "loadError": "فشل تحميل الوكلاء",
       "status": {
         "connected": "متصل",

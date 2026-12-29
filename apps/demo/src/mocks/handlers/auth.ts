@@ -2,7 +2,7 @@ import { HttpResponse, http } from 'msw';
 import type { UserView } from '@/services/users';
 import { hasDemoFactor } from './totp';
 
-const demoUser = { username: 'demo', displayName: 'Demo User' };
+const demoUser = { username: 'demo', displayName: 'Demo User', role: 'admin' };
 
 /**
  * Simulate a brief "server offline" period after logout so the login page

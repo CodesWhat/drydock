@@ -25,7 +25,8 @@
     "hostError": "Impossibile elencare le immagini su {host}: {message}",
     "empty": {
       "title": "Nessuna immagine",
-      "description": "Nessuna immagine corrisponde ai filtri correnti."
+      "description": "Nessuna immagine corrisponde ai filtri correnti.",
+      "none": "Ancora nessuna immagine"
     },
     "prune": {
       "previewLoadFailed": "Impossibile caricare l’anteprima della pulizia",

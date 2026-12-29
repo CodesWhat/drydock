@@ -20,6 +20,7 @@
       "nextPage": "Следующая страница"
     },
     "emptyFiltered": "Нет записей аудита, соответствующих фильтрам",
+    "emptyUnfiltered": "Записей аудита пока нет",
     "systemActor": "Система",
     "exportError": "Не удалось экспортировать журнал аудита",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Переключить правило уведомления",
     "emptyFiltered": "Нет правил уведомлений, соответствующих фильтрам",
+    "emptyUnfiltered": "Правила уведомлений ещё не настроены",
     "detail": {
       "ruleStatusLabel": "Статус правила",
       "ruleStatusAriaLabel": "Статус правила",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Фильтр по имени или типу...",
     "clear": "Очистить",
     "emptyFiltered": "Нет реестров, соответствующих фильтрам",
+    "emptyUnfiltered": "Реестры ещё не настроены",
     "columns": {
       "registry": "Реестр",
       "type": "Тип",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Фильтр по имени или адресу...",
     "clear": "Очистить",
     "emptyFiltered": "Нет хостов, соответствующих фильтрам",
+    "emptyUnfiltered": "Хосты ещё не настроены",
     "justNow": "Только что",
     "never": "Никогда",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Фильтр по имени...",
     "clear": "Очистить",
     "emptyFiltered": "Нет триггеров, соответствующих фильтрам",
+    "emptyUnfiltered": "Триггеры ещё не настроены",
     "testContainerName": "Тестовый контейнер",
     "columns": {
       "trigger": "Триггер",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Фильтр по имени...",
     "clear": "Очистить",
     "emptyFiltered": "Нет наблюдателей, соответствующих фильтрам",
+    "emptyUnfiltered": "Наблюдатели ещё не настроены",
     "columns": {
       "watcher": "Наблюдатель",
       "status": "Статус",

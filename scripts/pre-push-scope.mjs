@@ -164,6 +164,7 @@ export const ALWAYS_GUARDS = {
   ],
   ui: [
     'tests/architecture/',
+    'tests/boot/icon-names.spec.ts',
     'tests/components/ButtonStandard.spec.ts',
     'tests/components/ComponentImports.spec.ts',
     'tests/components/DataTableColumnSizingStandard.spec.ts',

@@ -10,6 +10,7 @@
       "filterPlaceholder": "Фильтр по имени...",
       "clearFilter": "Очистить",
       "emptyFiltered": "Нет агентов, соответствующих фильтрам",
+      "emptyUnfiltered": "Агенты ещё не настроены",
       "loadError": "Не удалось загрузить агентов",
       "status": {
         "connected": "Подключён",

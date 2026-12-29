@@ -67,10 +67,10 @@ describe('AgentDetailLogsTab coverage', () => {
     });
     const spans = wrapper.findAll('span');
     expect(spans.find((span) => span.text() === 'error')?.attributes('style')).toContain(
-      'var(--dd-danger)',
+      'var(--dd-danger-text)',
     );
     expect(spans.find((span) => span.text() === 'warn')?.attributes('style')).toContain(
-      'var(--dd-warning)',
+      'var(--dd-warning-text)',
     );
     expect(spans.find((span) => span.text() === 'debug')?.attributes('style')).toContain(
       'var(--dd-log-text-muted)',

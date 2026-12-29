@@ -1,6 +1,7 @@
 import { flushPromises, type VueWrapper } from '@vue/test-utils';
 import { i18n, SUPPORTED_LOCALES, setI18nLocale } from '@/boot/i18n';
 import { setCurrentAuthority } from '@/composables/useCan';
+import { useShortcutsOverlay } from '@/composables/useShortcutsOverlay';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { mountWithPlugins } from '../helpers/mount';
 
@@ -128,9 +129,13 @@ vi.mock('@/services/sse', () => ({
   },
 }));
 
-function mountLayout(stubs: Record<string, unknown> = {}) {
-  return mountWithPlugins(AppLayout, {
+// Every layout listens on the window, so one left mounted would take the next test's keys.
+const mountedWrappers: VueWrapper[] = [];
+
+function mountLayout(stubs: Record<string, unknown> = {}, attachTo?: Element) {
+  const wrapper = mountWithPlugins(AppLayout, {
     shallow: true,
+    ...(attachTo ? { attachTo } : {}),
     global: {
       stubs: {
         RouterLink: true,
@@ -144,16 +149,19 @@ function mountLayout(stubs: Record<string, unknown> = {}) {
       },
     },
   });
+  mountedWrappers.push(wrapper);
+  return wrapper;
 }
 
 describe('AppLayout', () => {
-  const mountedWrappers: VueWrapper[] = [];
   let mockFetch: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     mobile.value = false;
     mockRoute.path = '/';
+    // Module-level state: a test that presses '?' would leave it open for the next.
+    useShortcutsOverlay().close();
     setI18nLocale('en');
     localStorage.clear();
     sessionStorage.clear();
@@ -185,7 +193,7 @@ describe('AppLayout', () => {
   });
 
   afterEach(() => {
-    for (const wrapper of mountedWrappers.splice(0)) {
+    for (const wrapper of new Set(mountedWrappers.splice(0))) {
       wrapper.unmount();
     }
     vi.unstubAllGlobals();
@@ -544,7 +552,7 @@ describe('AppLayout', () => {
       setCurrentAuthority({ role: 'operator', scopes: ['read'] });
       const wrapper = await mountPage('/api-explorer');
       const button = menuFor(wrapper).get('button');
-      expect(button.text()).toBe('API Keys');
+      expect(button.text()).toBe('API keys');
       await button.trigger('click');
       expect(mockRouterPush).toHaveBeenCalledWith('/config?tab=apiKeys');
     });
@@ -556,8 +564,11 @@ describe('AppLayout', () => {
     });
 
     it.each([
-      ['apiKeys', 'API Keys'],
+      ['apiKeys', 'API keys'],
       ['appearance', 'Appearance'],
+      ['profile', 'Profile'],
+      ['groupPolicies', 'Group policies'],
+      ['users', 'Users'],
     ])('titles the %s settings tab', async (tab, title) => {
       Object.assign(mockRoute, { query: { tab } });
       const wrapper = await mountPage('/config');
@@ -607,7 +618,7 @@ describe('AppLayout', () => {
       ['/images', 'Inventory', 'Images'],
       ['/images/builds/build-1', 'Inventory', 'Builds'],
       ['/triggers', 'Automation', 'Triggers'],
-      ['/containers/abc123/logs', 'Activity', 'System Logs'],
+      ['/containers/abc123/logs', 'Activity', 'System logs'],
     ])('groups %s and marks the active tab', async (path, group, tab) => {
       const previous = mockRoute.path;
       mockRoute.path = path;
@@ -787,7 +798,7 @@ describe('AppLayout', () => {
         expect(navRoutes(wrapper)).not.toContain('/config');
 
         const item = wrapper.get('[data-testid="user-menu-api-keys"]');
-        expect(item.text()).toBe('API Keys');
+        expect(item.text()).toBe('API keys');
         await item.trigger('click');
         expect(mockRouterPush).toHaveBeenCalledWith({
           path: '/config',
@@ -847,6 +858,8 @@ describe('AppLayout', () => {
       mountedWrappers.push(wrapper);
       await flushPromises();
       expect(wrapper.text()).toContain('4');
+      // aria-label replaces the button's text, so the count has to be part of it.
+      expect(wrapper.find('aside nav button[aria-label="Approvals 4"]').exists()).toBe(true);
     });
 
     it('shows no badge when there are no pending approvals', async () => {
@@ -1774,6 +1787,121 @@ describe('AppLayout', () => {
     expect(rendered).toContain('; use');
   });
 
+  describe('sidebar landmark', () => {
+    it('names the sidebar navigation so it can be told apart from the other landmarks', async () => {
+      const wrapper = await mountLayout();
+      expect(wrapper.find('aside nav').attributes('aria-label')).toBe('Navigation');
+    });
+  });
+
+  describe('about dialog keyboard access', () => {
+    it('takes focus, then closes on Escape and hands focus back', async () => {
+      const wrapper = mountLayout(
+        {
+          teleport: false,
+          AppIconButton: {
+            inheritAttrs: false,
+            template: '<button v-bind="$attrs"><slot /></button>',
+          },
+        },
+        document.body,
+      );
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const trigger = wrapper.get('button[aria-label="About Drydock"]')
+        .element as HTMLButtonElement;
+      trigger.focus();
+      trigger.click();
+      await flushPromises();
+      const dialog = document.querySelector('[aria-labelledby="about-dialog-title"]');
+      expect(dialog?.contains(document.activeElement)).toBe(true);
+
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+
+      expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
+  });
+
+  describe('overlay Escape', () => {
+    const teleported = {
+      teleport: false,
+      AppIconButton: {
+        inheritAttrs: false,
+        template: '<button v-bind="$attrs"><slot /></button>',
+      },
+    };
+
+    function pressEscapeWithListenerBehind() {
+      const behind = vi.fn();
+      globalThis.addEventListener('keydown', behind);
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      globalThis.removeEventListener('keydown', behind);
+      return behind;
+    }
+
+    it.each([
+      ['About', 'button[aria-label="About Drydock"]'],
+      ['user menu', 'button[aria-label="User menu"]'],
+      ['mobile menu', 'button[aria-label="Open menu"]'],
+    ])('closes the %s without reaching what is behind it', async (name, selector) => {
+      mobile.value = name === 'mobile menu';
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      await wrapper.get(selector).trigger('click');
+      await flushPromises();
+
+      const behind = pressEscapeWithListenerBehind();
+      await flushPromises();
+
+      expect(behind).not.toHaveBeenCalled();
+      // Closed, so the next Escape belongs to the page again.
+      expect(pressEscapeWithListenerBehind()).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the search overlay without reaching what is behind it', async () => {
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
+      await flushPromises();
+
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(pressEscapeWithListenerBehind()).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the page shortcuts menu without reaching what is behind it', async () => {
+      mockRoute.path = '/registries';
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      const menu = wrapper.get('details').element as HTMLDetailsElement;
+      menu.open = true;
+
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      expect(menu.open).toBe(false);
+    });
+
+    it('closes the keyboard shortcuts overlay first', async () => {
+      const wrapper = mountLayout(teleported, document.body);
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      await wrapper.get('button[aria-label="About Drydock"]').trigger('click');
+      globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }));
+      await flushPromises();
+
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).not.toBeNull();
+      expect(pressEscapeWithListenerBehind()).not.toHaveBeenCalled();
+      await flushPromises();
+      expect(document.querySelector('[aria-labelledby="about-dialog-title"]')).toBeNull();
+    });
+  });
+
   describe('about dialog version', () => {
     async function openAboutDialog(appInfos: Record<string, unknown>) {
       mockFetch.mockImplementation(async (url: string) =>
@@ -1845,7 +1973,7 @@ describe('AppLayout', () => {
     it('shows no version or build when app infos carry no version', async () => {
       const rendered = await openAboutDialog({});
 
-      expect(rendered).toContain('Docker Container Update Manager');
+      expect(rendered).toContain('Docker container update manager');
       expect(rendered).not.toContain('Build');
     });
   });

@@ -20,6 +20,7 @@
       "nextPage": "Page suivante"
     },
     "emptyFiltered": "Aucune entrée d'audit ne correspond à vos filtres",
+    "emptyUnfiltered": "Aucune entrée d'audit pour l'instant",
     "systemActor": "Système",
     "exportError": "Échec de l'export du journal d'audit",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Activer/désactiver la règle de notification",
     "emptyFiltered": "Aucune règle de notification ne correspond à vos filtres",
+    "emptyUnfiltered": "Aucune règle de notification configurée pour l'instant",
     "detail": {
       "ruleStatusLabel": "État de la règle",
       "ruleStatusAriaLabel": "État de la règle",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Filtrer par nom ou type...",
     "clear": "Effacer",
     "emptyFiltered": "Aucune registry ne correspond à vos filtres",
+    "emptyUnfiltered": "Aucune registry configurée pour l'instant",
     "columns": {
       "registry": "Registry",
       "type": "Type",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Filtrer par nom ou adresse...",
     "clear": "Effacer",
     "emptyFiltered": "Aucun hôte ne correspond à vos filtres",
+    "emptyUnfiltered": "Aucun hôte configuré pour l'instant",
     "justNow": "À l'instant",
     "never": "Jamais",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Filtrer par nom...",
     "clear": "Effacer",
     "emptyFiltered": "Aucun trigger ne correspond à vos filtres",
+    "emptyUnfiltered": "Aucun trigger configuré pour l'instant",
     "testContainerName": "Conteneur de test",
     "columns": {
       "trigger": "Trigger",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Filtrer par nom...",
     "clear": "Effacer",
     "emptyFiltered": "Aucun watcher ne correspond à vos filtres",
+    "emptyUnfiltered": "Aucun watcher configuré pour l'instant",
     "columns": {
       "watcher": "Watcher",
       "status": "État",

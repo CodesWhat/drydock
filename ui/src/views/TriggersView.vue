@@ -339,7 +339,7 @@ onMounted(loadRules);
             </div>
             <span
               class="inline-flex items-center gap-1.5 shrink-0 text-2xs-plus font-semibold"
-              :style="{ color: row.status === 'active' ? 'var(--dd-success)' : 'var(--dd-danger)' }"
+              :style="{ color: row.status === 'active' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)' }"
             >
               <span class="h-2 w-2 shrink-0 rounded-full"
                     :style="{ backgroundColor: row.status === 'active' ? 'var(--dd-success)' : 'var(--dd-danger)' }"></span>
@@ -380,7 +380,10 @@ onMounted(loadRules);
         </div>
       </template>
       <template #empty>
-        <EmptyState icon="triggers" :message="t('triggersView.emptyFiltered')" show-clear @clear="clearFilters" />
+        <EmptyState icon="triggers"
+                    :message="activeFilterCount > 0 ? t('triggersView.emptyFiltered') : t('triggersView.emptyUnfiltered')"
+                    :show-clear="activeFilterCount > 0"
+                    @clear="clearFilters" />
       </template>
     </DataTable>
 
@@ -450,7 +453,7 @@ onMounted(loadRules);
               </AppButton>
               <p v-if="testError?.id === selectedTrigger.id"
                  class="mt-2 text-2xs break-words"
-                 style="color: var(--dd-danger);">
+                 style="color: var(--dd-danger-text);">
                 {{ testError.message }}
               </p>
             </div>

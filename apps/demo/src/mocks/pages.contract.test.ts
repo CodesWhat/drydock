@@ -666,6 +666,10 @@ describe('api keys contract', () => {
 });
 
 describe('Users tab contract', () => {
+  test('reports the signed-in demo user as an admin, so the profile can show a role', async () => {
+    expect((await getJson('/auth/user')).role).toBe('admin');
+  });
+
   test('lists the signed-in demo user as an environment-managed account', async () => {
     const user = await getJson('/auth/user');
     expect(await getJson('/api/v1/users')).toEqual({

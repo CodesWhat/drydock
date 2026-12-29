@@ -2322,6 +2322,9 @@ export class AgentClient {
       if (this.stopped || this.activeSseStream !== stream) {
         return;
       }
+      // Heartbeats and events both count as a sign of life. In memory only, so
+      // nothing is emitted or stored per heartbeat.
+      this.info.lastSeen = new Date().toISOString();
       const decodedChunk = decoder.write(chunk);
       if (!decodedChunk) {
         return;

@@ -42,7 +42,7 @@ const panelStyle = computed(() => {
   const tone = status.value.tone;
   return {
     backgroundColor: `var(--dd-${tone}-muted)`,
-    color: `var(--dd-${tone})`,
+    color: `var(--dd-${tone}-badge)`,
   };
 });
 
@@ -105,7 +105,7 @@ async function runAction(action: UpdateStatusAction): Promise<void> {
           data-reason="update-insight"
           data-tone="info"
           :style="{
-            color: 'var(--dd-info)',
+            color: 'var(--dd-info-text)',
           }"
         >
           <AppIcon name="pin" :size="12" class="shrink-0 mt-0.5" />
@@ -121,7 +121,7 @@ async function runAction(action: UpdateStatusAction): Promise<void> {
           data-severity="soft"
           data-tone="warning"
           :style="{
-            color: 'var(--dd-warning)',
+            color: 'var(--dd-warning-text)',
           }"
         >
           <AppIcon name="info" :size="12" class="shrink-0 mt-0.5" />
@@ -143,7 +143,7 @@ async function runAction(action: UpdateStatusAction): Promise<void> {
           :data-severity="condition.severity"
           :data-tone="condition.tone"
           :style="{
-            color: `var(--dd-${condition.tone})`,
+            color: `var(--dd-${condition.tone}-text)`,
           }"
         >
           <AppIcon :name="condition.icon" :size="12" class="shrink-0 mt-0.5" />
@@ -190,7 +190,7 @@ async function runAction(action: UpdateStatusAction): Promise<void> {
       <AppButton
         size="sm"
         :variant="status.manualUpdateDisabled ? 'muted-subtle' : 'success-subtle'"
-        class="w-full min-h-11"
+        class="update-cta w-full min-h-11"
         data-test="update-status-manual-cta"
         :disabled="status.manualUpdateDisabled || busy"
         @click="emit('update')"
@@ -208,3 +208,10 @@ async function runAction(action: UpdateStatusAction): Promise<void> {
     </div>
   </section>
 </template>
+
+<style scoped>
+/* The panel is already tinted, so the button's own tint would stack on it and drop under 4.5:1. */
+.update-cta:enabled {
+  background-color: var(--dd-bg-card);
+}
+</style>

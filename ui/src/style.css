@@ -496,28 +496,28 @@ tr.dd-row-scanning > td.dd-data-table-row-overlay-host > .dd-row-overlay {
 
 /* Semantic text */
 .dd-text-success {
-  color: var(--dd-success);
+  color: var(--dd-success-text);
 }
 .dd-text-danger {
-  color: var(--dd-danger);
+  color: var(--dd-danger-text);
 }
 .dd-text-warning {
-  color: var(--dd-warning);
+  color: var(--dd-warning-text);
 }
 .dd-text-caution {
-  color: var(--dd-caution);
+  color: var(--dd-caution-text);
 }
 .dd-text-info {
-  color: var(--dd-info);
+  color: var(--dd-info-text);
 }
 .dd-text-primary {
-  color: var(--dd-primary);
+  color: var(--dd-primary-text);
 }
 .dd-text-alt {
-  color: var(--dd-alt);
+  color: var(--dd-alt-text);
 }
 .dd-text-neutral {
-  color: var(--dd-neutral);
+  color: var(--dd-neutral-text);
 }
 
 /* Status text on its own tint uses the AA-checked badge colour (darker in light themes). */
@@ -544,6 +544,31 @@ tr.dd-row-scanning > td.dd-data-table-row-overlay-host > .dd-row-overlay {
 }
 .dd-bg-neutral-muted.dd-text-neutral {
   color: var(--dd-neutral-badge);
+}
+
+/* Tailwind's accent utility shares its variable with fills, so text takes the text variant here. */
+@layer utilities {
+  .text-drydock-secondary {
+    color: var(--dd-primary-text);
+  }
+}
+
+/* Labels on a button fill. */
+.dd-bg-button.dd-text,
+.dd-bg-button.dd-text-muted {
+  color: var(--dd-button-text);
+}
+
+/* Icons keep the base colour: the text variants exist for text only. */
+iconify-icon {
+  --dd-success-text: var(--dd-success);
+  --dd-danger-text: var(--dd-danger);
+  --dd-warning-text: var(--dd-warning);
+  --dd-caution-text: var(--dd-caution);
+  --dd-info-text: var(--dd-info);
+  --dd-primary-text: var(--dd-primary);
+  --dd-alt-text: var(--dd-alt);
+  --dd-neutral-text: var(--dd-neutral);
 }
 
 /* Semantic borders */
@@ -592,22 +617,22 @@ tr.dd-row-scanning > td.dd-data-table-row-overlay-host > .dd-row-overlay {
   color: var(--dd-text);
 }
 .hover\:dd-text-danger:hover {
-  color: var(--dd-danger);
+  color: var(--dd-danger-text);
 }
 .hover\:dd-text-success:hover {
-  color: var(--dd-success);
+  color: var(--dd-success-text);
 }
 .hover\:dd-text-warning:hover {
-  color: var(--dd-warning);
+  color: var(--dd-warning-text);
 }
 .hover\:dd-text-primary:hover {
-  color: var(--dd-primary);
+  color: var(--dd-primary-text);
 }
 .hover\:dd-text-caution:hover {
-  color: var(--dd-caution);
+  color: var(--dd-caution-text);
 }
 .hover\:dd-text-info:hover {
-  color: var(--dd-info);
+  color: var(--dd-info-text);
 }
 .dd-placeholder::placeholder {
   color: var(--dd-text-muted);

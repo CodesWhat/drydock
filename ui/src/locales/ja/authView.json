@@ -5,6 +5,7 @@
     "filterPlaceholder": "名前で絞り込む...",
     "clearFilter": "クリア",
     "emptyFiltered": "フィルターに一致するプロバイダーがありません",
+    "emptyUnfiltered": "認証プロバイダーはまだ設定されていません",
     "detailRefreshing": "認証の詳細を更新中...",
     "detailLoadError": "最新の認証詳細を読み込めません",
     "noConfig": "設定プロパティがありません",
