@@ -9,7 +9,7 @@ import {
   verifyContainerStillRunning,
 } from '../../../updates/post-start-liveness.js';
 import { getErrorMessage } from '../../../util/error.js';
-import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
+import { isDockerReadTimeout, readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
 import { isDrydockImageReference } from './SelfContainerIdentity.js';
 
 /**
@@ -95,14 +95,18 @@ function isContainerGoneError(error: unknown): boolean {
 /**
  * Inspect a listed container, retrying once. Returns undefined when it was
  * removed since the list, so it cannot be a borrower any more. Any other error
- * leaves that unknown and is thrown.
+ * leaves that unknown and is thrown. One that never answers is asked
+ * `stallAttempts` times.
  */
 async function inspectListedContainer<T>(
   dockerApi: SharedNamespaceInspectApi<T>,
   id: string,
+  stallAttempts = 1,
 ): Promise<T | undefined> {
-  const inspect = async () =>
-    readWithDeadline((await dockerApi.getContainer(id)).inspect(), 'inspect');
+  const inspect = async () => {
+    const handle = await dockerApi.getContainer(id);
+    return retryStalledRead(() => handle.inspect(), 'inspect', stallAttempts);
+  };
   try {
     try {
       return await inspect();
@@ -187,18 +191,20 @@ async function inspectListedContainers(
   dockerApi: SharedNamespaceDockerApi,
   skip: (id: string) => boolean,
   unreadable: (name: string, error: unknown) => void,
+  stallAttempts = 1,
 ): Promise<Map<string, SharedNamespaceContainerSpec>> {
   const specs = new Map<string, SharedNamespaceContainerSpec>();
-  const listed = await readWithDeadline(
-    dockerApi.listContainers({ all: true }),
+  const listed = await retryStalledRead(
+    () => dockerApi.listContainers({ all: true }),
     'container listing',
+    stallAttempts,
   );
   for (const { Id, Names } of listed) {
     if (skip(Id)) {
       continue;
     }
     try {
-      const spec = await inspectListedContainer(dockerApi, Id);
+      const spec = await inspectListedContainer(dockerApi, Id, stallAttempts);
       if (spec) {
         specs.set(Id, spec);
       }
@@ -420,15 +426,19 @@ function trackPidSharers(
 
 /**
  * Stopping a container kills its PID namespace, directly and down a chain. A
- * sharer in it that was running and exited 137 died that way; any other stop
- * stands.
+ * sharer in it that was running, when recorded or when listed afterwards, and
+ * exited 137 died that way; any other stop stands.
  */
 function diedWithOwner(
   spec: SharedNamespaceContainerSpec,
-  before: SharedNamespaceContainerSpec | undefined,
+  seen: Array<SharedNamespaceContainerSpec | undefined>,
   pidSharers: Set<string>,
 ): boolean {
-  return before?.State?.Running === true && spec.State?.ExitCode === 137 && pidSharers.has(spec.Id);
+  return (
+    seen.some((before) => before?.State?.Running === true) &&
+    spec.State?.ExitCode === 137 &&
+    pidSharers.has(spec.Id)
+  );
 }
 
 /** What to report about a sharer left stopped: nothing, unless it may have died unrecorded. */
@@ -529,9 +539,12 @@ export async function findNamespaceOwnerOutage(
 }
 
 export class DrydockPidNamespaceError extends Error {
-  constructor(name: string, drydockName: string) {
+  /** Without `drydockName`, Docker never answered, so whether one does is unknown. */
+  constructor(name: string, drydockName?: string) {
     super(
-      `${name} can't be updated by Drydock because ${drydockName} shares its PID namespace and would be killed. Update it by hand, or remove pid: container:... from Drydock.`,
+      drydockName === undefined
+        ? `${name} wasn't stopped: Drydock couldn't check whether stopping it would kill Drydock, because Docker didn't answer in time. Try again.`
+        : `${name} can't be updated by Drydock because ${drydockName} shares its PID namespace and would be killed. Update it by hand, or remove pid: container:... from Drydock.`,
     );
     this.name = 'DrydockPidNamespaceError';
   }
@@ -540,7 +553,9 @@ export class DrydockPidNamespaceError extends Error {
 /**
  * Why `ownerName` must not be stopped: a running Drydock is in its PID
  * namespace, directly or down a chain, and would die with it. Ask before
- * anything changes. A listing that fails only warns, as for the sharer record.
+ * anything changes. A listing that fails only warns, as for the sharer record,
+ * so a restricted socket proxy blocks nothing. One that never answers, even
+ * when asked again, refuses.
  */
 export async function getDrydockPidNamespaceRefusal(
   dockerApi: unknown,
@@ -565,6 +580,7 @@ export async function getDrydockPidNamespaceRefusal(
           `Unable to check whether ${unreadableName} is a Drydock sharing the PID namespace of ${name} (${getErrorMessage(error)})`,
         );
       },
+      2,
     );
     const owner = [...specs.values()].find((spec) => spec.Name.replace(/^\//, '') === name);
     if (owner?.State?.Running !== true) {
@@ -582,7 +598,7 @@ export async function getDrydockPidNamespaceRefusal(
     log.warn(
       `Unable to check whether a Drydock shares the PID namespace of ${name} (${getErrorMessage(error)})`,
     );
-    return undefined;
+    return isDockerReadTimeout(error) ? new DrydockPidNamespaceError(name) : undefined;
   }
 }
 
@@ -784,7 +800,9 @@ export async function recreateSharedNamespaceDependents(options: {
       continue;
     }
     const isRunning = dependentSpec.State?.Running === true;
-    const killed = !isRunning && diedWithOwner(dependentSpec, record?.sharers.get(id), pidSharers);
+    const killed =
+      !isRunning &&
+      diedWithOwner(dependentSpec, [record?.sharers.get(id), specs.get(id)], pidSharers);
     const starts = isRunning || killed;
     const blocker = describeRecreateBlocker(dependentSpec, dependentName, {
       failed: sources.some((source) => failedIds.has(source)),
@@ -995,7 +1013,7 @@ export async function restartSharedNamespaceSharers(options: {
     }
     starts.set(id, getStartTime(spec));
     const before = record?.sharers.get(id);
-    if (spec.State?.Running !== true && !diedWithOwner(spec, before, pidSharers)) {
+    if (spec.State?.Running !== true && !diedWithOwner(spec, [before, specs.get(id)], pidSharers)) {
       down.add(id);
       describeLeftStopped(spec, name, before !== undefined).forEach(fail);
       continue;

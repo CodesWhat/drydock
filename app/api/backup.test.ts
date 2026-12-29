@@ -2846,6 +2846,153 @@ describe('manual rollback of the container that was inspected', () => {
     expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
   });
 
+  const composeLabels = {
+    'com.docker.compose.project': 'stack',
+    'com.docker.compose.service': 'web',
+  };
+  /** A container the store has not seen, under the name, both by name and by id. */
+  const unseen = (fields: Record<string, unknown>) => async () => ({
+    ...spec('new-id'),
+    ...fields,
+  });
+
+  test.each([
+    ['another image', { Image: 'caddy:2' }],
+    ['another repository on the same registry', { Image: 'ghcr.io/other/nginx:2.0.0' }],
+    [
+      'another Compose project',
+      { Image: 'nginx:2.0.0', Labels: { 'com.docker.compose.project': 'other' } },
+    ],
+    [
+      'another Compose service',
+      { Image: 'nginx:2.0.0', Labels: { ...composeLabels, 'com.docker.compose.service': 'api' } },
+    ],
+  ])('refuses to remove %s that took the name of a stale row', async (_name, Config) => {
+    const trigger = setup({ inspect: unseen({ Config }) });
+    mockGetContainer.mockReturnValue({ ...row, labels: composeLabels });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining('was replaced') }),
+    );
+    expect(trigger.pullImage).not.toHaveBeenCalled();
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["Docker Hub's long name", 'nginx', { Config: { Image: 'docker.io/library/nginx:2.0.0' } }],
+    ['the library prefix', 'library/nginx', { Config: { Image: 'nginx:2.0.0' } }],
+    ['another registry host', 'nginx', { Config: { Image: 'mirror.example.com:5000/nginx:2' } }],
+    ['an image id', 'nginx', { Config: { Image: `sha256:${'c'.repeat(64)}` } }],
+    [
+      'a short image id',
+      'nginx',
+      { Config: { Image: 'abcdef123456' }, Image: `sha256:abcdef123456${'0'.repeat(52)}` },
+    ],
+    ['no readable name', 'nginx', { Config: { Image: 'NOT A REFERENCE' } }],
+    ['no image at all', 'nginx', { Config: {} }],
+    ['no stored name', undefined, { Config: { Image: 'caddy:2' } }],
+    [
+      'a stored row named by its image id',
+      `library/sha256:${'d'.repeat(64)}`,
+      { Config: { Image: 'caddy:2' } },
+    ],
+    [
+      'no Compose labels of its own',
+      'nginx',
+      { Config: { Image: 'nginx:2.0.0', Labels: { unrelated: 'yes' } } },
+    ],
+  ])('rolls back a stale row that differs only by %s', async (_name, storedName, fields) => {
+    setup({ inspect: unseen(fields) });
+    mockGetContainer.mockReturnValue({
+      ...row,
+      labels: composeLabels,
+      image: { ...row.image, name: storedName },
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('does not compare the image of the container the row is about', async () => {
+    setup({
+      holder: () => 'c1',
+      inspect: async () => ({ ...spec('c1'), Config: { Image: 'caddy:2' } }),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  test('answers 409 when the container taken by id has been renamed', async () => {
+    const trigger = setup({
+      inspect: async ({ ref }: { ref: string }) => ({
+        ...spec('new-id'),
+        Name: ref === 'nginx' ? '/nginx' : '/nginx-old',
+      }),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(mockInsertOperation).not.toHaveBeenCalled();
+  });
+
+  test('resolves a backup without a digest against the inspected image, not the stored row', async () => {
+    const trigger = Object.assign(
+      setup({
+        dockerApi: { getImage: () => ({ inspect: async () => ({ Id: 'sha256:new' }) }) },
+        inspect: unseen({ Image: 'sha256:new' }),
+      }),
+      {
+        bindPulledImageIdentity: vi
+          .fn()
+          .mockResolvedValue({ imageIdentity: 'library/nginx@sha256:newdigest' }),
+        getRollbackIdentityBindingPolicy: () => 'required',
+      },
+    );
+    mockGetContainer.mockReturnValue({ ...row, image: { ...row.image, id: 'sha256:old' } });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(trigger.bindPulledImageIdentity).not.toHaveBeenCalled();
+    expect(trigger.pullImage).not.toHaveBeenCalled();
+  });
+
+  test('refuses when a container it joins goes down while the sharers are recorded', async () => {
+    let ownerUp = true;
+    let listings = 0;
+    const trigger = setup({
+      dockerApi: {
+        // The Drydock check lists first; the sharer record lists under the lock.
+        listContainers: async () => {
+          listings += 1;
+          ownerUp = listings < 2;
+          return [];
+        },
+        getContainer: () => ({
+          inspect: async () => ({ Name: '/db', State: { Running: ownerUp } }),
+        }),
+      },
+      inspect: unseen({ HostConfig: { PidMode: 'container:db' } }),
+    });
+
+    const res = await rollback();
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining("db, which it joins, isn't") }),
+    );
+    expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(mockInsertOperation).not.toHaveBeenCalled();
+  });
+
   test('rolls back right after an update through the REAL Dockercompose.recreateContainer', async () => {
     mockGetContainer.mockReturnValue(row);
     mockGetBackupsByName.mockReturnValue([

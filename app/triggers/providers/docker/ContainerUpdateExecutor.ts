@@ -240,11 +240,13 @@ function sampleContainer(handle: DockerContainerHandle): InspectSamples {
       const sample = ++taken;
       try {
         const inspection = await inspectWithDeadline(handle);
-        samples.lastError = undefined;
+        if (sample === taken) {
+          samples.lastError = undefined;
+        }
         return inspection;
       } catch (error: unknown) {
         samples.error = error;
-        // One the caller gave up on can fail after a later one answered.
+        // One the caller gave up on can settle after a later one did.
         if (sample === taken) {
           samples.lastError = error;
         }
@@ -598,7 +600,7 @@ type ContainerUpdateExecutorDependencies = {
     ...args:
       | [container: StoredContainerReference, outcome: 'succeeded', rollbackInfo?: never]
       | [
-          containerId: string,
+          container: StoredContainerReference,
           outcome: 'rolled-back',
           rollbackInfo?: {
             reason: string;
@@ -1437,7 +1439,7 @@ class ContainerUpdateExecutor {
     // An image ID target is a local build. Its rollback says nothing about the registry
     // candidate the stored rollback record gates.
     if (!pending.targetImage || !IMAGE_ID.test(pending.targetImage)) {
-      this.persistRollbackState?.(container.id, 'rolled-back', {
+      this.persistRollbackState?.(container, 'rolled-back', {
         reason: pending.rollbackReason ?? '',
         lastError: pending.lastError ?? cause ?? '',
         attempted: pending.container,
@@ -2493,7 +2495,7 @@ class ContainerUpdateExecutor {
         lastError: [getErrorMessage(error), sharerFailures].filter(Boolean).join('; '),
       });
       if (!preparedExecution.builtImage) {
-        this.persistRollbackState?.(container.id, 'rolled-back', {
+        this.persistRollbackState?.(container, 'rolled-back', {
           reason: attemptState.failureReason,
           lastError: getErrorMessage(error),
           attempted: container,

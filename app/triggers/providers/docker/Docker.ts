@@ -105,7 +105,11 @@ import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
-import { clearUpdateRollback, getRollbackCandidateTarget } from './rollback-state.js';
+import {
+  clearUpdateRollback,
+  getRollbackCandidateTarget,
+  recordUpdateRollback,
+} from './rollback-state.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
 import { isDrydockImageReference, type SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
@@ -843,23 +847,21 @@ class Docker<
           clearUpdateRollback(target);
           return;
         }
-        const containerCurrent = storeContainer.getContainer(target);
-        if (!containerCurrent) {
-          return;
-        }
         // The store can hold a newer candidate by now than the one rolled back.
         const attempted = rollbackInfo?.attempted?.result;
         const source =
-          attempted?.digest || attempted?.tag ? rollbackInfo!.attempted! : containerCurrent;
-        storeContainer.updateContainer({
-          ...containerCurrent,
-          updateRollback: {
-            recordedAt: new Date().toISOString(),
-            // The rollback gate compares against this on the next update attempt.
-            ...getRollbackCandidateTarget(source, undefined),
-            reason: rollbackInfo?.reason ?? '',
-            lastError: rollbackInfo?.lastError ?? '',
-          },
+          attempted?.digest || attempted?.tag
+            ? rollbackInfo!.attempted!
+            : storeContainer.getContainer(target.id!);
+        if (!source) {
+          return;
+        }
+        // The stored row can already have the restored container's new id.
+        recordUpdateRollback(target, {
+          // The rollback gate compares against this on the next update attempt.
+          ...getRollbackCandidateTarget(source, undefined),
+          reason: rollbackInfo?.reason ?? '',
+          lastError: rollbackInfo?.lastError ?? '',
         });
       },
       scheduleDeferredReconciliation: (containerName, operationId, delayMs) => {
@@ -3656,11 +3658,16 @@ class Docker<
       if (composeRollbackPatch.status === 'rolled-back') {
         const rollbackContainerId = getRollbackStateContainerId(operation, container);
         if (rollbackContainerId) {
-          this.containerUpdateExecutor.persistRollbackState?.(rollbackContainerId, 'rolled-back', {
-            reason: composeRollbackPatch.rollbackReason ?? '',
-            lastError: composeRollbackPatch.lastError,
-            attempted: container,
-          });
+          const { name, watcher, agent } = container;
+          this.containerUpdateExecutor.persistRollbackState?.(
+            { id: rollbackContainerId, name, watcher, agent },
+            'rolled-back',
+            {
+              reason: composeRollbackPatch.rollbackReason ?? '',
+              lastError: composeRollbackPatch.lastError,
+              attempted: container,
+            },
+          );
         }
       }
     } else if (

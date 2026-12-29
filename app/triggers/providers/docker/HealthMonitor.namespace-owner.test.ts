@@ -263,6 +263,30 @@ describe('the check before the rollback starts', () => {
     expect(mockInsertAudit).not.toHaveBeenCalled();
   });
 
+  test('refuses when the owner stops while the sharers are recorded', async () => {
+    const { stack, dockerApi, triggerInstance, log } = start();
+    stack.owner = { Running: true, StartedAt: EARLIER };
+    let listings = 0;
+    Object.assign(dockerApi, {
+      // The Drydock check lists first, then the sharer record.
+      listContainers: async () => {
+        listings += 1;
+        if (listings === 2) {
+          stack.owner = { Running: false, StartedAt: EARLIER };
+        }
+        return [];
+      },
+    });
+
+    await poll();
+
+    expect(listings).toBe(2);
+    expect(triggerInstance.stopAndRemoveContainer).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(
+      "Cannot auto-rollback container web: db, which it joins, isn't running, so the old version could not be started",
+    );
+  });
+
   test('refuses a rollback that would kill a Drydock sharing the PID namespace', async () => {
     const { stack, dockerApi, triggerInstance } = start();
     stack.owner = { Running: true, StartedAt: EARLIER };

@@ -89,6 +89,7 @@ vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
   getContainers: vi.fn().mockReturnValue([]),
   discardUpdateRollback: vi.fn(),
+  retainUpdateRollback: vi.fn(),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
 }));
@@ -8075,15 +8076,19 @@ describe('persistRollbackState callback', () => {
       name: 'other-container',
       result: { digest: 'sha256:ddeeff' },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollback,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollback)
+      .mockReturnValueOnce(containerNoRollback);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('def456', 'rolled-back', {
-      reason: 'pull-failed',
-      lastError: 'network timeout',
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'def456', name: 'other-container', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'pull-failed',
+        lastError: 'network timeout',
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -8102,15 +8107,19 @@ describe('persistRollbackState callback', () => {
       name: 'tag-only-container',
       result: { tag: '3.13.7-alpine' },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollback,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollback)
+      .mockReturnValueOnce(containerNoRollback);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('tag123', 'rolled-back', {
-      reason: 'start_new_failed',
-      lastError: 'container exited',
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'tag123', name: 'tag-only-container', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'start_new_failed',
+        lastError: 'container exited',
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -8127,12 +8136,15 @@ describe('persistRollbackState callback', () => {
       id: 'ghi789',
       name: 'container-without-details',
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollbackDetails,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollbackDetails)
+      .mockReturnValueOnce(containerNoRollbackDetails);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('ghi789', 'rolled-back');
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'ghi789', name: 'container-without-details', watcher: 'local' },
+      'rolled-back',
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -8144,24 +8156,52 @@ describe('persistRollbackState callback', () => {
   });
 
   test.each([
-    ['the attempted candidate, not a newer one the store picked up', { tag: '2' }, '2'],
-    ['the stored candidate when the attempted container names none', {}, '3'],
-    ['the stored candidate when the attempted container was never checked', undefined, '3'],
-  ])('rolled-back outcome records %s', async (_name, result, targetDigest) => {
+    ['the attempted candidate, not a newer one the store picked up', { tag: '2' }, '2', 1],
+    ['the stored candidate when the attempted container names none', {}, '3', 2],
+    ['the stored candidate when the attempted container was never checked', undefined, '3', 2],
+  ])('rolled-back outcome records %s', async (_name, result, targetDigest, reads) => {
     const storeContainer = await import('../../../store/container.js');
     const stored = { id: 'jkl012', name: 'web', result: { tag: '3' } };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    for (let read = 0; read < reads; read += 1) {
+      (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    }
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('jkl012', 'rolled-back', {
-      reason: 'health_gate_failed',
-      lastError: 'unhealthy',
-      attempted: { image: { tag: { value: '1' } }, result },
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'jkl012', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result },
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledWith({
       ...stored,
       updateRollback: expect.objectContaining({ targetDigest }),
+    });
+  });
+
+  test('rolled-back outcome reaches the row that already has the restored container', async () => {
+    const storeContainer = await import('../../../store/container.js');
+    const restored = { id: 'restored-id', name: 'web', watcher: 'local', result: { tag: '2' } };
+    (storeContainer.getContainers as ReturnType<typeof vi.fn>).mockReturnValueOnce([restored]);
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'attempted-id', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'compose',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result: { tag: '2' } },
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...restored,
+      updateRollback: expect.objectContaining({ targetDigest: '2', reason: 'compose' }),
     });
   });
 
@@ -8170,7 +8210,10 @@ describe('persistRollbackState callback', () => {
     (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(undefined);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('missing-id', 'rolled-back');
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'missing-id', name: 'gone', watcher: 'local' },
+      'rolled-back',
+    );
 
     expect(storeContainer.updateContainer).not.toHaveBeenCalled();
   });

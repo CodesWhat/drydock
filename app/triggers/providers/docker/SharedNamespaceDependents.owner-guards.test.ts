@@ -1,5 +1,6 @@
 import { DockerReadTimeoutError } from './docker-read-deadline.js';
 import {
+  DrydockPidNamespaceError,
   describeNamespaceOwnerOutage,
   findNamespaceOwnerOutage,
   getDrydockPidNamespaceRefusal,
@@ -251,14 +252,55 @@ describe('getDrydockPidNamespaceRefusal', () => {
     );
   });
 
-  test('stops reading once the Docker API goes silent', async () => {
+  const unchecked =
+    "db wasn't stopped: Drydock couldn't check whether stopping it would kill Drydock, because Docker didn't answer in time. Try again.";
+  const silent = () => new DockerReadTimeoutError('timed out');
+
+  test('asks an unanswered inspect once more, then refuses', async () => {
     const log = createLog();
-    const silent = new DockerReadTimeoutError('timed out');
-    const api = listingApi([db, drydock(db)], { [db.Id]: silent });
+    const api = listingApi([db, drydock(db)], { [db.Id]: silent() });
 
-    await expect(getDrydockPidNamespaceRefusal(api, 'db', log)).resolves.toBeUndefined();
+    const refusal = await getDrydockPidNamespaceRefusal(api, 'db', log);
 
+    expect(refusal).toBeInstanceOf(DrydockPidNamespaceError);
+    expect(refusal?.message).toBe(unchecked);
     expect(api.getContainer).toHaveBeenCalledTimes(1);
-    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith(
+      'Unable to check whether a Drydock shares the PID namespace of db (timed out)',
+    );
+  });
+
+  test('asks an unanswered listing once more, then refuses', async () => {
+    const api = listingApi([db]);
+    api.listContainers.mockRejectedValue(silent());
+
+    const refusal = await getDrydockPidNamespaceRefusal(api, '/db', createLog());
+
+    expect(refusal?.message).toBe(unchecked);
+    expect(api.listContainers).toHaveBeenCalledTimes(2);
+  });
+
+  test('goes by the answer of the second try', async () => {
+    const api = listingApi([db, drydock(db)]);
+    api.listContainers.mockRejectedValueOnce(silent());
+    const inspect = vi.fn().mockRejectedValueOnce(silent()).mockResolvedValue(db);
+    const getContainer = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((id: string) =>
+      id === db.Id ? { inspect } : getContainer(id),
+    );
+
+    const refusal = await getDrydockPidNamespaceRefusal(api, 'db', createLog());
+
+    expect(refusal?.message).toContain('because drydock shares its PID namespace');
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([403, 404, 500, 504])('goes ahead when the listing answers %i', async (statusCode) => {
+    const api = listingApi([db]);
+    api.listContainers.mockRejectedValue(Object.assign(new Error('refused'), { statusCode }));
+
+    await expect(getDrydockPidNamespaceRefusal(api, 'db', createLog())).resolves.toBeUndefined();
+
+    expect(api.listContainers).toHaveBeenCalledTimes(1);
   });
 });

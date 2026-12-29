@@ -424,8 +424,14 @@ async function runRollback(context: RollbackContext): Promise<void> {
       context.endMonitor();
       return;
     }
+    const refusal = await getDrydockPidNamespaceRefusal(dockerApi, containerName, log);
+    if (refusal) {
+      throw refusal;
+    }
+    const sharerRecord = await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
     // A container it joins can have gone down since the failure was seen, and the
-    // old version couldn't be started then either.
+    // old version couldn't be started then either. Read last, after the slower
+    // reads above.
     const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
     if (outage?.state === 'restarted') {
       log.info(
@@ -441,10 +447,6 @@ async function runRollback(context: RollbackContext): Promise<void> {
       announce('failed', reason);
       return;
     }
-    const refusal = await getDrydockPidNamespaceRefusal(dockerApi, containerName, log);
-    if (refusal) {
-      throw refusal;
-    }
     // Opened just before the container is stopped: state alerts hold off while
     // an operation covers the container, so Drydock's own stop isn't reported.
     operationId = startRollbackOperation(containerRef, {
@@ -452,7 +454,6 @@ async function runRollback(context: RollbackContext): Promise<void> {
       toVersion: latestBackup.imageTag,
       reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
     });
-    const sharerRecord = await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
     const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
       currentContainer,
       currentContainerSpec,

@@ -171,6 +171,43 @@ function getUndoneVersion(
   };
 }
 
+const COMPOSE_IDENTITY_LABELS = ['com.docker.compose.project', 'com.docker.compose.service'];
+
+const getRepository = (name: string | undefined) => name?.replace(/^library\//, '');
+
+/**
+ * Whether what now runs under the row's name is a different app. Registry hosts
+ * and Docker Hub's spellings don't count, and an image named by its id or not
+ * readably named says nothing.
+ */
+function isAnotherApp(
+  container: StoredContainer,
+  running: {
+    Image?: string;
+    Config?: { Image?: string; Labels?: Record<string, string> };
+  },
+): boolean {
+  const differs = (stored: string | undefined, current: string | undefined) =>
+    Boolean(stored && current) && stored !== current;
+  const labels = running.Config?.Labels;
+  if (
+    COMPOSE_IDENTITY_LABELS.some((label) => differs(container.labels?.[label], labels?.[label]))
+  ) {
+    return true;
+  }
+  const reference = running.Config?.Image;
+  if (!reference || running.Image?.startsWith(`sha256:${reference}`)) {
+    return false;
+  }
+  const stored = getRepository(container.image.name);
+  // An image id reference parses to no name of its own.
+  return (
+    !stored?.startsWith('sha256:') &&
+    !reference.startsWith('sha256:') &&
+    differs(stored, getRepository(parseImageName(reference).path))
+  );
+}
+
 /**
  * Rollback a container to its latest backup image.
  */
@@ -266,14 +303,20 @@ async function rollbackContainer(req: Request, res: Response) {
         }
       }
       // The lookup follows ids the trigger replaced itself.
-      if (taken?.spec.Id !== id) {
+      const name = taken?.spec.Name?.replace(/^\//, '');
+      if (taken?.spec.Id !== id || (name !== undefined && name !== container.name)) {
         throw new ContainerReplacedError();
       }
       return taken.handle;
     };
     // What this rollback was asked about. The pull and the lock take long enough
     // for an update to install something else.
-    const preparedFor = (await inspectRunning())?.spec.Id;
+    const prepared = (await inspectRunning())?.spec;
+    const preparedFor = prepared?.Id;
+    // A stale row can name an app that no longer holds the name.
+    if (prepared && preparedFor !== container.id && isAnotherApp(container, prepared)) {
+      throw new ContainerReplacedError();
+    }
     const refusal = await getDrydockPidNamespaceRefusal(dockerApi, container.name, log);
     if (refusal) {
       sendErrorResponse(res, 409, refusal.message);
@@ -290,10 +333,12 @@ async function rollbackContainer(req: Request, res: Response) {
     // Backups written before digest capture carry no imageDigest; resolve one
     // from the retained local image so a registry retag between the backup
     // and this rollback can't change what gets deployed (DR-43).
+    // Right after an update the stored row still names the previous image.
+    const imageId = prepared?.Image ?? container.image.id;
     const backupImage = await resolveRollbackImageReference(
       trigger,
       dockerApi,
-      container,
+      { ...container, image: { ...container.image, id: imageId } },
       latestBackup,
       log,
     );
@@ -336,11 +381,6 @@ async function rollbackContainer(req: Request, res: Response) {
         // Right after an update the stored row still has the removed container's
         // id. The trigger acts on the inspected one; records keep the row.
         const target = { ...container, id: currentContainerSpec.Id };
-        // A restarted owner can still be joined, so only one that is down refuses.
-        const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
-        if (outage && outage.state !== 'restarted') {
-          throw new NamespaceOwnerDownError(outage);
-        }
         undone = getUndoneVersion(container, currentContainerSpec);
 
         const sharerRecord = await recordSharedNamespaceSharers(
@@ -349,6 +389,13 @@ async function rollbackContainer(req: Request, res: Response) {
           log,
         );
         const currentContainer = await takeById(currentContainerSpec.Id);
+
+        // Read last, so one that went down meanwhile is seen. A restarted owner
+        // can still be joined, so only one that is down refuses.
+        const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
+        if (outage && outage.state !== 'restarted') {
+          throw new NamespaceOwnerDownError(outage);
+        }
 
         // Recorded like an update so container state alerts hold off while the
         // container is stopped and recreated on purpose.

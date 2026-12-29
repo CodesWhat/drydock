@@ -1425,10 +1425,14 @@ describe('ContainerUpdateExecutor', () => {
       createLog(),
     );
 
-    expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'rolled-back', {
-      reason: '',
-      lastError: '',
-    });
+    expect(persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-id' }),
+      'rolled-back',
+      {
+        reason: '',
+        lastError: '',
+      },
+    );
   });
 
   test('reconcile restores old name without restart when the old container is still running', async () => {
@@ -3743,7 +3747,7 @@ describe('ContainerUpdateExecutor', () => {
       );
 
       expect(persistRollbackState).toHaveBeenCalledWith(
-        'container-id',
+        expect.objectContaining({ id: 'container-id' }),
         'rolled-back',
         expect.objectContaining({
           reason: expect.any(String),
@@ -3862,11 +3866,15 @@ describe('ContainerUpdateExecutor', () => {
         'Health gate timed out',
       );
 
-      expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'rolled-back', {
-        reason: 'health_gate_failed',
-        lastError: 'Health gate timed out',
-        attempted: container,
-      });
+      expect(persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'container-id' }),
+        'rolled-back',
+        {
+          reason: 'health_gate_failed',
+          lastError: 'Health gate timed out',
+          attempted: container,
+        },
+      );
     });
 
     test('heartbeat emitter calls updateOperation with phase: health-gate', async () => {
@@ -3972,7 +3980,7 @@ describe('ContainerUpdateExecutor', () => {
       await executor.reconcileInProgressContainerUpdateOperation(dockerApi, container, createLog());
 
       expect(persistRollbackState).toHaveBeenCalledWith(
-        'container-id',
+        expect.objectContaining({ id: 'container-id' }),
         'rolled-back',
         expect.objectContaining({
           reason: 'start_new_failed',

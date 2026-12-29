@@ -1220,6 +1220,63 @@ describe('a chain of sharers, and sharers stopped during the update', () => {
     expect(api.restarted).toEqual(['net', 'deep', 'deeper']);
   });
 
+  // Joined after the owner had already died, so nothing recorded them.
+  const unrecorded = () => ({
+    net: sharer('net', { NetworkMode: borrowed }),
+    deep: sharer('deep', { PidMode: 'container:net' }),
+    off: sharer('off', { PidMode: 'container:net' }, killed),
+  });
+  const leftOff =
+    "off was already exited (137) and there's no record it was running, so it was left stopped";
+
+  test.each([
+    ['no record at all', undefined],
+    [
+      'no entry in the record',
+      { ownerStartedAt: BEFORE, sharers: new Map(), unrelated: new Set<string>() },
+    ],
+  ])(
+    'starts again a sharer seen running that dies with a borrower, with %s',
+    async (_n, record) => {
+      const api = createSharerApi({ [NEW_ID]: owner, ...unrecorded() });
+      const starting = createStartingRecreate(api);
+      const recreate = vi.fn(async (spec: Spec, hostConfig: unknown) => {
+        if (spec.Id === 'net') {
+          stopOwner(api, 'deep');
+        }
+        return starting(spec, hostConfig);
+      });
+
+      await expect(follow(api, recreate, record)).resolves.toEqual({
+        failures: [leftOff],
+        unchecked: [],
+      });
+
+      expect(startFlags(recreate)).toEqual({ net: false, deep: true, off: false });
+    },
+  );
+
+  test('restarts a sharer seen running that dies when a borrower is restarted', async () => {
+    const api = createSharerApi({ [OLD_ID]: restartedOwner, ...unrecorded() });
+    const inspectAndRestart = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((id: string) => {
+      const handle = inspectAndRestart(id);
+      return id === 'net'
+        ? {
+            ...handle,
+            restart: vi.fn(async () => {
+              stopOwner(api, 'deep');
+              await handle.restart();
+            }),
+          }
+        : handle;
+    });
+
+    await expect(rejoin(api)).resolves.toEqual([leftOff]);
+
+    expect(api.restarted).toEqual(['net', 'deep']);
+  });
+
   const siblings = () => ({
     a: sharer('a', { NetworkMode: borrowed }),
     b: sharer('b', { NetworkMode: borrowed }),

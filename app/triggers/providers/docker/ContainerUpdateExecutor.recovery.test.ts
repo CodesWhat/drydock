@@ -432,10 +432,14 @@ describe('recovery with both containers', () => {
         'start old-id',
       ]);
       expect(executor.sleep).toHaveBeenCalledWith(2_000);
-      expect(executor.persistRollbackState).toHaveBeenCalledWith('store-id', 'rolled-back', {
-        reason: '',
-        lastError: 'the update had already failed',
-      });
+      expect(executor.persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'store-id' }),
+        'rolled-back',
+        {
+          reason: '',
+          lastError: 'the update had already failed',
+        },
+      );
       expect(terminalPatch().lastError).toBe('the update had already failed');
       expect(executor.recordRollbackTelemetry).toHaveBeenCalledWith(
         expect.objectContaining({ outcome: 'success', reason: 'startup_reconcile_restore_old' }),
@@ -457,10 +461,14 @@ describe('recovery with both containers', () => {
 
     expectRestored(daemon);
     expect(terminalPatch()).not.toHaveProperty('lastError');
-    expect(executor.persistRollbackState).toHaveBeenCalledWith('store-id', 'rolled-back', {
-      reason: 'health_gate_failed',
-      lastError: 'unhealthy',
-    });
+    expect(executor.persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'store-id' }),
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+      },
+    );
     expect(mockAnnounceRollbackOutcome).toHaveBeenCalledWith('rolled-back', expect.any(Object));
   });
 
@@ -911,17 +919,64 @@ describe('recovery with both containers', () => {
     expectRestored(daemon);
   });
 
+  test('a poll given up on earlier that answers late does not hide the latest failure', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ state: running('starting') }));
+    let answerAbandoned!: () => void;
+    let reads = 0;
+    const real = daemon.getContainer;
+    daemon.getContainer = (ref: string) => {
+      const handle = real(ref);
+      if (ref !== 'new-id') {
+        return handle;
+      }
+      return {
+        ...handle,
+        inspect: async () => {
+          reads += 1;
+          if (reads === 1) {
+            await new Promise<void>((resolve) => {
+              answerAbandoned = resolve;
+            });
+          } else if (reads === 2) {
+            throw serverError();
+          }
+          return handle.inspect();
+        },
+      };
+    };
+    const waitForContainerHealthy = vi.fn(async (handle) => {
+      const abandoned = handle.inspect();
+      await handle.inspect().catch(() => undefined);
+      answerAbandoned();
+      await abandoned;
+      throw new Error('Health gate timed out');
+    });
+
+    const { outcome } = await reconcile(
+      daemon,
+      pendingOperation(),
+      createExecutor({ waitForContainerHealthy }),
+    );
+
+    expect(outcome).toBe('deferred');
+    expectUntouched(daemon);
+  });
+
   test('records the rollback of the container the operation was opened for', async () => {
     const attempted = { ...container, result: { tag: '1.0.1' } };
     const daemon = createDaemon(oldContainer(), replacement({ state: running('unhealthy') }));
 
     const { executor } = await reconcile(daemon, pendingOperation({ container: attempted }));
 
-    expect(executor.persistRollbackState).toHaveBeenCalledWith('store-id', 'rolled-back', {
-      reason: '',
-      lastError: 'the replacement is unhealthy',
-      attempted,
-    });
+    expect(executor.persistRollbackState).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'store-id' }),
+      'rolled-back',
+      {
+        reason: '',
+        lastError: 'the replacement is unhealthy',
+        attempted,
+      },
+    );
   });
 
   test('never removes a container that took the name while the health gate ran', async () => {

@@ -188,11 +188,15 @@ describe('requested operation bookkeeping', () => {
       rollbackReason: 'health',
       lastError: 'unhealthy',
     });
-    expect(persist).toHaveBeenCalledWith('from-operation', 'rolled-back', {
-      reason: 'health',
-      lastError: 'unhealthy',
-      attempted: expect.objectContaining({ id: 'from-container' }),
-    });
+    expect(persist).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'from-operation' }),
+      'rolled-back',
+      {
+        reason: 'health',
+        lastError: 'unhealthy',
+        attempted: expect.objectContaining({ id: 'from-container' }),
+      },
+    );
 
     persist.mockClear();
     mockGetOperationById.mockReturnValue({
@@ -204,7 +208,11 @@ describe('requested operation bookkeeping', () => {
     await expect(
       lifecycle(createTriggerContainer({ id: 'from-container' }), undefined, runtimeContext),
     ).rejects.toBe(rollbackError);
-    expect(persist).toHaveBeenCalledWith('from-container', 'rolled-back', expect.anything());
+    expect(persist).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'from-container' }),
+      'rolled-back',
+      expect.anything(),
+    );
 
     persist.mockClear();
     const reasonless = Object.assign(new Error('compose failed'), {
@@ -217,11 +225,15 @@ describe('requested operation bookkeeping', () => {
     await expect(
       lifecycle(createTriggerContainer({ id: 'from-container' }), undefined, runtimeContext),
     ).rejects.toBe(reasonless);
-    expect(persist).toHaveBeenCalledWith('from-container', 'rolled-back', {
-      reason: '',
-      lastError: 'compose failed',
-      attempted: expect.objectContaining({ id: 'from-container' }),
-    });
+    expect(persist).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'from-container' }),
+      'rolled-back',
+      {
+        reason: '',
+        lastError: 'compose failed',
+        attempted: expect.objectContaining({ id: 'from-container' }),
+      },
+    );
   });
 
   test('a failure that is not an error object is still recorded against the operation', async () => {
