@@ -145,6 +145,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - The Home Assistant "Check for updates" button reports an error when the registry check fails.
 - Gotify, ntfy, Apprise and Pushover notifications now fail when the service doesn't accept the message, for example a login page answering in place of Gotify.
 - HTTP notifications fail when a 301, 302 or 303 redirect would drop the message. Set the URL to its final address. 307 and 308 redirects still work.
+- Rocket.Chat, Gotify, Bark, Prowl, Apprise and PagerDuty notifications also fail when a redirect points to another host or from HTTPS to HTTP, so the credentials in the request aren't sent there. Set the URL to its final address, without the path Drydock adds for Rocket.Chat, Gotify, Bark and Apprise. PagerDuty's address is fixed.
+- Errors in the logs now contain only named fields: type, message, stack, code, errno, syscall, status, cause and nested errors. Other properties on an error are left out.
 - A command action that hits its timeout is reported as failed, even if the command exits with code 0 after being stopped.
 - Updates in the live demo now finish: the container moves to the new version.
 - A configured agent that can't register at startup, for example because its secret is missing, keeps its containers and their update settings. Drydock used to delete those records until the agent came back.

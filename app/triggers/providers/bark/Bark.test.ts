@@ -1,6 +1,6 @@
 import axios from 'axios';
 import joi from 'joi';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Bark from './Bark.js';
 
 vi.mock('axios');
@@ -63,7 +63,7 @@ test('trigger should post a minimal payload', async () => {
     {
       headers: { 'Content-Type': 'application/json' },
       timeout: 30000,
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: rejectCredentialRedirect,
     },
   );
 });

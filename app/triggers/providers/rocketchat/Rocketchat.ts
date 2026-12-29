@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface RocketchatMessageBody {
@@ -143,7 +143,7 @@ class Rocketchat extends Trigger<RocketchatConfiguration> {
         accept: 'application/json',
       },
       timeout: getOutboundHttpTimeoutMs(),
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: rejectCredentialRedirect,
     };
   }
 }

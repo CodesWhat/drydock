@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface BarkConfiguration extends TriggerConfiguration {
@@ -93,7 +93,7 @@ class Bark extends Trigger<BarkConfiguration> {
     const response = await axios.post(`${this.configuration.url}/push`, payload, {
       headers: { 'Content-Type': 'application/json' },
       timeout: getOutboundHttpTimeoutMs(),
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: rejectCredentialRedirect,
     });
     return response.data;
   }

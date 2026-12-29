@@ -5,6 +5,7 @@ import { getLogBufferEnabled, getLogFormat, getLogLevel } from '../configuration
 import { isObservationMode } from '../runtime/observation-mode.js';
 import { addEntry } from './buffer.js';
 import { TEXT_LOG_TIMESTAMP_TRANSLATE_TIME } from './display-timestamp.js';
+import { serializeError } from './error-serializer.js';
 import { setWarnLogger } from './warn.js';
 
 export function parseLogChunk(chunk: Buffer | string) {
@@ -54,7 +55,7 @@ function createLogStreams() {
 }
 
 const logger = pino(
-  { name: 'drydock', level: getLogLevel() },
+  { name: 'drydock', level: getLogLevel(), serializers: { err: serializeError } },
   pino.multistream(createLogStreams()),
 );
 setWarnLogger(logger);

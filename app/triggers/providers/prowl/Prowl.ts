@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
-import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 const PROWL_API_URL = 'https://api.prowlapp.com/publicapi/add';
@@ -93,7 +93,7 @@ class Prowl extends Trigger<ProwlConfiguration> {
     const response = await axios.post(this.configuration.url, params.toString(), {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       timeout: getOutboundHttpTimeoutMs(),
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: rejectCredentialRedirect,
     });
     return response.data;
   }
