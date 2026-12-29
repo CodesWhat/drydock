@@ -393,7 +393,8 @@ function snapshotRecorder(containers: () => FakeContainer[]) {
 function declarePostStart(
   trigger: any,
   docker: { containers: FakeContainer[] },
-  run: () => Promise<void> = async () => {},
+  /** Resolves false for a run the hook runner skipped. */
+  run: () => Promise<unknown> = async () => {},
 ) {
   vi.mocked(trigger.resolveComposeServiceContext).mockResolvedValue({
     composeFile: COMPOSE_FILE,
@@ -407,7 +408,7 @@ function declarePostStart(
       .getContainer(container.name)
       .inspect();
     ranOn.push(docker.containers.find(({ name }) => name === container.name)!.image);
-    await run();
+    return (await run()) ?? true;
   });
   return ranOn;
 }
@@ -421,7 +422,7 @@ async function runUpdate(
   }: {
     running?: boolean;
     fail?: 'start' | 'stop' | 'exit';
-    postStart?: () => Promise<void>;
+    postStart?: () => Promise<unknown>;
   } = {},
   runtimeContext: Record<string, unknown> = { operationId: 'op-1' },
   { queued = true } = {},
@@ -1878,7 +1879,7 @@ describe('compose post_start hooks across a restart', () => {
   const beforeStart = (snapshots: Snapshot[]) =>
     snapshots.find(({ operation }) => operation.phase === 'old-stopped')!;
 
-  async function recoverWithHooks(snapshot: Snapshot, run: () => Promise<void> = ready) {
+  async function recoverWithHooks(snapshot: Snapshot, run: () => Promise<unknown> = ready) {
     let ranOn: string[] = [];
     const recovered = await recover(snapshot, (trigger, docker) => {
       ranOn = declarePostStart(trigger, docker, run);
@@ -1896,6 +1897,162 @@ describe('compose post_start hooks across a restart', () => {
     expect((failed.error as Error).message).toBe('hook exited 1');
     expect(failed.snapshots.map(({ operation }) => operation.phase)).not.toContain('health-gate');
     expect(none.snapshots.map(({ operation }) => operation.phase)).not.toContain('health-gate');
+  });
+
+  test('does not record hooks the runner skipped', async () => {
+    const skipped = async () => false;
+
+    const { snapshots, error } = await runUpdate({ postStart: skipped });
+
+    expect(error).toBeUndefined();
+    expect(snapshots.map(({ operation }) => operation.phase)).not.toContain('health-gate');
+  });
+
+  test('recovery does not record hooks the runner skipped', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const phases = vi.spyOn(updateOperationStore, 'updateOperation');
+
+    const { operation } = await recoverWithHooks(
+      atPhase(snapshots, 'new-started'),
+      async () => false,
+    );
+
+    expect(operation).toMatchObject({ status: 'succeeded' });
+    expect(operation.lastError).toBeUndefined();
+    expect(phases.mock.calls.filter(([, patch]) => patch?.phase === 'health-gate')).toEqual([]);
+  });
+
+  /** A replacement with a healthcheck, whose reported state a hook can change. */
+  function watchReplacement(
+    trigger: any,
+    docker: ReturnType<typeof createFakeDocker>,
+    state: { health: string; restarting?: boolean; unreadable?: boolean; looks: number },
+  ) {
+    trigger.containerUpdateExecutor.hasHealthcheckConfigured = () => true;
+    const { getContainer } = docker.dockerApi;
+    docker.dockerApi.getContainer = (reference: string) => {
+      const handle = getContainer(reference);
+      return {
+        ...handle,
+        inspect: async () => {
+          if (reference === 'new-1') {
+            state.looks += 1;
+          }
+          // Both ways recovery reads the replacement: by its id and by the service's name.
+          if (state.unreadable && (reference === 'new-1' || reference === 'nginx')) {
+            throw new Error('connect ECONNREFUSED');
+          }
+          const inspection = await handle.inspect();
+          if (inspection.Id !== 'new-1') {
+            return inspection;
+          }
+          return {
+            ...inspection,
+            State: {
+              ...inspection.State,
+              Restarting: state.restarting === true,
+              Health: { Status: state.health },
+            },
+          };
+        },
+      };
+    };
+  }
+
+  test.each([
+    ['stops', 'stopped'],
+    ['restarts', 'restarting'],
+    ['turns unhealthy', 'unhealthy'],
+    ['is removed', 'gone'],
+  ])('looks again after the hooks and restores the old one when it %s', async (_when, how) => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const state = { health: 'healthy', restarting: false, looks: 0 };
+
+    const { docker, operation } = await recover(
+      atPhase(snapshots, 'new-started'),
+      (trigger, docker) => {
+        watchReplacement(trigger, docker, state);
+        declarePostStart(trigger, docker, async () => {
+          const replacement = docker.containers.find(({ id }) => id === 'new-1')!;
+          if (how === 'stopped') {
+            replacement.running = false;
+          }
+          if (how === 'restarting') {
+            state.restarting = true;
+          }
+          if (how === 'unhealthy') {
+            state.health = 'unhealthy';
+          }
+          if (how === 'gone') {
+            await docker.dockerApi.getContainer('new-1').remove({ force: true });
+          }
+        });
+      },
+    );
+
+    expect(docker.containers).toMatchObject([{ id: 'old-id', image: OLD_IMAGE, running: true }]);
+    expect(operation).toMatchObject({ status: 'rolled-back' });
+  });
+
+  test('decides nothing when the replacement cannot be read after its hooks', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const state = { health: 'healthy', unreadable: false, looks: 0 };
+
+    const { docker, operation } = await recover(
+      atPhase(snapshots, 'new-started'),
+      (trigger, docker) => {
+        watchReplacement(trigger, docker, state);
+        declarePostStart(trigger, docker, async () => {
+          state.unreadable = true;
+        });
+      },
+    );
+
+    expect(docker.containers).toHaveLength(2);
+    expect(operation).toMatchObject({ status: 'in-progress' });
+  });
+
+  test('looks at the replacement once more only when hooks were run', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const looks = async (hooks: boolean) => {
+      const state = { health: 'healthy', looks: 0 };
+      await recover(atPhase(snapshots, 'new-started'), (trigger, docker) => {
+        watchReplacement(trigger, docker, state);
+        if (hooks) {
+          declarePostStart(trigger, docker);
+        }
+      });
+      return state.looks;
+    };
+
+    const without = await looks(false);
+
+    expect(await looks(true)).toBe(without + 1);
+  });
+
+  test('runs them before watching an old container it finds already running', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    const cut = structuredClone(atPhase(snapshots, 'new-created'));
+    const old = cut.containers.find(({ image }) => image === OLD_IMAGE)!;
+    old.startedAt = new Date(Date.now() + 60_000).toISOString();
+    old.running = true;
+    let ranOn: string[] = [];
+    let sleeps = 0;
+
+    const { docker, operation } = await recover(cut, (trigger, docker) => {
+      ranOn = declarePostStart(trigger, docker);
+      // It needs its hook to stay up: the wait after the settle one is the watch.
+      trigger.containerUpdateExecutor.sleep = async () => {
+        sleeps += 1;
+        if (sleeps > 1 && ranOn.length === 0) {
+          docker.containers.find(({ id }) => id === 'old-id')!.running = false;
+        }
+      };
+    });
+
+    expect(docker.containers).toMatchObject([{ id: 'old-id', running: true }]);
+    expect(operation).toMatchObject({ status: 'rolled-back' });
+    expect(ranOn).toEqual([OLD_IMAGE]);
   });
 
   test('a record that cannot be written does not fail the update', async () => {
@@ -2139,6 +2296,7 @@ describe('compose post_start hooks across a restart', () => {
   test.each([
     ['succeeded', ready, 'health-gate'],
     ['failed', failingHook, 'new-started'],
+    ['were skipped', async () => false, 'new-started'],
   ])('a health wait after hooks that %s leaves the record of that', async (_how, run, phase) => {
     const { snapshots } = await runUpdate({ postStart: ready });
     const phases: string[] = [];

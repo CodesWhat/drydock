@@ -631,7 +631,7 @@ describe('verifyContainerStillRunning on a container that is gone', () => {
   test('fails when the first look finds no such container', async () => {
     await expect(run(vi.fn().mockRejectedValue(gone))).rejects.toThrow(
       new PostStartLivenessFailedError(
-        'Container web was removed within 2000ms of start (an AutoRemove container is removed when it exits)',
+        'Container web was removed within 2000ms of start (an AutoRemove container that exits is removed too)',
       ),
     );
   });

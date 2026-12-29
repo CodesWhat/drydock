@@ -3532,7 +3532,7 @@ class Docker<
   async resolveRecoveryPostStartHook(
     _container,
     _image: string | undefined,
-  ): Promise<(() => Promise<void>) | undefined> {
+  ): Promise<(() => Promise<boolean>) | undefined> {
     return undefined;
   }
 

@@ -294,7 +294,7 @@ describe('PostStartExecutor exec', () => {
 
     await expect(
       executor.runServicePostStartHooks({ name: 'web' }, 'svc', { post_start: 'true' }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
     expect(exec.inspect).toHaveBeenCalledOnce();
   });
 
@@ -366,7 +366,7 @@ describe('PostStartExecutor service hooks', () => {
 
     await expect(
       executor.runServicePostStartHooks({ name: 'web' }, 'svc', service as never),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     expect(dockerApi.getContainer).not.toHaveBeenCalled();
   });
 });
