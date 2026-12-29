@@ -1151,6 +1151,27 @@ describe('a chain of sharers, and sharers stopped during the update', () => {
     expect(api.restarted).toEqual(['pid', 'pidOfPid']);
   });
 
+  test('leaves a running borrower of a stopped sharer alone, but follows its volumes', async () => {
+    const api = createSharerApi({
+      [NEW_ID]: owner,
+      net: sharer('net', { NetworkMode: borrowed }, stopped),
+      app: sharer('app', { NetworkMode: 'container:net' }),
+      leaf: sharer('leaf', { PidMode: 'container:app' }),
+      vols: sharer('vols', { VolumesFrom: ['net'] }),
+    });
+    const recreate = createStartingRecreate(api);
+
+    await expect(follow(api, recreate)).resolves.toEqual({
+      failures: [
+        "Skipped app because a container it shares a namespace with isn't running",
+        'Skipped leaf because a container it shares a namespace or volumes with could not be recreated',
+      ],
+      unchecked: [],
+    });
+
+    expect(recreate.mock.calls.map(([spec]) => spec.Name.slice(1)).sort()).toEqual(['net', 'vols']);
+  });
+
   test('reports the new id of each container it recreates', async () => {
     const api = createSharerApi({
       [NEW_ID]: owner,

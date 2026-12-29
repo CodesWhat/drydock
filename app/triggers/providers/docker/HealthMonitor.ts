@@ -169,6 +169,8 @@ interface RollbackContext {
   /** The container as the update saw it, before the replacement's id replaced its own. */
   monitoredContainer: MonitoredContainer;
   signal: AbortSignal;
+  /** Cancels this monitor only, never a newer one for the same container. */
+  endMonitor: () => void;
   wasRunning: boolean;
   containerName: string;
   backupImageTag: string;
@@ -409,6 +411,8 @@ async function runRollback(context: RollbackContext): Promise<void> {
       log.info(
         `Auto-rollback of container ${containerName} skipped: it has been recreated since it was monitored`,
       );
+      // Nothing is left to watch, and an active monitor holds back autoheal.
+      context.endMonitor();
       return;
     }
     // Opened just before the container is stopped: state alerts hold off while
@@ -670,6 +674,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
         containerRef,
         monitoredContainer: container,
         signal,
+        endMonitor: () => abortController.abort(),
         wasRunning,
         containerName,
         backupImageTag,

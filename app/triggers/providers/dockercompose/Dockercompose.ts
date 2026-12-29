@@ -363,6 +363,8 @@ type ComposeRuntimeRefreshOptions = {
   runtimeContext?: ComposeRuntimeContext;
   /** The refresh is part of a rollback. */
   restoring?: boolean;
+  /** The id the caller inspected. A different container found here is left alone. */
+  expectedContainerId?: string;
   postPullHook?: (
     operationId: string,
     imageIdentity?: string,
@@ -5114,6 +5116,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       skipPull = false,
       forceRecreate = false,
       restoring,
+      expectedContainerId,
       postPullHook,
     } = options;
 
@@ -5152,6 +5155,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
     }
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    // The lookup follows replaced ids, so it can land on another update's replacement.
+    if (expectedContainerId && currentContainerSpec.Id !== expectedContainerId) {
+      throw new Error(
+        `Unable to refresh compose service ${service} from ${composeFile} because container ${container.name} has been recreated since it was inspected`,
+      );
+    }
     this.ensureComposeRuntimeState(currentContainerSpec, composeFile, service);
     const serviceShouldStart =
       shouldStart !== undefined ? shouldStart : currentContainerSpec.State.Running;
@@ -5482,6 +5491,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       skipPull: true,
       forceRecreate: true,
       restoring: true,
+      expectedContainerId: currentContainerSpec?.Id,
       // The caller names the image this recreates from, and the compose file
       // was just rewritten to it above. Without handing it to the runtime
       // refresh, that refresh re-derives its own target from the container's

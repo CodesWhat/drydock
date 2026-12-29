@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { buildContainerLockKey } from '../../../updates/update-locks.js';
 import { startHealthMonitor } from './HealthMonitor.js';
+import {
+  cancelRollbackMonitor,
+  isRollbackMonitorActive,
+  registerRollbackMonitor,
+} from './rollback-monitor-registry.js';
 
 const {
   mockInsertAudit,
@@ -434,6 +439,41 @@ describe('a container recreated while its rollback waited', () => {
       'Auto-rollback of container web skipped: it has been recreated since it was monitored',
     );
     abortController.abort();
+  });
+});
+
+describe('the monitor of a container recreated while its rollback waited', () => {
+  const ref = { name: 'web', watcher: 'local' };
+
+  test('stops counting as active', async () => {
+    const trigger = createTrigger({
+      inspectContainer: vi.fn().mockResolvedValue({ Id: 'recreated', State: { Running: true } }),
+    });
+    const { abortController } = start({ inspect: vi.fn().mockResolvedValue(UNHEALTHY), trigger });
+    registerRollbackMonitor(ref, abortController);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(abortController.signal.aborted).toBe(true);
+    expect(isRollbackMonitorActive(ref)).toBe(false);
+  });
+
+  test('leaves a newer monitor for the same container active', async () => {
+    const newer = new AbortController();
+    const trigger = createTrigger({
+      inspectContainer: vi.fn(async () => {
+        registerRollbackMonitor(ref, newer);
+        return { Id: 'recreated', State: { Running: true } };
+      }),
+    });
+    const { abortController } = start({ inspect: vi.fn().mockResolvedValue(UNHEALTHY), trigger });
+    registerRollbackMonitor(ref, abortController);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(newer.signal.aborted).toBe(false);
+    expect(isRollbackMonitorActive(ref)).toBe(true);
+    cancelRollbackMonitor(ref);
   });
 });
 

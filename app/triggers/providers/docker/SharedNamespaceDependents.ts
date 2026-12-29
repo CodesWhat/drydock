@@ -652,8 +652,12 @@ export async function recreateSharedNamespaceDependents(options: {
             ),
         }),
       );
-    } else if (!record?.sharers.has(id) && mayHaveDiedWithOwner(dependentSpec)) {
-      fail(describeLeftStopped(dependentName));
+    } else {
+      // Nothing that borrows its namespace can start against it.
+      downIds.add(id);
+      if (!record?.sharers.has(id) && mayHaveDiedWithOwner(dependentSpec)) {
+        fail(describeLeftStopped(dependentName));
+      }
     }
   }
   await Promise.all(checks.values());
