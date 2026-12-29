@@ -71,6 +71,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- `PRUNE=true` on the Docker and Docker Compose actions now removes old images. It never removed any before. After an update pulls the new image, every other unused tag of that repository is deleted from the host, except those kept as rollback backups. Nothing a running or stopped container uses is touched.
 - A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image.
 - Cancelling a Docker Compose update while its image is pulling now stops it before the container is touched, and the compose file is put back. It used to carry on and recreate the container.
 - A new version is no longer held back when you cancel its update, or when an interrupted update is restored before that version started. It was recorded as rolled back, so auto-updates skipped it.

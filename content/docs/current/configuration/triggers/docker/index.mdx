@@ -34,7 +34,7 @@ If Drydock restarts while an update is in progress, it checks the interrupted op
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | ------------------------------------------ | :--------------: | ----------------------------------------------------- | ---------------- | -------------------------- |
-| `DD_ACTION_DOCKER_{trigger_name}_PRUNE` | ⚪ | If old image versions must be pruned | `true`, `false` | `false` |
+| `DD_ACTION_DOCKER_{trigger_name}_PRUNE` | ⚪ | After pulling the new image, remove every other unused tag of the same repository from this host, including tags you pulled yourself. Keeps the current and new tags, anything a running or stopped container uses, and the versions kept as rollback backups (`BACKUPCOUNT`). Pruning is skipped in dry run or if container usage can't be checked. | `true`, `false` | `false` |
 | `DD_ACTION_DOCKER_{trigger_name}_DRYRUN` | ⚪ | When enabled, only pull the new image ahead of time | `true`, `false` | `false` |
 | `DD_ACTION_DOCKER_{trigger_name}_BACKUPCOUNT` | ⚪ | Number of image backups to retain per container | Integer | `3` |
 | `DD_ACTION_DOCKER_{trigger_name}_LIVENESSWINDOW` | ⚪ | Milliseconds to watch a recreated container that has no `HEALTHCHECK`, rolling back if it exits, is OOM-killed or restarts. `0` disables the watch | Integer | `0` |

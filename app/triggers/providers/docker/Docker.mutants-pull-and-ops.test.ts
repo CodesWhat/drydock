@@ -1,10 +1,10 @@
 import { openPullStream } from '../../../test/pull-stream.js';
 import {
   configurationValid,
-  createEchoNormalizeRegistry,
   createMockLog,
   createPruneContainer,
   createPruneDockerApi,
+  createPruneRegistry,
   docker,
   registerCommonDockerBeforeEach,
 } from './Docker.test.helpers.js';
@@ -272,13 +272,13 @@ describe('pruneImages', () => {
     const logContainer = logs();
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer(),
       logContainer,
     );
     expect(logContainer.warn).not.toHaveBeenCalled();
     expect(dockerApi.getImage).toHaveBeenCalledTimes(1);
-    expect(dockerApi.getImage).toHaveBeenCalledWith('old');
+    expect(dockerApi.getImage).toHaveBeenCalledWith('ecr.example.com/repo:0.9.0');
   });
 
   test('announces the prune and each image it removes', async () => {
@@ -290,12 +290,12 @@ describe('pruneImages', () => {
     const logContainer = logs();
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer(),
       logContainer,
     );
     expect(logContainer.info).toHaveBeenCalledWith('Pruning previous tags');
-    expect(logContainer.info).toHaveBeenCalledWith('Prune image image-to-remove');
+    expect(logContainer.info).toHaveBeenCalledWith('Prune image ecr.example.com/repo:0.9.0');
     expect(removeSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -314,12 +314,7 @@ describe('pruneImages', () => {
     );
     const logContainer = logs();
     await expect(
-      docker.pruneImages(
-        dockerApi,
-        createEchoNormalizeRegistry(),
-        createPruneContainer(),
-        logContainer,
-      ),
+      docker.pruneImages(dockerApi, createPruneRegistry(), createPruneContainer(), logContainer),
     ).resolves.toBeUndefined();
     expect(removeSpy).toHaveBeenCalledTimes(2);
     expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('image is being used'));
@@ -332,31 +327,39 @@ describe('pruneImages', () => {
     ]);
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer({
-        image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: 'stable' } },
+        image: {
+          registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+          name: 'repo',
+          tag: { value: 'stable' },
+        },
         updateKind: { kind: 'digest', localValue: 'sha256:a', remoteValue: 'sha256:b' },
       }),
       logs(),
     );
     expect(dockerApi.getImage).toHaveBeenCalledTimes(1);
-    expect(dockerApi.getImage).toHaveBeenCalledWith('older');
+    expect(dockerApi.getImage).toHaveBeenCalledWith('ecr.example.com/repo:old');
   });
 
-  test('prunes the running tag of a non-digest update when it is not the local value', async () => {
+  test('keeps the running tag of a tag update when it differs from the local value', async () => {
     const dockerApi = createPruneDockerApi([
       { Id: 'running', RepoTags: ['ecr.example.com/repo:stable'] },
     ]);
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer({
-        image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: 'stable' } },
+        image: {
+          registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+          name: 'repo',
+          tag: { value: 'stable' },
+        },
         updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
       }),
       logs(),
     );
-    expect(dockerApi.getImage).toHaveBeenCalledWith('running');
+    expect(dockerApi.getImage).not.toHaveBeenCalled();
   });
 });
 
