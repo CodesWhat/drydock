@@ -70,6 +70,35 @@ describe('getRollbackCandidateTarget', () => {
   );
 });
 
+describe('getRollbackCandidateTarget with the pulled image', () => {
+  const image = { tag: { value: '1' } };
+  const found = { tag: '2', digest: 'sha256:aa', indexDigest: 'sha256:11' };
+
+  test.each([
+    ['the pulled digest of a tag that moved', found, 'repo:2@sha256:bb', 'sha256:bb'],
+    ['the discovered digest when that was pulled', found, 'repo:2@sha256:aa', 'sha256:aa'],
+    ['the discovered digest when its list was pulled', found, 'repo:2@sha256:11', 'sha256:aa'],
+    ['the pulled digest when discovery had none', { tag: '2' }, 'repo:2@sha256:bb', 'sha256:bb'],
+    ['the discovered digest when nothing was pinned', found, 'repo:2', 'sha256:aa'],
+    ['the discovered digest when the image is unknown', found, undefined, 'sha256:aa'],
+  ])('records %s', (_name, result, pulledImage, targetDigest) => {
+    expect(getRollbackCandidateTarget({ image, result }, '3', pulledImage)).toStrictEqual({
+      targetDigest,
+      targetTag: '2',
+    });
+  });
+
+  test('records the pulled digest of a digest update', () => {
+    expect(
+      getRollbackCandidateTarget(
+        { image, result: { tag: '1', digest: 'sha256:aa' } },
+        undefined,
+        'repo:1@sha256:bb',
+      ),
+    ).toStrictEqual({ targetDigest: 'sha256:bb' });
+  });
+});
+
 describe('getRunningVersionTarget', () => {
   test('names the running version by a known digest and its tag, otherwise by tag', () => {
     const tag = { value: '2' };

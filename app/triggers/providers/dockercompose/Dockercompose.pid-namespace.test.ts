@@ -169,6 +169,117 @@ describe('a compose update that would kill a Drydock', () => {
     ]);
   });
 
+  const dependsOn = (container, ...names: string[]) =>
+    Object.assign(container, { dependsOn: names, dependsOnSource: 'label' });
+
+  const skippedFor = (blockingContainerId: string) => [
+    expect.objectContaining({
+      status: 'skipped-dependency',
+      phase: 'skipped-dependency',
+      skippedDependencyReason: 'upstream-failed',
+      blockingContainerId,
+    }),
+  ];
+
+  test('skips what depends on a refused service, directly or through others', async () => {
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+      services: {
+        nginx: { image: 'nginx:1.0.0' },
+        web: { image: 'web:1.0.0' },
+        api: { image: 'api:1.0.0' },
+        redis: { image: 'redis:1.0.0' },
+      },
+    });
+
+    await expect(
+      trigger.triggerBatch([
+        dependsOn(makeService('api'), 'web'),
+        dependsOn(makeService('web'), 'nginx'),
+        makeService('nginx'),
+        makeService('redis'),
+      ]),
+    ).resolves.toEqual([true]);
+
+    expect(helpers.composeUpdateSpy.mock.calls.map(([, service]) => service)).toEqual(['redis']);
+    const written = helpers.writeComposeFileSpy.mock.calls.map(([, text]) => String(text)).join();
+    expect(written).not.toContain('web:1.1.0');
+    expect(written).not.toContain('api:1.1.0');
+    for (const id of ['web-1', 'api-1']) {
+      expect(updateOperationStore.getOperationsByContainerId(id)).toEqual(skippedFor('nginx-1'));
+    }
+    expect(updateOperationStore.getOperationsByContainerId('nginx-1')).toEqual([
+      expect.objectContaining({ status: 'failed' }),
+    ]);
+  });
+
+  test('skips every replica of a dependent service', async () => {
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+      services: {
+        nginx: { image: 'nginx:1.0.0' },
+        web: { image: 'web:1.0.0' },
+        redis: { image: 'redis:1.0.0' },
+      },
+    });
+    const second = Object.assign(makeService('web'), { id: 'web-2', name: 'web-2' });
+
+    await trigger.triggerBatch([
+      makeService('nginx'),
+      dependsOn(makeService('web'), 'nginx'),
+      dependsOn(second, 'nginx'),
+      makeService('redis'),
+    ]);
+
+    expect(helpers.composeUpdateSpy.mock.calls.map(([, service]) => service)).toEqual(['redis']);
+    for (const id of ['web-1', 'web-2']) {
+      expect(updateOperationStore.getOperationsByContainerId(id)).toEqual(skippedFor('nginx-1'));
+    }
+  });
+
+  test('throws the refusal when everything left depends on it', async () => {
+    await expect(
+      trigger.triggerBatch([makeService('nginx'), dependsOn(makeService('redis'), 'nginx')]),
+    ).rejects.toThrow('would be killed');
+
+    expect(helpers.writeComposeFileSpy).not.toHaveBeenCalled();
+    expect(helpers.composeUpdateSpy).not.toHaveBeenCalled();
+    expect(updateOperationStore.getOperationsByContainerId('redis-1')).toEqual(
+      skippedFor('nginx-1'),
+    );
+  });
+
+  test('closes the operations a controller sent to an agent that never held them', async () => {
+    const operationIds = new Map([
+      ['nginx-1', 'op-nginx'],
+      ['web-1', 'op-web'],
+      ['redis-1', 'op-redis'],
+    ]);
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+      services: {
+        nginx: { image: 'nginx:1.0.0' },
+        web: { image: 'web:1.0.0' },
+        redis: { image: 'redis:1.0.0' },
+      },
+    });
+
+    await trigger.triggerBatch(
+      [makeService('nginx'), dependsOn(makeService('web'), 'nginx'), makeService('redis')],
+      { operationIds },
+    );
+
+    expect(updateOperationStore.getOperationById('op-nginx')).toMatchObject({
+      containerName: 'nginx',
+      status: 'failed',
+      lastError: expect.stringContaining('would be killed'),
+    });
+    expect(updateOperationStore.getOperationById('op-web')).toMatchObject({
+      containerName: 'web',
+      status: 'skipped-dependency',
+      skippedDependencyReason: 'upstream-failed',
+      blockingOperationId: 'op-nginx',
+      lastError: expect.stringMatching(/^Skipped: the update of nginx failed \(.*would be killed/),
+    });
+  });
+
   test("leaves Drydock's own self update to its helper", async () => {
     vi.spyOn(trigger, 'classifySelfUpdate').mockResolvedValue('current');
     const lifecycle = vi.spyOn(trigger, 'runContainerUpdateLifecycle').mockResolvedValue(true);

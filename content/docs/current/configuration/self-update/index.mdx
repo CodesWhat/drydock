@@ -159,7 +159,7 @@ Drydock doesn't need its own Docker socket mount for this. Through a proxy, it s
 
 ## Restart recovery
 
-For ordinary container updates, restart recovery depends on which phase was interrupted:
+For ordinary container updates, by the Docker or Docker Compose action, restart recovery depends on which phase was interrupted:
 
 | Phase at restart | Recovery action |
 | --- | --- |
@@ -181,6 +181,8 @@ If **only the old container** is left, it gets its name back and is started if i
 When the replacement is kept, containers that share its network or volumes are recreated as they would be after a normal update.
 
 A container that was stopped before the update stays stopped. An operation whose container or update action can no longer be found is marked `expired`.
+
+For a Compose service, recovery doesn't change the compose file back. If the old container is restored, the operation's last error says which file still names the new image.
 
 <Callout type="info">Self-update operations are never resumed automatically. The `queued` and `pulling` self-update phases expire at startup. Fresh in-progress self-updates outside `pulling` receive a 10-minute grace window so an already-running helper can finalize them; otherwise they expire. After the prior operation becomes terminal, the self-update must be re-triggered manually.</Callout>
 

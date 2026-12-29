@@ -527,6 +527,7 @@ const CONTAINER_UPDATE_ORCHESTRATOR_METHODS = [
   'hasHealthcheckConfigured',
   'waitForContainerHealthy',
   'bindPulledImageIdentity',
+  'describeComposeFileLeftover',
 ] as const;
 const ROLLBACK_MONITOR_ORCHESTRATOR_METHODS = ['getCurrentContainer', 'inspectContainer'] as const;
 const UPDATE_LIFECYCLE_ORCHESTRATOR_METHODS = [
@@ -849,17 +850,22 @@ class Docker<
         }
         // The store can hold a newer candidate by now than the one rolled back.
         const attempted = rollbackInfo?.attempted?.result;
-        const source =
-          attempted?.digest || attempted?.tag
-            ? rollbackInfo!.attempted!
-            : storeContainer.getContainer(target.id!);
+        const namesCandidate = Boolean(attempted?.digest || attempted?.tag);
+        const source = namesCandidate
+          ? rollbackInfo!.attempted!
+          : storeContainer.getContainer(target.id!);
         if (!source) {
           return;
         }
         // The stored row can already have the restored container's new id.
         recordUpdateRollback(target, {
           // The rollback gate compares against this on the next update attempt.
-          ...getRollbackCandidateTarget(source, undefined),
+          // A stored row can name a newer candidate than the one that was pulled.
+          ...getRollbackCandidateTarget(
+            source,
+            undefined,
+            namesCandidate ? rollbackInfo!.pulledImage : undefined,
+          ),
           reason: rollbackInfo?.reason ?? '',
           lastError: rollbackInfo?.lastError ?? '',
         });
@@ -975,7 +981,7 @@ class Docker<
         runPreRuntimeUpdateLifecycle: updateLifecycleCallbacks.runPreRuntimeUpdateLifecycle,
         performContainerUpdate: updateLifecycleCallbacks.performContainerUpdate,
         setOperationPhase: (operationId: string, phase: 'scanning' | 'sbom-generating') => {
-          updateOperationStore.updateOperation(operationId, { phase });
+          this.setOperationPhaseIfOpen(operationId, phase);
         },
       },
       postUpdate: {
@@ -3488,6 +3494,18 @@ class Docker<
     return createContainerBackupScope(container);
   }
 
+  /**
+   * A compose file this trigger changed that no longer matches a container
+   * recovery left on its old image. Only the compose trigger changes one first.
+   */
+  async describeComposeFileLeftover(
+    _container,
+    _targetImage: string | undefined,
+    _oldImage: string | undefined,
+  ): Promise<string | undefined> {
+    return undefined;
+  }
+
   async runPreRuntimeUpdateLifecycle(context, container, logContainer, _runtimeContext?: unknown) {
     const { dockerApi, registry, keepImageIds } = context;
 
@@ -3608,6 +3626,15 @@ class Docker<
     return [buildContainerLockKey(container)];
   }
 
+  /** A cancel closes an operation that is still queued; the update stops further on. */
+  setOperationPhaseIfOpen(operationId: string, phase: 'scanning' | 'sbom-generating') {
+    const status = updateOperationStore.getOperationById(operationId)?.status;
+    if (status && status !== 'queued' && status !== 'in-progress') {
+      return;
+    }
+    updateOperationStore.updateOperation(operationId, { phase });
+  }
+
   /**
    * Close the requested operation after a failed update, unless something else
    * owns closing it. The caller rethrows the error.
@@ -3654,8 +3681,11 @@ class Docker<
     // notification).
     const composeRollbackPatch = getComposeRollbackTerminalPatch(error);
     if (composeRollbackPatch) {
+      const pulledImage = (error as { composeRollbackOutcome: { attemptedImage?: string } })
+        .composeRollbackOutcome.attemptedImage;
       updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
-      if (composeRollbackPatch.status === 'rolled-back') {
+      // A cancelled update says nothing against its version.
+      if (composeRollbackPatch.status === 'rolled-back' && !operation.cancelRequested) {
         const rollbackContainerId = getRollbackStateContainerId(operation, container);
         if (rollbackContainerId) {
           const { name, watcher, agent } = container;
@@ -3666,6 +3696,7 @@ class Docker<
               reason: composeRollbackPatch.rollbackReason ?? '',
               lastError: composeRollbackPatch.lastError,
               attempted: container,
+              pulledImage,
             },
           );
         }

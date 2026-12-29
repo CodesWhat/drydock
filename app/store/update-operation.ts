@@ -57,6 +57,8 @@ interface UpdateOperationBase {
   tempName?: string;
   oldContainerWasRunning?: boolean;
   oldContainerStopped?: boolean;
+  /** Recovery saw that the replacement it is about to remove was never started. */
+  replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
   watcher?: string;
@@ -212,6 +214,7 @@ type MutableUpdateOperationFields = Pick<
   | 'tempName'
   | 'oldContainerWasRunning'
   | 'oldContainerStopped'
+  | 'replacementNeverStarted'
   | 'newContainerId'
   | 'agent'
   | 'watcher'
@@ -242,6 +245,7 @@ interface InsertUpdateOperationInput
   tempName?: string;
   oldContainerWasRunning?: boolean;
   oldContainerStopped?: boolean;
+  replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
   watcher?: string;
@@ -394,6 +398,7 @@ const UPDATE_OPERATION_COLUMNS = [
   'cancel_requested',
   'old_container_was_running',
   'old_container_stopped',
+  'replacement_never_started',
   'helper_lifecycle_owner',
   'finalize_secret_hash',
   'created_at',
@@ -550,6 +555,7 @@ function operationToRow(op: UpdateOperation): UpdateOperationRow {
     cancel_requested: toStoredBoolean(op.cancelRequested) ?? 0,
     old_container_was_running: toStoredBoolean(op.oldContainerWasRunning),
     old_container_stopped: toStoredBoolean(op.oldContainerStopped),
+    replacement_never_started: toStoredBoolean(op.replacementNeverStarted),
     helper_lifecycle_owner: op.helperLifecycleOwner ?? null,
     finalize_secret_hash: op.finalizeSecretHash ?? null,
     created_at: op.createdAt,
@@ -593,6 +599,7 @@ function rowToOperation(row: Row): UpdateOperation {
     cancelRequested: optionalBoolean(typedRow.cancel_requested) ?? false,
     oldContainerWasRunning: optionalBoolean(typedRow.old_container_was_running),
     oldContainerStopped: optionalBoolean(typedRow.old_container_stopped),
+    replacementNeverStarted: optionalBoolean(typedRow.replacement_never_started),
     helperLifecycleOwner: optionalString(typedRow.helper_lifecycle_owner),
     finalizeSecretHash: optionalString(typedRow.finalize_secret_hash),
     createdAt: String(typedRow.created_at),
@@ -1464,6 +1471,7 @@ export function reopenTerminalOperation(
     queueTotal: undefined,
     tempName: undefined,
     oldContainerStopped: undefined,
+    replacementNeverStarted: undefined,
     ...patch,
     phase: resolvedPhase,
     completedAt: undefined,

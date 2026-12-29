@@ -812,11 +812,16 @@ describe('Dockercompose mutation hardening: batch entry points and update orches
       },
     );
 
-    test('skips an operation the store no longer holds or that already finished', () => {
+    test('files an operation the store does not hold under its id and skips a finished one', () => {
       const getSpy = vi.spyOn(updateOperationStore, 'getOperationById');
       getSpy.mockReturnValueOnce(undefined).mockReturnValueOnce({ status: 'succeeded' } as never);
+      const insertSpy = vi
+        .spyOn(updateOperationStore, 'insertOperation')
+        .mockReturnValue({ id: 'op-1' } as never);
       trigger.terminalizeComposeFileOncePreflightOperations(mappings(), runtimeContext, null);
-      expect(terminalSpy.mock.calls.map(([id]) => id)).toEqual(['op-3']);
+      expect(insertSpy).toHaveBeenCalledTimes(1);
+      expect(insertSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'op-1' }));
+      expect(terminalSpy.mock.calls.map(([id]) => id)).toEqual(['op-1', 'op-3']);
     });
 
     test('inserts an operation row for a mapping that has no requested operation', () => {

@@ -1404,7 +1404,7 @@ describe('ContainerUpdateExecutor', () => {
       oldName: 'web',
       tempName: 'web-old-1',
       oldContainerWasRunning: false,
-      oldContainerStopped: false,
+      oldContainerStopped: true,
       fromVersion: '1.0.0',
       toVersion: '1.0.1',
     };
@@ -2769,6 +2769,9 @@ describe('ContainerUpdateExecutor', () => {
       status: 'failed',
       phase: 'queued',
       lastError: 'Marked failed after exceeding active update TTL',
+      batchId: 'batch-1',
+      queuePosition: 2,
+      queueTotal: 3,
     };
     mockGetOperationById.mockImplementation(() => existingOperation);
     mockReopenTerminalOperation.mockImplementation((_id, patch) => {
@@ -2796,6 +2799,9 @@ describe('ContainerUpdateExecutor', () => {
       expect.objectContaining({
         status: 'in-progress',
         phase: 'pulling',
+        batchId: 'batch-1',
+        queuePosition: 2,
+        queueTotal: 3,
       }),
     );
     expect(mockUpdateOperation).toHaveBeenCalledWith(
@@ -3395,9 +3401,11 @@ describe('ContainerUpdateExecutor', () => {
       .mockReturnValueOnce(true)
       .mockReturnValue(false);
 
+    const persistRollbackState = vi.fn();
     const executor = createExecutor({
       createContainer: vi.fn().mockResolvedValue(context.newContainer),
       hasHealthcheckConfigured: vi.fn(() => false),
+      persistRollbackState,
     });
 
     await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
@@ -3419,6 +3427,39 @@ describe('ContainerUpdateExecutor', () => {
         rollbackReason: 'cancelled',
       }),
     );
+    // The operator stopped it, so the version did nothing wrong.
+    expect(persistRollbackState).not.toHaveBeenCalled();
+  });
+
+  test('does not hold back a version when the cancel came too late to stop the failure', async () => {
+    const context = createContext({
+      currentContainerSpec: createCurrentContainerSpec({
+        State: { Running: true },
+        HostConfig: { AutoRemove: false },
+      }),
+    });
+    let cancelRequested = false;
+    mockIsOperationCancelRequested.mockImplementation(() => cancelRequested);
+    const persistRollbackState = vi.fn();
+    const executor = createExecutor({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      startContainer: vi.fn(async () => {
+        cancelRequested = true;
+        throw new Error('port is already allocated');
+      }),
+      hasHealthcheckConfigured: vi.fn(() => false),
+      persistRollbackState,
+    });
+
+    await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
+      'port is already allocated',
+    );
+
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'op-1',
+      expect.objectContaining({ status: 'rolled-back', rollbackReason: 'start_new_failed' }),
+    );
+    expect(persistRollbackState).not.toHaveBeenCalled();
   });
 
   test('execute rolls back with rollbackReason cancelled when cancel detected before runReplacementContainerTransition', async () => {
@@ -3778,6 +3819,26 @@ describe('ContainerUpdateExecutor', () => {
       );
     });
 
+    test('hands persistRollbackState the image that was pulled and pinned', async () => {
+      const persistRollbackState = vi.fn();
+      const pinned = 'ghcr.io/acme/web:1.0.1@sha256:abc';
+      const executor = createExecutor({
+        createContainer: vi.fn().mockRejectedValue(new Error('start failed')),
+        bindPulledImageIdentity: vi.fn().mockResolvedValue({ imageIdentity: pinned }),
+        persistRollbackState,
+      });
+
+      await expect(
+        executor.execute(createContext(), createContainer(), createLog()),
+      ).rejects.toThrow('start failed');
+
+      expect(persistRollbackState).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'container-id' }),
+        'rolled-back',
+        expect.objectContaining({ pulledImage: pinned }),
+      );
+    });
+
     test('persistRollbackState is optional — execute works without it', async () => {
       const context = createContext();
       // No persistRollbackState provided
@@ -3873,6 +3934,7 @@ describe('ContainerUpdateExecutor', () => {
           reason: 'health_gate_failed',
           lastError: 'Health gate timed out',
           attempted: container,
+          pulledImage: 'ghcr.io/acme/web:1.0.1',
         },
       );
     });
@@ -3939,7 +4001,7 @@ describe('ContainerUpdateExecutor', () => {
         oldName: 'web',
         tempName: 'web-old-12345',
         oldContainerWasRunning: false,
-        oldContainerStopped: false,
+        oldContainerStopped: true,
         rollbackReason: 'start_new_failed',
         lastError: 'container exited with code 1',
       };
@@ -4080,6 +4142,32 @@ describe('ContainerUpdateExecutor', () => {
           lastError: 'runtime config exploded',
         }),
       );
+    });
+
+    test('leaves the operation open when a rename cannot be settled', async () => {
+      const context = createContext();
+      const lost = new Error('socket hang up');
+      let name = 'web';
+      context.currentContainer.rename = vi.fn(async (options: { name: string }) => {
+        if (name !== 'web') {
+          throw new Error('daemon is busy');
+        }
+        name = options.name;
+        throw lost;
+      });
+      context.currentContainer.inspect = vi.fn(async () => ({ Name: `/${name}` }));
+      let phase: string | undefined;
+      mockUpdateOperation.mockImplementation((_id, patch) => {
+        phase = patch.phase ?? phase;
+      });
+      mockGetOperationById.mockImplementation(() => (phase ? { phase } : undefined));
+      const scheduleDeferredReconciliation = vi.fn();
+      const executor = createExecutor({ scheduleDeferredReconciliation });
+
+      await expect(executor.execute(context, createContainer(), createLog())).rejects.toBe(lost);
+
+      expect(scheduleDeferredReconciliation).toHaveBeenCalledWith('web', 'op-1', 10_000);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
     });
 
     test('operation is marked terminal (failed) when currentContainer.rename throws in post-pull tail', async () => {

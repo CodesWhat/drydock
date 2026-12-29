@@ -1183,3 +1183,9 @@ test('getSecurityGate should keep a waiting update operation alive through the s
 
   expect(updateOperationStore.refreshActiveOperation).toHaveBeenCalledWith('op-1');
 });
+
+test('describeComposeFileLeftover should have nothing to report without a compose file', async () => {
+  await expect(
+    docker.describeComposeFileLeftover({ name: 'nginx' }, 'nginx:2', 'nginx:1'),
+  ).resolves.toBeUndefined();
+});

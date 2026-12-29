@@ -75,9 +75,19 @@ const BACKUP = {
  * `createContainer` makes, which only runs once `start()` was called on it.
  */
 function createDockerApi(
-  options: { startWorks?: boolean; replacementRunning?: boolean; unhealthy?: boolean } = {},
+  options: {
+    startWorks?: boolean;
+    replacementRunning?: boolean;
+    unhealthy?: boolean;
+    image?: string;
+  } = {},
 ) {
-  const { startWorks = true, replacementRunning = false, unhealthy = false } = options;
+  const {
+    startWorks = true,
+    replacementRunning = false,
+    unhealthy = false,
+    image = 'library/nginx:2.0.0',
+  } = options;
   const state = {
     current: { id: 'replacement-1', running: replacementRunning, removed: false },
     created: undefined as undefined | { id: string; running: boolean },
@@ -97,7 +107,7 @@ function createDockerApi(
         ExitCode: 1,
         ...(unhealthy && entry === state.current ? { Health: { Status: 'unhealthy' } } : {}),
       },
-      Config: { Image: 'library/nginx:2.0.0', Labels: {} },
+      Config: { Image: image, Labels: {} },
       HostConfig: {},
       NetworkSettings: { Networks: {} },
       Mounts: [],
@@ -359,6 +369,24 @@ describe('rollbacks record updateRollback so the eligibility gate blocks the can
       { triggers: undefined, getActiveOperation: () => undefined, now: Date.now() },
     );
     expect(eligibility.blockers.map((b) => b.reason)).toContain('last-update-rolled-back');
+    controller.abort();
+  });
+});
+
+describe('a rollback of a replacement pinned to what was pulled', () => {
+  test('records the pulled digest, not the one found at discovery', async () => {
+    const log = createLog();
+    const { dockerApi } = createDockerApi({
+      image: 'library/nginx:2.0.0@sha256:0ddba11',
+    });
+    const controller = arm(dockerApi, createRealDocker(log), log);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mockUpdateContainer.mock.calls[0][0].updateRollback).toMatchObject({
+      targetDigest: 'sha256:0ddba11',
+      targetTag: '2.0.0',
+    });
     controller.abort();
   });
 });
