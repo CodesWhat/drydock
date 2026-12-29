@@ -1,9 +1,9 @@
 import {
   configurationValid,
-  createEchoNormalizeRegistry,
   createMockLog,
   createPruneContainer,
   createPruneDockerApi,
+  createPruneRegistry,
   docker,
   getDockerTestMocks,
   registerCommonDockerBeforeEach,
@@ -414,19 +414,19 @@ describe('pruneImages', () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     const dockerApi = createPruneDockerApi(
       [
-        { Id: IMAGE, RepoTags: ['repo:built'] },
-        { Id: 'sha256:stale', RepoTags: ['repo:stale'] },
+        { Id: IMAGE, RepoTags: ['ecr.example.com/repo:built'] },
+        { Id: 'sha256:stale', RepoTags: ['ecr.example.com/repo:stale'] },
       ],
       remove,
     );
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer(),
       createMockLog('info', 'warn'),
       [IMAGE],
     );
 
-    expect(dockerApi.getImage).toHaveBeenCalledExactlyOnceWith('sha256:stale');
+    expect(dockerApi.getImage).toHaveBeenCalledExactlyOnceWith('ecr.example.com/repo:stale');
   });
 });

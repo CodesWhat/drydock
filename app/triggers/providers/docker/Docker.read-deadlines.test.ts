@@ -256,6 +256,22 @@ describe('reads of an ordinary update', () => {
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(`Image listing ${STALLED}`));
   });
 
+  test('a stalled container listing skips pruning and lets the update go on', async () => {
+    const log = logger();
+    const api = {
+      listImages: vi.fn().mockResolvedValue([]),
+      listContainers: stalled,
+      getImage: vi.fn(),
+    };
+    const pruned = docker.pruneImages(api, {}, createTriggerContainer(), log);
+
+    await expect(settleAfter(pruned)).resolves.toBeUndefined();
+    expect(api.getImage).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`Container listing for image pruning ${STALLED}`),
+    );
+  });
+
   test('a stalled presence check for a backup tag does not fall through to a pull', async () => {
     const pull = vi.spyOn(docker, 'pullImage');
 

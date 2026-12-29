@@ -1,10 +1,11 @@
 import log from '../../../log/index.js';
+import Hub from '../../../registries/providers/hub/Hub.js';
 import {
   configurationValid,
-  createEchoNormalizeRegistry,
   createMockLog,
   createPruneContainer,
   createPruneDockerApi,
+  createPruneRegistry,
   createSbomResult,
   createSecurityConfiguration,
   createSecurityScanResult,
@@ -545,7 +546,11 @@ describe('pruneImages exclusion filters', () => {
         { Id: 'image-other', RepoTags: ['ecr.example.com/repo:other-tag'] },
       ],
       container: createPruneContainer({
-        image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: 'nginx-prod' } },
+        image: {
+          registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+          name: 'repo',
+          tag: { value: 'nginx-prod' },
+        },
         updateKind: {
           kind: 'digest',
           localValue: 'sha256:olddigest',
@@ -553,22 +558,22 @@ describe('pruneImages exclusion filters', () => {
         },
       }),
       expectedGetImageCalls: 1,
-      expectedGetImageArgs: ['image-other'],
+      expectedGetImageArgs: ['ecr.example.com/repo:other-tag'],
     },
     {
-      scenario: 'should not exclude current tag when updateKind is tag',
+      scenario: 'should exclude the current tag when updateKind is tag',
       images: [
         { Id: 'image-current', RepoTags: ['ecr.example.com/repo:1.0.0'] },
         { Id: 'image-other', RepoTags: ['ecr.example.com/repo:0.9.0'] },
       ],
       container: createPruneContainer(),
       expectedGetImageCalls: 1,
-      expectedGetImageArgs: ['image-other'],
+      expectedGetImageArgs: ['ecr.example.com/repo:0.9.0'],
     },
   ])('$scenario', async ({ images, container, expectedGetImageCalls, expectedGetImageArgs }) => {
     const mockDockerApi = createPruneDockerApi(images);
 
-    await docker.pruneImages(mockDockerApi, createEchoNormalizeRegistry(), container, log);
+    await docker.pruneImages(mockDockerApi, createPruneRegistry(), container, log);
 
     expect(mockDockerApi.getImage).toHaveBeenCalledTimes(expectedGetImageCalls);
     for (const arg of expectedGetImageArgs) {
@@ -581,28 +586,20 @@ describe('pruneImages should not prune excluded images', () => {
   test.each([
     {
       scenario: 'images from different registries',
-      images: [{ Id: 'image-diff-registry', RepoTags: ['other-registry.com/repo:1.0.0'] }],
-      registryName: 'other-reg',
+      images: [{ Id: 'image-diff-registry', RepoTags: ['other-registry.com/repo:0.9.0'] }],
     },
     {
       scenario: 'images with different names',
       images: [{ Id: 'image-diff-name', RepoTags: ['ecr.example.com/other-repo:0.9.0'] }],
-      registryName: 'ecr',
     },
     {
       scenario: 'images matching remoteValue',
       images: [{ Id: 'image-remote', RepoTags: ['ecr.example.com/repo:2.0.0'] }],
-      registryName: 'ecr',
     },
-  ])('$scenario', async ({ images, registryName }) => {
+  ])('$scenario', async ({ images }) => {
     const mockDockerApi = createPruneDockerApi(images);
 
-    await docker.pruneImages(
-      mockDockerApi,
-      createEchoNormalizeRegistry(registryName),
-      createPruneContainer(),
-      log,
-    );
+    await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
     expect(mockDockerApi.getImage).not.toHaveBeenCalled();
   });
@@ -628,12 +625,7 @@ describe('pruneImages edge cases', () => {
   ])('$scenario', async ({ images }) => {
     const mockDockerApi = createPruneDockerApi(images);
 
-    await docker.pruneImages(
-      mockDockerApi,
-      { normalizeImage: vi.fn() },
-      createPruneContainer(),
-      log,
-    );
+    await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
     expect(mockDockerApi.getImage).not.toHaveBeenCalled();
   });
@@ -649,29 +641,21 @@ describe('pruneImages edge cases', () => {
     expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('list failed'));
   });
 
-  test('should normalize listed images when parser returns no domain', async () => {
+  test('prunes a short Hub tag when the deployment image has a domain', async () => {
     const mockDockerApi = createPruneDockerApi([
       { Id: 'image-no-domain', RepoTags: ['repo:0.9.0'] },
     ]);
-    const normalizeImage = vi.fn((img) => ({
-      ...img,
-      registry: { name: 'ecr', url: img.registry.url || '' },
-      name: img.name,
-      tag: { value: img.tag.value },
-    }));
+    const container = createPruneContainer({
+      image: {
+        registry: { name: 'hub.public', url: 'docker.io' },
+        name: 'library/repo',
+        tag: { value: '1.0.0' },
+      },
+    });
 
-    await docker.pruneImages(
-      mockDockerApi,
-      { normalizeImage },
-      createPruneContainer(),
-      createMockLog('info', 'warn'),
-    );
+    await docker.pruneImages(mockDockerApi, new Hub(), container, log);
 
-    expect(normalizeImage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        registry: expect.objectContaining({ url: '' }),
-      }),
-    );
+    expect(mockDockerApi.getImage).toHaveBeenCalledExactlyOnceWith('repo:0.9.0');
   });
 });
 
@@ -683,7 +667,7 @@ test('pruneImages should exclude images with different names', async () => {
   ]);
   const containerTagUpdate = createPruneContainer();
 
-  await docker.pruneImages(mockDockerApi, createEchoNormalizeRegistry(), containerTagUpdate, log);
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), containerTagUpdate, log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -694,7 +678,7 @@ test('pruneImages should exclude candidate image (remoteValue)', async () => {
   ]);
   const containerTagUpdate = createPruneContainer();
 
-  await docker.pruneImages(mockDockerApi, createEchoNormalizeRegistry(), containerTagUpdate, log);
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), containerTagUpdate, log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -705,7 +689,7 @@ test('pruneImages should exclude images without RepoTags', async () => {
     { Id: 'image-null-tags' },
   ]);
 
-  await docker.pruneImages(mockDockerApi, { normalizeImage: vi.fn() }, createPruneContainer(), log);
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -715,12 +699,7 @@ test('pruneImages should exclude images with different registry', async () => {
     { Id: 'image-diff-registry', RepoTags: ['other-registry.io/repo:0.8.0'] },
   ]);
 
-  await docker.pruneImages(
-    mockDockerApi,
-    createEchoNormalizeRegistry('other-registry'),
-    createPruneContainer(),
-    log,
-  );
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
