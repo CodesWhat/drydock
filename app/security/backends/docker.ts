@@ -759,7 +759,8 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     timeoutMs: number,
   ): Promise<void> {
     try {
-      await options.client.getImage(image).inspect();
+      // Only a missing image is pulled. A stalled inspect rejects as a 504.
+      await readWithDeadline(options.client.getImage(image).inspect(), `Inspect of image ${image}`);
     } catch (error: unknown) {
       if ((error as { statusCode?: unknown })?.statusCode !== 404) {
         throw error;

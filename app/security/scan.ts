@@ -2112,6 +2112,10 @@ function setDigestScanCacheEntry(
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
+  // Nothing says which database took this verdict, so it must never answer for a later scan.
+  if (isDatabaseFreshnessUnknown(assetUpdatedAt)) {
+    return;
+  }
   digestScanCache.set(digest, {
     digest,
     scanResult,
@@ -2144,6 +2148,21 @@ export function updateDigestScanCache(
   assetUpdatedAt: string,
 ): void {
   setDigestScanCacheEntry(digest, { ...scanResult, imageDigest: digest }, assetUpdatedAt);
+}
+
+/**
+ * A worker-backed scanner's assets always give a fingerprint, so an empty one means the engine
+ * could not be asked just now. A command that reports no database version never has one, and
+ * its verdicts are cached without it.
+ */
+function isDatabaseFreshnessUnknown(assetUpdatedAt: string): boolean {
+  if (assetUpdatedAt !== '') {
+    return false;
+  }
+  const configuration = getSecurityConfiguration();
+  return getScanProviders(configuration.scanner).some(
+    (provider) => !usesLocalCommand(provider, configuration),
+  );
 }
 
 function getScannerFingerprint(assetUpdatedAt: string): string {
