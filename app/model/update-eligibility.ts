@@ -469,24 +469,26 @@ export function computeUpdateEligibility(
   // container was rolled back and the candidate image target is unchanged. This prevents
   // the user from immediately re-triggering the same broken update.
   //
-  // The block is scoped to the strongest candidate identity available: digest
-  // when present, otherwise tag. A different candidate target (e.g. a newer
-  // release) is never blocked. The operator can also opt out via
+  // The record names the undone version by digest, or by tag when it had no
+  // usable digest; a tag only matches a tag update, so a rolled-back `latest`
+  // doesn't block every later digest. A different candidate target (e.g. a
+  // newer release) is never blocked. The operator can also opt out via
   // dd.update.rollback-gate=off.
   if (container.updateRollback) {
+    const { targetDigest } = container.updateRollback;
+    const { result, image } = container;
     // Stryker disable next-line OptionalChaining: `result` is always defined past the `hasRawTagOrDigestUpdate` early return.
-    const candidateTarget = container.result?.digest ?? container.result?.tag;
+    const candidateTarget = result?.digest ?? result?.tag;
+    const rolledBackCandidate =
+      targetDigest === candidateTarget ||
+      targetDigest === result?.indexDigest ||
+      (targetDigest === result?.tag && result?.tag !== image?.tag?.value);
     const rollbackGateLabelRaw = container.labels?.['dd.update.rollback-gate'];
     const rollbackGateOff =
       typeof rollbackGateLabelRaw === 'string' &&
       rollbackGateLabelRaw.trim().toLowerCase() === 'off';
 
-    if (
-      !rollbackGateOff &&
-      // Stryker disable next-line ConditionalExpression: a candidate that passed `hasRawTagOrDigestUpdate` always carries a tag or digest, so `candidateTarget` is never undefined here.
-      candidateTarget !== undefined &&
-      candidateTarget === container.updateRollback.targetDigest
-    ) {
+    if (!rollbackGateOff && rolledBackCandidate) {
       blockers.push(
         makeBlocker({
           reason: 'last-update-rolled-back',

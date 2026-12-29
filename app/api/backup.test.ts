@@ -1005,7 +1005,11 @@ describe('Backup Router', () => {
         id: 'c1',
         name: 'nginx-safety',
         watcher: 'local',
-        image: { registry: { name: 'hub' }, tag: { value: '2.0.0' } },
+        image: {
+          registry: { name: 'hub' },
+          tag: { value: '2.0.0' },
+          digest: { watch: true, value: 'sha256:bad' },
+        },
         result: { tag: '2.0.0', digest: 'sha256:bad' },
       };
       const latestBackup = {
@@ -1099,9 +1103,38 @@ describe('Backup Router', () => {
         );
       });
 
-      test('falls back to the running tag when the container carries no registry result', async () => {
+      test.each([
+        ['its digest with digest watch', true, 'sha256:bad'],
+        ['its tag without digest watch', false, '2.0.0'],
+      ])(
+        'records the undone version, not a newer pending one, by %s',
+        async (_l, watch, target) => {
+          setup();
+          mockGetContainer.mockReturnValue({
+            ...container,
+            image: { ...container.image, digest: { watch, value: 'sha256:bad' } },
+            result: { tag: '3.0.0', digest: 'sha256:newer' },
+          });
+          await getHandler('post', '/:id/rollback')(
+            createMockRequest({ params: { id: 'c1' } }),
+            createMockResponse(),
+          );
+
+          expect(mockUpdateContainer).toHaveBeenCalledWith(
+            expect.objectContaining({
+              updateRollback: expect.objectContaining({ targetDigest: target }),
+            }),
+          );
+        },
+      );
+
+      test('falls back to the running tag when the container carries no digest', async () => {
         setup();
-        mockGetContainer.mockReturnValue({ ...container, result: undefined });
+        mockGetContainer.mockReturnValue({
+          ...container,
+          image: { ...container.image, digest: { watch: true } },
+          result: undefined,
+        });
         await getHandler('post', '/:id/rollback')(
           createMockRequest({ params: { id: 'c1' } }),
           createMockResponse(),

@@ -43,6 +43,7 @@ import Docker, {
 } from '../docker/Docker.js';
 import { isDockerReadTimeout, readWithDeadline } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
+import { clearUpdateRollback } from '../docker/rollback-state.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
@@ -2477,6 +2478,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     if (this.configuration.dryrun) {
       this.markRequestedOperationDryRun(container, runtimeContext);
+    } else {
+      clearUpdateRollback(container);
     }
     return !this.configuration.dryrun;
   }

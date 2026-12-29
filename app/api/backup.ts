@@ -17,7 +17,7 @@ import {
   startRollbackOperation,
 } from '../triggers/providers/docker/rollback-operation.js';
 import {
-  getRollbackCandidateTarget,
+  getRunningVersionTarget,
   recordUpdateRollback,
 } from '../triggers/providers/docker/rollback-state.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
@@ -287,11 +287,11 @@ async function rollbackContainer(req: Request, res: Response) {
     }
     finishRollbackOperation(operationId, {});
 
-    // The gate blocks re-applying the candidate this rollback undid, the same
-    // as an in-update rollback does. The container being rolled back is the
-    // one running that candidate.
+    // The gate blocks re-applying the version this rollback undid, the same as an
+    // in-update rollback does. That is the version that was running, not a newer
+    // one that may be pending.
     recordUpdateRollback(container, {
-      targetDigest: getRollbackCandidateTarget(container, container.image.tag?.value),
+      targetDigest: getRunningVersionTarget(container),
       reason: 'manual-rollback',
     });
 

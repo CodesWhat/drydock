@@ -803,9 +803,13 @@ class SecurityGate {
       return;
     }
 
+    const scanNeeded =
+      scanResult.relativeGate?.reason === 'current-scan-unavailable'
+        ? '. The relative gate had no current scan of the running image to compare with. Run a security scan on this container, then update again.'
+        : '';
     throw this.createSecurityFailure(
       'security-scan-blocked',
-      `Security scan blocked update (${scanResult.blockingCount} vulnerabilities matched block severities: ${scanResult.blockSeverities.join(', ')}). Summary: ${details}`,
+      `Security scan blocked update (${scanResult.blockingCount} vulnerabilities matched block severities: ${scanResult.blockSeverities.join(', ')}). Summary: ${details}${scanNeeded}`,
     );
   }
 
