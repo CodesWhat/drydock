@@ -216,6 +216,31 @@ test('validateConfiguration should accept topics, priorities and actions', async
   expect(ntfy.validateConfiguration(configuration)).toStrictEqual(configuration);
 });
 
+test.each([
+  'updateavailable',
+  'updateapplied',
+  'updatefailed',
+  'securityalert',
+  'containerunhealthy',
+  'maturitycleared',
+  'agentdisconnect',
+  'agentreconnect',
+  'gputhreshold',
+])('validateConfiguration should accept a per-event topic and priority for %s', async (event) => {
+  const configuration = {
+    ...configurationValid,
+    topics: { [event]: 'alerts' },
+    priorities: { [event]: 5 },
+  };
+  expect(ntfy.validateConfiguration(configuration)).toStrictEqual(configuration);
+});
+
+test('validateConfiguration should reject an unknown event key', async () => {
+  expect(() => {
+    ntfy.validateConfiguration({ ...configurationValid, topics: { nosuchevent: 'alerts' } });
+  }).toThrowError(joi.ValidationError);
+});
+
 test('validateConfiguration should reject a fourth action', async () => {
   const configuration = {
     ...configurationValid,
