@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface ZulipConfiguration extends TriggerConfiguration {
@@ -71,6 +72,7 @@ class Zulip extends Trigger<ZulipConfiguration> {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         timeout: getOutboundHttpTimeoutMs(),
+        beforeRedirect: rejectBodyDroppingRedirect,
       },
     );
     return response.data;

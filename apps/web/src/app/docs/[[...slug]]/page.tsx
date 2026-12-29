@@ -5,11 +5,12 @@ import type { StaticImageData } from "next/image";
 import NextImage from "next/image";
 import { notFound } from "next/navigation";
 import type React from "react";
+import { docsMdxHeadings, tocLabel } from "@/components/docs-mdx-headings";
+import { docsMdxScrollRegions } from "@/components/docs-mdx-scroll";
 import { JsonLd } from "@/components/json-ld";
 import {
   BASE_URL,
   DOCS_ROOT,
-  DOCS_VERSION,
   isPreReleaseDocsLine,
   SITE_CONFIG,
   STABLE_DOCS_ROOT,
@@ -61,7 +62,6 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
     title: data.title,
     description: data.description,
     version: versionSlug,
-    archived: versionSlug !== DOCS_VERSION,
     crumbs,
   });
 
@@ -71,8 +71,14 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
   const stableHref = stableCounterpart?.url ?? STABLE_DOCS_ROOT;
 
   return (
-    <DocsPage toc={data.toc} full={data.full}>
+    <DocsPage
+      toc={data.toc.map((item) => ({ ...item, title: tocLabel(item.title) }))}
+      full={data.full}
+    >
       <JsonLd data={docsJsonLd} />
+      {rest.length === 0 && (
+        <p className="text-sm font-medium">Drydock {versionSlug} documentation</p>
+      )}
       <DocsTitle>{data.title}</DocsTitle>
       <DocsDescription>{data.description}</DocsDescription>
       {isPreReleaseDocsLine(versionSlug) && (
@@ -86,7 +92,14 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
         </Callout>
       )}
       <DocsBody>
-        <MDX components={{ ...defaultMdxComponents, img: MdxImage }} />
+        <MDX
+          components={{
+            ...defaultMdxComponents,
+            ...docsMdxHeadings,
+            ...docsMdxScrollRegions,
+            img: MdxImage,
+          }}
+        />
       </DocsBody>
     </DocsPage>
   );

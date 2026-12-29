@@ -63,6 +63,16 @@ export const notificationRules: NotificationRule[] = [
     templates: {},
   },
   {
+    id: 'gpu-threshold',
+    name: 'GPU Threshold',
+    description: 'When a GPU stays over a limit or stops being monitored, and when it recovers',
+    enabled: false,
+    triggers: [],
+    bellEnabled: false,
+    bellThreshold: 'all',
+    templates: {},
+  },
+  {
     id: 'container-unhealthy',
     name: 'Container Unhealthy',
     description: "When a container's Docker health check enters the unhealthy state",

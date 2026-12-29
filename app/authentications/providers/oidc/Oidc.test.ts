@@ -25,6 +25,12 @@ vi.mock('../../../store/totp.js', () => ({
   hasEnrolledUsername: vi.fn(() => false),
 }));
 
+const { mockLinkOidcIdentity } = vi.hoisted(() => ({ mockLinkOidcIdentity: vi.fn() }));
+
+vi.mock('../../../store/oidc-identity.js', () => ({
+  linkOidcIdentity: mockLinkOidcIdentity,
+}));
+
 vi.mock('../../../prometheus/auth.js', () => ({
   recordAuthLogin: mockRecordAuthLogin,
   observeAuthLoginDuration: mockObserveAuthLoginDuration,
@@ -52,6 +58,7 @@ vi.mock('undici', async (importOriginal) => {
   };
 });
 
+import { ExpiringKeySet, hashIdpValue, subjectLogoutKey } from './backchannel-logout.js';
 import Oidc from './Oidc.js';
 import { OIDC_DEFAULT_ROLE_VALUES } from './role-mapping.js';
 
@@ -126,11 +133,21 @@ function failSessionPersistence(session: any, message: string) {
   });
 }
 
+/** What a login with a `sub` of sub-1 records beside the user: the subject, issuer and client. */
+const recordedIdp = {
+  idpSubHash: hashIdpValue('sub-1'),
+  idpIssHash: hashIdpValue('https://idp.example.com'),
+  idpClientIdHash: hashIdpValue('123465798'),
+};
+
 /** Assert the callback persisted the identity under the session user key. */
-function expectPersistedUser(session: any, username: string) {
-  expect(session.passport).toEqual({
-    user: JSON.stringify({ v: 2, kind: 'oidc', username, providerId: oidc.getId() }),
-  });
+function expectPersistedUser(session: any, username: string, extra: Record<string, string> = {}) {
+  expect(Object.keys(session.passport)).toEqual(['user']);
+  const { issuedAt, ...stored } = JSON.parse(session.passport.user);
+  // The login time is the only part that moves.
+  expect(issuedAt).toBeGreaterThan(Date.now() - 60_000);
+  expect(issuedAt).toBeLessThanOrEqual(Date.now());
+  expect(stored).toEqual({ v: 2, kind: 'oidc', username, providerId: oidc.getId(), ...extra });
 }
 
 /** Set up a successful grant + userInfo mock on the openidClientMock */
@@ -142,13 +159,13 @@ function mockSuccessfulGrant(mock: any) {
 /** Assert a 401 JSON error response */
 function expect401Json(res: any, error = 'Authentication failed') {
   expect(res.status).toHaveBeenCalledWith(401);
-  expect(res.json).toHaveBeenCalledWith({ error });
+  expect(res.json).toHaveBeenCalledWith({ error, code: 'unauthorized' });
 }
 
 /** Assert a 401 JSON error response with specific message */
 function expect401JsonMessage(res: any, message: string) {
   expect(res.status).toHaveBeenCalledWith(401);
-  expect(res.json).toHaveBeenCalledWith({ error: message });
+  expect(res.json).toHaveBeenCalledWith({ error: message, code: 'unauthorized' });
 }
 
 function expectDefaultRedirectPayload(res: any) {
@@ -335,14 +352,15 @@ test('getAuthenticator should wire redirect/callback routes to oidc handlers', a
   const appMock = {
     use: vi.fn(),
     get: vi.fn(),
+    post: vi.fn(),
   };
   const redirectSpy = vi.spyOn(oidc, 'redirect').mockResolvedValue(undefined);
   const callbackSpy = vi.spyOn(oidc, 'callback').mockResolvedValue(undefined);
 
   oidc.getAuthenticator(appMock);
 
-  const redirectHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/redirect'))[1];
-  const callbackHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/cb'))[1];
+  const redirectHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/redirect'))[2];
+  const callbackHandler = appMock.get.mock.calls.find(([path]) => path.endsWith('/cb'))[2];
 
   const req = createReq({ session: { save: vi.fn((cb) => cb()) } });
   const res = createRes();
@@ -355,7 +373,7 @@ test('getAuthenticator should wire redirect/callback routes to oidc handlers', a
 
 describe('getAuthenticator / authenticateBearer', () => {
   function createAuthenticatorApp() {
-    return { use: vi.fn(), get: vi.fn() };
+    return { use: vi.fn(), get: vi.fn(), post: vi.fn() };
   }
 
   beforeEach(() => {
@@ -398,7 +416,11 @@ describe('getAuthenticator / authenticateBearer', () => {
       '/auth/oidc/default/redirect',
       '/auth/oidc/default/cb',
     ]);
-    expect(appMock.use).toHaveBeenCalledWith('/auth/oidc/default', expect.any(Function));
+    expect(appMock.get.mock.calls.map(([, middleware]) => typeof middleware)).toEqual([
+      'function',
+      'function',
+    ]);
+    expect(appMock.use).not.toHaveBeenCalled();
   });
 
   test('throws when no express app instance is supplied', () => {
@@ -685,7 +707,10 @@ test('OIDC remember route rejects malformed preferences before creating a sessio
       body: JSON.stringify({ remember: 'true' }),
     });
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'remember must be a boolean' });
+    await expect(response.json()).resolves.toEqual({
+      error: 'remember must be a boolean',
+      code: 'bad-request',
+    });
     expect(response.headers.get('set-cookie')).toBeNull();
   } finally {
     await new Promise((resolve, reject) => {
@@ -1052,7 +1077,10 @@ test('redirect should redact malformed authorization urls in logs', async () => 
   expect(oidc.log.debug).toHaveBeenCalledWith(expect.stringContaining('[unparseable URL]'));
   expect(oidc.log.warn).toHaveBeenCalledWith(expect.stringContaining('[unparseable URL]'));
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should reject unexpected authorization redirect host', async () => {
@@ -1065,7 +1093,10 @@ test('redirect should reject unexpected authorization redirect host', async () =
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should reject non-http authorization redirect urls', async () => {
@@ -1076,7 +1107,10 @@ test('redirect should reject non-http authorization redirect urls', async () => 
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should reject authorization redirects when authorization endpoint metadata is missing', async () => {
@@ -1095,7 +1129,10 @@ test('redirect should reject authorization redirects when authorization endpoint
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('callback should fail with explicit message when callback state is missing', async () => {
@@ -1758,7 +1795,10 @@ test.each([
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should respond with 500 when session save throws non-Error', async () => {
@@ -1774,7 +1814,10 @@ test('redirect should respond with 500 when session save throws non-Error', asyn
   await oidc.redirect(req, res);
 
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
   expect(oidc.log.warn).toHaveBeenCalledWith(
     expect.stringContaining('Unable to initialize OIDC session (unknown error)'),
   );
@@ -1850,6 +1893,284 @@ test('callback should pass id_token sub as expectedSubject to fetchUserInfo', as
     'verified-sub-from-idtoken',
   );
   expect(res.redirect).toHaveBeenCalledWith('https://dd.example.com');
+});
+
+describe('callback records the provider session for back-channel logout', () => {
+  async function loginWithClaims(claims: Record<string, unknown> | undefined) {
+    openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+      access_token: 'access-token',
+      claims: () => claims,
+    });
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ email: 'user@example.com' });
+    const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
+    await oidc.callback(
+      createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session),
+      createRes(),
+    );
+    return JSON.parse((session as any).passport.user);
+  }
+
+  test('stores the ID token sid and sub on the session identity', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1', sid: 'idp-session-1' });
+    expect(user).toMatchObject({
+      idpSidHash: hashIdpValue('idp-session-1'),
+      idpSubHash: hashIdpValue('idp-user-1'),
+    });
+    // The ids themselves are not kept on the session.
+    expect(user).not.toHaveProperty('idpSid');
+    expect(user).not.toHaveProperty('idpSub');
+  });
+
+  test('stores only the sub digest when the provider sends no sid', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1' });
+    expect(user.idpSubHash).toBe(hashIdpValue('idp-user-1'));
+    expect(user).not.toHaveProperty('idpSidHash');
+  });
+
+  test('stores the issuer and client for a login that has only a sid', async () => {
+    const user = await loginWithClaims({ sid: 'idp-session-1' });
+    expect(user).toMatchObject({
+      idpSidHash: hashIdpValue('idp-session-1'),
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('123465798'),
+    });
+    expect(user).not.toHaveProperty('idpSubHash');
+  });
+
+  test('stores neither when the ID token has no claims', async () => {
+    const user = await loginWithClaims(undefined);
+    expect(user).not.toHaveProperty('idpSidHash');
+    expect(user).not.toHaveProperty('idpSubHash');
+  });
+
+  test('leaves out an id that is empty or not a string', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1', sid: '' });
+    expect(user).not.toHaveProperty('idpSidHash');
+    expect(user.idpSubHash).toBe(hashIdpValue('idp-user-1'));
+    const numeric = await loginWithClaims({ sub: 42, sid: 7 });
+    expect(numeric).not.toHaveProperty('idpSidHash');
+    expect(numeric).not.toHaveProperty('idpSubHash');
+  });
+
+  test('stores the issuer and client the login was verified against, and when it completed', async () => {
+    const before = Date.now();
+    const user = await loginWithClaims({ sub: 'idp-user-1', sid: 'idp-session-1' });
+    expect(user).toMatchObject({
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('123465798'),
+    });
+    expect(user.issuedAt).toBeGreaterThanOrEqual(before);
+    expect(user.issuedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  test('stores the issuer and client for a login that has only a sub', async () => {
+    const user = await loginWithClaims({ sub: 'idp-user-1' });
+    expect(user).toMatchObject({
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('123465798'),
+    });
+  });
+
+  test('stores no issuer or client when there is nothing for a logout to match', async () => {
+    const user = await loginWithClaims(undefined);
+    expect(user).not.toHaveProperty('idpIssHash');
+    expect(user).not.toHaveProperty('idpClientIdHash');
+    expect(typeof user.issuedAt).toBe('number');
+  });
+
+  test('stores a client id of any length, as a digest', async () => {
+    const clientid = 'c'.repeat(5000);
+    oidc.configuration = { ...oidc.configuration, clientid };
+    const user = await loginWithClaims({ sub: 'idp-user-1' });
+    expect(user.idpClientIdHash).toBe(hashIdpValue(clientid));
+    expect(user.idpClientIdHash).toHaveLength(64);
+    expect(user.idpIssHash).toBe(hashIdpValue('https://idp.example.com'));
+  });
+
+  test('stores an issuer of any length, as a digest', async () => {
+    const issuer = `https://idp.example.com/${'i'.repeat(5000)}`;
+    oidc.client = new Configuration(
+      { issuer, authorization_endpoint: `${issuer}/auth`, jwks_uri: `${issuer}/jwks` },
+      '123465798',
+      'secret',
+    );
+    const user = await loginWithClaims({ sub: 'idp-user-1' });
+    expect(user.idpIssHash).toBe(hashIdpValue(issuer));
+  });
+
+  describe('a sid or sub of any length', () => {
+    test('is stored as a digest, so the session can still be found by a logout', async () => {
+      const longSid = 's'.repeat(2000);
+      const longSub = 'x'.repeat(2000);
+      const user = await loginWithClaims({ sub: longSub, sid: longSid });
+
+      expect(user.idpSidHash).toBe(hashIdpValue(longSid));
+      expect(user.idpSubHash).toBe(hashIdpValue(longSub));
+      expect(user.idpSidHash).toHaveLength(64);
+      expect(user.idpSubHash).toHaveLength(64);
+      expect(JSON.stringify(user)).not.toContain(longSid);
+      expect(JSON.stringify(user)).not.toContain(longSub);
+    });
+
+    test('says nothing in the log when one is dropped for being empty or not a string', async () => {
+      await loginWithClaims({ sub: 'idp-user-1', sid: '' });
+      await loginWithClaims({ sub: 7, sid: 7 });
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a logout that arrived while the login was in flight', () => {
+    async function loginAfterLogout(
+      claims: Record<string, unknown>,
+      markedSid: string | null,
+      subjectLoggedOutAtMs?: number,
+    ) {
+      openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+        access_token: 'access-token',
+        claims: () => claims,
+      });
+      openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ email: 'user@example.com' });
+      if (markedSid !== null) {
+        oidc.logoutMarkers.add(
+          ExpiringKeySet.keyFor('https://idp.example.com', markedSid),
+          Date.now(),
+          Date.now() + 60_000,
+        );
+      }
+      if (subjectLoggedOutAtMs !== undefined) {
+        oidc.logoutSubjectMarkers.add(
+          subjectLogoutKey('https://idp.example.com', '123465798', 'idp-user-1'),
+          Date.now(),
+          Date.now() + 60_000,
+          subjectLoggedOutAtMs,
+        );
+      }
+      const session = createSessionWithPending({ 'valid-state': createPendingCheck() });
+      const res = createRes();
+      await oidc.callback(
+        createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session),
+        res,
+      );
+      return { session: session as any, res };
+    }
+
+    test('refuses the login, writes no session and says so in the log', async () => {
+      const { session, res } = await loginAfterLogout(
+        { sub: 'idp-user-1', sid: 'idp-session-1' },
+        'idp-session-1',
+      );
+
+      expect401Json(res);
+      expect(res.redirect).not.toHaveBeenCalled();
+      expect(session.passport).toBeUndefined();
+      expect(oidc.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('already logged that session out'),
+      );
+    });
+
+    test('lets a login of another provider session through', async () => {
+      const { session, res } = await loginAfterLogout(
+        { sub: 'idp-user-1', sid: 'idp-session-2' },
+        'idp-session-1',
+      );
+
+      expect(res.redirect).toHaveBeenCalled();
+      expect(session.passport).toBeDefined();
+    });
+
+    test('lets a login with no sid through', async () => {
+      const { res } = await loginAfterLogout({ sub: 'idp-user-1' }, 'idp-session-1');
+
+      expect(res.redirect).toHaveBeenCalled();
+    });
+
+    test('lets a login through once the marker has expired', async () => {
+      openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+        access_token: 'access-token',
+        claims: () => ({ sub: 'idp-user-1', sid: 'idp-session-1' }),
+      });
+      openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ email: 'user@example.com' });
+      oidc.logoutMarkers.add(
+        ExpiringKeySet.keyFor('https://idp.example.com', 'idp-session-1'),
+        Date.now() - 10_000,
+        Date.now() - 1,
+      );
+      const res = createRes();
+      await oidc.callback(
+        createCallbackReq(
+          '/auth/oidc/default/cb?code=abc&state=valid-state',
+          createSessionWithPending({ 'valid-state': createPendingCheck() }),
+        ),
+        res,
+      );
+
+      expect(res.redirect).toHaveBeenCalled();
+    });
+
+    describe('a logout that named only the subject', () => {
+      // The logout was issued at 1_700_000_000 s. With the 30 s of skew, an ID token
+      // issued up to 1_700_000_030 s belongs to a login that began before it.
+      const loggedOutAtMs = 1_700_000_000_000;
+      const claimsIssuedAt = (iat: number | undefined) => ({
+        sub: 'idp-user-1',
+        ...(iat === undefined ? {} : { iat }),
+      });
+
+      test('refuses a login whose ID token was issued before the logout', async () => {
+        const { session, res } = await loginAfterLogout(
+          claimsIssuedAt(1_699_999_990),
+          null,
+          loggedOutAtMs,
+        );
+
+        expect401Json(res);
+        expect(res.redirect).not.toHaveBeenCalled();
+        expect(session.passport).toBeUndefined();
+        expect(oidc.log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('already logged that user out'),
+        );
+      });
+
+      test('refuses an ID token issued at the end of the skew window', async () => {
+        const { res } = await loginAfterLogout(claimsIssuedAt(1_700_000_030), null, loggedOutAtMs);
+
+        expect401Json(res);
+      });
+
+      test('lets a login through whose ID token was issued after the skew window', async () => {
+        const { session, res } = await loginAfterLogout(
+          claimsIssuedAt(1_700_000_031),
+          null,
+          loggedOutAtMs,
+        );
+
+        expect(res.redirect).toHaveBeenCalled();
+        expect(session.passport).toBeDefined();
+      });
+
+      test('refuses an ID token with no iat, which can not be shown to be newer', async () => {
+        const { res } = await loginAfterLogout(claimsIssuedAt(undefined), null, loggedOutAtMs);
+
+        expect401Json(res);
+      });
+
+      test('lets another subject through', async () => {
+        const { res } = await loginAfterLogout(
+          { sub: 'idp-user-2', iat: 1_699_999_990 },
+          null,
+          loggedOutAtMs,
+        );
+
+        expect(res.redirect).toHaveBeenCalled();
+      });
+
+      test('lets a login with no sub through', async () => {
+        const { res } = await loginAfterLogout({ iat: 1_699_999_990 }, null, loggedOutAtMs);
+
+        expect(res.redirect).toHaveBeenCalled();
+      });
+    });
+  });
 });
 
 test('callback should return 401 when fetchUserInfo rejects due to sub mismatch', async () => {
@@ -2154,7 +2475,10 @@ test('redirect should return 500 when session regenerate also fails after reload
 
   expect(regenerate).toHaveBeenCalledTimes(1);
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should skip session lock when sessionID is empty', async () => {
@@ -2964,13 +3288,17 @@ test('initAuthentication should pass exact integer timeout for round millisecond
 // --- getAuthenticator / rateLimit config mutant killers ---
 
 test('getAuthenticator should configure rate limiter with 50 max requests per window', async () => {
-  const appMock = { use: vi.fn(), get: vi.fn() };
+  const appMock = { use: vi.fn(), get: vi.fn(), post: vi.fn() };
   oidc.name = 'test-oidc';
 
   oidc.getAuthenticator(appMock);
 
-  // The rate limiter is applied via app.use for the OIDC path prefix
-  expect(appMock.use).toHaveBeenCalledWith('/auth/oidc/test-oidc', expect.any(Function));
+  // The rate limiter sits on the redirect and callback routes themselves, one bucket for both
+  const limiters = appMock.get.mock.calls.map(([, middleware]) => middleware);
+  expect(limiters).toHaveLength(2);
+  expect(limiters[0]).toEqual(expect.any(Function));
+  expect(limiters[1]).toBe(limiters[0]);
+  expect(appMock.use).not.toHaveBeenCalled();
 });
 
 // --- redirect flow specific debug log mutant killers ---
@@ -3087,6 +3415,7 @@ test('validateCallbackData should use exact error response when oidc checks are 
 
   expect(res.json).toHaveBeenCalledWith({
     error: 'OIDC session is missing or expired. Please retry authentication.',
+    code: 'unauthorized',
   });
 });
 
@@ -3111,6 +3440,7 @@ test('validateCallbackData should use exact error response when state is missing
 
   expect(res.json).toHaveBeenCalledWith({
     error: 'OIDC callback is missing state. Please retry authentication.',
+    code: 'unauthorized',
   });
 });
 
@@ -3135,6 +3465,7 @@ test('validateCallbackData should use exact error response when state not found'
 
   expect(res.json).toHaveBeenCalledWith({
     error: 'OIDC session state mismatch or expired. Please retry authentication.',
+    code: 'unauthorized',
   });
 });
 
@@ -3655,7 +3986,10 @@ test('redirect should warn and return 500 when req.session is null', async () =>
     'Unable to initialize OIDC checks because no session is available',
   );
   expect(res.status).toHaveBeenCalledWith(500);
-  expect(res.json).toHaveBeenCalledWith({ error: 'Unable to initialize OIDC session' });
+  expect(res.json).toHaveBeenCalledWith({
+    error: 'Unable to initialize OIDC session',
+    code: 'internal-error',
+  });
 });
 
 test('redirect should use session lock when sessionID is a non-empty string', async () => {
@@ -4371,7 +4705,7 @@ describe('callback access policy', () => {
 
   function expectDenied({ res, session }: any) {
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Access denied' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Access denied', code: 'forbidden' });
     expect(res.redirect).not.toHaveBeenCalled();
     expect(session.regenerate).not.toHaveBeenCalled();
     expect(session.passport).toBeUndefined();
@@ -4384,7 +4718,7 @@ describe('callback access policy', () => {
 
   test('behaves as before when no policy option is set', async () => {
     const result = await runCallback({}, { email: 'user@example.com' });
-    expectPersistedUser(result.session, 'user@example.com');
+    expectPersistedUser(result.session, 'user@example.com', recordedIdp);
     expect(result.res.redirect).toHaveBeenCalled();
   });
 
@@ -4393,7 +4727,7 @@ describe('callback access policy', () => {
       { allowedemails: 'USER@example.com' },
       { email: 'user@example.com', email_verified: true },
     );
-    expectPersistedUser(result.session, 'user@example.com');
+    expectPersistedUser(result.session, 'user@example.com', recordedIdp);
     expect(result.res.redirect).toHaveBeenCalled();
   });
 
@@ -4566,7 +4900,7 @@ describe('group-to-role mapping', () => {
 
   test('stores no role when nothing is mapped, so the user stays admin', async () => {
     const { session } = await runLogin({}, { groups: ['anything'] });
-    expectPersistedUser(session, 'user@example.com');
+    expectPersistedUser(session, 'user@example.com', recordedIdp);
   });
 
   test('the highest matching role wins', async () => {
@@ -4649,6 +4983,8 @@ describe('group-to-role mapping', () => {
       username: 'user@example.com',
       providerId: oidc.getId(),
       role: 'viewer',
+      ...recordedIdp,
+      issuedAt: expect.any(Number),
     });
   });
 
@@ -4888,9 +5224,13 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
       return { result, res };
     }
 
-    const MISSING_STATE = { error: 'OIDC callback is missing state. Please retry authentication.' };
+    const MISSING_STATE = {
+      error: 'OIDC callback is missing state. Please retry authentication.',
+      code: 'unauthorized',
+    };
     const MISMATCH = {
       error: 'OIDC session state mismatch or expired. Please retry authentication.',
+      code: 'unauthorized',
     };
 
     test('rejects a state with an invalid prefix as malformed', () => {
@@ -5243,7 +5583,7 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
               {
                 host: '127.0.0.1',
                 port,
-                path: '/auth/oidc/default/anything',
+                path: '/auth/oidc/default/cb',
                 agent: false,
                 headers: { 'x-forwarded-for': '203.0.113.9' },
               },
@@ -5276,123 +5616,305 @@ describe('survivor killers: redaction, state checks, locks and config', () => {
   });
 });
 
-describe('configurable authorization scope', () => {
-  async function redirectScope(config: Record<string, unknown>) {
-    oidc.configuration = { ...configurationValid, ...config };
-    await oidc.redirect(createReq({ session: { save: vi.fn((cb) => cb()) } }), createRes());
-    return openidClientMock.buildAuthorizationUrl.mock.calls[0][1].scope;
-  }
-
-  test('defaults to openid email profile', async () => {
-    expect(await redirectScope({})).toBe('openid email profile');
-  });
-
-  test('uses a custom scope in the authorization request', async () => {
-    expect(await redirectScope({ scope: 'openid email profile groups' })).toBe(
-      'openid email profile groups',
-    );
-  });
-
-  test('schema leaves scope unset by default', () => {
-    const { error, value } = oidc.getConfigurationSchema().validate(configurationValid);
-    expect(error).toBeUndefined();
-    expect(value.scope).toBeUndefined();
-  });
-
-  test('schema rejects a scope without openid', () => {
-    const { error } = oidc
-      .getConfigurationSchema()
-      .validate({ ...configurationValid, scope: 'email profile groups' });
-    expect(error?.message).toContain('openid');
-  });
-
-  test('schema rejects an empty scope', () => {
-    expect(
-      oidc.getConfigurationSchema().validate({ ...configurationValid, scope: '' }).error,
-    ).toBeDefined();
-  });
-
-  test('schema rejects control characters in a scope', () => {
-    for (const scope of ['openid\tgroups', 'openid gro\u0000ups', 'openid\ngroups']) {
-      expect(
-        oidc.getConfigurationSchema().validate({ ...configurationValid, scope }).error,
-      ).toBeDefined();
-    }
-  });
-
-  test('schema normalizes whitespace and dedupes tokens', () => {
-    const { error, value } = oidc
-      .getConfigurationSchema()
-      .validate({ ...configurationValid, scope: '  openid   groups email groups  openid ' });
-    expect(error).toBeUndefined();
-    expect(value.scope).toBe('openid groups email');
-  });
-
-  test('maskConfiguration keeps the scope readable', () => {
-    oidc.configuration = { ...configurationValid, scope: 'openid groups' };
-    expect(oidc.maskConfiguration()).toMatchObject({ scope: 'openid groups' });
-  });
-});
-
-describe('missing group claim warning', () => {
-  function runLogin(config: Record<string, unknown>, userInfo: Record<string, unknown> = {}) {
+describe('identity linking (OIDC-SUBJECT-KEY)', () => {
+  function runLogin(config: Record<string, unknown>, userInfo: Record<string, unknown>) {
     oidc.configuration = { ...configurationValid, ...config };
     openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
       access_token: 'access-token',
       claims: () => ({ sub: 'sub-1' }),
     });
-    openidClientMock.fetchUserInfo = vi
-      .fn()
-      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', ...userInfo });
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue({ sub: 'sub-1', ...userInfo });
     const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
     session.regenerate = vi.fn((done) => done());
     const req = createCallbackReq('/auth/oidc/default/cb?code=abc&state=valid-state', session);
-    return oidc.callback(req, createRes());
+    const res = createRes();
+    return oidc.callback(req, res).then(() => ({ req, res, session }));
   }
 
-  function groupWarnings() {
-    return oidc.log.warn.mock.calls.filter(([message]) => String(message).includes('scope'));
+  test('a login links the issuer, subject and username before the session is written', async () => {
+    const { res, session } = await runLogin({}, { email: 'user@example.com' });
+
+    expect(mockLinkOidcIdentity).toHaveBeenCalledTimes(1);
+    expect(mockLinkOidcIdentity).toHaveBeenCalledWith({
+      issuer: 'https://idp.example.com',
+      subject: 'sub-1',
+      username: 'user@example.com',
+    });
+    expectPersistedUser(session, 'user@example.com', recordedIdp);
+    expect(res.redirect).toHaveBeenCalled();
+  });
+
+  test('the username falls back to the subject when there is no email', async () => {
+    await runLogin({}, {});
+
+    expect(mockLinkOidcIdentity).toHaveBeenCalledWith({
+      issuer: 'https://idp.example.com',
+      subject: 'sub-1',
+      username: 'sub-1',
+    });
+  });
+
+  test('a bearer request links the subject its token was verified for', async () => {
+    oidc.configuration = { ...configurationValid, bearer: true };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-9' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-9', email: 'bearer@example.com' });
+
+    await expect(
+      oidc.authenticateBearer({ headers: { authorization: 'Bearer abcdef' } }),
+    ).resolves.toEqual({ kind: 'oidc', username: 'bearer@example.com' });
+
+    expect(mockLinkOidcIdentity).toHaveBeenCalledWith({
+      issuer: 'https://idp.example.com',
+      subject: 'sub-9',
+      username: 'bearer@example.com',
+    });
+  });
+
+  test.each([
+    ['no sub', { email: 'user@example.com' }],
+    ['an empty sub', { sub: '', email: 'user@example.com' }],
+    ['a non-string sub', { sub: 42, email: 'user@example.com' }],
+  ])('links nothing when userinfo has %s', async (_label, userInfo) => {
+    openidClientMock.fetchUserInfo = vi.fn().mockResolvedValue(userInfo);
+
+    await expect(oidc.getUserFromAccessToken('token')).resolves.toMatchObject({
+      username: 'user@example.com',
+    });
+
+    expect(mockLinkOidcIdentity).not.toHaveBeenCalled();
+  });
+
+  test('a user the access policy denies gets no identity', async () => {
+    const { res } = await runLogin(
+      { allowedemails: 'other@example.com' },
+      { email: 'user@example.com' },
+    );
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockLinkOidcIdentity).not.toHaveBeenCalled();
+  });
+
+  test('the session records the identity the login linked', async () => {
+    mockLinkOidcIdentity.mockReturnValue({ id: 'identity-1' });
+
+    const { req, res, session } = await runLogin({}, { email: 'user@example.com' });
+
+    expect(res.redirect).toHaveBeenCalled();
+    expect(req.principal).toMatchObject({
+      kind: 'oidc',
+      username: 'user@example.com',
+      identityId: 'identity-1',
+    });
+    expect(JSON.parse(session.passport.user)).toMatchObject({
+      kind: 'oidc',
+      username: 'user@example.com',
+      identityId: 'identity-1',
+    });
+  });
+
+  test('the concurrent session limit counts the linked identity, not the username', async () => {
+    mockLinkOidcIdentity.mockReturnValue({ id: 'identity-1' });
+    const serverConfigurationSpy = vi.spyOn(configuration, 'getServerConfiguration');
+    serverConfigurationSpy.mockReturnValue({
+      session: { maxconcurrentsessions: 2 },
+    } as ReturnType<typeof configuration.getServerConfiguration>);
+    const stored = (username: string, identityId: string | undefined, expires: string) => ({
+      passport: {
+        user: JSON.stringify({
+          v: 2,
+          kind: 'oidc',
+          username,
+          providerId: 'oidc.default',
+          ...(identityId === undefined ? {} : { identityId }),
+        }),
+      },
+      cookie: { expires },
+    });
+    try {
+      oidc.configuration = { ...configurationValid };
+      openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({
+        access_token: 'access-token',
+        claims: () => ({ sub: 'sub-1' }),
+      });
+      openidClientMock.fetchUserInfo = vi
+        .fn()
+        .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com' });
+      const session: any = createSessionWithPending({ 'valid-state': createPendingCheck() });
+      session.regenerate = vi.fn((done) => done());
+      const req: any = createCallbackReq(
+        '/auth/oidc/default/cb?code=abc&state=valid-state',
+        session,
+      );
+      req.sessionID = 'sid-new';
+      req.sessionStore = {
+        all: vi.fn((done) =>
+          done(null, {
+            // The same identity under its former name, and a second one.
+            'same-oldest': stored('old-name@example.com', 'identity-1', '2026-01-01T00:00:00.000Z'),
+            'same-newer': stored('user@example.com', 'identity-1', '2026-01-02T00:00:00.000Z'),
+            // A different subject that holds the same name now.
+            'namesake-session': stored(
+              'user@example.com',
+              'identity-2',
+              '2026-01-03T00:00:00.000Z',
+            ),
+          }),
+        ),
+        get: vi.fn((_sid, done) => done(null, { passport: { user: '{"username":"x"}' } })),
+        destroy: vi.fn((_sid, done) => done()),
+      };
+
+      await oidc.callback(req, createRes());
+
+      expect(req.principal.identityId).toBe('identity-1');
+      expect(req.sessionStore.destroy).toHaveBeenCalledTimes(1);
+      expect(req.sessionStore.destroy).toHaveBeenCalledWith('same-oldest', expect.any(Function));
+    } finally {
+      serverConfigurationSpy.mockRestore();
+    }
+  });
+
+  test('a bearer principal carries the identity its token linked', async () => {
+    mockLinkOidcIdentity.mockReturnValue({ id: 'identity-9' });
+    oidc.configuration = { ...configurationValid, bearer: true };
+    vi.spyOn(oidc, 'verifyBearerAccessToken').mockResolvedValue({ subject: 'sub-9' } as never);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-9', email: 'bearer@example.com' });
+
+    await expect(
+      oidc.authenticateBearer({ headers: { authorization: 'Bearer abcdef' } }),
+    ).resolves.toEqual({ kind: 'oidc', username: 'bearer@example.com', identityId: 'identity-9' });
+  });
+
+  test('a user the store could not link carries no identity id', async () => {
+    mockLinkOidcIdentity.mockReturnValue(undefined);
+    openidClientMock.fetchUserInfo = vi
+      .fn()
+      .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com' });
+
+    const user = await oidc.getUserFromAccessToken('token', 'sub-1');
+
+    expect(Object.hasOwn(user, 'identityId')).toBe(false);
+  });
+
+  test('a store failure while linking fails the login instead of falling back to the username', async () => {
+    mockLinkOidcIdentity.mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+
+    const { res, session } = await runLogin({}, { email: 'user@example.com' });
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.redirect).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+  });
+});
+
+describe('configurable scope', () => {
+  function validateWithPublicUrl(scope: unknown) {
+    const previousPublicUrl = configuration.ddEnvVars.DD_PUBLIC_URL;
+    configuration.ddEnvVars.DD_PUBLIC_URL = 'https://dd.example.com';
+    try {
+      return oidc.validateConfiguration({ ...configurationValid, scope } as never);
+    } finally {
+      if (previousPublicUrl === undefined) {
+        delete configuration.ddEnvVars.DD_PUBLIC_URL;
+      } else {
+        configuration.ddEnvVars.DD_PUBLIC_URL = previousPublicUrl;
+      }
+    }
   }
 
-  test('warns once per provider when role mapping is on and the claim is missing', async () => {
-    await runLogin({ admingroup: 'dd-admins' });
-    await runLogin({ admingroup: 'dd-admins' });
-    const warnings = groupWarnings();
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0][0]).toContain('"groups"');
-    expect(warnings[0][0]).toContain('scope: openid email profile groups');
+  async function requestedScope(config: Record<string, unknown>) {
+    oidc.configuration = { ...configurationValid, ...config } as never;
+    await oidc.redirect(createReq({ session: { save: vi.fn((cb) => cb()) } }), createRes());
+    return openidClientMock.buildAuthorizationUrl.mock.calls[0][1].scope;
+  }
+
+  test('sends the default scope when SCOPE is unset', async () => {
+    expect(await requestedScope({})).toBe('openid email profile');
   });
 
-  test('warns before a required group denies the login', async () => {
-    await runLogin({ requiredgroup: 'dd-users' });
-    expect(groupWarnings()).toHaveLength(1);
+  test('passes a custom scope through to the authorization URL', async () => {
+    const validated = validateWithPublicUrl('openid email profile groups');
+    expect(await requestedScope({ scope: validated.scope })).toBe('openid email profile groups');
   });
 
-  test('warns before the access policy denies a role-mapped login', async () => {
-    await runLogin({ admingroup: 'dd-admins', requiredgroup: 'dd-users' });
-    expect(groupWarnings()).toHaveLength(1);
+  test('prepends openid when it is missing and logs it at debug', () => {
+    expect(validateWithPublicUrl('email groups').scope).toBe('openid email groups');
+    expect(oidc.log.debug).toHaveBeenCalledWith(expect.stringContaining('openid'));
   });
 
-  test('names a custom group claim', async () => {
-    await runLogin({ viewergroup: 'dd-view', groupclaim: 'roles' });
-    expect(groupWarnings()[0][0]).toContain('"roles"');
+  test('keeps openid where it is and stays quiet when it is present', () => {
+    expect(validateWithPublicUrl('groups openid').scope).toBe('groups openid');
+    expect(oidc.log.debug).not.toHaveBeenCalled();
   });
 
-  test('does not warn without group role mapping', async () => {
-    await runLogin({});
-    await runLogin({ defaultrole: 'viewer' });
-    expect(groupWarnings()).toHaveLength(0);
+  test('removes duplicate scopes', () => {
+    expect(validateWithPublicUrl('openid  groups groups openid').scope).toBe('openid groups');
   });
 
-  test('does not warn when the claim is present', async () => {
-    await runLogin({ admingroup: 'dd-admins' }, { groups: ['other'] });
-    expect(groupWarnings()).toHaveLength(0);
+  test.each([
+    ['an empty value', ''],
+    ['a blank value', '   '],
+    ['a token with a double quote', 'openid "groups"'],
+    ['a token with a backslash', 'openid gro\\ups'],
+    ['a non-ASCII token', 'openid gröups'],
+    ['more than 20 tokens', Array.from({ length: 21 }, (_, i) => `s${i}`).join(' ')],
+  ])('rejects %s', (_label, scope) => {
+    expect(() => validateWithPublicUrl(scope)).toThrow(/scope/);
   });
 
-  test('never logs claim values', async () => {
-    await runLogin({ admingroup: 'dd-admins' }, { secretclaim: 'super-secret-value' });
-    const logged = JSON.stringify(oidc.log.warn.mock.calls);
-    expect(logged).not.toContain('super-secret-value');
-    expect(logged).not.toContain('user@example.com');
+  test('counts openid toward the 20 token limit when it is prepended', () => {
+    expect(() =>
+      validateWithPublicUrl(Array.from({ length: 20 }, (_, i) => `s${i}`).join(' ')),
+    ).toThrow(/at most 20/);
+  });
+
+  describe('missing groups claim warning', () => {
+    async function login(config: Record<string, unknown>, claims: Record<string, unknown>) {
+      oidc.configuration = { ...configurationValid, ...config } as never;
+      openidClientMock.fetchUserInfo = vi
+        .fn()
+        .mockResolvedValue({ sub: 'sub-1', email: 'user@example.com', ...claims });
+      await oidc.getUserFromAccessToken('access-token', 'sub-1');
+    }
+
+    test.each([
+      ['requiredgroup', { requiredgroup: 'dd' }],
+      ['admingroup', { admingroup: 'dd' }],
+      ['operatorgroup', { operatorgroup: 'dd' }],
+      ['viewergroup', { viewergroup: 'dd' }],
+    ])('warns once when %s is set and the claim is absent', async (_label, config) => {
+      const anyGroup = { ...config, defaultrole: 'viewer' };
+      await login(anyGroup, {}).catch(() => undefined);
+      await login(anyGroup, {}).catch(() => undefined);
+      expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+      expect(oidc.log.warn).toHaveBeenCalledWith(expect.stringContaining('_SCOPE'));
+    });
+
+    test('does not warn when the claim is present', async () => {
+      await login({ admingroup: 'dd' }, { groups: [] });
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('checks the configured claim name', async () => {
+      await login({ admingroup: 'dd', groupclaim: 'roles' }, { groups: ['dd'] });
+      expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+    });
+
+    test('does not warn when no group option is set', async () => {
+      await login({ defaultrole: 'viewer' }, {});
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('only checks the first login', async () => {
+      await login({ admingroup: 'dd' }, { groups: ['dd'] });
+      await login({ admingroup: 'dd' }, {});
+      expect(oidc.log.warn).not.toHaveBeenCalled();
+    });
   });
 });

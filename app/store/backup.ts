@@ -32,11 +32,20 @@ export function createCollections(database: Database): void {
   db = database;
 }
 
+/** Equal in the newest record and the next one when an update is only tried again. */
+const REPEAT_FIELDS = ['containerId', 'imageName', 'imageTag', 'imageDigest'] as const;
+
 /**
- * Insert a new backup record.
+ * Insert a new backup record. An update that fails and is tried again backs up
+ * the same container each time, so a repeat of the newest record returns that
+ * one. Otherwise the copies push older versions past the retention count.
  * @param backup
  */
 export function insertBackup(backup: ImageBackup): ImageBackup {
+  const [newest] = getBackupsForContainer(backup);
+  if (newest && REPEAT_FIELDS.every((field) => newest[field] === backup[field])) {
+    return newest;
+  }
   const backupToSave: ImageBackup = {
     ...backup,
     id: backup.id || crypto.randomUUID(),

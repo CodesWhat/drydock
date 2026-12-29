@@ -4,13 +4,15 @@
     "loadFailed": "Kan dashboard niet laden",
     "dragToReorder": "Sleep om de volgorde te wijzigen",
     "resizeWidget": "Dashboardwidget vergroten/verkleinen",
-    "viewAll": "Bekijk alles →",
+    "viewAll": "Bekijk alles",
     "editToggle": {
       "showWidgetPanel": "Widgetpaneel weergeven",
       "doneCustomizing": "Klaar met aanpassen",
       "customize": "Dashboard aanpassen"
     },
     "widgetPanel": {
+      "reorder": "Herschikken",
+      "compact": "Lege rijen verwijderen",
       "title": "Widgets",
       "closePanel": "Sluit paneel",
       "resetToDefault": "Terugzetten naar standaard"
@@ -62,7 +64,7 @@
       "title": "Hoststatus",
       "connected": "Verbonden",
       "disconnected": "Verbroken",
-      "containerCount": "{running}/{total}-containers"
+      "containerCount": "{running} van {total} actief"
     },
     "resourceUsage": {
       "title": "Gebruik van hulpbronnen",
@@ -72,7 +74,10 @@
       "topCpu": "Top-CPU",
       "topMemory": "Topgeheugen",
       "noCpuData": "Geen live CPU-gegevens",
-      "noMemoryData": "Geen live geheugengegevens"
+      "noMemoryData": "Geen live geheugengegevens",
+      "high": "Hoog gebruik",
+      "veryHigh": "Zeer hoog gebruik",
+      "memoryOf": "{used} van {limit}"
     },
     "securityOverview": {
       "title": "Beveiligingsoverzicht",
@@ -86,7 +91,8 @@
       "medium": "{count} Gemiddeld",
       "low": "{count} Laag",
       "topVulnerabilities": "Belangrijkste kwetsbaarheden",
-      "noVulnerabilities": "Er zijn geen kwetsbaarheden gemeld"
+      "noVulnerabilities": "Er zijn geen kwetsbaarheden gemeld",
+      "headline": "{issues} van {total} images met problemen"
     },
     "updateBreakdown": {
       "title": "Uitsplitsing van updates",
@@ -97,7 +103,7 @@
       "containers": "Containers",
       "containerDetail": "{running} actief · {stopped} gestopt",
       "updatesAvailable": "Updates beschikbaar",
-      "updateDetail": "{fresh} nieuw · {mature} volwassen",
+      "updateDetail": "Nieuw in 7 dagen: {fresh} · Overig: {mature}",
       "securityIssues": "Beveiligingsproblemen",
       "registries": "Registers",
       "approvals": "Goedkeuringen",
@@ -107,7 +113,10 @@
       "triggerDetail": "{actions} acties · {notifications} meldingen",
       "watchers": "Watchers",
       "watcherDetailHealthy": "Allemaal verbonden",
-      "watcherDetailDisconnected": "{healthy} verbonden · {disconnected} verbroken"
+      "watcherDetailDisconnected": "{healthy} verbonden · {disconnected} verbroken",
+      "approvalsShort": "Goedkeuringen",
+      "oldestApproval": "Oudste aanvraag: {age}",
+      "updatesShort": "Updates"
     },
     "updateKind": {
       "major": "Major",
@@ -135,11 +144,29 @@
     },
     "recentActivity": {
       "title": "Recente activiteit",
-      "viewAudit": "Auditlog bekijken →",
+      "viewAudit": "Auditlog bekijken",
       "loading": "Activiteit laden...",
       "loadFailed": "Recente activiteit kon niet worden geladen",
       "empty": "Geen recente activiteit",
       "system": "Systeem"
+    },
+    "operationsHistory": {
+      "title": "Updategeschiedenis",
+      "rangeLabel": "Tijdbereik",
+      "range7d": "7 dagen",
+      "range30d": "30 dagen",
+      "range90d": "90 dagen",
+      "applied": "Toegepast",
+      "failed": "Mislukt",
+      "rolledBack": "Teruggedraaid",
+      "loading": "Updategeschiedenis laden...",
+      "loadFailed": "Updategeschiedenis laden mislukt",
+      "empty": "Geen updates in deze periode",
+      "summary": "Updateresultaten van de afgelopen {days} dagen: {applied} toegepast, {failed} mislukt, {rolledBack} teruggedraaid.",
+      "dayTitle": "{date}: {applied} toegepast, {failed} mislukt, {rolledBack} teruggedraaid",
+      "date": "Datum",
+      "today": "Vandaag",
+      "updates": "{count} update | {count} updates"
     }
   }
 }

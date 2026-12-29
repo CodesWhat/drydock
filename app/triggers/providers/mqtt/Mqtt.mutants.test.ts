@@ -48,7 +48,8 @@ const baseConfiguration = {
 
 function fakeBroker() {
   return {
-    publish: vi.fn().mockResolvedValue(undefined),
+    publish: vi.fn(),
+    publishAsync: vi.fn().mockResolvedValue(undefined),
     endAsync: vi.fn().mockResolvedValue(undefined),
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -293,15 +294,16 @@ describe('closing the previous connection', () => {
     expect(superDeregister).toHaveBeenCalledTimes(1);
   });
 
-  test('without Home Assistant no connect listener exists to detach', async () => {
+  test('without Home Assistant a re-init still detaches the reconnect listener', async () => {
     mqtt.configuration = baseConfiguration;
     const broker = fakeBroker();
     vi.spyOn(mqttClient, 'connectAsync').mockResolvedValue(broker as never);
 
     await mqtt.initTrigger();
+    const [, listener] = broker.on.mock.calls[0];
     await mqtt.initTrigger();
 
-    expect(broker.removeListener).not.toHaveBeenCalled();
+    expect(broker.removeListener).toHaveBeenCalledWith('connect', listener);
   });
 
   test('a leftover listener on a missing client is dropped without throwing', () => {
@@ -413,7 +415,7 @@ describe('published payload', () => {
     const broker = fakeBroker();
     mqtt.client = broker as never;
     await mqtt.trigger(container);
-    const payload = JSON.parse(broker.publish.mock.calls[0][1]);
+    const payload = JSON.parse(broker.publishAsync.mock.calls[0][1]);
     expect(payload.image_tag_value).toBe('1.25');
   });
 
@@ -430,11 +432,11 @@ describe('published payload', () => {
     const broker = fakeBroker();
     mqtt.client = broker as never;
     await mqtt.trigger(container);
-    const payload = JSON.parse(broker.publish.mock.calls[0][1]);
+    const payload = JSON.parse(broker.publishAsync.mock.calls[0][1]);
     expect(payload).not.toHaveProperty('image_tag_value');
     expect(payload.image_name).toBe('nginx');
-    expect(broker.publish.mock.calls[0][0]).toBe('dd/container/local/web');
-    expect(broker.publish.mock.calls[0][2]).toStrictEqual({ retain: true });
+    expect(broker.publishAsync.mock.calls[0][0]).toBe('dd/container/local/web');
+    expect(broker.publishAsync.mock.calls[0][2]).toStrictEqual({ qos: 1, retain: true });
   });
 });
 
@@ -445,7 +447,7 @@ describe('Home Assistant update state', () => {
   } as never;
 
   function publishedState(broker: ReturnType<typeof fakeBroker>) {
-    return JSON.parse(broker.publish.mock.calls[0][1]).update_state;
+    return JSON.parse(broker.publishAsync.mock.calls[0][1]).update_state;
   }
 
   test.each([

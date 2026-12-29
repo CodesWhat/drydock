@@ -82,6 +82,16 @@ describe('createLocalImageSourceResolver', () => {
     );
   });
 
+  test('reports an engine that cannot export images the same way', async () => {
+    const resolve = createLocalImageSourceResolver({
+      getWatchers: () => ({ 'docker.local': { dockerApi: {} } }),
+    });
+
+    const source = resolve(localContainer());
+
+    await expect(source?.exportImage()).rejects.toBeInstanceOf(LocalImageUnsupportedError);
+  });
+
   test('reports an engine that cannot read the image', async () => {
     const resolve = createLocalImageSourceResolver({
       getWatchers: () => ({
@@ -99,4 +109,10 @@ describe('createLocalImageSourceResolver', () => {
 
     await expect(resolve(localContainer())?.exportImage()).rejects.toThrow('no such image');
   });
+});
+
+test('the unsupported-image error identifies itself by name', () => {
+  const error = new LocalImageUnsupportedError('no engine here');
+
+  expect(String(error)).toBe('LocalImageUnsupportedError: no engine here');
 });

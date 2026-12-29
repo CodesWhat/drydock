@@ -151,13 +151,13 @@ test.describe('Containers', () => {
     ).toBeVisible();
 
     await detailTabButton(detailPanel, 'sliders-horizontal').click({ force: true });
-    await expect(detailContent).toContainText('Environment Variables');
+    await expect(detailContent).toContainText('Environment variables');
 
     await detailTabButton(detailPanel, 'cube').click({ force: true });
     await expect(detailContent).toContainText('Labels');
 
     await detailTabButton(detailPanel, 'lightning').click({ force: true });
-    await expect(detailContent).toContainText('Update Workflow');
+    await expect(detailContent).toContainText('Update workflow');
   });
 
   test('actions tab shows trigger list and Update/Preview/Scan controls with feature gating', async ({
@@ -170,13 +170,13 @@ test.describe('Containers', () => {
 
     await detailTabButton(detailPanel, 'lightning').click({ force: true });
 
-    await expect(detailContent).toContainText('Associated Triggers');
+    await expect(detailContent).toContainText('Associated triggers');
     await expect(
-      detailContent.getByRole('button', { name: /Preview Update|Previewing/ }),
+      detailContent.getByRole('button', { name: /Preview update|Previewing/ }),
     ).toBeVisible();
-    await expect(detailContent.getByRole('button', { name: 'Scan Now' })).toBeVisible();
+    await expect(detailContent.getByRole('button', { name: 'Scan now' })).toBeVisible();
 
-    const updateNowCount = await detailContent.getByRole('button', { name: 'Update Now' }).count();
+    const updateNowCount = await detailContent.getByRole('button', { name: 'Update now' }).count();
     const forceUpdateCount = await detailContent
       .getByRole('button', { name: /Force Update/i })
       .count();
@@ -188,7 +188,7 @@ test.describe('Containers', () => {
       actionsEnabled = readContainerActionsFeatureFlag(await serverResponse.json()) ?? true;
     }
 
-    const scanButton = detailContent.getByRole('button', { name: 'Scan Now' });
+    const scanButton = detailContent.getByRole('button', { name: 'Scan now' });
     if (actionsEnabled) {
       await expect(scanButton).toBeEnabled();
     } else {
@@ -220,6 +220,17 @@ test.describe('Containers', () => {
     await expect
       .poll(async () => await checkboxes.count(), { timeout: 15_000 })
       .toBeGreaterThanOrEqual(2);
+    const header = page.locator('[data-test="container-select-all"]');
+    await expect(header).toBeVisible();
+    const headerBox = await header.boundingBox();
+    const rowBox = await checkboxes.first().boundingBox();
+    const iconBox = await page
+      .locator('[data-test="container-select"] + div')
+      .first()
+      .boundingBox();
+    if (!headerBox || !rowBox || !iconBox) throw new Error('Missing inventory selection geometry');
+    expect(rowBox.x).toBeCloseTo(headerBox.x, 0);
+    expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(iconBox.x);
     await checkboxes.nth(0).check();
     await checkboxes.nth(1).check();
 

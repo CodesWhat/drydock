@@ -10,6 +10,7 @@
       "filterPlaceholder": "Nach Name filtern...",
       "clearFilter": "Löschen",
       "emptyFiltered": "Keine Agents passen zu deinen Filtern",
+      "emptyUnfiltered": "Noch keine Agents konfiguriert",
       "loadError": "Agents konnten nicht geladen werden",
       "status": {
         "connected": "Verbunden",
@@ -66,7 +67,6 @@
         "emptyMessage": "Keine Logeinträge für die aktuellen Filter gefunden.",
         "lastFetched": "Zuletzt abgerufen: {time}",
         "entries": "{count} Einträge",
-        "statusLive": "Aktiv",
         "statusOffline": "Offline",
         "loadError": "Agent-Logs konnten nicht geladen werden"
       },

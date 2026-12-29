@@ -283,3 +283,15 @@ test("docs header variant is bare; marketing header keeps Compare, theme toggle 
   assert.match(header, /variant = "marketing"/u);
   assert.match(mobile, /\{ href: "\/compare", label: "Compare"/u);
 });
+
+test("the footer tells visitors what analytics records", () => {
+  const footer = source("src/components/footer.tsx")
+    .replaceAll("&apos;", "'")
+    .replace(/\s+/gu, " ");
+
+  assert.ok(
+    footer.includes(
+      "This site uses PostHog analytics to record page views and exits, page speed, install tab switches, install command copies and clicks on some docs, GitHub and Discord links, each with the page path and referring domain. To count daily visitors, PostHog hashes your IP address and browser's user agent with a salt that changes every day, and doesn't keep either one with the event. There are no analytics cookies, and nothing's sent if your browser has Do Not Track or Global Privacy Control turned on.",
+    ),
+  );
+});

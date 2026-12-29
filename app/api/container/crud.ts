@@ -84,15 +84,14 @@ async function deleteContainerHandler(context: CrudHandlerContext, req: Request,
     return;
   }
 
-  if (!container.agent) {
+  // Deleting only stops tracking the container until it is discovered again. A
+  // Portwing agent keeps no container list of its own and would force-remove the
+  // Docker container instead, so it is never asked. An agent that is not
+  // connected can't be asked, or told apart from Portwing before its handshake.
+  const agent = container.agent ? context.getAgent(container.agent) : undefined;
+  if (!agent?.isConnected || agent.isPortwing) {
     context.storeContainer.deleteContainer(id);
     res.sendStatus(204);
-    return;
-  }
-
-  const agent = context.getAgent(container.agent);
-  if (!agent) {
-    sendErrorResponse(res, 500, `Agent ${container.agent} not found`);
     return;
   }
 

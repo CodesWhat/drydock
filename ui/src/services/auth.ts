@@ -7,6 +7,8 @@ import { clearLastKnown } from '../utils/last-known';
 
 interface CurrentUser {
   username: string;
+  /** Human roles only; API keys carry scopes instead. */
+  role?: string;
   /** True while a recovery-code sign-in still owes an API key review. */
   apiKeyReviewPending?: boolean;
   /** True when the caller holds a session cookie, not an API key or a header. */

@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPUs",
+    "utilization": "Utilization",
+    "memory": "VRAM",
+    "temperature": "Temperature",
+    "junction": "Junction temperature",
+    "edge": "Edge temperature",
+    "power": "Power",
+    "encoder": "Encoder",
+    "decoder": "Decoder",
+    "notReported": "Not reported",
+    "overLimit": "Over limit",
+    "overCount": "{count} of {total} over a limit",
+    "withinLimits": "All within limits",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "Shared with {count} other container | Shared with {count} other containers",
+    "holding": "Holding {memory} of GPU memory",
+    "restartFreesMemory": "Restarting or updating it frees this memory.",
+    "peak": "24 h peak {value}, {time}",
+    "lastReading": "Last reading {time}",
+    "missing": "GPU missing from exporter",
+    "historyRange": "GPU history range",
+    "thisContainer": "This container",
+    "other": "Other",
+    "free": "Free",
+    "setupGuide": "GPU setup guide",
+    "loadFailed": "Could not load GPU readings",
+    "sources": "GPU exporters",
+    "sourceError": "Exporter unreachable",
+    "checkSource": "Check source",
+    "sourceHelp": "Check the exporter and its connection to Drydock.",
+    "noDevices": "No GPUs found in exporter output",
+    "found": "{count} GPU found | {count} GPUs found",
+    "matched": "{count} container matched | {count} containers matched",
+    "notMatched": "{count} not matched",
+    "updated": "Updated {time}",
+    "unmatched": {
+      "no-source": "No GPU exporter configured for this host",
+      "unidentified": "The GPU assignment does not identify a device",
+      "not-reported": "The assigned GPU was not reported by the exporter"
+    },
+    "range": {
+      "1h": "1 h",
+      "24h": "24 h"
+    }
+  }
+}

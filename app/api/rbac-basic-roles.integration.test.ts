@@ -184,6 +184,7 @@ describe('Basic-user roles through the real stack', () => {
     expect(denied.status).toBe(403);
     await expect(denied.json()).resolves.toStrictEqual({
       error: ROLE_DENIED_MESSAGE,
+      code: 'forbidden',
       details: { requiredScope: 'containers:update', requiredRole: 'operator' },
     });
   });

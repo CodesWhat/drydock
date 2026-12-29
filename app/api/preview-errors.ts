@@ -2,16 +2,9 @@ import type { Response } from 'express';
 import type { Container } from '../model/container.js';
 import { scrubAuthorizationHeaderValues } from '../util/auth-redaction.js';
 import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
+import { API_ERROR_CODES, type PreviewErrorCode } from './error-codes.js';
 
-export type PreviewErrorCode =
-  | 'container-not-found'
-  | 'container-runtime-not-found'
-  | 'manifest-fetch-failed'
-  | 'no-trigger-configured'
-  | 'preview-runtime-error'
-  | 'registry-auth-failed'
-  | 'registry-network-error'
-  | 'registry-not-found';
+export type { PreviewErrorCode };
 
 export type PreviewErrorActionCode = 'open-registry-settings' | 'open-trigger-settings';
 
@@ -138,7 +131,7 @@ export function classifyPreviewError(
     return {
       status,
       payload: {
-        code: 'registry-auth-failed',
+        code: API_ERROR_CODES.REGISTRY_AUTH_FAILED,
         message: `Authentication failed for ${registry ?? 'the image registry'}: ${status} ${
           status === 401 ? 'Unauthorized' : 'Forbidden'
         }`,
@@ -155,7 +148,7 @@ export function classifyPreviewError(
     return {
       status: 422,
       payload: {
-        code: 'registry-not-found',
+        code: API_ERROR_CODES.REGISTRY_NOT_FOUND,
         message: `No matching registry configured for ${getImageReference(container, registry)}`,
         details,
         action: REGISTRY_ACTION,
@@ -170,7 +163,7 @@ export function classifyPreviewError(
     return {
       status: 503,
       payload: {
-        code: 'registry-network-error',
+        code: API_ERROR_CODES.REGISTRY_NETWORK_ERROR,
         message: `Unable to reach ${registry ?? 'the container runtime'} while preparing the update preview`,
         details,
         ...(registry ? { action: REGISTRY_ACTION } : {}),
@@ -182,7 +175,7 @@ export function classifyPreviewError(
     return {
       status: 422,
       payload: {
-        code: 'manifest-fetch-failed',
+        code: API_ERROR_CODES.MANIFEST_FETCH_FAILED,
         message: `No image manifest was found for ${getImageReference(container, registry)}`,
         details,
         action: REGISTRY_ACTION,
@@ -193,7 +186,7 @@ export function classifyPreviewError(
   return {
     status: 500,
     payload: {
-      code: 'preview-runtime-error',
+      code: API_ERROR_CODES.PREVIEW_RUNTIME_ERROR,
       message: 'Unable to prepare this update preview',
     },
   };

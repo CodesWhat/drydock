@@ -115,7 +115,7 @@ const eventTableStub = defineComponent({
 });
 
 const filterBarStub = defineComponent({
-  props: ['modelValue', 'showFilters'],
+  props: ['modelValue', 'showFilters', 'filteredCount', 'totalCount', 'activeFilterCount'],
   emits: ['update:modelValue', 'update:showFilters'],
   template: `
     <div class="filter-bar" :data-show="String(showFilters)">
@@ -317,24 +317,50 @@ describe('AgentsView coverage', () => {
   });
 
   describe('filters', () => {
-    it('filters from the search input, clears it, and clears from the empty state', async () => {
+    it('restores the full count and descending sort after either search clear action', async () => {
       mockGetAgents.mockResolvedValue([
         makeAgent({ name: 'edge-1' }),
+        makeAgent({ name: 'edge-2' }),
         makeAgent({ name: 'other' }),
       ]);
       const wrapper = await mountView();
+      await wrapper.get('.sort-desc').trigger('click');
 
-      await wrapper.get('input[type="text"]').setValue('zzz');
-      expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('0');
+      const search = wrapper.get<HTMLInputElement>('input[type="text"]');
+      const filterBar = wrapper.getComponent(filterBarStub);
+      const rowOrder = () => wrapper.findAll('.row').map((row) => row.attributes('data-row-id'));
+      const expectClearedSearch = () => {
+        expect(search.element.value).toBe('');
+        expect(filterBar.props()).toMatchObject({
+          filteredCount: 3,
+          totalCount: 3,
+          activeFilterCount: 0,
+        });
+        expect(rowOrder()).toEqual(['other', 'edge-2', 'edge-1']);
+      };
 
-      await wrapper.get('.clear-empty').trigger('click');
-      expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('2');
-
-      await wrapper.get('input[type="text"]').setValue('edge');
-      expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('1');
+      await search.setValue('EDGE');
+      expect(filterBar.props()).toMatchObject({
+        filteredCount: 2,
+        totalCount: 3,
+        activeFilterCount: 1,
+      });
+      expect(rowOrder()).toEqual(['edge-2', 'edge-1']);
       const clear = wrapper.findAll('button').find((button) => button.text() === 'Clear');
+      expect(clear).toBeDefined();
       await clear?.trigger('click');
-      expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('');
+      expectClearedSearch();
+
+      await search.setValue('zzz');
+      expect(filterBar.props()).toMatchObject({
+        filteredCount: 0,
+        totalCount: 3,
+        activeFilterCount: 1,
+      });
+      expect(rowOrder()).toEqual([]);
+      await wrapper.get('.clear-empty').trigger('click');
+      expectClearedSearch();
+      expect(mockGetAgents).toHaveBeenCalledTimes(1);
     });
 
     it('opens the filter row from the filter bar', async () => {
@@ -344,6 +370,24 @@ describe('AgentsView coverage', () => {
 
       expect(wrapper.get('.filter-bar').attributes('data-show')).toBe('true');
     });
+  });
+
+  it('refreshes after a stream resync and unsubscribes when the view unmounts', async () => {
+    const wrapper = await mountView();
+    mockGetAgents.mockResolvedValue([makeAgent({ name: 'resynced' })]);
+    globalThis.dispatchEvent(new Event('dd:sse-resync-required'));
+    await flushPromises();
+
+    expect(mockGetAgents).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('.row').attributes('data-row-id')).toBe('resynced');
+
+    mountedWrappers.pop()?.unmount();
+    globalThis.dispatchEvent(new Event('dd:sse-agent-status-changed'));
+    globalThis.dispatchEvent(new Event('dd:sse-connected'));
+    globalThis.dispatchEvent(new Event('dd:sse-resync-required'));
+    await flushPromises();
+
+    expect(mockGetAgents).toHaveBeenCalledTimes(2);
   });
 
   describe('detail panel', () => {

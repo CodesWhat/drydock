@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { type ChildProcess, execFile } from 'node:child_process';
 
 import { flatten } from '../../../model/container.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
@@ -275,14 +275,20 @@ class Command extends Trigger<CommandConfiguration> {
       try {
         const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>(
           (resolve, reject) => {
+            let child: ChildProcess | undefined;
             // Intentional admin-controlled shell execution from DD_ACTION_COMMAND_* env configuration.
-            execFile(
+            child = execFile(
               this.configuration.shell,
               ['-c', this.configuration.cmd],
               commandOptions,
               (error, stdoutOutput, stderrOutput) => {
                 if (error) {
                   reject(error);
+                  return;
+                }
+                // A child that handles the timeout's SIGTERM and exits 0 has no error.
+                if (child?.killed) {
+                  reject({ killed: true });
                   return;
                 }
                 resolve({

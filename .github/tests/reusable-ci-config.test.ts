@@ -27,7 +27,7 @@ const goCiUses = `CodesWhat/.github/.github/workflows/go-ci.yml@${frozenGoCiSha}
 const frozenGreptileSummonSha = '684a6b931e7802f1985e2cb4f6ea0c95861988e3';
 const greptileSummonUses = `CodesWhat/.github/.github/workflows/greptile-summon.yml@${frozenGreptileSummonSha}`;
 
-const frozenMainIsReleasedSha = '684a6b931e7802f1985e2cb4f6ea0c95861988e3';
+const frozenMainIsReleasedSha = '9b49f002479b945204b61cc62c184f318b5de40c';
 const mainIsReleasedUses = `CodesWhat/.github/.github/workflows/main-is-released.yml@${frozenMainIsReleasedSha}`;
 
 const frozenReusableWorkflowUses = [goCiUses, greptileSummonUses, mainIsReleasedUses];

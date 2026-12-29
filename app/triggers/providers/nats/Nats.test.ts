@@ -5,6 +5,8 @@ import Nats from './Nats.js';
 vi.mock('nats', () => ({
   connect: vi.fn(),
   nkeyAuthenticator: vi.fn(() => 'nkey-authenticator'),
+  Events: { Error: 'error', Disconnect: 'disconnect' },
+  ErrorCode: { PermissionsViolation: 'PERMISSIONS_VIOLATION' },
 }));
 
 const container = {
@@ -18,7 +20,9 @@ let connection: {
   flush: any;
   drain: any;
   isClosed: any;
+  status: any;
 };
+let pushStatus: (status: object) => void;
 
 function configure(overrides = {}) {
   natsTrigger.configuration = natsTrigger.validateConfiguration({
@@ -31,6 +35,29 @@ function publishedPayload(call = 0) {
   return JSON.parse(new TextDecoder().decode(connection.publish.mock.calls[call][1]));
 }
 
+/** Mimics the client's status iterator: entries arrive asynchronously. */
+function statusFeed() {
+  const queue: object[] = [];
+  let wake: () => void = () => undefined;
+  pushStatus = (status) => {
+    queue.push(status);
+    wake();
+  };
+  return (async function* () {
+    for (;;) {
+      while (queue.length > 0) yield queue.shift();
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
+  })();
+}
+
+/** The server's -ERR, which arrives ahead of the PONG that resolves the flush. */
+function answerFlushWith(status: object) {
+  connection.flush.mockImplementation(async () => pushStatus(status));
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(nkeyAuthenticator).mockReturnValue('nkey-authenticator' as never);
@@ -40,6 +67,7 @@ beforeEach(() => {
     flush: vi.fn().mockResolvedValue(undefined),
     drain: vi.fn().mockResolvedValue(undefined),
     isClosed: vi.fn().mockReturnValue(false),
+    status: vi.fn(() => statusFeed()),
   };
   vi.mocked(connect).mockResolvedValue(connection as never);
 });
@@ -174,4 +202,83 @@ test('deregisterComponent should swallow drain errors', async () => {
   const debug = vi.spyOn(natsTrigger.log, 'debug').mockImplementation(() => undefined);
   await expect(natsTrigger.deregisterComponent()).resolves.toBeUndefined();
   expect(debug).toHaveBeenCalledWith('Error draining NATS connection (draining)');
+});
+
+const denied = (operation: string, subject: string) => ({
+  type: 'error',
+  data: 'PERMISSIONS_VIOLATION',
+  permissionContext: { operation, subject },
+});
+
+test.each([
+  ['with its context', denied('publish', 'drydock.container')],
+  ['without a context', { type: 'error', data: 'PERMISSIONS_VIOLATION' }],
+])('trigger should reject when the server denies the publish, %s', async (_, status) => {
+  configure();
+  vi.spyOn(natsTrigger.log, 'warn').mockImplementation(() => undefined);
+  answerFlushWith(status);
+  await expect(natsTrigger.trigger(container)).rejects.toThrow(
+    'NATS server denied publishing to subject "drydock.container" (permissions violation)',
+  );
+});
+
+test('trigger should recover once the permission is granted', async () => {
+  configure();
+  vi.spyOn(natsTrigger.log, 'warn').mockImplementation(() => undefined);
+  answerFlushWith(denied('publish', 'drydock.container'));
+  await expect(natsTrigger.trigger(container)).rejects.toThrow('permissions violation');
+  connection.flush.mockResolvedValue(undefined);
+  await expect(natsTrigger.trigger(container)).resolves.toBeUndefined();
+  expect(connection.status).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['another subject', denied('publish', 'other'), 'publish on other'],
+  [
+    'a subscription',
+    denied('subscription', 'drydock.container'),
+    'subscription on drydock.container',
+  ],
+])('trigger should only log a violation for %s', async (_, status, detail) => {
+  configure();
+  const warn = vi.spyOn(natsTrigger.log, 'warn').mockImplementation(() => undefined);
+  answerFlushWith(status);
+  await expect(natsTrigger.trigger(container)).resolves.toBeUndefined();
+  expect(warn).toHaveBeenCalledWith(`NATS server error (PERMISSIONS_VIOLATION: ${detail})`);
+});
+
+test('should log other status errors and ignore other status events', async () => {
+  configure();
+  const warn = vi.spyOn(natsTrigger.log, 'warn').mockImplementation(() => undefined);
+  answerFlushWith({ type: 'disconnect', data: 'nats://a:4222' });
+  await natsTrigger.trigger(container);
+  answerFlushWith({ type: 'error', data: 'NATS_PROTOCOL_ERR' });
+  await natsTrigger.trigger(container);
+  expect(warn).toHaveBeenCalledExactlyOnceWith('NATS server error (NATS_PROTOCOL_ERR)');
+});
+
+test('should keep publishing when the status feed fails', async () => {
+  configure();
+  const debug = vi.spyOn(natsTrigger.log, 'debug').mockImplementation(() => undefined);
+  connection.status.mockImplementation(() => {
+    throw new Error('no status');
+  });
+  await expect(natsTrigger.trigger(container)).resolves.toBeUndefined();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(debug).toHaveBeenCalledWith('NATS status monitoring stopped (no status)');
+});
+
+test('should share one connection between concurrent first sends', async () => {
+  configure();
+  await Promise.all([natsTrigger.trigger(container), natsTrigger.trigger(container)]);
+  expect(connect).toHaveBeenCalledTimes(1);
+  expect(connection.publish).toHaveBeenCalledTimes(2);
+});
+
+test('should connect again after a failed first attempt', async () => {
+  configure();
+  vi.mocked(connect).mockRejectedValueOnce(new Error('refused'));
+  await expect(natsTrigger.trigger(container)).rejects.toThrow('refused');
+  await expect(natsTrigger.trigger(container)).resolves.toBeUndefined();
+  expect(connect).toHaveBeenCalledTimes(2);
 });

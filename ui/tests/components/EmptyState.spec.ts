@@ -60,6 +60,8 @@ describe('EmptyState', () => {
       props: { message: 'Empty', showClear: true },
       global: { stubs },
     });
+    expect(wrapper.classes()).toContain('py-3');
+    expect(wrapper.classes()).not.toContain('py-16');
     const btn = wrapper.find('button');
     expect(btn.exists()).toBe(true);
     expect(btn.text()).toBe('Clear all filters');

@@ -8,8 +8,15 @@ import { mountWithPlugins } from '../helpers/mount';
 const ui = await vi.hoisted(async () => {
   const { reactive, ref } = await import('vue');
   return {
-    route: reactive<{ path: string; name: string | undefined; query: object; params: object }>({
+    route: reactive<{
+      path: string;
+      fullPath: string;
+      name: string | undefined;
+      query: object;
+      params: object;
+    }>({
       path: '/',
+      fullPath: '/',
       name: 'dashboard',
       query: {},
       params: {},
@@ -154,12 +161,14 @@ describe('AppLayout branch coverage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ui.route.path = '/';
+    ui.route.fullPath = '/';
     ui.route.name = 'dashboard';
     ui.isMobile.value = false;
     ui.isDark.value = false;
     preferences.layout.sidebarCollapsed = false;
     setI18nLocale('en');
     localStorage.clear();
+    sessionStorage.clear();
     mockFetch = vi.fn();
     vi.stubGlobal('fetch', mockFetch);
     ui.getAllContainers.mockResolvedValue([]);
@@ -329,6 +338,21 @@ describe('AppLayout branch coverage', () => {
     });
   });
 
+  it('closes the shortcuts menu when a workspace tab changes the route', async () => {
+    ui.route.path = ui.route.fullPath = '/containers';
+    const wrapper = await mountReady();
+    const menu = wrapper.get('details:has(summary[aria-label="Page shortcuts"])');
+    menu.element.setAttribute('open', '');
+    const images = wrapper.findAll('.workspace-tabs button').find((tab) => tab.text() === 'Images');
+    await images!.trigger('click');
+    expect(ui.routerPush).toHaveBeenCalledWith('/images');
+
+    ui.route.path = ui.route.fullPath = '/images';
+    await flushPromises();
+    expect(menu.element.hasAttribute('open')).toBe(false);
+    expect(wrapper.get('.workspace-tabs [aria-current]').text()).toBe('Images');
+  });
+
   describe('top bar and user menu', () => {
     it('falls back to the dashboard label and icon on routes without a nav entry', async () => {
       ui.route.path = '/nowhere';
@@ -343,7 +367,9 @@ describe('AppLayout branch coverage', () => {
     it('shows the label of the current nav route', async () => {
       ui.route.path = '/audit';
       const wrapper = await mountReady();
-      expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(t('appShell.layout.nav.audit'));
+      expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(
+        t('appShell.layout.nav.activity'),
+      );
     });
 
     it.each([
@@ -551,7 +577,7 @@ describe('AppLayout branch coverage', () => {
       expect(stateOf(wrapper).showSearch).toBe(false);
 
       await openSearch(wrapper);
-      await wrapper.get('.pt-\\[15vh\\]').trigger('pointerdown');
+      await wrapper.get('.fixed.inset-0.z-overlay > div').trigger('pointerdown');
       expect(stateOf(wrapper).showSearch).toBe(false);
 
       await openSearch(wrapper);
@@ -941,7 +967,7 @@ describe('AppLayout branch coverage', () => {
         t('appShell.banners.legacyConfigTitlePlural', { total: 0 }),
       );
       expect(stateOf(wrapper).legacyApiPathBannerTitle).toBe(
-        t('appShell.banners.legacyApiPathTitlePlural', { total: 0 }),
+        t('appShell.banners.legacyApiPathTitle', { total: 0 }),
       );
     });
 
@@ -975,7 +1001,7 @@ describe('AppLayout branch coverage', () => {
       ui.route.path = '/config';
       const wrapper = await mountReady();
       expect(wrapper.get('[data-test="topbar-title"]').text()).toBe(
-        t('appShell.layout.nav.dashboardFallback'),
+        t('appShell.layout.topbar.profile'),
       );
     });
   });
@@ -1072,10 +1098,6 @@ describe('AppLayout branch coverage', () => {
       ['scan-started', 'dd:sse-scan-started', { id: 1 }],
       ['scan-completed', 'dd:sse-scan-completed', { id: 2 }],
       ['container-changed', 'dd:sse-container-changed', { id: 3 }],
-      ['update-operation-changed', 'dd:sse-update-operation-changed', { id: 4 }],
-      ['update-applied', 'dd:sse-update-applied', { id: 5 }],
-      ['update-failed', 'dd:sse-update-failed', { id: 6 }],
-      ['batch-update-completed', 'dd:sse-batch-update-completed', { id: 7 }],
       ['container-added', 'dd:sse-container-added', { id: 'x' }],
       ['container-updated', 'dd:sse-container-updated', { id: 'x' }],
       ['container-removed', 'dd:sse-container-removed', { id: 'x' }],
@@ -1087,6 +1109,22 @@ describe('AppLayout branch coverage', () => {
       expect(listener).toHaveBeenCalledOnce();
       expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual(payload);
     });
+
+    it.each([
+      ['update-operation-changed', 'dd:sse-update-operation-changed'],
+      ['update-applied', 'dd:sse-update-applied'],
+      ['update-failed', 'dd:sse-update-failed'],
+      ['batch-update-completed', 'dd:sse-batch-update-completed'],
+    ])(
+      'does not relay %s as %s (consumers use the event stream store)',
+      async (event, windowEvent) => {
+        await mountReady();
+        const { listener, stop } = listen(windowEvent);
+        emitter()(event, { id: 1 });
+        stop();
+        expect(listener).not.toHaveBeenCalled();
+      },
+    );
 
     it('forwards agent status changes without a payload', async () => {
       await mountReady();
@@ -1325,7 +1363,7 @@ describe('AppLayout branch coverage', () => {
       );
     });
 
-    it('counts env and label inputs together in the title', async () => {
+    it('counts distinct env and label keys even after repeated detections', async () => {
       legacy({
         total: 5,
         env: { total: 2, keys: ['b', 'a', 'a', 7] },
@@ -1333,7 +1371,7 @@ describe('AppLayout branch coverage', () => {
       });
       const wrapper = await mountReady();
       const banner = wrapper.get('[data-testid="legacy-config-deprecation-banner"]');
-      expect(banner.text()).toContain(t('appShell.banners.legacyConfigTitlePlural', { total: 5 }));
+      expect(banner.text()).toContain(t('appShell.banners.legacyConfigTitlePlural', { total: 3 }));
       expect(banner.text()).toContain('a, b');
       expect(banner.text()).toContain('l1');
     });
@@ -1351,9 +1389,7 @@ describe('AppLayout branch coverage', () => {
       });
       const wrapper = await mountReady();
       const banner = wrapper.get('[data-testid="legacy-api-path-deprecation-banner"]');
-      expect(banner.text()).toContain(
-        t('appShell.banners.legacyApiPathTitleSingular', { total: 1 }),
-      );
+      expect(banner.text()).toContain(t('appShell.banners.legacyApiPathTitle', { total: 1 }));
       expect(banner.findAll('[data-testid="legacy-api-path-caller"]')).toHaveLength(1);
     });
 

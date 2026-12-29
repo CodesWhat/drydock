@@ -35,6 +35,7 @@
       "sortDirectionDescending": "정렬 방향: 내림차순"
     },
     "detailPanel": {
+      "width": "너비",
       "openFullPage": "전체 페이지 보기 열기",
       "closePanel": "상세 패널 닫기",
       "ariaLabel": "상세 패널",

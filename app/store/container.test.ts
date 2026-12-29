@@ -141,6 +141,29 @@ describe('rowToContainer defensive fallbacks', () => {
     expect(containerRead?.actionTriggerInclude).toBeUndefined();
   });
 
+  test('round-trips the link label templates and serves the rendered links', () => {
+    seedContainer(
+      createContainerFixture({
+        id: 'link-labels-container',
+        linkDocTemplate: 'https://docs.test/${major}',
+        linkChangelogTemplate: 'https://changes.test/${original}',
+        linkUpstreamTemplate: 'https://github.test/org/repo',
+      }),
+    );
+
+    const containerRead = container.getContainer('link-labels-container');
+
+    expect(containerRead?.linkDocTemplate).toBe('https://docs.test/${major}');
+    expect(containerRead?.linkChangelogTemplate).toBe('https://changes.test/${original}');
+    expect(containerRead?.linkUpstreamTemplate).toBe('https://github.test/org/repo');
+    expect(containerRead?.links).toEqual({
+      doc: 'https://docs.test/',
+      changelog: 'https://changes.test/version',
+      upstream: 'https://github.test/org/repo',
+    });
+    expect(JSON.parse(JSON.stringify(containerRead)).links).toEqual(containerRead?.links);
+  });
+
   test('round-trips the persisted tag ceiling', () => {
     seedContainer(createContainerFixture({ id: 'ceiling-container', tagCeiling: 'minor' }));
     expect(container.getContainer('ceiling-container')?.tagCeiling).toBe('minor');
@@ -1123,6 +1146,143 @@ test('updateContainer should preserve firstSeenAt when update has not changed', 
   expect(updated.firstSeenAt).toBe(existingFirstSeenAt);
 });
 
+describe('per-candidate first sighting', () => {
+  const FROZEN_NOW = new Date('2026-06-01T12:00:00.000Z');
+  const EARLIER = '2026-05-01T09:15:00.000Z';
+
+  function withCandidates(candidates: unknown, extra: Record<string, unknown> = {}) {
+    const fixture = createContainerFixture();
+    return {
+      ...fixture,
+      image: {
+        ...fixture.image,
+        tag: { ...fixture.image.tag, value: '1.0.0' },
+      },
+      result: { tag: '3.0.0', updateCandidates: candidates },
+      ...extra,
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('insertContainer starts each candidate at zero age', () => {
+    const inserted = container.insertContainer(
+      withCandidates({
+        minor: { tag: '1.5.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(inserted.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    expect(inserted.result?.updateCandidates?.major?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    // Persisted with the record, not just on the returned copy.
+    expect(container.getContainer(inserted.id)?.result?.updateCandidates?.minor?.firstSeenAt).toBe(
+      FROZEN_NOW.toISOString(),
+    );
+  });
+
+  test('updateContainer keeps a stored candidate first sighting and starts a new tag at now', () => {
+    seedContainer(
+      withCandidates(
+        {
+          minor: { tag: '1.5.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+          major: { tag: '3.0.0', semverDiff: 'major', firstSeenAt: EARLIER },
+        },
+        { updateDetectedAt: EARLIER, firstSeenAt: EARLIER },
+      ),
+    );
+    // The local watch path hands back freshly computed candidates with no first sighting.
+    const updated = container.updateContainer(
+      withCandidates({
+        minor: { tag: '1.6.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(updated.result?.updateCandidates?.major?.firstSeenAt).toBe(EARLIER);
+    expect(updated.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    expect(container.getContainer(updated.id)?.result?.updateCandidates?.major?.firstSeenAt).toBe(
+      EARLIER,
+    );
+  });
+
+  test('updateContainer treats stored candidates with no first sighting as just seen', () => {
+    seedContainer(
+      withCandidates(
+        {
+          minor: { tag: '1.5.0', semverDiff: 'minor' },
+          major: { tag: '3.0.0', semverDiff: 'major' },
+        },
+        { updateDetectedAt: EARLIER, firstSeenAt: EARLIER },
+      ),
+    );
+    const updated = container.updateContainer(
+      withCandidates({
+        minor: { tag: '1.5.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(updated.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+    expect(updated.result?.updateCandidates?.major?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+  });
+
+  test('updateContainer does not inherit candidate ages from a record with no update', () => {
+    const fixture = createContainerFixture();
+    seedContainer({
+      ...fixture,
+      result: { tag: fixture.image.tag.value },
+    });
+    const updated = container.updateContainer(
+      withCandidates({
+        minor: { tag: '1.5.0', semverDiff: 'minor' },
+        major: { tag: '3.0.0', semverDiff: 'major' },
+      }),
+    );
+    expect(updated.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+  });
+
+  test('updateContainer leaves a container with no candidates alone', () => {
+    seedContainer(withCandidates(undefined));
+    const updated = container.updateContainer(withCandidates(undefined));
+    expect(updated.result?.updateCandidates).toBeUndefined();
+  });
+
+  test('updateContainerFields keeps the stored candidate first sighting through an unrelated patch', () => {
+    seedContainer(
+      withCandidates(
+        {
+          minor: { tag: '1.5.0', semverDiff: 'minor', firstSeenAt: EARLIER },
+          major: { tag: '3.0.0', semverDiff: 'major', firstSeenAt: EARLIER },
+        },
+        { updateDetectedAt: EARLIER, firstSeenAt: EARLIER },
+      ),
+    );
+    const id = withCandidates(undefined).id;
+    const patched = container.updateContainerFields(id, { displayName: 'renamed' });
+    expect(patched?.result?.updateCandidates?.minor?.firstSeenAt).toBe(EARLIER);
+  });
+
+  test('updateContainerFields starts a candidate that a patch brings in at now', () => {
+    seedContainer(withCandidates(undefined, { updateDetectedAt: EARLIER, firstSeenAt: EARLIER }));
+    const id = withCandidates(undefined).id;
+    const patched = container.updateContainerFields(id, {
+      result: {
+        tag: '3.0.0',
+        updateCandidates: {
+          minor: { tag: '1.5.0', semverDiff: 'minor' },
+          major: { tag: '3.0.0', semverDiff: 'major' },
+        },
+      },
+    });
+    expect(patched?.result?.updateCandidates?.minor?.firstSeenAt).toBe(FROZEN_NOW.toISOString());
+  });
+});
+
 test('updateContainer should preserve explicit incoming updateDetectedAt when provided', async () => {
   const existingFixture = createContainerFixture();
   seedContainer({
@@ -2093,6 +2253,31 @@ test('cloneContainer should preserve Date and RegExp values', () => {
   expect(cloned.labels.namePattern).toBeInstanceOf(RegExp);
   expect((cloned.labels.namePattern as unknown as RegExp).source).toBe('^drydock-container$');
   expect((cloned.labels.namePattern as unknown as RegExp).flags).toBe('i');
+});
+
+test('getContainersForGpu should project identity, state and GPU assignment', () => {
+  const containerExample = createContainerFixture({
+    agent: 'edge-agent',
+    status: 'running',
+    details: {
+      ports: [],
+      volumes: [],
+      env: [{ key: 'SECRET', value: 'my-secret' }],
+      gpus: [{ vendor: 'NVIDIA', by: 'all' }],
+    },
+  });
+  seedContainer(containerExample);
+
+  expect(container.getContainersForGpu()).toEqual([
+    {
+      id: containerExample.id,
+      name: containerExample.name,
+      watcher: containerExample.watcher,
+      agent: 'edge-agent',
+      status: 'running',
+      gpus: [{ vendor: 'NVIDIA', by: 'all' }],
+    },
+  ]);
 });
 
 test('getContainersForStats should return projected stat fields only', async () => {
@@ -7501,7 +7686,9 @@ describe('dependency field persistence (spec 7.5 slice 1)', () => {
         )
         .run(...columns.map((column) => row[column] as string | number | null));
 
-      expect(migrate(legacyDb)).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+      expect(migrate(legacyDb)).toEqual([
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+      ]);
       container.createCollections(legacyDb);
 
       const stored = container.getContainer('deps-pre-migration');

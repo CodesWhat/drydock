@@ -386,7 +386,10 @@ describe('light theme badge text contrast (tone-badge on its own tint, 4.5:1)', 
     const block = extractBlock(tokensSource, selector);
     const rootBlock = extractBlock(tokensSource, ':root');
     const pick = (tone: string) => {
-      const own = block.match(new RegExp(`--dd-${tone}-badge:\\s*(#[0-9a-fA-F]{6})`));
+      // A theme's own badge colour wins; otherwise the badge follows the text colour.
+      const own = ['badge', 'text']
+        .map((kind) => block.match(new RegExp(`--dd-${tone}-${kind}:\\s*(#[0-9a-fA-F]{6})`)))
+        .find(Boolean);
       return own ? own[1] : getHex(block, `--dd-${tone}`);
     };
 
@@ -413,9 +416,10 @@ describe('light theme badge text contrast (tone-badge on its own tint, 4.5:1)', 
       }
     });
 
-    it('root aliases every badge colour to its tone for dark themes', () => {
+    it('root aliases every badge colour to its text colour, which defaults to the tone', () => {
       for (const tone of BADGE_TONES) {
-        expect(rootBlock).toContain(`--dd-${tone}-badge: var(--dd-${tone});`);
+        expect(rootBlock).toContain(`--dd-${tone}-badge: var(--dd-${tone}-text);`);
+        expect(rootBlock).toContain(`--dd-${tone}-text: var(--dd-${tone});`);
       }
     });
   });

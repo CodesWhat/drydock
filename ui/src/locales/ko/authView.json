@@ -5,6 +5,7 @@
     "filterPlaceholder": "이름으로 필터...",
     "clearFilter": "초기화",
     "emptyFiltered": "필터와 일치하는 공급자가 없습니다",
+    "emptyUnfiltered": "아직 구성된 인증 공급자가 없습니다",
     "detailRefreshing": "인증 상세 정보 새로 고침 중...",
     "detailLoadError": "최신 인증 상세 정보를 불러올 수 없습니다",
     "noConfig": "구성 속성이 없습니다",

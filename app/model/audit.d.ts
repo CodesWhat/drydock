@@ -5,6 +5,7 @@ export interface AuditEntry {
     | 'update-available'
     | 'update-applied'
     | 'update-applied-dryrun'
+    | 'update-staged'
     | 'update-failed'
     | 'notification-delivery-failed'
     | 'container-update'
@@ -17,6 +18,7 @@ export interface AuditEntry {
     | 'scanner-asset-warm-succeeded'
     | 'scanner-asset-warm-failed'
     | 'agent-disconnect'
+    | 'gpu-threshold'
     | 'container-unhealthy'
     | 'container-stopped'
     | 'container-exited'
@@ -30,6 +32,8 @@ export interface AuditEntry {
     | 'container-start'
     | 'container-stop'
     | 'container-restart'
+    | 'autoheal-restart'
+    | 'autoheal-gave-up'
     | 'webhook-watch'
     | 'webhook-watch-container'
     | 'webhook-update'
@@ -78,6 +82,9 @@ export interface AuditEntry {
     | 'agent-enroll-code-consumed'
     | 'agent-enroll-code-expired'
     | 'image-prune'
+    | 'image-build'
+    | 'image-build-cancel'
+    | 'image-push'
     | 'cleanup'
     | 'notification-silence-set'
     | 'notification-silence-cleared'
@@ -86,6 +93,9 @@ export interface AuditEntry {
     | 'notification-outbox-updated'
     | 'operation-cancelled'
     | 'agent-key-changed'
+    | 'volume-browse'
+    | 'volume-download'
+    | 'volume-upload'
     | 'auth-denied'
     | 'request-failed';
   containerName: string;
@@ -102,4 +112,6 @@ export interface AuditEntry {
   actor?: string;
   /** The role the actor held at the time. Absent for the system, API keys and rows written before roles. */
   actorRole?: string;
+  /** The OIDC identity id behind `actor`, so a renamed or reused username can still be told apart. Absent for everyone else. */
+  actorIdentityId?: string;
 }

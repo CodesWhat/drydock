@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 interface AppriseNotifyBody {
@@ -57,7 +58,14 @@ class Apprise extends Trigger<AppriseConfiguration> {
       headers: { 'Content-Type': 'application/json' },
       data: body,
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectCredentialRedirect,
     });
+    // apprise-api answers 204, not an error, when a CONFIG key has nothing to notify.
+    if (this.configuration.config && response.status === 204) {
+      throw new Error(
+        `Apprise sent nothing: configuration "${this.configuration.config}" is missing or empty (HTTP 204)`,
+      );
+    }
     return response.data;
   }
 

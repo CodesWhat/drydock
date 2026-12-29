@@ -20,6 +20,7 @@ const LEVEL_ORDER: Record<string, number> = {
 };
 
 const MAX_SIZE = 1000;
+// Stryker disable next-line ArrayDeclaration: the length hint is only a preallocation, indexed writes grow a plain array the same way.
 const buffer: LogEntry[] = new Array(MAX_SIZE);
 let head = 0;
 let count = 0;
@@ -69,18 +70,26 @@ function drainBuffer(): LogEntry[] {
   return readRingBuffer(buffer, start, count, MAX_SIZE);
 }
 
+// Own keys only, so a level named like an Object.prototype member (constructor, toString)
+// ranks as unknown instead of resolving to an inherited function.
+function levelRank(level: string): number {
+  return Object.hasOwn(LEVEL_ORDER, level) ? LEVEL_ORDER[level] : 0;
+}
+
 export function getMinLevel(level?: string): number {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: an undefined or empty level is not an own key of LEVEL_ORDER, so levelRank returns the same 0.
   if (!level) {
     return 0;
   }
-  return LEVEL_ORDER[level] ?? 0;
+  return levelRank(level);
 }
 
 export function meetsMinLevel(entry: LogEntry, minLevel: number): boolean {
+  // Stryker disable next-line ConditionalExpression,EqualityOperator,BlockStatement: levelRank never returns below 0, so for a minLevel of 0 the comparison below is true as well.
   if (minLevel <= 0) {
     return true;
   }
-  return (LEVEL_ORDER[entry.level] ?? 0) >= minLevel;
+  return levelRank(entry.level) >= minLevel;
 }
 
 export function matchesComponent(entry: LogEntry, component?: string): boolean {
@@ -98,6 +107,7 @@ function isSince(entry: LogEntry, since?: number): boolean {
 }
 
 function applyTail(entries: LogEntry[], tail: number): LogEntry[] {
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: when entries.length <= tail, slice(entries.length - tail) starts at or below zero and copies the whole array, which is what the early return hands back.
   if (entries.length > tail) {
     return entries.slice(entries.length - tail);
   }
@@ -116,6 +126,7 @@ function applyFilters(entries: LogEntry[], options?: GetEntriesOptions): LogEntr
 }
 
 export function getEntries(options?: GetEntriesOptions): LogEntry[] {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with count 0 readRingBuffer loops zero times and applyFilters of an empty list is an empty list, so the early return only saves work.
   if (count === 0) {
     return [];
   }
@@ -123,13 +134,16 @@ export function getEntries(options?: GetEntriesOptions): LogEntry[] {
 }
 
 export function getComponents(): string[] {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: with count 0 the loop below runs zero times and an empty Set sorts to [], so the early return only saves work.
   if (count === 0) {
     return [];
   }
   const components = new Set<string>();
   const start = getStartIndex(head, count, MAX_SIZE);
+  // Stryker disable next-line EqualityOperator: one extra pass reads an unfilled slot (skipped by the `entry?.component` guard) or, when the buffer is full, the oldest entry again, which the Set already holds.
   for (let i = 0; i < count; i++) {
     const entry = buffer[(start + i) % MAX_SIZE];
+    // Stryker disable next-line OptionalChaining: every index the `i < count` loop reaches holds an entry, so entry is never undefined here.
     if (entry?.component) {
       components.add(entry.component);
     }

@@ -156,7 +156,7 @@ describe('deriveUpdateStatus', () => {
     const status = deriveUpdateStatus(input());
 
     expect(status.state).toBe('ready');
-    expect(status.summary).toBe('Update available — ready to apply manually.');
+    expect(status.summary).toBe('Update available, ready to apply manually.');
     expect(status.manualUpdateDisabled).toBe(false);
     expect(status.conditions).toEqual([]);
   });
@@ -174,7 +174,7 @@ describe('deriveUpdateStatus', () => {
     );
 
     expect(status.state).toBe('ready');
-    expect(status.summary).toBe('Update available — ready to apply manually.');
+    expect(status.summary).toBe('Update available, ready to apply manually.');
     expect(status.manualUpdateDisabled).toBe(false);
     expect(status.conditions).toEqual([]);
   });
@@ -182,7 +182,7 @@ describe('deriveUpdateStatus', () => {
   it('describes automatic dispatch when auto mode is eligible', () => {
     const status = deriveUpdateStatus(input({ mode: 'auto' }));
 
-    expect(status.summary).toBe('Update available — eligible for automatic dispatch.');
+    expect(status.summary).toBe('Update available, eligible for automatic dispatch.');
   });
 
   it('keeps hard blockers ahead of soft blockers and disables manual update', () => {
@@ -205,7 +205,7 @@ describe('deriveUpdateStatus', () => {
     );
 
     expect(status.state).toBe('hard-blocked');
-    expect(status.summary).toBe('Update blocked — fix required.');
+    expect(status.summary).toBe('Update blocked. Fix required.');
     expect(status.manualUpdateDisabled).toBe(true);
     expect(status.conditions.map((condition) => condition.reason)).toEqual([
       'agent-mismatch',
@@ -272,7 +272,7 @@ describe('deriveUpdateStatus', () => {
     );
 
     expect(status.state).toBe('notify');
-    expect(status.summary).toBe("Notifications only — Drydock won't apply updates.");
+    expect(status.summary).toBe("Notifications only. Drydock won't apply updates.");
     expect(status.detailsCollapsed).toBe(true);
     expect(status.manualUpdateDisabled).toBe(true);
   });
@@ -291,7 +291,7 @@ describe('deriveUpdateStatus', () => {
     );
 
     expect(status.state).toBe('notify');
-    expect(status.summary).toBe("Notifications only — Drydock won't apply updates.");
+    expect(status.summary).toBe("Notifications only. Drydock won't apply updates.");
     expect(status.detailsCollapsed).toBe(true);
     expect(status.manualUpdateDisabled).toBe(true);
   });
@@ -310,7 +310,7 @@ describe('deriveUpdateStatus', () => {
     );
 
     expect(status.state).toBe('soft-blocked');
-    expect(status.summary).toBe('Update available — auto-dispatch is filtered (manual works).');
+    expect(status.summary).toBe('Update available. Auto-dispatch is filtered (manual works).');
   });
 
   it('maps policy, security, label, rollback, and trigger conditions to honest destinations', () => {
@@ -539,13 +539,13 @@ describe('deriveUpdateStatus', () => {
     );
 
     expect(status.state).toBe('insight');
-    expect(status.summary).toBe('Newer version available — this tag is pinned.');
+    expect(status.summary).toBe('Newer version available. This tag is pinned.');
     expect(status.tone).toBe('info');
     expect(status.hasUpdate).toBe(false);
     expect(status.manualUpdateDisabled).toBe(true);
     expect(status.conditions).toEqual([]);
     expect(status.insightNote).toBe(
-      "Newer version available: v3.0.2-openvino. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v3.0.2-openvino. This tag is pinned, so drydock won't update it automatically.",
     );
   });
 
@@ -679,7 +679,7 @@ describe('deriveUpdateStatus', () => {
     const condition = status.conditions[0];
     const expectedDate = new Date(clockStartAt).toLocaleDateString();
     expect(condition.body).toBe(
-      `Candidate published ${expectedDate} — 3 more days until the 7-day minimum`,
+      `Candidate published ${expectedDate}: 3 more days until the 7-day minimum`,
     );
   });
 
@@ -711,7 +711,7 @@ describe('deriveUpdateStatus', () => {
     const condition = status.conditions[0];
     const expectedDate = new Date(clockStartAt).toLocaleDateString();
     expect(condition.body).toBe(
-      `Candidate detected ${expectedDate} — 1 more day until the 7-day minimum`,
+      `Candidate detected ${expectedDate}: 1 more day until the 7-day minimum`,
     );
   });
 
@@ -780,7 +780,7 @@ describe('deriveUpdateStatus', () => {
       tone: 'success',
       label: 'Auto',
       tooltip:
-        "Drydock will apply this update automatically once it's detected — no manual click needed.",
+        "Drydock will apply this update automatically once it's detected. No manual click needed.",
     });
   });
 
@@ -1041,7 +1041,7 @@ describe('deriveUpdateStatus', () => {
       );
 
       expect(status.state).toBe('ready');
-      expect(status.summary).toBe('Update available — ready to apply manually.');
+      expect(status.summary).toBe('Update available, ready to apply manually.');
       expect(status.manualUpdateDisabled).toBe(false);
       expect(status.actionPolicyBadge).toBeUndefined();
       expect(status.conditions).toHaveLength(1);
@@ -1071,7 +1071,7 @@ describe('deriveUpdateStatus', () => {
       );
       expect(status.state).toBe('soft-blocked');
       expect(status.summary).toBe(
-        'Update available — a policy condition will require confirmation.',
+        'Update available. A policy condition will require confirmation.',
       );
     });
 
@@ -1139,7 +1139,7 @@ describe('deriveUpdateStatus', () => {
         }),
       );
       expect(status.actionPolicyBadge?.state).toBe('auto');
-      expect(status.summary).toBe('Update available — eligible for automatic dispatch.');
+      expect(status.summary).toBe('Update available, eligible for automatic dispatch.');
     });
   });
 });

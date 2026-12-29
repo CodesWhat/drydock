@@ -4,6 +4,7 @@
  * Should the container be tracked? (true | false).
  */
 export const ddWatch = 'dd.watch';
+export const ddScanWorker = 'dd.scan-worker';
 
 /**
  * Optional regex indicating what tags to consider.
@@ -40,6 +41,12 @@ export const ddTagCeiling = 'dd.tag.ceiling';
  * through one at a time (for example "27,28,29" for Nextcloud).
  */
 export const ddTagStops = 'dd.tag.stops';
+
+/**
+ * Opt out of the suggested-tag badge on a latest watch (false disables it).
+ * Any other value keeps the default. Never affects update decisions.
+ */
+export const ddTagSuggest = 'dd.tag.suggest';
 
 export const ddUpdatePolicyMaturityMode = 'dd.updatePolicy.maturityMode';
 export const ddUpdatePolicyMaturityMinAgeDays = 'dd.updatePolicy.maturityMinAgeDays';
@@ -90,6 +97,14 @@ export const ddRuntimeRollbackImage = 'dd.runtime.rollback.image';
  * Optional templated string pointing to a browsable link.
  */
 export const ddLinkTemplate = 'dd.link.template';
+
+/**
+ * Optional templated http(s) links, shown as list actions next to the release link.
+ * Same `${key}` / `${key:N}` placeholders as `dd.link.template`.
+ */
+export const ddLinkDoc = 'dd.link.doc';
+export const ddLinkChangelog = 'dd.link.changelog';
+export const ddLinkUpstream = 'dd.link.upstream';
 
 /**
  * Optional friendly name to display.
@@ -154,7 +169,8 @@ export const ddWebhookEnabled = 'dd.webhook.enabled';
 export const ddDependsOn = 'dd.depends_on';
 
 /**
- * Action to take on this container's dependents when it updates
+ * Action to take on this container (the dependent, the one carrying the
+ * label) when a container it depends on updates
  * ('update' | 'restart', default: 'update').
  */
 export const ddDependsOnAction = 'dd.depends_on.action';

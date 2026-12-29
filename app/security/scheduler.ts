@@ -1,6 +1,7 @@
 import { CronExpressionParser } from 'cron-parser';
 import cron from 'node-cron';
 import {
+  getUnpinnedScanSkipReason,
   resolveContainerImageFullName,
   resolveContainerRegistryAuth,
   resolveCurrentImageScanTarget,
@@ -18,17 +19,19 @@ import * as storeContainer from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { getAbortReason } from './abort.js';
-import { getLocalImageId, runningImageReplaced } from './digest.js';
+import { runningImageReplaced } from './digest.js';
 import { resetFastLaneCandidateAttempts, scanFastLaneCandidates } from './fast-lane-candidates.js';
 import { createLocalImageSourceResolver } from './local-image.js';
 import { getTrivyDatabaseStatus } from './runtime.js';
 import { clearDigestScanCache, scanImageWithDedup } from './scan.js';
+import { normalizeScanConcurrency } from './scan-concurrency.js';
+import { reapStaleScanInputs } from './scan-input-reaper.js';
+import { retainLastGoodScan } from './scan-retention.js';
 import { beginContainerScan } from './scan-state.js';
 
 const logScheduler = log.child({ component: 'security.scheduler' });
 const DEFAULT_CRON_INTERVAL_MS = MS_PER_DAY;
 const CRON_INTERVAL_SAMPLE_SIZE = 64;
-const MAX_PRESERVED_SCAN_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 let cronTask: ReturnType<typeof cron.schedule> | undefined;
 let running = false;
@@ -171,11 +174,6 @@ function withAbortSignal<T>(operation: Promise<T>, signal: AbortSignal): Promise
   });
 }
 
-function isWithinPreservationWindow(previousScan: { scannedAt: string }): boolean {
-  const scannedAtMs = new Date(previousScan.scannedAt).getTime();
-  return Number.isFinite(scannedAtMs) && Date.now() - scannedAtMs < MAX_PRESERVED_SCAN_AGE_MS;
-}
-
 type ScanDigestGroupOutcome = 'cached' | 'scanned' | 'error' | 'aborted';
 
 interface ScanDigestGroupResult {
@@ -188,16 +186,15 @@ async function scanDigestGroup(options: {
   group: Container[];
   signal: AbortSignal;
   scanIntervalMs: number;
-  trivyDbUpdatedAt?: string;
   cycleId: string;
 }): Promise<ScanDigestGroupResult> {
-  const { digest, group, signal, scanIntervalMs, trivyDbUpdatedAt, cycleId } = options;
+  const { digest, group, signal, scanIntervalMs, cycleId } = options;
   let startedBroadcast = false;
   const releaseScanStates: Array<() => void> = [];
 
   try {
     const representative = group[0];
-    const { scanImage: image, pinnedDigest } = resolveCurrentImageScanTarget(
+    const { scanImage: image } = resolveCurrentImageScanTarget(
       representative,
       getContainerImageFullName,
     );
@@ -210,15 +207,19 @@ async function scanDigestGroup(options: {
     }
     startedBroadcast = true;
 
-    // Key the scan by the digest it was pinned to: a tag-valued group key could otherwise share
-    // one cached result across different images that fell back to the same tag.
+    // Read for each group (the answer is reused for a few minutes), so a database that changes
+    // during a batch costs the scans in flight, not the rest of the batch.
+    const trivyDbUpdatedAt = (await withAbortSignal(getTrivyDatabaseStatus(), signal))?.updatedAt;
+
+    // The group key is the digest every container in the group is pinned to.
     const { scanResult, fromCache } = await scanImageWithDedup(
       {
         image,
         auth,
-        digest: pinnedDigest ?? digest,
+        digest,
         trivyDbUpdatedAt,
         signal,
+        background: true,
         localImage: resolveLocalImageSource(representative),
       },
       scanIntervalMs,
@@ -245,32 +246,10 @@ async function scanDigestGroup(options: {
     //   updateKind, updateDetectedAt) are never silently reverted to their
     //   stale snapshot values.
     //
-    // Preserve the previously-stored scan record when the new result is an
-    // error (transient Trivy failure, registry timeout, daemon hiccup) AND
-    // the previous scan is still within the preservation window; otherwise an
-    // empty status:'error' record from `mapToErrorResult` would silently wipe
-    // useful passed/blocked history every time the scheduler runs into a
-    // hiccup — see issue #357. After MAX_PRESERVED_SCAN_AGE_MS the stale
-    // record is overwritten so a container cannot be stuck as 'passed'
-    // indefinitely when Trivy errors persist for weeks.
+    // A failed scan keeps the last good record for this digest (retainLastGoodScan).
     const currentGroup: Container[] = [];
     for (const container of group) {
       const current = storeContainer.getContainerRaw(container.id);
-      if (
-        !pinnedDigest ||
-        resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest !==
-          pinnedDigest
-      ) {
-        // The scan resolved a mutable tag and the running image has no digest to verify
-        // it against, so its findings may describe a newer image than the one running.
-        // A group keyed by a tag can also hold other images: the result binds only to
-        // containers running the digest that was scanned.
-        logScheduler.info(
-          `Discarding scan for container ${container.id}: scan of ${digest.slice(0, 12)} is not bound to the running image`,
-        );
-        broadcastScanCompleted(container.id, scanResult.status);
-        continue;
-      }
       if (current && runningImageReplaced(container, current)) {
         // The container moved to a newer image while the scan ran. The result
         // describes a superseded image, so drop it: no store write, no alert.
@@ -287,22 +266,11 @@ async function scanDigestGroup(options: {
         broadcastScanCompleted(container.id, scanResult.status);
         continue;
       }
-      const previousScan = current.security?.scan;
-      const keepPrevious =
-        scanResult.status === 'error' && previousScan && isWithinPreservationWindow(previousScan);
       // Stored scans keep the tag-form image the security gate compares against.
-      const scan = keepPrevious
-        ? {
-            ...previousScan,
-            lastFailure: {
-              failedAt: scanResult.scannedAt || new Date().toISOString(),
-              error: scanResult.error ?? 'Unknown security scan error',
-            },
-          }
-        : {
-            ...scanResult,
-            image: resolveCurrentImageScanTarget(current, getContainerImageFullName).displayImage,
-          };
+      const scan = retainLastGoodScan(current.security?.scan, {
+        ...scanResult,
+        image: resolveCurrentImageScanTarget(current, getContainerImageFullName).displayImage,
+      });
       const containerToStore = {
         ...current,
         security: {
@@ -319,6 +287,10 @@ async function scanDigestGroup(options: {
       ? await emitPerContainerSecurityAlerts(currentGroup, scanResult, cycleId)
       : 0;
 
+    // Scanner failures are resolved as status:'error' results rather than thrown.
+    if (scanResult.status === 'error') {
+      return { outcome: 'error', alertCount };
+    }
     return { outcome: fromCache ? 'cached' : 'scanned', alertCount };
   } catch (error: unknown) {
     if (!isAbortError(error)) {
@@ -377,23 +349,27 @@ function isScheduledScannerEnabled(
 }
 
 function getContainersWithDigestValues(containers: Container[]): Container[] {
-  // A locally built image has no registry digest to report, but its image id identifies it.
-  return containers.filter(
-    (container: Container) =>
-      (container.image?.digest?.value && typeof container.image.digest.value === 'string') ||
-      getLocalImageId(container) !== undefined,
-  );
+  // A container whose running image has no pinned digest (and is not a locally built image,
+  // which its image id pins) cannot have a scan bound to it, so skip it before scanning.
+  return containers.filter((container: Container) => {
+    const skipReason = getUnpinnedScanSkipReason(container);
+    if (skipReason) {
+      logScheduler.debug(
+        `Skipping scheduled scan for container ${container.id} (${skipReason}): running image is not pinned by digest`,
+      );
+      return false;
+    }
+    return true;
+  });
 }
 
 function groupContainersByDigest(containersWithDigest: Container[]): Map<string, Container[]> {
   const digestGroups = new Map<string, Container[]>();
   for (const container of containersWithDigest) {
     // Group by the digest the scan pins to. Containers that report the same tag but run
-    // different images must not share a group; fall back to the reported value when there
-    // is no pinned digest (those results are discarded at write-back anyway).
-    const digest =
-      resolveCurrentImageScanTarget(container, getContainerImageFullName).pinnedDigest ??
-      (container.image?.digest?.value as string);
+    // different images must not share a group.
+    const digest = resolveCurrentImageScanTarget(container, getContainerImageFullName)
+      .pinnedDigest as string;
     const group = digestGroups.get(digest);
     if (group) {
       group.push(container);
@@ -402,10 +378,6 @@ function groupContainersByDigest(containersWithDigest: Container[]): Map<string,
     }
   }
   return digestGroups;
-}
-
-function normalizeScanConcurrency(concurrency: unknown): number {
-  return Math.max(1, Math.floor(Number(concurrency) || 1));
 }
 
 function normalizeBatchTimeoutMs(batchTimeout: unknown): number {
@@ -432,7 +404,6 @@ type ScheduledBatchPreparation = {
   scanIntervalMs: number;
   scanConcurrency: number;
   batchTimeoutMs: number;
-  trivyDbUpdatedAt?: string;
 };
 
 async function prepareScheduledBatch(
@@ -450,9 +421,6 @@ async function prepareScheduledBatch(
   const scanIntervalMs = getSchedulerScanIntervalMs();
   const scanConcurrency = normalizeScanConcurrency(securityConfig.scan.concurrency);
   const batchTimeoutMs = normalizeBatchTimeoutMs(securityConfig.scan.batchTimeout);
-  const trivyDbStatus = await getTrivyDatabaseStatus();
-  const trivyDbUpdatedAt = trivyDbStatus?.updatedAt;
-
   const timeoutLabel = batchTimeoutMs > 0 ? `${batchTimeoutMs}ms` : 'disabled';
   logScheduler.info(
     `Scanning ${digestGroups.size} unique digests across ${containersWithDigest.length} containers (concurrency: ${scanConcurrency}, batch timeout: ${timeoutLabel})`,
@@ -463,7 +431,6 @@ async function prepareScheduledBatch(
     scanIntervalMs,
     scanConcurrency,
     batchTimeoutMs,
-    trivyDbUpdatedAt,
   };
 }
 
@@ -473,6 +440,9 @@ type ScheduledScanOutcomeCounts = {
   errorCount: number;
   abortedCount: number;
   alertCount: number;
+  // The counts above are per digest; the cycle event reports containers.
+  scannedContainerCount: number;
+  failedContainerCount: number;
 };
 
 function createInitialScheduledScanOutcomeCounts(): ScheduledScanOutcomeCounts {
@@ -482,26 +452,32 @@ function createInitialScheduledScanOutcomeCounts(): ScheduledScanOutcomeCounts {
     errorCount: 0,
     abortedCount: 0,
     alertCount: 0,
+    scannedContainerCount: 0,
+    failedContainerCount: 0,
   };
 }
 
 function incrementScheduledScanOutcomeCount(
   outcomeCounts: ScheduledScanOutcomeCounts,
   result: ScanDigestGroupResult,
+  containerCount: number,
 ): void {
   outcomeCounts.alertCount += result.alertCount;
   switch (result.outcome) {
     case 'cached':
       outcomeCounts.cachedCount += 1;
+      outcomeCounts.scannedContainerCount += containerCount;
       return;
     case 'scanned':
       outcomeCounts.scannedCount += 1;
+      outcomeCounts.scannedContainerCount += containerCount;
       return;
     case 'aborted':
       outcomeCounts.abortedCount += 1;
       return;
     default:
       outcomeCounts.errorCount += 1;
+      outcomeCounts.failedContainerCount += containerCount;
       return;
   }
 }
@@ -515,17 +491,9 @@ async function runScheduledBatchDigestWorkers(options: {
   digestEntries: Array<[string, Container[]]>;
   scanConcurrency: number;
   scanIntervalMs: number;
-  trivyDbUpdatedAt?: string;
   cycleId: string;
 }): Promise<ScheduledBatchExecutionResult> {
-  const {
-    batchController,
-    digestEntries,
-    scanConcurrency,
-    scanIntervalMs,
-    trivyDbUpdatedAt,
-    cycleId,
-  } = options;
+  const { batchController, digestEntries, scanConcurrency, scanIntervalMs, cycleId } = options;
   const workerCount = Math.min(scanConcurrency, digestEntries.length);
   const outcomeCounts = createInitialScheduledScanOutcomeCounts();
   let nextDigestIndex = 0;
@@ -554,10 +522,9 @@ async function runScheduledBatchDigestWorkers(options: {
           group,
           signal: batchController.signal,
           scanIntervalMs,
-          trivyDbUpdatedAt,
           cycleId,
         });
-        incrementScheduledScanOutcomeCount(outcomeCounts, result);
+        incrementScheduledScanOutcomeCount(outcomeCounts, result, group.length);
       }
     }),
   );
@@ -580,12 +547,15 @@ export async function runScheduledScans(): Promise<void> {
     return;
   }
 
+  // Leftover scan-input volumes from a crashed scan; never throws, and only touches old ones.
+  void reapStaleScanInputs();
   scanInProgress = true;
   const cycleId = uuidv7();
   const startedAt = new Date().toISOString();
   let batchController: AbortController | undefined;
   let batchTimeoutHandle: ReturnType<typeof setTimeout> | undefined;
   let totalScannedForCycle = 0;
+  let totalFailedForCycle = 0;
   let totalAlertsForCycle = 0;
 
   try {
@@ -594,23 +564,30 @@ export async function runScheduledScans(): Promise<void> {
       return;
     }
 
-    const { digestGroups, scanIntervalMs, scanConcurrency, batchTimeoutMs, trivyDbUpdatedAt } =
-      scheduledBatch;
+    const { digestGroups, scanIntervalMs, scanConcurrency, batchTimeoutMs } = scheduledBatch;
     const digestEntries = Array.from(digestGroups.entries());
 
     batchController = new AbortController();
     scanAbortController = batchController;
     batchTimeoutHandle = createBatchTimeout(batchController, batchTimeoutMs);
-    const { cachedCount, scannedCount, errorCount, abortedCount, skippedCount, alertCount } =
-      await runScheduledBatchDigestWorkers({
-        batchController,
-        digestEntries,
-        scanConcurrency,
-        scanIntervalMs,
-        trivyDbUpdatedAt,
-        cycleId,
-      });
-    totalScannedForCycle = cachedCount + scannedCount;
+    const {
+      cachedCount,
+      scannedCount,
+      errorCount,
+      abortedCount,
+      skippedCount,
+      alertCount,
+      scannedContainerCount,
+      failedContainerCount,
+    } = await runScheduledBatchDigestWorkers({
+      batchController,
+      digestEntries,
+      scanConcurrency,
+      scanIntervalMs,
+      cycleId,
+    });
+    totalScannedForCycle = scannedContainerCount;
+    totalFailedForCycle = failedContainerCount;
     totalAlertsForCycle = alertCount;
 
     // Security fast lane: scan the pending candidate of opted-in containers once, so a held
@@ -636,6 +613,7 @@ export async function runScheduledScans(): Promise<void> {
     await emitSecurityScanCycleComplete({
       cycleId,
       scannedCount: totalScannedForCycle,
+      failedCount: totalFailedForCycle,
       alertCount: totalAlertsForCycle,
       startedAt,
       completedAt: new Date().toISOString(),

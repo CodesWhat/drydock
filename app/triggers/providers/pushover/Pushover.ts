@@ -33,7 +33,7 @@ interface PushoverClient {
   onerror: ((error: unknown) => void) | undefined;
   send(
     message: PushoverMessagePayload,
-    callback: (error: unknown, response: unknown) => void,
+    callback: (error: unknown, response: unknown, res?: { statusCode: number }) => void,
   ): void;
 }
 
@@ -183,9 +183,12 @@ class Pushover extends Trigger<PushoverConfiguration> {
         reject(new Error(normalizeErrorMessage(error)));
       };
 
-      push.send(messageToSend, (error: unknown, response: unknown) => {
+      push.send(messageToSend, (error, response, res) => {
         if (error) {
           reject(new Error(normalizeErrorMessage(error)));
+        } else if (res && (res.statusCode < 200 || res.statusCode > 299)) {
+          // The SDK takes any body without an errors field as sent, redirects included.
+          reject(new Error(`Pushover returned HTTP ${res.statusCode}`));
         } else {
           resolve(response);
         }

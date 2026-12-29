@@ -166,7 +166,7 @@ export function transform(transformFormula: string, originalTag: string) {
       }
       transformPatternCache.set(transformFormula, compiledPattern);
     }
-    const placeholders = replacement.match(/\$\d+/g) || [];
+    const placeholders: string[] = replacement.match(/\$\d+/g) ?? [];
     const originalTagMatches = compiledPattern.exec(originalTag);
     if (!originalTagMatches) {
       return originalTag;

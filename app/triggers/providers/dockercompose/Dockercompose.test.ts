@@ -10,6 +10,7 @@ import {
 import { emitContainerUpdateApplied, emitContainerUpdateFailed } from '../../../event/index.js';
 import { getState } from '../../../registry/index.js';
 import * as backupStore from '../../../store/backup.js';
+import { createPullStream } from '../../../test/pull-stream.js';
 import { sleep } from '../../../util/sleep.js';
 import Dockercompose, {
   testable_hasExplicitRegistryHost,
@@ -243,6 +244,8 @@ function makeDockerContainerHandle({
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     wait: vi.fn().mockResolvedValue(undefined),
+    rename: vi.fn().mockResolvedValue(undefined),
+    start: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -264,6 +267,7 @@ describe('Dockercompose Trigger', () => {
     };
 
     trigger = new Dockercompose();
+    trigger.postStartLivenessGraceMs = 0;
     trigger.log = mockLog;
     trigger.resetHostToContainerBindMountCache();
     trigger.configuration = {
@@ -275,16 +279,13 @@ describe('Dockercompose Trigger', () => {
     mockDockerApi = {
       modem: {
         socketPath: '/var/run/docker.sock',
-        followProgress: vi.fn((_stream, onDone, onProgress) => {
-          onProgress?.({
-            status: 'Pulling fs layer',
-            id: 'layer-1',
-            progressDetail: { current: 1, total: 1 },
-          });
-          onDone?.(null, [{ status: 'Pull complete', id: 'layer-1' }]);
-        }),
       },
-      pull: vi.fn().mockResolvedValue({}),
+      pull: vi.fn(async () =>
+        createPullStream(
+          { status: 'Pulling fs layer', id: 'layer-1', progressDetail: { current: 1, total: 1 } },
+          { status: 'Pull complete', id: 'layer-1' },
+        ),
+      ),
       createContainer: vi.fn().mockResolvedValue({
         start: vi.fn().mockResolvedValue(undefined),
         inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
@@ -1508,20 +1509,23 @@ describe('Dockercompose Trigger', () => {
     expect(createContainerSpy).not.toHaveBeenCalled();
   });
 
-  test('updateContainerWithCompose should surface stopAndRemoveContainer failures and skip recreation', async () => {
+  test('updateContainerWithCompose should keep the old container when it cannot be stopped', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({ name: 'nginx' });
+    const currentContainer = makeDockerContainerHandle();
+    vi.spyOn(trigger, 'getCurrentContainer').mockResolvedValue(currentContainer);
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockRejectedValue(new Error('stop failed'));
-    const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
-      start: vi.fn().mockResolvedValue(undefined),
-    } as any);
+    const candidate = { remove: vi.fn().mockResolvedValue(undefined) };
+    vi.spyOn(trigger, 'createContainer').mockResolvedValue(candidate as any);
 
     await expect(
       trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container),
     ).rejects.toThrow('stop failed');
 
-    expect(createContainerSpy).not.toHaveBeenCalled();
+    expect(candidate.remove).toHaveBeenCalledWith({ force: true });
+    expect(currentContainer.rename).toHaveBeenLastCalledWith({ name: 'nginx' });
+    expect(currentContainer.remove).not.toHaveBeenCalled();
   });
 
   test('updateContainerWithCompose should surface recreateContainer failures', async () => {
@@ -4765,15 +4769,22 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.0.0' } }),
     );
-    const { scanAndGateSpy, preHookSpy, postHookSpy, rollbackMonitorSpy } =
+    const { scanAndGateSpy, preHookSpy, postHookSpy, composeUpdateSpy, rollbackMonitorSpy } =
       spyOnProcessComposeHelpers(trigger);
+    // The real refresh and pre-update step, down to the hook runner and the pull.
+    preHookSpy.mockRestore();
+    composeUpdateSpy.mockRestore();
+    const hookRunSpy = vi.spyOn(trigger.hookExecutor, 'runPreUpdateHook');
+    const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
+    const createContainerSpy = vi.spyOn(trigger, 'createContainer');
 
     await trigger.processComposeFile('/opt/drydock/test/stack.yml', [container]);
 
+    expect(pullImageSpy).toHaveBeenCalledTimes(1);
+    expect(createContainerSpy).not.toHaveBeenCalled();
     // Security scanning runs even in dryrun (matches Docker behavior)
     expect(scanAndGateSpy).toHaveBeenCalledTimes(1);
-    // Pre-update hook still runs (can abort before dryrun pull)
-    expect(preHookSpy).toHaveBeenCalledTimes(1);
+    expect(hookRunSpy).not.toHaveBeenCalled();
     // Post-update hook skipped (performContainerUpdate returns false in dryrun)
     expect(postHookSpy).not.toHaveBeenCalled();
     // Rollback monitoring does not start because runtime update returns false in dryrun
@@ -6733,6 +6744,7 @@ describe('Dockercompose Trigger', () => {
         shouldStart: true,
         skipPull: true,
         forceRecreate: true,
+        restoring: true,
         composeFiles: ['/opt/drydock/test/stack.yml', '/opt/drydock/test/stack.override.yml'],
         // The image the caller asked for, so the refresh cannot re-derive the
         // container's update candidate instead of it.

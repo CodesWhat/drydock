@@ -1,6 +1,7 @@
 import axios from 'axios';
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Ntfy from './Ntfy.js';
 
 vi.mock('axios');
@@ -78,7 +79,7 @@ test('trigger should call http client', async () => {
       remoteValue: '2.0.0',
     },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith({
     data: {
@@ -93,6 +94,7 @@ test('trigger should call http client', async () => {
     method: 'POST',
 
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'http://xxx.com',
   });
 });
@@ -110,7 +112,7 @@ test('trigger should use basic auth when configured like that', async () => {
       remoteValue: '2.0.0',
     },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith({
     data: {
@@ -125,6 +127,7 @@ test('trigger should use basic auth when configured like that', async () => {
     method: 'POST',
 
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'http://xxx.com',
     auth: { username: 'user', password: 'pass' },
   });
@@ -143,7 +146,7 @@ test('trigger should use bearer auth when configured like that', async () => {
       remoteValue: '2.0.0',
     },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith({
     data: {
@@ -159,6 +162,7 @@ test('trigger should use bearer auth when configured like that', async () => {
     method: 'POST',
 
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'http://xxx.com',
   });
 });
@@ -175,7 +179,7 @@ test('triggerBatch should call http client with batch body', async () => {
       updateKind: { kind: 'tag', localValue: '3.0.0', remoteValue: '4.0.0' },
     },
   ];
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.triggerBatch(containers);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -184,6 +188,7 @@ test('triggerBatch should call http client with batch body', async () => {
         priority: 2,
       }),
       timeout: 30000,
+      beforeRedirect: rejectBodyDroppingRedirect,
     }),
   );
 });
@@ -209,6 +214,31 @@ test('validateConfiguration should accept topics, priorities and actions', async
     ],
   };
   expect(ntfy.validateConfiguration(configuration)).toStrictEqual(configuration);
+});
+
+test.each([
+  'updateavailable',
+  'updateapplied',
+  'updatefailed',
+  'securityalert',
+  'containerunhealthy',
+  'maturitycleared',
+  'agentdisconnect',
+  'agentreconnect',
+  'gputhreshold',
+])('validateConfiguration should accept a per-event topic and priority for %s', async (event) => {
+  const configuration = {
+    ...configurationValid,
+    topics: { [event]: 'alerts' },
+    priorities: { [event]: 5 },
+  };
+  expect(ntfy.validateConfiguration(configuration)).toStrictEqual(configuration);
+});
+
+test('validateConfiguration should reject an unknown event key', async () => {
+  expect(() => {
+    ntfy.validateConfiguration({ ...configurationValid, topics: { nosuchevent: 'alerts' } });
+  }).toThrowError(joi.ValidationError);
 });
 
 test('validateConfiguration should reject a fourth action', async () => {
@@ -247,7 +277,7 @@ test('trigger should route to the per-event topic and priority when configured',
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
     notificationEvent: { kind: 'update-failed', error: 'boom' },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -266,7 +296,7 @@ test('trigger should fall back to the static topic and priority for an event kin
     name: 'container1',
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -298,7 +328,7 @@ test('trigger should render action templates with container variables and includ
     name: 'container1',
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -325,7 +355,7 @@ test('trigger should omit actions when none are configured or the array is empty
     name: 'container1',
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -358,7 +388,7 @@ test('triggerBatch should route topic/priority using the first container in the 
       updateKind: { kind: 'tag', localValue: '3.0.0', remoteValue: '4.0.0' },
     },
   ];
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.triggerBatch(containers);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -375,7 +405,7 @@ test('triggerBatch should route topic/priority using the first container in the 
 
 test('triggerBatch should default to update-available routing and omit actions for an empty batch', async () => {
   ntfy.configuration = configurationValid;
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.triggerBatch([]);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -391,7 +421,7 @@ test('triggerBatch should route a security-alert digest batch by the runtime con
     priorities: { securityalert: 5 },
   };
   const rows = [{ name: 'row1' }];
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.triggerBatch(rows, {
     eventKind: 'security-alert-digest',
     title: 'Security digest: 3 findings',
@@ -425,7 +455,7 @@ test('trigger should render action templates against the enriched template conta
     agent: 'edge-1',
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
   };
-  axios.mockResolvedValue({ data: {} });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
   await ntfy.trigger(container);
   expect(axios).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -441,3 +471,189 @@ test('trigger should render action templates against the enriched template conta
     }),
   );
 });
+
+describe('rich notification fields', () => {
+  const container = {
+    name: 'container1',
+    updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
+  };
+  const baseData = {
+    message: 'Container container1 running with tag 1.0.0 can be updated to tag 2.0.0',
+    priority: 2,
+    title: 'New tag found for container container1',
+    topic: 'xxx',
+  };
+
+  function useWarnLog() {
+    const warn = vi.fn();
+    (ntfy as any).log = { warn };
+    return warn;
+  }
+
+  test('validateConfiguration should accept markdown, tags, icon and click and split tags', () => {
+    const validated = ntfy.validateConfiguration({
+      ...configurationValid,
+      markdown: true,
+      tags: ' warning , whale ,tada',
+      icon: 'https://example.test/${container.name}.png',
+      click: 'https://example.test/${container.name}',
+    });
+    expect(validated).toStrictEqual({
+      ...configurationValid,
+      markdown: true,
+      tags: ['warning', 'whale', 'tada'],
+      icon: 'https://example.test/${container.name}.png',
+      click: 'https://example.test/${container.name}',
+    });
+  });
+
+  test.each([
+    ['an empty item', 'a,,b'],
+    ['a blank item', 'a, ,b'],
+    ['a trailing comma', 'a,'],
+    ['a control character', 'a,b\u0007c'],
+    ['a newline', 'a\nb'],
+    ['a DEL character', 'a\u007fb'],
+    ['the last C0 control character', 'a\u001fb'],
+  ])('validateConfiguration should reject tags with %s', (_label, tags) => {
+    expect(() => ntfy.validateConfiguration({ ...configurationValid, tags })).toThrowError(
+      joi.ValidationError,
+    );
+    expect(() => ntfy.validateConfiguration({ ...configurationValid, tags })).toThrowError(
+      '"tags" contains an invalid value',
+    );
+  });
+
+  test('validateConfiguration should reject a non-boolean markdown value', () => {
+    expect(() =>
+      ntfy.validateConfiguration({ ...configurationValid, markdown: 'maybe' }),
+    ).toThrowError(joi.ValidationError);
+  });
+
+  test('trigger should send markdown, tags, icon and click', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      markdown: true,
+      tags: ['warning', 'tada'],
+      icon: 'https://example.test/icons/${container.name}.png',
+      click: 'https://example.test/containers/${container.name}',
+    };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.trigger(container);
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          ...baseData,
+          markdown: true,
+          tags: ['warning', 'tada'],
+          icon: 'https://example.test/icons/container1.png',
+          click: 'https://example.test/containers/container1',
+        },
+      }),
+    );
+  });
+
+  test('triggerBatch should send markdown, tags, icon and click', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      markdown: true,
+      tags: ['whale'],
+      icon: 'https://example.test/icons/${container.name}.png',
+      click: 'https://example.test/containers/${container.name}',
+    };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.triggerBatch([container, { ...container, name: 'container2' }]);
+    expect(axios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          markdown: true,
+          tags: ['whale'],
+          icon: 'https://example.test/icons/container1.png',
+          click: 'https://example.test/containers/container1',
+        }),
+      }),
+    );
+  });
+
+  test('triggerBatch should still send markdown and tags for an empty batch and skip icon and click', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      markdown: true,
+      tags: ['whale'],
+      icon: 'https://example.test/icon.png',
+      click: 'https://example.test/click',
+    };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.triggerBatch([]);
+    const data = axios.mock.calls[0][0].data;
+    expect(data.markdown).toBe(true);
+    expect(data.tags).toEqual(['whale']);
+    expect(data).not.toHaveProperty('icon');
+    expect(data).not.toHaveProperty('click');
+  });
+
+  test('trigger should omit icon and click and warn when the rendered value is not an http(s) URL', async () => {
+    const warn = useWarnLog();
+    ntfy.configuration = {
+      ...configurationValid,
+      icon: 'ftp://example.test/${container.name}.png',
+      click: 'not a url ${container.name}',
+    };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.trigger(container);
+    const data = axios.mock.calls[0][0].data;
+    expect(data).not.toHaveProperty('icon');
+    expect(data).not.toHaveProperty('click');
+    expect(data.title).toBe('New tag found for container container1');
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('icon'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('click'));
+  });
+
+  test('trigger should send plain http icon and click URLs', async () => {
+    ntfy.configuration = {
+      ...configurationValid,
+      icon: 'http://example.test/icon.png',
+      click: 'http://example.test/click',
+    };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.trigger(container);
+    expect(axios.mock.calls[0][0].data).toMatchObject({
+      icon: 'http://example.test/icon.png',
+      click: 'http://example.test/click',
+    });
+  });
+
+  test('trigger should keep the payload unchanged when no rich fields are set', async () => {
+    const warn = useWarnLog();
+    ntfy.configuration = configurationValid;
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.trigger(container);
+    const data = axios.mock.calls[0][0].data;
+    expect(data).toEqual(baseData);
+    expect(Object.keys(data)).not.toEqual(
+      expect.arrayContaining(['markdown', 'tags', 'icon', 'click']),
+    );
+    for (const key of ['markdown', 'tags', 'icon', 'click']) {
+      expect(data).not.toHaveProperty(key);
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test('trigger should not send markdown when it is false', async () => {
+    ntfy.configuration = { ...configurationValid, markdown: false };
+    axios.mockResolvedValue({ data: { id: 'msg1' } });
+    await ntfy.trigger(container);
+    expect(axios.mock.calls[0][0].data).not.toHaveProperty('markdown');
+  });
+});
+
+test.each(['<!DOCTYPE html>', {}, null, '', { id: 7 }, { id: '' }])(
+  'trigger should reject a response that is not a published message: %j',
+  async (data) => {
+    ntfy.configuration = configurationValid;
+    axios.mockResolvedValue({ data });
+
+    await expect(ntfy.triggerBatch([])).rejects.toThrow('did not confirm the message');
+  },
+);

@@ -3,11 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.9.0';
-const BUILD_CANDIDATE = '1.9.0-rc.15';
-const PREV_RC_VERSION = '1.8.2';
-const RC_DATE = '2026-12-27';
-const RC_DISPLAY_DATE = 'December 27, 2026';
+const RC_VERSION = '1.10.0-rc.1';
+const BUILD_CANDIDATE = '1.10.0-rc.1';
+const STABLE_VERSION = '1.9.0';
+const PREV_RC_VERSION = '1.9.0';
+const RC_DATE = '2026-12-29';
+const RC_DISPLAY_DATE = 'December 29, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -18,28 +19,21 @@ const RELEASE_REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 const BROAD_401_CLAIM =
   /(?:all|every) API (?:call|request)s?(?: (?:is|are) rejected with| returns?) `401`/iu;
 
-test('the current self-tracking example stays on the v1.9 stable patch line', () => {
+test('the current self-tracking example stays on the v1.10 release-candidate train', () => {
   const configuration = read('content/docs/current/configuration/index.mdx');
   const selfTracking = configuration.slice(configuration.indexOf('# drydock self tracking'));
   const includePattern = selfTracking.match(/dd\.tag\.include=([^'\n]+)/u)?.[1];
   assert.ok(includePattern, 'self-tracking must declare its candidate filter');
   const filter = new RegExp(includePattern.replaceAll('$$', '$'), 'u');
-  for (const candidate of [RC_VERSION, '1.9.1', '1.9.10']) {
+  for (const candidate of [RC_VERSION, '1.10.0-rc.2', '1.10.0-rc.10']) {
     assert.ok(filter.test(candidate), `self-tracking must accept ${candidate}`);
   }
-  for (const candidate of [
-    'latest',
-    '1.6.1',
-    '1.7.0-rc.24',
-    '1.8.0-rc.15',
-    BUILD_CANDIDATE,
-    '1.10.0',
-  ]) {
+  for (const candidate of ['latest', '1.6.1', '1.7.0-rc.24', '1.8.0-rc.15', '1.9.0', '1.10.0']) {
     assert.ok(!filter.test(candidate), `self-tracking must stay off ${candidate}`);
   }
 });
 
-test('self-update examples allow manual updates within the stable patch line', () => {
+test('self-update examples allow manual updates within the candidate train', () => {
   const guide = read('content/docs/current/configuration/self-update/index.mdx');
   const examples = [...guide.matchAll(/```yaml\n([\s\S]*?)\n```/gu)]
     .map((match) => parseYaml(match[1]).services?.drydock)
@@ -51,10 +45,11 @@ test('self-update examples allow manual updates within the stable patch line', (
     assert.ok(example.environment.includes('DD_ACTION_DOCKER_LOCAL_PRUNE=true'));
     assert.ok(example.environment.includes('DD_ACTION_DOCKER_LOCAL_AUTO=onauto'));
     const pattern = example.labels.find((label) => label.startsWith('dd.tag.include='));
-    assert.ok(pattern, 'self-update must opt into stable patch discovery');
+    assert.ok(pattern, 'self-update must opt into candidate tag discovery');
     const filter = new RegExp(pattern.slice('dd.tag.include='.length).replaceAll('$$', '$'), 'u');
-    assert.ok(!filter.test(BUILD_CANDIDATE));
-    assert.ok(filter.test('1.9.1'));
+    assert.ok(filter.test('1.10.0-rc.2'));
+    assert.ok(!filter.test('1.10.0'));
+    assert.ok(!filter.test('1.9.0'));
     assert.ok(!filter.test('1.8.0-rc.15'));
   }
 });
@@ -99,7 +94,7 @@ function assertReleaseRedirectAllowlist(name, section) {
   }
 }
 
-test('public release surfaces identify the v1.9 stable release', () => {
+test('public release surfaces identify the v1.10 release candidate', () => {
   const readme = read('README.md');
   const siteConfig = read('apps/web/src/lib/site-config.ts');
   const updates = read('content/docs/current/updates/index.mdx');
@@ -276,7 +271,7 @@ test('historical rc.10 notes preserve its post-promotion fixes', () => {
   const changelog = extractMarkdownSection(read('CHANGELOG.md'), '## [1.7.0-rc.10] — 2026-09-04');
   const updates = extractMarkdownSection(
     read('content/docs/current/updates/index.mdx'),
-    '## v1.7.0-rc.10 Highlights — September 4, 2026',
+    '## v1.7.0-rc.10 Highlights - September 4, 2026 {#v170-rc10-highlights--september-4-2026}',
   );
 
   for (const issue of [972]) {
@@ -333,7 +328,7 @@ test('v1.9.0 is stable and v1.8.1 remains in the release history', () => {
   );
 });
 
-test('stable 1.6 and retained 1.7 docs remain available when current advances to 1.9', () => {
+test('stable 1.6 and retained 1.7 docs remain available when current advances to 1.10', () => {
   const siteContent = read('apps/web/src/lib/site-content.ts');
   const docsVersions = read('apps/web/scripts/docs-versions.mjs');
   const v16Changelog = read('content/docs/v1.6/changelog/index.mdx');
@@ -347,13 +342,13 @@ test('stable 1.6 and retained 1.7 docs remain available when current advances to
   assert.match(
     siteContent,
     new RegExp(
-      `version: "v${escapeRegExp(RC_VERSION)}",[\\s\\S]{0,500}?status: "released",[\\s\\S]{0,100}?border-emerald-500`,
+      `version: "v${escapeRegExp(STABLE_VERSION)}",[\\s\\S]{0,500}?status: "released",[\\s\\S]{0,100}?border-emerald-500`,
       'u',
     ),
   );
   assert.match(
     docsVersions,
-    /\{ slug: "v1\.9", source: "current", title: "v1\.9" \},\s+\{ slug: "v1\.8", source: "v1\.8", title: "v1\.8" \},\s+\{ slug: "v1\.7", source: "v1\.7", title: "v1\.7" \},\s+\{ slug: "v1\.6", source: "v1\.6", title: "v1\.6" \},\s+\{ slug: "v1\.5", source: "v1\.5", title: "v1\.5" \}/u,
+    /\{ slug: "v1\.10", source: "current", title: "v1\.10" \},\s+\{ slug: "v1\.9", source: "v1\.9", title: "v1\.9" \},\s+\{ slug: "v1\.8", source: "v1\.8", title: "v1\.8" \},\s+\{ slug: "v1\.7", source: "v1\.7", title: "v1\.7" \},\s+\{ slug: "v1\.6", source: "v1\.6", title: "v1\.6" \},\s+\{ slug: "v1\.5", source: "v1\.5", title: "v1\.5" \}/u,
   );
   assert.match(v16Changelog, /^## \[1\.6\.0\] — 2026-08-11$/mu);
   assert.doesNotMatch(v16Changelog, /^## \[Unreleased\]$/mu);
@@ -500,7 +495,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.9\.0|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.10\.0-rc\.1|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
@@ -675,9 +670,12 @@ test('current and archived docs describe destructive and recovery behavior accur
         authentications,
         /Authentication protects protected API routes and UI data unless anonymous access is enabled\. Fresh installs and upgrades alike must opt in with `DD_ANONYMOUS_AUTH_CONFIRM=true`/u,
       );
+      // Frozen archives keep the dash form the current page no longer uses.
       assert.match(
         authentications,
-        /Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` \| Starts fail-closed — protected API requests return `401`; auth discovery\/status stays public; `\/health` returns `503`/u,
+        root === 'content/docs/current'
+          ? /Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` \| Starts fail-closed\. Protected API requests return `401`; auth discovery\/status stays public; `\/health` returns `503`/u
+          : /Upgrade, no auth configured, no `DD_ANONYMOUS_AUTH_CONFIRM` \| Starts fail-closed — protected API requests return `401`; auth discovery\/status stays public; `\/health` returns `503`/u,
       );
       assert.match(
         authentications,
@@ -752,6 +750,11 @@ test('security policy distinguishes stable and prerelease support', () => {
   );
   assert.ok(read('content/docs/current/quickstart/index.mdx').includes('Before using these tags'));
   assert.match(security, /Latest stable release/u);
+  assert.ok(
+    security.includes(
+      `| Latest v1.10 release candidate (v${RC_VERSION}, opt-in testing) | :white_check_mark: |`,
+    ),
+  );
   assert.doesNotMatch(security, /Latest v1\.9 release candidate/u);
   assert.doesNotMatch(security, /v1\.8\.1-rc\.1/u);
   assert.match(security, /Older release candidates are not patched/u);
@@ -764,6 +767,22 @@ test('release notes explain the v1.8.0 Portwing workaround and when to remove it
   assert.match(release('1.8.0'), /unauthenticated client can crash the process/u);
   assert.match(release('1.8.0'), /DD_EXPERIMENTAL_PORTWING=false/u);
   assert.match(release('1.8.1'), /DD_EXPERIMENTAL_PORTWING=false[^\n]*remove it after upgrading/u);
+});
+
+test('Quickstart gives a registry-aware stable tag fallback for Compose and Docker CLI', () => {
+  const quickstart = read('content/docs/current/quickstart/index.mdx');
+  const fallback =
+    quickstart
+      .split('\n\n')
+      .find((paragraph) => paragraph.includes('(https://github.com/CodesWhat/drydock/releases)')) ??
+    '';
+  assert.match(fallback, /supported stable release available in both places/u);
+  assert.match(fallback, /\b(?:replace|substitute)\b/iu);
+  assert.match(fallback, /\bCompose\b/u);
+  assert.match(fallback, /\bDocker CLI\b/u);
+  assert.match(fallback, /`codeswhat\/drydock:1\.9\.0`/u);
+  assert.match(fallback, /`ghcr\.io\/codeswhat\/drydock:1\.9\.0`/u);
+  assert.match(fallback, /`quay\.io\/codeswhat\/drydock:1\.9\.0`/u);
 });
 
 test('current and archived release examples use consistent tags, filenames, dates, and anchors', () => {
@@ -832,7 +851,7 @@ for (const [path, introduction] of [
   test(`${path} preserves the first v1.8 candidate introduction`, () => {
     const document = read(`content/docs/current/${path}`);
     assert.ok(document.includes(introduction));
-    assert.ok(document.includes(RC_VERSION), 'the stable release remains identified');
+    assert.ok(document.includes(RC_VERSION), 'the current candidate remains identified');
   });
 }
 

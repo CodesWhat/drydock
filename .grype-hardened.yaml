@@ -1,0 +1,12 @@
+# Grype configuration for the hardened image (Dockerfile `hardened` target, DHI Node 24 base).
+#
+# Used by .github/workflows/hardened-image-build.yml, which also hands Grype the DHI VEX
+# statements Docker publishes for the base image (docker scout vex get, passed as --vex).
+#
+# This file carries no ignore rules and no VEX documents of its own, and it must stay that way:
+# the hardened image's reason to exist is a clean scan, so a finding is fixed, bumped past, or
+# explained by Docker's own VEX attestation, never suppressed here. If a rule is ever
+# unavoidable, scope it by CVE and package name (never by location), say which upstream release
+# clears it, and delete it when that release lands. The default image's triage lives in
+# .grype.yaml is specific to that image's own Alpine packages and does not carry over.
+ignore: []

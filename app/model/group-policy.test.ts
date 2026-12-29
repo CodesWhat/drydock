@@ -93,6 +93,15 @@ describe('normalizeGroupPolicyUpdatePolicy', () => {
     expect(normalizeGroupPolicyUpdatePolicy({ skipTags: [] })).toEqual({});
   });
 
+  test('keeps Docker tags, 128-character tags and line entries as skip tags', () => {
+    const longTag = `a${'b'.repeat(127)}`;
+    expect(
+      normalizeGroupPolicyUpdatePolicy({
+        skipTags: ['_x', 'v1.2.3-rc.1', longTag, 'major:3', 'minor:3.4'],
+      }),
+    ).toEqual({ skipTags: ['_x', 'v1.2.3-rc.1', longTag, 'major:3', 'minor:3.4'] });
+  });
+
   test('treats an absent body as empty', () => {
     expect(normalizeGroupPolicyUpdatePolicy(undefined)).toEqual({});
   });
@@ -104,6 +113,11 @@ describe('normalizeGroupPolicyUpdatePolicy', () => {
     ['a non-integer minimum age', { maturityMinAgeDays: 1.5 }],
     ['a numeric string minimum age', { maturityMinAgeDays: '7' }],
     ['a non-string skip entry', { skipTags: [1] }],
+    ['a skip tag with a space and punctuation', { skipTags: ['bad tag!'] }],
+    ['a skip tag starting with a dot', { skipTags: ['.hidden'] }],
+    ['a skip tag longer than 128 characters', { skipTags: ['a'.repeat(129)] }],
+    ['a malformed line entry', { skipTags: ['major:x'] }],
+    ['a minor line entry without a minor number', { skipTags: ['minor:3'] }],
     ['a non-object body', ['maturityMode']],
     ['a null body', null],
   ])('rejects %s', (_case, body) => {

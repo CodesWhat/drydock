@@ -1,5 +1,6 @@
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Mattermost from './Mattermost.js';
 
 vi.mock('axios', () => ({
@@ -171,6 +172,7 @@ test('postMessage should call Mattermost webhook endpoint', async () => {
         'content-type': 'application/json',
       },
       timeout: 30000,
+      beforeRedirect: rejectBodyDroppingRedirect,
     },
   );
 });

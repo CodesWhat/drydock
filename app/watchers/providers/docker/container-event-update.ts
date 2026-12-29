@@ -2,6 +2,7 @@ import {
   type Container,
   getCanonicalContainerName,
   normalizeContainerHealth,
+  normalizeHealthFailingStreak,
 } from '../../../model/container.js';
 import { toDeclaredProjection } from '../../../model/label-owned.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -10,9 +11,12 @@ import { omitComposeLabelsMissingFrom } from './compose-label-provenance.js';
 import {
   canonicalizeContainerName,
   getContainerDisplayName,
+  isMissingContainerError,
   shouldUpdateDisplayNameFromContainerName,
 } from './docker-helpers.js';
+import { ddScanWorker, ddWatch } from './label.js';
 import { areRuntimeDetailsEqual, getRuntimeDetailsFromInspect } from './runtime-details.js';
+import { keepSwarmServiceLabels } from './swarm-service-labels.js';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -21,6 +25,7 @@ interface DockerContainerInspectLike {
     Status: string;
     Health?: {
       Status?: string;
+      FailingStreak?: number;
     };
   };
   Name?: string;
@@ -88,6 +93,8 @@ interface ProcessDockerEventDependencies {
   inspectContainer: (containerId: string) => Promise<unknown>;
   getContainerFromStore: (containerId: string) => Container | undefined;
   updateContainerFromInspect: (containerFound: Container, containerInspect: unknown) => void;
+  /** An inspect that failed for a reason other than the container being gone. */
+  onInspectUnavailable?: (containerId: string, error: unknown) => void | Promise<void>;
   debug: (message: string) => void;
 }
 
@@ -116,7 +123,13 @@ export async function processDockerEvent(
   dockerEvent: unknown,
   dependencies: ProcessDockerEventDependencies,
 ) {
-  const action = asUnknownRecord(dockerEvent)?.Action;
+  const event = asUnknownRecord(dockerEvent);
+  const attributes = asUnknownRecord(asUnknownRecord(event?.Actor)?.Attributes);
+  if (attributes?.[ddScanWorker] === 'true' && attributes[ddWatch] === 'false') {
+    return;
+  }
+
+  const action = event?.Action;
   const containerId = resolveContainerIdFromDockerEvent(dockerEvent);
 
   if (action === 'destroy' || action === 'create') {
@@ -130,9 +143,23 @@ export async function processDockerEvent(
     return;
   }
 
+  const reportFailure = (error: unknown) =>
+    dependencies.debug(
+      `Unable to get container details for container id=[${containerId}] (${getErrorMessage(error)})`,
+    );
+  let containerInspect: unknown;
   try {
     await dependencies.ensureRemoteAuthHeaders();
-    const containerInspect = await dependencies.inspectContainer(containerId);
+    containerInspect = await dependencies.inspectContainer(containerId);
+  } catch (e: unknown) {
+    reportFailure(e);
+    if (!isMissingContainerError(e)) {
+      await dependencies.onInspectUnavailable?.(containerId, e);
+    }
+    return;
+  }
+
+  try {
     const inspectName = (
       ((containerInspect as Record<string, unknown>)?.Name as string) || ''
     ).replace(/^\//, '');
@@ -172,9 +199,7 @@ export async function processDockerEvent(
       await dependencies.watchCronDebounced();
     }
   } catch (e: unknown) {
-    dependencies.debug(
-      `Unable to get container details for container id=[${containerId}] (${getErrorMessage(e)})`,
-    );
+    reportFailure(e);
   }
 }
 
@@ -209,6 +234,9 @@ const LABEL_DERIVED_PATCH_FIELDS = [
   'tagCeiling',
   'tagStops',
   'linkTemplate',
+  'linkDocTemplate',
+  'linkChangelogTemplate',
+  'linkUpstreamTemplate',
   'portLabel',
   'actionTriggerInclude',
   'actionTriggerExclude',
@@ -306,7 +334,10 @@ export function updateContainerFromInspect(
   // Inspect merges the image's labels in; the watcher already dropped the Compose
   // ones that came from the image, so an event must not put them back.
   const labelsToApply = labelsFromInspect
-    ? omitComposeLabelsMissingFrom(labelsFromInspect, containerFound.labels)
+    ? omitComposeLabelsMissingFrom(
+        keepSwarmServiceLabels(labelsFromInspect, containerFound.labels),
+        containerFound.labels,
+      )
     : labelsCurrent;
   const labelsChanged = !areLabelsEqual(labelsCurrent, labelsToApply);
 
@@ -332,6 +363,12 @@ export function updateContainerFromInspect(
   if (oldHealth !== newHealth) {
     containerFound.health = newHealth;
     patch.health = newHealth;
+    const failingStreak = normalizeHealthFailingStreak(
+      dockerContainerInspect.State.Health?.FailingStreak,
+    );
+    if (failingStreak !== undefined) {
+      patch.healthFailingStreak = failingStreak;
+    }
     changed = true;
     dependencies.logInfo?.(`Health changed from ${oldHealth} to ${newHealth}`);
   }

@@ -6,10 +6,12 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { useOperationDisplayHold } from '@/composables/useOperationDisplayHold';
 import { useToast } from '@/composables/useToast';
 import { resetPreferences } from '@/preferences/store';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 import type { Container } from '@/types/container';
 import DashboardView from '@/views/DashboardView.vue';
 import DashboardGrid from '@/views/dashboard/components/DashboardGrid.vue';
 import DashboardHostStatusWidget from '@/views/dashboard/components/DashboardHostStatusWidget.vue';
+import DashboardOperationsHistoryWidget from '@/views/dashboard/components/DashboardOperationsHistoryWidget.vue';
 import DashboardRecentActivityWidget from '@/views/dashboard/components/DashboardRecentActivityWidget.vue';
 import DashboardRecentUpdatesWidget from '@/views/dashboard/components/DashboardRecentUpdatesWidget.vue';
 import DashboardResourceUsageWidget from '@/views/dashboard/components/DashboardResourceUsageWidget.vue';
@@ -24,6 +26,9 @@ const ui = await vi.hoisted(async () => {
     windowNarrow: hoistedRef(false),
     dropStats: { value: false },
     routerPush: vi.fn(),
+    approvalSummary: vi.fn(),
+    approvalList: vi.fn(),
+    history: vi.fn(),
     updateContainer: vi.fn(),
     updateContainers: vi.fn(),
   };
@@ -64,6 +69,14 @@ vi.mock('@/services/server', () => ({ getServer: vi.fn() }));
 vi.mock('@/services/watcher', () => ({ getAllWatchers: vi.fn() }));
 vi.mock('@/services/registry', () => ({ getAllRegistries: vi.fn() }));
 vi.mock('@/services/trigger', () => ({ getAllTriggers: vi.fn() }));
+vi.mock('@/services/approval', () => ({
+  getApprovalSummary: ui.approvalSummary,
+  listApprovals: ui.approvalList,
+}));
+vi.mock('@/services/operations', async (original) => ({
+  ...(await original<typeof import('@/services/operations')>()),
+  getOperationsSummary: ui.history,
+}));
 vi.mock('@/services/audit', () => ({ getAuditLog: vi.fn() }));
 vi.mock('@/services/container-actions', () => ({
   updateContainer: (...args: unknown[]) => ui.updateContainer(...args),
@@ -175,6 +188,7 @@ describe('DashboardView coverage', () => {
     ui.isMobile.value = false;
     ui.windowNarrow.value = false;
     ui.dropStats.value = false;
+    ui.approvalSummary.mockResolvedValue({ pending: 0 });
     ui.updateContainer.mockResolvedValue({});
     ui.updateContainers.mockImplementation(async (ids: string[]) => ({
       message: 'ok',
@@ -229,9 +243,9 @@ describe('DashboardView coverage', () => {
 
   describe('responsive grid and customize panel', () => {
     it.each([
-      { mobile: true, narrow: true, margin: [10, 20] },
-      { mobile: false, narrow: true, margin: [14, 18] },
-      { mobile: false, narrow: false, margin: [16, 16] },
+      { mobile: true, narrow: true, margin: [14, 14] },
+      { mobile: false, narrow: true, margin: [14, 14] },
+      { mobile: false, narrow: false, margin: [14, 14] },
     ])('passes the $margin grid margin at mobile=$mobile narrow=$narrow', async (c) => {
       ui.isMobile.value = c.mobile;
       ui.windowNarrow.value = c.narrow;
@@ -266,12 +280,12 @@ describe('DashboardView coverage', () => {
       expect(wrapper.find('aside').exists()).toBe(false);
     });
 
-    it('renders the sticky desktop panel without a backdrop', async () => {
+    it('renders the fixed desktop panel without a backdrop', async () => {
       const wrapper = await mountDashboard();
       editToggle().click();
       await flushPromises();
       const aside = wrapper.get('aside');
-      expect(aside.classes()).toContain('sticky');
+      expect(aside.classes()).toContain('fixed');
       expect(aside.attributes('style')).not.toContain('max-width');
       expect(wrapper.find('div.fixed.inset-0').exists()).toBe(false);
     });
@@ -300,6 +314,92 @@ describe('DashboardView coverage', () => {
   });
 
   describe('widget events and stat tiles', () => {
+    it('discards a reordered layout and a preset together', async () => {
+      const wrapper = await mountDashboard();
+      editToggle().click();
+      await flushPromises();
+      const order = () =>
+        wrapper
+          .findAll('aside details label')
+          .map((label) => label.element.firstChild?.textContent?.trim());
+      const original = order();
+      await wrapper.get('aside details select').setValue('1');
+      const reordered = order();
+      expect(reordered[1]).toBe(original[0]);
+      expect(reordered).not.toEqual(original);
+      await wrapper.get('[data-preset="security"]').trigger('click');
+      expect(order()).not.toEqual(reordered);
+      const cancel = wrapper.findAll('aside button').find((b) => b.text() === 'Cancel');
+      expect(cancel).toBeDefined();
+      await cancel?.trigger('click');
+      expect(wrapper.find('aside').exists()).toBe(false);
+      editToggle().click();
+      await flushPromises();
+      expect(order()).toEqual(original);
+    });
+
+    it('shows the oldest pending request and running percentage on expanded tiles', async () => {
+      const createdAt = '2026-04-01T12:00:00Z';
+      ui.approvalSummary.mockResolvedValueOnce({ pending: 2 });
+      ui.approvalList.mockResolvedValueOnce({
+        total: 2,
+        data: [
+          {
+            id: 'new',
+            containerId: 'removed',
+            containerName: 'newer',
+            image: 'redis',
+            createdAt: '2026-04-02T12:00:00Z',
+          },
+          { id: 'old', containerId: 'c1', containerName: 'oldest', image: 'nginx', createdAt },
+        ],
+      });
+      const wrapper = await mountDashboard([
+        makeContainer(),
+        makeContainer({ id: 'c2', name: 'redis', status: 'stopped' }),
+      ]);
+      const grid = wrapper.getComponent(DashboardGrid);
+      grid.vm.$emit(
+        'update:layout',
+        grid
+          .props('layout')
+          .map((item) =>
+            ['stat-approvals', 'stat-containers'].includes(item.i) ? { ...item, h: 4 } : item,
+          ),
+      );
+      await flushPromises();
+      const approvals = wrapper.get('[data-widget-id="stat-approvals"]');
+      expect(approvals.get('time').attributes('datetime')).toBe(createdAt);
+      expect(approvals.text()).toContain('oldest');
+      expect(approvals.text()).not.toContain('newer');
+      expect(approvals.get('.container-icon-stub').attributes('data-icon')).toBe('docker');
+      grid.vm.$emit(
+        'update:layout',
+        grid
+          .props('layout')
+          .map((item) => (item.i === 'stat-approvals' ? { ...item, h: 5 } : item)),
+      );
+      await flushPromises();
+      expect(
+        approvals.findAll('.container-icon-stub').map((icon) => icon.attributes('data-icon')),
+      ).toEqual(['docker', 'redis']);
+      expect(wrapper.get('[data-widget-id="stat-containers"]').text()).toContain('50%');
+    });
+
+    it('reloads update history for the selected range', async () => {
+      ui.history.mockRejectedValue(new Error('History unavailable'));
+      const wrapper = await mountDashboard();
+      editToggle().click();
+      await flushPromises();
+      const label = wrapper.findAll('aside label').find((l) => l.text().includes('Update History'));
+      await label?.get('input').setValue(true);
+      await flushPromises();
+      expect(ui.history).toHaveBeenCalledWith('30d');
+      wrapper.getComponent(DashboardOperationsHistoryWidget).vm.$emit('update:range', '7d');
+      await flushPromises();
+      expect(ui.history).toHaveBeenLastCalledWith('7d');
+    });
+
     it('routes the widget open and view-all events', async () => {
       const wrapper = await mountDashboard([makeContainer()]);
 
@@ -333,12 +433,16 @@ describe('DashboardView coverage', () => {
       await flushPromises();
       const checkbox = wrapper
         .findAll('aside label')
-        .find((label) => label.text().includes('Recent Activity'))
+        .find((label) => label.text().includes('Recent activity'))
         ?.get('input');
       await checkbox?.setValue(true);
       await flushPromises();
 
       const activity = wrapper.findComponent(DashboardRecentActivityWidget);
+      vi.mocked(getAuditLog).mockClear();
+      activity.vm.$emit('retry');
+      await flushPromises();
+      expect(getAuditLog).toHaveBeenCalledOnce();
       activity.vm.$emit('open-entry', { containerName: 'nginx' });
       expect(ui.routerPush).toHaveBeenLastCalledWith({
         path: '/audit',
@@ -412,10 +516,8 @@ describe('DashboardView coverage', () => {
   describe('operation SSE handling', () => {
     it('ignores operation events without a valid status', async () => {
       await mountDashboard([makeContainer()]);
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', { detail: { status: 'bogus' } }),
-      );
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-operation-changed'));
+      useEventStreamStore().publish('update-operation-changed', { status: 'bogus' });
+      useEventStreamStore().publish('update-operation-changed');
       await flushPromises();
       expect(useOperationDisplayHold().heldOperations.value.size).toBe(0);
     });
@@ -426,48 +528,48 @@ describe('DashboardView coverage', () => {
       { label: 'container name', detail: { containerName: 'nginx' } },
     ])('holds a running container resolved by its $label', async ({ detail }) => {
       await mountDashboard([makeContainer()]);
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: { operationId: 'op-1', status: 'in-progress', phase: 'pulling', ...detail },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-1',
+        status: 'in-progress',
+        phase: 'pulling',
+        ...detail,
+      });
       await flushPromises();
       expect(useOperationDisplayHold().heldOperations.value.has('op-1')).toBe(true);
     });
 
     it('does not resolve a container for an unrelated operation target', async () => {
       await mountDashboard([makeContainer()]);
-      globalThis.dispatchEvent(
-        new CustomEvent('dd:sse-update-operation-changed', {
-          detail: {
-            operationId: 'op-x',
-            containerId: 'other',
-            newContainerId: 'other-new',
-            containerName: 'other',
-            status: 'in-progress',
-            phase: 'pulling',
-          },
-        }),
-      );
+      useEventStreamStore().publish('update-operation-changed', {
+        operationId: 'op-x',
+        containerId: 'other',
+        newContainerId: 'other-new',
+        containerName: 'other',
+        status: 'in-progress',
+        phase: 'pulling',
+      });
       await flushPromises();
       expect(useOperationDisplayHold().heldOperations.value.has('op-x')).toBe(false);
     });
 
-    it.each(['dd:sse-update-applied', 'dd:sse-update-failed'])(
+    it.each(['update-applied', 'update-failed'] as const)(
       'ignores a %s event with a missing or non-object payload',
       async (eventName) => {
         await mountDashboard([makeContainer()]);
-        globalThis.dispatchEvent(new Event(eventName));
-        globalThis.dispatchEvent(new CustomEvent(eventName, { detail: 'not-an-object' }));
+        useEventStreamStore().publish(eventName);
+        useEventStreamStore().publish(eventName, 'not-an-object');
         await flushPromises();
         expect(useOperationDisplayHold().heldOperations.value.size).toBe(0);
       },
     );
 
     it.each([
-      { eventName: 'dd:sse-update-applied', detail: { containerId: 'c1', containerName: 'nginx' } },
       {
-        eventName: 'dd:sse-update-failed',
+        eventName: 'update-applied' as SseBusEvent,
+        detail: { containerId: 'c1', containerName: 'nginx' },
+      },
+      {
+        eventName: 'update-failed' as SseBusEvent,
         detail: { containerName: 'nginx', error: 'boom', rollbackReason: 'health check' },
       },
     ])('prunes the ghost row when a $eventName lifecycle event arrives', async (c) => {
@@ -481,7 +583,7 @@ describe('DashboardView coverage', () => {
       await flushPromises();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
-      globalThis.dispatchEvent(new CustomEvent(c.eventName, { detail: c.detail }));
+      useEventStreamStore().publish(c.eventName, c.detail);
       await nextTick();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).not.toContain('Updating');
     });
@@ -497,7 +599,7 @@ describe('DashboardView coverage', () => {
       await flushPromises();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).toContain('Updating');
 
-      globalThis.dispatchEvent(new CustomEvent('dd:sse-update-applied', { detail: {} }));
+      useEventStreamStore().publish('update-applied', {});
       await nextTick();
       expect(wrapper.get('[data-widget-id="recent-updates"]').text()).toContain('Updating');
     });

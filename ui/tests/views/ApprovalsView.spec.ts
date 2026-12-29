@@ -9,7 +9,7 @@ import { mountWithPlugins } from '../helpers/mount';
 // ── router mocks ─────────────────────────────────────────────────────────────
 const { mockRoute, mockRouter } = vi.hoisted(() => ({
   mockRoute: { query: {} as Record<string, unknown>, path: '/approvals' },
-  mockRouter: { replace: vi.fn() },
+  mockRouter: { replace: vi.fn(), push: vi.fn() },
 }));
 
 vi.mock('vue-router', async () => {
@@ -352,6 +352,17 @@ describe('ApprovalsView', () => {
       expect(mockListApprovals).toHaveBeenCalledTimes(1);
     });
 
+    it('wraps versions and actions inside their columns instead of spilling over', async () => {
+      mockListApprovals.mockResolvedValue(makeListResponse());
+      const wrapper = await mountView();
+      const version = wrapper.get('[data-testid="approval-from-ref"]').element.parentElement;
+      expect(version?.classList).toContain('flex-wrap');
+      expect(wrapper.get('[data-testid="approval-row-actions"]').classes()).toContain('flex-wrap');
+      const scope = wrapper.get('[data-testid="approval-reject-scope"]').element.parentElement;
+      expect(scope?.getAttribute('data-testid')).toBe('approval-reject-group');
+      expect(scope?.querySelector('button')).not.toBeNull();
+    });
+
     it('shows the tag delta in Version for bare tags and image:tag refs', async () => {
       mockListApprovals.mockResolvedValue(
         makeListResponse([
@@ -540,6 +551,11 @@ describe('ApprovalsView', () => {
       );
       const wrapper = await mountView();
       expect(wrapper.text()).toContain('radarr');
+      await wrapper.get('[data-testid="approval-container-name"]').trigger('click');
+      expect(mockRouter.push).toHaveBeenCalledWith({
+        path: '/containers',
+        query: { containerIds: 'container-1' },
+      });
     });
 
     it('shows an empty state when there are no approvals', async () => {
@@ -552,6 +568,11 @@ describe('ApprovalsView', () => {
       mockListApprovals.mockRejectedValue(new Error('Failed to load approvals: Bad Gateway'));
       const wrapper = await mountView();
       expect(wrapper.text()).toContain('Failed to load approvals: Bad Gateway');
+      expect(wrapper.find('.empty-state').exists()).toBe(false);
+      mockListApprovals.mockResolvedValue(makeListResponse([]));
+      await wrapper.get('[data-test="queue-retry"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.empty-state').exists()).toBe(true);
     });
 
     it('reads the status filter from the route query', async () => {
@@ -776,6 +797,29 @@ describe('ApprovalsView', () => {
       expect(mockToast.success).toHaveBeenCalledWith('Rejected update for app');
     });
 
+    it('keeps the reject scope usable in a narrow approval card', async () => {
+      const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
+      try {
+        const wrapper = mountWithPlugins(ApprovalsView, {
+          global: { stubs: { ...stubs, DataTable: false } },
+        });
+        mountedWrappers.push(wrapper);
+        await flushPromises();
+
+        const scope = wrapper.get('[data-testid="approval-reject-scope"]');
+        expect(scope.classes()).toContain('min-h-11');
+        expect(scope.element.parentElement?.classList.contains('flex-wrap')).toBe(true);
+        await scope.setValue('minor');
+        await findButtonByText(wrapper, 'Reject')!.trigger('click');
+        await flushPromises();
+
+        expect(mockConfirmRequire.mock.calls[0][0].message).toContain('1.1.x');
+        expect(mockRejectApproval).not.toHaveBeenCalled();
+      } finally {
+        width.mockRestore();
+      }
+    });
+
     it('offers tag, minor and major scopes on a tag update, defaulting to tag', async () => {
       const wrapper = await mountView();
       const select = wrapper.find('[data-testid="approval-reject-scope"]');
@@ -898,6 +942,82 @@ describe('ApprovalsView', () => {
     });
   });
 
+  describe('cards when the table does not fit', () => {
+    let width: { mockRestore: () => void } | undefined;
+
+    afterEach(() => width?.mockRestore());
+
+    async function mountAt(pixels: number) {
+      width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(pixels);
+      const wrapper = mountWithPlugins(ApprovalsView, {
+        global: { stubs: { ...stubs, DataTable: false } },
+      });
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+      return wrapper;
+    }
+
+    it('keeps the table, with select all in its header, when it fits', async () => {
+      const wrapper = await mountAt(1150);
+      expect(wrapper.find('table').exists()).toBe(true);
+      expect(wrapper.find('thead [data-testid="approval-select-all"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-testid="approval-select-all"]')).toHaveLength(1);
+    });
+
+    it('switches to cards with the checkbox on the container name line', async () => {
+      const wrapper = await mountAt(812);
+      expect(wrapper.find('table').exists()).toBe(false);
+      const titleRow = wrapper.get('[data-test="dd-card-title-row"]');
+      expect(titleRow.find('[data-testid="approval-select"]').exists()).toBe(true);
+      expect(titleRow.find('[data-testid="approval-container-name"]').exists()).toBe(true);
+      expect(wrapper.get('[data-test="dd-card-subtitle"]').find('input').exists()).toBe(false);
+    });
+
+    it('keeps select all reachable above the cards', async () => {
+      const wrapper = await mountAt(812);
+      const selectAll = wrapper.get('[data-testid="approval-select-all"]');
+      expect(selectAll.element.closest('label')?.textContent?.trim()).toBe(
+        'Select all visible approvals',
+      );
+      await selectAll.trigger('click');
+      expect(wrapper.find('[data-testid="approval-selection-bar"]').exists()).toBe(true);
+      expect(
+        (wrapper.get('[data-testid="approval-select"]').element as HTMLInputElement).checked,
+      ).toBe(true);
+    });
+
+    // 1150px is the table's room at 1440 with the sidebar open.
+    it('gives long Scan and Age headers room to wrap without losing the table at 1440', async () => {
+      const wrapper = await mountAt(1150);
+      for (const key of ['scan', 'age']) {
+        expect(wrapper.get(`col[data-col-key="${key}"]`).attributes('style')).toContain(
+          'width: 130px',
+        );
+        const header = wrapper.get(`th[data-col-key="${key}"]`);
+        expect(header.classes()).toContain('px-2');
+        expect(header.get('span').classes()).toContain('whitespace-normal');
+      }
+      const version = wrapper.get('td[data-col-key="version"]');
+      expect(version.classes()).toContain('px-2');
+      expect(version.get('.app-badge').classes()).toContain('whitespace-normal');
+    });
+
+    it('offers no select all on the decided tab', async () => {
+      mockRoute.query = { status: 'decided' };
+      const wrapper = await mountAt(812);
+      expect(wrapper.find('[data-testid="approval-select-all"]').exists()).toBe(false);
+    });
+
+    it('outlines the keyboard focused card', async () => {
+      const wrapper = await mountAt(812);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+      await flushPromises();
+      expect(wrapper.get('[data-test="dd-card"]').classes()).toContain(
+        'dd-data-table-card-selected',
+      );
+    });
+  });
+
   describe('refresh button', () => {
     it('re-fetches approvals and the summary when clicked', async () => {
       const wrapper = await mountView();
@@ -923,6 +1043,18 @@ describe('ApprovalsView', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       await flushPromises();
       expect(wrapper.find('[data-testid="approval-detail-row"]').exists()).toBe(true);
+    });
+
+    it('leaves Enter on a button to the button', async () => {
+      const wrapper = await mountView();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' }));
+      const button = document.body.appendChild(document.createElement('button'));
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      await flushPromises();
+      button.remove();
+      expect(event.defaultPrevented).toBe(false);
+      expect(wrapper.find('[data-testid="approval-detail-row"]').exists()).toBe(false);
     });
 
     it('triggers reject via the r shortcut on the focused row', async () => {
@@ -1216,5 +1348,86 @@ describe('ApprovalsView', () => {
       await flushPromises();
       expect(mockGetApproval).toHaveBeenCalledWith('approval-1');
     });
+  });
+});
+
+describe('ApprovalsView keys while a dialog is open', () => {
+  let wrapper: Awaited<ReturnType<typeof mountWithRow>> | undefined;
+
+  async function mountWithRow() {
+    mockListApprovals.mockResolvedValue(
+      makeListResponse([makeApproval(), makeApproval({ id: 'approval-2' })]),
+    );
+    mockGetApprovalSummary.mockResolvedValue(makeSummary());
+    mockGetApproval.mockResolvedValue(makeDetail());
+    mockGetContainerReleaseNotes.mockResolvedValue(makeReleaseNotes());
+    const mounted = mountWithPlugins(ApprovalsView, { attachTo: document.body });
+    await flushPromises();
+    press('j');
+    return mounted;
+  }
+
+  function press(key: string, target: EventTarget = document.body) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  function addDialog(attribute: string, value: string) {
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute(attribute, value);
+    return dialog;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRoute.query = {};
+    mockRoute.path = '/approvals';
+    mockUpdateMode.value = 'manual';
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = undefined;
+    document.body.innerHTML = '';
+  });
+
+  it.each(['a', 'r', 'd', 'j', 'k', 'Enter'])(
+    'ignores %s while a modal is open and focus is outside it',
+    async (key) => {
+      wrapper = await mountWithRow();
+      const dialog = addDialog('aria-modal', 'true');
+      expect(press(key).defaultPrevented).toBe(false);
+      await flushPromises();
+      dialog.remove();
+      expect(mockConfirmRequire).not.toHaveBeenCalled();
+      expect(mockGetApproval).not.toHaveBeenCalled();
+      press('r');
+      expect(mockConfirmRequire).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['a', 'r', 'd', 'j', 'k', 'Enter'])(
+    'ignores %s from a dialog that an earlier listener already closed',
+    async (key) => {
+      const dialog = addDialog('role', 'dialog');
+      const close = () => dialog.remove();
+      dialog.addEventListener('keydown', close);
+      wrapper = await mountWithRow();
+      const event = press(key, dialog);
+      await flushPromises();
+      expect(event.defaultPrevented).toBe(false);
+      expect(mockConfirmRequire).not.toHaveBeenCalled();
+      expect(mockGetApproval).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still toggles on an Enter a focused table row already prevented', async () => {
+    wrapper = await mountWithRow();
+    const row = document.body.querySelector('.dd-data-table-row, .data-table-row') as HTMLElement;
+    row.focus();
+    press('Enter', row);
+    await flushPromises();
+    expect(mockGetApproval).toHaveBeenCalledWith('approval-1');
   });
 });

@@ -1,4 +1,5 @@
 import type { Container } from '../../../model/container.js';
+import { openPullStream } from '../../../test/pull-stream.js';
 import { getImagePreload, resetImagePreloads } from '../../../updates/image-preload-state.js';
 import type Trigger from '../Trigger.js';
 import {
@@ -38,16 +39,11 @@ const container = {
 } as unknown as Container;
 
 function pullApi() {
-  let finish: () => void = () => undefined;
+  const stream = openPullStream();
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((_stream, done) => {
-        finish = () => done(null, []);
-      }),
-    },
+    pull: vi.fn().mockResolvedValue(stream),
   };
-  return { dockerApi, finish: () => finish() };
+  return { dockerApi, finish: () => stream.end() };
 }
 
 beforeEach(() => {

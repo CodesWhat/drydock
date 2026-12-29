@@ -5,6 +5,7 @@ import { getPreviewUpdateKind } from '../../services/preview';
 import AppBadge from '../AppBadge.vue';
 import AppButton from '../AppButton.vue';
 import AppIconButton from '../AppIconButton.vue';
+import ContainerComposeEnvTagPreview from './ContainerComposeEnvTagPreview.vue';
 import { hasTrackedContainerAction } from '../../utils/container-action-key';
 import type { UpdateEligibility } from '../../types/container';
 import { getPrimaryHardBlocker } from '../../utils/update-eligibility';
@@ -263,8 +264,8 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
               {{ t('containerComponents.fullPageActions.noActivePolicy') }}
             </div>
           </div>
-          <p v-if="policyMessage" class="text-2xs-plus" style="color: var(--dd-success);">{{ policyMessage }}</p>
-          <p v-if="policyError" class="text-2xs-plus" style="color: var(--dd-danger);">{{ policyError }}</p>
+          <p v-if="policyMessage" class="text-2xs-plus" style="color: var(--dd-success-text);">{{ policyMessage }}</p>
+          <p v-if="policyError" class="text-2xs-plus" style="color: var(--dd-danger-text);">{{ policyError }}</p>
         </div>
       </div>
 
@@ -277,7 +278,7 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
         <div class="p-4 space-y-2 text-xs">
           <div v-if="previewLoading" class="dd-text-muted">{{ t('containerComponents.fullPageActions.generatingPreview') }}</div>
           <div v-else-if="detailPreview" class="space-y-1">
-            <div v-if="detailPreview.error" style="color: var(--dd-danger);">{{ detailPreview.error }}</div>
+            <div v-if="detailPreview.error" style="color: var(--dd-danger-text);">{{ detailPreview.error }}</div>
             <template v-else>
               <div class="dd-text-muted">{{ t('containerComponents.fullPageActions.currentLabel') }} <span class="dd-text font-mono">{{ detailPreview.currentImage || '-' }}</span></div>
               <div class="dd-text-muted">{{ t('containerComponents.fullPageActions.newLabel') }} <span class="dd-text font-mono">{{ detailPreview.newImage || '-' }}</span></div>
@@ -311,13 +312,14 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
                 <pre class="mt-1 p-2 dd-rounded whitespace-pre-wrap break-all text-2xs-plus dd-text font-mono"
                       :style="{ backgroundColor: 'var(--dd-bg-inset)' }">{{ detailComposePreview.patch }}</pre>
               </div>
+              <ContainerComposeEnvTagPreview v-if="detailComposePreview?.envTag" :env-tag="detailComposePreview.envTag" />
             </template>
           </div>
           <div v-else class="dd-text-muted italic">
             {{ t('containerComponents.fullPageActions.previewEmptyState') }}
           </div>
           <div v-if="previewError" class="space-y-2">
-            <p class="text-2xs-plus" style="color: var(--dd-danger);">{{ previewError }}</p>
+            <p class="text-2xs-plus" style="color: var(--dd-danger-text);">{{ previewError }}</p>
             <a
               v-if="previewErrorAction"
               :href="previewErrorAction.href"
@@ -362,8 +364,8 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
             </div>
           </div>
           <p v-else class="text-xs dd-text-muted italic">{{ t('containerComponents.fullPageActions.noTriggersAssociated') }}</p>
-          <p v-if="triggerMessage" class="text-2xs-plus" style="color: var(--dd-success);">{{ triggerMessage }}</p>
-          <p v-if="triggerError" class="text-2xs-plus" style="color: var(--dd-danger);">{{ triggerError }}</p>
+          <p v-if="triggerMessage" class="text-2xs-plus" style="color: var(--dd-success-text);">{{ triggerMessage }}</p>
+          <p v-if="triggerError" class="text-2xs-plus" style="color: var(--dd-danger-text);">{{ triggerError }}</p>
         </div>
       </div>
 
@@ -396,8 +398,8 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
             </div>
           </div>
           <p v-else class="text-xs dd-text-muted italic">{{ t('containerComponents.fullPageActions.noBackupsAvailable') }}</p>
-          <p v-if="rollbackMessage" class="text-2xs-plus" style="color: var(--dd-success);">{{ rollbackMessage }}</p>
-          <p v-if="rollbackError" class="text-2xs-plus" style="color: var(--dd-danger);">{{ rollbackError }}</p>
+          <p v-if="rollbackMessage" class="text-2xs-plus" style="color: var(--dd-success-text);">{{ rollbackMessage }}</p>
+          <p v-if="rollbackError" class="text-2xs-plus" style="color: var(--dd-danger-text);">{{ rollbackError }}</p>
         </div>
       </div>
 
@@ -443,7 +445,7 @@ function isUpdateHardBlocked(container: { updateEligibility?: UpdateEligibility 
             </div>
           </div>
           <p v-else class="text-xs dd-text-muted italic">{{ t('containerComponents.fullPageActions.noUpdateOperations') }}</p>
-          <p v-if="updateOperationsError" class="text-2xs-plus" style="color: var(--dd-danger);">{{ updateOperationsError }}</p>
+          <p v-if="updateOperationsError" class="text-2xs-plus" style="color: var(--dd-danger-text);">{{ updateOperationsError }}</p>
         </div>
       </div>
     </div>

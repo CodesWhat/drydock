@@ -92,6 +92,7 @@ Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się j
 - **Wycofuje zmiany.** Zachowuje kopię starego obrazu. Z `dd.rollback.auto=true` przywraca ją, gdy kontrola stanu się nie powiedzie.
 - **Blokuje niebezpieczne obrazy.** [Skonfiguruj skaner](https://getdrydock.com/docs/configuration/security), a Grype lub Trivy najpierw przeskanuje nowy obraz. Drydock może też sprawdzać podpisy cosign i eksportować SBOM.
 - **Działa według Twoich reguł.** Filtruj tagi wyrażeniami regularnymi, odczekaj, aż wydanie będzie miało kilka dni, albo ogranicz automatyczne aktualizacje do okna serwisowego.
+- **Pilnuje twoich GPU.** Odczytuje użycie, pamięć, temperaturę i pobór mocy z eksporterów GPU NVIDIA i AMD i może cię ostrzec, gdy GPU się przegrzewa lub jest zapełnione.
 - **Obsługuje zdalne hosty.** Agenci raportują do jednego panelu, a [Portwing](https://github.com/CodesWhat/portwing) może sam nawiązać połączenie, więc nie trzeba otwierać portu przychodzącego.
 - **Pasuje do Twojego środowiska.** REST API, webhooki, metryki Prometheus, Home Assistant przez MQTT, OIDC, logowanie dwuskładnikowe i interfejs w 17 językach.
 
@@ -106,7 +107,9 @@ Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się j
 
 **[28 kanałów powiadomień](https://getdrydock.com/docs/configuration/triggers):** Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · AMQP\* · Bark\* · NATS\* · Opsgenie\* · PagerDuty\* · Prowl\* · Signal\* · Uptime Kuma\* · WhatsApp\* · XMPP\* · Zulip\*
 
-**[6 akcji aktualizacji](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command · GitHub Dispatch\* · GitLab Pipeline\*
+**[4 akcje aktualizacji](https://getdrydock.com/docs/configuration/triggers):** Docker · Docker Compose · Portainer · Command
+
+**[2 wyzwalacze CI](https://getdrydock.com/docs/configuration/triggers):** GitHub Dispatch\* · GitLab Pipeline\*
 
 \* Od v1.9.
 
@@ -122,7 +125,7 @@ Uruchom `docker compose up -d`, otwórz `http://localhost:3000` i zaloguj się j
 | --- | --- | --- |
 | **v1.8** | Stabilna | Magazyn danych SQLite, kolejka zatwierdzania, `drydock.yml`, polityki grup, klucze API, logowanie dwuskładnikowe |
 | **v1.9** | Stabilna | Konta użytkowników i role, alerty o stanie, godziny ciszy, narzędzia migracji z WUD i Watchtower, więcej dostawców |
-| **v1.10** | W trakcie prac | Przeglądarka woluminów, graf sieci, [zależności między hostami](https://github.com/CodesWhat/drydock/discussions/219), [tagi Compose w plikach env](https://github.com/CodesWhat/drydock/discussions/1831), [filtry wyszukiwania kontenerów](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Wersja kandydująca | [Budowanie obrazów](https://github.com/CodesWhat/drydock/discussions/1460), przeglądarka woluminów, graf sieci, monitorowanie GPU, [zależności między hostami](https://github.com/CodesWhat/drydock/discussions/219), [tagi Compose w plikach env](https://github.com/CodesWhat/drydock/discussions/1831), [filtry wyszukiwania kontenerów](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Planowane | Watchery Swarm i Kubernetes, terminal webowy, LDAP/AD |
 
 Plan obejmuje najbliższy rok, do października 2027. Wszystkie wydania znajdziesz w [`CHANGELOG.md`](CHANGELOG.md) i na [stronie wydań](https://github.com/CodesWhat/drydock/releases).

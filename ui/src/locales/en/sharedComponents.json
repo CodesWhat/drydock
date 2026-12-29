@@ -5,7 +5,7 @@
       "heading": "Columns",
       "reset": "Reset",
       "hiddenBadgeTooltip": "{count} columns hidden",
-      "autoHiddenAnnotation": "{column} — hidden to fit",
+      "autoHiddenAnnotation": "{column} (hidden to fit)",
       "autoHiddenBadgeTooltip": "{columns} hidden to fit your screen."
     },
     "confirmDialog": {
@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Sort direction: descending"
     },
     "detailPanel": {
+      "width": "Width",
       "openFullPage": "Open full page view",
       "closePanel": "Close details panel",
       "ariaLabel": "Detail panel",
@@ -62,8 +63,8 @@
       "noDataBody": "Run a scan to check your containers for known vulnerabilities",
       "filteredTitle": "No images match your filters",
       "clearFilters": "Clear all filters",
-      "setupGuide": "Setup Guide",
-      "scanNow": "Scan Now"
+      "setupGuide": "Setup guide",
+      "scanNow": "Scan now"
     },
     "notifications": {
       "loadFailed": "Failed to load notifications"

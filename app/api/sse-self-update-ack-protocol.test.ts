@@ -145,7 +145,10 @@ describe('sse-self-update-ack-protocol', () => {
     protocol.acknowledgeSelfUpdate(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'operationId is required' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'operationId is required',
+      code: 'bad-request',
+    });
   });
 
   test('validates empty clientId', () => {
@@ -164,7 +167,7 @@ describe('sse-self-update-ack-protocol', () => {
     protocol.acknowledgeSelfUpdate(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'clientId is required' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'clientId is required', code: 'bad-request' });
   });
 
   test('validates empty clientToken', () => {
@@ -183,7 +186,10 @@ describe('sse-self-update-ack-protocol', () => {
     protocol.acknowledgeSelfUpdate(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'clientToken is required' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'clientToken is required',
+      code: 'bad-request',
+    });
   });
 
   test('ignores stale timeout callback after pending map is cleared', () => {
@@ -243,6 +249,7 @@ describe('sse-self-update-ack-protocol', () => {
       status: 'rejected',
       operationId: 'op-2',
       reason: 'client-token-mismatch',
+      code: 'forbidden',
     });
 
     protocol.clearPendingSelfUpdateAcks();
@@ -283,6 +290,7 @@ describe('sse-self-update-ack-protocol', () => {
       status: 'rejected',
       operationId: 'op-unbound-client',
       reason: 'client-not-bound-to-operation',
+      code: 'forbidden',
     });
   });
 

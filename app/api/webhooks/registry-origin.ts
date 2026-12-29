@@ -1,3 +1,5 @@
+import logger from '../../log/index.js';
+import { sanitizeLogParam } from '../../log/sanitize.js';
 import type { Container } from '../../model/container.js';
 import { getRegistryAuthority } from '../../registries/providers/shared/registryAuthority.js';
 import { getImageForRegistryLookup } from '../../watchers/providers/docker/docker-helpers.js';
@@ -12,13 +14,24 @@ export type RegistryWebhookProvider = RegistryWebhookParseResult['provider'];
 interface ProviderHostPolicy {
   /** Registry a payload without an explicit host refers to, when the provider has one. */
   defaultHost?: string;
+  /**
+   * False when a payload that names no host cannot be tied to one registry, so
+   * it matches nothing. Undefined means a host-less payload is accepted.
+   */
+  acceptsHostless?: boolean;
   allows: (host: string) => boolean;
 }
+
+const log = logger.child({ component: 'api.webhooks.registry-origin' });
 
 /** The part of a registry component the origin policy relies on. */
 interface RegistryOriginComponent {
   type?: string;
   match?: (image: { registry: { url: string } }) => boolean;
+  /** The one registry host this component is bound to, when it knows it. */
+  getInstanceHost?: () => string | undefined;
+  /** A host the component saw at auth. Advisory: it never scopes the policy, it only feeds the warning. */
+  getLearnedInstanceHost?: () => string | undefined;
 }
 
 export type RegistryOriginComponents = Record<string, RegistryOriginComponent>;
@@ -32,10 +45,112 @@ const HOSTED_PROVIDER_POLICIES = {
 
 /** Providers that cover whichever registries the operator configured a component for. */
 type ConfiguredProvider = Exclude<RegistryWebhookProvider, keyof typeof HOSTED_PROVIDER_POLICIES>;
-const CONFIGURED_PROVIDERS: readonly ConfiguredProvider[] = ['acr', 'ecr', 'harbor'];
 
-function componentServesHost(component: RegistryOriginComponent, host: string): boolean {
+/**
+ * The registry component types each configured provider covers. Distribution
+ * notifications come from self-hosted registries (registry:2, GitLab, Gitea,
+ * Forgejo, Nexus), so they cover those component types and never Docker Hub,
+ * GHCR, Quay or a cloud registry.
+ */
+const CONFIGURED_PROVIDER_COMPONENT_TYPES: Record<ConfiguredProvider, readonly string[]> = {
+  acr: ['acr'],
+  ecr: ['ecr'],
+  harbor: ['harbor'],
+  distribution: ['custom', 'gitlab', 'gitea', 'forgejo', 'nexus', 'artifactory', 'proget'],
+};
+
+/** Canonical `host[:port]` of a registry URL or bare host, with Docker Hub aliases folded together. */
+function normalizeRegistryHost(value: string): string | undefined {
+  const authority = getRegistryAuthority(value.trim());
+  if (!HOST_AUTHORITY_PATTERN.test(authority)) {
+    return undefined;
+  }
+  return DOCKER_HUB_ALIASES.has(authority) ? DOCKER_HUB_HOST : authority;
+}
+
+/** What the operator sets to pin ACR and ECR webhooks to one registry instance. */
+const INSTANCE_PIN_OPTIONS: Partial<
+  Record<
+    ConfiguredProvider,
+    {
+      option: string;
+      family: string;
+      /** The option value that pins a learned host, when the host implies one. */
+      valueForHost?: (host: string) => string | undefined;
+    }
+  >
+> = {
+  acr: { option: 'LOGINSERVER', family: 'azurecr.io' },
+  ecr: {
+    option: 'ACCOUNTID',
+    family: 'AWS ECR',
+    valueForHost: (host) => /^(\d{12})\./.exec(host)?.[1],
+  },
+};
+
+/** Components already warned about, so the warning is logged once per component. */
+const unpinnedComponentsWarned = new WeakSet<object>();
+
+/** The normalized host a component is pinned to, or undefined when it does not know one. */
+function getComponentInstanceHost(component: RegistryOriginComponent): string | undefined {
+  if (typeof component.getInstanceHost !== 'function') {
+    return undefined;
+  }
+  try {
+    const instanceHost = component.getInstanceHost();
+    return typeof instanceHost === 'string' ? normalizeRegistryHost(instanceHost) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The normalized host a component saw at auth, or undefined when it saw none. */
+function getComponentLearnedHost(component: RegistryOriginComponent): string | undefined {
+  if (typeof component.getLearnedInstanceHost !== 'function') {
+    return undefined;
+  }
+  try {
+    const learnedHost = component.getLearnedInstanceHost();
+    return typeof learnedHost === 'string' ? normalizeRegistryHost(learnedHost) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function warnUnpinnedComponent(
+  provider: ConfiguredProvider,
+  componentId: string,
+  component: RegistryOriginComponent,
+): void {
+  const pin = INSTANCE_PIN_OPTIONS[provider];
+  if (!pin || unpinnedComponentsWarned.has(component)) {
+    return;
+  }
+  unpinnedComponentsWarned.add(component);
+  const name = componentId.startsWith(`${provider}.`)
+    ? componentId.slice(provider.length + 1)
+    : componentId;
+  const optionName = `DD_REGISTRY_${provider.toUpperCase()}_${sanitizeLogParam(name).toUpperCase()}_${pin.option}`;
+  const learnedHost = getComponentLearnedHost(component);
+  const learnedValue = learnedHost === undefined ? undefined : pin.valueForHost?.(learnedHost);
+  const suggestion =
+    learnedHost !== undefined && learnedValue !== undefined
+      ? `${optionName}=${learnedValue} to scope them to ${learnedHost}`
+      : `${optionName} to scope them to one registry`;
+  log.warn(
+    `Registry webhooks for ${sanitizeLogParam(componentId)} accept every ${pin.family} host because no registry instance is pinned. Set ${suggestion}.`,
+  );
+}
+
+function componentServesHost(
+  component: RegistryOriginComponent,
+  instanceHost: string | undefined,
+  host: string,
+): boolean {
   if (typeof component.match !== 'function') {
+    return false;
+  }
+  if (instanceHost !== undefined && instanceHost !== host) {
     return false;
   }
   try {
@@ -52,31 +167,44 @@ function componentServesHost(component: RegistryOriginComponent, host: string): 
  * GHCR and Quay each own one host. ACR, ECR and Harbor span many hosts, and a
  * Harbor payload does not even name its own, so they cover the hosts that a
  * registry component of that type the operator configured matches. For Harbor
- * that is the configured URL. ACR and ECR components record no login server
- * or account, so their `match` accepts the whole Azure or AWS host family and
- * so does the policy. A catch-all would let one provider's credential refresh
- * another registry's containers.
+ * that is the configured URL. An ACR or ECR component the operator pinned (an
+ * ACR `loginserver`, an ECR `accountid`) serves exactly that host. One that is
+ * not, a legacy configuration, falls back to its `match`, which accepts the
+ * whole Azure or AWS host family, and a one-time warning names the option that
+ * pins it (for ECR, with the account AWS reported at auth). Distribution
+ * notifications cover the hosts of the configured self-hosted registry
+ * components (custom, GitLab, Gitea, Forgejo, Nexus, Artifactory, ProGet), and
+ * an event that names no host only resolves while exactly one such component is
+ * configured, because the credential cannot tell which registry sent it. A
+ * catch-all would let one provider's credential refresh another registry's
+ * containers.
  */
 function getProviderHostPolicy(
   provider: RegistryWebhookProvider,
   registries: RegistryOriginComponents | undefined,
 ): ProviderHostPolicy {
-  if (!CONFIGURED_PROVIDERS.includes(provider as ConfiguredProvider)) {
+  if (!Object.hasOwn(CONFIGURED_PROVIDER_COMPONENT_TYPES, provider)) {
     return HOSTED_PROVIDER_POLICIES[provider as keyof typeof HOSTED_PROVIDER_POLICIES];
   }
-  const components = Object.values(registries ?? {}).filter(
-    (component) => component?.type === provider,
-  );
-  return { allows: (host) => components.some((component) => componentServesHost(component, host)) };
-}
-
-/** Canonical `host[:port]` of a registry URL or bare host, with Docker Hub aliases folded together. */
-function normalizeRegistryHost(value: string): string | undefined {
-  const authority = getRegistryAuthority(value.trim());
-  if (!HOST_AUTHORITY_PATTERN.test(authority)) {
-    return undefined;
-  }
-  return DOCKER_HUB_ALIASES.has(authority) ? DOCKER_HUB_HOST : authority;
+  const componentTypes = CONFIGURED_PROVIDER_COMPONENT_TYPES[provider as ConfiguredProvider];
+  const components = Object.entries(registries ?? {})
+    .filter(([, component]) => componentTypes.includes(component?.type as string))
+    .map(([componentId, component]) => {
+      const instanceHost = getComponentInstanceHost(component);
+      if (instanceHost === undefined) {
+        warnUnpinnedComponent(provider as ConfiguredProvider, componentId, component);
+      }
+      return { component, instanceHost };
+    });
+  return {
+    // The Distribution credential is one per provider, not one per registry, so
+    // a host-less event only resolves when a single registry could have sent it.
+    ...(provider === 'distribution' ? { acceptsHostless: components.length === 1 } : {}),
+    allows: (host) =>
+      components.some(({ component, instanceHost }) =>
+        componentServesHost(component, instanceHost, host),
+      ),
+  };
 }
 
 function normalizeRepositoryPath(path: string, host: string): string {
@@ -109,7 +237,8 @@ function canonicalizeReference(
   policy: ProviderHostPolicy | undefined,
 ): CanonicalReference | undefined {
   const segments = stripTagAndDigest(reference.image.trim().toLowerCase()).split('/');
-  const hasExplicitHost = segments.length > 1 && looksLikeRegistryHost(segments[0]);
+  const hasExplicitHost =
+    !reference.hostless && segments.length > 1 && looksLikeRegistryHost(segments[0]);
 
   let host: string | undefined;
   if (hasExplicitHost) {
@@ -118,6 +247,9 @@ function canonicalizeReference(
       return undefined;
     }
   } else {
+    if (policy?.acceptsHostless === false) {
+      return undefined;
+    }
     host = policy ? policy.defaultHost : DOCKER_HUB_HOST;
   }
 

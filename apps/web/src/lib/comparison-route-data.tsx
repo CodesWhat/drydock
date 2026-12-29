@@ -28,12 +28,12 @@ const comparisonRouteDataBySlug = {
 export type ComparisonRouteSlug = keyof typeof comparisonRouteDataBySlug;
 
 function resolveComparisonRouteConfig(routeData: ComparisonRouteRawConfig): ComparisonRouteConfig {
-  const { comparisonTable, highlightsTable, highlightIconMap, ...config } = routeData;
+  const { comparisonTable, highlightsTable, ...config } = routeData;
 
   return {
     ...config,
     comparisonData: rowsFromPipeTable(comparisonTable),
-    highlights: highlightsFromPipeTable(highlightsTable, highlightIconMap),
+    highlights: highlightsFromPipeTable(highlightsTable),
   };
 }
 

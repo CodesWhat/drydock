@@ -8,6 +8,7 @@ const titleKeys = [
   'dashboardView.stats.registries',
   'dashboardView.stats.approvals',
   'dashboardView.recentUpdates.title',
+  'gpuView.title',
   'dashboardView.securityOverview.title',
   'dashboardView.resourceUsage.title',
   'dashboardView.hostStatus.title',
@@ -16,6 +17,7 @@ const titleKeys = [
   'dashboardView.stats.triggers',
   'dashboardView.stats.watchers',
   'dashboardView.recentActivity.title',
+  'dashboardView.operationsHistory.title',
 ];
 
 describe('dashboard widget picker translations', () => {

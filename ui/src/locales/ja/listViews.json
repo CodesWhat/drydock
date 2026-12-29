@@ -20,6 +20,7 @@
       "nextPage": "次のページ"
     },
     "emptyFiltered": "フィルターに一致する監査エントリがありません",
+    "emptyUnfiltered": "監査エントリはまだありません",
     "systemActor": "システム",
     "exportError": "監査ログのエクスポートに失敗しました",
     "export": {
@@ -54,6 +55,7 @@
       "info": "情報"
     },
     "actions": {
+      "gpu-threshold": "GPU しきい値",
       "webhook-watch": "Webhookによる確認",
       "webhook-watch-container": "Webhookによるコンテナ確認",
       "webhook-update": "Webhookによる更新",
@@ -70,6 +72,8 @@
       "container-exited": "コンテナ終了",
       "container-oom-killed": "コンテナがメモリ不足で強制終了",
       "container-restart-loop": "コンテナの再起動ループ",
+      "autoheal-restart": "自動修復による再起動",
+      "autoheal-gave-up": "自動修復を断念",
       "env-reveal": "環境変数を表示",
       "debug-dump": "デバッグデータをダウンロード",
       "config-read": "設定を読み取り",
@@ -113,6 +117,7 @@
       "update-available": "更新利用可能",
       "update-applied": "更新適用済み",
       "update-applied-dryrun": "更新プレビュー済み（ドライラン）",
+      "update-staged": "更新をステージ済み",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新ブロック",
       "security-fast-lane": "セキュリティ優先レーン",
@@ -130,6 +135,9 @@
       "security-alert": "セキュリティアラート",
       "maturity-cleared": "待機期間が終了",
       "image-prune": "イメージプルーン",
+      "image-build": "イメージビルド",
+      "image-build-cancel": "イメージビルドのキャンセル",
+      "image-push": "イメージプッシュ",
       "cleanup": "クリーンアップ",
       "notification-silence-set": "通知のミュートを設定",
       "notification-silence-cleared": "通知のミュートを解除",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "エージェント登録コードを作成",
       "agent-enroll-code-revoked": "エージェント登録コードを無効化",
@@ -204,6 +215,10 @@
         "name": "コンテナの再起動ループ",
         "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
       },
+      "gpu-threshold": {
+        "name": "GPU しきい値",
+        "description": "GPU の上限超過が続く場合、監視が停止した場合、または復旧した場合"
+      },
       "auth-abuse": {
         "name": "ログイン失敗の繰り返し",
         "description": "ログインの失敗によりアカウントまたは接続元アドレスがロックアウトされたとき"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "更新が承認待ち",
         "description": "手動モードの更新が承認キューに入ったとき"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復を断念",
+        "description": "自動修復が、まだ異常なコンテナの再起動を打ち切ったとき"
+      },
+      "container-rolled-back": {
+        "name": "コンテナをロールバック",
+        "description": "ヘルスチェックの失敗によりコンテナが以前のバージョンにロールバックされたとき"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "通知ルールの切替",
     "emptyFiltered": "フィルターに一致する通知ルールがありません",
+    "emptyUnfiltered": "通知ルールはまだ設定されていません",
     "detail": {
       "ruleStatusLabel": "ルールステータス",
       "ruleStatusAriaLabel": "ルールステータス",
@@ -321,6 +345,11 @@
       "new": "{count} 件新規",
       "both": "{fixed} 件修正、{new} 件新規"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "更新により {count} 件の脆弱性が修正されます",
       "fixedMultiple": "更新により {count} 件の脆弱性が修正されます",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "名前または種別で絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するレジストリがありません",
+    "emptyUnfiltered": "レジストリはまだ設定されていません",
     "columns": {
       "registry": "レジストリ",
       "type": "種別",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "名前またはアドレスで絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するホストがありません",
+    "emptyUnfiltered": "ホストはまだ設定されていません",
     "justNow": "たった今",
     "never": "なし",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "名前で絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するトリガーがありません",
+    "emptyUnfiltered": "トリガーはまだ設定されていません",
     "testContainerName": "テスト用コンテナ",
     "columns": {
       "trigger": "トリガー",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "名前で絞り込む...",
     "clear": "クリア",
     "emptyFiltered": "フィルターに一致するウォッチャーがありません",
+    "emptyUnfiltered": "ウォッチャーはまだ設定されていません",
     "columns": {
       "watcher": "ウォッチャー",
       "status": "ステータス",

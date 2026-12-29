@@ -173,13 +173,19 @@ onMounted(async () => {
   }
 });
 
-function navigateAfterLogin() {
+const destination = computed(() => {
   const next = route.query.next;
-  if (next && typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')) {
-    router.push(next);
-  } else {
-    router.push(ROUTES.DASHBOARD);
-  }
+  return typeof next === 'string' &&
+    next.startsWith('/') &&
+    !next.startsWith('//') &&
+    !next.includes('\\')
+    ? next
+    : ROUTES.DASHBOARD;
+});
+const destinationPath = computed(() => destination.value.split(/[?#]/, 1)[0]);
+
+function navigateAfterLogin() {
+  router.push(destination.value);
 }
 
 function clearChallengeExpiryTimer() {
@@ -487,6 +493,7 @@ onUnmounted(() => {
         <!-- Error message -->
         <div
           v-if="error"
+          role="alert"
           class="mb-4 px-3 py-2 text-xs dd-rounded dd-bg-danger-muted dd-text-danger"
         >
           {{ error }}
@@ -515,7 +522,7 @@ onUnmounted(() => {
         <!-- Basic auth form -->
         <form v-if="hasBasic && !challenge" @submit.prevent="handleBasicLogin" class="space-y-5">
           <div>
-            <label class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
+            <label for="username" class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
               {{ t('loginView.username.label') }}
             </label>
             <input
@@ -532,7 +539,7 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <label class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
+            <label for="password" class="block text-2xs-plus font-medium uppercase tracking-wider mb-2.5 dd-text-muted">
               {{ t('loginView.password.label') }}
             </label>
             <div class="relative">
@@ -552,7 +559,6 @@ onUnmounted(() => {
                 size="xs"
                 variant="muted"
                 :aria-label="showPassword ? t('loginView.password.hide') : t('loginView.password.show')"
-                tabindex="-1"
                 class="absolute right-3 top-1/2 -translate-y-1/2"
                 @click="showPassword = !showPassword"
               />
@@ -620,6 +626,9 @@ onUnmounted(() => {
           <p v-else class="dd-text-muted">{{ t('loginView.noMethods') }}</p>
         </div>
       </div>
+      <div v-if="destinationPath && destinationPath !== ROUTES.DASHBOARD" data-test="login-destination" class="dd-bg-elevated px-6 py-3 text-xs dd-text-secondary text-center">
+        {{ t('loginView.destination') }} <bdi class="break-all font-semibold">{{ destinationPath }}</bdi>
+      </div>
       </div>
     </Transition>
 
@@ -650,8 +659,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.login-logo {
-  animation: bounce var(--dd-duration-pulse) ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .login-logo {
+    animation: bounce var(--dd-duration-pulse) ease-in-out 1;
+  }
 }
 @keyframes bounce {
   0%, 100% { transform: translateY(0); }

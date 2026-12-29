@@ -2,6 +2,7 @@ import log from '../log/index.js';
 import { getState } from '../registry/index.js';
 import { AgentClient, type AgentClientConfig } from './AgentClient.js';
 import { addAgent } from './manager.js';
+import { isReservedAgentName } from './reserved-name.js';
 
 export * from './manager.js';
 
@@ -14,6 +15,10 @@ export async function init(): Promise<void> {
     const name = agentComponent.name;
     const config = agentComponent.configuration as AgentClientConfig;
 
+    if (isReservedAgentName(name)) {
+      log.warn(`Skipping agent ${name}: the name is reserved for the controller's own containers`);
+      return;
+    }
     if (!config.host) {
       log.warn(`Skipping agent ${name}: Missing host`);
       return;

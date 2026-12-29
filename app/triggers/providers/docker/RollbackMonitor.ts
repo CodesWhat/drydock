@@ -1,3 +1,4 @@
+import { getRollbackDefaults } from '../../../configuration/index.js';
 import type { ContainerBackupScope } from '../../../util/backup.js';
 import { parseEnvNonNegativeInteger } from '../../../util/parse.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
@@ -95,8 +96,6 @@ const REQUIRED_ROLLBACK_MONITOR_DEPENDENCY_KEYS = [
   'startHealthMonitor',
   'resolveContainerBackupScope',
 ] as const;
-const DEFAULT_ROLLBACK_WINDOW = 300000;
-const DEFAULT_ROLLBACK_INTERVAL = 10000;
 
 function parsePositiveDurationLabel(
   rawValue: string | undefined,
@@ -147,18 +146,20 @@ class RollbackMonitor {
 
   getConfig(container: RollbackContainer, defaultLivenessWindow?: number): RollbackConfig {
     const logger = this.getLogger()?.child?.({});
+    // DD_ROLLBACK_* env defaults sit beneath the labels, field by field.
+    const defaults = getRollbackDefaults();
     const rollbackWindow = parsePositiveDurationLabel(
       this.getPreferredLabelValue(container.labels, 'dd.rollback.window', logger),
       'dd.rollback.window',
-      DEFAULT_ROLLBACK_WINDOW,
-      `Invalid rollback window label value — using default ${DEFAULT_ROLLBACK_WINDOW}ms`,
+      defaults.window,
+      `Invalid rollback window label value — using default ${defaults.window}ms`,
       logger,
     );
     const rollbackInterval = parsePositiveDurationLabel(
       this.getPreferredLabelValue(container.labels, 'dd.rollback.interval', logger),
       'dd.rollback.interval',
-      DEFAULT_ROLLBACK_INTERVAL,
-      `Invalid rollback interval label value — using default ${DEFAULT_ROLLBACK_INTERVAL}ms`,
+      defaults.interval,
+      `Invalid rollback interval label value — using default ${defaults.interval}ms`,
       logger,
     );
 
@@ -171,7 +172,8 @@ class RollbackMonitor {
     return {
       autoRollback:
         (
-          this.getPreferredLabelValue(container.labels, 'dd.rollback.auto', logger) ?? 'false'
+          this.getPreferredLabelValue(container.labels, 'dd.rollback.auto', logger) ??
+          String(defaults.auto)
         ).toLowerCase() === 'true',
       rollbackWindow,
       rollbackInterval,
@@ -203,11 +205,13 @@ class RollbackMonitor {
     return defaultValue;
   }
 
+  /** `expectedContainerId`, when given, is the only container the monitor may be armed for. */
   async start(
     dockerApi: unknown,
     container: RollbackContainer,
     rollbackConfig: RollbackConfig,
     logContainer: RollbackMonitorLogger,
+    expectedContainerId?: string,
   ) {
     const livenessWindow = rollbackConfig.livenessWindow ?? 0;
     if (!rollbackConfig.autoRollback && livenessWindow <= 0) {
@@ -221,6 +225,12 @@ class RollbackMonitor {
     }
 
     const newContainerSpec = await this.inspectContainer(newContainer, logContainer);
+    if (expectedContainerId !== undefined && newContainerSpec?.Id !== expectedContainerId) {
+      logContainer.warn(
+        'The recreated container has been replaced again — skipping health monitoring',
+      );
+      return;
+    }
     if (!this.wasRunningBeforeUpdate(container, newContainerSpec)) {
       // A rollback restores the pre-update running state, and a container that
       // was stopped before the update is stopped now by design. Watching it
@@ -335,7 +345,7 @@ class RollbackMonitor {
       log: options.logContainer,
     });
     if (controller) {
-      registerRollbackMonitor(container, controller);
+      registerRollbackMonitor(container, controller, options.window);
     }
   }
 }

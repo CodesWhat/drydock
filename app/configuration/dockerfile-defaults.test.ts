@@ -20,13 +20,12 @@ describe('Dockerfile release defaults', () => {
     );
   });
 
-  test('requires patched BusyBox packages in the runtime base', () => {
+  test('requires the BusyBox package minimums in the runtime base', () => {
     const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
-    const line = dockerfile
-      .split('\n')
-      .find((entry) => entry.includes('&& apk add --no-cache --upgrade'));
+    const base = dockerfile.split(/^FROM /mu)[1];
+    const upgrade = base.split('\n').find((line) => line.includes('apk add --no-cache --upgrade'));
     for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
-      expect(line).toContain(`'${name}>=1.37.0-r35'`);
+      expect(upgrade).toContain(`'${name}>=1.37.0-r35'`);
     }
   });
 
@@ -65,6 +64,15 @@ describe('Dockerfile release defaults', () => {
     expect(indexPinComments.length).toBe(2);
     expect(dockerfile).toMatch(/never a per-platform manifest digest/u);
     expect(dockerfile).toMatch(/\(#1021\)/u);
+  });
+
+  test('image HEALTHCHECK is exec form, so it needs no shell', () => {
+    const dockerfile = readWorkspaceFile(import.meta.url, 'Dockerfile');
+    const healthchecks = dockerfile.match(/^HEALTHCHECK .*$/gmu) ?? [];
+
+    // One in the shared base stage (default image) and one in the shell-less hardened target.
+    const execForm = 'HEALTHCHECK --interval=30s --timeout=5s CMD ["/bin/healthcheck"]';
+    expect(healthchecks).toEqual([execForm, execForm]);
   });
 
   test('release image bundles neither Trivy nor cosign', () => {

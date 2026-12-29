@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Напрямок сортування: за спаданням"
     },
     "detailPanel": {
+      "width": "Ширина",
       "openFullPage": "Відкрити на повній сторінці",
       "closePanel": "Закрити панель деталей",
       "ariaLabel": "Панель деталей",

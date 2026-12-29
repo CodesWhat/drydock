@@ -100,6 +100,26 @@ describe('update operation lifecycle events', () => {
     });
   });
 
+  test('markOperationTerminal keeps a staged success silent: no container was replaced', async () => {
+    const inserted = updateOperation.insertOperation({
+      id: 'op-staged',
+      containerId: 'container-1',
+      containerName: 'web',
+      status: 'queued',
+      phase: 'queued',
+    });
+
+    const terminal = updateOperation.markOperationTerminal(inserted.id, {
+      status: 'succeeded',
+      phase: 'staged',
+    });
+    await flushAsyncLifecycleEvents();
+
+    expect(terminal).toMatchObject({ status: 'succeeded', phase: 'staged' });
+    expect(mockEmitContainerUpdateApplied).not.toHaveBeenCalled();
+    expect(mockEmitContainerUpdateFailed).not.toHaveBeenCalled();
+  });
+
   test('markOperationTerminal emits update-failed for failed and rolled-back terminals', async () => {
     const failed = updateOperation.insertOperation({
       id: 'op-failed',

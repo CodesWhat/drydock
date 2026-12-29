@@ -17,7 +17,12 @@ import crypto from 'node:crypto';
 import logger from '../log/index.js';
 import type { AuditEntry } from '../model/audit.js';
 import { daysToMs } from '../model/maturity-policy.js';
-import { getAuditActor, getAuditActorRole, noteAuditErrorRow } from './audit-actor.js';
+import {
+  getAuditActor,
+  getAuditActorIdentityId,
+  getAuditActorRole,
+  noteAuditErrorRow,
+} from './audit-actor.js';
 import { resolveAuditDateRange } from './audit-range.js';
 import {
   DEFAULT_AUDIT_RETENTION_DAYS,
@@ -75,6 +80,7 @@ function rowToEntry(row: Row): AuditEntry {
     details: optionalString(row.details),
     actor: optionalString(row.actor),
     actorRole: optionalString(row.actor_role),
+    actorIdentityId: optionalString(row.actor_identity_id),
   };
 }
 
@@ -174,19 +180,23 @@ export function insertAudit(entry: AuditEntry): AuditEntry {
   // (a login, before any principal exists) never inherits someone else's role.
   const actorRole =
     entry.actorRole ?? (entry.actor === undefined ? getAuditActorRole() : undefined);
+  // Like the role, the identity belongs to the actor it was bound with.
+  const actorIdentityId =
+    entry.actorIdentityId ?? (entry.actor === undefined ? getAuditActorIdentityId() : undefined);
   const entryToSave: AuditEntry = {
     ...entry,
     id: entry.id || crypto.randomUUID(),
     timestamp,
     ...(actor !== undefined ? { actor } : {}),
     ...(actorRole !== undefined ? { actorRole } : {}),
+    ...(actorIdentityId !== undefined ? { actorIdentityId } : {}),
   };
 
   if (db) {
     db.prepare(
       `INSERT INTO audit
-         (id, timestamp, timestamp_ms, action, container_name, container_identity_key, container_image, from_version, to_version, update_kind, semver_diff, trigger_name, status, details, actor, actor_role)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, timestamp, timestamp_ms, action, container_name, container_identity_key, container_image, from_version, to_version, update_kind, semver_diff, trigger_name, status, details, actor, actor_role, actor_identity_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       entryToSave.id,
       entryToSave.timestamp,
@@ -204,6 +214,7 @@ export function insertAudit(entry: AuditEntry): AuditEntry {
       entryToSave.details ?? null,
       entryToSave.actor ?? null,
       entryToSave.actorRole ?? null,
+      entryToSave.actorIdentityId ?? null,
     );
     if (entryToSave.status === 'error') {
       noteAuditErrorRow();

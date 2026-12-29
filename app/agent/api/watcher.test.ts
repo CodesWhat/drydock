@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
+import {
+  markScanIncomplete,
+  markScanPartial,
+  setRetainedContainers,
+} from '../../watchers/watch-outcome.js';
 import * as watcherApi from './watcher.js';
 
 const { mockLoggerChild, mockLogError } = vi.hoisted(() => ({
@@ -36,6 +41,7 @@ vi.mock('../../api/component.js', () => ({
 
 vi.mock('../../store/container.js', () => ({
   getContainer: vi.fn(),
+  getContainers: vi.fn(() => []),
 }));
 
 describe('agent API watcher', () => {
@@ -80,7 +86,66 @@ describe('agent API watcher', () => {
       await watcherApi.watchWatcher(req, res);
       expect(mockWatcher.watch).toHaveBeenCalled();
       expect(res.set).toHaveBeenCalledWith('X-Drydock-Watch-Coalesced', 'false');
+      expect(res.set).not.toHaveBeenCalledWith('X-Drydock-Watch-Incomplete', 'true');
       expect(res.json).toHaveBeenCalledWith([{ container: { id: 'c1' } }]);
+    });
+
+    test('flags an incomplete scan in a header', async () => {
+      req.params = { type: 'docker', name: 'local' };
+      registry.getState.mockReturnValue({
+        watcher: {
+          'docker.local': { watch: vi.fn().mockResolvedValue(markScanIncomplete([])) },
+        },
+      });
+
+      await watcherApi.watchWatcher(req, res);
+
+      expect(res.set).toHaveBeenCalledWith('X-Drydock-Watch-Incomplete', 'true');
+      expect(res.json).toHaveBeenCalledWith([]);
+    });
+
+    const kept = (container: { id: string }) => ({
+      container,
+      changed: false,
+      superseded: true,
+    });
+
+    async function watchWith(reports: unknown[]) {
+      req.params = { type: 'docker', name: 'local' };
+      registry.getState.mockReturnValue({
+        watcher: {
+          'docker.local': { name: 'local', watch: vi.fn().mockResolvedValue(reports) },
+        },
+      });
+      await watcherApi.watchWatcher(req, res);
+    }
+
+    // A controller prunes whatever a response leaves out, including one too old to read the
+    // incomplete header.
+    test.each([
+      ['an incomplete scan', markScanIncomplete],
+      ['a subset scan', markScanPartial],
+    ])('answers %s with every record the watcher holds', async (_label, mark) => {
+      const seen = { container: { id: 'c1' } };
+      storeContainer.getContainers.mockReturnValueOnce([{ id: 'c1' }, { id: 'c2' }]);
+
+      await watchWith(mark([seen]));
+
+      expect(storeContainer.getContainers).toHaveBeenCalledWith({ watcher: 'local' });
+      expect(res.set).toHaveBeenCalledWith('X-Drydock-Watch-Incomplete', 'true');
+      expect(res.json).toHaveBeenCalledWith([seen, kept({ id: 'c2' })]);
+    });
+
+    test('adds the records a complete scan could not inspect', async () => {
+      const seen = { container: { id: 'c1' } };
+      const reports = [seen];
+      setRetainedContainers(reports, [{ id: 'c3' }] as never);
+
+      await watchWith(reports);
+
+      expect(storeContainer.getContainers).not.toHaveBeenCalled();
+      expect(res.set).not.toHaveBeenCalledWith('X-Drydock-Watch-Incomplete', 'true');
+      expect(res.json).toHaveBeenCalledWith([seen, kept({ id: 'c3' })]);
     });
 
     // DR-60: the controller polls this endpoint the same way the cron schedule does, so
@@ -130,6 +195,55 @@ describe('agent API watcher', () => {
         emitBatchEvent: false,
       });
       expect(res.json).toHaveBeenCalledWith([resolved, { container: c2 }]);
+    });
+
+    test('re-watches a requested container whose primary has evidence but a candidate lacks it', async () => {
+      req.params = { type: 'docker', name: 'local' };
+      req.body = { collectReleaseMaturityFor: ['partial', 'complete', 'none'] };
+      const evidence = { version: '2.0.2', family: '2', earlierReleases: 2 };
+      const partial = {
+        id: 'partial',
+        result: {
+          releaseMaturity: evidence,
+          updateCandidates: {
+            patch: { tag: '1.2.5', semverDiff: 'patch' },
+            minor: { tag: '1.4.2', semverDiff: 'minor', releaseMaturity: evidence },
+          },
+        },
+      };
+      const complete = {
+        id: 'complete',
+        result: {
+          releaseMaturity: evidence,
+          updateCandidates: {
+            patch: { tag: '1.2.5', semverDiff: 'patch', releaseMaturity: evidence },
+            minor: { tag: '1.4.2', semverDiff: 'minor', releaseMaturity: evidence },
+          },
+        },
+      };
+      const none = { id: 'none', result: { releaseMaturity: evidence } };
+      const resolved = { container: { ...partial }, changed: true };
+      const watcher = {
+        watch: vi
+          .fn()
+          .mockResolvedValue([
+            { container: partial },
+            { container: complete },
+            { container: none },
+          ]),
+        watchContainer: vi.fn().mockResolvedValue(resolved),
+      };
+      registry.getState.mockReturnValue({ watcher: { 'docker.local': watcher } });
+      await watcherApi.watchWatcher(req, res);
+      expect(watcher.watchContainer).toHaveBeenCalledExactlyOnceWith(partial, {
+        collectReleaseMaturity: true,
+        emitBatchEvent: false,
+      });
+      expect(res.json).toHaveBeenCalledWith([
+        resolved,
+        { container: complete },
+        { container: none },
+      ]);
     });
 
     test('does not collect maturity for superseded reports', async () => {

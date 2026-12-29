@@ -177,7 +177,7 @@ describe('fleet dimensions', () => {
     fleet.labelKey.value = 'expression';
     fleet.labelValue.value = 'a=b';
     fleet.labelMatch.value = 'equals';
-    filters.filterKind.value = 'patch';
+    filters.filterKinds.value = ['patch'];
     expect(filters.filteredContainers.value.map((row) => row.id)).toEqual(['remote']);
     filters.filterStatus.value = 'stopped';
     expect(filters.filteredContainers.value).toEqual([]);

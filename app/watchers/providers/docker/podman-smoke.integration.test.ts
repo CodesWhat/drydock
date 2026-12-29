@@ -26,17 +26,20 @@ import { detectPodmanCompatibility } from './podman-detection.js';
 
 const podmanSocket = process.env.DD_TEST_PODMAN_SOCKET;
 
-// Pinned by digest, the same way CI pins its other images. Served from the ECR
-// Public mirror of Docker Hub so a runner never meets Docker Hub's anonymous
-// pull limit. Digest is the multi-arch index of busybox 1.37.0.
-const SMOKE_IMAGE =
-  'public.ecr.aws/docker/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec';
+// Pinned by digest, the same way CI pins its other images: the multi-arch index
+// of busybox 1.37.0. Served from mirrors of Docker Hub to stay clear of its
+// anonymous pull limit. ECR Public limits shared runners too, so there are two.
+const SMOKE_IMAGE_DIGEST =
+  'sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec';
+const SMOKE_IMAGE = `public.ecr.aws/docker/library/busybox@${SMOKE_IMAGE_DIGEST}`;
+const FALLBACK_SMOKE_IMAGE = `mirror.gcr.io/library/busybox@${SMOKE_IMAGE_DIGEST}`;
 const SMOKE_LOG_MARKER = 'drydock-podman-smoke-marker';
 const WATCHER_NAME = 'podman';
 
 const SNAPSHOT_TIMEOUT_MS = 30_000;
 const LOG_TIMEOUT_MS = 20_000;
-const PULL_TEST_TIMEOUT_MS = 180_000;
+// Podman spends about 100 seconds on its own retries before the fallback pull starts.
+const PULL_TEST_TIMEOUT_MS = 300_000;
 const TEST_TIMEOUT_MS = 60_000;
 
 const logContainer = logger.child({ component: 'podman-smoke' });
@@ -75,6 +78,7 @@ describe.skipIf(!podmanSocket)('Podman API smoke (DD_TEST_PODMAN_SOCKET)', () =>
   // The constructor is protected on the Watcher base class; tests build it directly.
   const watcher = new (DockerWatcher as unknown as new () => DockerWatcher)();
   const trigger = new DockerTrigger();
+  let smokeImage = SMOKE_IMAGE;
   let containerId: string | undefined;
 
   const getHandle = () => watcher.dockerApi.getContainer(containerId as string);
@@ -127,11 +131,19 @@ describe.skipIf(!podmanSocket)('Podman API smoke (DD_TEST_PODMAN_SOCKET)', () =>
   test(
     'pulls the pinned image by digest',
     async () => {
-      await trigger.pullImage(watcher.dockerApi, undefined, SMOKE_IMAGE, logContainer);
+      try {
+        await trigger.pullImage(watcher.dockerApi, undefined, smokeImage, logContainer);
+      } catch (error: unknown) {
+        if (!/toomanyrequests|429/i.test(String(error))) {
+          throw error;
+        }
+        smokeImage = FALLBACK_SMOKE_IMAGE;
+        await trigger.pullImage(watcher.dockerApi, undefined, smokeImage, logContainer);
+      }
 
-      const inspected = await watcher.dockerApi.getImage(SMOKE_IMAGE).inspect();
+      const inspected = await watcher.dockerApi.getImage(smokeImage).inspect();
       expect(inspected.Id).toBeTruthy();
-      expect(await trigger.isImageOnHost(watcher.dockerApi, SMOKE_IMAGE)).toBe(true);
+      expect(await trigger.isImageOnHost(watcher.dockerApi, smokeImage)).toBe(true);
     },
     PULL_TEST_TIMEOUT_MS,
   );
@@ -143,7 +155,7 @@ describe.skipIf(!podmanSocket)('Podman API smoke (DD_TEST_PODMAN_SOCKET)', () =>
         watcher.dockerApi,
         {
           name: containerName,
-          Image: SMOKE_IMAGE,
+          Image: smokeImage,
           // Exits cleanly on SIGTERM so stop does not wait out the kill timeout.
           Cmd: [
             'sh',

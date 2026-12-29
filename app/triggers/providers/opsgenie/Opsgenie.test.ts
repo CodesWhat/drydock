@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Opsgenie from './Opsgenie.js';
 
 vi.mock('axios', () => ({
@@ -70,7 +71,7 @@ test('trigger should create an alert on the US endpoint with container details',
         remoteTag: '1.1',
       },
     },
-    { headers, timeout: expect.any(Number) },
+    { headers, timeout: expect.any(Number), beforeRedirect: rejectBodyDroppingRedirect },
   );
 });
 
@@ -99,7 +100,7 @@ test('triggerBatch should use the EU endpoint and omit container details', async
       source: 'drydock',
       tags: ['drydock', 'docker'],
     },
-    { headers, timeout: expect.any(Number) },
+    { headers, timeout: expect.any(Number), beforeRedirect: rejectBodyDroppingRedirect },
   );
 });
 

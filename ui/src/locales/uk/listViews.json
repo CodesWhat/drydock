@@ -20,6 +20,7 @@
       "nextPage": "Наступна сторінка"
     },
     "emptyFiltered": "Записи аудиту не відповідають вашим фільтрам",
+    "emptyUnfiltered": "Записів аудиту ще немає",
     "systemActor": "Система",
     "exportError": "Не вдалося експортувати журнал аудиту",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Інформація"
     },
     "actions": {
+      "gpu-threshold": "Поріг GPU",
       "webhook-watch": "Перевірка через вебхук",
       "webhook-watch-container": "Перевірка контейнера через вебхук",
       "webhook-update": "Оновлення через вебхук",
@@ -70,6 +72,8 @@
       "container-exited": "Контейнер завершився",
       "container-oom-killed": "Контейнер вбито через брак пам'яті",
       "container-restart-loop": "Контейнер у циклі перезапусків",
+      "autoheal-restart": "Перезапуск автовідновлення",
+      "autoheal-gave-up": "Автовідновлення припинено",
       "env-reveal": "Змінні середовища показано",
       "debug-dump": "Дані налагодження завантажено",
       "config-read": "Конфігурацію прочитано",
@@ -113,6 +117,7 @@
       "update-available": "Доступне оновлення",
       "update-applied": "Оновлення застосовано",
       "update-applied-dryrun": "Оновлення попередньо переглянуто (dry run)",
+      "update-staged": "Оновлення підготовлено",
       "update-failed": "Помилка оновлення",
       "auto-update-blocked": "Автооновлення заблоковано",
       "security-fast-lane": "Швидка смуга безпеки",
@@ -130,6 +135,9 @@
       "security-alert": "Попередження безпеки",
       "maturity-cleared": "Період очікування завершено",
       "image-prune": "Очищення образу",
+      "image-build": "Збірка образу",
+      "image-build-cancel": "Скасування збірки образу",
+      "image-push": "Надсилання образу",
       "cleanup": "Очищення",
       "notification-silence-set": "Сповіщення заглушено",
       "notification-silence-cleared": "Заглушення сповіщень знято",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Код реєстрації агента створено",
       "agent-enroll-code-revoked": "Код реєстрації агента відкликано",
@@ -204,6 +215,10 @@
         "name": "Контейнер у циклі перезапусків",
         "description": "Коли відстежуваний контейнер постійно падає та перезапускається"
       },
+      "gpu-threshold": {
+        "name": "Поріг GPU",
+        "description": "Коли GPU тривалий час перевищує ліміт, моніторинг припиняється або показники повертаються до норми"
+      },
       "auth-abuse": {
         "name": "Повторні невдалі входи",
         "description": "Коли невдалі спроби входу блокують обліковий запис або адресу джерела"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "Оновлення очікує на схвалення",
         "description": "Коли оновлення в ручному режимі потрапляє в чергу схвалення"
+      },
+      "autoheal-gave-up": {
+        "name": "Автовідновлення припинено",
+        "description": "Коли автовідновлення припиняє перезапускати контейнер, який досі нездоровий"
+      },
+      "container-rolled-back": {
+        "name": "Відкат контейнера",
+        "description": "Коли невдала перевірка стану відкочує контейнер до попередньої версії"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "Перемкнути правило сповіщення",
     "emptyFiltered": "Правила сповіщень не відповідають вашим фільтрам",
+    "emptyUnfiltered": "Правил сповіщень ще не налаштовано",
     "detail": {
       "ruleStatusLabel": "Статус правила",
       "ruleStatusAriaLabel": "Статус правила",
@@ -321,6 +345,11 @@
       "new": "{count} нових",
       "both": "{fixed} усунуто, {new} нових"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "Оновлення усуває {count} вразливість",
       "fixedMultiple": "Оновлення усуває {count} вразливості",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "Фільтр за назвою або типом...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден реєстр не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Реєстрів ще не налаштовано",
     "columns": {
       "registry": "Реєстр",
       "type": "Тип",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "Фільтр за назвою або адресою...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден хост не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Хостів ще не налаштовано",
     "justNow": "Щойно",
     "never": "Ніколи",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "Фільтр за назвою...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден тригер не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Тригерів ще не налаштовано",
     "testContainerName": "Тестовий контейнер",
     "columns": {
       "trigger": "Тригер",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "Фільтр за назвою...",
     "clear": "Очистити",
     "emptyFiltered": "Жоден спостерігач не відповідає вашим фільтрам",
+    "emptyUnfiltered": "Спостерігачів ще не налаштовано",
     "columns": {
       "watcher": "Спостерігач",
       "status": "Статус",

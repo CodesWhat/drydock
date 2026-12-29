@@ -101,26 +101,31 @@ function tabFromQuery(): SettingsTab {
     : 'general';
 }
 
-const activeSettingsTab = ref<SettingsTab>(tabFromQuery());
-
-watch(
-  () => route.query.tab,
-  () => {
-    activeSettingsTab.value = tabFromQuery();
-  },
-);
-
-const { isAdmin } = useCan();
+const { isAdmin, canManageApiKeys } = useCan();
 
 const settingsTabs = computed(() => [
-  { id: 'general' as const, label: t('configView.tabs.general'), icon: 'settings' },
+  ...(isAdmin.value
+    ? [{ id: 'general' as const, label: t('configView.tabs.general'), icon: 'settings' }]
+    : []),
   { id: 'appearance' as const, label: t('configView.tabs.appearance'), icon: 'config' },
   { id: 'profile' as const, label: t('configView.tabs.profile'), icon: 'user' },
-  { id: 'apiKeys' as const, label: t('configView.tabs.apiKeys'), icon: 'key' },
-  { id: 'groupPolicies' as const, label: t('groupPolicyEditor.tab'), icon: 'containers' },
+  ...(canManageApiKeys.value
+    ? [{ id: 'apiKeys' as const, label: t('configView.tabs.apiKeys'), icon: 'key' }]
+    : []),
+  ...(isAdmin.value
+    ? [{ id: 'groupPolicies' as const, label: t('groupPolicyEditor.tab'), icon: 'containers' }]
+    : []),
   // Hidden for a known non-admin; unknown authority shows it, the API still enforces the role.
   ...(isAdmin.value ? [{ id: 'users' as const, label: t('usersTab.tab'), icon: 'user' }] : []),
 ]);
+
+const activeSettingsTab = computed(() => {
+  const tab = tabFromQuery();
+  return settingsTabs.value.some((item) => item.id === tab) ? tab : 'profile';
+});
+watch(activeSettingsTab, (tab) => {
+  if (tab !== tabFromQuery()) void router.replace({ query: { tab } });
+});
 
 const radiusPresets = computed(() =>
   RADIUS_PRESET_VALUES.map((preset) => ({
@@ -199,11 +204,7 @@ const syncError = ref('');
 interface ProfileData {
   username: string;
   displayName: string;
-  email: string;
   role: string;
-  provider: string;
-  lastLogin: string;
-  sessions: number;
   sessionLogin?: boolean;
 }
 
@@ -211,11 +212,7 @@ function emptyProfileData(): ProfileData {
   return {
     username: '',
     displayName: '',
-    email: '',
     role: '',
-    provider: '',
-    lastLogin: '',
-    sessions: 0,
   };
 }
 
@@ -243,7 +240,10 @@ async function loadGeneralSettingsData() {
   settingsError.value = '';
   try {
     const [serverData, appData, storeData] = await Promise.all([
-      getServer().catch(() => null),
+      getServer().catch((e: unknown) => {
+        serverError.value = errorMessage(e, t('configView.general.errors.loadServerInfo'));
+        return null;
+      }),
       getAppInfos().catch(() => null),
       getStore().catch(() => null),
       loadUpdateMode(),
@@ -262,27 +262,35 @@ async function loadGeneralSettingsData() {
         value: appData?.version ?? t('common.unknown'),
       },
       ...(appBuild ? [{ label: t('configView.general.fields.build'), value: appBuild }] : []),
-      { label: t('configView.general.fields.serverPort'), value: String(config.port ?? 3000) },
-      {
-        label: t('configView.general.fields.containerActions'),
-        value: config.feature?.containeractions ? enabled : disabled,
-      },
-      {
-        label: t('configView.general.fields.webhook'),
-        value: config.webhook?.enabled ? enabled : disabled,
-      },
-      {
-        label: t('configView.general.fields.deleteEnabled'),
-        value: config.feature?.delete ? yes : no,
-      },
-      {
-        label: t('configView.general.fields.trustProxy'),
-        value: config.trustproxy ? enabled : disabled,
-      },
-      {
-        label: t('configView.general.fields.metricsAuth'),
-        value: config.metrics?.auth !== false ? enabled : disabled,
-      },
+      // Without a server response there is nothing to report, and a default would read as live.
+      ...(serverData
+        ? [
+            {
+              label: t('configView.general.fields.serverPort'),
+              value: String(config.port ?? 3000),
+            },
+            {
+              label: t('configView.general.fields.containerActions'),
+              value: config.feature?.containeractions ? enabled : disabled,
+            },
+            {
+              label: t('configView.general.fields.webhook'),
+              value: config.webhook?.enabled ? enabled : disabled,
+            },
+            {
+              label: t('configView.general.fields.deleteEnabled'),
+              value: config.feature?.delete ? yes : no,
+            },
+            {
+              label: t('configView.general.fields.trustProxy'),
+              value: config.trustproxy ? enabled : disabled,
+            },
+            {
+              label: t('configView.general.fields.metricsAuth'),
+              value: config.metrics?.auth !== false ? enabled : disabled,
+            },
+          ]
+        : []),
     ];
     const storeConfigFields = [
       {
@@ -320,6 +328,7 @@ async function loadProfileData() {
       profileData.value = {
         ...emptyProfileData(),
         username: user.username ?? '',
+        role: user.role ?? '',
         sessionLogin: user.sessionLogin === true,
       };
     }
@@ -449,7 +458,7 @@ function handleSelectIconLibrary(library: string) {
     <AppTabBar
       :tabs="settingsTabs"
       :model-value="activeSettingsTab"
-      class="mb-6"
+      class="mb-6 flex-wrap"
       @update:model-value="router.replace({ query: { tab: $event } })"
     />
 

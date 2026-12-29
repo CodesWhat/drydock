@@ -14,28 +14,28 @@ function toneStyles(tone: ToastTone) {
       return {
         bg: 'color-mix(in srgb, var(--dd-danger) 15%, var(--dd-bg-card))',
         border: 'var(--dd-danger)',
-        text: 'var(--dd-danger)',
+        text: 'var(--dd-danger-text)',
         iconName: 'warning',
       };
     case 'success':
       return {
         bg: 'color-mix(in srgb, var(--dd-success) 15%, var(--dd-bg-card))',
         border: 'var(--dd-success)',
-        text: 'var(--dd-success)',
+        text: 'var(--dd-success-text)',
         iconName: 'up-to-date',
       };
     case 'warning':
       return {
         bg: 'color-mix(in srgb, var(--dd-warning) 15%, var(--dd-bg-card))',
         border: 'var(--dd-warning)',
-        text: 'var(--dd-warning)',
+        text: 'var(--dd-warning-text)',
         iconName: 'warning',
       };
     default:
       return {
         bg: 'color-mix(in srgb, var(--dd-primary) 15%, var(--dd-bg-card))',
         border: 'var(--dd-primary)',
-        text: 'var(--dd-primary)',
+        text: 'var(--dd-primary-text)',
         iconName: 'info',
       };
   }
@@ -44,7 +44,10 @@ function toneStyles(tone: ToastTone) {
 
 <template>
   <Teleport to="body">
-    <div class="fixed top-16 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 w-[calc(100%-2rem)] max-w-lg pointer-events-none">
+    <!-- Bottom edge keeps toasts off page and side panel headers; bottom-24 clears the selection bar. -->
+    <div
+      data-test="toast-stack"
+      class="fixed bottom-24 left-1/2 -translate-x-1/2 sm:left-auto sm:right-4 sm:translate-x-0 z-[60] flex flex-col gap-2 w-[calc(100%-2rem)] max-w-lg sm:max-w-sm pointer-events-none">
       <TransitionGroup name="toast">
         <div
           v-for="toast in toasts"
@@ -91,10 +94,10 @@ function toneStyles(tone: ToastTone) {
 }
 .toast-enter-from {
   opacity: 0;
-  transform: translateY(-1rem);
+  transform: translateY(1rem);
 }
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(-0.5rem);
+  transform: translateY(0.5rem);
 }
 </style>

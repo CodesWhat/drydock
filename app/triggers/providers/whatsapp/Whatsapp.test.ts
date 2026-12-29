@@ -1,5 +1,6 @@
 import axios from 'axios';
 import joi from 'joi';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Whatsapp from './Whatsapp.js';
 
 vi.mock('axios');
@@ -68,6 +69,7 @@ test('trigger should post a bold title and body to the Cloud API', async () => {
     {
       headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' },
       timeout: 30000,
+      beforeRedirect: rejectBodyDroppingRedirect,
     },
   );
 });

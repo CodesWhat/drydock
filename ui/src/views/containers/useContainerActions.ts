@@ -2,7 +2,6 @@ import { computed, onUnmounted, type Ref, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '../../composables/useConfirmDialog';
 import { useDependencyGraph } from '../../composables/useDependencyGraph';
-import { useOperationDisplayHold } from '../../composables/useOperationDisplayHold';
 import { useScanLifecycle } from '../../composables/useScanLifecycle';
 import { useServerFeatures } from '../../composables/useServerFeatures';
 import { useToast } from '../../composables/useToast';
@@ -97,6 +96,47 @@ const PENDING_UPDATE_GRACE_MS = 6000;
 
 type PendingActionLifecycleMode = 'presence' | 'update';
 
+interface ScanResponse {
+  security?: {
+    scan?: {
+      status?: string;
+      scannedAt?: string;
+      error?: string;
+      lastFailure?: { failedAt?: string; error?: string };
+    };
+    updateScan?: { status?: string; scannedAt?: string; error?: string };
+  };
+}
+
+interface RecheckResponse {
+  updateAvailable?: boolean;
+  error?: { message?: string };
+}
+
+/**
+ * Why the requested scan failed, read from the container the request returned. The request
+ * succeeds either way. When an earlier result is kept, only a `lastFailure` that differs from
+ * the one seen before the click belongs to this run. The update image is scanned after the
+ * running one, so its error is from this run only when it is no older than the running scan.
+ */
+function getScanFailure(
+  response: ScanResponse | undefined,
+  previousFailureAt: string | undefined,
+): { error?: string } | undefined {
+  const scan = response?.security?.scan;
+  if (scan?.lastFailure && scan.lastFailure.failedAt !== previousFailureAt) {
+    return scan.lastFailure;
+  }
+  if (scan?.status === 'error') {
+    return scan;
+  }
+  const updateScan = response?.security?.updateScan;
+  return updateScan?.status === 'error' &&
+    Date.parse(updateScan.scannedAt ?? '') >= Date.parse(scan?.scannedAt ?? '')
+    ? updateScan
+    : undefined;
+}
+
 function resolveContainerActionTargetKey(target: ContainerActionTarget): string {
   if (typeof target === 'string') {
     return target;
@@ -166,12 +206,10 @@ function markPendingActionState(args: {
   args.actionPending.value.set(args.pendingKey, args.snapshot);
   args.actionPendingLifecycleModes.value.set(args.pendingKey, args.mode);
 
+  // A fresh mark restarts the lifecycle signal. Only 'update'-mode keys ever
+  // read the observed set, so a presence-mode mark has nothing to record.
   const nextObserved = new Set(args.actionPendingLifecycleObserved.value);
-  if (args.mode === 'update') {
-    nextObserved.delete(args.pendingKey);
-  } else {
-    nextObserved.add(args.pendingKey);
-  }
+  nextObserved.delete(args.pendingKey);
   args.actionPendingLifecycleObserved.value = nextObserved;
   args.startPolling(args.pendingKey);
 }
@@ -356,10 +394,9 @@ async function updateAllInGroupState(
   const headActionInProgress = new Map(args.actionInProgress.value);
   headActionInProgress.set(firstTargetActionKey, 'update');
   args.actionInProgress.value = headActionInProgress;
-  let acceptedTargetIds: string[] = [];
   try {
     const response = await apiUpdateContainers(groupContainerIds);
-    acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
+    const acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
     const acceptedTargetIdSet = new Set(acceptedTargetIds);
 
     const toast = useToast();
@@ -424,9 +461,6 @@ async function updateAllInGroupState(
         args.t('containerComponents.actionToasts.groupUpdateFailed', { name: args.group.key }),
     );
   } finally {
-    if (acceptedTargetIds.length === 0) {
-      args.clearBatch(args.group.key);
-    }
     const nextActionInProgress = new Map(args.actionInProgress.value);
     nextActionInProgress.delete(firstTargetActionKey);
     args.actionInProgress.value = nextActionInProgress;
@@ -499,10 +533,9 @@ async function runBulkUpdateState(args: {
   const headActionInProgress = new Map(args.actionInProgress.value);
   headActionInProgress.set(firstTargetActionKey, 'update');
   args.actionInProgress.value = headActionInProgress;
-  let acceptedTargetIds: string[] = [];
   try {
     const response = await apiUpdateContainers(targetIds);
-    acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
+    const acceptedTargetIds = response.accepted.map((accepted) => accepted.containerId);
     const acceptedTargetIdSet = new Set(acceptedTargetIds);
 
     const toast = useToast();
@@ -519,7 +552,6 @@ async function runBulkUpdateState(args: {
     }
 
     await args.loadContainers();
-    const isMultiContainerBatch = acceptedTargetIds.length >= 2;
     // The head is the first ACCEPTED target in request order, not simply
     // frozenUpdateTargets[0]: if the first requested target was itself
     // rejected, frozenUpdateTargets[0] never appears in acceptedTargetIdSet,
@@ -540,12 +572,13 @@ async function runBulkUpdateState(args: {
         snapshot: container,
         mode: 'update',
       });
-      if (isMultiContainerBatch && container.id !== headTargetId) {
+      if (container.id !== headTargetId) {
         // Mark containers waiting behind the batch head as queued right away:
         // a client-side signal so they render a "Queued" state immediately,
         // rather than looking stalled until their own operation is next
         // observed. It clears itself via prunePendingActionsState once that
-        // container's pending action settles.
+        // container's pending action settles. A lone accepted target is its
+        // own head, so it is never marked.
         nextGroupUpdateQueue.add(container.id);
       }
     }
@@ -739,11 +772,20 @@ async function confirmDependencyGroupUpdateState(args: {
     // must match it exactly), so a member hidden by the current filter can't
     // be left out. Name it in the dialog instead of updating it unannounced.
     let hiddenCount = 0;
+    // Only a chain with an edge across hosts needs the host named; with the
+    // feature off the API sends no edges, so labels stay as they were.
+    const spansHosts = preview.edges?.some((edge) => edge.crossHost === true) ?? false;
     const waveList = preview.waves
       .map((wave, index) => {
         const names = wave.containers
           .map((c) => {
-            let label = c.actionKind === 'restart' ? `${c.name} (restart)` : c.name;
+            let label = c.name;
+            if (spansHosts) {
+              label += ` @ ${c.agent ?? args.t('containerComponents.dependencyGraph.controllerHost')}`;
+            }
+            if (c.actionKind === 'restart') {
+              label += ' (restart)';
+            }
             if (args.shownIds && !args.shownIds.has(c.id)) {
               hiddenCount += 1;
               label += ` (${args.t('containerComponents.confirmDialogs.dependencyGroup.hiddenMarker')})`;
@@ -781,6 +823,12 @@ async function confirmDependencyGroupUpdateState(args: {
     if (preview.warnings.unresolved.length > 0) {
       message += args.t('containerComponents.confirmDialogs.dependencyGroup.unresolvedWarning');
     }
+    const ambiguous = preview.warnings.ambiguous ?? [];
+    if (ambiguous.length > 0) {
+      message += args.t('containerComponents.confirmDialogs.dependencyGroup.ambiguousWarning', {
+        targets: ambiguous.map((entry) => entry.target).join(', '),
+      });
+    }
 
     args.confirm.require({
       header: args.t('containerComponents.confirmDialogs.dependencyGroup.header'),
@@ -815,23 +863,12 @@ async function confirmDependencyGroupUpdateState(args: {
 
 function stopPendingActionsPollingState(
   pendingActionsPollTimer: Ref<ReturnType<typeof setTimeout> | null>,
-  pendingActionsPollIntervalMs?: Ref<number>,
+  pendingActionsPollIntervalMs: Ref<number>,
 ) {
-  if (!pendingActionsPollTimer.value) {
-    // c8 ignore next 3: the optional param is always passed by the only caller; defensive guard
-    /* c8 ignore next 3 */
-    if (pendingActionsPollIntervalMs) {
-      pendingActionsPollIntervalMs.value = PENDING_ACTIONS_POLL_INTERVAL_MS;
-    }
-    return;
-  }
-  clearTimeout(pendingActionsPollTimer.value);
+  // clearTimeout ignores undefined, so an idle (null) timer needs no branch.
+  clearTimeout(pendingActionsPollTimer.value ?? undefined);
   pendingActionsPollTimer.value = null;
-  // c8 ignore next 3: the optional param is always passed by the only caller; defensive guard
-  /* c8 ignore next 3 */
-  if (pendingActionsPollIntervalMs) {
-    pendingActionsPollIntervalMs.value = PENDING_ACTIONS_POLL_INTERVAL_MS;
-  }
+  pendingActionsPollIntervalMs.value = PENDING_ACTIONS_POLL_INTERVAL_MS;
 }
 
 function clearPendingActionState(args: {
@@ -917,15 +954,13 @@ export function prunePendingActionsState(args: {
     if (actionKey) {
       liveContainersByActionKey.set(actionKey, container);
     }
-    const identityKey = getContainerActionIdentityKey(container);
-    if (identityKey) {
-      liveContainersByIdentityKey.set(identityKey, container);
-    }
+    // An empty identity key is stored too, but the lookup below skips empty keys.
+    liveContainersByIdentityKey.set(getContainerActionIdentityKey(container), container);
   }
 
   for (const [pendingKey, startTime] of args.actionPendingStartTimes.value.entries()) {
     const snapshot = args.actionPending.value.get(pendingKey);
-    const snapshotIdentityKey = snapshot ? getContainerActionIdentityKey(snapshot) : '';
+    const snapshotIdentityKey = snapshot ? getContainerActionIdentityKey(snapshot) : undefined;
     const liveContainer =
       liveContainersByActionKey.get(pendingKey) ??
       (snapshotIdentityKey ? liveContainersByIdentityKey.get(snapshotIdentityKey) : undefined);
@@ -1044,13 +1079,13 @@ function buildStaleParentsWarning(args: {
   containers: Container[];
   t: TranslateFn;
 }): { suffix: string; acceptLabel?: string } {
-  if (!args.containerId) {
-    return { suffix: '' };
-  }
+  // A missing id has no adjacency entry, so it finds no parents and yields an
+  // empty suffix. The container itself is never reported as its own parent, so
+  // the default dispatch set needs no entry for it.
   const staleParents = findStaleParents({
     adjacency: args.adjacency,
-    containerId: args.containerId,
-    dispatchIds: args.dispatchIds ?? new Set([args.containerId]),
+    containerId: args.containerId as string,
+    dispatchIds: args.dispatchIds ?? new Set<string>(),
     hasPendingUpdate: (id) => {
       const container = args.containers.find((c) => c.id === id);
       return container ? Boolean(container.newTag) : undefined;
@@ -1088,10 +1123,8 @@ function buildDependentsNote(args: {
   name: string;
   t: TranslateFn;
 }): string {
-  if (!args.containerId) {
-    return '';
-  }
-  const dependentIds = [...collectTransitiveChildIds(args.adjacency, args.containerId)];
+  // A missing id has no adjacency entry, so it has no dependents.
+  const dependentIds = [...collectTransitiveChildIds(args.adjacency, args.containerId as string)];
   if (dependentIds.length === 0) {
     return '';
   }
@@ -1193,6 +1226,11 @@ function createConfirmHandlers(args: {
     });
     args.confirm.require({
       header: args.t('containerComponents.confirmDialogs.forceUpdate.header'),
+      ...(args.containers.value.some(
+        (item) => item.id === containerId && item.details?.gpuVendors?.length,
+      )
+        ? { gpuContainerId: containerId }
+        : {}),
       message: `${args.t('containerComponents.confirmDialogs.forceUpdate.message', { name })}${staleParents.suffix}`,
       rejectLabel: args.t('containerComponents.confirmDialogs.cancel'),
       acceptLabel:
@@ -1269,6 +1307,11 @@ function createConfirmHandlers(args: {
 
     args.confirm.require({
       header: args.t('containerComponents.confirmDialogs.update.header'),
+      ...(args.containers.value.some(
+        (item) => item.id === containerId && item.details?.gpuVendors?.length,
+      )
+        ? { gpuContainerId: containerId }
+        : {}),
       message,
       rejectLabel: args.t('containerComponents.confirmDialogs.cancel'),
       acceptLabel:
@@ -1380,6 +1423,7 @@ function createContainerActionHandlers(args: {
   activeDetailTab: Readonly<Ref<string>>;
   refreshActionTabData: () => Promise<void>;
   containerIdMap: Readonly<Ref<Record<string, string>>>;
+  containers: Readonly<Ref<Container[]>>;
   containerActionsEnabled: Readonly<Ref<boolean>>;
   containerActionsDisabledReason: Readonly<Ref<string>>;
   inputError: Ref<string | null>;
@@ -1424,19 +1468,27 @@ function createContainerActionHandlers(args: {
     // anchored even when scheduled scans (no HTTP click) start the work.
     args.markScanStarted(containerId);
     args.inputError.value = null;
+    const previousFailureAt = args.containers.value.find(
+      (container) => container.id === containerId,
+    )?.securityScanLastFailureAt;
+    const reportFailure = (msg: string) => {
+      args.inputError.value = msg;
+      useToast().error(args.t('containerComponents.actionToasts.scanFailedTitle', { name }), msg);
+    };
+    const fallbackDetail = () =>
+      args.t('containerComponents.actionToasts.scanFailedDetail', { name });
     try {
-      await apiScanContainer(containerId);
+      const response = (await apiScanContainer(containerId)) as ScanResponse | undefined;
+      const failure = getScanFailure(response, previousFailureAt);
+      if (failure) {
+        reportFailure(failure.error || fallbackDetail());
+        return;
+      }
       const toast = useToast();
       toast.success(args.t('containerComponents.actionToasts.scanTriggered', { name }));
     } catch (e: unknown) {
       args.markScanCompleted(containerId);
-      const msg = errorMessage(
-        e,
-        args.t('containerComponents.actionToasts.scanFailedDetail', { name }),
-      );
-      args.inputError.value = msg;
-      const toast = useToast();
-      toast.error(args.t('containerComponents.actionToasts.scanFailedTitle', { name }), msg);
+      reportFailure(errorMessage(e, fallbackDetail()));
     }
   }
 
@@ -1449,9 +1501,21 @@ function createContainerActionHandlers(args: {
     args.inputError.value = null;
     const toast = useToast();
     try {
-      const result = await apiRefreshContainer(containerId);
+      const result = (await apiRefreshContainer(containerId)) as RecheckResponse | undefined;
       if (result === undefined) {
         toast.warning(args.t('containerComponents.actionToasts.recheckNotFound', { name }));
+        return;
+      }
+      // The request succeeds when the registry lookup fails; the container carries the error.
+      const lookupError = result.error?.message;
+      if (lookupError) {
+        const title = args.t('containerComponents.actionToasts.recheckFailedTitle', { name });
+        if (result.updateAvailable) {
+          toast.warning(title, lookupError);
+        } else {
+          args.inputError.value = lookupError;
+          toast.error(title, lookupError);
+        }
         return;
       }
       toast.success(args.t('containerComponents.actionToasts.recheckComplete', { name }));
@@ -1517,7 +1581,6 @@ function createContainerActionHandlers(args: {
 export function useContainerActions(input: UseContainerActionsInput) {
   const confirm = useConfirmDialog();
   const { t } = useI18n();
-  const { projectContainerDisplayState } = useOperationDisplayHold();
   const operationStore = useOperationStore();
   // Hold-aware: a container keeps reading as updating through the display hold.
   const resolveOperation: ResolveUpdateOperation = (container) =>
@@ -1538,9 +1601,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
   let actionTabDetailRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   function clearActionTabDetailRefreshTimer() {
-    if (actionTabDetailRefreshTimer === undefined) {
-      return;
-    }
     clearTimeout(actionTabDetailRefreshTimer);
     actionTabDetailRefreshTimer = undefined;
   }
@@ -1696,10 +1756,8 @@ export function useContainerActions(input: UseContainerActionsInput) {
     return [...actionInProgress.value.keys()].some((actionKey) => actionKey !== targetKey);
   }
 
-  function getDisplayContainers() {
-    return input.containers.value.map(projectContainerDisplayState);
-  }
-
+  // Queue order needs identities and hold-aware operations. Projecting sort
+  // fields for the whole fleet here made rendering N idle rows quadratic.
   function isContainerUpdateInProgress(target: ContainerActionTarget) {
     const hasTrackedAction = hasTrackedContainerActionOfKind(
       actionInProgress.value,
@@ -1709,7 +1767,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
     if (hasTrackedAction) {
       return true;
     }
-    const displayContainers = getDisplayContainers();
     if (typeof target !== 'string') {
       const liveOperation = resolveOperation(target);
       if (liveOperation?.status === 'in-progress') {
@@ -1720,7 +1777,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
       }
       if (
         shouldRenderStandaloneQueuedUpdateAsUpdating({
-          containers: displayContainers,
+          containers: input.containers.value,
           hasExternalActiveHead: hasOtherLocalTrackedAction(target),
           operation: liveOperation,
           targetId: target.id,
@@ -1733,7 +1790,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
     }
     return (
       hasPendingContainerAction(target, actionPending) ||
-      hasInProgressUpdateOperationByIdentityKey(target, displayContainers, resolveOperation)
+      hasInProgressUpdateOperationByIdentityKey(target, input.containers.value, resolveOperation)
     );
   }
 
@@ -1741,26 +1798,17 @@ export function useContainerActions(input: UseContainerActionsInput) {
     if (typeof target === 'string') {
       return false;
     }
-    const hasTrackedUpdateAction = hasTrackedContainerActionOfKind(
-      actionInProgress.value,
-      target,
-      'update',
-    );
-    if (hasTrackedUpdateAction) {
-      return false;
-    }
     const hasAnyTrackedAction = hasTrackedContainerAction(actionInProgress.value, target);
     if (hasAnyTrackedAction) {
       return false;
     }
-    const displayContainers = getDisplayContainers();
     const liveOperation = resolveOperation(target);
     if (liveOperation?.status === 'in-progress') {
       return false;
     }
     if (
       shouldRenderStandaloneQueuedUpdateAsUpdating({
-        containers: displayContainers,
+        containers: input.containers.value,
         hasExternalActiveHead: hasOtherLocalTrackedAction(target),
         operation: liveOperation,
         targetId: target.id,
@@ -1913,7 +1961,6 @@ export function useContainerActions(input: UseContainerActionsInput) {
         });
         const currentArgs = groupUpdateArgs({ key: groupKey, containers: confirmedContainers });
         const currentTargets = getGroupUpdateTargets(currentArgs);
-        if (currentTargets.length === 0) return;
         if (currentTargets.length < dispatchIds.size) {
           updateAllInGroup({ key: groupKey, containers: currentTargets });
           return;
@@ -1938,6 +1985,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
     activeDetailTab: input.activeDetailTab,
     refreshActionTabData,
     containerIdMap: input.containerIdMap,
+    containers: input.containers,
     containerActionsEnabled,
     containerActionsDisabledReason,
     inputError: input.error,
@@ -2056,7 +2104,7 @@ export function useContainerActions(input: UseContainerActionsInput) {
       rejectLabel: t('containerComponents.confirmDialogs.cancel'),
       acceptLabel: dialog.acceptLabel,
       accept: () => {
-        const finalPlan = plan.staleParents.length > 0 ? withStaleParents(plan) : plan;
+        const finalPlan = withStaleParents(plan);
         const byId = new Map(
           input.containers.value.map((container) => [container.id, container] as const),
         );

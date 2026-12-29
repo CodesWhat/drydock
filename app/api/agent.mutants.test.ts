@@ -215,7 +215,10 @@ describe('agent log entries route', () => {
       const response = await request({ component });
 
       expect(response.status).toHaveBeenCalledWith(400);
-      expect(lastJson(response)).toStrictEqual({ error: 'Invalid component query parameter' });
+      expect(lastJson(response)).toStrictEqual({
+        error: 'Invalid component query parameter',
+        code: 'bad-request',
+      });
       expect(getLogEntries).not.toHaveBeenCalled();
     },
   );
@@ -373,14 +376,17 @@ describe('key rotation responses', () => {
     const response = await rotate(undefined, { action: 'nope' });
 
     expect(response.status).toHaveBeenCalledWith(400);
-    expect(lastJson(response)).toStrictEqual({ error: 'Provide action rotate or abort' });
+    expect(lastJson(response)).toStrictEqual({
+      error: 'Provide action rotate or abort',
+      code: 'bad-request',
+    });
   });
 
   test('an unknown agent answers 404 with a body', async () => {
     const response = await rotate(undefined);
 
     expect(response.status).toHaveBeenCalledWith(404);
-    expect(lastJson(response)).toStrictEqual({ error: 'Agent not found' });
+    expect(lastJson(response)).toStrictEqual({ error: 'Agent not found', code: 'not-found' });
   });
 
   test('an agent without managed rotation answers 409 with the reason', async () => {
@@ -393,6 +399,7 @@ describe('key rotation responses', () => {
     expect(response.status).toHaveBeenCalledWith(409);
     expect(lastJson(response)).toStrictEqual({
       error: 'Managed key rotation is not enabled for this agent',
+      code: 'conflict',
     });
   });
 
@@ -406,6 +413,7 @@ describe('key rotation responses', () => {
     expect(response.status).toHaveBeenCalledWith(502);
     expect(lastJson(response)).toStrictEqual({
       error: 'Key rotation could not be confirmed. Check rotation status before retrying.',
+      code: 'bad-gateway',
     });
   });
 
@@ -433,7 +441,7 @@ describe('key rotation responses', () => {
     routeHandler('get', '/:name/key-rotation')({ params: { name: 'missing' } }, response);
 
     expect(response.status).toHaveBeenCalledWith(404);
-    expect(lastJson(response)).toStrictEqual({ error: 'Agent not found' });
+    expect(lastJson(response)).toStrictEqual({ error: 'Agent not found', code: 'not-found' });
   });
 });
 
@@ -460,7 +468,7 @@ describe('audience pin responses', () => {
     const response = await clear(undefined);
 
     expect(response.status).toHaveBeenCalledWith(404);
-    expect(lastJson(response)).toStrictEqual({ error: 'Agent not found' });
+    expect(lastJson(response)).toStrictEqual({ error: 'Agent not found', code: 'not-found' });
   });
 
   test('an unclearable pin answers 409 with its own reason', async () => {
@@ -472,7 +480,7 @@ describe('audience pin responses', () => {
     });
 
     expect(response.status).toHaveBeenCalledWith(409);
-    expect(lastJson(response)).toStrictEqual({ error: 'no pin here' });
+    expect(lastJson(response)).toStrictEqual({ error: 'no pin here', code: 'conflict' });
   });
 
   test('any other failure answers 500 with a fixed message', async () => {
@@ -484,6 +492,7 @@ describe('audience pin responses', () => {
     expect(response.status).toHaveBeenCalledWith(500);
     expect(lastJson(response)).toStrictEqual({
       error: 'The agent ID pin could not be cleared. Check the pin file.',
+      code: 'internal-error',
     });
   });
 });

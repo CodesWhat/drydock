@@ -8,6 +8,8 @@ import {
   useGlobalUpdateToast,
 } from '@/composables/useGlobalUpdateToast';
 import { useToast } from '@/composables/useToast';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
+import { useOperationStore } from '@/stores/operations';
 import { useToastStore } from '@/stores/toast';
 
 function mountGlobalToast() {
@@ -23,7 +25,19 @@ function mountGlobalToast() {
   return { wrapper, toast: useToast() };
 }
 
+const EVENT_STREAM_EVENTS = new Set<string>([
+  'update-applied',
+  'update-failed',
+  'batch-update-completed',
+]);
+
+// Update lifecycle events arrive through the event stream store; container
+// state events are still relayed as window CustomEvents.
 function dispatch(event: string, detail: Record<string, unknown>) {
+  if (EVENT_STREAM_EVENTS.has(event)) {
+    useEventStreamStore().publish(event as SseBusEvent, detail);
+    return;
+  }
   globalThis.dispatchEvent(new CustomEvent(event, { detail }));
 }
 
@@ -49,7 +63,7 @@ describe('useGlobalUpdateToast', () => {
     i18n.global.locale.value = locale;
     const { wrapper, toast } = mountGlobalToast();
     try {
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-localized',
         rollbackReason: 'health-gate-failed',
@@ -72,8 +86,8 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', { containerName: 'nginx', operationId: 'op-both-1' });
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-applied', { containerName: 'nginx', operationId: 'op-both-1' });
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-both-1',
         error: 'boom',
@@ -91,12 +105,12 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-both-2',
         error: 'boom',
       });
-      dispatch('dd:sse-update-applied', { containerName: 'nginx', operationId: 'op-both-2' });
+      dispatch('update-applied', { containerName: 'nginx', operationId: 'op-both-2' });
       await settle();
 
       const newToasts = toast.toasts.value.slice(before);
@@ -107,12 +121,12 @@ describe('useGlobalUpdateToast', () => {
     });
   });
 
-  describe('dd:sse-update-applied', () => {
+  describe('update-applied', () => {
     it('fires success toast after settle delay', async () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'c1',
         containerName: 'nginx',
         operationId: 'op-1',
@@ -133,7 +147,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', { containerName: 'nginx', batchId: null });
+      dispatch('update-applied', { containerName: 'nginx', batchId: null });
       await settle();
 
       const newToasts = toast.toasts.value.slice(before);
@@ -147,7 +161,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'nginx',
         operationId: '',
         batchId: null,
@@ -163,7 +177,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', { operationId: 'op-fallback', batchId: null });
+      dispatch('update-applied', { operationId: 'op-fallback', batchId: null });
       await settle();
 
       const newToasts = toast.toasts.value.slice(before);
@@ -177,7 +191,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'nginx',
         operationId: 'op-batch',
         batchId: 'batch-1',
@@ -198,8 +212,8 @@ describe('useGlobalUpdateToast', () => {
         operationId: 'op-dedup',
         batchId: null,
       };
-      dispatch('dd:sse-update-applied', detail);
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
 
       expect(toast.toasts.value.slice(before)).toHaveLength(1);
@@ -211,8 +225,8 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', { containerName: 'nginx', batchId: null });
-      dispatch('dd:sse-update-applied', { containerName: 'redis', batchId: null });
+      dispatch('update-applied', { containerName: 'nginx', batchId: null });
+      dispatch('update-applied', { containerName: 'redis', batchId: null });
       await settle();
 
       const titles = toast.toasts.value.slice(before).map((t) => t.title);
@@ -231,14 +245,14 @@ describe('useGlobalUpdateToast', () => {
         batchId: null,
       };
 
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
       expect(addSpy).toHaveBeenCalledTimes(1);
 
       // Advance past the 6-minute completed-operation TTL so the dedup entry is cleared.
       await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
 
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
       expect(addSpy).toHaveBeenCalledTimes(2);
 
@@ -259,14 +273,14 @@ describe('useGlobalUpdateToast', () => {
         batchId: null,
       };
 
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
       expect(addSpy).toHaveBeenCalledTimes(1);
 
       // Advance to exactly 5 minutes — entry must still be in the dedup map.
       await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
 
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
       // Should still be deduplicated — only one call total.
       expect(addSpy).toHaveBeenCalledTimes(1);
@@ -279,7 +293,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      globalThis.dispatchEvent(new Event('dd:sse-update-applied'));
+      useEventStreamStore().publish('update-applied');
       await settle();
 
       expect(toast.toasts.value.slice(before)).toHaveLength(0);
@@ -291,7 +305,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-settle-id',
         containerId: 'c-settle-1',
         containerName: 'nginx',
@@ -318,7 +332,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-recreate',
         containerId: 'c-old',
         newContainerId: 'c-new',
@@ -343,7 +357,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-recreate-gap',
         containerId: 'c-old-gap',
         newContainerId: 'c-new-gap',
@@ -380,7 +394,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-deleted',
         containerId: 'c-deleted',
         containerName: 'nginx',
@@ -405,7 +419,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-settle-then-timer',
         containerId: 'c-st',
         containerName: 'nginx',
@@ -428,7 +442,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-double-settle',
         containerId: 'c-double',
         containerName: 'nginx',
@@ -450,7 +464,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-by-name',
         containerName: 'redis',
         batchId: null,
@@ -469,7 +483,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-no-settle',
         containerId: 'c-1',
         containerName: 'nginx',
@@ -493,7 +507,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         operationId: 'op-no-detail',
         containerName: 'nginx',
         batchId: null,
@@ -508,12 +522,12 @@ describe('useGlobalUpdateToast', () => {
     });
   });
 
-  describe('dd:sse-update-failed', () => {
+  describe('update-failed', () => {
     it('fires error toast for plain failure', async () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-f1',
         error: 'docker pull failed',
@@ -533,7 +547,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-rb',
         error: 'health-check failed',
@@ -554,7 +568,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-cancel',
         rollbackReason: 'cancelled',
@@ -574,7 +588,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-cancel-2',
         error: 'Cancelled by operator',
@@ -595,7 +609,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         error: 'pull failed',
         batchId: null,
@@ -613,7 +627,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-bf',
         error: 'pull failed',
@@ -636,8 +650,8 @@ describe('useGlobalUpdateToast', () => {
         error: 'pull failed',
         batchId: null,
       };
-      dispatch('dd:sse-update-failed', detail);
-      dispatch('dd:sse-update-failed', detail);
+      dispatch('update-failed', detail);
+      dispatch('update-failed', detail);
       await settle();
 
       expect(toast.toasts.value.slice(before)).toHaveLength(1);
@@ -656,14 +670,14 @@ describe('useGlobalUpdateToast', () => {
         batchId: null,
       };
 
-      dispatch('dd:sse-update-failed', detail);
+      dispatch('update-failed', detail);
       await settle();
       expect(addSpy).toHaveBeenCalledTimes(1);
 
       // Advance past the 6-minute completed-operation TTL so the dedup entry is cleared.
       await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
 
-      dispatch('dd:sse-update-failed', detail);
+      dispatch('update-failed', detail);
       await settle();
       expect(addSpy).toHaveBeenCalledTimes(2);
 
@@ -675,7 +689,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         operationId: 'op-rb-noreason',
         rollbackReason: '',
@@ -694,7 +708,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      globalThis.dispatchEvent(new Event('dd:sse-update-failed'));
+      useEventStreamStore().publish('update-failed');
       await settle();
 
       expect(toast.toasts.value.slice(before)).toHaveLength(0);
@@ -706,7 +720,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', { error: 'pull failed', batchId: null });
+      dispatch('update-failed', { error: 'pull failed', batchId: null });
       await settle();
 
       const newToasts = toast.toasts.value.slice(before);
@@ -720,7 +734,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', {
+      dispatch('update-failed', {
         containerName: 'nginx',
         rollbackReason: '   ',
         batchId: null,
@@ -739,7 +753,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-failed', { containerName: 'nginx', batchId: null });
+      dispatch('update-failed', { containerName: 'nginx', batchId: null });
       await settle();
 
       const newToasts = toast.toasts.value.slice(before);
@@ -751,12 +765,12 @@ describe('useGlobalUpdateToast', () => {
     });
   });
 
-  describe('dd:sse-batch-update-completed', () => {
+  describe('batch-update-completed', () => {
     it('fires success toast when all containers succeeded', async () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-batch-update-completed', {
+      dispatch('batch-update-completed', {
         batchId: 'batch-success',
         total: 3,
         succeeded: 3,
@@ -779,7 +793,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-batch-update-completed', {
+      dispatch('batch-update-completed', {
         batchId: 'batch-failed',
         total: 2,
         succeeded: 0,
@@ -802,7 +816,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-batch-update-completed', {
+      dispatch('batch-update-completed', {
         batchId: 'batch-partial',
         total: 5,
         succeeded: 3,
@@ -832,8 +846,8 @@ describe('useGlobalUpdateToast', () => {
         failed: 0,
         items: [],
       };
-      dispatch('dd:sse-batch-update-completed', detail);
-      dispatch('dd:sse-batch-update-completed', detail);
+      dispatch('batch-update-completed', detail);
+      dispatch('batch-update-completed', detail);
       await nextTick();
 
       expect(toast.toasts.value.slice(before)).toHaveLength(1);
@@ -845,7 +859,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-batch-update-completed', {
+      dispatch('batch-update-completed', {
         total: 1,
         succeeded: 1,
         failed: 0,
@@ -864,7 +878,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-batch-update-completed', { batchId: 'batch-empty', items: [] });
+      dispatch('batch-update-completed', { batchId: 'batch-empty', items: [] });
       await nextTick();
 
       const newToasts = toast.toasts.value.slice(before);
@@ -878,7 +892,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      globalThis.dispatchEvent(new Event('dd:sse-batch-update-completed'));
+      useEventStreamStore().publish('batch-update-completed');
       await nextTick();
 
       expect(toast.toasts.value.slice(before)).toHaveLength(0);
@@ -892,7 +906,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'nginx',
         operationId: 'op-pending',
         batchId: null,
@@ -905,7 +919,7 @@ describe('useGlobalUpdateToast', () => {
       expect(toast.toasts.value.slice(before)).toHaveLength(0);
 
       // Subsequent events must be ignored after unmount.
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'redis',
         operationId: 'op-after-unmount',
         batchId: null,
@@ -929,7 +943,7 @@ describe('useGlobalUpdateToast', () => {
       expect(myErrors[0][0]).toMatch(/already installed/i);
 
       const before = first.toast.toasts.value.length;
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'c-dup',
         containerName: 'nginx',
         operationId: 'op-dup',
@@ -967,7 +981,7 @@ describe('useGlobalUpdateToast', () => {
       const addSpy = vi.spyOn(store, 'add');
 
       // Fire the bookkeeping operationId first so it is the oldest in the map.
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'first',
         operationId: 'op-first',
         batchId: null,
@@ -979,7 +993,7 @@ describe('useGlobalUpdateToast', () => {
       // After 500 of these (size briefly reaches 501 in flight), the cap check
       // evicts the oldest entry (`op-first`).
       for (let i = 0; i < 500; i += 1) {
-        dispatch('dd:sse-update-applied', {
+        dispatch('update-applied', {
           containerName: `c-${i}`,
           operationId: `op-fill-${i}`,
           batchId: null,
@@ -990,7 +1004,7 @@ describe('useGlobalUpdateToast', () => {
 
       // Replay `op-first`. If it had still been in the dedup map this would
       // be suppressed; eviction must allow it to fire again.
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'first',
         operationId: 'op-first',
         batchId: null,
@@ -1015,13 +1029,13 @@ describe('useGlobalUpdateToast', () => {
         batchId: null,
       };
 
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
       const afterApplied = toast.toasts.value.slice(before);
       expect(afterApplied).toHaveLength(1);
       expect(afterApplied[0]).toMatchObject({ tone: 'success', title: 'Updated: nginx' });
 
-      dispatch('dd:sse-update-failed', { ...detail, error: 'pull failed' });
+      dispatch('update-failed', { ...detail, error: 'pull failed' });
       await settle();
 
       const allNew = toast.toasts.value.slice(before);
@@ -1044,11 +1058,11 @@ describe('useGlobalUpdateToast', () => {
         batchId: null,
       };
 
-      dispatch('dd:sse-update-failed', { ...detail, error: 'transient' });
+      dispatch('update-failed', { ...detail, error: 'transient' });
       await settle();
       expect(toast.toasts.value.slice(before)).toHaveLength(1);
 
-      dispatch('dd:sse-update-applied', detail);
+      dispatch('update-applied', detail);
       await settle();
 
       const allNew = toast.toasts.value.slice(before);
@@ -1065,14 +1079,14 @@ describe('useGlobalUpdateToast', () => {
       const before = toast.toasts.value.length;
 
       // Agent-A fires first
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'c-agent-a',
         containerName: 'nginx',
         operationId: 'op-agent-a',
         batchId: null,
       });
       // Agent-B fires second — same display name, different id and operationId
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'c-agent-b',
         containerName: 'nginx',
         operationId: 'op-agent-b',
@@ -1095,12 +1109,12 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'c-anon-1',
         containerName: 'nginx',
         batchId: null,
       });
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'c-anon-2',
         containerName: 'redis',
         batchId: null,
@@ -1131,13 +1145,13 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'shared-c1',
         containerName: 'nginx',
         operationId: 'op-shared-1',
         batchId: null,
       });
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'shared-c1',
         containerName: 'redis',
         operationId: 'op-shared-2',
@@ -1158,7 +1172,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'same-c',
         newContainerId: 'same-c',
         containerName: 'nginx',
@@ -1182,13 +1196,13 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'multi-c',
         containerName: 'nginx',
         operationId: 'op-multi-1',
         batchId: null,
       });
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'multi-c',
         containerName: 'redis',
         operationId: 'op-multi-2',
@@ -1214,7 +1228,7 @@ describe('useGlobalUpdateToast', () => {
       const { wrapper, toast } = mountGlobalToast();
       const before = toast.toasts.value.length;
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerId: 'cid-only',
         containerName: 'nginx',
         operationId: 'op-cid-only',
@@ -1236,7 +1250,7 @@ describe('useGlobalUpdateToast', () => {
       const store = useToastStore();
       const addSpy = vi.spyOn(store, 'add');
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'first',
         operationId: 'op-first',
         batchId: null,
@@ -1247,7 +1261,7 @@ describe('useGlobalUpdateToast', () => {
       // Fill far below the cap; the oldest entry must NOT be evicted, so a
       // replay of `op-first` should still be deduplicated.
       for (let i = 0; i < 50; i += 1) {
-        dispatch('dd:sse-update-applied', {
+        dispatch('update-applied', {
           containerName: `c-${i}`,
           operationId: `op-fill-${i}`,
           batchId: null,
@@ -1255,7 +1269,7 @@ describe('useGlobalUpdateToast', () => {
       }
       await settle();
 
-      dispatch('dd:sse-update-applied', {
+      dispatch('update-applied', {
         containerName: 'first',
         operationId: 'op-first',
         batchId: null,
@@ -1264,6 +1278,106 @@ describe('useGlobalUpdateToast', () => {
       expect(addSpy).toHaveBeenCalledTimes(51);
 
       wrapper.unmount();
+    });
+  });
+
+  describe('operations that replaced no container', () => {
+    const batch = (counts: Record<string, number>) => ({
+      batchId: `batch-${JSON.stringify(counts)}`,
+      total: 3,
+      succeeded: 3,
+      failed: 0,
+      ...counts,
+    });
+    const toastsFor = async (event: string, detail: Record<string, unknown>) => {
+      const { wrapper, toast } = mountGlobalToast();
+      const before = toast.toasts.value.length;
+      dispatch(event, detail);
+      await nextTick();
+      const shown = toast.toasts.value.slice(before).map(({ tone, title }) => ({ tone, title }));
+      wrapper.unmount();
+      return shown;
+    };
+    const t = (key: string, values: Record<string, unknown>) =>
+      i18n.global.t(`containersView.toast.${key}`, values);
+
+    it('says a dry run replaced nothing, without waiting for a container event', async () => {
+      expect(
+        await toastsFor('update-applied', {
+          containerName: 'nginx',
+          operationId: 'op-dry',
+          phase: 'dryrun',
+        }),
+      ).toEqual([{ tone: 'info', title: t('dryRunFinished', { name: 'nginx' }) }]);
+    });
+
+    it('counts only replaced containers as updated', async () => {
+      expect(await toastsFor('batch-update-completed', batch({ staged: 1, dryRun: 1 }))).toEqual([
+        { tone: 'info', title: t('batchStagedNoGroup', { count: 1 }) },
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 1 }) },
+        { tone: 'success', title: t('batchUpdatedNoGroup', { count: 1 }) },
+      ]);
+    });
+
+    it('claims no update when every operation was staged', async () => {
+      expect(await toastsFor('batch-update-completed', batch({ staged: 3 }))).toEqual([
+        { tone: 'info', title: t('batchStagedNoGroup', { count: 3 }) },
+      ]);
+    });
+
+    it('reports a partial failure without the unreplaced containers', async () => {
+      expect(
+        await toastsFor('batch-update-completed', batch({ succeeded: 2, failed: 1, dryRun: 1 })),
+      ).toEqual([
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 1 }) },
+        {
+          tone: 'warning',
+          title: t('batchPartialNoGroup', { succeeded: 1, total: 3, failed: 1 }),
+        },
+      ]);
+    });
+
+    it('takes the phases from the operation records when the summary has no counts', async () => {
+      const operations = useOperationStore();
+      for (const [operationId, phase] of [
+        ['op-dry', 'dryrun'],
+        ['op-staged', 'staged'],
+        ['op-done', 'succeeded'],
+      ] as const) {
+        operations.applyOperationChanged({
+          operationId,
+          containerName: operationId,
+          status: 'succeeded',
+          phase,
+        });
+      }
+      const item = (operationId: string, status = 'succeeded') => ({ operationId, status });
+
+      expect(
+        await toastsFor('batch-update-completed', {
+          batchId: 'batch-legacy',
+          total: 4,
+          succeeded: 3,
+          failed: 1,
+          items: [item('op-dry'), item('op-staged'), item('op-done'), item('op-bad', 'failed')],
+        }),
+      ).toEqual([
+        { tone: 'info', title: t('batchStagedNoGroup', { count: 1 }) },
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 1 }) },
+        {
+          tone: 'warning',
+          title: t('batchPartialNoGroup', { succeeded: 1, total: 4, failed: 1 }),
+        },
+      ]);
+    });
+
+    it('reports only the failure when nothing else was replaced', async () => {
+      expect(
+        await toastsFor('batch-update-completed', batch({ succeeded: 2, failed: 1, dryRun: 2 })),
+      ).toEqual([
+        { tone: 'info', title: t('batchDryRunNoGroup', { count: 2 }) },
+        { tone: 'error', title: t('batchFailedNoGroup', { count: 1 }) },
+      ]);
     });
   });
 });

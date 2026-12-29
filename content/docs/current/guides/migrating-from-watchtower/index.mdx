@@ -13,18 +13,18 @@ Drydock is the other route. It watches the same Docker socket, but it reports wh
 
 ## The smallest replacement
 
-<Callout type="warn">The examples use v1.9.0, the stable release. If you are upgrading an existing Drydock instance, stop it and back up the complete store before starting the candidate. The first startup imports a legacy JSON store into SQLite. To downgrade to a JSON-backed release, restore your pre-upgrade backup. See the [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
+<Callout type="warn">The examples use v1.10.0-rc.1, an opt-in test build. For production, use the stable release and [its v1.9 guide](/docs/v1.9/guides/migrating-from-watchtower). If you are upgrading an existing Drydock instance, stop it and back up the complete store before starting the new version. Going back to v1.9 needs that backup, and upgrading from v1.7 or earlier also imports a legacy JSON store into SQLite. See the [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
 
 This replaces a Watchtower service that updated every container it could see. [Generate a password hash](/docs/configuration/authentications/basic#how-to-create-a-password-hash) and use it in place of the auth placeholder. In Compose YAML, write each `$` in a raw hash as `$$`. If you're copying a hash that already uses `$$` from a Compose file, keep that escaping as written.
 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./drydock-store:/store
+      - drydock-store:/store
     environment:
       # Poll every 6 hours, like the default. Replaces WATCHTOWER_POLL_INTERVAL.
       - DD_WATCHER_LOCAL_CRON=0 */6 * * *
@@ -37,6 +37,9 @@ services:
       - DD_AUTH_BASIC_ADMIN_HASH=<hash from the quickstart>
     ports:
       - 3000:3000
+
+volumes:
+  drydock-store:
 ```
 
 Drydock's Docker action defaults to `AUTO=oninclude`, so it only updates containers carrying a `dd.action.include` label. Setting `DD_ACTION_DOCKER_LOCAL_AUTO=true` selects every watched container, but it isn't enough on its own. The global update mode defaults to `manual`, which suppresses automatic updates, and there's no environment variable for it. Sign in, then switch Settings -> General -> Update mode to `auto`. See [update eligibility](/docs/configuration/actions/update-eligibility#global-update-mode). Leave `AUTO` out if you want to start watch-only and opt containers in one at a time. See [Docker action](/docs/configuration/triggers/docker) for the full list.
@@ -48,7 +51,7 @@ From the directory containing your Watchtower Compose file, run the migration wi
 ```bash
 docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
-  codeswhat/drydock:1.9.0 /home/node/app/dist/index.js config migrate \
+  codeswhat/drydock:1.10.0-rc.1 /home/node/app/dist/index.js config migrate \
   --source watchtower --dry-run --file compose.yaml
 ```
 

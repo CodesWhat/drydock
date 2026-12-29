@@ -198,6 +198,16 @@ export const DEFAULT_NOTIFICATION_RULES: NotificationRule[] = [
     description: 'When failed logins lock out an account or a source address',
   },
   {
+    id: 'gpu-threshold',
+    name: 'GPU Threshold',
+    enabled: false,
+    triggers: [],
+    bellEnabled: false,
+    bellThreshold: 'all',
+    templates: {},
+    description: 'When a GPU stays over a limit or stops being monitored, and when it recovers',
+  },
+  {
     id: 'agent-version-mismatch',
     name: 'Agent Version Mismatch',
     enabled: false,
@@ -226,6 +236,26 @@ export const DEFAULT_NOTIFICATION_RULES: NotificationRule[] = [
     bellThreshold: 'all',
     templates: {},
     description: 'When a manual-mode update enters the approval queue',
+  },
+  {
+    id: 'autoheal-gave-up',
+    name: 'Auto-heal Gave Up',
+    enabled: true,
+    triggers: [],
+    bellEnabled: false,
+    bellThreshold: 'all',
+    templates: {},
+    description: 'When auto-heal stops restarting a container that is still unhealthy',
+  },
+  {
+    id: 'container-rolled-back',
+    name: 'Container Rolled Back',
+    enabled: true,
+    triggers: [],
+    bellEnabled: false,
+    bellThreshold: 'all',
+    templates: {},
+    description: 'When a failed health check rolls a container back to its previous version',
   },
 ];
 

@@ -6,7 +6,10 @@ import AppBadge from '@/components/AppBadge.vue';
 import DataTableColumnPicker from '@/components/DataTableColumnPicker.vue';
 import DetailField from '@/components/DetailField.vue';
 import StatusDot from '@/components/StatusDot.vue';
+import WatcherImagesEditor from '@/components/WatcherImagesEditor.vue';
 import WatcherScheduleEditor from '@/components/WatcherScheduleEditor.vue';
+import { useGpuMonitoring } from '../composables/useGpuMonitoring';
+import { gpuHostLabel } from '../utils/gpu-display';
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useSearchFromQuery } from '../composables/useSearchFromQuery';
 import { type PickerColumn, useViewColumnVisibility } from '../composables/useViewColumnVisibility';
@@ -16,14 +19,10 @@ import type { WatcherIdentity } from '../services/config-editor';
 import type { ApiComponentResponse } from '../types/api';
 import { ROUTES } from '../router/routes';
 import { formatAbsoluteTime, timeAgo } from '../utils/audit-helpers';
-
-function watcherServerName(name: unknown): string {
-  const s = String(name || '');
-  if (s === 'local') return 'Local';
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
+import { deriveServer } from '../utils/container-mapper';
 
 const { t, locale } = useI18n();
+const { view: gpuView } = useGpuMonitoring();
 const { isMobile } = useBreakpoints();
 const router = useRouter();
 type WatcherRow = ReturnType<typeof mapWatcher>;
@@ -39,9 +38,9 @@ const loading = ref(true);
 const error = ref('');
 
 function watcherStatusColor(status: string) {
-  if (status === 'watching') return 'var(--dd-success)';
-  if (status === 'paused') return 'var(--dd-warning)';
-  return 'var(--dd-neutral)';
+  if (status === 'watching') return 'var(--dd-success-text)';
+  if (status === 'paused') return 'var(--dd-warning-text)';
+  return 'var(--dd-neutral-text)';
 }
 
 const nextRunFormatters = computed(() => {
@@ -167,6 +166,10 @@ function mapWatcher(watcher: ApiComponentResponse, status = 'watching') {
   return {
     id: watcher.id,
     name: watcher.name,
+    server:
+      watcher.name || watcher.agent
+        ? deriveServer({ watcher: watcher.name, agent: watcher.agent })
+        : '',
     type: watcher.type,
     status,
     containers: readWatcherContainerTotal(watcher.metadata),
@@ -271,6 +274,23 @@ onMounted(async () => {
     </div>
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('watchersView.loadingWatchers') }}</div>
+
+    <section v-if="gpuView?.sources.length" class="mb-3 dd-rounded dd-bg-inset p-3 text-2xs-plus">
+      <h2 class="font-semibold">{{ t('gpuView.sources') }}</h2>
+      <ul class="mt-1 space-y-1">
+        <li v-for="source in gpuView.sources" :key="source.name">
+          <span class="font-semibold">{{ source.name }}</span> · {{ gpuHostLabel(source) }}
+          <template v-if="source.status === 'error'">
+            <span class="dd-text-danger"> · {{ source.error || t('gpuView.sourceError') }}</span>
+            <span> · {{ t('gpuView.sourceHelp') }}</span>
+          </template>
+          <template v-else-if="source.status === 'ok'">
+            · {{ t('gpuView.found', source.gpuCount) }} · {{ t('gpuView.matched', source.containerCount) }}
+          </template>
+          <template v-else> · {{ t('common.loading') }}</template>
+        </li>
+      </ul>
+    </section>
 
     <!-- Filter bar -->
     <DataFilterBar
@@ -393,9 +413,9 @@ onMounted(async () => {
 
     <!-- Empty state -->
     <EmptyState
-      v-if="filteredWatchers.length === 0 && !loading"
+      v-if="filteredWatchers.length === 0 && !loading && !error"
       icon="watchers"
-      :message="t('watchersView.emptyFiltered')"
+      :message="activeFilterCount > 0 ? t('watchersView.emptyFiltered') : t('watchersView.emptyUnfiltered')"
       :show-clear="activeFilterCount > 0"
       @clear="searchQuery = ''"
     />
@@ -438,7 +458,7 @@ onMounted(async () => {
                 variant="plain"
                 weight="none"
                 class="mt-1 inline-flex items-center gap-1 text-2xs-plus font-medium transition-colors text-drydock-secondary hover:text-drydock-secondary-hover"
-                @click="router.push({ path: ROUTES.CONTAINERS, query: { filterServer: watcherServerName(selectedWatcher.name) } })">
+                @click="router.push({ path: ROUTES.CONTAINERS, query: { filterServer: selectedWatcher.server } })">
                 <AppIcon name="arrow-right" :size="10" />
                 {{ t('watchersView.detail.viewContainers') }}
               </AppButton>
@@ -447,6 +467,7 @@ onMounted(async () => {
             <DetailField :label="t('watchersView.detail.nextRun')" v-tooltip.top="selectedWatcher.nextRunAt ? formatAbsoluteTime(String(selectedWatcher.nextRunAt)) : ''">{{ selectedWatcher.nextRun }}</DetailField>
             <DetailField :label="t('watchersView.detail.lastRun')">{{ selectedWatcher.lastRun }}</DetailField>
             <WatcherScheduleEditor v-if="detailOpen" :watcher="{ id: String(selectedWatcher.id), name: String(selectedWatcher.name), agent: selectedWatcher.agent as string | undefined }" @saved="refreshSavedWatcher" />
+            <WatcherImagesEditor v-if="detailOpen && selectedWatcher.type === 'file' && !selectedWatcher.agent" :name="String(selectedWatcher.name)" />
             <DetailField v-for="(val, key) in selectedWatcher.config" :key="key" :label="String(key)" mono>{{ val }}</DetailField>
           </div>
         </template>

@@ -46,7 +46,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -74,7 +77,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -116,7 +122,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
     expect(next).not.toHaveBeenCalled();
   });
 
@@ -173,7 +182,10 @@ describe('json content-type middleware', () => {
     requireJsonContentTypeForMutations(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(415);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Content-Type must be application/json' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Content-Type must be application/json',
+      code: 'unsupported-media-type',
+    });
   });
 
   test('calls req.is with exactly "application/json"', () => {
@@ -209,6 +221,76 @@ describe('json content-type middleware', () => {
     expect(isMock).toHaveBeenCalledWith('application/json');
     expect(next).toHaveBeenCalledTimes(1);
     expect(res.status).not.toHaveBeenCalled();
+  });
+
+  describe('the raw volume upload', () => {
+    const upload = (overrides: Partial<Request> = {}) =>
+      createRequest({
+        method: 'PUT',
+        path: '/volumes/data/files',
+        headers: { 'content-length': '5' },
+        is: vi.fn((type: string) => type === 'application/octet-stream'),
+        ...overrides,
+      });
+
+    test.each(['/volumes/data/files', '/volumes/data/files/', '/volumes/my.vol-1_x/files'])(
+      'lets an octet-stream PUT to %s through',
+      (path) => {
+        const res = createMockResponse();
+        const next = vi.fn() as NextFunction;
+
+        requireJsonContentTypeForMutations(upload({ path }), res, next);
+
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(res.status).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([
+      ['another method', { method: 'POST' }],
+      ['another route', { path: '/volumes/data/download' }],
+      ['a deeper path', { path: '/volumes/data/files/x' }],
+      ['another resource', { path: '/settings' }],
+      ['a different content type', { is: vi.fn(() => false) }],
+    ])('still demands JSON for %s', (_label, overrides) => {
+      const res = createMockResponse();
+      const next = vi.fn() as NextFunction;
+
+      requireJsonContentTypeForMutations(upload(overrides as Partial<Request>), res, next);
+
+      expect(res.status).toHaveBeenCalledWith(415);
+      expect(next).not.toHaveBeenCalled();
+    });
+  });
+
+  test('allows a Distribution events envelope on a registry webhook route', () => {
+    const req = createRequest({
+      headers: { 'content-length': '12' },
+      path: '/webhooks/registry/distribution',
+      is: vi.fn((type: string | string[]) => Array.isArray(type)),
+    });
+    const res = createMockResponse();
+    const next = vi.fn() as NextFunction;
+
+    requireJsonContentTypeForMutations(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  test('still rejects a Distribution events envelope outside the registry webhook routes', () => {
+    const req = createRequest({
+      headers: { 'content-length': '12' },
+      path: '/containers',
+      is: vi.fn((type: string | string[]) => Array.isArray(type)),
+    });
+    const res = createMockResponse();
+    const next = vi.fn() as NextFunction;
+
+    requireJsonContentTypeForMutations(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(415);
+    expect(next).not.toHaveBeenCalled();
   });
 
   test('shouldParseJsonBody returns false for DELETE', () => {

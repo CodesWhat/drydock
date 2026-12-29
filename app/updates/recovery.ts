@@ -2,6 +2,8 @@ import {
   findDockerTriggerForContainer,
   isTriggerCompatibleWithContainer,
 } from '../api/docker-trigger.js';
+import { getCrossHostOrderingEnabled } from '../configuration/index.js';
+import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
 import log from '../log/index.js';
 import type { Container } from '../model/container.js';
 import * as registry from '../registry/index.js';
@@ -11,6 +13,7 @@ import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
 import type { AcceptedContainerUpdateRequest } from './request-update.js';
 import { dispatchAcceptedGroups } from './request-update.js';
+import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
 
 const DEFAULT_RECOVERY_BOOT_CONCURRENCY = 4;
 const RECOVERY_BOOT_CONCURRENCY_ENV = 'DD_UPDATE_RECOVERY_BOOT_CONCURRENCY';
@@ -31,7 +34,9 @@ type RecoveryDockerTrigger = AcceptedContainerUpdateRequest['trigger'] & {
     dockerApi: unknown,
     container: Container,
     recoveryLog: { info: (message: string) => void; warn: (message: string) => void },
+    operationId?: string,
   ) => Promise<unknown>;
+  getUpdateLockKeys?: (container: Container) => string[];
 };
 
 type RecoveryTriggerRegistry = Parameters<typeof findDockerTriggerForContainer>[0];
@@ -171,11 +176,25 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
       if (!watcher?.dockerApi) {
         throw new Error(`watcher for ${container.name} has no Docker API`);
       }
-      await trigger.reconcileInProgressContainerUpdateOperation(
-        watcher.dockerApi,
-        container,
-        recoveryLog,
+      // Watchers are already running, so an automatic update of this container
+      // can arrive while it is being recovered.
+      const outcome = await withContainerUpdateLocks(
+        trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
+        () =>
+          trigger.reconcileInProgressContainerUpdateOperation(
+            watcher.dockerApi,
+            container,
+            recoveryLog,
+            operation.id,
+          ),
+        // A self-update can hold the lifecycle gate until the API is up to end
+        // it, and the API only starts after this.
+        { skipLifecycleGate: true },
       );
+      // Docker could not be read: the trigger scheduled another attempt and the row stays open.
+      if (outcome === 'deferred') {
+        continue;
+      }
       const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
       if (
         operationAfterRecovery?.status === 'queued' ||
@@ -216,11 +235,57 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
  * container, and the queued operation row keeps that copy. The store's container never has it,
  * so a restart that rebuilt the request from the store alone would install whatever the tag
  * resolves to now. Put the approved digest back so the post-pull check still holds the install
- * to it.
+ * to it. An update an agent received from the controller keeps the digest the controller
+ * dispatched the same way.
  */
 function withApprovedDigest(container: Container, persisted: Container | undefined): Container {
   const approvedDigest = persisted?.approvedDigest;
-  return approvedDigest ? { ...container, approvedDigest } : container;
+  const dispatchedDigest = persisted?.dispatchedDigest;
+  if (!approvedDigest && !dispatchedDigest) {
+    return container;
+  }
+  return {
+    ...container,
+    ...(approvedDigest ? { approvedDigest } : {}),
+    ...(dispatchedDigest ? { dispatchedDigest } : {}),
+  };
+}
+
+/**
+ * The first expired or failed operation, in the same batch, of any container
+ * the given container transitively depends on.
+ */
+function findLostUpstreamOperation(
+  containerId: string,
+  batchId: string | undefined,
+  edges: ReturnType<typeof buildDependencyGraph>['edges'],
+): { containerId: string; operation: { id: string; status: string } } | undefined {
+  if (!batchId) {
+    return undefined;
+  }
+  const seen = new Set<string>([containerId]);
+  const queue = [containerId];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const edge of edges) {
+      if (edge.from !== current || seen.has(edge.to)) {
+        continue;
+      }
+      seen.add(edge.to);
+      queue.push(edge.to);
+      const lost = updateOperationStore
+        .getOperationsByContainerId(edge.to)
+        .find(
+          (operation) =>
+            operation.batchId === batchId &&
+            (operation.status === 'expired' || operation.status === 'failed'),
+        );
+      if (lost) {
+        return { containerId: edge.to, operation: lost };
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -250,8 +315,22 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     batchId?: string;
   }> = [];
   let abandoned = 0;
+  let closedRecreations = 0;
 
   for (const operation of queued) {
+    // A recreation from a build is confirmed against the build and the containers as they
+    // were then. It is never replayed, least of all as a registry update.
+    if (operation.container?.buildRecreate) {
+      updateOperationStore.markOperationTerminal(operation.id, {
+        status: 'failed',
+        phase: 'failed',
+        lastError:
+          'Recovery abandoned: a recreation from a build does not continue after a restart. Recreate the container from the build again.',
+      });
+      closedRecreations++;
+      continue;
+    }
+
     const container = operation.containerId
       ? (containerStore.getContainer(operation.containerId) as Container | undefined)
       : undefined;
@@ -286,6 +365,35 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     });
   }
 
+  if (getCrossHostOrderingEnabled() && accepted.length > 0) {
+    // An upstream operation lost to the restart (expired, or failed) never
+    // reports an outcome to a waiter, and recovery has no entry for it, so its
+    // dependents would dispatch on an unknown result. Skip them instead.
+    const { edges } = buildDependencyGraph(containerStore.getContainers() as Container[], {
+      crossHostOrdering: true,
+    });
+    for (let index = accepted.length - 1; index >= 0; index -= 1) {
+      const { request, batchId } = accepted[index];
+      const blocking = findLostUpstreamOperation(request.container.id, batchId, edges);
+      if (!blocking) {
+        continue;
+      }
+      const unconfirmed = blocking.operation.status === 'expired';
+      updateOperationStore.markOperationTerminal(request.operationId, {
+        status: 'skipped-dependency',
+        phase: 'skipped-dependency',
+        skippedDependencyReason: unconfirmed ? 'upstream-unconfirmed' : 'upstream-failed',
+        blockingContainerId: blocking.containerId,
+        blockingOperationId: blocking.operation.id,
+        lastError: unconfirmed
+          ? `Skipped: upstream dependency ${blocking.containerId} was lost to a restart before reporting an outcome (operation ${blocking.operation.id})`
+          : `Skipped: upstream dependency ${blocking.containerId} failed (operation ${blocking.operation.id})`,
+      });
+      accepted.splice(index, 1);
+      abandoned++;
+    }
+  }
+
   if (accepted.length > 0) {
     const bootConcurrency = parseRecoveryBootConcurrency(
       process.env.DD_UPDATE_RECOVERY_BOOT_CONCURRENCY,
@@ -315,5 +423,5 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     );
   }
 
-  return { resumed: accepted.length, abandoned };
+  return { resumed: accepted.length, abandoned: abandoned + closedRecreations };
 }

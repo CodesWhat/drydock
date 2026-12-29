@@ -2,6 +2,7 @@ import {
   resolveContainerImageFullName,
   resolveContainerRegistryAuth,
 } from '../api/container/shared.js';
+import { isRelativeSecurityGateEnabled } from '../configuration/index.js';
 import log from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import type { Container } from '../model/container.js';
@@ -14,7 +15,9 @@ import {
   isSecurityFastLaneEnabled,
   needsFastLaneCandidateScan,
 } from './fast-lane.js';
-import { type ContainerSecurityScan, scanImageForVulnerabilities } from './scan.js';
+import { applyRelativeVerdict, getFreshRunningScan } from './relative-gate.js';
+import { getTrivyDatabaseStatus } from './runtime.js';
+import { type ContainerSecurityScan, scanImageWithDedup } from './scan.js';
 
 const logFastLane = log.child({ component: 'security.fast-lane' });
 
@@ -79,6 +82,14 @@ function isScanUsableFor(
   );
 }
 
+async function readTrivyDatabaseUpdatedAt(): Promise<string | undefined> {
+  try {
+    return (await getTrivyDatabaseStatus())?.updatedAt;
+  } catch {
+    return undefined;
+  }
+}
+
 async function scanCandidateDigest(
   representative: Container,
   digest: string,
@@ -93,7 +104,22 @@ async function scanCandidateDigest(
       log: logFastLane,
       sanitizeLogParam,
     });
-    const scanResult = await scanImageForVulnerabilities({ image, auth, signal });
+    // The fast lane decides whether a held update may skip its hold, so it takes a fresh
+    // verdict: no cached result (`reuseCachedResult: false`). It still joins a scan of this exact
+    // digest already running (scheduled scan or update gate) instead of starting a second one,
+    // and the finished scan refreshes the digest cache for them.
+    const { scanResult } = await scanImageWithDedup(
+      {
+        image,
+        auth,
+        digest,
+        trivyDbUpdatedAt: await readTrivyDatabaseUpdatedAt(),
+        reuseCachedResult: false,
+        signal,
+        background: true,
+      },
+      0,
+    );
     return scanResult.status === 'error' ? undefined : { ...scanResult, imageDigest: digest };
   } catch (error: unknown) {
     logFastLane.warn(
@@ -109,9 +135,14 @@ function storeCandidateScan(container: Container, scanResult: ContainerSecurityS
   if (!current || hasCandidateIdentityChanged(container.result, current.result)) {
     return false;
   }
+  // Judge the candidate against this container's own running scan: replicas sharing one
+  // candidate scan can run images with different findings.
+  const updateScan = isRelativeSecurityGateEnabled()
+    ? applyRelativeVerdict(scanResult, getFreshRunningScan(current.security?.scan, [current]))
+    : scanResult;
   storeContainer.updateContainer({
     ...current,
-    security: { ...(current.security || {}), updateScan: scanResult },
+    security: { ...(current.security || {}), updateScan },
   });
   return true;
 }

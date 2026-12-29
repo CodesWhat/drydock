@@ -292,6 +292,7 @@ describe('Server Router', () => {
     expect(mockRes.status).toHaveBeenCalledWith(500);
     expect(mockRes.json).toHaveBeenCalledWith({
       error: 'Error loading security runtime status',
+      code: 'internal-error',
     });
   });
 
@@ -343,6 +344,7 @@ describe('Server Router', () => {
     expect(mockRes.status).toHaveBeenCalledWith(400);
     expect(mockRes.json).toHaveBeenCalledWith({
       error: 'Unsupported scanner asset operation',
+      code: 'bad-request',
     });
   });
 
@@ -416,7 +418,10 @@ describe('Server Router', () => {
     );
 
     expect(mockRes.status).toHaveBeenCalledWith(503);
-    expect(mockRes.json).toHaveBeenCalledWith({ error: 'Scanner asset operation failed' });
+    expect(mockRes.json).toHaveBeenCalledWith({
+      error: 'Scanner asset operation failed',
+      code: 'service-unavailable',
+    });
   });
 
   describe('edge cases', () => {
@@ -466,7 +471,10 @@ describe('Server Router', () => {
       await getAssetRoute()({}, mockRes);
 
       expect(mockRes.status).toHaveBeenCalledWith(400);
-      expect(mockRes.json).toHaveBeenCalledWith({ error: 'Unsupported scanner asset operation' });
+      expect(mockRes.json).toHaveBeenCalledWith({
+        error: 'Unsupported scanner asset operation',
+        code: 'bad-request',
+      });
     });
 
     test('pulls a scanner asset without authentication when the body is missing', async () => {

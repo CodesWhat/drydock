@@ -19,10 +19,7 @@ export interface WidgetLayoutItem {
  * Responsive breakpoints for the dashboard grid (pixel widths).
  * Measured against the grid container width (not the viewport).
  *
- * Widget default widths (w:3 stat cards, w:4 big widgets) only tile cleanly
- * into 12 columns (3*4=12, 4*3=12). Any other column count (6, 8, etc.)
- * creates gaps in the established layouts. So we keep 12 columns down to phone
- * width, then drop to 1 column where everything stacks full-width.
+ * Phones pair summary cards and give other widgets the full width.
  */
 export const GRID_BREAKPOINTS: Breakpoints = {
   xxs: 0,
@@ -33,14 +30,10 @@ export const GRID_BREAKPOINTS: Breakpoints = {
 };
 
 /** Column counts per responsive breakpoint. */
-// Accepted duplication (DR-94): the dashboard keeps one column-count variant per breakpoint here and
-// widgets still carry their own compact/stat-size variants (see DashboardUpdateBreakdownWidget's
-// full/medium/compact modes). Folding them into one scheme is a dashboard layout rewrite, not part
-// of the #242 touch-target pass, and is deferred.
 export const GRID_COLS: Breakpoints = {
-  xxs: 1,
-  xs: 1,
-  sm: 1,
+  xxs: 2,
+  xs: 2,
+  sm: 2,
   md: 12,
   lg: 12,
 };
@@ -68,8 +61,9 @@ export const WIDGET_CONSTRAINTS: Record<DashboardWidgetId, WidgetLayoutConstrain
   'stat-registries': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'stat-approvals': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'recent-updates': { minW: 4, minH: 3, maxW: 12, maxH: 16, defaultW: 8, defaultH: 10 },
+  gpu: { minW: 4, minH: 6, maxW: 12, maxH: 20, defaultW: 8, defaultH: 12 },
   'security-overview': { minW: 3, minH: 3, maxW: 6, maxH: 16, defaultW: 4, defaultH: 10 },
-  // minH: 7 → 46*7-16 = 306px, keeping the per-container CPU/Memory lists visible (threshold: 180px)
+  // The widget shows only whole CPU/Memory rows, so short sizes collapse to the totals.
   'resource-usage': { minW: 3, minH: 7, maxW: 12, maxH: 20, defaultW: 4, defaultH: 14 },
   'host-status': { minW: 3, minH: 3, maxW: 12, maxH: 20, defaultW: 4, defaultH: 6 },
   'update-breakdown': { minW: 3, minH: 3, maxW: 12, maxH: 8, defaultW: 4, defaultH: 6 },
@@ -77,29 +71,26 @@ export const WIDGET_CONSTRAINTS: Record<DashboardWidgetId, WidgetLayoutConstrain
   'stat-triggers': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'stat-watchers': { minW: 2, minH: 3, maxW: 6, maxH: 6, defaultW: 3, defaultH: 3 },
   'recent-activity': { minW: 4, minH: 4, maxW: 12, maxH: 16, defaultW: 12, defaultH: 10 },
+  'operations-history': { minW: 4, minH: 4, maxW: 12, maxH: 16, defaultW: 12, defaultH: 8 },
 };
 
 const DEFAULT_LAYOUT: WidgetLayoutItem[] = [
-  { i: 'stat-containers', x: 0, y: 0, w: 3, h: 3 },
-  { i: 'stat-security', x: 3, y: 0, w: 3, h: 3 },
-  { i: 'stat-registries', x: 6, y: 0, w: 3, h: 3 },
-  { i: 'stat-updates', x: 9, y: 0, w: 3, h: 3 },
-  // stat-approvals wraps to its own row: the first 4 stats already fill all
-  // 12 columns of row 0 (4*3=12), so a 5th stat card can't share it. Every
-  // other row shifts down by 3 to make room, keeping recent-updates the
-  // bottommost item.
-  { i: 'stat-approvals', x: 0, y: 3, w: 3, h: 3 },
-  { i: 'resource-usage', x: 0, y: 6, w: 4, h: 12 },
-  { i: 'security-overview', x: 4, y: 6, w: 4, h: 12 },
-  { i: 'host-status', x: 8, y: 6, w: 4, h: 6 },
-  { i: 'update-breakdown', x: 8, y: 12, w: 4, h: 6 },
-  { i: 'recent-updates', x: 0, y: 18, w: 12, h: 10 },
-  // Opt-in widgets ship hidden (DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS) and sit
-  // below the default grid so showing one never reflows the established layout.
-  { i: 'stat-images', x: 0, y: 28, w: 3, h: 3 },
-  { i: 'stat-triggers', x: 3, y: 28, w: 3, h: 3 },
-  { i: 'stat-watchers', x: 6, y: 28, w: 3, h: 3 },
-  { i: 'recent-activity', x: 0, y: 31, w: 12, h: 10 },
+  { i: 'stat-approvals', x: 0, y: 0, w: 3, h: 3 },
+  { i: 'stat-updates', x: 3, y: 0, w: 3, h: 3 },
+  { i: 'stat-containers', x: 6, y: 0, w: 3, h: 3 },
+  { i: 'stat-security', x: 9, y: 0, w: 3, h: 3 },
+  { i: 'recent-updates', x: 0, y: 3, w: 8, h: 10 },
+  { i: 'security-overview', x: 8, y: 3, w: 4, h: 10 },
+  { i: 'resource-usage', x: 0, y: 13, w: 4, h: 12 },
+  { i: 'update-breakdown', x: 4, y: 13, w: 4, h: 8 },
+  { i: 'host-status', x: 8, y: 13, w: 4, h: 9 },
+  { i: 'stat-registries', x: 4, y: 21, w: 4, h: 4 },
+  { i: 'stat-images', x: 8, y: 22, w: 4, h: 3 },
+  { i: 'operations-history', x: 0, y: 25, w: 12, h: 8 },
+  { i: 'stat-triggers', x: 0, y: 45, w: 3, h: 3 },
+  { i: 'stat-watchers', x: 3, y: 45, w: 3, h: 3 },
+  { i: 'gpu', x: 0, y: 33, w: 8, h: 12 },
+  { i: 'recent-activity', x: 0, y: 48, w: 12, h: 10 },
 ];
 
 const DEFAULT_LAYOUT_BY_ID = new Map(DEFAULT_LAYOUT.map((item) => [item.i, item] as const));
@@ -113,8 +104,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function isSingleColumnBreakpoint(breakpoint: DashboardLayoutBreakpoint): boolean {
-  return GRID_COLS[breakpoint] === 1;
+export function isCompactDashboardBreakpoint(breakpoint: DashboardLayoutBreakpoint): boolean {
+  return GRID_COLS[breakpoint] === 2;
 }
 
 export function getWidgetBoundsForBreakpoint(
@@ -131,18 +122,20 @@ export function getWidgetBoundsForBreakpoint(
     };
   }
 
-  if (isSingleColumnBreakpoint(breakpoint)) {
+  if (isCompactDashboardBreakpoint(breakpoint)) {
+    const stat = widgetId.startsWith('stat-');
     return {
-      minW: 1,
+      minW: stat ? 1 : 2,
       minH: constraints.minH,
-      maxW: 1,
+      maxW: 2,
       maxH: constraints.maxH,
     };
   }
 
   const maxCols = GRID_COLS[breakpoint];
+  const minW = breakpoint === 'md' && widgetId.startsWith('stat-') ? 3 : constraints.minW;
   return {
-    minW: Math.min(constraints.minW, maxCols),
+    minW: Math.min(minW, maxCols),
     minH: constraints.minH,
     maxW: Math.min(constraints.maxW, maxCols),
     maxH: constraints.maxH,
@@ -150,10 +143,10 @@ export function getWidgetBoundsForBreakpoint(
 }
 
 export function applyConstraints(
-  layout: WidgetLayoutItem[],
+  layout: readonly WidgetLayoutItem[],
   breakpoint: DashboardLayoutBreakpoint = 'lg',
 ): WidgetLayoutItem[] {
-  const singleColumn = isSingleColumnBreakpoint(breakpoint);
+  const compact = isCompactDashboardBreakpoint(breakpoint);
 
   return layout.map((item) => {
     const constraints = WIDGET_CONSTRAINTS[item.i];
@@ -162,10 +155,13 @@ export function applyConstraints(
     }
 
     const bounds = getWidgetBoundsForBreakpoint(item.i, breakpoint);
-    const width = singleColumn ? 1 : clamp(item.w, bounds.minW, bounds.maxW);
+    const width = clamp(item.w, bounds.minW, bounds.maxW);
     return {
       ...item,
-      x: singleColumn ? 0 : item.x,
+      x:
+        compact || (breakpoint === 'md' && width > item.w)
+          ? clamp(item.x, 0, GRID_COLS[breakpoint] - width)
+          : item.x,
       w: width,
       h: clamp(item.h, bounds.minH, bounds.maxH),
       minW: bounds.minW,
@@ -184,28 +180,39 @@ export function createDefaultLayoutForBreakpoint(
   order: readonly DashboardWidgetId[],
   breakpoint: DashboardLayoutBreakpoint,
 ): WidgetLayoutItem[] {
-  if (!isSingleColumnBreakpoint(breakpoint)) {
-    return applyConstraints(
-      order
-        .map((id) => getDefaultLayoutItem(id))
-        .filter((item): item is WidgetLayoutItem => item !== null),
-      breakpoint,
-    );
+  const defaults = order
+    .map((id) => getDefaultLayoutItem(id))
+    .filter((item): item is WidgetLayoutItem => item !== null);
+  if (!isCompactDashboardBreakpoint(breakpoint)) {
+    return applyConstraints(defaults, breakpoint);
   }
+  return arrangeCompactDashboardLayout(defaults, breakpoint);
+}
 
-  let nextY = 0;
-  return applyConstraints(
-    order
-      .map((id) => {
-        const fallback = getDefaultLayoutItem(id);
-        if (!fallback) {
-          return null;
-        }
-        const item: WidgetLayoutItem = { i: id, x: 0, y: nextY, w: 1, h: fallback.h };
-        nextY += item.h;
-        return item;
-      })
-      .filter((item): item is WidgetLayoutItem => item !== null),
-    breakpoint,
-  );
+export function arrangeCompactDashboardLayout(
+  order: readonly WidgetLayoutItem[],
+  breakpoint: DashboardLayoutBreakpoint,
+): WidgetLayoutItem[] {
+  let y = 0;
+  let firstCardHeight = 0;
+  const sized = applyConstraints(order, breakpoint);
+  const arranged = sized.map((item) => {
+    if (!item.i.startsWith('stat-')) {
+      y += firstCardHeight;
+      firstCardHeight = 0;
+      const placed = { ...item, x: 0, y, w: 2 };
+      y += item.h;
+      return placed;
+    }
+
+    const placed = { ...item, x: firstCardHeight > 0 ? 1 : 0, y, w: 1 };
+    if (firstCardHeight > 0) {
+      y += Math.max(item.h, firstCardHeight);
+      firstCardHeight = 0;
+    } else {
+      firstCardHeight = item.h;
+    }
+    return placed;
+  });
+  return applyConstraints(arranged, breakpoint);
 }

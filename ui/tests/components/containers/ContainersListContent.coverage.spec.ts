@@ -9,6 +9,7 @@ import {
   ref,
   type WritableComputedRef,
 } from 'vue';
+import ContainerSelectionBar from '@/components/containers/ContainerSelectionBar.vue';
 import ContainersListContent from '@/components/containers/ContainersListContent.vue';
 import {
   type ContainersViewTableColumn,
@@ -16,6 +17,7 @@ import {
   containersViewTemplateContextKey,
 } from '@/components/containers/containersViewTemplateContext';
 import DataTableColumnPicker from '@/components/DataTableColumnPicker.vue';
+import { useFleetDimensions } from '@/composables/useFleetDimensions';
 import type { ViewMode } from '@/preferences/schema';
 import { resetPreferences } from '@/preferences/store';
 import { mountWithPlugins } from '../../helpers/mount';
@@ -89,8 +91,11 @@ function makeContext(
     filterBouncer: ref('all'),
     filterRegistry: ref('all'),
     filterServer: ref('all'),
+    filterStack: ref(''),
+    filterNetwork: ref(''),
+    setNetworkFilter: vi.fn(),
     serverNames: computed(() => ['host-a']),
-    filterKind: ref('all'),
+    filterKinds: ref<string[]>([]),
     filterHidePinned: ref(false),
     clearFilters: vi.fn(),
     allColumns: [
@@ -133,11 +138,16 @@ describe('ContainersListContent coverage', () => {
     wrapper = null;
   });
 
-  function mountWithContext(context: ContainersViewTemplateContext) {
+  function mountWithContext(context: ContainersViewTemplateContext, showTopology = ref(false)) {
     const Parent = defineComponent({
       setup() {
         provide(containersViewTemplateContextKey, context);
-        return () => h(ContainersListContent);
+        return () =>
+          h(
+            ContainersListContent,
+            null,
+            showTopology.value ? { alternate: () => h('section', 'Network topology') } : {},
+          );
       },
     });
     return mountWithPlugins(Parent, {
@@ -172,12 +182,13 @@ describe('ContainersListContent coverage', () => {
 
     await wrapper.get('input[type="text"]').setValue('nginx');
     const selects = wrapper.findAll('select');
-    expect(selects).toHaveLength(5);
+    expect(selects).toHaveLength(4);
     await selects[0].setValue('running');
     await selects[1].setValue('safe');
     await selects[2].setValue('ghcr');
     await selects[3].setValue('host-a');
-    await selects[4].setValue('major');
+    // The kind filter is a checkbox popover, not a native select.
+    context.filterKinds.value = ['major', 'minor'];
     await wrapper.get('input[type="checkbox"]').setValue(true);
 
     expect(context.filterSearch.value).toBe('nginx');
@@ -185,7 +196,7 @@ describe('ContainersListContent coverage', () => {
     expect(context.filterBouncer.value).toBe('safe');
     expect(context.filterRegistry.value).toBe('ghcr');
     expect(context.filterServer.value).toBe('host-a');
-    expect(context.filterKind.value).toBe('major');
+    expect(context.filterKinds.value).toEqual(['major', 'minor']);
     expect(context.filterHidePinned.value).toBe(true);
   });
 
@@ -214,12 +225,14 @@ describe('ContainersListContent coverage', () => {
           filterBouncer: ref('safe') as any,
           filterRegistry: ref('dockerhub') as any,
           filterServer: ref('host-a') as any,
-          filterKind: ref('major') as any,
+          filterKinds: ref(['major']) as any,
           filterHidePinned: ref(true) as any,
         }),
       );
       const text = wrapper.text();
-      expect(text).toContain('nginx');
+      expect(wrapper.get<HTMLInputElement>('input[role="combobox"]').element.value).toBe(
+        '  nginx  ',
+      );
       expect(text).toContain('host-a');
       expect(text.toLowerCase()).toContain('running');
       expect(text.toLowerCase()).toContain('major');
@@ -246,7 +259,7 @@ describe('ContainersListContent coverage', () => {
           filterStatus: ref('running') as any,
           filterBouncer: ref('safe') as any,
           filterRegistry: ref('dockerhub') as any,
-          filterKind: ref('major') as any,
+          filterKinds: ref(['major']) as any,
         }),
       );
       const text = wrapper.text();
@@ -257,7 +270,7 @@ describe('ContainersListContent coverage', () => {
     });
 
     it('uses an unmapped kind value as its own translation key and label', () => {
-      wrapper = mountWithContext(makeContext({ filterKind: ref('weird-kind') as any }));
+      wrapper = mountWithContext(makeContext({ filterKinds: ref(['weird-kind']) as any }));
       expect(wrapper.text()).toContain('weird-kind');
     });
   });
@@ -296,8 +309,10 @@ describe('ContainersListContent coverage', () => {
   });
 
   it('shows the group toggle for fleet label grouping but not for fleet grouping none', async () => {
-    const groupBy = ref('label');
-    wrapper = mountWithContext(makeContext({ fleet: { groupBy } as any }));
+    const fleet = useFleetDimensions(ref([]));
+    const { groupBy } = fleet;
+    groupBy.value = 'label';
+    wrapper = mountWithContext(makeContext({ fleet }));
     expect(wrapper.find('[data-test="collapse-all-groups"]').exists()).toBe(true);
     expect(wrapper.findAll('[data-test="fleet-controls-stub"]')).toHaveLength(2);
 
@@ -315,6 +330,26 @@ describe('ContainersListContent coverage', () => {
 
   it('renders the fleet bulk toolbar when bulk actions are provided', () => {
     wrapper = mountWithContext(makeContext({ fleetBulk: {} as any }));
+    expect(wrapper.find('[data-test="fleet-bulk-stub"]').exists()).toBe(true);
+  });
+
+  it('hides list actions in topology and restores them on return', async () => {
+    const showTopology = ref(false);
+    wrapper = mountWithContext(makeContext({ fleetBulk: {} as any }), showTopology);
+
+    showTopology.value = true;
+    await nextTick();
+    expect(wrapper.text()).toContain('Network topology');
+    expect(wrapper.find('[data-test="data-filter-bar"]').exists()).toBe(true);
+    expect(wrapper.findComponent(DataTableColumnPicker).exists()).toBe(false);
+    expect(wrapper.findComponent(ContainerSelectionBar).exists()).toBe(false);
+    expect(wrapper.find('[data-test="fleet-bulk-stub"]').exists()).toBe(false);
+
+    showTopology.value = false;
+    await nextTick();
+    expect(wrapper.text()).not.toContain('Network topology');
+    expect(wrapper.findComponent(DataTableColumnPicker).exists()).toBe(true);
+    expect(wrapper.findComponent(ContainerSelectionBar).exists()).toBe(true);
     expect(wrapper.find('[data-test="fleet-bulk-stub"]').exists()).toBe(true);
   });
 

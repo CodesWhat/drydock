@@ -10,9 +10,11 @@ import DataTable, { type DataTableColumn } from '@/components/DataTable.vue';
 import DataViewLayout from '@/components/DataViewLayout.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
+import { isFromControl } from '@/utils/interactive-target';
 import { isTextEntryTarget } from '@/composables/useKeyboardShortcuts';
 import { useToast } from '@/composables/useToast';
 import { useUpdateMode } from '@/composables/useUpdateMode';
+import { ROUTES } from '@/router/routes';
 import { getContainerReleaseNotes } from '@/services/container';
 import {
   approveApproval,
@@ -105,6 +107,13 @@ function rowKey(row: TableRow): string {
   return isDetailRow(row) ? row.__key : row.id;
 }
 
+// Table rows and cards mark the keyboard focus with their own class.
+function focusClass(row: TableRow): string {
+  return !isDetailRow(row) && row.id === focusedId.value
+    ? 'dd-data-table-row-selected dd-data-table-card-selected'
+    : '';
+}
+
 // Decided rows can't be decided again, so the Decided tab has nothing to select.
 const isSelectionEnabled = computed(() => status.value !== 'decided');
 const selectedCount = computed(() => selectedIds.value.size);
@@ -148,12 +157,13 @@ const tableColumns = computed<DataTableColumn[]>(() => [
         {
           key: 'select',
           label: '',
+          // Icon columns sit beside the card title instead of taking the subtitle line.
+          icon: true,
           sortable: false,
           size: 44,
           minSize: 44,
           maxSize: 44,
           autoSize: 'fixed' as const,
-          px: 'px-0',
         },
       ]
     : []),
@@ -184,22 +194,28 @@ const tableColumns = computed<DataTableColumn[]>(() => [
     minSize: 160,
     maxSize: 320,
     align: 'text-left',
+    // Long translated semver badges need the room.
+    px: 'px-2',
   },
   {
     key: 'scan',
     label: t('approvalsView.columns.scan'),
     sortable: false,
-    size: 120,
-    minSize: 90,
+    // Wide enough for the longest one-word header; longer phrases wrap.
+    size: 130,
+    minSize: 130,
     maxSize: 160,
+    px: 'px-2',
   },
   {
     key: 'age',
     label: t('approvalsView.columns.age'),
     sortable: false,
+    // Wide enough for the longest one-word header; longer phrases wrap.
     size: 130,
-    minSize: 110,
+    minSize: 130,
     maxSize: 170,
+    px: 'px-2',
   },
 ]);
 
@@ -599,8 +615,14 @@ function focusedRow(): ApprovalRecord | undefined {
   return approvals.value.find((row) => row.id === focusedId.value);
 }
 
+// The target check covers a dialog whose own handler already closed it on this keypress.
+function isDialogKey(target: EventTarget | null): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return true;
+  return target instanceof Element && !!target.closest('[role="dialog"], [aria-modal="true"]');
+}
+
 function handleKeydown(event: KeyboardEvent) {
-  if (isTextEntryTarget(event.target)) return;
+  if (isTextEntryTarget(event.target) || isDialogKey(event.target)) return;
   if (route.path !== '/approvals') return;
   if (event.key === 'j') {
     event.preventDefault();
@@ -629,7 +651,7 @@ function handleKeydown(event: KeyboardEvent) {
     confirmDefer(row);
     return;
   }
-  if (event.key === 'Enter') {
+  if (event.key === 'Enter' && !isFromControl(event.target)) {
     event.preventDefault();
     toggleExpanded(row);
   }
@@ -670,6 +692,7 @@ onUnmounted(() => {
 
     <div class="mb-3 flex flex-wrap items-center gap-2">
       <AppButton v-for="tab in STATUS_TABS" :key="tab.key" type="button" size="md" weight="medium"
+                 :aria-pressed="status === tab.key"
                  :variant="status === tab.key ? 'elevated' : 'text-muted'"
                  @click="selectStatus(tab.key)">
         {{ t(`approvalsView.tabs.${tab.key}`) }}
@@ -712,26 +735,28 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="error"
-         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
+    <div v-if="error" role="alert"
+         class="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-2xs-plus dd-rounded"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-      {{ error }}
+      <span>{{ error }}</span>
+      <AppButton size="xs" variant="outlined" data-test="queue-retry" @click="refresh">{{ t('common.retry') }}</AppButton>
     </div>
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('approvalsView.loading') }}</div>
 
     <!-- @vue-generic {TableRow} -->
     <DataTable
-      v-if="!loading"
+      v-if="!loading && !error"
       :columns="tableColumns"
       storage-key="approvals"
       :rows="tableRows"
       :row-key="rowKey"
       :fixed-layout="true"
       :show-actions="true"
-      actions-width="260px"
+      actions-width="340px"
       :full-width-row="(row) => isDetailRow(row)"
-      :row-class="(row) => (!isDetailRow(row) && row.id === focusedId ? 'dd-data-table-row-selected' : '')"
+      :row-class="focusClass"
+      :cards-when-overflowing="true"
     >
       <template v-if="isSelectionEnabled" #header-select>
         <input
@@ -744,7 +769,26 @@ onUnmounted(() => {
           @click.stop="toggleSelectAll"
         />
       </template>
-      <template #cell-select="{ row }">
+      <template v-if="isSelectionEnabled" #card-toolbar>
+        <label class="inline-flex min-h-11 items-center gap-2 px-4 text-2xs-plus dd-text cursor-pointer">
+          <input
+            ref="selectAllRef"
+            type="checkbox"
+            :checked="selectAllState === 'all'"
+            data-testid="approval-select-all"
+            class="accent-[var(--dd-secondary)]"
+            @click.stop="toggleSelectAll"
+          />
+          {{ t('approvalsView.bulk.selectAll') }}
+        </label>
+      </template>
+      <template #header-scan="{ column }">
+        <span class="inline-block max-w-full whitespace-normal align-middle">{{ column.label }}</span>
+      </template>
+      <template #header-age="{ column }">
+        <span class="inline-block max-w-full whitespace-normal align-middle">{{ column.label }}</span>
+      </template>
+      <template #cell-select="{ row, cardMode }">
         <input
           v-if="!isDetailRow(row)"
           type="checkbox"
@@ -752,15 +796,17 @@ onUnmounted(() => {
           :aria-label="t('approvalsView.bulk.selectRow', { name: row.containerName })"
           data-testid="approval-select"
           class="accent-[var(--dd-secondary)]"
+          :class="cardMode ? 'shrink-0 self-start mt-1' : undefined"
           @click.stop="toggleSelected(row.id)"
           @keydown.stop
         />
       </template>
       <template #cell-containerName="{ row }">
         <template v-if="!isDetailRow(row)">
-          <span data-testid="approval-container-name" class="block min-w-0 truncate whitespace-nowrap font-semibold text-2xs-plus dd-text" :title="row.containerName">
+          <AppButton size="none" variant="plain" weight="none" type="button" data-testid="approval-container-name" class="block max-w-full truncate text-start font-semibold text-2xs-plus dd-text underline underline-offset-2" :title="row.containerName"
+                  @click.stop="router.push({path:ROUTES.CONTAINERS,query:{containerIds:row.containerId}})">
             {{ row.containerName }}
-          </span>
+          </AppButton>
           <span class="block min-w-0 truncate whitespace-nowrap text-2xs dd-text-muted">
             {{ row.agent || row.watcher }}
           </span>
@@ -772,11 +818,11 @@ onUnmounted(() => {
         </span>
       </template>
       <template #cell-version="{ row }">
-        <div v-if="!isDetailRow(row)" class="flex items-center gap-1.5 min-w-0">
+        <div v-if="!isDetailRow(row)" class="flex flex-wrap items-center gap-1.5 min-w-0">
           <span class="truncate font-mono text-2xs-plus dd-text-muted" :title="row.fromRef" data-testid="approval-from-ref">{{ refTag(row.fromRef) }}</span>
           <AppIcon name="arrow-right" :size="10" class="shrink-0 dd-text-muted" />
           <span class="truncate font-mono text-2xs-plus dd-text" :title="row.toRef" data-testid="approval-to-ref">{{ refTag(row.toRef) }}</span>
-          <AppBadge :tone="semverTone(row.semverDiff)" size="xs" class="shrink-0">
+          <AppBadge :tone="semverTone(row.semverDiff)" size="xs" class="max-w-full whitespace-normal">
             {{ t(`approvalsView.semver.${row.semverDiff}`) }}
           </AppBadge>
           <AppBadge
@@ -804,8 +850,10 @@ onUnmounted(() => {
           {{ formatAge(row) }}
         </span>
       </template>
-      <template #actions="{ row }">
-        <div v-if="!isDetailRow(row)" class="flex items-center justify-end gap-1 whitespace-nowrap">
+      <template #actions="{ row, cardMode }">
+        <div v-if="!isDetailRow(row)" class="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap"
+             data-testid="approval-row-actions"
+             :class="cardMode ? 'w-full min-w-0' : undefined">
           <AppIconButton
             icon="file-text"
             size="sm"
@@ -829,34 +877,37 @@ onUnmounted(() => {
             <AppIcon name="check" :size="12" />
             {{ t('approvalsView.actions.approve') }}
           </AppButton>
-          <select
-            v-if="row.updateKind === 'tag'"
-            v-can="'containers:update'"
-            class="px-1 py-0.5 dd-rounded text-2xs-plus dd-text"
-            :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
-            :value="rejectScopeFor(row)"
-            :disabled="actingId === row.id || bulkActing"
-            :aria-label="t('approvalsView.actions.rejectScopeAriaLabel')"
-            data-testid="approval-reject-scope"
-            @click.stop
-            @change="setRejectScope(row, $event)"
-          >
-            <option value="tag">{{ t('approvalsView.rejectScope.tag') }}</option>
-            <option value="minor">{{ t('approvalsView.rejectScope.minor') }}</option>
-            <option value="major">{{ t('approvalsView.rejectScope.major') }}</option>
-          </select>
-          <AppButton v-can="'containers:update'"
-            size="sm"
-            variant="danger-subtle"
-            weight="bold"
-            class="inline-flex min-w-[74px] items-center justify-center gap-1 whitespace-nowrap"
-            :disabled="actingId === row.id || bulkActing"
-            :aria-label="t('approvalsView.actions.rejectAriaLabel')"
-            @click.stop="confirmReject(row)"
-          >
-            <AppIcon name="xmark" :size="12" />
-            {{ t('approvalsView.actions.reject') }}
-          </AppButton>
+          <span class="inline-flex max-w-full flex-wrap items-center justify-end gap-1" data-testid="approval-reject-group">
+            <select
+              v-if="row.updateKind === 'tag'"
+              v-can="'containers:update'"
+              class="px-1 py-0.5 dd-rounded text-2xs-plus dd-text"
+              :class="cardMode ? 'min-h-11 max-w-full' : undefined"
+              :style="{ backgroundColor: 'var(--dd-bg)', border: '1px solid var(--dd-border)' }"
+              :value="rejectScopeFor(row)"
+              :disabled="actingId === row.id || bulkActing"
+              :aria-label="t('approvalsView.actions.rejectScopeAriaLabel')"
+              data-testid="approval-reject-scope"
+              @click.stop
+              @change="setRejectScope(row, $event)"
+            >
+              <option value="tag">{{ t('approvalsView.rejectScope.tag') }}</option>
+              <option value="minor">{{ t('approvalsView.rejectScope.minor') }}</option>
+              <option value="major">{{ t('approvalsView.rejectScope.major') }}</option>
+            </select>
+            <AppButton v-can="'containers:update'"
+              size="sm"
+              variant="danger-subtle"
+              weight="bold"
+              class="inline-flex min-w-[74px] items-center justify-center gap-1 whitespace-nowrap"
+              :disabled="actingId === row.id || bulkActing"
+              :aria-label="t('approvalsView.actions.rejectAriaLabel')"
+              @click.stop="confirmReject(row)"
+            >
+              <AppIcon name="xmark" :size="12" />
+              {{ t('approvalsView.actions.reject') }}
+            </AppButton>
+          </span>
           <AppButton v-can="'containers:update'"
             size="sm"
             variant="text-muted"

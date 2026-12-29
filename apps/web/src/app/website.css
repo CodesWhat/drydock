@@ -78,6 +78,10 @@ html[data-product="drydock"] body {
   z-index: 50;
   background: var(--hdr-bg);
 }
+/* The hero whale sits at 51, above the closed header but below an open menu or theme panel. */
+.website-header:has(details[open]) {
+  z-index: 52;
+}
 .website-header-inner {
   display: flex;
   align-items: center;
@@ -259,6 +263,10 @@ html[data-product="drydock"] body {
 .website-sidebar-theme .website-themes > summary {
   width: 100%;
 }
+/* The drawer button is full width, so keep the label the narrow header hides. */
+.website-sidebar-theme .website-themes > summary > span {
+  display: inline;
+}
 .website-sidebar-theme .website-theme-families {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -282,7 +290,7 @@ html[data-product="drydock"] body {
   box-shadow: inset 2px 0 0 var(--dd-primary);
 }
 .website-hero {
-  padding-block: 64px 36px;
+  padding-block: 32px 16px;
 }
 .website-hero-grid {
   display: grid;
@@ -291,22 +299,19 @@ html[data-product="drydock"] body {
   align-items: center;
 }
 .website-version {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 22px;
-  padding: 2px 10px;
-  border: 1px solid var(--dd-border-strong);
-  border-radius: 3px;
-  background: var(--dd-bg-card);
-  font-size: 12px;
-  color: var(--tx-primary);
+  gap: 8px 18px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
-.website-version span {
-  color: var(--tx-sec);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.website-page-heading {
+  font: 400 clamp(2rem, 4.6vw, 4.25rem) / 1.05 var(--serif);
+  letter-spacing: -0.02em;
+  margin-bottom: 1rem;
+  overflow-wrap: anywhere;
 }
 .website-display {
   font-size: clamp(40px, 4.6vw, 68px);
@@ -330,6 +335,9 @@ html[data-product="drydock"] body {
   align-items: center;
 }
 .website-hero-mascot img {
+  position: relative;
+  z-index: 51;
+  pointer-events: none;
   width: clamp(320px, 26vw, 400px);
   height: auto;
 }
@@ -468,13 +476,43 @@ html[data-product="drydock"] body {
   padding-top: 20px;
   border-top: 1px solid var(--dd-border-strong);
 }
-.website-docs #nd-sidebar {
+.website-docs :is(#nd-sidebar, #nd-sidebar-mobile) {
   --color-fd-muted: var(--dd-bg-sidebar);
   --color-fd-secondary: var(--dd-bg-elevated);
   --color-fd-muted-foreground: var(--tx-sec);
 }
-html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active="true"] {
+html[data-product="drydock"]:not(.dark)
+  .website-docs
+  :is(#nd-sidebar, #nd-sidebar-mobile)
+  a[data-active="true"] {
   color: color-mix(in srgb, var(--dd-primary) 15%, var(--dd-text));
+}
+/* Phones: the docs bar and the "on this page" bar stack under the sticky site header.
+   fumadocs offsets both from --fd-banner-height. */
+@media (width < 768px) {
+  .website-docs {
+    --fd-banner-height: var(--fd-nav-height, 56px);
+  }
+  .website-docs .website-docs-bar {
+    border-bottom: 1px solid var(--dd-border-strong);
+    background: var(--dd-bg);
+  }
+  .website-docs-bar > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 7px 12px;
+    cursor: pointer;
+    border: 1px solid var(--dd-border-strong);
+    border-radius: 3px;
+    background: var(--dd-bg-card);
+    font-size: 12px;
+  }
+  /* The drawer and its overlay cover the sticky site header while they're showing. */
+  .website-docs:has(#nd-sidebar-mobile:not(.invisible)) .website-header {
+    z-index: 30;
+  }
 }
 .website-docs :where(#nd-page) h1 {
   font: 400 clamp(38px, 5.2vw, 58px) / 1 var(--serif);
@@ -487,12 +525,47 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
 .website-docs .prose {
   font-size: 15px;
   line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.website-docs .prose :where(table, pre) {
+  overflow-wrap: normal;
 }
 .website-docs :where(.prose) a {
   color: var(--tx-primary);
 }
 .website-docs :where(#nd-sidebar) a {
   min-height: 32px;
+}
+/* Primary-coloured text on a surface needs the text-safe mix. */
+.website-docs :is(.text-fd-primary, a[data-active="true"], [role="tab"][data-state="active"]) {
+  color: var(--tx-primary);
+}
+.website-docs .prose table th {
+  color: var(--dd-text);
+}
+html[data-product="drydock"] .website-docs .prose table code {
+  background: var(--dd-bg-inset);
+  color: var(--dd-text);
+}
+/* The focusable wrapper scrolls a wide table, not the table itself. */
+.website-docs .prose [data-table-scroll] > table,
+.website-advisory .prose [role="group"] > table {
+  display: table;
+  overflow: visible;
+}
+html[data-product="drydock"].dark .website-docs figure.shiki {
+  background: var(--dd-bg-code);
+}
+/* fumadocs renders a title-less home link in the sidebar and a second skip link. */
+.website-docs #nd-sidebar a[href="/"]:empty {
+  visibility: hidden;
+}
+.website-docs #nd-docs-layout > a[href="#nd-page"] {
+  display: none;
+}
+/* A failed search shows its error only, not "No results found" or stale hits under it. */
+[role="dialog"] p[role="status"]:not(:empty) + #fd-search-list {
+  display: none;
 }
 .website-not-found {
   display: grid;
@@ -501,10 +574,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   max-width: 720px;
   margin: 0 auto;
   padding: 96px 24px 80px;
-}
-.website-not-found h1 {
-  font: 400 clamp(40px, 7vw, 76px) / 1 var(--serif);
-  overflow-wrap: anywhere;
 }
 .website-not-found > p {
   max-width: 34em;
@@ -575,7 +644,7 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   color: var(--dd-text);
 }
 .website-advisory-callout {
-  --advisory-ok: color-mix(in srgb, var(--dd-success) 65%, var(--dd-text));
+  --advisory-ok: color-mix(in srgb, var(--dd-success) 45%, var(--dd-text));
   margin-bottom: 48px;
   padding: 24px;
   border: 1px solid color-mix(in srgb, var(--dd-success) 45%, var(--dd-border-strong));
@@ -637,6 +706,72 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   color: var(--dd-danger);
   background: color-mix(in srgb, var(--dd-danger) 18%, transparent);
 }
+/* The status colours mixed towards the text colour, so the icons reach 3:1 in every family. */
+.website-versus-better {
+  color: color-mix(in srgb, var(--dd-success) 70%, var(--dd-text));
+}
+.website-versus-behind {
+  color: color-mix(in srgb, var(--dd-warning) 70%, var(--dd-text));
+}
+/* Narrow screens: each feature name takes its own line, with the two products side by side under it.
+   The roles on the table put back the semantics that these display values can drop. */
+@media (max-width: 720px) {
+  .website-versus-scroll {
+    overflow: visible;
+  }
+  .website-versus,
+  .website-versus thead,
+  .website-versus tbody {
+    display: block;
+    min-width: 0;
+  }
+  .website-versus thead {
+    position: sticky;
+    top: 56px;
+    z-index: 10;
+    border-radius: 4px 4px 0 0;
+    background: var(--dd-bg-card);
+  }
+  .website-versus tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .website-versus thead th:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .website-versus thead th,
+  .website-versus tbody td {
+    min-width: 0;
+    padding: 8px 8px 10px;
+    overflow-wrap: anywhere;
+  }
+  .website-versus tbody th {
+    grid-column: 1 / -1;
+    padding: 10px 8px 0;
+  }
+  .website-versus td > span {
+    gap: 6px;
+  }
+  .website-versus span {
+    min-width: 0;
+  }
+}
+/* Small phones: smaller cell type, so long words such as "authenticated" aren't split. */
+@media (max-width: 360px) {
+  .website-versus tbody td {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .website-versus td > span {
+    gap: 4px;
+  }
+}
 .website-headsup {
   display: inline-flex;
   margin-right: 12px;
@@ -646,16 +781,18 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   padding: 2px 8px;
   border-radius: 3px;
   background: color-mix(in srgb, var(--dd-warning) 15%, transparent);
-  color: color-mix(in srgb, var(--dd-warning) 60%, var(--dd-text));
+  color: color-mix(in srgb, var(--dd-warning) 30%, var(--dd-text));
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.website-advisory h1 {
-  font: 400 clamp(34px, 6vw, 58px) / 1 var(--serif);
-  letter-spacing: -0.015em;
-  overflow-wrap: anywhere;
+/* Ayu's light text is pale, so its status labels take much less of the status colour. */
+html[data-product="drydock"][data-family="ayu"]:not(.dark) .website-headsup {
+  color: color-mix(in srgb, var(--dd-warning) 10%, var(--dd-text));
+}
+html[data-product="drydock"][data-family="ayu"]:not(.dark) .website-advisory-callout {
+  --advisory-ok: color-mix(in srgb, var(--dd-success) 20%, var(--dd-text));
 }
 .website-advisory .prose {
   color: var(--dd-text);
@@ -678,6 +815,14 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   background: #1e2127;
   color: #abb2bf;
   overflow-x: auto;
+}
+/* A block's <code> is not inline code. */
+.website-advisory .prose pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
 }
 .website-earlier-releases > summary {
   cursor: pointer;
@@ -792,24 +937,6 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   font-size: 12px;
   line-height: 1.65;
 }
-.website-capability-icon {
-  padding: 6px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--dd-primary) 15%, transparent);
-  color: var(--tx-primary);
-}
-.website-capability[data-category="security"] .website-capability-icon {
-  color: var(--dd-danger);
-  background: color-mix(in srgb, var(--dd-danger) 15%, transparent);
-}
-.website-capability[data-category="integrations"] .website-capability-icon {
-  color: var(--dd-alt);
-  background: color-mix(in srgb, var(--dd-alt) 15%, transparent);
-}
-.website-capability[data-category="operations"] .website-capability-icon {
-  color: var(--dd-info);
-  background: color-mix(in srgb, var(--dd-info) 15%, transparent);
-}
 .website-capability-count {
   padding: 10px 14px;
   border-top: 1px solid var(--dd-border-strong);
@@ -921,6 +1048,7 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
 }
 .website-demo-footnote a {
   color: var(--tx-primary);
+  text-decoration: underline;
 }
 .website-demo-frame.is-fullscreen {
   position: fixed;
@@ -953,7 +1081,8 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   }
   .website-hero-mascot {
     grid-row: 1;
-    justify-content: flex-start;
+    justify-self: start;
+    width: fit-content;
   }
   .website-hero-mascot img {
     width: clamp(150px, 44vw, 220px);
@@ -979,12 +1108,44 @@ html[data-product="drydock"]:not(.dark) .website-docs #nd-sidebar a[data-active=
   }
   .website-header-inner {
     gap: 8px;
+    position: relative;
+  }
+  .website-header .website-themes {
+    position: static;
+  }
+  .website-header .website-theme-panel {
+    right: 18px;
+    top: 100%;
   }
   .website-proof-stats {
     column-gap: 16px;
   }
   .website-demo-slot {
     aspect-ratio: 358 / 680;
+  }
+  .website-demo-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+    padding-inline: 12px;
+  }
+  .website-demo-bar span {
+    grid-column: 1;
+    overflow-wrap: anywhere;
+  }
+  .website-demo-bar button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    min-height: 44px;
+    border: 1px solid var(--dd-border-strong);
+  }
+}
+@media (max-width: 360px) {
+  .website-demo-bar button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 8px;
   }
 }
 @media (pointer: coarse) {

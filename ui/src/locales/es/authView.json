@@ -5,6 +5,7 @@
     "filterPlaceholder": "Filtrar por nombre...",
     "clearFilter": "Limpiar",
     "emptyFiltered": "Ningún proveedor coincide con tus filtros",
+    "emptyUnfiltered": "Aún no hay proveedores de autenticación configurados",
     "detailRefreshing": "Actualizando detalles de autenticación...",
     "detailLoadError": "No se pudieron cargar los últimos detalles de autenticación",
     "noConfig": "Sin propiedades de configuración",

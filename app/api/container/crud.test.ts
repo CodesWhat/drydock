@@ -21,6 +21,7 @@ import {
   recordNotificationSkip,
   resetNotificationSkips,
 } from '../../triggers/notification-skips.js';
+import { markScanIncomplete } from '../../watchers/watch-outcome.js';
 import { createCrudHandlers } from './crud.js';
 import { toApiContainer } from './shared.js';
 import { sortContainers } from './sorting.js';
@@ -1284,6 +1285,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: expectedMessage,
+        code: 'bad-request',
       });
       expect(harness.deps.getContainersFromStore).not.toHaveBeenCalled();
     });
@@ -1697,6 +1699,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Invalid request',
+        code: 'bad-request',
       });
     });
   });
@@ -1923,6 +1926,9 @@ describe('api/container/crud', () => {
         images: [
           {
             image: 'nginx',
+            containerName: 'nginx',
+            imageName: 'library/nginx:1.0.0',
+            imageKey: 'library/nginx:1.0.0',
             containerIds: ['c1', 'c2'],
             updateSummary: {
               critical: 0,
@@ -2003,6 +2009,9 @@ describe('api/container/crud', () => {
         images: [
           {
             image: 'nginx',
+            containerName: 'nginx',
+            imageName: 'library/nginx:1.0.0',
+            imageKey: 'library/nginx:1.0.0',
             containerIds: ['c1'],
             vulnerabilities: [],
           },
@@ -2082,6 +2091,9 @@ describe('api/container/crud', () => {
         images: [
           {
             image: 'nginx',
+            containerName: 'nginx',
+            imageName: 'library/nginx:1.0.0',
+            imageKey: 'library/nginx:1.0.0',
             containerIds: ['c1'],
             vulnerabilities: [
               {
@@ -2167,6 +2179,9 @@ describe('api/container/crud', () => {
       expect(payload.images).toEqual([
         {
           image: 'nginx',
+          containerName: 'nginx',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c1'],
           vulnerabilities: [
             {
@@ -2184,6 +2199,9 @@ describe('api/container/crud', () => {
         },
         {
           image: 'redis',
+          containerName: 'redis',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c2'],
           vulnerabilities: [
             {
@@ -2259,6 +2277,9 @@ describe('api/container/crud', () => {
       expect(payload.images).toEqual([
         {
           image: 'nginx',
+          containerName: 'nginx',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c1'],
           updateSummary: {
             unknown: 5,
@@ -2600,7 +2621,7 @@ describe('api/container/crud', () => {
       const res = callGetContainer(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('includes active update-operation state on list and single-container responses', () => {
@@ -2906,7 +2927,7 @@ describe('api/container/crud', () => {
       const res = callGetContainerUpdateOperations(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(
         harness.deps.updateOperationStore.getOperationsByContainerIdentity,
       ).not.toHaveBeenCalled();
@@ -3089,7 +3110,7 @@ describe('api/container/crud', () => {
       const res = await callGetContainerReleaseNotes(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(mockGetFullReleaseNotesForContainer).not.toHaveBeenCalled();
     });
 
@@ -3101,7 +3122,10 @@ describe('api/container/crud', () => {
       const res = await callGetContainerReleaseNotes(harness.handlers, 'c1');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Release notes not available' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Release notes not available',
+        code: 'not-found',
+      });
     });
 
     test('returns 500 when release notes lookup throws', async () => {
@@ -3115,6 +3139,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error retrieving release notes (boom)',
+        code: 'internal-error',
       });
     });
   });
@@ -3154,7 +3179,10 @@ describe('api/container/crud', () => {
       const res = await callRevealContainerEnv(handlers);
 
       expect(res.status).toHaveBeenCalledWith(501);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Environment reveal is not available' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Environment reveal is not available',
+        code: 'not-implemented',
+      });
     });
 
     test.each([
@@ -3180,6 +3208,7 @@ describe('api/container/crud', () => {
         expect(res.status).toHaveBeenCalledWith(403);
         expect(res.json).toHaveBeenCalledWith({
           error: 'Environment reveal requires a signed-in user',
+          code: 'forbidden',
         });
         expect(JSON.stringify(res.json.mock.calls)).not.toContain('super-secret');
         expect(getContainer).not.toHaveBeenCalled();
@@ -3311,7 +3340,10 @@ describe('api/container/crud', () => {
       const res = await callRevealContainerEnv(harness.handlers);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error fetching container environment' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error fetching container environment',
+        code: 'internal-error',
+      });
       expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
     });
 
@@ -3325,7 +3357,7 @@ describe('api/container/crud', () => {
       );
       const res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('inspects the exact container by id so a reused name cannot leak another env', async () => {
@@ -3347,7 +3379,7 @@ describe('api/container/crud', () => {
       expect(getContainer).toHaveBeenCalledTimes(1);
       expect(getContainer).toHaveBeenCalledWith('old-id');
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('returns 500 when no local docker watcher is available', async () => {
@@ -3356,7 +3388,10 @@ describe('api/container/crud', () => {
       });
       let res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'No watcher found for container c1' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'No watcher found for container c1',
+        code: 'internal-error',
+      });
 
       harness.deps.getWatchers.mockReturnValue({ 'docker.local': {} });
       res = await callRevealContainerEnv(harness.handlers);
@@ -3392,7 +3427,10 @@ describe('api/container/crud', () => {
       harness.deps.getAgent.mockReturnValue(undefined);
       const res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Agent remote-a not found' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Agent remote-a not found',
+        code: 'internal-error',
+      });
     });
 
     test('tells the user to upgrade an agent that has no env route', async () => {
@@ -3406,6 +3444,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Env reveal needs the agent upgraded to this version',
+        code: 'not-implemented',
       });
       expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
     });
@@ -3422,7 +3461,10 @@ describe('api/container/crud', () => {
       getContainerEnv.mockRejectedValue(new Error('agent down'));
       res = await callRevealContainerEnv(harness.handlers);
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Error fetching container environment' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Error fetching container environment',
+        code: 'internal-error',
+      });
     });
 
     test('returns 404 when the container is not found', async () => {
@@ -3431,7 +3473,7 @@ describe('api/container/crud', () => {
       const res = await callRevealContainerEnv(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.auditStore.insertAudit).not.toHaveBeenCalled();
     });
   });
@@ -3446,7 +3488,10 @@ describe('api/container/crud', () => {
       const res = await callDeleteContainer(harness.handlers, 'c1');
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container deletion is disabled' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Container deletion is disabled',
+        code: 'forbidden',
+      });
       expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
     });
 
@@ -3456,7 +3501,7 @@ describe('api/container/crud', () => {
       const res = await callDeleteContainer(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
       expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
     });
 
@@ -3472,17 +3517,40 @@ describe('api/container/crud', () => {
       expect(harness.deps.getAgent).not.toHaveBeenCalled();
     });
 
-    test('returns 500 when container points to a missing agent', async () => {
+    test.each([
+      ['unknown', undefined],
+      ['disconnected', { isConnected: false }],
+    ])('deletes only the stored record when its agent is %s', async (_label, agent) => {
       const harness = createHarness({
         containers: [createContainer({ id: 'c1', agent: 'remote-a' })],
       });
-      harness.deps.getAgent.mockReturnValue(undefined);
+      const deleteOnAgent = vi.fn();
+      harness.deps.getAgent.mockReturnValue(agent && { ...agent, deleteContainer: deleteOnAgent });
 
       const res = await callDeleteContainer(harness.handlers);
 
-      expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Agent remote-a not found' });
-      expect(harness.deps.storeContainer.deleteContainer).not.toHaveBeenCalled();
+      expect(deleteOnAgent).not.toHaveBeenCalled();
+
+      expect(harness.deps.storeContainer.deleteContainer).toHaveBeenCalledWith('c1');
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
+    });
+
+    test('never asks a Portwing agent, which would remove the Docker container', async () => {
+      const harness = createHarness({
+        containers: [createContainer({ id: 'c1', agent: 'remote-a' })],
+      });
+      const deleteOnAgent = vi.fn();
+      harness.deps.getAgent.mockReturnValue({
+        isConnected: true,
+        isPortwing: true,
+        deleteContainer: deleteOnAgent,
+      });
+
+      const res = await callDeleteContainer(harness.handlers);
+
+      expect(deleteOnAgent).not.toHaveBeenCalled();
+      expect(harness.deps.storeContainer.deleteContainer).toHaveBeenCalledWith('c1');
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
     });
 
     test('deletes local state after a successful remote delete', async () => {
@@ -3490,6 +3558,7 @@ describe('api/container/crud', () => {
         containers: [createContainer({ id: 'c1', agent: 'remote-a' })],
       });
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockResolvedValue(undefined),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3508,6 +3577,7 @@ describe('api/container/crud', () => {
       const remoteNotFoundError = new Error('missing');
       (remoteNotFoundError as any).response = { status: 404 };
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockRejectedValue(remoteNotFoundError),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3526,6 +3596,7 @@ describe('api/container/crud', () => {
       const remoteError = new Error('upstream unavailable');
       (remoteError as any).response = { status: 500 };
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockRejectedValue(remoteError),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3536,6 +3607,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error deleting container on agent (upstream unavailable)',
+        code: 'internal-error',
       });
     });
 
@@ -3548,6 +3620,7 @@ describe('api/container/crud', () => {
       );
       (remoteError as any).response = { status: 500 };
       const agent = {
+        isConnected: true,
         deleteContainer: vi.fn().mockRejectedValue(remoteError),
       };
       harness.deps.getAgent.mockReturnValue(agent);
@@ -3618,6 +3691,24 @@ describe('api/container/crud', () => {
       );
     });
 
+    test('watchContainers names the watchers whose scan was incomplete', async () => {
+      const harness = createHarness({ containers: [createContainer({ id: 'c1' })] });
+      harness.deps.getWatchers.mockReturnValue({
+        'docker.local': {
+          watch: vi.fn().mockResolvedValue(markScanIncomplete([])),
+          watchContainer: vi.fn(),
+        },
+        'docker.remote': { watch: vi.fn().mockResolvedValue([]), watchContainer: vi.fn() },
+      });
+
+      const res = await callWatchContainers(harness.handlers, { query: { watcher: 'local' } });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ incomplete: ['docker.local'], coalesced: false }),
+      );
+    });
+
     test('watchContainers returns 500 when any watcher fails', async () => {
       const harness = createHarness();
       const failure = new Error('watch failed');
@@ -3633,6 +3724,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when watching images (watch failed)',
+        code: 'internal-error',
       });
     });
 
@@ -3680,6 +3772,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unknown request properties: unexpected',
+        code: 'bad-request',
       });
     });
 
@@ -3715,6 +3808,7 @@ describe('api/container/crud', () => {
       expect(invalidBodyRes.status).toHaveBeenCalledWith(400);
       expect(invalidBodyRes.json).toHaveBeenCalledWith({
         error: 'Request body must be an object',
+        code: 'bad-request',
       });
 
       const nonArrayIdsRes = await callWatchContainers(harness.handlers, {
@@ -3723,6 +3817,7 @@ describe('api/container/crud', () => {
       expect(nonArrayIdsRes.status).toHaveBeenCalledWith(400);
       expect(nonArrayIdsRes.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
 
       const emptyIdsRes = await callWatchContainers(harness.handlers, {
@@ -3731,6 +3826,7 @@ describe('api/container/crud', () => {
       expect(emptyIdsRes.status).toHaveBeenCalledWith(400);
       expect(emptyIdsRes.json).toHaveBeenCalledWith({
         error: 'containerIds must not be empty',
+        code: 'bad-request',
       });
 
       const tooManyIdsRes = await callWatchContainers(harness.handlers, {
@@ -3739,6 +3835,7 @@ describe('api/container/crud', () => {
       expect(tooManyIdsRes.status).toHaveBeenCalledWith(400);
       expect(tooManyIdsRes.json).toHaveBeenCalledWith({
         error: 'containerIds must contain at most 200 entries',
+        code: 'bad-request',
       });
 
       const invalidIdRes = await callWatchContainers(harness.handlers, {
@@ -3747,6 +3844,7 @@ describe('api/container/crud', () => {
       expect(invalidIdRes.status).toHaveBeenCalledWith(400);
       expect(invalidIdRes.json).toHaveBeenCalledWith({
         error: 'containerIds must be an array of non-empty strings',
+        code: 'bad-request',
       });
     });
 
@@ -3835,7 +3933,7 @@ describe('api/container/crud', () => {
       });
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('watchContainers returns 500 when targeted watcher provider is missing', async () => {
@@ -3851,6 +3949,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'No provider found for container c1 and provider docker.local',
+        code: 'internal-error',
       });
     });
 
@@ -3860,7 +3959,7 @@ describe('api/container/crud', () => {
       const res = await callWatchContainer(harness.handlers, 'missing');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('watchContainer returns 500 when watcher is not registered', async () => {
@@ -3874,6 +3973,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'No provider found for container c1 and provider docker.local',
+        code: 'internal-error',
       });
     });
 
@@ -3921,7 +4021,7 @@ describe('api/container/crud', () => {
       expect(watcher.getContainers).toHaveBeenCalledTimes(1);
       expect(watcher.watchContainer).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Container not found', code: 'not-found' });
     });
 
     test('watchContainer runs watcher when getContainers confirms the target exists', async () => {
@@ -3968,6 +4068,7 @@ describe('api/container/crud', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Error when watching container c1',
+        code: 'internal-error',
       });
     });
 
@@ -4018,6 +4119,202 @@ describe('api/container/crud', () => {
       });
 
       expect(mockEmitContainerReports).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('update operation history', () => {
+    function listOperations(
+      byId: Record<string, unknown>[],
+      byIdentity: Record<string, unknown>[] = [],
+      query: Record<string, unknown> = {},
+    ) {
+      const harness = createHarness({ containers: [createContainer()] });
+      harness.deps.updateOperationStore.getOperationsByContainerId.mockReturnValue(byId as never);
+      harness.deps.updateOperationStore.getOperationsByContainerIdentity.mockReturnValue(
+        byIdentity as never,
+      );
+      const res = callGetContainerUpdateOperations(harness.handlers, 'c1', query);
+      return res.json.mock.calls[0][0];
+    }
+
+    const newestByUpdate = {
+      id: 'updated-last',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    };
+    const createdOnly = { id: 'created-only', createdAt: '2026-04-01T00:00:00.000Z' };
+    const olderByUpdate = {
+      id: 'updated-earlier',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-02T00:00:00.000Z',
+    };
+    const undated = { id: 'undated' };
+    const expectedOrder = ['updated-last', 'created-only', 'updated-earlier', 'undated'];
+
+    test.each([
+      ['oldest first', [undated, olderByUpdate, createdOnly, newestByUpdate]],
+      ['mixed', [olderByUpdate, newestByUpdate, undated, createdOnly]],
+      ['undated in the middle', [createdOnly, undated, newestByUpdate, olderByUpdate]],
+    ])(
+      'lists newest first, by updatedAt before createdAt, undated last (%s)',
+      (_label, operations) => {
+        const body = listOperations(operations);
+
+        expect(body.data.map((op: { id: string }) => op.id)).toEqual(expectedOrder);
+      },
+    );
+
+    test('lists an operation once when both lookups return it', () => {
+      const shared = { id: 'op-1', createdAt: '2026-01-01T00:00:00.000Z' };
+
+      const body = listOperations([shared], [shared]);
+
+      expect(body.data).toEqual([shared]);
+      expect(body.total).toBe(1);
+    });
+
+    test.each([
+      ['first', '0', true],
+      ['middle', '1', true],
+      ['last', '2', false],
+    ])('reports hasMore on the %s page', (_label, offset, hasMore) => {
+      const body = listOperations([newestByUpdate, createdOnly, olderByUpdate], [], {
+        limit: '1',
+        offset,
+      });
+
+      expect(body.hasMore).toBe(hasMore);
+    });
+  });
+
+  describe('watch request validation', () => {
+    function watchHarness(containers = [createContainer()]) {
+      const harness = createHarness({ containers });
+      const watcher = {
+        watch: vi.fn().mockResolvedValue(undefined),
+        watchContainer: vi.fn().mockResolvedValue({ container: containers[0] }),
+      };
+      harness.deps.getWatchers.mockReturnValue({ 'docker.local': watcher });
+      return { harness, watcher };
+    }
+
+    test('treats a null body as watch-all', async () => {
+      const { harness, watcher } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body: null });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(watcher.watch).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([5, true])('refuses a %j body without scanning', async (body) => {
+      const { harness, watcher } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body });
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(watcher.watch).not.toHaveBeenCalled();
+    });
+
+    test('names every unknown property', async () => {
+      const { harness } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body: { first: 1, second: 2 } });
+
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: 'Unknown request properties: first, second' }),
+      );
+    });
+
+    test.each([
+      [200, 200],
+      [201, 400],
+    ])('answers %i container ids with %i', async (count, status) => {
+      const containers = Array.from({ length: count }, (_, index) =>
+        createContainer({ id: `c${index}` }),
+      );
+      const { harness } = watchHarness(containers);
+
+      const res = await callWatchContainers(harness.handlers, {
+        body: { containerIds: containers.map((container) => container.id) },
+      });
+
+      expect(res.status).toHaveBeenCalledWith(status);
+    });
+
+    test('refuses a non-string container id', async () => {
+      const { harness, watcher } = watchHarness();
+
+      const res = await callWatchContainers(harness.handlers, { body: { containerIds: [42] } });
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(watcher.watchContainer).not.toHaveBeenCalled();
+    });
+
+    test('does not forward a null report', async () => {
+      const { harness, watcher } = watchHarness();
+      watcher.watchContainer.mockResolvedValue(null);
+      mockEmitContainerReports.mockClear();
+
+      const res = await callWatchContainers(harness.handlers, { body: { containerIds: ['c1'] } });
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(mockEmitContainerReports).not.toHaveBeenCalled();
+    });
+
+    test('reports coalesced when only one of two watchers joined a running scan', async () => {
+      const { harness, watcher } = watchHarness();
+      harness.deps.getWatchers.mockReturnValue({
+        'docker.local': watcher,
+        'docker.busy': {
+          watch: vi.fn(),
+          watchContainer: vi.fn(),
+          watchFromCron: vi.fn().mockResolvedValue(undefined),
+          cronWatchInFlight: Promise.resolve([]),
+        },
+      });
+
+      const res = await callWatchContainers(harness.handlers);
+
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ coalesced: true }));
+    });
+  });
+
+  describe('revealContainerEnv with sparse data', () => {
+    function revealHarness(container: Record<string, unknown>, inspected: unknown) {
+      const harness = createHarness({ containers: [container] });
+      harness.deps.getWatchers.mockReturnValue({
+        'docker.local': {
+          dockerApi: {
+            getContainer: () => ({ inspect: vi.fn().mockResolvedValue(inspected) }),
+          },
+        },
+      });
+      return harness;
+    }
+
+    test.each([
+      ['nothing', undefined],
+      ['no Config', {}],
+      ['a Config without Env', { Config: {} }],
+    ])('returns an empty env when the inspect has %s', async (_label, inspected) => {
+      const harness = revealHarness(createContainer(), inspected);
+
+      const res = await callRevealContainerEnv(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ env: [] });
+    });
+
+    test('audits a reveal for a container that carries no image', async () => {
+      const harness = revealHarness(createContainer({ image: undefined }), {
+        Config: { Env: [] },
+      });
+
+      const res = await callRevealContainerEnv(harness.handlers);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(harness.deps.auditStore.insertAudit).toHaveBeenCalledTimes(1);
     });
   });
 });

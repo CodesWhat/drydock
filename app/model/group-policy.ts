@@ -20,6 +20,7 @@ import {
   parseMaturityReleaseFallbackDays,
   parseMaturitySkipReleases,
 } from './maturity-policy.js';
+import { isLineSkipEntry } from './skip-scope.js';
 
 export type GroupPolicyUpdatePolicy = ContainerDeclarativeUpdatePolicy;
 export type GroupPolicyActions = ContainerGroupPolicyActions;
@@ -65,6 +66,20 @@ function normalizeSkipList(values: unknown): string[] | undefined {
   return list.length > 0 ? list : undefined;
 }
 
+const DOCKER_TAG_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+
+/** A skip tag is an exact Docker tag or a `major:N` / `minor:N.M` line entry. */
+function assertValidSkipTags(skipTags: readonly string[]): void {
+  const invalid = skipTags.find(
+    (entry) => !DOCKER_TAG_PATTERN.test(entry) && !isLineSkipEntry(entry),
+  );
+  if (invalid !== undefined) {
+    throw new GroupPolicyValidationError(
+      `Invalid group update policy: skip tag "${invalid}" is not a valid Docker tag (letters, digits, "_", "." and "-", up to 128 characters, not starting with "." or "-") or a major:N / minor:N.M line entry`,
+    );
+  }
+}
+
 /**
  * Validate a group's update-policy body against the container's declarative layer schema
  * and normalize it. An empty skip list is dropped: the only layer below a group is the
@@ -102,6 +117,7 @@ export function normalizeGroupPolicyUpdatePolicy(input: unknown): GroupPolicyUpd
   }
   const skipTags = normalizeSkipList(value.skipTags);
   if (skipTags) {
+    assertValidSkipTags(skipTags);
     normalized.skipTags = skipTags;
   }
   const skipDigests = normalizeSkipList(value.skipDigests);
@@ -150,6 +166,7 @@ export function normalizeGroupPolicyActions(input: unknown): GroupPolicyActions 
   if (error) {
     throw new GroupPolicyValidationError(`Invalid group action rules: ${error.message}`);
   }
+  // Stryker disable next-line ArrayDeclaration: a placeholder entry has no comma, colon or blank name, so it passes `assertValidExcludeEntry` exactly like an empty list.
   for (const entry of value.exclude ?? []) {
     assertValidExcludeEntry(entry);
   }
@@ -192,6 +209,7 @@ const UPDATE_MODE_RANK: Record<UpdateMode, number> = { notify: 0, manual: 1, aut
 
 /** The more restrictive of two update modes, ordered `notify < manual < auto`. */
 export function mostRestrictiveUpdateMode(a: UpdateMode, b: UpdateMode): UpdateMode {
+  // Stryker disable next-line EqualityOperator: equal ranks mean `a` and `b` are the same mode, so which one is returned makes no difference.
   return UPDATE_MODE_RANK[a] <= UPDATE_MODE_RANK[b] ? a : b;
 }
 

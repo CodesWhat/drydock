@@ -163,3 +163,14 @@ describe('login challenge store', () => {
     });
   });
 });
+
+describe('an id that only looks like one once converted to text', () => {
+  test('is neither looked up nor deleted', () => {
+    resetLoginChallengesForTests();
+    const created = createLoginChallenge(input);
+
+    expect(getLoginChallenge([created?.id] as never)).toBeUndefined();
+    expect(deleteLoginChallenge([created?.id] as never)).toBe(false);
+    expect(getLoginChallengeCountForTests()).toBe(1);
+  });
+});

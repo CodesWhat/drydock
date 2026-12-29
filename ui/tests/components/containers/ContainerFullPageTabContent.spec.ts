@@ -5,6 +5,7 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import type AppButton from '@/components/AppButton.vue';
 import ContainerFullPageTabContent from '@/components/containers/ContainerFullPageTabContent.vue';
+import type { ContainerComposeEnvTagPreview } from '@/services/preview';
 import type { ApiContainerUpdateOperation } from '@/types/api';
 import { expectContainerQuickLinks } from '../../helpers/containerQuickLinks';
 import { seedOperation } from '../../helpers/operations';
@@ -52,6 +53,7 @@ function makeContainer(overrides: Record<string, unknown> = {}) {
       volumes: [],
       env: [],
       labels: [],
+      gpuVendors: undefined as string[] | undefined,
     },
     ...overrides,
   };
@@ -102,6 +104,8 @@ const containerLogRef = ref<HTMLElement | null>(null);
 const containerScrollBlocked = ref(false);
 const previewLoading = ref(false);
 const actionInProgress = ref(new Map<string, 'update' | 'scan' | 'lifecycle' | 'delete'>());
+const isContainerUpdateInProgress = vi.fn(() => false);
+const isContainerUpdateQueued = vi.fn(() => false);
 const policyInProgress = ref<string | null>(null);
 const snoozeDateInput = ref('');
 const selectedSnoozeUntil = ref<string | null>(null);
@@ -124,6 +128,7 @@ const detailComposePreview = ref<{
   writableFile?: string;
   willWrite?: boolean;
   patch?: string;
+  envTag?: ContainerComposeEnvTagPreview;
 } | null>(null);
 const previewError = ref<string | null>(null);
 const previewErrorAction = ref<{ label: string; href: '/registries' | '/triggers' } | null>(null);
@@ -234,6 +239,8 @@ vi.mock('@/components/containers/containersViewTemplateContext', () => ({
     previewLoading,
     runContainerPreview: mockRunContainerPreview,
     actionInProgress,
+    isContainerUpdateInProgress,
+    isContainerUpdateQueued,
     policyInProgress,
     skipCurrentForSelected: mockSkipCurrentForSelected,
     snoozeSelected: mockSnoozeSelected,
@@ -349,6 +356,8 @@ function resetState() {
   containerScrollBlocked.value = false;
   previewLoading.value = false;
   actionInProgress.value = new Map();
+  isContainerUpdateInProgress.mockReturnValue(false);
+  isContainerUpdateQueued.mockReturnValue(false);
   policyInProgress.value = null;
   snoozeDateInput.value = '';
   selectedSnoozeUntil.value = null;
@@ -460,6 +469,47 @@ function findButtonByText(wrapper: ReturnType<typeof mountComponent>, text: stri
 let pinia: ReturnType<typeof createPinia>;
 
 describe('ContainerFullPageTabContent', () => {
+  it('shows only the selected container’s documentation link in overview', async () => {
+    activeDetailTab.value = 'overview';
+    const documentationUrl = 'https://docs.example.com/nginx';
+    selectedContainer.value = makeContainer({ links: { doc: documentationUrl } });
+    const wrapper = mountComponent();
+
+    expect(wrapper.get('a[data-test="doc-link"]').attributes('href')).toBe(documentationUrl);
+
+    selectedContainer.value = makeContainer({ id: 'container-2' });
+    await nextTick();
+
+    expect(wrapper.find('[data-test="doc-link"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('shows assigned GPU vendors without counts in overview', () => {
+    activeDetailTab.value = 'overview';
+    const container = makeContainer();
+    selectedContainer.value = {
+      ...container,
+      details: { ...container.details, gpuVendors: ['AMD', 'NVIDIA'] },
+    };
+    const wrapper = mountComponent();
+    const section = wrapper.get('[data-test="gpu-requests"]');
+    expect(section.text()).toContain('AMD, NVIDIA');
+    expect(section.text()).not.toMatch(/\d/);
+    wrapper.unmount();
+  });
+
+  it.each([{ gpuVendors: undefined }, { gpuVendors: [] }])(
+    'hides GPU requests when vendors are absent: %j',
+    ({ gpuVendors }) => {
+      activeDetailTab.value = 'overview';
+      const container = makeContainer();
+      selectedContainer.value = { ...container, details: { ...container.details, gpuVendors } };
+      const wrapper = mountComponent();
+      expect(wrapper.find('[data-test="gpu-requests"]').exists()).toBe(false);
+      wrapper.unmount();
+    },
+  );
+
   beforeEach(() => {
     pinia = createPinia();
     setActivePinia(pinia);
@@ -623,8 +673,8 @@ describe('ContainerFullPageTabContent', () => {
     const wrapper = mountComponent();
     const actionLabels = wrapper.findAll('button').map((button) => button.text().trim());
 
-    expect(actionLabels).not.toContain('Update Now');
-    expect(actionLabels).not.toContain('Force Update');
+    expect(actionLabels).not.toContain('Update now');
+    expect(actionLabels).not.toContain('Force update');
     expect(actionLabels).not.toContain('Blocked');
   });
 
@@ -689,17 +739,17 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(findButtonByText(wrapper, 'Force Update')).toBeUndefined();
-    const updateNowButton = findButtonByText(wrapper, 'Update Now');
+    expect(findButtonByText(wrapper, 'Force update')).toBeUndefined();
+    const updateNowButton = findButtonByText(wrapper, 'Update now');
     expect(updateNowButton).toBeDefined();
 
-    await findButtonByText(wrapper, 'Preview Update')?.trigger('click');
+    await findButtonByText(wrapper, 'Preview update')?.trigger('click');
     await updateNowButton?.trigger('click');
-    await findButtonByText(wrapper, 'Scan Now')?.trigger('click');
-    await findButtonByText(wrapper, 'Skip This Update')?.trigger('click');
+    await findButtonByText(wrapper, 'Scan now')?.trigger('click');
+    await findButtonByText(wrapper, 'Skip this update')?.trigger('click');
     await findButtonByText(wrapper, 'Snooze 1d')?.trigger('click');
     await findButtonByText(wrapper, 'Snooze 7d')?.trigger('click');
-    await findButtonByText(wrapper, 'Snooze Until')?.trigger('click');
+    await findButtonByText(wrapper, 'Snooze until')?.trigger('click');
     await findButtonByText(wrapper, 'Unsnooze')?.trigger('click');
 
     expect(mockRunContainerPreview).toHaveBeenCalledTimes(1);
@@ -721,8 +771,8 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(findButtonByText(wrapper, 'Update Now')).toBeUndefined();
-    const forceUpdateButton = findButtonByText(wrapper, 'Force Update');
+    expect(findButtonByText(wrapper, 'Update now')).toBeUndefined();
+    const forceUpdateButton = findButtonByText(wrapper, 'Force update');
     expect(forceUpdateButton).toBeDefined();
 
     await forceUpdateButton?.trigger('click');
@@ -743,8 +793,8 @@ describe('ContainerFullPageTabContent', () => {
     await maturityDaysInput.setValue('21');
     expect(maturityMinAgeDaysInput.value).toBe(21);
 
-    const applyMaturityButton = findButtonByText(wrapper, 'Apply Maturity');
-    const clearMaturityButton = findButtonByText(wrapper, 'Clear Maturity');
+    const applyMaturityButton = findButtonByText(wrapper, 'Apply maturity');
+    const clearMaturityButton = findButtonByText(wrapper, 'Clear maturity');
     expect(applyMaturityButton).toBeDefined();
     expect(clearMaturityButton).toBeDefined();
     expect(clearMaturityButton?.attributes('disabled')).toBeUndefined();
@@ -775,7 +825,7 @@ describe('ContainerFullPageTabContent', () => {
     const wrapper = mountComponent();
 
     expect(wrapper.text()).toContain('No active update policy.');
-    const clearMaturityButton = findButtonByText(wrapper, 'Clear Maturity');
+    const clearMaturityButton = findButtonByText(wrapper, 'Clear maturity');
     expect(clearMaturityButton?.attributes('disabled')).toBeDefined();
   });
 
@@ -786,8 +836,8 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    await findButtonByText(wrapper, 'Clear Skips')?.trigger('click');
-    await findButtonByText(wrapper, 'Clear Policy')?.trigger('click');
+    await findButtonByText(wrapper, 'Clear skips')?.trigger('click');
+    await findButtonByText(wrapper, 'Clear policy')?.trigger('click');
 
     expect(mockClearSkipsSelected).toHaveBeenCalledTimes(1);
     expect(mockClearPolicySelected).toHaveBeenCalledTimes(1);
@@ -937,6 +987,36 @@ describe('ContainerFullPageTabContent', () => {
     }
   });
 
+  it('renders the env-file tag change and its refusal in the compose preview', () => {
+    detailPreview.value = { currentImage: 'app:1.0.0', newImage: 'app:1.1.0', isRunning: true };
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: {
+        ok: true,
+        summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+        variable: 'TAG',
+        envFile: '/stack/.env',
+        currentValue: '1.0.0',
+        nextValue: '1.1.0',
+        services: ['app', 'migrate'],
+      },
+    };
+
+    const wrapper = mountComponent();
+    expect(wrapper.get('[data-test="compose-env-tag-summary"]').text()).toBe(
+      'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+    );
+    expect(wrapper.get('[data-test="compose-env-tag-services"]').text()).toBe('app, migrate');
+    wrapper.unmount();
+
+    detailComposePreview.value = {
+      files: ['/stack/compose.yml'],
+      envTag: { ok: false, code: 'env-file-drifted', reason: 'TAG changed.' },
+    };
+    const refused = mountComponent();
+    expect(refused.get('[data-test="compose-env-tag-refusal"]').text()).toBe('TAG changed.');
+  });
+
   it('renders detailed preview, trigger, backups, and operation history branches', async () => {
     detailPreview.value = {
       currentImage: 'nginx:1.0',
@@ -988,7 +1068,7 @@ describe('ContainerFullPageTabContent', () => {
     await runTriggerButton?.trigger('click');
     expect(mockRunAssociatedTrigger).toHaveBeenCalledWith(detailTriggers.value[0]);
 
-    const rollbackLatestButton = findButtonByText(wrapper, 'Rollback Latest');
+    const rollbackLatestButton = findButtonByText(wrapper, 'Rollback latest');
     const rollbackSpecificButton = findButtonByText(wrapper, 'Use');
     expect(rollbackLatestButton).toBeDefined();
     expect(rollbackSpecificButton).toBeDefined();
@@ -1042,7 +1122,7 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(wrapper.text()).toContain('Unavailable Triggers');
+    expect(wrapper.text()).toContain('Unavailable triggers');
     const row = wrapper.get('[data-unassociated-trigger-key="portainer.update"]');
     expect(row.text()).toContain('portainer.update');
     expect(row.text()).toContain('watchtower');
@@ -1242,7 +1322,7 @@ describe('ContainerFullPageTabContent', () => {
     expect(wrapper.text()).toContain('No triggers associated with this container');
     expect(wrapper.text()).toContain('No backups available yet');
     expect(wrapper.text()).toContain('No update operations recorded yet');
-    expect(findButtonByText(wrapper, 'Rollback Latest')?.attributes('disabled')).toBeDefined();
+    expect(findButtonByText(wrapper, 'Rollback latest')?.attributes('disabled')).toBeDefined();
   });
 
   it('renders overview rich-state branches and wires security refresh controls', async () => {
@@ -1280,7 +1360,7 @@ describe('ContainerFullPageTabContent', () => {
 
     const wrapper = mountComponent();
 
-    expect(wrapper.text()).toContain('Compose Files');
+    expect(wrapper.text()).toContain('Compose files');
     expect(wrapper.text()).toContain('#1');
     expect(wrapper.text()).toContain('/stack/compose.yml');
     expect(wrapper.text()).toContain('Latest:');
@@ -1371,6 +1451,29 @@ describe('ContainerFullPageTabContent', () => {
     const errorWrapper = mountComponent();
     expect(errorWrapper.text()).toContain('Vulnerability scan failed');
     expect(errorWrapper.text()).toContain('SBOM refresh failed');
+  });
+
+  it('shows the rebuild-needed indicator only when baseImageUpdate is set', () => {
+    activeDetailTab.value = 'overview';
+    selectedContainer.value = makeContainer({
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: true,
+    });
+    const flagged = mountComponent();
+    expect(flagged.get('[data-test="base-image-update-badge"]').text()).toContain(
+      'Base image update, rebuild needed',
+    );
+
+    selectedContainer.value = makeContainer({
+      newTag: '1.2.3',
+      updateKind: 'minor',
+      baseImageUpdate: false,
+    });
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
+
+    selectedContainer.value = makeContainer({ newTag: '1.2.3', updateKind: 'minor' });
+    expect(mountComponent().find('[data-test="base-image-update-badge"]').exists()).toBe(false);
   });
 
   it('shows pinned-tag insight as an informational latest row without replacing #325 status (#498)', () => {
@@ -1747,7 +1850,7 @@ describe('ContainerFullPageTabContent', () => {
 
   it('renders and clicks the Recheck for Updates button', async () => {
     const wrapper = mountComponent();
-    const recheckButton = findButtonByText(wrapper, 'Recheck for Updates');
+    const recheckButton = findButtonByText(wrapper, 'Recheck for updates');
     expect(recheckButton).toBeDefined();
     await recheckButton?.trigger('click');
     expect(mockRecheckContainer).toHaveBeenCalledWith(
@@ -1765,5 +1868,35 @@ describe('ContainerFullPageTabContent', () => {
     expect(recheckButton).toBeDefined();
     expect(recheckButton!.attributes('disabled')).toBeDefined();
     expect(recheckButton!.text()).toContain('Rechecking');
+  });
+});
+
+describe('update buttons during a tracked update operation', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    activeDetailTab.value = 'actions';
+    selectedContainer.value = makeContainer();
+    actionInProgress.value = new Map();
+    updateMode.value = 'manual';
+  });
+
+  afterEach(() => {
+    isContainerUpdateInProgress.mockReturnValue(false);
+    isContainerUpdateQueued.mockReturnValue(false);
+  });
+
+  it.each([
+    ['in progress', isContainerUpdateInProgress],
+    ['queued', isContainerUpdateQueued],
+  ])('disables Update now while the update is %s', async (_state, predicate) => {
+    const updateNow = () => findButtonByText(wrapper, 'Update now');
+    const wrapper = mountComponent();
+    expect(updateNow()!.attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
+
+    predicate.mockReturnValue(true);
+    const busy = mountComponent();
+    expect(findButtonByText(busy, 'Update now')!.attributes('disabled')).toBeDefined();
+    busy.unmount();
   });
 });

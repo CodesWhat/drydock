@@ -17,6 +17,7 @@ import {
   getLoggerInitFailureCounter,
   getWatchContainerGauge,
 } from '../../../prometheus/watcher.js';
+import { runWithRegistryMirrors } from '../../../registries/registry-mirrors.js';
 import type { ComponentConfiguration } from '../../../registry/Component.js';
 import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
@@ -26,6 +27,7 @@ import debounce from '../../../util/debounce.js';
 import { getErrorMessage } from '../../../util/error.js';
 import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
+import { type HelperDockerApi, reapVolumeBrowserHelpers } from '../../../volumes/helper.js';
 import {
   forgetControllerLocalEnumeration,
   recordControllerLocalEnumeration,
@@ -33,6 +35,7 @@ import {
 } from '../../controller-local-container-ids.js';
 import { consumeFreshContainerScheduledPollSkip } from '../../registry-webhook-fresh.js';
 import Watcher from '../../Watcher.js';
+import { markScanIncomplete, markScanPartial, setRetainedContainers } from '../../watch-outcome.js';
 import { updateContainerFromInspect as updateContainerFromInspectState } from './container-event-update.js';
 import {
   buildContainerWatchFilter,
@@ -123,6 +126,7 @@ import {
 } from './docker-image-details-orchestration.js';
 import { createDockerInventoryRefresh, type DockerInventoryWatcher } from './docker-inventory.js';
 import { type DockerRecentEvent, toRecentDockerEvent } from './docker-recent-event.js';
+import { DaemonRegistryMirrors } from './docker-registry-mirrors.js';
 import {
   applyRemoteAuthHeadersForWatcher,
   ensureRemoteAuthHeadersForWatcher,
@@ -169,6 +173,7 @@ import {
 } from './oidc.js';
 import { detectPodmanCompatibility } from './podman-detection.js';
 import { warnIfSocketNotProxied } from './socket-proxy-warning.js';
+import { restoreStoredServiceLabels, SWARM_SERVICE_ID_LABEL } from './swarm-service-labels.js';
 import { filterBySegmentCount, getCurrentPrefix, getFirstDigitIndex } from './tag-candidates.js';
 import { getDockerMaturityConfigurationSchema, withStoredSkipTags } from './update-policy.js';
 import {
@@ -206,6 +211,7 @@ export interface DockerWatcherConfiguration
   watchbydefault: boolean;
   watchall: boolean;
   watchevents: boolean;
+  registrymirrors: boolean;
   composedependencies: boolean;
   maintenancewindow?: string;
   maintenancewindowtz: string;
@@ -228,8 +234,6 @@ const START_WATCHER_DELAY_MS = 1000;
 const DEBOUNCED_WATCH_CRON_MS = 5000;
 const DOCKER_EVENTS_BUFFER_MAX_BYTES = 1024 * 1024;
 const MAINTENANCE_WINDOW_QUEUE_POLL_MS = 60 * 1000;
-const SWARM_SERVICE_ID_LABEL = 'com.docker.swarm.service.id';
-
 interface DockerEventsStream {
   on: (eventName: string, handler: (...args: unknown[]) => unknown) => unknown;
   removeAllListeners?: (eventName?: string) => unknown;
@@ -361,6 +365,11 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
   // call failed, or some containers could not be inspected). The one-shot
   // `scan` command reads it, because watch() itself only logs these.
   public lastScanIncomplete: boolean = false;
+  private readonly daemonRegistryMirrors = new DaemonRegistryMirrors({
+    isEnabled: () => this.configuration.registrymirrors !== false,
+    readInfo: () => this.dockerApi.info(),
+    getLog: () => this.log,
+  });
   // Bumped on every getContainers() call before its first await, so a
   // stale call's listContainers() result can tell it no longer owns the
   // right to record the claim set (see recordControllerLocalEnumeration()
@@ -470,7 +479,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
           password: this.joi.string(),
           bearer: this.joi.string(),
           insecure: this.joi.boolean().default(false),
-          oidc: this.joi.object().unknown(true),
+          oidc: this.joi.object(),
         })
         .when('protocol', { is: 'ssh', then: this.joi.forbidden() }),
       cafile: this.joi.string().when('protocol', { is: 'ssh', then: this.joi.forbidden() }),
@@ -482,6 +491,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       watchall: this.joi.boolean().default(false),
       ...getContainerFilterConfigurationSchema(this.joi),
       watchevents: this.joi.boolean().default(true),
+      registrymirrors: this.joi.boolean().default(true),
       composedependencies: this.joi.boolean().default(true),
       maintenancewindow: joi.string().cron().optional(),
       maintenancewindowtz: this.joi.string().default('UTC'),
@@ -776,12 +786,15 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         );
       }
     }
+    await this.daemonRegistryMirrors.refresh();
     await seedControllerLocalEnumeration(this, this.dockerApi, this.log);
     // The one-shot `scan` command drives watch() itself and exits, so it gets
     // no cron, startup scan, docker events stream or update listener.
     if (isObservationMode()) {
       return;
     }
+    // Best effort, never throws: clears volume browser helpers a dead process left behind.
+    void reapVolumeBrowserHelpers(this.dockerApi as unknown as HelperDockerApi, this.log);
     this.log.info(`Cron scheduled (${this.configuration.cron})`);
     this.watchCron = cron.schedule(
       this.configuration.cron,
@@ -1104,7 +1117,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     payload: import('../../../event/index.js').ContainerUpdateAppliedEvent,
   ): Promise<void> {
     const containerName = event.getContainerUpdateAppliedEventContainerName(payload);
-    if (!containerName) {
+    if (!containerName || (typeof payload === 'object' && payload.phase === 'dryrun')) {
       return;
     }
     const containers = storeContainer.getContainers({ watcher: this.name });
@@ -1312,7 +1325,9 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     const scanGeneration = this.scanGeneration;
     let containers: Container[] = [];
     let containerEnumerationFailed = false;
-    const enumerationDiagnostics: { enrichmentErrors: number } = { enrichmentErrors: 0 };
+    const enumerationDiagnostics: { enrichmentErrors: number; retainedContainers?: Container[] } = {
+      enrichmentErrors: 0,
+    };
     const digestCachePollCycle = startDigestCachePollCycleForRegistries();
 
     // Dispatch event to notify start watching
@@ -1385,6 +1400,17 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         }
         containerReports.push(fallbackContainerReport);
       }
+      if (
+        !onlyContainerIds &&
+        (containerEnumerationFailed || enumerationDiagnostics.enrichmentErrors > 0)
+      ) {
+        markScanIncomplete(containerReports);
+      }
+      if (onlyContainerIds) {
+        markScanPartial(containerReports);
+      }
+      const retainedContainers = enumerationDiagnostics.retainedContainers ?? [];
+      setRetainedContainers(containerReports, retainedContainers);
       await event.emitContainerReports(containerReports.filter((report) => !report.superseded));
       // Rechecked after the awaited batch emit above, before lastRunAt and
       // the snapshot: same handler-duration race as the fallback emit loop.
@@ -1415,7 +1441,10 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
             configuration: this.maskConfiguration() as Record<string, unknown>,
             metadata: this.getMetadata(),
           },
-          containers: containerReports.map((containerReport) => containerReport.container),
+          containers: [
+            ...containerReports.map((containerReport) => containerReport.container),
+            ...retainedContainers,
+          ],
         });
       }
       return containerReports;
@@ -1537,11 +1566,27 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     }
 
     const swarmServiceLabelsCache = new Map<string, Promise<Record<string, string>>>();
-    const containersWithResolvedLabels: DockerContainerSummaryWithLabels[] =
+    const failedServiceLookups = new Map<string, unknown>();
+    const effectiveContainers: DockerContainerSummaryWithLabels[] =
       await mapWithDockerWatchConcurrency(containers, async (container) => ({
         ...container,
-        Labels: await this.getEffectiveContainerLabels(container, swarmServiceLabelsCache),
+        Labels: await this.getEffectiveContainerLabels(
+          container,
+          swarmServiceLabelsCache,
+          false,
+          failedServiceLookups,
+        ),
       }));
+    const {
+      containersWithResolvedLabels,
+      unreadContainerIds,
+      transientFailures: unreadServiceCount,
+    } = restoreStoredServiceLabels(
+      containers,
+      effectiveContainers,
+      containersFromTheStore,
+      failedServiceLookups,
+    );
 
     // Filter on containers to watch
     const watchFilter = buildContainerWatchFilter(this.configuration);
@@ -1598,9 +1643,8 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     // (issue #386). `undefined` results are intentional skips (e.g. podman
     // pod infra containers) and are not counted as errors.
     if (diagnostics) {
-      diagnostics.enrichmentErrors = enrichmentResults.filter(
-        (result) => result instanceof Error,
-      ).length;
+      diagnostics.enrichmentErrors =
+        unreadServiceCount + enrichmentResults.filter((result) => result instanceof Error).length;
     }
     const containersToReturn = enrichmentResults.filter(
       (result): result is Container => !(result instanceof Error) && result != null,
@@ -1627,11 +1671,15 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       filteredContainers,
       containersFromTheStore,
     );
+    for (const id of unreadContainerIds) {
+      stillInWatchScopeContainerIds.add(id);
+    }
     try {
       await pruneOldContainers(containersToReturn, containersFromTheStore, this.dockerApi, {
         forceRemoveContainerIds: skippedContainerIds,
         sameSourceContainersFromStore: sameSourceContainersFromTheStore,
         stillInWatchScopeContainerIds,
+        diagnostics,
       });
     } catch (e: unknown) {
       this.log.warn(`Error when trying to prune the old containers (${getErrorMessage(e)})`);
@@ -1651,6 +1699,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     serviceId: string,
     containerId: string,
     strict = false,
+    failedLookups?: Map<string, unknown>,
   ): Promise<Record<string, string>> {
     this.ensureLogger();
     if (typeof this.dockerApi.getService !== 'function') {
@@ -1692,6 +1741,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       };
     } catch (e: unknown) {
       if (strict) throw e;
+      failedLookups?.set(serviceId, e);
       this.log.warn(
         `Unable to inspect swarm service ${serviceId} for container ${containerId} (${getErrorMessage(
           e,
@@ -1705,6 +1755,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     container: DockerContainerSummaryLike,
     serviceLabelsCache: Map<string, Promise<Record<string, string>>>,
     strict = false,
+    failedLookups?: Map<string, unknown>,
   ): Promise<Record<string, string>> {
     const containerLabels = await getOperatorAccessLabels(container, this);
     const serviceId = containerLabels[SWARM_SERVICE_ID_LABEL];
@@ -1716,7 +1767,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     if (!serviceLabelsCache.has(serviceId)) {
       serviceLabelsCache.set(
         serviceId,
-        this.getSwarmServiceLabels(serviceId, container.Id, strict),
+        this.getSwarmServiceLabels(serviceId, container.Id, strict, failedLookups),
       );
     }
     const swarmServiceLabels = await serviceLabelsCache.get(serviceId);
@@ -1736,7 +1787,9 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
 
   /** Whether the registry still serves the manifest `digest` (a lag target a tag has moved off). */
   async probeChannelManifest(container: Container, digest: string): Promise<boolean> {
-    return probeManifestDigest(container, digest);
+    return runWithRegistryMirrors(await this.daemonRegistryMirrors.getActive(), () =>
+      probeManifestDigest(container, digest),
+    );
   }
 
   /**
@@ -1760,10 +1813,12 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       { ...container, tagFamily, tagCeiling, tagStops },
       storeContainer.getContainer(container.id)?.updatePolicy?.skipTags,
     );
-    return findNewVersionState(watchedContainer, logContainer, {
-      ...options,
-      pinInfoEnabled: tagPolicy.tagPinInfo,
-    });
+    return runWithRegistryMirrors(await this.daemonRegistryMirrors.getActive(), () =>
+      findNewVersionState(watchedContainer, logContainer, {
+        ...options,
+        pinInfoEnabled: tagPolicy.tagPinInfo,
+      }),
+    );
   }
 
   /**
@@ -1798,7 +1853,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       // before the '@sha256:' suffix. The deploy ref already carries an
       // authoritative tag — return it directly without consulting RepoTags.
       const atDigestIndex = imageNameToParse.indexOf('@sha256:');
-      if (atDigestIndex > 0 && imageNameToParse.lastIndexOf(':', atDigestIndex) > 0) {
+      if (imageNameToParse.lastIndexOf(':', atDigestIndex) > 0) {
         const parsedHybrid = parse(imageNameToParse.substring(0, atDigestIndex));
         if (parsedHybrid.tag) {
           return parsedHybrid;

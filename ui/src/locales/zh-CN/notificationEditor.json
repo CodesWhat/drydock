@@ -16,6 +16,26 @@
       "securitydigesttitle": "安全摘要标题",
       "securitydigestbody": "安全摘要正文"
     },
+    "thresholds": {
+      "all": "所有更新",
+      "major": "主版本及以下",
+      "minor": "次版本及以下",
+      "patch": "补丁版本及以下",
+      "majorOnly": "仅主版本",
+      "minorOnly": "仅次版本",
+      "digest": "仅摘要变更",
+      "majorNoDigest": "主版本及以下，不含摘要",
+      "minorNoDigest": "次版本及以下，不含摘要",
+      "patchNoDigest": "补丁版本及以下，不含摘要",
+      "majorOnlyNoDigest": "仅主版本，不含摘要",
+      "minorOnlyNoDigest": "仅次版本，不含摘要"
+    },
+    "modes": {
+      "simple": "简单（每次更新一条）",
+      "batch": "批量（一份列表）",
+      "digest": "汇总（按计划发送）",
+      "batchDigest": "批量和汇总"
+    },
     "templateHelp": "移除模板后，渲染时将使用内置默认值。模板不能为空。编辑模板不会更改安全投递模式。",
     "templateUnavailable": "此服务器不提供此模板字段。",
     "templateEmpty": "模板不能为空。请输入文本或明确移除文件中的值。",

@@ -800,6 +800,50 @@ describe('useContainerActions mutants: polling lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('schedules no further poll when the pending map is empty by the time the timer fires', async () => {
+    vi.useFakeTimers();
+    seedActiveOperation(web, 'in-progress');
+    const { composable } = await mountActionsHarness({
+      containers: [web],
+      containerIdMap: { web: 'container-1' },
+    });
+    await composable.executeAction('web', vi.fn().mockResolvedValue({}), {
+      kind: 'update',
+      pendingLifecycleMode: 'update',
+    });
+    expect(vi.getTimerCount()).toBe(1);
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+
+    composable.actionPending.value.clear();
+    await vi.advanceTimersByTimeAsync(PENDING_ACTIONS_POLL_INTERVAL_MS);
+
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('backs the poll interval off by 2x per tick and caps it at the max interval', async () => {
+    vi.useFakeTimers();
+    seedActiveOperation(web, 'in-progress');
+    const { composable } = await mountActionsHarness({
+      containers: [web],
+      containerIdMap: { web: 'container-1' },
+    });
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    await composable.executeAction('web', vi.fn().mockResolvedValue({}), {
+      kind: 'update',
+      pendingLifecycleMode: 'update',
+    });
+
+    // Polls fire at 2s, 6s and 14s, all inside the 30s pending timeout.
+    await vi.advanceTimersByTimeAsync(14000);
+
+    expect(composable.actionPending.value.has('web')).toBe(true);
+    const pollDelays = setTimeoutSpy.mock.calls
+      .map((call) => call[1])
+      .filter((delay) => typeof delay === 'number' && delay >= PENDING_ACTIONS_POLL_INTERVAL_MS);
+    expect(pollDelays).toEqual([2000, 4000, 8000, 8000]);
+  });
+
   it('clears the debounced detail refresh timer when the host unmounts', async () => {
     vi.useFakeTimers();
     const { wrapper } = await mountActionsHarness({

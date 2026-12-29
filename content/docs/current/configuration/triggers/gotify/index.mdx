@@ -14,13 +14,20 @@ The `gotify` trigger lets you send container update notifications via [Gotify](h
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
+| `DD_NOTIFICATION_GOTIFY_{trigger_name}_CLIENTCREDENTIAL` | ⚪ | A Gotify client token, used only to delete messages for `RESOLVENOTIFICATIONS` | A valid gotify client token | |
 | `DD_NOTIFICATION_GOTIFY_{trigger_name}_PRIORITY` | ⚪ | The Gotify message priority | Integer greater or equal than `0` | |
 | `DD_NOTIFICATION_GOTIFY_{trigger_name}_TOKEN` | 🔴 | The Gotify app token | A valid gotify app token | |
 | `DD_NOTIFICATION_GOTIFY_{trigger_name}_URL` | 🔴 | The Gotify server url | The `http` or `https` gotify server address | |
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
 
-<Callout type="info">Gotify supports `RESOLVENOTIFICATIONS=true`. When enabled, Gotify notification messages are automatically deleted after the container is successfully updated.</Callout>
+<Callout type="info">Gotify supports `RESOLVENOTIFICATIONS=true`. When enabled, Gotify notification messages are automatically deleted after the container is successfully updated. Deleting needs `CLIENTCREDENTIAL` set to a client token (create one under **Clients** in Gotify), because an app token can only send. Without it (or with it empty), Drydock logs a warning at startup and leaves the messages in place.</Callout>
+
+<Callout type="warn">Create the client while signed in as the user that owns the application. Gotify answers `404` to a client of another user, which Drydock treats as an already deleted message, so the message stays and nothing is logged.</Callout>
+
+<Callout type="info">Only the per-container messages of `simple` mode are deleted. Batch and digest messages cover several containers and stay in Gotify.</Callout>
+
+<Callout type="info">Set `URL` to the final address of the Gotify server. A send fails on a `301`, `302` or `303` redirect or when the response has no message id, and a delete follows no redirect at all.</Callout>
 
 ## Examples
 
@@ -40,7 +47,7 @@ The `gotify` trigger lets you send container update notifications via [Gotify](h
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_GOTIFY_LOCAL_URL=http://gotify.localhost
@@ -54,7 +61,7 @@ docker run \
   -e DD_NOTIFICATION_GOTIFY_LOCAL_URL="http://gotify.localhost" \
   -e DD_NOTIFICATION_GOTIFY_LOCAL_TOKEN="your-gotify-app-token" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>

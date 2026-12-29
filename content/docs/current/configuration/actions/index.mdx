@@ -25,11 +25,11 @@ Container actions can be individually toggled with environment variables:
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
-| `DD_SERVER_FEATURE_CONTAINERACTIONS` | ⚪ | Enable start, stop, restart, and update actions | `true`, `false` | `true` |
+| `DD_SERVER_FEATURE_CONTAINERACTIONS` | ⚪ | Enable start, stop, restart, update and rollback actions, and image pruning | `true`, `false` | `true` |
 | `DD_SERVER_FEATURE_DELETE` | ⚪ | Enable container deletion | `true`, `false` | `true` |
 
-<Callout type="info">When a feature flag is disabled, the corresponding buttons are hidden in the UI and the API endpoints return `403 Forbidden`.</Callout>
-<Callout type="info">Who can run these actions depends on their [role](/docs/configuration/authentications/roles). An `operator` can start, stop, restart and update containers. Deleting one needs `admin`. A user with no role configured is `admin`.</Callout>
+<Callout type="info">When a feature flag is disabled, the corresponding buttons are hidden in the UI and the API endpoints return `403 Forbidden`. Turning off `DD_SERVER_FEATURE_CONTAINERACTIONS` also turns off [auto-heal](/docs/configuration/autoheal). It doesn't stop automatic updates from action triggers. To stop those too, set `AUTO=false` on each action or change the update mode in **Settings → General**.</Callout>
+<Callout type="info">Who can run these actions depends on their [role](/docs/configuration/authentications/roles). An `operator` can start, stop, restart and update containers. Deleting one needs `admin`. A user with no role configured is `admin`, and so is anonymous access unless `DD_ANONYMOUS_AUTH_ROLE` is set.</Callout>
 
 ## Trigger configuration aliases
 
@@ -37,8 +37,8 @@ Container updates are executed by the Docker and Docker Compose action triggers.
 
 | Prefix | Status |
 | --- | --- |
-| `DD_ACTION_*` | Current — recommended for action triggers |
-| `DD_NOTIFICATION_*` | Current — recommended for notification triggers |
+| `DD_ACTION_*` | Current, recommended for action triggers |
+| `DD_NOTIFICATION_*` | Current, recommended for notification triggers |
 
 When the same trigger is defined under multiple prefixes, the merge priority is: `DD_NOTIFICATION_*` > `DD_ACTION_*`.
 
@@ -46,20 +46,23 @@ Container labels follow the same pattern: `dd.action.include` / `dd.action.exclu
 
 <Callout type="info">Action triggers (Docker, Docker Compose, Portainer, Command) default to `AUTO=oninclude`, meaning they only auto-update containers that have an explicit `dd.action.include` label matching the trigger name. Notification triggers default to `AUTO=true`.</Callout>
 
-<Callout type="warn">**`dd.action.include` / `dd.action.exclude` are hard blockers.** A container with a non-matching include or an active exclude label rejects both automatic and manual updates — the Update button is locked and the API returns `409` for a manual update request. If you need a container to stay manually updatable while excluded from automatic dispatch, use `AUTO=onauto` with `dd.action.include` (or `dd.action.auto`) instead of relying on the old soft-blocker behavior.</Callout>
+<Callout type="warn">**`dd.action.include` / `dd.action.exclude` are hard blockers.** A container with a non-matching include or an active exclude label rejects both automatic and manual updates. The Update button is locked and the API returns `409` for a manual update request. If you need a container to stay manually updatable while excluded from automatic dispatch, use `AUTO=onauto` with `dd.action.include` (or `dd.action.auto`) instead of relying on the old soft-blocker behavior.</Callout>
 
 See [Triggers](/docs/configuration/triggers) for full trigger configuration reference and the [migration CLI](/docs/configuration/triggers#environment-variable-prefixes) for automated prefix rewriting.
 
 ## Update action
 
-The update action triggers the Docker or Docker Compose trigger for the selected container. It will:
+The update action runs the Docker, Docker Compose or Portainer action for the selected container. It will:
 
-1. Pull the latest image
-2. Backup the current image
-3. Run lifecycle hooks (if configured)
-4. Stop and remove the current container
-5. Create and start the new container
-6. Monitor health (if auto-rollback is enabled)
+1. Pull the new image, then verify and scan it when [security](/docs/configuration/security) is configured
+2. Run the pre-update lifecycle hook (if configured)
+3. Record a backup of the current image
+4. Rename the current container, create the new one under the original name, then stop the old one and start the new one (a stopped container stays stopped)
+5. Check that the new container stays up, then remove the old one. If the check fails, the old container is restored
+6. Run the post-update lifecycle hook (if configured)
+7. Monitor health (if auto-rollback is enabled)
+
+A Portainer action redeploys the stack in place of steps 4 and 5. A Docker action also waits at the [health gate](#health-gate) in step 5. Drydock's own container is updated by [self-update](/docs/configuration/self-update).
 
 See [Lifecycle Hooks](/docs/configuration/hooks) and [Backup & Rollback](/docs/configuration/rollback) for related configuration.
 
@@ -71,33 +74,40 @@ Set `DD_ACTION_DOCKER_<name>_DRYRUN=true` (or the equivalent Docker Compose acti
 - the container Update Status panel names the effective dry-run trigger;
 - **Update now** is relabeled **Preview only** with an explanation of the remaining pull side effect;
 - each prevented replacement is logged at `WARN`; and
-- History records `update-applied-dryrun`, distinct from a completed replacement.
+- History records `update-applied-dryrun`, distinct from a completed replacement;
+- the UI reports that the dry run finished instead of reporting an update; and
+- no `update-applied` notification is sent, and the update stays pending.
 
-<Callout type="warn">Dry-run still pulls the candidate image. It does not stop or replace the running container. Set the action trigger's `DRYRUN=false` and recreate Drydock before expecting updates to be applied.</Callout>
+Docker, Docker Compose and Portainer actions report dry runs this way, including a preview of Drydock's own container or of an update labeled `dd.update.mode=infrastructure`. After a dry run, the action waits an hour before it previews the same update automatically again, in digest mode too. In a batch, dry runs are not counted as updated containers. A Docker Compose preview that finds nothing to preview, for example because the Compose file is missing, fails with an error.
+
+Dry-run mode covers updates and manual rollbacks. A rollback answers `409` when the container's only matching actions are in dry-run mode. Starting, stopping and restarting a container still work, and so do [auto-heal](/docs/configuration/autoheal) and dependency restarts.
+
+<Callout type="warn">Dry-run still pulls the candidate image, and runs the signature check and security gate when you configure them. It doesn't run lifecycle hooks, record a backup or prune images. It doesn't stop or replace the running container, and it doesn't write the Compose file. The log says the hook, backup and prune were skipped. Set the action trigger's `DRYRUN=false` and recreate Drydock before expecting updates to be applied.</Callout>
 
 ## Update concurrency
 
-By default, drydock updates one container at a time per action. Set `DD_UPDATE_CONCURRENCY` to update more containers at once within a fleet-wide update — a scan-triggered digest batch or a manual "Update All" — while still respecting the per-container and per-compose-project locks described under [Global concurrency cap](#global-concurrency-cap) below.
+By default, drydock updates one container at a time per action. Set `DD_UPDATE_CONCURRENCY` to update more containers at once within a fleet-wide update, such as a scan-triggered digest batch or a manual "Update All". The per-container and per-compose-project locks described under [Global concurrency cap](#global-concurrency-cap) below still apply.
 
 | Env var | Required | Description | Default |
 | --- | :---: | --- | --- |
-| `DD_UPDATE_CONCURRENCY` | ⚪ | Max simultaneous update executions per action instance (`docker`, `dockercompose`, `command`) | `1` |
+| `DD_UPDATE_CONCURRENCY` | ⚪ | Max simultaneous update executions per action instance (`docker`, `dockercompose`, `portainer`, `command`) | `1` |
 | `DD_ACTION_<TYPE>_<NAME>_CONCURRENCY` | ⚪ | Per-action override; wins over `DD_UPDATE_CONCURRENCY` for that one action instance | unset (inherits the global value) |
 
 **Semantics:**
 
-- `1` (default) → updates through this action run one at a time — drydock's original behavior.
+- `1` (default) → updates through this action run one at a time, which is drydock's original behavior.
 - `N` (positive integer) → up to N container updates run at once through this action.
-- `0` or a non-integer value → drydock fails fast at startup with a descriptive error.
+- `0` or a non-integer `DD_UPDATE_CONCURRENCY` → not checked at startup. Updates through the action fail with an error naming the variable.
+- `0` or a non-integer `_CONCURRENCY` override → that action doesn't register, and startup logs a warning.
 
-This gate is per action, not per whole update lifecycle: it bounds how many container updates `docker`, `dockercompose`, or `command` run concurrently, regardless of what triggered them — a scan-triggered digest batch, a manual bulk "Update All", a dependency-chain update, or startup recovery. `DD_ACTION_<TYPE>_<NAME>_CONCURRENCY` follows the same `<type>.<name>` shape as any other per-action override, so `DD_ACTION_DOCKERCOMPOSE_BACKUPS_CONCURRENCY` overrides the `dockercompose` action registered as `backups`.
+This gate is per action, not per whole update lifecycle: it bounds how many container updates `docker`, `dockercompose`, `portainer`, or `command` run concurrently. That holds whether they came from a scan-triggered digest batch, a manual bulk "Update All", a dependency-chain update, or startup recovery. `DD_ACTION_<TYPE>_<NAME>_CONCURRENCY` follows the same `<type>.<name>` shape as any other per-action override, so `DD_ACTION_DOCKERCOMPOSE_BACKUPS_CONCURRENCY` overrides the `dockercompose` action registered as `backups`.
 
 <Callout type="info">`DD_UPDATE_CONCURRENCY` and `DD_UPDATE_MAX_CONCURRENT` (below) are independent gates layered on top of each other; the effective concurrency is whichever is tighter. `DD_UPDATE_CONCURRENCY` bounds one action's own concurrent executions. `DD_UPDATE_MAX_CONCURRENT` bounds the whole controller's simultaneous update lifecycles, across every action.</Callout>
 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     environment:
       # Update up to 4 containers at once through the docker action.
       - DD_UPDATE_CONCURRENCY=4
@@ -107,7 +117,7 @@ services:
 
 ### Compose-file-once ordering
 
-Docker Compose groups the containers in one update request by compose file before applying the concurrency limit: `DD_UPDATE_CONCURRENCY` (or its override) bounds how many *compose files* update at once, not how many containers within a shared file update at once. Every container backed by the same compose file still updates through one `docker compose up` invocation, in the same order it always has.
+Docker Compose groups the containers in one update request by compose file before applying the concurrency limit: `DD_UPDATE_CONCURRENCY` (or its override) bounds how many *compose files* update at once, not how many containers within a shared file update at once. Containers that share a compose file are still updated one after another, as a single unit. Drydock does this through the Docker Engine API and doesn't run `docker compose`.
 
 ### Fleet update progress in the UI
 
@@ -117,10 +127,10 @@ While a fleet-wide update batch (two or more containers) is in flight, the conta
 
 Two layers of serialization always apply, regardless of the `DD_UPDATE_CONCURRENCY` setting above:
 
-- **Per-container lock** — prevents the same container from being updated twice in parallel.
-- **Per-compose-project lock** — serializes services within the same compose stack so `docker compose up` orchestration is safe.
+- **Per-container lock** prevents the same container from being updated twice in parallel.
+- **Per-compose-project lock** stops two services in one compose stack from being recreated at the same time.
 
-If you need a broader limit — for example, to stay inside Docker Hub pull-rate budgets or to keep host restart load predictable — set `DD_UPDATE_MAX_CONCURRENT`:
+If you need a broader limit, for example to stay inside Docker Hub pull-rate budgets or to keep host restart load predictable, set `DD_UPDATE_MAX_CONCURRENT`:
 
 | Env var | Required | Description | Default |
 | --- | :---: | --- | --- |
@@ -133,18 +143,18 @@ If you need a broader limit — for example, to stay inside Docker Hub pull-rate
 - `N` (positive integer) → at most N update lifecycles run concurrently.
 - Negative or non-integer values → drydock fails fast at startup with a descriptive error.
 
-The global cap layers on top of the per-container and per-compose-project locks — it does not replace them. A compose stack already serializes its own members via the per-project lock; the global cap is an additional gate that limits how many stacks (or bare containers) can update at the same time.
+The global cap layers on top of the per-container and per-compose-project locks. It does not replace them. A compose stack already serializes its own members via the per-project lock; the global cap is an additional gate that limits how many stacks (or bare containers) can update at the same time.
 
 Operations waiting on the global cap remain in `queued` status, which the UI already renders correctly as the Queued → Updating → Updated progression.
 
-**Scope:** per controller instance. Distributed agent hosts have independent counters by design — there is no cross-host coordination.
+**Scope:** per controller instance. Distributed agent hosts have independent counters by design. There is no cross-host coordination.
 
-<Callout type="info">Self-update operations (`drydock` updating itself) bypass the global semaphore, but first wait for already-admitted update lifecycles to drain through a fair exclusive gate. Once admitted, the self-update blocks new container update lifecycles in the outgoing controller until it restarts. Infrastructure-mode updates keep their global-cap bypass without taking the exclusive gate.</Callout>
+<Callout type="info">Self-update operations (`drydock` updating itself) and infrastructure-mode updates bypass the global semaphore, but first wait for already-admitted update lifecycles to drain through a fair exclusive gate. Once admitted, they block new container update lifecycles in the controller while they run. A self-update keeps them blocked until the outgoing controller restarts.</Callout>
 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     environment:
       # Allow at most 3 container updates to run simultaneously.
       - DD_UPDATE_MAX_CONCURRENT=3
@@ -173,6 +183,24 @@ By default an update's image is pulled when the update runs. With `PRELOAD` set 
 - Containers excluded with `dd.action.exclude`, locally built images, containers without a Docker watcher and agent containers are never preloaded from the controller. An agent preloads on its own host when its own action sets `PRELOAD`; that state is not reported back to the controller.
 - Preload state is kept in memory, so it resets on restart. The container API reports it as `imagePreload` with `status` (`pending`, `done` or `failed`), `image`, `digest` and `updatedAt`. No `imagePreload` means none.
 
+## Health gate
+
+When a Docker action updates a running container and the new container has a healthcheck, it waits for `healthy` before it removes the old one. The new container decides whether there's a wait. Drydock reads it after creating it, so a `HEALTHCHECK` that the new image adds is waited on, even if the old one had none, and a healthcheck the new image drops isn't waited on. A healthcheck you set on the container yourself is carried over, and a disabled one counts as none. If Drydock can't read the new container's configuration, the old container's healthcheck decides. Docker Compose and Portainer actions have no update-time health gate.
+
+## Containers that share a namespace or volumes
+
+When a Docker or Docker Compose action replaces a running container, it also recreates the containers that use its network, PID or IPC namespace (`network_mode`, `pid` or `ipc` set to `container:<name>` or `service:<name>`) or its volumes (`volumes_from`), so they follow the new container. They keep the image they were running. A container with `AutoRemove` set can't be recreated this way, so Drydock reports it for you to recreate.
+
+A container that's still running when Drydock gets to it is started again, and so is a PID sharer that stopped along with the old container, or with another container Drydock replaced. One that stopped for another reason, such as you stopping it during the health gate, stays stopped, and a running container that shares its namespace is left alone and named.
+
+When an update fails and Drydock starts the old container again, it restarts the containers that share its network, PID or IPC namespace and are still running, plus the PID sharers that stopped along with it, or with another container Drydock restarted, so they rejoin it. Containers that only use its volumes aren't restarted. Any container Drydock can't recreate or restart is logged and recorded on the update. A container Drydock recognizes as itself, or as another Drydock or agent, is left alone and named for you to handle, because stopping it could cut the update short.
+
+If Drydock itself restarts in the middle of an update, it no longer knows what was running. It names any PID sharer it finds exited with code 137 and leaves it stopped for you to start. The same can happen without a restart when a replacement exits by itself before auto-rollback has read which containers were running. Stopping or restarting a container yourself doesn't restart the containers that share its namespace.
+
+If a Drydock container uses `pid: container:<name>` or `service:<name>`, stopping that container would kill Drydock. A Docker or Docker Compose update, a manual rollback and an auto-rollback of it are refused before anything changes on the host, so update it by hand or remove `pid:` from Drydock. The check needs Drydock to be able to list and inspect containers. If Docker or a socket proxy rejects one of those reads, Drydock logs a warning and goes on, so it can't protect itself there. If a read gets no answer in time, Drydock refuses. Sharing only the network or IPC namespace is fine, and so is Drydock's own self update. The Stop and Restart actions, dependency restarts and auto-heal aren't checked.
+
+Auto-rollback doesn't blame a version for its owner's downtime. When a monitored container fails while a container it joins (`network_mode`, `pid` or `ipc`) is down, gone or was started after it, Drydock keeps watching and doesn't roll back. A manual rollback is refused while that container is down or gone.
+
 ## Health-gate SSE heartbeat
 
 When drydock waits for a new container to pass its health gate (images with long healthcheck intervals, like vaultwarden's 60 s check), the UI receives no SSE events between the `health-gate` phase (start of wait) and `health-gate-passed` (end of wait). The health-gate heartbeat fixes this by re-emitting the same `health-gate` phase event at a configurable interval, keeping the UI informed in near-real-time without relying on REST reconciliation.
@@ -188,20 +216,52 @@ When drydock waits for a new container to pass its health gate (images with long
 - Positive integer ≥ 1000 → emit a heartbeat every N milliseconds.
 - Values below 1000 or non-integer values → drydock fails fast at startup with a descriptive error.
 
-Heartbeats re-emit `phase: 'health-gate'` (the same phase already displayed by the UI) — they do not introduce a new phase and cannot regress phase rank. The heartbeat stops immediately when the health gate resolves (success, timeout, or unhealthy), so it cannot race the terminal `health-gate-passed` event.
+Heartbeats re-emit `phase: 'health-gate'` (the same phase already displayed by the UI). They do not introduce a new phase and cannot regress phase rank. The heartbeat stops immediately when the health gate resolves (success, timeout, or unhealthy), so it cannot race the terminal `health-gate-passed` event.
 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     environment:
       # Emit a health-gate heartbeat every 5 seconds.
       - DD_UPDATE_HEALTH_GATE_HEARTBEAT_MS=5000
 ```
 
+## A Docker API that stops answering
+
+Drydock gives the Docker reads it makes during an update 30 seconds to answer. If the daemon or socket proxy stays silent on one the update needs before the old container is touched, the update fails, the old container keeps running and you can run it again. A pre-update hook, backup or image pruning may already have run by then. Reads it can do without, such as the image listing used for pruning, are skipped with a warning.
+
+Later in the update a short stall shouldn't undo a healthy replacement, so Drydock asks again:
+
+- The health gate keeps polling. An unanswered inspect counts as no answer yet, and the gate fails when its own time runs out, which can be up to 30 seconds late.
+- The [post-start liveness check](#post-start-liveness-check) tries the inspect three times, then treats it like any other failed inspect.
+- Docker Compose gives the image check on the new container and the inspects around a `post_start` hook one retry. With no answer, the image check restores the previous container and the hook is reported as failed.
+- The health or liveness watch after an update logs the unanswered inspect and polls again.
+
+Drydock puts no time limit on creating, starting, stopping, renaming or removing a container. Exporting a locally built image for scanning fails as a scan error if the engine sends nothing for 2 minutes.
+
 ## Post-start liveness check
 
-After Docker's `start()` call returns, the new container has been launched but may still exit immediately (bad command, broken entrypoint, missing dependency). For images without a configured `HEALTHCHECK`, the existing health gate is skipped — meaning an immediate exit-on-launch was being silently treated as a successful update. The post-start liveness check closes this gap: drydock sleeps a brief grace period after start, then re-inspects the container. If the container is no longer running, the update is treated as a failure and the existing rollback machinery takes over.
+After Docker's `start()` call returns, the new container has been launched but may still exit immediately (bad command, broken entrypoint, missing dependency). Drydock waits a short grace period after start and then inspects the container again. If it is no longer running, the update fails and the existing rollback takes over.
+
+The check applies to Docker and Docker Compose updates, Portainer redeploys and self-updates (including `dd.update.mode=infrastructure` containers).
+
+A container that has to be restored after a failed update gets the same check. If the restored container doesn't stay up either, the rollback is reported as failed. This also covers automatic rollback, and an update that was interrupted by a Drydock restart is checked before the previous container is removed.
+
+A restart policy can hide a crash, because Docker reports a restarting container as running. When the container is restarting or has already restarted, Drydock waits again (the grace period, and at least 5 seconds) and fails the update only if the container is down, still restarting or has restarted again. A container that exits once on first start and then stays up still counts as updated.
+
+### `post_start` hooks after a restart
+
+If Drydock restarts during a Compose update, [restart recovery](/docs/configuration/self-update#restart-recovery) reads the compose files again and runs the service's `post_start` hooks:
+
+- on a new container it keeps, unless they're recorded as already run
+- on the old container it restores, once that container is running again
+
+Recovery waits up to 60 seconds in total to read a service's hooks and run them, because the API starts after it. Hooks still running then are left to finish, the operation's last error says so, and the update isn't failed for it.
+
+Drydock records that the hooks ran after all of them succeed on the new container. If the restart lands between a hook finishing and that record, the hook runs again, so write hooks that are safe to run twice.
+
+A hook that fails on the new container fails the update and leaves that container running. A hook that fails on the restored container is only logged. If the compose files can't be read, recovery carries on, logs a warning and notes it in the operation's last error. No hooks run for a container that was stopped before the update, or in dry-run mode.
 
 | Env var | Required | Description | Default |
 | --- | :---: | --- | --- |
@@ -214,12 +274,20 @@ After Docker's `start()` call returns, the new container has been launched but m
 - Positive integer ≥ 100 → wait this many milliseconds, then re-inspect.
 - Values between 1 and 99 (inclusive) → drydock fails fast at startup with a descriptive error (minimum enforced to prevent accidental near-zero values that would be indistinguishable from `0`).
 
-The check is conservative: inspect failures are warned-and-tolerated (Drydock cannot prove the container died) and the check only converts a "definitively exited" state into a failure. Containers that pass the grace window continue to the health gate as normal.
+A "no such container" answer for the new container fails the update. The container is gone, as an `--rm` (`AutoRemove`) one is as soon as it exits. Any other failed inspect is logged and tolerated, since Drydock can't prove the container died, and fields the Docker API leaves out (some proxies and Podman) are ignored.
+
+Docker deletes an `AutoRemove` container when it stops, so the previous one is gone by the time an update fails. The Docker and Docker Compose actions create it again from the configuration they read before the update. That configuration is only held in memory. If Drydock restarts after the old container stopped, it can't be created again.
+
+Containers that pass the check continue to the health gate as normal. Differences by action:
+
+- **Docker Compose** restores the previous container when the check fails. `post_start` hooks run right after start, before the check, and run again on a restored container. Containers that borrow the service's network, PID or IPC namespace or volumes are pointed at the restored container. Services that were stopped stay stopped and aren't checked. There's no health gate on this path. Every service that is recreated adds the grace period to the update. The containers that share its namespace or volumes are watched side by side, so they add it once, or once per step when one borrows from another.
+- **Portainer** lists the service again after the grace period and expects the same containers to still be running. It reads restart counts when the Docker API allows inspect. If the containers changed or restarted it keeps waiting until `REDEPLOYTIMEOUT`, then restores the previous stack. The waits end at that timeout, and a listing that fails is retried until then. A redeploy picked up again after a Drydock restart is checked the same way.
+- **Self-update** checks containers without a `HEALTHCHECK` before it removes the old one. There a failed inspect is retried, and if it keeps failing the old container is restored. The grace period is capped at a quarter of the helper completion timeout, and the check stops early enough to leave time for the rollback. The helper for an infrastructure container runs the same image as the Drydock that starts it, even if the tag has moved since.
 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     environment:
       # Extend grace period to 5 seconds for slow-starting containers.
       - DD_UPDATE_POST_START_LIVENESS_GRACE_MS=5000
@@ -241,12 +309,12 @@ This returns the proposed changes without executing them. Preview failures use s
 
 All container actions are tracked via Prometheus counters. See [Monitoring](/docs/monitoring) for details.
 
-## Example — disable all actions
+## Disable all actions {#example--disable-all-actions}
 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     environment:
       - DD_SERVER_FEATURE_CONTAINERACTIONS=false
       - DD_SERVER_FEATURE_DELETE=false

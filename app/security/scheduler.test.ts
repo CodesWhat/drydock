@@ -25,6 +25,7 @@ const mockEmitSecurityAlert = vi.hoisted(() => vi.fn(async () => {}));
 const mockEmitSecurityScanCycleComplete = vi.hoisted(() => vi.fn(async () => {}));
 const mockScanFastLaneCandidates = vi.hoisted(() => vi.fn(async () => 0));
 const mockResetFastLaneCandidateAttempts = vi.hoisted(() => vi.fn());
+const mockReapStaleScanInputs = vi.hoisted(() => vi.fn());
 
 vi.mock('../configuration/index.js', () => ({
   getSecurityConfiguration: mockGetSecurityConfiguration,
@@ -60,6 +61,8 @@ vi.mock('../api/container/shared.js', async (importOriginal) => ({
   resolveCurrentImageScanTarget: (
     await importOriginal<typeof import('../api/container/shared.js')>()
   ).resolveCurrentImageScanTarget,
+  getUnpinnedScanSkipReason: (await importOriginal<typeof import('../api/container/shared.js')>())
+    .getUnpinnedScanSkipReason,
   resolveContainerImageFullName: (...args: unknown[]) => mockResolveContainerImageFullName(...args),
   resolveContainerRegistryAuth: (...args: unknown[]) => mockResolveContainerRegistryAuth(...args),
 }));
@@ -90,6 +93,10 @@ vi.mock('./fast-lane-candidates.js', () => ({
 
 vi.mock('./runtime.js', () => ({
   getTrivyDatabaseStatus: (...args: unknown[]) => mockGetTrivyDatabaseStatus(...args),
+}));
+
+vi.mock('./scan-input-reaper.js', () => ({
+  reapStaleScanInputs: (...args: unknown[]) => mockReapStaleScanInputs(...args),
 }));
 
 vi.mock('../event/index.js', () => ({
@@ -388,6 +395,27 @@ describe('runScheduledScans', () => {
     await runScheduledScans();
 
     expect(mockGetSecurityConfiguration).toHaveBeenCalledTimes(1);
+  });
+
+  test('removes leftover scan-input volumes at the start of each scan cycle', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+    await runScheduledScans();
+
+    expect(mockReapStaleScanInputs).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not look for leftover scan-input volumes when the scanner is disabled', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      enabled: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockReapStaleScanInputs).not.toHaveBeenCalled();
   });
 
   test('should read containers from raw store API for scheduled scans', async () => {
@@ -728,7 +756,7 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).toHaveBeenCalledTimes(3);
   });
 
-  test('should query trivy db status once and pass it to each digest scan', async () => {
+  test('should read the trivy db status for each digest scan', async () => {
     const container1 = createContainer({ id: 'c1' });
     const container2 = createContainer({
       id: 'c2',
@@ -747,7 +775,7 @@ describe('runScheduledScans', () => {
 
     await runScheduledScans();
 
-    expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledTimes(2);
     expect(mockScanImageWithDedup).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -959,6 +987,96 @@ describe('runScheduledScans', () => {
         id: 'c1',
         security: expect.objectContaining({ scan: errorScan }),
       }),
+    );
+  });
+
+  test('should not keep a stored scan of another image digest when the scheduled scan fails', async () => {
+    const previousScan = createScanResult({
+      status: 'blocked',
+      scannedAt: new Date().toISOString(),
+      imageDigest: `sha256:${'0'.repeat(64)}`,
+    });
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1', security: { scan: previousScan } }),
+    ]);
+    const errorScan = createScanResult({
+      status: 'error',
+      imageDigest: `sha256:${'1'.repeat(64)}`,
+      error: 'trivy timeout',
+    });
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: errorScan, fromCache: false });
+
+    await runScheduledScans();
+
+    expect(mockUpdateContainer.mock.calls.at(-1)?.[0].security.scan).toEqual(errorScan);
+  });
+
+  test.each([false, true])(
+    'should count every replica of a failed scan as failed, not scanned (cached: %s)',
+    async (fromCache) => {
+      mockGetContainers.mockReturnValue([
+        createContainer({ id: 'c1' }),
+        createContainer({ id: 'c2', name: 'nginx-replica' }),
+      ]);
+      mockScanImageWithDedup.mockResolvedValue({
+        scanResult: createScanResult({
+          status: 'error',
+          summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+          error: 'database download failed',
+        }),
+        fromCache,
+      });
+
+      await runScheduledScans();
+
+      expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+        expect.objectContaining({ scannedCount: 0, failedCount: 2, alertCount: 0 }),
+      );
+      expect(mockLogInfo).toHaveBeenCalledWith(
+        'Scheduled scan complete: 1 digests, 0 cached, 0 scanned fresh, 1 errors, 0 aborted, 0 skipped, 0 alerts emitted',
+      );
+    },
+  );
+
+  test('should count scanned containers, not digests', async () => {
+    mockGetContainers.mockReturnValue([
+      createContainer({ id: 'c1' }),
+      createContainer({ id: 'c2', name: 'nginx-replica' }),
+    ]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult(),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ scannedCount: 2, failedCount: 0 }),
+    );
+  });
+
+  test('should count a blocked scan with a partial scanner error as scanned', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockResolvedValue({
+      scanResult: createScanResult({ status: 'blocked', error: 'Grype: timeout' }),
+      fromCache: false,
+    });
+
+    await runScheduledScans();
+
+    expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ scannedCount: 1, failedCount: 0 }),
+    );
+  });
+
+  test('should count the containers of a thrown scan as failed', async () => {
+    mockGetContainers.mockReturnValue([createContainer()]);
+    mockScanImageWithDedup.mockRejectedValue(new Error('scan exploded'));
+
+    await runScheduledScans();
+
+    expect(mockEmitSecurityScanCycleComplete).toHaveBeenCalledWith(
+      expect.objectContaining({ scannedCount: 0, failedCount: 1 }),
     );
   });
 
@@ -1684,6 +1802,8 @@ describe('runScheduledScans', () => {
         auth: { username: 'user', password: 'pass' },
         digest: 'sha256:6ca13d52ca70c883e0f0bb101e425a89e8624de51db2d2392593af6a84118090',
         trivyDbUpdatedAt: '2026-03-04T02:55:00.000Z',
+        // Scheduled scans wait behind update-gate and manual scans.
+        background: true,
       }),
       86400000,
     );
@@ -2202,27 +2322,40 @@ describe('runScheduledScans', () => {
     expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
   });
 
-  test('should discard a scan of a tag-resolved image that cannot be bound to the running image', async () => {
-    // The registry omitted Docker-Content-Digest, so digest.value is the tag and the scan
-    // resolved the mutable tag. Its findings may describe a newer image than the running one.
+  test('should skip a tag-resolved image that cannot be bound to the running image before scanning', async () => {
+    // The registry omitted Docker-Content-Digest, so digest.value is the tag. A scan would
+    // resolve the mutable tag and be discarded, so the container is skipped up front.
     const tagOnly = createContainer({
       id: 'c1',
       image: { ...createContainer().image, digest: { watch: true, value: 'latest' } },
     });
     mockGetContainers.mockReturnValue([tagOnly]);
     mockGetContainerRaw.mockReturnValue(tagOnly);
-    mockScanImageWithDedup.mockResolvedValue({
-      scanResult: createScanResult({
-        summary: { unknown: 0, low: 0, medium: 0, high: 2, critical: 0 },
-      }),
-      fromCache: false,
-    });
 
     await runScheduledScans();
 
+    expect(mockScanImageWithDedup).not.toHaveBeenCalled();
+    expect(mockBroadcastScanStarted).not.toHaveBeenCalled();
     expect(mockUpdateContainer).not.toHaveBeenCalled();
     expect(mockEmitSecurityAlert).not.toHaveBeenCalled();
-    expect(mockBroadcastScanCompleted).toHaveBeenCalledWith('c1', 'passed');
+    expect(mockLogDebug).toHaveBeenCalledWith(expect.stringContaining('image-not-pinned'));
+    expect(mockLogDebug).toHaveBeenCalledWith(expect.stringContaining('c1'));
+  });
+
+  test('should scan the pinned containers and skip the unpinned one in a mixed batch', async () => {
+    const pinned = createContainer({ id: 'c1' });
+    const tagOnly = createContainer({
+      id: 'c2',
+      image: { ...createContainer().image, digest: { watch: true, value: 'latest' } },
+    });
+    mockGetContainers.mockReturnValue([pinned, tagOnly]);
+    mockScanImageWithDedup.mockResolvedValue({ scanResult: createScanResult(), fromCache: false });
+
+    await runScheduledScans();
+
+    expect(mockScanImageWithDedup).toHaveBeenCalledTimes(1);
+    expect(mockBroadcastScanStarted).toHaveBeenCalledWith('c1');
+    expect(mockBroadcastScanStarted).not.toHaveBeenCalledWith('c2');
   });
 
   test('scans each distinct pinned digest separately when containers share a tag-valued digest', async () => {

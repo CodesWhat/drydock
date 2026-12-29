@@ -13,6 +13,7 @@ import type { ImageSummaryWithVulns } from '@/composables/useVulnerabilities';
 function makeSummary(overrides: Partial<ImageSummaryWithVulns> = {}): ImageSummaryWithVulns {
   return {
     image: 'ghcr.io/acme/web',
+    label: 'ghcr.io/acme/web',
     critical: 1,
     high: 0,
     medium: 0,

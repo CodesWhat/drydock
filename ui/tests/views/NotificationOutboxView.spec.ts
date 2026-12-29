@@ -620,6 +620,8 @@ describe('NotificationOutboxView', () => {
       const wrapper = await mountView();
 
       expect(wrapper.text()).toContain('Failed to load outbox: Service Unavailable');
+      expect(wrapper.find('[data-test="queue-retry"]').exists()).toBe(true);
+      expect(wrapper.find('.data-table').exists()).toBe(false);
     });
 
     it('clears the error after a successful reload', async () => {

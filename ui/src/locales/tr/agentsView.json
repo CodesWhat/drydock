@@ -10,6 +10,7 @@
       "filterPlaceholder": "Ada göre filtrele...",
       "clearFilter": "Temizle",
       "emptyFiltered": "Filtrelerinizle eşleşen aracı yok",
+      "emptyUnfiltered": "Henüz yapılandırılmış aracı yok",
       "loadError": "Aracılar yüklenemedi",
       "status": {
         "connected": "Bağlı",
@@ -66,7 +67,6 @@
         "emptyMessage": "Mevcut filtreler için günlük girişi bulunamadı.",
         "lastFetched": "Son getirilen: {time}",
         "entries": "{count} girişleri",
-        "statusLive": "Canlı",
         "statusOffline": "Çevrimdışı",
         "loadError": "Aracı günlükleri yüklenemedi"
       },

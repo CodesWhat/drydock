@@ -130,6 +130,7 @@ function expectedBaseEnv(operationId: string) {
     `DD_SELF_UPDATE_START_TIMEOUT_MS=${SELF_UPDATE_START_TIMEOUT_MS}`,
     `DD_SELF_UPDATE_HEALTH_TIMEOUT_MS=${SELF_UPDATE_HEALTH_TIMEOUT_MS}`,
     `DD_SELF_UPDATE_POLL_INTERVAL_MS=${SELF_UPDATE_POLL_INTERVAL_MS}`,
+    'DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS=2000',
   ];
 }
 
@@ -274,12 +275,40 @@ describe('SelfUpdateTransitionShared mutation pins', () => {
       return (context.dockerApi.createContainer as ReturnType<typeof vi.fn>).mock.calls[0][0].Env;
     }
 
+    // The restart-supervised helper learns its own name so it can inspect itself and, once
+    // settled, remove itself (Docker refuses AutoRemove with a restart policy).
+    function helperNameEnv(context: ReturnType<typeof createContext>): string {
+      const { name } = (context.dockerApi.createContainer as ReturnType<typeof vi.fn>).mock
+        .calls[0][0] as Spec;
+      return `DD_SELF_UPDATE_HELPER_NAME=${name}`;
+    }
+
     test('passes exactly the base environment when the parent has no env list', async () => {
       const context = createContext({ helper: { inspect: runningInspect() } });
 
       await run(createDependencies(context), context);
 
-      expect(capturedEnv(context)).toEqual(expectedBaseEnv('op-1'));
+      expect(capturedEnv(context)).toEqual([...expectedBaseEnv('op-1'), helperNameEnv(context)]);
+    });
+
+    test('observer mode helper carries no helper name, it is removed by AutoRemove', async () => {
+      const context = createContext();
+
+      await run(observerDependencies(context), context);
+
+      expect(
+        capturedEnv(context).some((entry) => entry.startsWith('DD_SELF_UPDATE_HELPER_NAME=')),
+      ).toBe(false);
+    });
+
+    test('observer mode helper gets only self-update settings', async () => {
+      const context = createContext();
+
+      await run(observerDependencies(context), context);
+
+      expect(
+        capturedEnv(context).filter((entry) => !/^DD_SELF_UPDATE_[A-Z_]+=/u.test(entry)),
+      ).toEqual([]);
     });
 
     test.each([
@@ -294,7 +323,7 @@ describe('SelfUpdateTransitionShared mutation pins', () => {
 
       await run(createDependencies(context), context);
 
-      expect(capturedEnv(context)).toEqual(expectedBaseEnv('op-1'));
+      expect(capturedEnv(context)).toEqual([...expectedBaseEnv('op-1'), helperNameEnv(context)]);
     });
 
     test('forwards the root pair after the base environment', async () => {
@@ -309,6 +338,7 @@ describe('SelfUpdateTransitionShared mutation pins', () => {
         ...expectedBaseEnv('op-1'),
         'DD_RUN_AS_ROOT=true',
         'DD_ALLOW_INSECURE_ROOT=true',
+        helperNameEnv(context),
       ]);
     });
 

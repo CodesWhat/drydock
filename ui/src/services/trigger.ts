@@ -87,18 +87,18 @@ function getTriggerProviderLabel(type: string) {
 }
 
 const TRIGGER_TYPE_BADGE_TINTS: Record<string, { bg: string; text: string }> = {
-  slack: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
-  discord: { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)' },
-  smtp: { bg: 'var(--dd-success-muted)', text: 'var(--dd-success)' },
-  http: { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' },
-  telegram: { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary)' },
-  mqtt: { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)' },
-  docker: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
-  dockercompose: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' },
+  slack: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)' },
+  discord: { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt-text)' },
+  smtp: { bg: 'var(--dd-success-muted)', text: 'var(--dd-success-text)' },
+  http: { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)' },
+  telegram: { bg: 'var(--dd-primary-muted)', text: 'var(--dd-primary-text)' },
+  mqtt: { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution-text)' },
+  docker: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)' },
+  dockercompose: { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)' },
 };
 const NEUTRAL_TRIGGER_TYPE_BADGE_TINT = {
   bg: 'var(--dd-neutral-muted)',
-  text: 'var(--dd-neutral)',
+  text: 'var(--dd-neutral-text)',
 };
 
 function getTriggerTypeBadge(type: string): { bg: string; text: string; label: string } {

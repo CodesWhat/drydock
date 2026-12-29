@@ -8,7 +8,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 **Before using these tags**, verify that [v1.8.2](https://github.com/CodesWhat/drydock/releases/tag/v1.8.2) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).
 
-<Callout type="warn">**These versioned examples pin the latest stable release (v1.8.2), `codeswhat/drydock:1.8.2`.** It includes the v1.8.1 security fixes and ignores registry lookup labels baked into container images. If you set `DD_EXPERIMENTAL_PORTWING=false` as a workaround on 1.8.0, you can remove it after upgrading. The [v1.7 docs](/docs/v1.7/quickstart) remain available for migration reference. Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
+<Callout type="warn">**These versioned examples pin the latest v1.8 release, `codeswhat/drydock:1.8.2`.** It includes the v1.8.1 security fixes and ignores registry lookup labels baked into container images. If you set `DD_EXPERIMENTAL_PORTWING=false` as a workaround on 1.8.0, you can remove it after upgrading. The [v1.7 docs](/docs/v1.7/quickstart) remain available for migration reference. Stop Drydock and back up the complete store directory before upgrading: first startup imports JSON into SQLite. Downgrading requires restoring the pre-upgrade snapshot and cannot carry back changes made only in SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json).</Callout>
 
 ## Run the Docker image
 
@@ -120,14 +120,14 @@ Release tags use the same channel names in every registry:
 | `1.8.2` | Immutable exact GA release, promoted unchanged from `1.8.2-rc.2` |
 | `1.8.1` | Immutable exact GA release, promoted unchanged from `1.8.1-rc.1`; best for reproducible deployments |
 | `1.8.0` | Earlier immutable GA release, superseded by the 1.8.1 security maintenance release |
-| `1.8` | Rolling stable minor channel for the current stable line; resolves to `1.8.2`; published only for GA releases |
+| `1.8` | Rolling channel for the v1.8 line; resolves to `1.8.2`; published only for GA releases |
 | `1.7.1` | Immutable exact GA release, promoted unchanged from `1.7.1-rc.7`; final release of the previous stable line |
 | `1.7.0` | Earlier immutable GA release, superseded by the 1.7.1 security maintenance release |
 | `1.7` | Rolling channel for the previous stable line; resolves to `1.7.1`; published only for GA releases |
 | `1.6.1` | Immutable exact GA release; final release of the frozen previous stable line |
 | `1.6` | Rolling channel for the frozen previous stable line; it no longer moves |
-| `1` | Rolling stable major channel; resolves to `1.8.2`; published only for GA releases |
-| `latest` | Newest GA release; resolves to `1.8.2` and never points at a prerelease |
+| `1` | Rolling stable major channel; follows the newest 1.x GA release, which is now past v1.8 |
+| `latest` | Newest GA release, now past v1.8; never points at a prerelease. Use `1.8` or `1.8.2` to stay on v1.8 |
 
 Use the exact version tag when reporting a regression. The 1.8.2 GA image retains the `1.8.2-rc.2` build identity because promotion reuses the tested image. Use `1.8-rc` only when you intentionally want each candidate cut without editing your Compose file.
 

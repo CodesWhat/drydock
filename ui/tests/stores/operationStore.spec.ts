@@ -81,6 +81,75 @@ describe('useOperationStore', () => {
     });
   });
 
+  it('keeps the dry-run and staged phases from terminal events', () => {
+    const operations = useOperationStore();
+    operations.start();
+    const stream = useEventStreamStore();
+
+    stream.publish('update-applied', {
+      operationId: 'op-dry',
+      containerId: 'c1',
+      containerName: 'web',
+      phase: 'dryrun',
+    });
+    stream.publish('batch-update-completed', {
+      batchId: 'batch-1',
+      total: 2,
+      succeeded: 2,
+      failed: 0,
+      staged: 1,
+      items: [
+        {
+          operationId: 'op-staged',
+          containerId: 'c2',
+          containerName: 'api',
+          status: 'succeeded',
+          phase: 'staged',
+        },
+        {
+          operationId: 'op-old-agent',
+          containerId: 'c3',
+          containerName: 'db',
+          status: 'succeeded',
+          phase: 'something-else',
+        },
+      ],
+    });
+
+    expect(operations.byId['op-dry']).toMatchObject({ status: 'succeeded', phase: 'dryrun' });
+    expect(operations.byId['op-staged']).toMatchObject({ status: 'succeeded', phase: 'staged' });
+    expect(operations.byId['op-old-agent']).toMatchObject({ phase: 'succeeded' });
+    operations.stop();
+  });
+
+  it.each(['dryrun', 'staged'] as const)(
+    'keeps a known %s phase when a batch summary omits it',
+    (phase) => {
+      const operations = useOperationStore();
+      operations.start();
+      operations.applyOperationChanged({
+        operationId: 'op-old',
+        containerId: 'c1',
+        containerName: 'web',
+        status: 'succeeded',
+        phase,
+      });
+
+      useEventStreamStore().publish('batch-update-completed', {
+        batchId: 'batch-1',
+        total: 1,
+        succeeded: 1,
+        failed: 0,
+        items: [
+          { operationId: 'op-old', containerId: 'c1', containerName: 'web', status: 'succeeded' },
+        ],
+      });
+
+      expect(operations.byId['op-old']).toMatchObject({ status: 'succeeded', phase });
+      operations.stop();
+    },
+  );
+
   it('looks up active operations by container id without scanning all operations', () => {
     const operations = useOperationStore();
     operations.applyOperationChanged({
@@ -146,6 +215,42 @@ describe('useOperationStore', () => {
       active: 0,
       activeContainerNames: [],
     });
+  });
+
+  it('leaves the display batch counters to the view across update and batch completion events', () => {
+    const operations = useOperationStore();
+    operations.start();
+    operations.captureDisplayBatch('stack-a', 2);
+    const stream = useEventStreamStore();
+
+    stream.publish('update-applied', {
+      operationId: 'op-1',
+      containerId: 'c1',
+      containerName: 'web',
+      batchId: 'batch-1',
+      timestamp: '2026-04-29T12:00:00.000Z',
+    });
+    stream.publish('batch-update-completed', {
+      batchId: 'batch-1',
+      total: 2,
+      succeeded: 1,
+      failed: 1,
+      durationMs: 1_000,
+      timestamp: '2026-04-29T12:00:01.000Z',
+      items: [
+        { operationId: 'op-1', containerId: 'c1', containerName: 'web', status: 'succeeded' },
+        { operationId: 'op-2', containerId: 'c2', containerName: 'api', status: 'failed' },
+      ],
+    });
+
+    // Only the view ticks these, from per-container events, so nothing here may move them.
+    expect(operations.getDisplayBatch('stack-a')).toMatchObject({
+      frozenTotal: 2,
+      succeededCount: 0,
+      failedCount: 0,
+    });
+    expect(operations.batchSummaries['batch-1']).toMatchObject({ succeeded: 1, failed: 1 });
+    operations.stop();
   });
 
   it('uses captured display batches as the live group progress source', () => {
@@ -822,5 +927,45 @@ describe('getActiveBatchProgress', () => {
       'batch-a',
       'batch-b',
     ]);
+  });
+});
+
+describe('replacement container IDs', () => {
+  const changed = { operationId: 'op-1', containerId: 'c1', containerName: 'web' };
+  beforeEach(() => setActivePinia(createPinia()));
+
+  it('keeps a known replacement ID when a later event omits it', () => {
+    const store = useOperationStore();
+    store.applyOperationChanged({ ...changed, status: 'in-progress', newContainerId: 'c2' });
+    store.applyOperationChanged({ ...changed, status: 'succeeded' });
+    expect(store.byId['op-1'].newContainerId).toBe('c2');
+  });
+
+  it('records the replacement ID from an update-applied event', () => {
+    const store = useOperationStore();
+    store.start();
+    useEventStreamStore().publish('update-applied', { ...changed, newContainerId: 'c2' });
+    expect(store.byId['op-1'].newContainerId).toBe('c2');
+  });
+
+  it.each(['failed', 'skipped-dependency'] as const)(
+    'keeps the reason a %s event carries',
+    (status) => {
+      const store = useOperationStore();
+      store.start();
+      useEventStreamStore().publish('update-operation-changed', {
+        ...changed,
+        status,
+        lastError: 'upstream db failed',
+      });
+      expect(store.byId['op-1'].error).toBe('upstream db failed');
+    },
+  );
+
+  it('keeps a known reason when a later event omits it', () => {
+    const store = useOperationStore();
+    store.applyOperationChanged({ ...changed, status: 'failed', lastError: 'unhealthy' });
+    store.applyOperationChanged({ ...changed, status: 'failed' });
+    expect(store.byId['op-1'].error).toBe('unhealthy');
   });
 });

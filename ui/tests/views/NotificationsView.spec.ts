@@ -237,6 +237,22 @@ describe('NotificationsView', () => {
     });
   });
 
+  it('says no rules are configured when the list is empty and unfiltered', async () => {
+    mockGetAllNotificationRules.mockResolvedValue([]);
+    const wrapper = await mountNotificationsView();
+    expect(wrapper.find('.empty-state span').text()).toBe('No notification rules configured yet');
+    wrapper.unmount();
+  });
+
+  it('blames the filter when a search leaves no rules', async () => {
+    mockRoute.query = { q: 'zzz' };
+    const wrapper = await mountNotificationsView();
+    expect(wrapper.find('.empty-state span').text()).toBe(
+      'No notification rules match your filters',
+    );
+    wrapper.unmount();
+  });
+
   it('loads rules and filters trigger assignments to notification trigger types', async () => {
     const wrapper = await mountNotificationsView();
 
@@ -637,8 +653,13 @@ describe('NotificationsView', () => {
 
     const wrapper = await mountNotificationsView();
 
-    expect(wrapper.text()).toContain('boom');
-    expect(wrapper.find('.data-table').attributes('data-row-count')).toBe('0');
+    expect(wrapper.get('[role="alert"]').text()).toContain('boom');
+    expect(wrapper.find('.data-table').exists()).toBe(false);
+    mockGetAllNotificationRules.mockResolvedValue([makeRule()]);
+    await wrapper.get('[role="alert"] button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.get('.data-table').attributes('data-row-count')).toBe('1');
   });
 
   it('applies search query from the route', async () => {

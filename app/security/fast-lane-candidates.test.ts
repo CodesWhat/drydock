@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   updateContainer: vi.fn(),
   cloneContainer: vi.fn((c: unknown) => c),
   scanImageForVulnerabilities: vi.fn(),
+  scanImageWithDedup: vi.fn(),
+  getTrivyDatabaseStatus: vi.fn(),
   resolveImage: vi.fn(
     (_container: unknown, _registries: unknown, ref: string) => `repo/app@${ref}`,
   ),
@@ -28,13 +30,19 @@ vi.mock('../api/container/shared.js', () => ({
 }));
 vi.mock('./scan.js', () => ({
   scanImageForVulnerabilities: mocks.scanImageForVulnerabilities,
+  scanImageWithDedup: mocks.scanImageWithDedup,
 }));
+vi.mock('./runtime.js', () => ({ getTrivyDatabaseStatus: mocks.getTrivyDatabaseStatus }));
 
+import { ddEnvVars } from '../configuration/index.js';
 import {
   resetFastLaneCandidateAttempts,
   scanFastLaneCandidates,
   selectFastLaneCandidates,
 } from './fast-lane-candidates.js';
+import { recordScannerProvenance, resetScannerProvenance } from './provenance.js';
+
+const PROVENANCE = { scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' } as const;
 
 const RUN = `sha256:${'a'.repeat(64)}`;
 const NEW = `sha256:${'b'.repeat(64)}`;
@@ -43,6 +51,7 @@ const OTHER = `sha256:${'d'.repeat(64)}`;
 
 const passedScan = {
   scanner: 'trivy',
+  provenance: [{ scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' }],
   status: 'passed',
   image: `repo/app@${NEW}`,
   scannedRef: `repo/app@${NEW}`,
@@ -53,6 +62,7 @@ const passedScan = {
 
 const runningScan = {
   scanner: 'trivy',
+  provenance: [{ scanner: 'trivy', version: '0.58.0', dbBuild: 'v2@2026-12-01' }],
   status: 'blocked',
   image: `repo/app@${RUN}`,
   scannedRef: `repo/app@${RUN}`,
@@ -78,7 +88,19 @@ const options = () => ({ signal: new AbortController().signal, scanConcurrency: 
 describe('fast lane candidate scanning', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetScannerProvenance();
+    recordScannerProvenance(PROVENANCE);
     resetFastLaneCandidateAttempts();
+    mocks.getTrivyDatabaseStatus.mockResolvedValue({ updatedAt: '2026-04-01T00:00:00.000Z' });
+    mocks.scanImageWithDedup.mockImplementation(
+      async (options: { image: string; signal?: AbortSignal }) => ({
+        scanResult: await mocks.scanImageForVulnerabilities({
+          image: options.image,
+          signal: options.signal,
+        }),
+        fromCache: false,
+      }),
+    );
     mocks.scanImageForVulnerabilities.mockImplementation(async ({ image }: { image: string }) => ({
       ...passedScan,
       scannedRef: image,
@@ -142,6 +164,32 @@ describe('fast lane candidate scanning', () => {
       expect(mocks.scanImageForVulnerabilities).not.toHaveBeenCalled();
     });
 
+    test('shares the scan by digest but never accepts a cached result', async () => {
+      mocks.getContainersRaw.mockReturnValue([candidate()]);
+      await scanFastLaneCandidates(options());
+      expect(mocks.scanImageWithDedup).toHaveBeenCalledTimes(1);
+      expect(mocks.scanImageWithDedup).toHaveBeenCalledWith(
+        expect.objectContaining({
+          image: `repo/app@${NEW}`,
+          digest: NEW,
+          trivyDbUpdatedAt: '2026-04-01T00:00:00.000Z',
+          reuseCachedResult: false,
+          background: true,
+        }),
+        0,
+      );
+    });
+
+    test('still scans when the scanner database status cannot be read', async () => {
+      mocks.getTrivyDatabaseStatus.mockRejectedValue(new Error('status unavailable'));
+      mocks.getContainersRaw.mockReturnValue([candidate()]);
+      expect(await scanFastLaneCandidates(options())).toBe(1);
+      expect(mocks.scanImageWithDedup).toHaveBeenCalledWith(
+        expect.objectContaining({ digest: NEW, trivyDbUpdatedAt: undefined }),
+        0,
+      );
+    });
+
     test('scans the candidate pinned by digest, never by tag, and stamps that digest', async () => {
       mocks.getContainersRaw.mockReturnValue([candidate()]);
       expect(await scanFastLaneCandidates(options())).toBe(1);
@@ -156,6 +204,110 @@ describe('fast lane candidate scanning', () => {
           }),
         }),
       );
+    });
+
+    describe('relative gate verdict', () => {
+      const BLOCKING = { critical: 1, high: 1, medium: 0, low: 0, unknown: 0 };
+      // The running scan names the image reference the container runs, as the gate requires.
+      const blockedRunning = {
+        ...runningScan,
+        image: 'repo/app:1.0.0',
+        blockSeverities: ['CRITICAL', 'HIGH'],
+        summary: BLOCKING,
+      };
+      const runningImage = (digest: string) => ({
+        registry: { url: 'repo' },
+        name: 'app',
+        tag: { value: '1.0.0' },
+        digest: { watch: false, value: digest },
+      });
+      const withRunning = (scan: unknown, overrides: Record<string, unknown> = {}) =>
+        candidate({ image: runningImage(RUN), security: { scan }, ...overrides });
+
+      beforeEach(() => {
+        ddEnvVars.DD_SECURITY_GATE_RELATIVE = 'true';
+        mocks.getContainersRaw.mockReturnValue([withRunning(blockedRunning)]);
+        mocks.getContainerRaw.mockReturnValue(withRunning(blockedRunning));
+      });
+
+      afterEach(() => {
+        delete ddEnvVars.DD_SECURITY_GATE_RELATIVE;
+      });
+
+      const blockedCandidate = (summary: Record<string, number>) => ({
+        ...passedScan,
+        status: 'blocked',
+        blockSeverities: ['CRITICAL', 'HIGH'],
+        summary,
+      });
+
+      test('stores the verdict against the running scan of that container', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        expect(mocks.updateContainer.mock.calls[0][0].security.updateScan).toMatchObject({
+          status: 'passed',
+          imageDigest: NEW,
+          relativeGate: { decision: 'passed', reason: 'no-worse-than-current' },
+        });
+      });
+
+      test('stores a blocked verdict for a worse candidate', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(
+          blockedCandidate({ ...BLOCKING, critical: 4 }),
+        );
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        expect(mocks.updateContainer.mock.calls[0][0].security.updateScan).toMatchObject({
+          status: 'blocked',
+          relativeGate: { decision: 'blocked', reason: 'candidate-worse' },
+        });
+      });
+
+      test('stores the scan untouched when the relative gate is off', async () => {
+        delete ddEnvVars.DD_SECURITY_GATE_RELATIVE;
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        const stored = mocks.updateContainer.mock.calls[0][0].security.updateScan;
+        expect(stored.status).toBe('blocked');
+        expect(stored.relativeGate).toBeUndefined();
+      });
+
+      test.each([
+        ['has no running scan', () => candidate({ security: undefined })],
+        [
+          'runs a different digest than the running scan describes',
+          () => withRunning(blockedRunning, { image: runningImage(OTHER) }),
+        ],
+        [
+          'runs a different image than the running scan describes',
+          () => withRunning({ ...blockedRunning, image: 'repo/app:0.9.0' }),
+        ],
+        [
+          'holds an errored running scan',
+          () => withRunning({ ...blockedRunning, status: 'error' }),
+        ],
+      ])('is current-scan-unavailable when the record %s', async (_label, record) => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        mocks.getContainerRaw.mockReturnValue(record());
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        const stored = mocks.updateContainer.mock.calls[0][0].security.updateScan;
+        expect(stored.status).toBe('blocked');
+        expect(stored.relativeGate).toStrictEqual({
+          decision: 'blocked',
+          reason: 'current-scan-unavailable',
+        });
+      });
+
+      test('judges against the persisted record, not the earlier snapshot', async () => {
+        mocks.scanImageForVulnerabilities.mockResolvedValue(blockedCandidate(BLOCKING));
+        mocks.getContainersRaw.mockReturnValue([withRunning(blockedRunning)]);
+        mocks.getContainerRaw.mockReturnValue(
+          withRunning(blockedRunning, { image: runningImage(OTHER) }),
+        );
+        expect(await scanFastLaneCandidates(options())).toBe(1);
+        expect(mocks.updateContainer.mock.calls[0][0].security.updateScan.relativeGate.reason).toBe(
+          'current-scan-unavailable',
+        );
+      });
     });
 
     test('falls back to an empty registry state and keeps the existing security state', async () => {
@@ -346,6 +498,85 @@ describe('fast lane candidate scanning', () => {
       mocks.getContainersRaw.mockReturnValue([candidate()]);
       expect(await scanFastLaneCandidates({ ...options(), signal: controller.signal })).toBe(0);
       expect(mocks.scanImageForVulnerabilities).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('tag candidates', () => {
+    const INDEX = `sha256:${'e'.repeat(64)}`;
+    const tagCandidate = (overrides: Record<string, unknown> = {}) =>
+      candidate({
+        result: { tag: '1.0.1', digest: NEW, indexDigest: INDEX },
+        updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '1.0.1', semverDiff: 'patch' },
+        ...overrides,
+      });
+
+    test('selects and scans a tag candidate by its platform digest, never by tag or index digest', async () => {
+      mocks.getContainersRaw.mockReturnValue([tagCandidate()]);
+      mocks.getContainerRaw.mockImplementation(() => tagCandidate());
+      expect(selectFastLaneCandidates([tagCandidate()])).toHaveLength(1);
+      expect(await scanFastLaneCandidates(options())).toBe(1);
+      expect(mocks.resolveImage).toHaveBeenCalledWith(expect.anything(), {}, NEW);
+      expect(mocks.scanImageForVulnerabilities).toHaveBeenCalledWith(
+        expect.objectContaining({ image: `repo/app@${NEW}` }),
+      );
+      expect(mocks.updateContainer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          security: expect.objectContaining({ updateScan: { ...passedScan, imageDigest: NEW } }),
+        }),
+      );
+    });
+
+    test('a tag candidate and a digest candidate pending the same platform digest share one scan', async () => {
+      const digestCandidate = candidate({
+        id: 'digest-one',
+        image: { tag: { value: '1.0.0' }, digest: { watch: true, value: RUN } },
+        result: { tag: '1.0.0', digest: NEW, indexDigest: INDEX },
+      });
+      mocks.getContainersRaw.mockReturnValue([tagCandidate({ id: 'tag-one' }), digestCandidate]);
+      mocks.getContainerRaw.mockImplementation((id: string) =>
+        id === 'tag-one' ? tagCandidate({ id }) : digestCandidate,
+      );
+      expect(await scanFastLaneCandidates(options())).toBe(2);
+      expect(mocks.scanImageForVulnerabilities).toHaveBeenCalledTimes(1);
+    });
+
+    test('skips a tag candidate without a platform digest or with a malformed index digest', () => {
+      expect(selectFastLaneCandidates([tagCandidate({ result: { tag: '1.0.1' } })])).toHaveLength(
+        0,
+      );
+      expect(
+        selectFastLaneCandidates([tagCandidate({ result: { tag: '1.0.1', indexDigest: INDEX } })]),
+      ).toHaveLength(0);
+      expect(
+        selectFastLaneCandidates([
+          tagCandidate({ result: { tag: '1.0.1', digest: NEW, indexDigest: 'latest' } }),
+        ]),
+      ).toHaveLength(0);
+    });
+
+    test('does not store a scan that is not usable for the candidate', async () => {
+      mocks.getContainersRaw.mockReturnValue([tagCandidate()]);
+      mocks.getContainerRaw.mockImplementation(() => tagCandidate());
+      for (const unusable of [
+        { ...passedScan, scanner: 'grype' },
+        { ...passedScan, scannedAt: '2025-12-31T00:00:00.000Z' },
+        { ...passedScan, severityIds: undefined },
+        { ...passedScan, error: 'Trivy: db missing' },
+      ]) {
+        resetFastLaneCandidateAttempts();
+        mocks.scanImageForVulnerabilities.mockResolvedValueOnce(unusable);
+        expect(await scanFastLaneCandidates(options())).toBe(0);
+      }
+      expect(mocks.updateContainer).not.toHaveBeenCalled();
+    });
+
+    test('drops the scan when the tag moved to another digest mid-scan', async () => {
+      mocks.getContainersRaw.mockReturnValue([tagCandidate()]);
+      mocks.getContainerRaw.mockReturnValueOnce(
+        tagCandidate({ result: { tag: '1.0.1', digest: OTHER, indexDigest: INDEX } }),
+      );
+      expect(await scanFastLaneCandidates(options())).toBe(0);
+      expect(mocks.updateContainer).not.toHaveBeenCalled();
     });
   });
 });

@@ -67,6 +67,65 @@ describe('Backup Store', () => {
     expect(result.id).toBe('custom-id');
   });
 
+  test('insertBackup keeps one record when a failed update backs up the same container again', () => {
+    const scope = { containerIdentityKey: '::local::nginx' };
+    const previous = {
+      ...scope,
+      id: 'previous',
+      containerId: 'c1',
+      containerName: 'nginx',
+      imageName: 'library/nginx',
+      imageTag: '1.24',
+      imageDigest: 'sha256:aaa',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      triggerName: 'docker.default',
+    };
+    const current = {
+      ...previous,
+      id: 'current',
+      containerId: 'c2',
+      imageTag: '1.25',
+      timestamp: '2026-01-02T00:00:00.000Z',
+    };
+    backup.insertBackup(previous);
+    backup.insertBackup(current);
+
+    const repeat = { ...current, id: 'repeat', timestamp: '2026-01-03T00:00:00.000Z' };
+    expect(backup.insertBackup(repeat).id).toBe('current');
+    expect(backup.getBackupsForContainer(scope).map(({ id }) => id)).toEqual([
+      'current',
+      'previous',
+    ]);
+  });
+
+  test.each([
+    ['container', { containerId: 'c2' }],
+    ['image name', { imageName: 'library/httpd' }],
+    ['tag', { imageTag: '1.25' }],
+    ['digest', { imageDigest: 'sha256:bbb' }],
+  ])('insertBackup adds a record when the %s differs from the newest one', (_name, change) => {
+    const first = {
+      id: 'first',
+      containerIdentityKey: '::local::nginx',
+      containerId: 'c1',
+      containerName: 'nginx',
+      imageName: 'library/nginx',
+      imageTag: '1.24',
+      imageDigest: 'sha256:aaa',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      triggerName: 'docker.default',
+    };
+    backup.insertBackup(first);
+    backup.insertBackup({
+      ...first,
+      ...change,
+      id: 'second',
+      timestamp: '2026-01-02T00:00:00.000Z',
+    });
+
+    expect(backup.getAllBackups()).toHaveLength(2);
+  });
+
   test('insertBackup persists the containerIdentityKey when provided', () => {
     backup.insertBackup({
       id: 'with-identity',

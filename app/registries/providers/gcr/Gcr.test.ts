@@ -1,4 +1,7 @@
+import { getVersion } from '../../../configuration/index.js';
 import Gcr from './Gcr.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 // Test fixture credentials - not real secrets
 const TEST_CLIENT_EMAIL = 'accesskeyid';
@@ -168,6 +171,7 @@ test('authenticate should throw actionable error when configured credentials are
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: `Basic ${expectedBasic}`,
     },
   });
@@ -203,6 +207,7 @@ test('resolveBearerChallengeOptions should use configured service account creden
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: `Basic ${expectedBasic}`,
     },
   });

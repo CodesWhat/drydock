@@ -36,7 +36,7 @@ drydock supports 27 registries:
 - [**TrueForge** (TrueForge OCI Registry)](/docs/configuration/registries/trueforge)
 
 <Callout type="info" title="Naming registry instances">
-Registry env vars use the pattern `DD_REGISTRY_<TYPE>_<INSTANCE>_<KEY>` — the `<INSTANCE>` part (shown as `{REGISTRY_NAME}` in tables on the pages below) is a label you pick. It lets you register multiple instances of the same registry type (e.g. one private GHCR account plus the public one). Existing examples use `PUBLIC` for Docker Hub and `PRIVATE` for GHCR:
+Registry env vars use the pattern `DD_REGISTRY_<TYPE>_<INSTANCE>_<KEY>`. The `<INSTANCE>` part (shown as `{REGISTRY_NAME}` in tables on the pages below) is a label you pick. It lets you register multiple instances of the same registry type (e.g. one private GHCR account plus the public one). Existing examples use `PUBLIC` for Docker Hub and `PRIVATE` for GHCR:
 
 ```yaml
 - DD_REGISTRY_HUB_PUBLIC_LOGIN=myuser
@@ -45,7 +45,7 @@ Registry env vars use the pattern `DD_REGISTRY_<TYPE>_<INSTANCE>_<KEY>` — the 
 - DD_REGISTRY_GHCR_PRIVATE_TOKEN=ghp_xxx
 ```
 
-Pick whatever label is meaningful for you — `PRIVATE`, `WORK`, `MYCO` all work. The label is internal-only; it never appears in image references.
+Pick whatever label is meaningful for you. `PRIVATE`, `WORK`, `MYCO` all work. The label is internal-only; it never appears in image references.
 </Callout>
 
 <Callout type="info">By default, without any further configuration, drydock handles _out-of-the-box_ public images hosted on
@@ -57,7 +57,7 @@ Registry `URL` and `AUTHURL` values must not contain a `user:password@` section.
 
 ## Registry routing
 
-When multiple instances of the same registry type are configured (one anonymous and one credentialed), drydock gives explicit priority to credentialed instances. The previous silent anonymous fallback on 401/403 is removed — an auth rejection now surfaces as an actionable "Check failed" badge in the UI instead of silently retrying as a public caller.
+When multiple instances of the same registry type are configured (one anonymous and one credentialed), drydock gives explicit priority to credentialed instances. The previous silent anonymous fallback on 401/403 is removed, so an auth rejection now surfaces as an actionable "Check failed" badge in the UI instead of silently retrying as a public caller.
 
 <Callout type="warn" title="Credentialed instances take priority">
 If you configure both a credentialed and an anonymous instance of the same registry type, drydock will always route image lookups through the credentialed instance. There is no label or setting to pin a specific container to the anonymous instance instead; when more than one instance matches an image, the credentialed one always wins, and among instances of the same tier (credentialed or anonymous) the one whose `{INSTANCE}` name sorts first alphabetically is used.
@@ -78,6 +78,8 @@ drydock applies a per-host token bucket to most outbound registry calls and auto
 GHCR's publish-date lookup (used to populate `getImagePublishedAt`) calls the GitHub packages API directly and does not go through this bucket, so it is not subject to the `api.github.com` rate above.
 
 On a 429 or 503 response, drydock honors the upstream `Retry-After` header (both seconds and HTTP-date forms) and falls back to exponential backoff (1 s → 2 s → 4 s, capped at 60 s), up to 3 retries per call.
+
+A tag listing has to look like one. If a registry, mirror or proxy answers with a login page, a maintenance page or an error body, the container shows a failed check instead of "no update". A bad answer from a Docker Hub mirror falls back to Docker Hub. On GHCR, which lists the oldest tags first, a long listing that stops partway on a network error, a 429 or a server error is a failed check too, and the last result is kept.
 
 <Callout type="info">The rate limiter works alongside the watcher cron default of `0 */6 * * *` (every 6 hours). High-container-count deployments (40+ containers with many-page tag lists) benefit most from leaving the 6-hour default in place. See [Watcher cron and rate limits](/docs/configuration/watchers#variables) for guidance.</Callout>
 
@@ -154,7 +156,7 @@ A dotted name or `localhost` is a registry host (`ghcr.io`, `localhost:5000`). A
 
 Un-prefixed images (e.g. `nginx:1.0`) now default to `docker.io` for the registry URL.
 
-The label only counts when it is set on the container itself (Compose `labels:`, `docker run --label`, a swarm service) or through an imgset. Docker also merges an image's own `LABEL` instructions into the container, and Drydock ignores a `dd.registry.lookup.image` or `dd.registry.lookup.url` value that matches the one baked into the image, so an image can't choose which registry your Drydock queries or which registry credentials it uses. If Drydock can't inspect the image it ignores both labels until it can. A lookup label baked into your own image has to be set another way, because the same value on the container is still ignored: give the container a value that differs from the image's (for example `docker.io/library/nginx` where the image says `library/nginx`), or use an imgset.
+The label only counts when it is set on the container itself (Compose `labels:`, `docker run --label`, a swarm service) or through an imgset. Docker also merges an image's own `LABEL` instructions into the container, and Drydock ignores a `dd.registry.lookup.image` or `dd.registry.lookup.url` value that matches the one baked into the image, so an image can't choose which registry your Drydock queries or which registry credentials it uses. If Drydock can't inspect the image it ignores both labels until it can. A lookup label baked into your own image has to be set another way, because the same value on the container is still ignored: give the container a value that differs from the image's (for example `docker.io/library/nginx` where the image says `library/nginx`), or set `registry.lookup.image` or `registry.lookup.url` in a matching imgset.
 
 ### Credentials for security scans
 

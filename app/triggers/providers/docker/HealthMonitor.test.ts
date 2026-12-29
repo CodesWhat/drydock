@@ -27,6 +27,14 @@ vi.mock('../../../prometheus/audit.js', () => ({
   getAuditCounter: mockGetAuditCounter,
 }));
 
+var mockEmitRolledBack = vi.hoisted(() => vi.fn());
+var mockEmitRollbackFailed = vi.hoisted(() => vi.fn());
+vi.mock('../../../event/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../event/index.js')>()),
+  emitContainerRolledBack: mockEmitRolledBack,
+  emitContainerRollbackFailed: mockEmitRollbackFailed,
+}));
+
 function createMockLog() {
   return {
     info: vi.fn(),
@@ -85,7 +93,7 @@ function createMockTriggerInstance() {
     }),
     inspectContainer: vi.fn().mockResolvedValue({
       Name: '/test-container',
-      Id: 'abc123',
+      Id: 'container-123',
       State: { Running: true },
       Config: {},
       HostConfig: {},
@@ -420,11 +428,56 @@ describe('HealthMonitor', () => {
 
     expect(triggerInstance.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
       dockerApi,
-      'abc123',
+      'container-123',
       'test-container',
       log,
-      expect.objectContaining({ id: 'container-123' }),
+      { container: expect.objectContaining({ id: 'container-123' }), restored: true },
     );
+
+    abortController.abort();
+  });
+
+  test('should read shared-namespace containers before it stops the container', async () => {
+    var log = createMockLog();
+    var triggerInstance = createMockTriggerInstance();
+    var dockerApi = createMockDockerApi({
+      State: { Running: true, Health: { Status: 'unhealthy' } },
+    });
+    var listContainers = vi.fn().mockResolvedValue([]);
+    dockerApi.listContainers = listContainers;
+    triggerInstance.recreateSharedNamespaceDependents = vi.fn().mockResolvedValue([]);
+    mockGetBackupsByName.mockReturnValue([
+      {
+        id: 'backup-1',
+        containerId: 'container-123',
+        containerName: 'test-container',
+        imageName: 'registry/test-image',
+        imageTag: '1.0.0',
+        timestamp: new Date().toISOString(),
+        triggerName: 'docker.update',
+      },
+    ]);
+
+    var abortController = startHealthMonitor({
+      dockerApi,
+      container: createMonitoredContainer(),
+      containerId: 'container-123',
+      containerName: 'test-container',
+      backupImageTag: '2.0.0',
+      backupScope: { containerName: 'test-container' },
+      window: 300000,
+      interval: 10000,
+      triggerInstance,
+      log,
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(listContainers.mock.invocationCallOrder[0]).toBeLessThan(
+      triggerInstance.stopAndRemoveContainer.mock.invocationCallOrder[0],
+    );
+    expect(triggerInstance.recreateSharedNamespaceDependents.mock.calls[0][4]).toMatchObject({
+      record: { sharers: expect.any(Map) },
+    });
 
     abortController.abort();
   });
@@ -1240,7 +1293,7 @@ describe('HealthMonitor', () => {
     const triggerInstance = createMockTriggerInstance();
     triggerInstance.inspectContainer.mockResolvedValue({
       Name: '/test-container',
-      Id: 'abc123',
+      Id: 'container-123',
       Image: 'sha256:current',
       State: { Running: true },
       Config: { Labels: { 'dd.security.cosign.issuer': 'https://issuer.example' } },
@@ -1352,7 +1405,7 @@ describe('HealthMonitor', () => {
   test('rolls back through the REAL Dockercompose.recreateContainer, which resolves its service from the container', async () => {
     var log = createMockLog();
     var dockerApi = createMockDockerApi(
-      { State: { Running: true, Health: { Status: 'unhealthy' } } },
+      { Id: 'container-123', State: { Running: true, Health: { Status: 'unhealthy' } } },
       // Backup image gone from the host, which is the only state where the
       // rollback still has a pull to do.
       createImageNotOnHostInspect(),
@@ -1380,6 +1433,7 @@ describe('HealthMonitor', () => {
     ]);
 
     var composeTrigger = new Dockercompose();
+    composeTrigger.postStartLivenessGraceMs = 0;
     var pullImageSpy = vi.spyOn(composeTrigger, 'pullImage').mockResolvedValue(undefined);
     composeTrigger.log = { ...createMockLog(), child: vi.fn().mockReturnThis() } as any;
     composeTrigger.configuration = {
@@ -1456,7 +1510,7 @@ describe('HealthMonitor', () => {
   test('rolls back from a backup image already on the host without reaching the registry', async () => {
     var log = createMockLog();
     var dockerApi = createMockDockerApi(
-      { State: { Running: true, Health: { Status: 'unhealthy' } } },
+      { Id: 'container-123', State: { Running: true, Health: { Status: 'unhealthy' } } },
       vi.fn().mockResolvedValue({ Id: 'sha256:already-here' }),
     );
     // Airgapped host, or a Docker Hub anonymous 429: anything that touches the
@@ -1485,6 +1539,7 @@ describe('HealthMonitor', () => {
     ]);
 
     var composeTrigger = new Dockercompose();
+    composeTrigger.postStartLivenessGraceMs = 0;
     var pullImageSpy = vi.spyOn(composeTrigger, 'pullImage').mockResolvedValue(undefined);
     composeTrigger.log = { ...createMockLog(), child: vi.fn().mockReturnThis() } as any;
     composeTrigger.configuration = {
@@ -1567,7 +1622,7 @@ describe('HealthMonitor', () => {
     });
     triggerInstance.inspectContainer.mockResolvedValue({
       Name: '/test-container',
-      Id: 'abc123',
+      Id: 'container-123',
       State: { Running: true },
       Config: {},
       HostConfig: {},
@@ -1965,4 +2020,211 @@ describe('HealthMonitor', () => {
       abortController.abort();
     });
   });
+
+  describe('rollback events', () => {
+    const backup = {
+      id: 'backup-1',
+      containerId: 'container-123',
+      containerName: 'test-container',
+      imageName: 'registry/test-image',
+      imageTag: '1.0.0',
+      timestamp: new Date().toISOString(),
+      triggerName: 'docker.update',
+    };
+
+    function startMonitor(inspectResult: unknown, triggerInstance = createMockTriggerInstance()) {
+      const log = createMockLog();
+      const abortController = startHealthMonitor({
+        dockerApi: createMockDockerApi(inspectResult),
+        container: createMonitoredContainer({ agent: 'edge-1' }),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '2.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 300000,
+        interval: 10000,
+        triggerInstance,
+        log,
+      });
+      return { abortController, triggerInstance };
+    }
+
+    test('emits ContainerRolledBack with the window trigger once the previous version is back', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const { abortController } = startMonitor({
+        State: { Running: true, Health: { Status: 'unhealthy' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRolledBack).toHaveBeenCalledTimes(1);
+      expect(mockEmitRolledBack).toHaveBeenCalledWith({
+        containerId: 'container-000',
+        containerName: 'test-container',
+        watcher: 'local',
+        agent: 'edge-1',
+        fromVersion: '1.0.0',
+        toVersion: '2.0.0',
+        trigger: 'health-window',
+        reason: 'the health check reported unhealthy',
+        timestamp: expect.any(String),
+      });
+      expect(mockEmitRollbackFailed).not.toHaveBeenCalled();
+      abortController.abort();
+    });
+
+    test('names the liveness failure in the reason', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const log = createMockLog();
+      const livenessController = startHealthMonitor({
+        dockerApi: createMockDockerApi({
+          RestartCount: 0,
+          State: { Running: false, ExitCode: 137 },
+        }),
+        container: createMonitoredContainer(),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '2.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 60_000,
+        interval: 10_000,
+        mode: 'liveness',
+        baselineRestartCount: 0,
+        triggerInstance: createMockTriggerInstance(),
+        log,
+      });
+
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(mockEmitRolledBack).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trigger: 'health-window',
+          reason: 'the container exited with exit code 137',
+        }),
+      );
+      livenessController.abort();
+    });
+
+    test('emits ContainerRollbackFailed when the rollback throws and the new version stays', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const triggerInstance = createMockTriggerInstance();
+      triggerInstance.stopAndRemoveContainer.mockRejectedValue(new Error('stop failed'));
+      const { abortController } = startMonitor(
+        { State: { Running: true, Health: { Status: 'unhealthy' } } },
+        triggerInstance,
+      );
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledTimes(1);
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          containerId: 'container-000',
+          containerName: 'test-container',
+          fromVersion: '1.0.0',
+          toVersion: '2.0.0',
+          trigger: 'health-window',
+          reason: 'stop failed',
+        }),
+      );
+      expect(mockEmitRolledBack).not.toHaveBeenCalled();
+      abortController.abort();
+    });
+
+    test('emits ContainerRollbackFailed with an empty restored version when the rollback fails before a backup is chosen', async () => {
+      mockGetBackupsByName.mockImplementation(() => {
+        throw new Error('backup store offline');
+      });
+      const { abortController } = startMonitor({
+        State: { Running: true, Health: { Status: 'unhealthy' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: '',
+          toVersion: '2.0.0',
+          reason: 'backup store offline',
+        }),
+      );
+      abortController.abort();
+    });
+
+    test('emits ContainerRollbackFailed when there is no backup to roll back to', async () => {
+      mockGetBackupsByName.mockReturnValue([]);
+      const { abortController } = startMonitor({
+        State: { Running: true, Health: { Status: 'unhealthy' } },
+      });
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: '',
+          toVersion: '2.0.0',
+          trigger: 'health-window',
+          reason: 'no backup is available to roll back to',
+        }),
+      );
+      expect(mockEmitRolledBack).not.toHaveBeenCalled();
+      abortController.abort();
+    });
+
+    test('emits ContainerRollbackFailed when the container can no longer be found', async () => {
+      mockGetBackupsByName.mockReturnValue([backup]);
+      const triggerInstance = createMockTriggerInstance();
+      triggerInstance.getCurrentContainer.mockResolvedValue(undefined);
+      const { abortController } = startMonitor(
+        { State: { Running: true, Health: { Status: 'unhealthy' } } },
+        triggerInstance,
+      );
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      expect(mockEmitRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromVersion: '1.0.0',
+          reason: 'the container could not be found to roll back',
+        }),
+      );
+      abortController.abort();
+    });
+  });
+});
+
+describe('HealthMonitor inspect that never answers', () => {
+  test.each(['health', 'liveness'] as const)(
+    'records it as a failed inspect and polls again in %s mode',
+    async (mode) => {
+      const log = createMockLog();
+      const inspect = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValue({ State: { Running: true, Health: { Status: 'healthy' } } });
+      const dockerApi = { getContainer: vi.fn().mockReturnValue({ inspect }) };
+      const controller = startHealthMonitor({
+        dockerApi,
+        container: createMonitoredContainer(),
+        containerId: 'container-123',
+        containerName: 'test-container',
+        backupImageTag: '1.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 300000,
+        interval: 10000,
+        mode,
+        triggerInstance: createMockTriggerInstance(),
+        log,
+      });
+
+      await vi.advanceTimersByTimeAsync(40_000);
+
+      expect(log.warn).toHaveBeenCalledWith(
+        'Error inspecting container test-container during health monitoring: Inspect of container test-container did not answer within 30000ms',
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      controller.abort();
+    },
+  );
 });

@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { getHeldOperation } from '../composables/useOperationDisplayHold';
 import type { ContainerUpdateOperation } from '../types/container';
 import {
   type ActiveContainerUpdateOperationStatus,
@@ -19,6 +18,7 @@ import {
   type UpdateFailedPayload,
   useEventStreamStore,
 } from './eventStream';
+import { useOperationDisplayHoldStore } from './operationDisplayHold';
 
 type OperationStatus = ContainerUpdateOperationStatus;
 type OperationPhase = ContainerUpdateOperationPhase;
@@ -230,6 +230,7 @@ function normalizeOperationChangedPayload(payload: unknown): OperationChangedPay
     queueTotal: getPositiveInteger(payload.queueTotal),
     status,
     phase: getOperationPhase(payload.phase),
+    lastError: getString(payload.lastError),
   };
 }
 
@@ -240,6 +241,7 @@ function normalizeUpdateAppliedPayload(payload: unknown): UpdateAppliedPayload |
   const operationId = getString(payload.operationId);
   const containerName = getString(payload.containerName);
   const containerId = getString(payload.containerId);
+  const newContainerId = getString(payload.newContainerId);
   const timestamp = getString(payload.timestamp) || new Date().toISOString();
   if (!operationId || !containerName || !containerId) {
     return undefined;
@@ -248,7 +250,9 @@ function normalizeUpdateAppliedPayload(payload: unknown): UpdateAppliedPayload |
     operationId,
     containerId,
     containerName,
+    ...(newContainerId ? { newContainerId } : {}),
     batchId: getString(payload.batchId) ?? null,
+    ...(payload.phase === 'dryrun' ? { phase: 'dryrun' as const } : {}),
     timestamp,
   };
 }
@@ -299,6 +303,7 @@ function normalizeBatchCompletedPayload(payload: unknown): BatchUpdateCompletedP
         containerId: getString(item.containerId) || '',
         containerName: getString(item.containerName) || '',
         status: item.status === 'succeeded' ? 'succeeded' : 'failed',
+        ...(item.phase === 'staged' || item.phase === 'dryrun' ? { phase: item.phase } : {}),
       }))
       .filter((item) => item.operationId !== ''),
   };
@@ -312,6 +317,8 @@ export const useOperationStore = defineStore('operations', () => {
   const byListAlias = ref(new Map<string, string>());
   const batchSummaries = ref<Record<string, UiBatchProgress>>({});
   const displayBatches = ref(new Map<string, FrozenBatch>());
+  /** The display hold (held map, settle and cap timers) is owned here and read first. */
+  const displayHolds = useOperationDisplayHoldStore();
   let unsubscribeEventStream: Array<() => void> = [];
 
   function replaceContainerIndex(
@@ -425,7 +432,9 @@ export const useOperationStore = defineStore('operations', () => {
       operationId: payload.operationId,
       containerName: payload.containerName,
       containerId: payload.containerId,
-      newContainerId: payload.newContainerId,
+      // Left out when absent, so a later event can't erase a known replacement or reason.
+      ...(payload.newContainerId ? { newContainerId: payload.newContainerId } : {}),
+      ...(payload.lastError ? { error: payload.lastError } : {}),
       batchId: payload.batchId,
       queuePosition: payload.queuePosition,
       queueTotal: payload.queueTotal,
@@ -439,10 +448,11 @@ export const useOperationStore = defineStore('operations', () => {
     upsertOperation({
       operationId: payload.operationId,
       containerId: payload.containerId,
+      ...(payload.newContainerId ? { newContainerId: payload.newContainerId } : {}),
       containerName: payload.containerName,
       batchId: payload.batchId || undefined,
       status: 'succeeded',
-      phase: 'succeeded',
+      phase: payload.phase ?? 'succeeded',
       completedAt: payload.timestamp,
       updatedAt: payload.timestamp,
     });
@@ -476,13 +486,19 @@ export const useOperationStore = defineStore('operations', () => {
     };
 
     for (const item of payload.items) {
+      // An older agent's summary omits the phase; keep one already known.
+      const known = byId.value[item.operationId]?.phase;
+      const unreplaced =
+        item.status === 'succeeded' && (known === 'dryrun' || known === 'staged')
+          ? known
+          : undefined;
       upsertOperation({
         operationId: item.operationId,
         containerId: item.containerId,
         containerName: item.containerName,
         batchId: payload.batchId,
         status: item.status,
-        phase: item.status,
+        phase: item.phase ?? unreplaced ?? item.status,
         completedAt: payload.timestamp,
         updatedAt: payload.timestamp,
       });
@@ -524,7 +540,7 @@ export const useOperationStore = defineStore('operations', () => {
     container: OperationContainerRef,
     options: { ignoreHold?: boolean } = {},
   ): ContainerUpdateOperation | undefined {
-    const held = options.ignoreHold ? undefined : getHeldOperation(container);
+    const held = options.ignoreHold ? undefined : displayHolds.getHeldOperation(container);
     if (held) {
       return held;
     }
@@ -801,31 +817,53 @@ export const useOperationStore = defineStore('operations', () => {
     }
 
     const eventStream = useEventStreamStore();
+    // `last` keeps the store applying after the view subscribers (display hold,
+    // toasts, batch counters) so they read the operation as it was before the
+    // event, whatever order main.ts and the mounted views subscribed in. The hold
+    // is still created by the views (it needs their container row for the sort
+    // snapshot and identity key), so it cannot move into this apply step.
+    const last = { last: true };
     unsubscribeEventStream = [
-      eventStream.subscribe('update-operation-changed', (payload) => {
-        const normalized = normalizeOperationChangedPayload(payload);
-        if (normalized) {
-          applyOperationChanged(normalized);
-        }
-      }),
-      eventStream.subscribe('update-applied', (payload) => {
-        const normalized = normalizeUpdateAppliedPayload(payload);
-        if (normalized) {
-          applyUpdateApplied(normalized);
-        }
-      }),
-      eventStream.subscribe('update-failed', (payload) => {
-        const normalized = normalizeUpdateFailedPayload(payload);
-        if (normalized) {
-          applyUpdateFailed(normalized);
-        }
-      }),
-      eventStream.subscribe('batch-update-completed', (payload) => {
-        const normalized = normalizeBatchCompletedPayload(payload);
-        if (normalized) {
-          applyBatchCompleted(normalized);
-        }
-      }),
+      eventStream.subscribe(
+        'update-operation-changed',
+        (payload) => {
+          const normalized = normalizeOperationChangedPayload(payload);
+          if (normalized) {
+            applyOperationChanged(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'update-applied',
+        (payload) => {
+          const normalized = normalizeUpdateAppliedPayload(payload);
+          if (normalized) {
+            applyUpdateApplied(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'update-failed',
+        (payload) => {
+          const normalized = normalizeUpdateFailedPayload(payload);
+          if (normalized) {
+            applyUpdateFailed(normalized);
+          }
+        },
+        last,
+      ),
+      eventStream.subscribe(
+        'batch-update-completed',
+        (payload) => {
+          const normalized = normalizeBatchCompletedPayload(payload);
+          if (normalized) {
+            applyBatchCompleted(normalized);
+          }
+        },
+        last,
+      ),
     ];
   }
 
@@ -846,6 +884,7 @@ export const useOperationStore = defineStore('operations', () => {
     applyUpdateApplied,
     applyUpdateFailed,
     applyBatchCompleted,
+    upsertOperation,
     removeOperation,
     captureDisplayBatch,
     clearDisplayBatch,

@@ -46,19 +46,36 @@ services:
     restart: unless-stopped
 
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     depends_on:
       - sockguard
+    volumes:
+      - drydock-store:/store
     environment:
       - DD_WATCHER_LOCAL_HOST=sockguard
       - DD_WATCHER_LOCAL_PORT=2375
+      - DD_AUTH_BASIC_ADMIN_USER=admin
+      - "DD_AUTH_BASIC_ADMIN_HASH=${DRYDOCK_ADMIN_HASH:?set to your password hash}"
+      # Leave this out to only watch
+      - DD_ACTION_DOCKER_LOCAL_AUTO=oninclude
     ports:
       - 3000:3000
+
+volumes:
+  drydock-store:
 ```
+
+[Create a password hash](/docs/configuration/authentications/basic#how-to-create-a-password-hash) and put it in `.env` next to the Compose file, in single quotes because it contains `$` characters. Compose won't start without it.
+
+```bash title=".env"
+DRYDOCK_ADMIN_HASH='<your hash>'
+```
+
+`DD_ACTION_DOCKER_LOCAL_AUTO=oninclude` lets you update from the UI and only updates containers by itself when their `dd.action.include` label names the action.
 
 Don't publish port `2375`. Drydock reaches sockguard over the private Compose network by service name, and the plain TCP settings above are only safe there. `DOCKER_SOCK_GID` is the group ID of `/var/run/docker.sock` on the host, so sockguard can read it without running as root.
 
-Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one.
+Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one. Use sockguard 3.6.0 or later: older releases hide log options such as `max-size` from Drydock, and Docker then refuses the new container.
 
 ```yaml title="sockguard.yaml"
 upstream:
@@ -86,8 +103,14 @@ request_body:
     allow_force: true
   container_create:
     # Host paths of containers Drydock will recreate that bind-mount host
-    # directories. Empty denies every bind-mounted workload.
+    # directories. Empty denies every bind-mounted workload. Add
+    # /var/run/docker.sock if Drydock should update sockguard itself.
     allowed_bind_mounts: []
+    # Group IDs that containers Drydock will recreate get from group_add.
+    # Sockguard's own is DOCKER_SOCK_GID, for example ["999"].
+    allowed_group_add: []
+    # Docker's default on cgroup v1 hosts such as Synology. No effect elsewhere.
+    allow_host_cgroupns_on_cgroup_v1: true
     # Recreates replay the daemon's explicit runtime, usually runc.
     allowed_runtimes:
       - runc
@@ -161,6 +184,12 @@ rules:
 sockguard denies endpoint configs that pin a static IP or MAC address unless its policy allows them, so macvlan and static-IP containers need `request_body.network` set before Drydock can recreate them. The sockguard [drydock preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) comments cover each option.
 </Callout>
 
+<Callout type="warn">
+Sockguard still hides log driver options that hold credentials, such as a Splunk token, and Drydock refuses to update or roll back a container when it sees `<redacted>` in a setting it needs. If you have containers like that, add `redact_sensitive_data: false` under `response`.
+
+Drydock can't notice a proxy that removes environment values completely, as `redact_container_env` does in Sockguard, so that option has to stay off, as it is in the config above.
+</Callout>
+
 ## Read-only versus updates
 
 Which calls Drydock makes depends on what you turn on. The rules in the config above split into two groups, and you can drop the second one when you only want to watch.
@@ -228,6 +257,45 @@ rules:
     action: allow
 ```
 
+**Image builds.** [Image builds](/docs/api/builds) are off by default. When you turn them on, a watcher behind a proxy needs these calls:
+
+| Call | Used for |
+| --- | --- |
+| `GET /_ping` | Read which builder the daemon has (the config above already allows it) |
+| `POST /build` | Run the build |
+| `POST /build/cancel` | Stop a running build |
+| `POST /session` | Hand BuildKit registry logins and build secrets while it builds |
+| `POST /images/{name}/tag` | Give the built image its name |
+| `POST /images/{name}/push` | Push the built image to a registry |
+
+Put these above the final deny rule, and add the settings with them. A build runs whatever its Dockerfile says, so this is a much wider grant than the update rules.
+
+```yaml title="sockguard-build.yaml"
+# The BuildKit session is a tunnel sockguard can't inspect.
+insecure_accept_opaque_buildkit_tunnels: true
+# A push sends image contents off the host.
+insecure_allow_read_exfiltration: true
+request_body:
+  build:
+    # Dockerfiles with RUN lines.
+    allow_run_instructions: true
+    # Git sources. Leave it false to build inline Dockerfiles only.
+    allow_remote_context: true
+rules:
+  - match: { method: POST, path: "/build" }
+    action: allow
+  - match: { method: POST, path: "/build/cancel" }
+    action: allow
+  - match: { method: POST, path: "/session" }
+    action: allow
+  - match: { method: POST, path: "/images/**/tag" }
+    action: allow
+  - match: { method: POST, path: "/images/**/push" }
+    action: allow
+```
+
+Without the `/session` rule, builds still run but pull private base images anonymously, and builds with secrets or a Git login fail. To limit where a push can go, set `request_body.image_push.allowed_registries`.
+
 **Self-update and post-start hooks.** Updating Drydock itself, and running a Compose `post_start` hook, create an exec inside a container. Drydock uses these calls:
 
 | Call | Used for |
@@ -239,6 +307,45 @@ rules:
 Don't allow exec with a blanket rule. Use sockguard's [`drydock-with-selfupdate.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock-with-selfupdate.yaml) preset instead, which pins the exec to the exact finalize command and its environment. Compose stacks need networks and volumes created too, which [`drydock-with-compose.yaml`](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock-with-compose.yaml) covers.
 
 **Security scanner workers.** Scanning with the Docker backend creates short-lived worker containers and moves files in and out of them, which needs `GET /containers/{id}/logs`, `POST /containers/{id}/attach` and `PUT /containers/{id}/archive` on top of the update calls. Point `DD_SECURITY_DOCKER_HOST` at a separate sockguard instance with its own config rather than widening the one that serves your watcher.
+
+Scanning a locally built image in a worker also stages the image once per scan in a short-lived `dd.scan-input` volume, which the workers mount read-only. Drydock removes the volume when the scan ends, and a startup and scheduled pass removes any a crash left behind. That needs these calls on the scanner instance as well:
+
+| Call | Used for |
+| --- | --- |
+| `POST /volumes/create` | Create the scan's input volume |
+| `GET /volumes` | Find leftover `dd.scan-input` volumes |
+| `GET /containers/json` | Find leftover `dd.scan-worker` containers, and the workers that still mount a volume |
+| `DELETE /volumes/{id}` | Remove the volume when the scan ends |
+
+**Volume browser.** Listing or downloading a Docker volume starts a short-lived helper container from Drydock's own image with the volume mounted read-only, runs one command in it and removes it. Uploading a file does the same with the volume mounted read-write for that one request. Besides the create, start and remove calls from the update group, it needs:
+
+| Call | Used for |
+| --- | --- |
+| `GET /volumes/{id}` | Check the volume exists on this host |
+| `GET /images/{id}/json` | Check Drydock's own image is on this host before using it for the helper |
+| `POST /containers/{id}/exec` | List a directory, or write an uploaded file, inside the helper |
+| `POST /exec/{id}/start` | Run the listing or the write, and stream the upload into its stdin |
+| `GET /containers/{id}/archive` | Download a file or directory as a tar |
+
+An upload doesn't use `PUT /containers/{id}/archive`. The helper writes the file itself, so a proxy that serves only the volume browser doesn't need that rule.
+
+Beyond the rules, sockguard needs a few settings changed or it refuses to start, or answers `403` to the helper's exec and create calls. Put them on the separate instance's config:
+
+```yaml title="sockguard-volume-browser.yaml"
+# The helper's exec calls carry a body sockguard can't inspect.
+insecure_allow_body_blind_writes: true
+# Downloads return file contents out of the helper through the archive endpoint.
+insecure_allow_read_exfiltration: true
+request_body:
+  exec:
+    # The helper runs as root so it can read owner-only data.
+    allow_root_user: true
+  container_create:
+    # The only capabilities the helper keeps: read any file, write any file, set the owner.
+    allowed_capabilities: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN]
+```
+
+Like the scanner workers, serve these from a separate sockguard instance with its own config instead of widening the one that serves your watcher. A volume holds whatever your containers wrote to it, so keep the feature off any proxy you don't want that reachable through.
 
 ## Migrate from Tecnativa
 

@@ -1,5 +1,7 @@
 import { onScopeDispose } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useEventStreamStore } from '../stores/eventStream';
+import { useOperationStore } from '../stores/operations';
 import {
   OPERATOR_CANCELLED_ERROR_MESSAGE,
   OPERATOR_CANCELLED_ROLLBACK_REASON,
@@ -25,8 +27,8 @@ const COMPLETED_OPERATION_MAX_ENTRIES = 500;
 // confirmation. The primary trigger is the container-state SSE event.
 export const UPDATE_TOAST_FALLBACK_DELAY_MS = 5000;
 
-// Module-level guard. The composable registers six globalThis listeners
-// and is intended to be installed once at App.vue. A second call would
+// Module-level guard. The composable registers three event stream
+// subscriptions and three globalThis listeners and is intended to be installed once at App.vue. A second call would
 // silently double-fire every toast; we log and bail instead.
 let installed = false;
 
@@ -50,9 +52,12 @@ function getDetailString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+function getPayload(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+}
+
 function getDetail(event: Event): Record<string, unknown> | undefined {
-  const detail = (event as CustomEvent)?.detail;
-  return detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : undefined;
+  return getPayload((event as CustomEvent)?.detail);
 }
 
 /**
@@ -82,6 +87,8 @@ export function useGlobalUpdateToast() {
   const toast = useToast();
   const { t } = useI18n();
   const starNudge = useStarNudge();
+  const eventStream = useEventStreamStore();
+  const operationStore = useOperationStore();
 
   // Dedup operationIds across SSE replay and across multiple SSE listeners.
   // Keyed by `${kind}:${operationId}` so an `applied` event does not block
@@ -225,8 +232,8 @@ export function useGlobalUpdateToast() {
     }
   }
 
-  function onUpdateApplied(event: Event) {
-    const detail = getDetail(event);
+  function onUpdateApplied(payload: unknown) {
+    const detail = getPayload(payload);
     if (!detail) return;
     if (getDetailString(detail.batchId)) {
       return;
@@ -239,6 +246,11 @@ export function useGlobalUpdateToast() {
       recordCompleted('applied', operationId);
     }
     const name = getDetailString(detail.containerName) ?? 'container';
+    if (detail.phase === 'dryrun') {
+      // No container is replaced, so there is no container-state event to wait for.
+      toast.info(t('containersView.toast.dryRunFinished', { name }));
+      return;
+    }
     queuePending({
       kind: 'applied',
       operationId,
@@ -252,8 +264,8 @@ export function useGlobalUpdateToast() {
     });
   }
 
-  function onUpdateFailed(event: Event) {
-    const detail = getDetail(event);
+  function onUpdateFailed(payload: unknown) {
+    const detail = getPayload(payload);
     if (!detail) return;
     if (getDetailString(detail.batchId)) {
       return;
@@ -319,8 +331,26 @@ export function useGlobalUpdateToast() {
     settleByContainer(containerId, containerName);
   }
 
-  function onBatchCompleted(event: Event) {
-    const detail = getDetail(event);
+  // An older agent's summary has no counts or phases, so fall back to the
+  // records built from its per-operation events.
+  function countBatchPhase(
+    detail: Record<string, unknown>,
+    reported: unknown,
+    phase: 'staged' | 'dryrun',
+  ): number {
+    if (typeof reported === 'number') {
+      return reported;
+    }
+    const items: Array<Record<string, unknown>> = Array.isArray(detail.items) ? detail.items : [];
+    return items.filter(
+      (item) =>
+        item.status === 'succeeded' &&
+        operationStore.byId[String(item.operationId)]?.phase === phase,
+    ).length;
+  }
+
+  function onBatchCompleted(payload: unknown) {
+    const detail = getPayload(payload);
     if (!detail) return;
     const batchId = getDetailString(detail.batchId);
     if (batchId && hasCompleted('batch', batchId)) {
@@ -332,29 +362,45 @@ export function useGlobalUpdateToast() {
     const total = typeof detail.total === 'number' ? detail.total : 0;
     const succeeded = typeof detail.succeeded === 'number' ? detail.succeeded : 0;
     const failed = typeof detail.failed === 'number' ? detail.failed : 0;
+    const staged = countBatchPhase(detail, detail.staged, 'staged');
+    const dryRun = countBatchPhase(detail, detail.dryRun, 'dryrun');
+    // Staged and dry-run operations succeed without replacing a container.
+    const updated = succeeded - staged - dryRun;
+    if (staged > 0) {
+      toast.info(t('containersView.toast.batchStagedNoGroup', { count: staged }));
+    }
+    if (dryRun > 0) {
+      toast.info(t('containersView.toast.batchDryRunNoGroup', { count: dryRun }));
+    }
     if (failed === 0) {
-      toast.success(t('containersView.toast.batchUpdatedNoGroup', { count: succeeded }));
-      if (succeeded > 0) starNudge.showAfterUpdateSuccess();
+      if (updated > 0 || staged + dryRun === 0) {
+        toast.success(t('containersView.toast.batchUpdatedNoGroup', { count: updated }));
+      }
+      if (updated > 0) starNudge.showAfterUpdateSuccess();
       return;
     }
-    if (succeeded === 0) {
+    if (updated === 0) {
       toast.error(t('containersView.toast.batchFailedNoGroup', { count: failed }));
       return;
     }
-    toast.warning(t('containersView.toast.batchPartialNoGroup', { succeeded, total, failed }));
+    toast.warning(
+      t('containersView.toast.batchPartialNoGroup', { succeeded: updated, total, failed }),
+    );
   }
 
-  globalThis.addEventListener('dd:sse-update-applied', onUpdateApplied);
-  globalThis.addEventListener('dd:sse-update-failed', onUpdateFailed);
-  globalThis.addEventListener('dd:sse-batch-update-completed', onBatchCompleted);
+  const unsubscribeEventStream = [
+    eventStream.subscribe('update-applied', onUpdateApplied),
+    eventStream.subscribe('update-failed', onUpdateFailed),
+    eventStream.subscribe('batch-update-completed', onBatchCompleted),
+  ];
   globalThis.addEventListener('dd:sse-container-added', onContainerStateEvent);
   globalThis.addEventListener('dd:sse-container-updated', onContainerStateEvent);
   globalThis.addEventListener('dd:sse-container-removed', onContainerStateEvent);
 
   onScopeDispose(() => {
-    globalThis.removeEventListener('dd:sse-update-applied', onUpdateApplied);
-    globalThis.removeEventListener('dd:sse-update-failed', onUpdateFailed);
-    globalThis.removeEventListener('dd:sse-batch-update-completed', onBatchCompleted);
+    for (const unsubscribe of unsubscribeEventStream) {
+      unsubscribe();
+    }
     globalThis.removeEventListener('dd:sse-container-added', onContainerStateEvent);
     globalThis.removeEventListener('dd:sse-container-updated', onContainerStateEvent);
     globalThis.removeEventListener('dd:sse-container-removed', onContainerStateEvent);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { migrateLegacyConfigContent, runConfigMigrateCommandIfRequested } from './migrate-cli.js';
 
@@ -14,6 +14,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -50,6 +51,40 @@ describe('option parsing keeps reading after a bare flag', () => {
     expect(code).toBe(0);
     expect(out[0]).toBe(`DRY-RUN ${envPath} (env=1, labels=0)`);
     expect(fs.readFileSync(envPath, 'utf-8')).toBe('WUD_SERVER_PORT=3000\n');
+  });
+});
+
+describe('non-Error values thrown by the file system', () => {
+  test.each([
+    ['null', null],
+    ['undefined', undefined],
+  ])('a thrown %s from open is reported instead of crashing the classifier', (label, thrown) => {
+    const envPath = path.join(tempDir, '.env');
+    fs.writeFileSync(envPath, 'WUD_SERVER_PORT=3000\n', 'utf-8');
+    const openSpy = vi.spyOn(fs, 'openSync').mockImplementationOnce(() => {
+      throw thrown;
+    });
+
+    const { code, err } = run(['--file', '.env']);
+    openSpy.mockRestore();
+
+    expect(code).toBe(1);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toMatch(new RegExp(`^Error: Failed to inspect ".*\\.env": ${label}$`));
+  });
+
+  test('a thrown null from read is reported as a read failure, not a missing file', () => {
+    const envPath = path.join(tempDir, '.env');
+    fs.writeFileSync(envPath, 'WUD_SERVER_PORT=3000\n', 'utf-8');
+    const readSpy = vi.spyOn(fs, 'readFileSync').mockImplementationOnce(() => {
+      throw null;
+    });
+
+    const { code, err } = run(['--file', '.env']);
+    readSpy.mockRestore();
+
+    expect(code).toBe(1);
+    expect(err[0]).toMatch(/^Error: Failed to read ".*\.env": null$/);
   });
 });
 

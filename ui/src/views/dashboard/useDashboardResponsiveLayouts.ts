@@ -7,11 +7,17 @@ import {
 } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
 import { packDashboardLayout } from './dashboardGridLayout';
-import { DASHBOARD_WIDGET_IDS, type DashboardWidgetId } from './dashboardTypes';
+import {
+  DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
+  DASHBOARD_WIDGET_IDS,
+  type DashboardWidgetId,
+} from './dashboardTypes';
 import {
   applyConstraints,
+  arrangeCompactDashboardLayout,
   createDefaultLayoutForBreakpoint,
   GRID_COLS,
+  isCompactDashboardBreakpoint,
   type WidgetLayoutItem,
 } from './dashboardWidgetLayout';
 
@@ -141,7 +147,12 @@ function createLayoutFromOrder(
   order: readonly DashboardWidgetId[],
   breakpoint: DashboardLayoutBreakpoint = DEFAULT_BREAKPOINT,
 ): WidgetLayoutItem[] {
-  return createDefaultLayoutForBreakpoint(order, breakpoint);
+  const defaults = createDefaultLayoutForBreakpoint(order, breakpoint);
+  const packed = packDashboardLayout(defaults, GRID_COLS[breakpoint]!, {
+    hiddenIds: DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
+  });
+  const byId = new Map(packed.map((item) => [item.i, item]));
+  return defaults.map((item) => byId.get(item.i)!);
 }
 
 function getCurrentBreakpointLayout(
@@ -150,6 +161,46 @@ function getCurrentBreakpointLayout(
   breakpoint: DashboardLayoutBreakpoint,
 ): WidgetLayoutItem[] {
   return cloneLayout(layouts[breakpoint] ?? createLayoutFromOrder(order, breakpoint));
+}
+
+function savedHiddenWidgets(): ReadonlySet<string> {
+  const hidden = preferences.dashboard.hiddenWidgets;
+  return new Set(Array.isArray(hidden) ? hidden : DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
+}
+
+function repairLayout(
+  constrained: WidgetLayoutItem[],
+  needsPlacement: (item: WidgetLayoutItem, index: number) => boolean,
+): WidgetLayoutItem[] {
+  const hidden = savedHiddenWidgets();
+  const placed: WidgetLayoutItem[] = [];
+  const displaced: WidgetLayoutItem[] = [];
+  for (const [index, item] of constrained.entries()) {
+    if (hidden.has(item.i)) continue;
+    if (needsPlacement(item, index)) displaced.push(item);
+    else placed.push(item);
+  }
+
+  const repaired = new Map<DashboardWidgetId, WidgetLayoutItem>();
+  for (const item of displaced.sort(
+    (left, right) =>
+      Number(left.i === 'gpu') - Number(right.i === 'gpu') || left.y - right.y || left.x - right.x,
+  )) {
+    // Search from the saved row. All other cards keep their saved coordinates.
+    let y = item.y;
+    const blockers = placed
+      .filter((other) => item.x < other.x + other.w && other.x < item.x + item.w)
+      .sort((left, right) => left.y - right.y);
+    for (const other of blockers) {
+      if (y + item.h <= other.y) break;
+      y = Math.max(y, other.y + other.h);
+    }
+
+    const next = { ...item, y };
+    placed.push(next);
+    repaired.set(next.i, next);
+  }
+  return constrained.map((item) => repaired.get(item.i) ?? item);
 }
 
 function hydrateLayout(
@@ -169,12 +220,31 @@ function hydrateLayout(
     }
   }
 
-  return applyConstraints(
-    baseLayout.map((item) => {
-      const saved = persisted.get(item.i);
-      return saved ? { ...item, ...saved } : item;
-    }),
-    breakpoint,
+  const hydrated = baseLayout.map((item) => {
+    const saved = persisted.get(item.i);
+    return saved ? { ...item, ...saved } : item;
+  });
+
+  if (isCompactDashboardBreakpoint(breakpoint) && isLegacySingleColumnLayout(rawLayout)) {
+    const savedOrder = [...persisted.values()].sort((left, right) => left.y - right.y);
+    const newWidgets = hydrated.filter((item) => !persisted.has(item.i));
+    const ordered = [...savedOrder, ...newWidgets];
+    const hidden = savedHiddenWidgets();
+    const visible = arrangeCompactDashboardLayout(
+      ordered.filter((item) => !hidden.has(item.i)),
+      breakpoint,
+    );
+    const byId = new Map(visible.map((item) => [item.i, item]));
+    return applyConstraints(ordered, breakpoint).map((item) => byId.get(item.i) ?? item);
+  }
+
+  const constrained = applyConstraints(hydrated, breakpoint);
+  // An older layout can already have a card in the GPU's default position.
+  return repairLayout(
+    constrained,
+    (item, index) =>
+      (item.i === 'gpu' && !persisted.has('gpu')) ||
+      (breakpoint === 'md' && item.w > hydrated[index]!.w),
   );
 }
 
@@ -248,6 +318,7 @@ export const _rebuildLayoutsForOrderForTests = rebuildLayoutsForOrder;
 
 export function useDashboardResponsiveLayouts(options: {
   widgetOrder: Ref<readonly DashboardWidgetId[]>;
+  editing?: Ref<boolean>;
 }) {
   const { widgetOrder } = options;
   const getResponsiveLayouts = createResponsiveLayoutsMemo();
@@ -273,6 +344,7 @@ export function useDashboardResponsiveLayouts(options: {
 
   function persistDashboardLayouts(nextLayout: readonly WidgetLayoutItem[] = layout.value) {
     const normalized = syncCurrentLayoutIntoResponsiveLayouts(nextLayout);
+    if (options.editing?.value) return normalized;
     preferences.dashboard.widgetOrder = [...widgetOrder.value];
     preferences.dashboard.gridLayouts = serializeResponsiveLayouts(layoutsByBreakpoint.value);
     preferences.dashboard.gridLayout = [...preferences.dashboard.gridLayouts.lg];
@@ -322,6 +394,11 @@ export function useDashboardResponsiveLayouts(options: {
     layout.value = cloneLayout(nextLayouts[currentBreakpoint.value]!);
   }
 
+  function restoreSavedLayouts() {
+    layoutsByBreakpoint.value = loadPersistedLayouts(widgetOrder.value);
+    syncCurrentLayoutFromResponsiveLayouts();
+  }
+
   function resetLayoutsToDefaults() {
     const nextLayouts: ResponsiveWidgetLayouts = {};
     for (const breakpoint of RESPONSIVE_BREAKPOINTS) {
@@ -364,6 +441,7 @@ export function useDashboardResponsiveLayouts(options: {
     rebuildLayoutsForCurrentOrder,
     repackAllBreakpoints,
     resetLayoutsToDefaults,
+    restoreSavedLayouts,
     responsiveLayouts,
     syncCurrentLayoutFromResponsiveLayouts,
   };

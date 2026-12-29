@@ -1,6 +1,9 @@
 import { emptyObjectSchema, genericArraySchema, genericObjectSchema } from './common.js';
 import { labelOverrideSchemas } from './label-override-schemas.js';
 
+const nullableNumber = { type: ['number', 'null'] } as const;
+const nullableTime = { type: ['string', 'null'], format: 'date-time' } as const;
+
 const groupPolicyProperties = {
   id: { type: 'string', description: 'Random identifier used as the API path key' },
   group: {
@@ -59,12 +62,74 @@ function effectivePolicyField(value: Record<string, unknown>, description: strin
 
 const effectivePolicyStrings = { type: 'array', items: { type: 'string' } } as const;
 
+/** A paginated envelope whose `data` items use the given schema. */
+function paginatedResultSchema(items: Record<string, unknown>) {
+  return {
+    type: 'object',
+    properties: {
+      data: {
+        type: 'array',
+        items,
+      },
+      total: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 0 },
+      offset: { type: 'integer', minimum: 0 },
+      hasMore: { type: 'boolean' },
+      _links: { $ref: '#/components/schemas/PaginationLinks' },
+    },
+    required: ['data', 'total', 'limit', 'offset', 'hasMore'],
+    additionalProperties: true,
+  } as const;
+}
+
 export const openApiSchemas = {
   ...labelOverrideSchemas,
   ErrorResponse: {
     type: 'object',
     properties: {
       error: { type: 'string' },
+      code: {
+        type: 'string',
+        description:
+          'Machine-readable error code. Defaults from the HTTP status; a few responses carry a more specific one.',
+        enum: [
+          'bad-request',
+          'unauthorized',
+          'forbidden',
+          'not-found',
+          'conflict',
+          'gone',
+          'payload-too-large',
+          'unsupported-media-type',
+          'unprocessable',
+          'locked',
+          'precondition-required',
+          'rate-limited',
+          'internal-error',
+          'not-implemented',
+          'bad-gateway',
+          'service-unavailable',
+          'gateway-timeout',
+          'stale-revision',
+          'dependency-chain-changed',
+          'image-not-pinned',
+          'container-not-found',
+          'container-runtime-not-found',
+          'manifest-fetch-failed',
+          'no-trigger-configured',
+          'preview-runtime-error',
+          'registry-auth-failed',
+          'registry-network-error',
+          'registry-not-found',
+          'image-tag-exists',
+          'image-build-busy',
+          'image-build-unsupported',
+          'image-build-image-missing',
+          'image-build-args-required',
+          'image-build-secrets-required',
+          'image-build-git-auth-required',
+        ],
+      },
       details: { ...genericObjectSchema },
     },
     required: ['error'],
@@ -123,22 +188,8 @@ export const openApiSchemas = {
     required: ['self'],
     additionalProperties: false,
   },
-  PaginatedResult: {
-    type: 'object',
-    properties: {
-      data: {
-        type: 'array',
-        items: { ...genericObjectSchema },
-      },
-      total: { type: 'integer', minimum: 0 },
-      limit: { type: 'integer', minimum: 0 },
-      offset: { type: 'integer', minimum: 0 },
-      hasMore: { type: 'boolean' },
-      _links: { $ref: '#/components/schemas/PaginationLinks' },
-    },
-    required: ['data', 'total', 'limit', 'offset', 'hasMore'],
-    additionalProperties: true,
-  },
+  PaginatedResult: paginatedResultSchema({ ...genericObjectSchema }),
+  ContainerPage: paginatedResultSchema({ $ref: '#/components/schemas/ContainerResource' }),
   CollectionResult: {
     type: 'object',
     properties: {
@@ -202,6 +253,12 @@ export const openApiSchemas = {
             description:
               "True when at least one watcher scan landed while a scan was already in flight (cron, another manual request, ...) and was coalesced into that scan's single follow-up rather than starting an independent one.",
           },
+          incomplete: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Watchers whose scan could not see every container. Absent when all scans were complete.',
+          },
         },
         required: ['watchers', 'coalesced'],
         additionalProperties: false,
@@ -218,6 +275,10 @@ export const openApiSchemas = {
         type: 'object',
         properties: {
           container: { type: 'string' },
+          error: {
+            type: 'string',
+            description: 'Present when the check ran but the registry lookup failed.',
+          },
         },
         required: ['container'],
         additionalProperties: false,
@@ -257,14 +318,9 @@ export const openApiSchemas = {
           checksFailed: { type: 'integer', minimum: 0 },
           watchersMissing: { type: 'integer', minimum: 0 },
         },
-        required: [
-          'provider',
-          'referencesMatched',
-          'containersMatched',
-          'checksTriggered',
-          'checksFailed',
-          'watchersMissing',
-        ],
+        // A Distribution envelope gets only provider and referencesMatched, so the
+        // response never says whether a container on any registry matched.
+        required: ['provider', 'referencesMatched'],
         additionalProperties: false,
       },
     },
@@ -1160,6 +1216,12 @@ export const openApiSchemas = {
           fixedCount: { type: 'integer', minimum: 1 },
           fixedCritical: { type: 'integer', minimum: 0 },
           fixedHigh: { type: 'integer', minimum: 0 },
+          fixedKev: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'CISA KEV findings of other severities the candidate fixes (DD_SECURITY_FASTLANE_KEV); included in fixedCount.',
+          },
           bypassedHolds: {
             type: 'array',
             items: { type: 'string' },
@@ -1216,6 +1278,17 @@ export const openApiSchemas = {
         additionalProperties: true,
       },
       imagePreload: { $ref: '#/components/schemas/ImagePreload' },
+      effectiveRollback: {
+        type: 'object',
+        description:
+          'Post-update auto-rollback settings this container runs with. Each dd.rollback.* label wins over its DD_ROLLBACK_* default, one setting at a time.',
+        properties: {
+          auto: { type: 'boolean' },
+          window: { type: 'integer', minimum: 1, description: 'Watch window in milliseconds.' },
+          interval: { type: 'integer', minimum: 1, description: 'Check interval in milliseconds.' },
+        },
+        required: ['auto', 'window', 'interval'],
+      },
       notificationSkips: {
         type: 'array',
         items: { $ref: '#/components/schemas/ContainerNotificationSkip' },
@@ -1300,6 +1373,28 @@ export const openApiSchemas = {
         type: 'string',
         description: 'Only set when the lookup resolved a digest for this tag.',
       },
+      indexDigest: {
+        type: 'string',
+        description:
+          'Digest of the manifest list the digest was picked from. Only set alongside digest, and only for a multi-arch image.',
+      },
+      releaseMaturity: {
+        type: 'object',
+        description:
+          'Earlier releases of this candidate line in the tag list. Only set when an update policy counts releases and the tag has a concrete version inside the running pin.',
+        properties: {
+          version: { type: 'string' },
+          family: { type: 'string' },
+          earlierReleases: { type: 'integer', minimum: 0 },
+        },
+        required: ['version', 'family', 'earlierReleases'],
+      },
+      firstSeenAt: {
+        type: 'string',
+        format: 'date-time',
+        description:
+          'When this candidate was first seen. The minimum-age gate ages a selected candidate from this, not from the primary update.',
+      },
       semverDiff: { type: 'string', enum: ['patch', 'minor', 'major'] },
     },
     required: ['tag', 'semverDiff'],
@@ -1356,9 +1451,30 @@ export const openApiSchemas = {
       },
       blockingCount: { type: 'integer', minimum: 0 },
       summary: { $ref: '#/components/schemas/VulnerabilitySummary' },
+      kevCount: {
+        type: 'integer',
+        minimum: 0,
+        description:
+          'How many of the stored findings are in the CISA KEV catalog; each of those carries kev: true. Present only while the KEV feed is loaded (DD_SECURITY_KEV_ENABLED).',
+      },
       vulnerabilities: {
         type: 'array',
         items: { ...genericObjectSchema },
+      },
+      provenance: {
+        type: 'array',
+        description:
+          'Scanner version and vulnerability DB build behind the scan, one entry per provider. Absent on scans stored before it was recorded.',
+        items: {
+          type: 'object',
+          properties: {
+            scanner: { type: 'string', enum: ['trivy', 'grype'] },
+            version: { type: 'string' },
+            dbBuild: { type: 'string' },
+          },
+          required: ['scanner', 'version', 'dbBuild'],
+          additionalProperties: false,
+        },
       },
       relativeGate: {
         type: 'object',
@@ -1647,6 +1763,21 @@ export const openApiSchemas = {
         description:
           'Where the dependency was declared: a Docker label, Compose depends_on, or a Drydock label override.',
       },
+      fromAgent: {
+        type: 'string',
+        description:
+          'Agent running the dependent container. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true, and omitted for a controller-local container.',
+      },
+      toAgent: {
+        type: 'string',
+        description:
+          'Agent running the dependency. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true, and omitted for a controller-local container.',
+      },
+      crossHost: {
+        type: 'boolean',
+        description:
+          'True when the two ends run on different hosts. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true.',
+      },
     },
     required: ['from', 'to', 'action', 'source'],
     additionalProperties: false,
@@ -1658,6 +1789,18 @@ export const openApiSchemas = {
       missingTarget: { type: 'string' },
     },
     required: ['nodeId', 'missingTarget'],
+    additionalProperties: false,
+  },
+  DependencyGraphAmbiguousEdge: {
+    type: 'object',
+    description:
+      'A qualified <agent>:<name> reference that matched more than one container on that agent. The edge is dropped.',
+    properties: {
+      nodeId: { type: 'string' },
+      target: { type: 'string', description: 'The reference as written, e.g. edge-1:db.' },
+      candidateIds: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['nodeId', 'target', 'candidateIds'],
     additionalProperties: false,
   },
   DependencyGraphCrossHostIgnoredEdge: {
@@ -1683,12 +1826,16 @@ export const openApiSchemas = {
         type: 'array',
         items: { $ref: '#/components/schemas/DependencyGraphUnresolvedEdge' },
       },
+      ambiguous: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/DependencyGraphAmbiguousEdge' },
+      },
       crossHostIgnored: {
         type: 'array',
         items: { $ref: '#/components/schemas/DependencyGraphCrossHostIgnoredEdge' },
       },
     },
-    required: ['nodes', 'edges', 'cycles', 'unresolved', 'crossHostIgnored'],
+    required: ['nodes', 'edges', 'cycles', 'unresolved', 'ambiguous', 'crossHostIgnored'],
     additionalProperties: false,
   },
   UpdateChainPreviewWaveContainer: {
@@ -1697,6 +1844,11 @@ export const openApiSchemas = {
       id: { type: 'string' },
       name: { type: 'string' },
       actionKind: { type: 'string', enum: ['update', 'restart'] },
+      agent: {
+        type: 'string',
+        description:
+          'Agent running the container. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true, and omitted for a controller-local container.',
+      },
     },
     required: ['id', 'name', 'actionKind'],
     additionalProperties: false,
@@ -1717,6 +1869,12 @@ export const openApiSchemas = {
     type: 'object',
     properties: {
       waves: { type: 'array', items: { $ref: '#/components/schemas/UpdateChainPreviewWave' } },
+      edges: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/DependencyGraphEdge' },
+        description:
+          'Resolved edges inside the chain, with the agent on each end. Present only with DD_UPDATE_CROSS_HOST_ORDERING=true.',
+      },
       warnings: {
         type: 'object',
         properties: {
@@ -1725,8 +1883,12 @@ export const openApiSchemas = {
             type: 'array',
             items: { $ref: '#/components/schemas/DependencyGraphUnresolvedEdge' },
           },
+          ambiguous: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/DependencyGraphAmbiguousEdge' },
+          },
         },
-        required: ['cycles', 'unresolved'],
+        required: ['cycles', 'unresolved', 'ambiguous'],
         additionalProperties: false,
       },
     },
@@ -1957,6 +2119,172 @@ export const openApiSchemas = {
     ],
     additionalProperties: false,
   },
+  GpuHistoryPoint: {
+    type: 'object',
+    description: 'One slot of history. Every value is null for a slot with no reading.',
+    properties: {
+      at: { type: 'string', format: 'date-time' },
+      utilizationPercent: nullableNumber,
+      utilizationPeakPercent: nullableNumber,
+      memoryUsedBytes: nullableNumber,
+      memoryUsedPeakBytes: nullableNumber,
+      temperatureCelsius: nullableNumber,
+      temperaturePeakCelsius: nullableNumber,
+      powerWatts: nullableNumber,
+      powerPeakWatts: nullableNumber,
+    },
+    required: ['at'],
+    additionalProperties: false,
+  },
+  GpuDevice: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: '`<source>:<uuid or index>`' },
+      host: {
+        type: 'object',
+        properties: { watcher: { type: 'string' }, agent: { type: ['string', 'null'] } },
+        required: ['watcher', 'agent'],
+        additionalProperties: false,
+      },
+      vendor: { type: 'string', enum: ['NVIDIA', 'AMD'] },
+      index: { type: ['integer', 'null'] },
+      uuid: { type: ['string', 'null'] },
+      model: { type: ['string', 'null'] },
+      utilizationPercent: nullableNumber,
+      memoryUsedBytes: nullableNumber,
+      memoryTotalBytes: nullableNumber,
+      temperatureCelsius: nullableNumber,
+      temperatureSensor: {
+        type: ['string', 'null'],
+        enum: ['junction', 'edge', null],
+        description: 'Which AMD sensor the temperature comes from. Null for NVIDIA.',
+      },
+      powerWatts: nullableNumber,
+      powerLimitWatts: nullableNumber,
+      encoderPercent: nullableNumber,
+      decoderPercent: nullableNumber,
+      sampledAt: { type: 'string', format: 'date-time' },
+      stale: {
+        type: 'boolean',
+        description: 'Three scrapes in a row had no reading; the values are the last known ones.',
+      },
+      missing: {
+        type: 'boolean',
+        description: 'The source answers without this GPU. Listed for 24 hours.',
+      },
+      limits: {
+        type: 'object',
+        description: 'Limits in effect. Null where none applies.',
+        properties: {
+          utilizationPercent: nullableNumber,
+          memoryPercent: nullableNumber,
+          temperatureCelsius: nullableNumber,
+        },
+        required: ['utilizationPercent', 'memoryPercent', 'temperatureCelsius'],
+        additionalProperties: false,
+      },
+      peak24h: {
+        type: 'object',
+        description: 'Highest values of the last 24 hours, and the minute each happened.',
+        properties: {
+          utilizationPercent: nullableNumber,
+          utilizationAt: nullableTime,
+          memoryUsedBytes: nullableNumber,
+          memoryUsedAt: nullableTime,
+          temperatureCelsius: nullableNumber,
+          temperatureAt: nullableTime,
+          powerWatts: nullableNumber,
+          powerAt: nullableTime,
+        },
+        required: ['utilizationPercent', 'memoryUsedBytes', 'temperatureCelsius', 'powerWatts'],
+        additionalProperties: false,
+      },
+      over: {
+        type: 'array',
+        description: 'Values at or over their limit now.',
+        items: {
+          type: 'object',
+          properties: {
+            metric: { type: 'string', enum: ['utilization', 'memory', 'temperature'] },
+            since: { type: 'string', format: 'date-time' },
+            alertedAt: {
+              ...nullableTime,
+              description: 'Null until the alert is raised, and while the alert rule is off.',
+            },
+          },
+          required: ['metric', 'since', 'alertedAt'],
+          additionalProperties: false,
+        },
+      },
+      memoryAttributed: {
+        type: 'boolean',
+        description: 'The exporter says which container holds how much of this GPU memory.',
+      },
+      containers: {
+        type: 'array',
+        description: 'Containers given this GPU or holding its memory, biggest holder first.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            memoryBytes: { type: 'number', minimum: 0 },
+          },
+          required: ['id', 'name'],
+          additionalProperties: false,
+        },
+      },
+      history: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/GpuHistoryPoint' },
+      },
+    },
+    required: ['id', 'host', 'vendor', 'sampledAt', 'stale', 'missing', 'containers'],
+    additionalProperties: false,
+  },
+  GpuSource: {
+    type: 'object',
+    description: 'A configured exporter. Its URL and credentials are never returned.',
+    properties: {
+      name: { type: 'string' },
+      watcher: { type: 'string' },
+      agent: { type: ['string', 'null'] },
+      status: { type: 'string', enum: ['pending', 'ok', 'error'] },
+      errorCode: { type: ['string', 'null'] },
+      error: { type: ['string', 'null'] },
+      lastSuccessAt: { type: ['string', 'null'], format: 'date-time' },
+      gpuCount: { type: 'integer', minimum: 0 },
+      containerCount: { type: 'integer', minimum: 0 },
+    },
+    required: ['name', 'watcher', 'agent', 'status', 'gpuCount', 'containerCount'],
+    additionalProperties: false,
+  },
+  GpuResponse: {
+    type: 'object',
+    properties: {
+      data: { type: 'array', items: { $ref: '#/components/schemas/GpuDevice' } },
+      sources: { type: 'array', items: { $ref: '#/components/schemas/GpuSource' } },
+      unmatched: {
+        type: 'array',
+        description: 'Running GPU containers that are on no GPU here, and why.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            name: { type: 'string' },
+            watcher: { type: 'string' },
+            agent: { type: ['string', 'null'] },
+            reason: { type: 'string', enum: ['no-source', 'unidentified', 'not-reported'] },
+          },
+          required: ['id', 'name', 'watcher', 'agent', 'reason'],
+          additionalProperties: false,
+        },
+      },
+      historyVersion: { type: 'integer', minimum: 0 },
+    },
+    required: ['data', 'sources', 'unmatched', 'historyVersion'],
+    additionalProperties: false,
+  },
   FleetStatsSummaryRow: {
     type: 'object',
     properties: {
@@ -2156,6 +2484,12 @@ export const openApiSchemas = {
           fixedCount: { type: 'integer', minimum: 1 },
           fixedCritical: { type: 'integer', minimum: 0 },
           fixedHigh: { type: 'integer', minimum: 0 },
+          fixedKev: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'CISA KEV findings of other severities the candidate fixes (DD_SECURITY_FASTLANE_KEV); included in fixedCount.',
+          },
         },
         required: ['fixedIds', 'fixedCount', 'fixedCritical', 'fixedHigh'],
         additionalProperties: false,
@@ -2219,6 +2553,56 @@ export const openApiSchemas = {
       decidedToday: { type: 'integer', minimum: 0 },
     },
     required: ['pending', 'deferred', 'decidedToday'],
+    additionalProperties: false,
+  },
+  OperationsSummary: {
+    type: 'object',
+    description: 'Update outcomes per UTC day behind the dashboard history widget.',
+    properties: {
+      range: { type: 'string', enum: ['7d', '30d', '90d'] },
+      from: { type: 'string', format: 'date-time', description: 'Start of the first UTC day.' },
+      to: { type: 'string', format: 'date-time' },
+      days: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            date: { type: 'string', description: 'UTC date, YYYY-MM-DD.' },
+            applied: { type: 'integer', minimum: 0 },
+            failed: { type: 'integer', minimum: 0 },
+            rolledBack: { type: 'integer', minimum: 0 },
+          },
+          required: ['date', 'applied', 'failed', 'rolledBack'],
+          additionalProperties: false,
+        },
+      },
+      totals: {
+        type: 'object',
+        properties: {
+          applied: { type: 'integer', minimum: 0 },
+          failed: { type: 'integer', minimum: 0 },
+          rolledBack: { type: 'integer', minimum: 0 },
+        },
+        required: ['applied', 'failed', 'rolledBack'],
+        additionalProperties: false,
+      },
+      agents: {
+        type: 'array',
+        description: 'Present with by=agent. agent is null for the controller itself.',
+        items: {
+          type: 'object',
+          properties: {
+            agent: { type: ['string', 'null'] },
+            applied: { type: 'integer', minimum: 0 },
+            failed: { type: 'integer', minimum: 0 },
+            rolledBack: { type: 'integer', minimum: 0 },
+          },
+          required: ['agent', 'applied', 'failed', 'rolledBack'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['range', 'from', 'to', 'days', 'totals'],
     additionalProperties: false,
   },
   ApprovalDecisionResult: {
@@ -2358,6 +2742,7 @@ export const openApiSchemas = {
       tempName: { type: 'string' },
       oldContainerWasRunning: { type: 'boolean' },
       oldContainerStopped: { type: 'boolean' },
+      replacementNeverStarted: { type: 'boolean' },
       newContainerId: { type: 'string' },
       fromVersion: { type: 'string' },
       toVersion: { type: 'string' },

@@ -7,7 +7,7 @@ import { buildCompareIndexJsonLd } from "@/lib/structured-data";
 
 export const metadata: Metadata = {
   // absolute: this title already carries the brand; opt out of the root "%s | Drydock" template.
-  title: { absolute: "Drydock vs Alternatives — Container Update Tool Comparisons" },
+  title: { absolute: "Drydock vs Alternatives: Container Update Tool Comparisons" },
   description:
     "Compare Drydock to Watchtower, Portainer, Diun, Komodo, Dockge, Dockhand, Dozzle, Ouroboros, WUD, and Arcane. Feature-by-feature breakdowns for container update monitoring tools.",
   keywords: [
@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     "watchtower archived",
   ],
   openGraph: {
-    title: "Drydock vs Alternatives — Container Update Tool Comparisons",
+    title: "Drydock vs Alternatives: Container Update Tool Comparisons",
     description:
       "Compare Drydock to Watchtower, Portainer, Diun, and more. Feature-by-feature breakdowns.",
     url: `${BASE_URL}/compare`,
@@ -33,13 +33,13 @@ export const metadata: Metadata = {
         url: SITE_CONFIG.ogImage,
         width: 1200,
         height: 630,
-        alt: "Drydock vs Alternatives — Container Update Tool Comparisons",
+        alt: "Drydock vs Alternatives: Container Update Tool Comparisons",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Drydock vs Alternatives — Container Update Tool Comparisons",
+    title: "Drydock vs Alternatives: Container Update Tool Comparisons",
     description: "Compare Drydock to Watchtower, Portainer, Diun, and more.",
     creator: SITE_CONFIG.twitterCreator,
     images: [SITE_CONFIG.ogImage],
@@ -64,7 +64,7 @@ const tools = [
 
 export default function ComparePage() {
   const jsonLd = buildCompareIndexJsonLd(tools, {
-    name: "Drydock vs Alternatives — Container Update Tool Comparisons",
+    name: "Drydock vs Alternatives: Container Update Tool Comparisons",
     description:
       "Compare Drydock to Watchtower, Portainer, Diun, Komodo, Dockge, Dockhand, Dozzle, Ouroboros, WUD, and Arcane.",
   });
@@ -76,12 +76,9 @@ export default function ComparePage() {
         {/* Hero */}
         <section className="pt-16 pb-12">
           <div className="website-wrap">
-            <h1 className="mb-4 text-4xl font-bold tracking-tight text-[var(--dd-text)] sm:text-5xl dark:text-[var(--dd-text)]">
-              Drydock vs Alternatives
-            </h1>
+            <h1 className="website-page-heading">Drydock vs Alternatives</h1>
             <p className="max-w-2xl text-lg text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
-              We built Drydock to go further than any existing container update tool. Click any tool
-              to see exactly how we compare.
+              Pick a tool to see where it and Drydock differ.
             </p>
           </div>
         </section>

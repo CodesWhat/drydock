@@ -271,6 +271,40 @@ describe('error classification', () => {
     });
   });
 
+  test.each([
+    ['367.499µs, allowed: 44000/minute', 1],
+    ['367.499\u03bcs', 1],
+    ['1500us', 2],
+    ['500ns', 1],
+    ['250ms', 250],
+    ['1.1s', 1100],
+    ['.5s', 500],
+    ['2m', 120_000],
+    ['1h', 3_600_000],
+    ['1m30s', 90_000],
+    ['1h2m3.5s', 3_723_500],
+    ['20S.', 20_000],
+    ['15', 15_000],
+    ['15.', 15_000],
+    ['15sec', 15_000],
+    ['15secs', 15_000],
+    ['15second', 15_000],
+    ['15 seconds', 15_000],
+  ])('reads a Retry-After of %s from the message', (value, retryAfterMs) => {
+    expect(detectPullThrottle(new Error(`toomanyrequests: retry-after: ${value}`))).toEqual({
+      retryAfterMs,
+    });
+  });
+
+  test.each(['soon', '1.5', '15x', '1m30', '5ms3q', '...', `${'1'.repeat(50_000)}x`])(
+    'leaves an unparseable Retry-After undefined (%#)',
+    (value) => {
+      expect(detectPullThrottle(new Error(`429 retry-after: ${value}`))).toEqual({
+        retryAfterMs: undefined,
+      });
+    },
+  );
+
   test('ignores unrelated errors', () => {
     expect(detectPullThrottle(new Error('connection refused'))).toBeUndefined();
     expect(detectPullThrottle(undefined)).toBeUndefined();

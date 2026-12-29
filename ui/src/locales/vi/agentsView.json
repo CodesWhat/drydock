@@ -10,6 +10,7 @@
       "filterPlaceholder": "Lọc theo tên...",
       "clearFilter": "Xóa",
       "emptyFiltered": "Không có agent nào khớp với bộ lọc của bạn",
+      "emptyUnfiltered": "Chưa có agent nào được cấu hình",
       "loadError": "Không thể tải agent",
       "status": {
         "connected": "Đã kết nối",
@@ -66,7 +67,6 @@
         "emptyMessage": "Không tìm thấy mục nhật ký nào với bộ lọc hiện tại.",
         "lastFetched": "Lần tải cuối: {time}",
         "entries": "{count} mục",
-        "statusLive": "Trực tiếp",
         "statusOffline": "Ngoại tuyến",
         "loadError": "Không thể tải nhật ký agent"
       },

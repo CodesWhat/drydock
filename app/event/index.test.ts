@@ -451,6 +451,172 @@ test('container health transition handler unsubscribe prevents later dispatch', 
   expect(handler).not.toHaveBeenCalled();
 });
 
+test('container health status change handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  const payload = {
+    containerId: 'c1',
+    containerName: 'web',
+    watcher: 'local',
+    previousHealth: 'healthy' as const,
+    health: 'unhealthy' as const,
+    timestamp: '2026-01-01T00:00:00.000Z',
+  };
+  event.registerContainerHealthStatusChange(async () => void calls.push('late'), {
+    id: 'z',
+    order: 20,
+  });
+  event.registerContainerHealthStatusChange(async () => void calls.push('early'), {
+    id: 'a',
+    order: 10,
+  });
+  const removed = vi.fn();
+  event.registerContainerHealthStatusChange(removed)();
+
+  await event.emitContainerHealthStatusChange(payload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('autoheal restarted handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  const payload = {
+    containerId: 'c1',
+    containerName: 'web',
+    watcher: 'local',
+    attempt: 1,
+    success: true,
+  };
+  event.registerAutohealRestarted(async () => void calls.push('late'), { id: 'z', order: 20 });
+  event.registerAutohealRestarted(async () => void calls.push('early'), { id: 'a', order: 10 });
+  const removed = vi.fn();
+  event.registerAutohealRestarted(removed)();
+
+  await event.emitAutohealRestarted(payload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('autoheal gave-up handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  const payload = {
+    containerId: 'c1',
+    containerName: 'web',
+    watcher: 'local',
+    attempts: 3,
+    lastStatus: 'unhealthy' as const,
+    timestamp: '2026-01-01T00:00:00.000Z',
+  };
+  event.registerAutohealGaveUp(async () => void calls.push('late'), { id: 'z', order: 20 });
+  event.registerAutohealGaveUp(async () => void calls.push('early'), { id: 'a', order: 10 });
+  const removed = vi.fn();
+  event.registerAutohealGaveUp(removed)();
+
+  await event.emitAutohealGaveUp(payload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('clearAllListenersForTests drops the autoheal handlers', async () => {
+  const restarted = vi.fn();
+  const gaveUp = vi.fn();
+  event.registerAutohealRestarted(restarted);
+  event.registerAutohealGaveUp(gaveUp);
+
+  event.clearAllListenersForTests();
+  await event.emitAutohealRestarted({
+    containerId: 'c1',
+    containerName: 'web',
+    watcher: 'local',
+    attempt: 1,
+    success: false,
+    error: 'boom',
+  });
+  await event.emitAutohealGaveUp({
+    containerId: 'c1',
+    containerName: 'web',
+    watcher: 'local',
+    attempts: 1,
+    lastStatus: 'unhealthy',
+    timestamp: '2026-01-01T00:00:00.000Z',
+  });
+
+  expect(restarted).not.toHaveBeenCalled();
+  expect(gaveUp).not.toHaveBeenCalled();
+});
+
+const rollbackPayload = {
+  containerId: 'c1',
+  containerName: 'web',
+  watcher: 'local',
+  fromVersion: '1.0.0',
+  toVersion: '1.1.0',
+  trigger: 'health-window' as const,
+  reason: 'container became unhealthy',
+  timestamp: '2026-01-01T00:00:00.000Z',
+};
+
+test('container rolled back handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  event.registerContainerRolledBack(async () => void calls.push('late'), { id: 'z', order: 20 });
+  event.registerContainerRolledBack(async () => void calls.push('early'), { id: 'a', order: 10 });
+  const removed = vi.fn();
+  event.registerContainerRolledBack(removed)();
+
+  await event.emitContainerRolledBack(rollbackPayload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('container rollback failed handlers run by order and unsubscribe cleanly', async () => {
+  const calls: string[] = [];
+  const payload = { ...rollbackPayload, trigger: 'health-gate' as const };
+  event.registerContainerRollbackFailed(async () => void calls.push('late'), {
+    id: 'z',
+    order: 20,
+  });
+  event.registerContainerRollbackFailed(async () => void calls.push('early'), {
+    id: 'a',
+    order: 10,
+  });
+  const removed = vi.fn();
+  event.registerContainerRollbackFailed(removed)();
+
+  await event.emitContainerRollbackFailed(payload);
+
+  expect(calls).toEqual(['early', 'late']);
+  expect(removed).not.toHaveBeenCalled();
+});
+
+test('rollback events dispatch to their own handlers only', async () => {
+  const rolledBack = vi.fn();
+  const failed = vi.fn();
+  event.registerContainerRolledBack(rolledBack);
+  event.registerContainerRollbackFailed(failed);
+
+  await event.emitContainerRolledBack(rollbackPayload);
+
+  expect(rolledBack).toHaveBeenCalledWith(rollbackPayload);
+  expect(failed).not.toHaveBeenCalled();
+});
+
+test('clearAllListenersForTests drops the rollback handlers', async () => {
+  const rolledBack = vi.fn();
+  const failed = vi.fn();
+  event.registerContainerRolledBack(rolledBack);
+  event.registerContainerRollbackFailed(failed);
+
+  event.clearAllListenersForTests();
+  await event.emitContainerRolledBack(rollbackPayload);
+  await event.emitContainerRollbackFailed(rollbackPayload);
+
+  expect(rolledBack).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+});
+
 test('container state alert handlers run by order and unsubscribe cleanly', async () => {
   const calls: string[] = [];
   event.registerContainerStateAlert(async () => void calls.push('late'), { id: 'z', order: 20 });
@@ -964,4 +1130,25 @@ describe('legacy listener guard', () => {
     }
     expect(warnMock).toHaveBeenCalledTimes(2);
   });
+});
+
+test('GPU threshold subscribers receive the metric only while registered', async () => {
+  const notify = vi.fn();
+  const stop = event.registerGpuThreshold(notify);
+  const reading = {
+    gpuId: 'nas:0',
+    gpuName: 'GPU 0',
+    host: 'local',
+    source: 'nas',
+    metric: 'temperature' as const,
+    value: 92,
+    limit: 90,
+    forSeconds: 30,
+    containers: ['web'],
+  };
+  await event.emitGpuThreshold({ ...reading, state: 'firing' });
+  stop();
+  await event.emitGpuThreshold({ ...reading, state: 'recovered', value: 70 });
+  expect(notify).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledWith({ ...reading, state: 'firing' });
 });

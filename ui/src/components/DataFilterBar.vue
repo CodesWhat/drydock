@@ -65,8 +65,8 @@ function viewModeLabel(id: string): string {
                   :aria-controls="filterPanelId"
                   @click.stop="emit('update:showFilters', !showFilters)" />
           <span v-if="(activeFilterCount ?? 0) > 0"
-                class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full text-4xs font-bold flex items-center justify-center text-white pointer-events-none"
-                style="background: var(--dd-primary);">
+                class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full text-4xs font-bold flex items-center justify-center pointer-events-none"
+                style="background: var(--dd-primary); color: var(--dd-primary-fg);">
             {{ activeFilterCount }}
           </span>
         </div>

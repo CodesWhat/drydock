@@ -19,6 +19,7 @@ import {
 import { isImmutableDigest, runningImageReplaced } from '../../security/digest.js';
 import { isSecurityFastLaneEnabled } from '../../security/fast-lane.js';
 import type { LocalImageSource } from '../../security/local-image-source.js';
+import { applyRelativeVerdict, getFreshRunningScan } from '../../security/relative-gate.js';
 import {
   getTrivyDatabaseStatus as getTrivyDatabaseStatusDefault,
   type TrivyDatabaseStatus,
@@ -31,12 +32,20 @@ import {
   type ContainerSignatureVerification,
   SharedLocalImage,
 } from '../../security/scan.js';
+import { retainLastGoodScan } from '../../security/scan-retention.js';
 import { beginContainerScan } from '../../security/scan-state.js';
 import { uuidv7 } from '../../util/uuid.js';
+import { API_ERROR_CODES } from '../error-codes.js';
 import { sendErrorResponse } from '../error-response.js';
 import { enforceApiKeyScope } from '../route-scopes.js';
+import { projectScanWithKev } from './container-projection.js';
 import { getPathParamValue } from './request-helpers.js';
-import { resolveCurrentImageScanTarget } from './shared.js';
+import {
+  getUnpinnedScanSkipReason,
+  IMAGE_NOT_PINNED_SKIP_MESSAGE,
+  resolveCurrentImageScanTarget,
+  resolveCurrentImageSignatureReference,
+} from './shared.js';
 
 interface SecurityStoreContainerApi {
   getContainer: (id: string) => Container | undefined;
@@ -105,6 +114,18 @@ interface SecurityHandlerDependencies {
     trivyDbUpdatedAt: string,
   ) => void;
   getTrivyDatabaseStatus?: () => Promise<TrivyDatabaseStatus | undefined>;
+  /** Shared per-digest scan, the same one the scheduled scan uses. Without it the scan runs alone. */
+  scanImageWithDedup?: (
+    options: {
+      image: string;
+      auth?: RegistryAuth;
+      localImage?: LocalImageSource;
+      digest: string;
+      trivyDbUpdatedAt?: string;
+      reuseCachedResult?: boolean;
+    },
+    scanIntervalMs: number,
+  ) => Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }>;
   log: {
     info: (message: string) => void;
     warn: (message: string) => void;
@@ -112,6 +133,10 @@ interface SecurityHandlerDependencies {
 }
 
 const MAX_CONCURRENT_ON_DEMAND_SCANS = 1;
+/** How long a request waits for the on-demand slot before it gets a 429. */
+export const ON_DEMAND_SLOT_WAIT_TIMEOUT_MS = 120_000;
+const SLOT_BUSY_MESSAGE =
+  'Another scan or SBOM generation is still running. Try again in a moment.';
 const GENERIC_SBOM_ERROR_MESSAGE = 'Error generating SBOM';
 const GENERIC_SCAN_ERROR_MESSAGE = 'Security scan failed';
 
@@ -165,9 +190,11 @@ async function verifyImageSignatureWithPolicy(options: {
   context: ResolvedSecurityHandlerContext;
   container: Container;
   image: string;
+  /** Tried first when set; `image` is the fallback if that finds no signatures. */
+  preferredImage?: string;
   auth: RegistryAuth | undefined;
 }): Promise<ContainerSignatureVerification | undefined> {
-  const { context, container, image, auth } = options;
+  const { context, container, image, preferredImage, auth } = options;
   let decision: CosignPolicyDecision;
   try {
     decision = await context.resolveCosignPolicy(container);
@@ -189,11 +216,74 @@ async function verifyImageSignatureWithPolicy(options: {
   if (decision.action === 'error') {
     return buildSignatureErrorResult(image, decision.error);
   }
+  if (preferredImage) {
+    const preferred = await context.verifyImageSignature({
+      image: preferredImage,
+      auth,
+      cosign: decision.material,
+    });
+    if (preferred.status !== 'unverified') {
+      return preferred;
+    }
+    context.log.info(
+      `No signatures found on ${preferredImage}, retrying against ${image} for ${context.fullName(container)}`,
+    );
+  }
   return context.verifyImageSignature({ image, auth, cosign: decision.material });
 }
 
 interface OnDemandScanState {
   inFlightOnDemandScans: number;
+  /** Requests waiting for the single on-demand slot, oldest first. */
+  waiters: Array<() => void>;
+}
+
+/**
+ * Take the on-demand slot, waiting in line (bounded) while another SBOM generation or scan holds
+ * it. Resolves 'timeout' when the wait runs out and 'disconnected' when the client goes away
+ * first, in which case the request never takes the slot. A released slot is handed straight to
+ * the next waiter, so the in-flight count never exceeds MAX_CONCURRENT_ON_DEMAND_SCANS.
+ * The response's 'close' event is the reliable abort signal: while queued nothing has been sent,
+ * so any close means the client left (the request's own 'close' also fires on a normal finish).
+ */
+function acquireOnDemandSlot(
+  scanState: OnDemandScanState,
+  res: Response,
+): Promise<'acquired' | 'timeout' | 'disconnected'> {
+  if (scanState.inFlightOnDemandScans < MAX_CONCURRENT_ON_DEMAND_SCANS) {
+    scanState.inFlightOnDemandScans += 1;
+    return Promise.resolve('acquired');
+  }
+  return new Promise((resolve) => {
+    const settle = (outcome: 'acquired' | 'timeout' | 'disconnected') => {
+      clearTimeout(timer);
+      res.off('close', onClose);
+      resolve(outcome);
+    };
+    const leaveQueue = () => {
+      scanState.waiters.splice(scanState.waiters.indexOf(waiter), 1);
+    };
+    const waiter = () => settle('acquired');
+    const onClose = () => {
+      leaveQueue();
+      settle('disconnected');
+    };
+    const timer = setTimeout(() => {
+      leaveQueue();
+      settle('timeout');
+    }, ON_DEMAND_SLOT_WAIT_TIMEOUT_MS);
+    res.once('close', onClose);
+    scanState.waiters.push(waiter);
+  });
+}
+
+function releaseOnDemandSlot(scanState: OnDemandScanState): void {
+  const next = scanState.waiters.shift();
+  if (next) {
+    next();
+    return;
+  }
+  scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
 }
 
 function getEmptyVulnerabilityResponse() {
@@ -257,7 +347,7 @@ function handleGetContainerVulnerabilities(
     res.status(200).json(getEmptyVulnerabilityResponse());
     return;
   }
-  res.status(200).json(container.security.scan);
+  res.status(200).json(projectScanWithKev(container.security.scan));
 }
 
 async function handleGetContainerSbom(
@@ -319,11 +409,14 @@ async function handleGetContainerSbom(
   if (!enforceApiKeyScope(req, res, 'containers:watch')) {
     return;
   }
-  if (scanState.inFlightOnDemandScans >= MAX_CONCURRENT_ON_DEMAND_SCANS) {
-    sendErrorResponse(res, 429, 'Too many concurrent security scans in progress');
+  const sbomSlot = await acquireOnDemandSlot(scanState, res);
+  if (sbomSlot === 'disconnected') {
     return;
   }
-  scanState.inFlightOnDemandScans += 1;
+  if (sbomSlot === 'timeout') {
+    sendErrorResponse(res, 429, SLOT_BUSY_MESSAGE);
+    return;
+  }
 
   try {
     const { displayImage: image, scanImage } = resolveCurrentImageScanTarget(
@@ -399,7 +492,7 @@ async function handleGetContainerSbom(
     context.log.info(`SBOM generation failed (${context.getErrorMessage(error)})`);
     sendErrorResponse(res, 500, GENERIC_SBOM_ERROR_MESSAGE);
   } finally {
-    scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
+    releaseOnDemandSlot(scanState);
   }
 }
 
@@ -415,6 +508,8 @@ interface CurrentImageScanOptions {
   container: Container;
   securityConfiguration: SecurityConfiguration;
   cycleId: string;
+  /** Told as soon as the scanner answers, so a later step failing does not change the count. */
+  onScanStatus: (status: ContainerSecurityScan['status']) => void;
 }
 
 /**
@@ -438,29 +533,39 @@ async function scanCurrentImageWithSource(
   localImage: SharedLocalImage | undefined,
 ): Promise<CurrentImageScanOutcome> {
   const { context, container, securityConfiguration, cycleId } = options;
-  const {
-    displayImage: image,
-    scanImage,
-    pinnedDigest,
-  } = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
+  const target = resolveCurrentImageScanTarget(container, context.getContainerImageFullName);
+  const { displayImage: image, scanImage } = target;
+  const indexImage = resolveCurrentImageSignatureReference(
+    container,
+    context.getContainerImageFullName,
+  );
+  // handleScanContainer refuses a container with no pinned digest before it gets here.
+  const pinnedDigest = target.pinnedDigest as string;
   context.log.info(`Running on-demand security scan for ${image}`);
   const auth = await context.getContainerRegistryAuth(container);
-  const rawScanResult = await context.scanImageForVulnerabilities({
-    image: scanImage,
-    auth,
-    localImage,
-  });
-  const scanResult = pinnedDigest
-    ? { ...rawScanResult, image, imageDigest: pinnedDigest }
-    : { ...rawScanResult, image };
-  if (!pinnedDigest) {
-    // The scan resolved a mutable tag and the running image has no digest to verify it
-    // against, so its findings may describe a newer image. Keep it out of state and alerts.
-    context.log.info(
-      `Security scan result for container ${container.id} discarded (scan not bound to the running image)`,
-    );
-    return { auth, scanResult, securityPatch: {}, alertCount: 0 };
-  }
+  // A manual scan is a deliberate rescan: the user expects fresh findings, so it is never
+  // served a cached result (`reuseCachedResult: false`). It only joins a scan of the same
+  // digest that is already running (a scheduled, bulk or other manual scan), so two requests
+  // for one image share one scanner run. The finished result refreshes the digest cache for
+  // scheduled and bulk scans.
+  const sharedScan = context.scanImageWithDedup
+    ? await context.scanImageWithDedup(
+        {
+          image: scanImage,
+          auth,
+          localImage,
+          digest: pinnedDigest,
+          trivyDbUpdatedAt: (await context.getTrivyDatabaseStatus())?.updatedAt,
+          reuseCachedResult: false,
+        },
+        0,
+      )
+    : undefined;
+  const rawScanResult =
+    sharedScan?.scanResult ??
+    (await context.scanImageForVulnerabilities({ image: scanImage, auth, localImage }));
+  const scanResult = { ...rawScanResult, image, imageDigest: pinnedDigest };
+  options.onScanStatus(scanResult.status);
   const currentRecord = context.storeContainer.getContainerRaw(container.id);
   if (currentRecord && runningImageReplaced(container, currentRecord)) {
     // The container moved to a newer image while the scan ran, so this result
@@ -473,7 +578,7 @@ async function scanCurrentImageWithSource(
   const securityPatch: Partial<ContainerSecurityState> = { scan: scanResult };
 
   // Populate the digest scan cache so scheduled scans can benefit
-  if (context.updateDigestScanCache && scanResult.status !== 'error') {
+  if (!sharedScan && context.updateDigestScanCache && scanResult.status !== 'error') {
     if (securityConfiguration.scanner === 'trivy') {
       const trivyDbStatus = await context.getTrivyDatabaseStatus();
       context.updateDigestScanCache(pinnedDigest, scanResult, trivyDbStatus?.updatedAt || '');
@@ -506,6 +611,9 @@ async function scanCurrentImageWithSource(
             context,
             container,
             image: scanImage,
+            // Publishers sign a multi-arch image's index digest, not the platform manifest
+            // the scan is pinned to.
+            preferredImage: indexImage === scanImage ? undefined : indexImage,
             auth,
           });
   }
@@ -557,9 +665,19 @@ async function scanUpdateImage(options: {
         auth,
       });
       // Stamp the candidate digest so the scan is recognisable as that candidate's.
-      securityPatch.updateScan = candidateDigest
+      const stampedUpdateScan = candidateDigest
         ? { ...updateScanResult, imageDigest: candidateDigest }
         : updateScanResult;
+      // With the relative gate on, judge the candidate against the running image's scan now,
+      // so a blocked running image does not hold an update that is no worse than it.
+      // Only this run's own scan counts: when the image was replaced mid-scan the patch has
+      // none, and the older stored scan describes a superseded image.
+      securityPatch.updateScan = securityConfiguration.gate?.allowNoWorse
+        ? applyRelativeVerdict(
+            stampedUpdateScan,
+            getFreshRunningScan(securityPatch.scan, [container]),
+          )
+        : stampedUpdateScan;
 
       if (securityConfiguration.signature.verify) {
         securityPatch.updateSignature = await verifyImageSignatureWithPolicy({
@@ -654,6 +772,15 @@ function persistAndBroadcast(options: {
     patchToApply = rest;
   }
 
+  // A failed current-image scan keeps the last good record. Merged only here, so the relative
+  // gate never takes that older record as this run's baseline.
+  if (patchToApply.scan) {
+    patchToApply = {
+      ...patchToApply,
+      scan: retainLastGoodScan(current.security?.scan, patchToApply.scan),
+    };
+  }
+
   const containerToStore = {
     ...current,
     security: {
@@ -689,18 +816,35 @@ async function handleScanContainer(
     return;
   }
 
-  if (scanState.inFlightOnDemandScans >= MAX_CONCURRENT_ON_DEMAND_SCANS) {
-    sendErrorResponse(res, 429, 'Too many concurrent security scans in progress');
+  // A scan of a mutable tag could not be tied to the running image and would be discarded, so
+  // refuse it up front instead of running the scanner first.
+  const skipReason = getUnpinnedScanSkipReason(container);
+  if (skipReason) {
+    context.log.info(`Security scan skipped for container ${id} (${skipReason})`);
+    sendErrorResponse(res, 409, {
+      code: API_ERROR_CODES.IMAGE_NOT_PINNED,
+      message: IMAGE_NOT_PINNED_SKIP_MESSAGE,
+      details: { reason: skipReason },
+    });
+    return;
+  }
+
+  const scanSlot = await acquireOnDemandSlot(scanState, res);
+  if (scanSlot === 'disconnected') {
+    return;
+  }
+  if (scanSlot === 'timeout') {
+    sendErrorResponse(res, 429, SLOT_BUSY_MESSAGE);
     return;
   }
 
   const cycleId = uuidv7();
   const startedAt = new Date().toISOString();
-  scanState.inFlightOnDemandScans += 1;
   context.broadcastScanStarted(id);
   const releaseScanState = beginContainerScan(id);
 
   let alertCount = 0;
+  let scannedCount = 0;
   try {
     const {
       auth,
@@ -712,6 +856,9 @@ async function handleScanContainer(
       container,
       securityConfiguration,
       cycleId,
+      onScanStatus: (status) => {
+        scannedCount = status === 'error' ? 0 : 1;
+      },
     });
     alertCount = scanAlertCount;
     await scanUpdateImage({
@@ -735,11 +882,12 @@ async function handleScanContainer(
     sendErrorResponse(res, 500, GENERIC_SCAN_ERROR_MESSAGE);
   } finally {
     releaseScanState();
-    scanState.inFlightOnDemandScans = Math.max(0, scanState.inFlightOnDemandScans - 1);
+    releaseOnDemandSlot(scanState);
     const completedAt = new Date().toISOString();
     await context.emitSecurityScanCycleComplete({
       cycleId,
-      scannedCount: 1,
+      scannedCount,
+      failedCount: 1 - scannedCount,
       alertCount,
       scope: 'on-demand-single',
       startedAt,
@@ -758,6 +906,7 @@ export function createSecurityHandlers(dependencies: SecurityHandlerDependencies
   };
   const scanState: OnDemandScanState = {
     inFlightOnDemandScans: 0,
+    waiters: [],
   };
 
   return {

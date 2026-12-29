@@ -3,18 +3,22 @@ import * as agentServer from './agent/api/index.js';
 import * as agentManager from './agent/index.js';
 import * as api from './api/index.js';
 import * as approvalReconciler from './approvals/reconcile.js';
+import * as autohealExecutor from './autoheal/executor.js';
 import { renderBanner } from './banner/index.js';
 import * as cleanupScheduler from './cleanup/scheduler.js';
 import { startConfigFileWatch } from './configuration/file/watch.js';
 import { getDnsMode, validateStartupConfiguration } from './configuration/index.js';
 import { runConfigMigrateCommandIfRequested } from './configuration/migrate-cli.js';
+import { initGpuMonitoring } from './gpu/service.js';
 import log from './log/index.js';
 import * as maturityScheduler from './maturity/scheduler.js';
 import type { NotificationOutboxEntry } from './model/notification-outbox.js';
 import { startOutboxWorker } from './notifications/outbox-worker.js';
 import * as prometheus from './prometheus/index.js';
 import * as registry from './registry/index.js';
+import { initKevFeed } from './security/kev-feed.js';
 import { warmTrivyDatabase } from './security/scan.js';
+import { reapStaleScanInputs } from './security/scan-input-reaper.js';
 import * as securityScheduler from './security/scheduler.js';
 import { StoreSchemaTooNewError } from './store/db/migrations.js';
 import { StoreSnapshotError } from './store/db/pre-migration.js';
@@ -23,6 +27,7 @@ import {
   recoverInProgressOperationsOnStartup,
   recoverQueuedOperationsOnStartup,
 } from './updates/recovery.js';
+import { getErrorMessage } from './util/error.js';
 
 // Configure DNS result ordering (DD_DNS_MODE, default: ipv4first).
 // Defaults to IPv4-first to work around musl libc (Alpine) resolver issues
@@ -113,11 +118,27 @@ if (commandExitCode !== null) {
     // watchers, and remote-agent identities are available.
     await recoverInProgressOperationsOnStartup();
 
+    // Start scraping the configured GPU exporters (DD_GPU_*); nothing without one. A wrong
+    // setting stops startup here with its name, never its value.
+    try {
+      initGpuMonitoring();
+    } catch (error: unknown) {
+      log.error(getErrorMessage(error));
+      process.exit(1);
+    }
+
     // Init api
     await api.init();
 
     // Init scheduled security scanning
     securityScheduler.init();
+
+    // Start the opt-in CISA KEV feed (DD_SECURITY_KEV_ENABLED); a no-op, with no request, when
+    // off. Not awaited: startup must not wait on the feed's network fetch.
+    void initKevFeed();
+
+    // Remove scanner workers and volumes an earlier crash left behind (never throws).
+    void reapStaleScanInputs({ onceMoreWhenAged: true });
 
     // Init scheduled maturity gate sweep
     maturityScheduler.init();
@@ -128,6 +149,10 @@ if (commandExitCode !== null) {
     // Reconcile the approval queue from watch results. Controller-only: the ledger is
     // never written by ingestion, so an enrolled agent can neither mint nor resolve a row.
     approvalReconciler.init();
+
+    // Restart opted-in containers that stay unhealthy (dd.autoheal). Controller-only: it
+    // restarts through the controller's own Docker access, agent containers included.
+    autohealExecutor.init();
 
     // Drain the notification outbox in the background. The deliver callback
     // resolves the destination trigger by id and lets it handle the entry;

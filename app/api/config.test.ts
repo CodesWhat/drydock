@@ -50,6 +50,15 @@ vi.mock('../configuration/file/editor.js', () => ({
   writeActionEdits: mockActionEdits,
 }));
 
+const { mockImagesSnapshot, mockImagesWrite } = vi.hoisted(() => ({
+  mockImagesSnapshot: vi.fn(),
+  mockImagesWrite: vi.fn(),
+}));
+vi.mock('../configuration/file/editor-images.js', () => ({
+  getWatcherImagesSnapshot: mockImagesSnapshot,
+  writeWatcherImages: mockImagesWrite,
+}));
+
 vi.mock('express', () => ({
   default: { Router: vi.fn(() => mockRouter) },
 }));
@@ -147,6 +156,7 @@ const RECOVERY_PRINCIPAL = {
 const RECOVERY_REFUSAL = {
   error:
     'A session that signed in with a recovery code cannot change the configuration file. Sign in with a code from your authenticator app and try again.',
+  code: 'forbidden',
   details: { reason: 'recovery-assurance' },
 };
 // Everyone a recovery-code session is not.
@@ -181,10 +191,58 @@ const ANONYMOUS_PRINCIPAL = { kind: 'anonymous', username: 'anonymous' };
 const ANONYMOUS_REFUSAL = {
   error:
     'Anonymous access cannot change the configuration file. Sign in as a named user and try again.',
+  code: 'forbidden',
   details: { reason: 'anonymous-enrollment' },
 };
 
 describe('Config Router', () => {
+  test('the image list editor shares the editor limiters and refuses anyone below admin', async () => {
+    configRouter.init();
+    const route = '/editor/watchers/:name/images';
+    const get = mockRouter.get.mock.calls.find(([path]) => path === route);
+    const patch = mockRouter.patch.mock.calls.find(([path]) => path === route);
+    expect(get?.[1]).toBe(
+      mockRouter.get.mock.calls.find(([path]) => path === '/editor/watchers')?.[1],
+    );
+    expect(patch?.[1]).toBe(
+      mockRouter.patch.mock.calls.find(([path]) => path === '/editor/watchers')?.[1],
+    );
+    const denied = [
+      [get?.at(-1), { kind: 'api-key', scopes: ['admin'] }],
+      [get?.at(-1), { kind: 'session', username: 'v', role: 'operator' }],
+      [patch?.at(-1), { kind: 'api-key', scopes: ['read'] }],
+      [patch?.at(-1), { kind: 'session', username: 'o', role: 'operator' }],
+      [patch?.at(-1), { kind: 'session', username: 'v', role: 'viewer' }],
+    ];
+    for (const [handler, principal] of denied) {
+      const res = createResponse();
+      await handler({ principal, params: { name: 'staging' }, body: {} }, res);
+      expect(res.status).toHaveBeenCalledWith(403);
+    }
+    expect(mockImagesSnapshot).not.toHaveBeenCalled();
+    expect(mockImagesWrite).not.toHaveBeenCalled();
+
+    mockImagesWrite.mockResolvedValueOnce({
+      status: 200,
+      saved: true,
+      applied: true,
+      added: [],
+      changed: [],
+      removed: [],
+      errors: [],
+    });
+    const res = createResponse();
+    await patch?.at(-1)(
+      {
+        principal: { kind: 'session', username: 'a', role: 'admin' },
+        params: { name: 'staging' },
+        body: { revision: 'x', changes: [] },
+      },
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockImagesWrite).toHaveBeenCalledWith('staging', { revision: 'x', changes: [] });
+  });
   test('action editor keeps shared limiters and session-only/admin boundaries', async () => {
     configRouter.init();
     const get = mockRouter.get.mock.calls.find(([path]) => path === '/editor/actions');
@@ -285,7 +343,7 @@ describe('Config Router', () => {
       res,
     );
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith(outcome);
+    expect(res.json).toHaveBeenCalledWith({ ...outcome, code: 'internal-error' });
     expect(
       validateOpenApiJsonResponse({
         path: '/api/v1/config/editor/actions',
@@ -745,7 +803,10 @@ describe('Config Router', () => {
     await handler({}, res);
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Unable to build the effective configuration' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Unable to build the effective configuration',
+      code: 'internal-error',
+    });
   });
 
   test('GET /:section returns a known section', async () => {
@@ -788,7 +849,10 @@ describe('Config Router', () => {
     await handler({ params: { section: 'nope' } }, res);
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Unknown configuration section' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Unknown configuration section',
+      code: 'not-found',
+    });
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
 
@@ -803,7 +867,10 @@ describe('Config Router', () => {
     await handler({ params: { section: 'server' } }, res);
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Unable to build the effective configuration' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Unable to build the effective configuration',
+      code: 'internal-error',
+    });
   });
 
   test('GET / is denied to an API key, even one holding admin', async () => {
@@ -814,7 +881,7 @@ describe('Config Router', () => {
     await handler({ principal: { kind: 'api-key', scopes: ['admin'] } }, res);
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: SESSION_ONLY_MESSAGE });
+    expect(res.json).toHaveBeenCalledWith({ error: SESSION_ONLY_MESSAGE, code: 'forbidden' });
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
 
@@ -829,7 +896,7 @@ describe('Config Router', () => {
     );
 
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: SESSION_ONLY_MESSAGE });
+    expect(res.json).toHaveBeenCalledWith({ error: SESSION_ONLY_MESSAGE, code: 'forbidden' });
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
 
@@ -1052,7 +1119,10 @@ describe('Config Router', () => {
       await handler({}, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to reload the configuration' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to reload the configuration',
+        code: 'internal-error',
+      });
     });
 
     test('applied response satisfies the OpenAPI contract', async () => {
@@ -1273,6 +1343,7 @@ describe('Config Router', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith({
         errors: [{ path: 'security.scanner', envKey: 'DD_SECURITY_SCANNER', message: 'bad' }],
+        code: 'bad-request',
       });
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1388,7 +1459,7 @@ describe('Config Router', () => {
           const payload = (res.json as any).mock.calls[0][0];
           expect(JSON.stringify(payload)).not.toContain(' AUTH ');
           if (error) {
-            expect(payload).toStrictEqual({ error });
+            expect(payload).toStrictEqual({ error, code: 'conflict' });
           }
         },
       );
@@ -1471,6 +1542,7 @@ describe('Config Router', () => {
       const API_KEY_AUTH_REFUSAL = {
         error:
           'An API key cannot change the authentication configuration. Sign in with a user session and try again.',
+        code: 'forbidden',
         details: { reason: 'api-key-auth-configuration' },
       };
 
@@ -1528,6 +1600,7 @@ describe('Config Router', () => {
       const COMMAND_REFUSAL = {
         error:
           'An API key cannot write a command action, a scanner command or scanner arguments. Sign in with a user session and try again.',
+        code: 'forbidden',
         details: { reason: 'api-key-command-configuration' },
       };
 
@@ -1639,7 +1712,10 @@ describe('Config Router', () => {
       await handler({ params: { section: 'notification' }, body: {} }, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to write the configuration section' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to write the configuration section',
+        code: 'internal-error',
+      });
     });
 
     test.each(['EBUSY', 'EROFS', 'EACCES', 'EPERM'])(
@@ -1692,7 +1768,10 @@ describe('Config Router', () => {
 
       await handler({ params: { section: 'notification' }, body: {} }, res);
 
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to write the configuration section' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to write the configuration section',
+        code: 'internal-error',
+      });
     });
 
     test('still answers 500 when the audit event cannot be recorded after a write failure', async () => {

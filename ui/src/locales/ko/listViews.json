@@ -20,6 +20,7 @@
       "nextPage": "다음 페이지"
     },
     "emptyFiltered": "필터와 일치하는 감사 항목이 없습니다",
+    "emptyUnfiltered": "아직 감사 항목이 없습니다",
     "systemActor": "시스템",
     "exportError": "감사 로그를 내보내지 못했습니다",
     "export": {
@@ -54,6 +55,7 @@
       "info": "정보"
     },
     "actions": {
+      "gpu-threshold": "GPU 임계값",
       "webhook-watch": "웹훅 감시",
       "webhook-watch-container": "웹훅 컨테이너 감시",
       "webhook-update": "웹훅 업데이트",
@@ -70,6 +72,8 @@
       "container-exited": "컨테이너 종료됨",
       "container-oom-killed": "컨테이너 메모리 부족으로 종료됨",
       "container-restart-loop": "컨테이너 재시작 반복",
+      "autoheal-restart": "자동 복구 재시작",
+      "autoheal-gave-up": "자동 복구 포기",
       "env-reveal": "환경 변수 표시됨",
       "debug-dump": "디버그 데이터 다운로드됨",
       "config-read": "설정 읽음",
@@ -113,6 +117,7 @@
       "update-available": "업데이트 가능",
       "update-applied": "업데이트 적용됨",
       "update-applied-dryrun": "업데이트 미리보기됨(드라이런)",
+      "update-staged": "업데이트 스테이징됨",
       "update-failed": "업데이트 실패",
       "auto-update-blocked": "자동 업데이트 차단됨",
       "security-fast-lane": "보안 패스트 레인",
@@ -130,6 +135,9 @@
       "security-alert": "보안 경고",
       "maturity-cleared": "대기 기간 종료",
       "image-prune": "이미지 정리",
+      "image-build": "이미지 빌드",
+      "image-build-cancel": "이미지 빌드 취소",
+      "image-push": "이미지 푸시",
       "cleanup": "정리",
       "notification-silence-set": "알림 음소거 설정됨",
       "notification-silence-cleared": "알림 음소거 해제됨",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "에이전트 등록 코드 생성됨",
       "agent-enroll-code-revoked": "에이전트 등록 코드 폐기됨",
@@ -204,6 +215,10 @@
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
       },
+      "gpu-threshold": {
+        "name": "GPU 임계값",
+        "description": "GPU가 일정 시간 한도를 넘거나 모니터링이 중단되거나 정상 상태로 돌아왔을 때"
+      },
       "auth-abuse": {
         "name": "반복된 로그인 실패",
         "description": "로그인 실패로 계정 또는 소스 주소가 잠길 때"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "업데이트 승인 대기 중",
         "description": "수동 모드 업데이트가 승인 대기열에 들어갈 때"
+      },
+      "autoheal-gave-up": {
+        "name": "자동 복구 포기",
+        "description": "자동 복구가 여전히 비정상인 컨테이너의 재시작을 중단할 때"
+      },
+      "container-rolled-back": {
+        "name": "컨테이너 롤백됨",
+        "description": "상태 점검 실패로 컨테이너가 이전 버전으로 롤백될 때"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "알림 규칙 켜기/끄기",
     "emptyFiltered": "필터와 일치하는 알림 규칙이 없습니다",
+    "emptyUnfiltered": "아직 구성된 알림 규칙이 없습니다",
     "detail": {
       "ruleStatusLabel": "규칙 상태",
       "ruleStatusAriaLabel": "규칙 상태",
@@ -321,6 +345,11 @@
       "new": "{count}개 신규",
       "both": "{fixed}개 수정, {new}개 신규"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "업데이트로 {count}개 취약점 수정",
       "fixedMultiple": "업데이트로 {count}개 취약점 수정",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "이름 또는 유형으로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 레지스트리가 없습니다",
+    "emptyUnfiltered": "아직 구성된 레지스트리가 없습니다",
     "columns": {
       "registry": "레지스트리",
       "type": "유형",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "이름 또는 주소로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 호스트가 없습니다",
+    "emptyUnfiltered": "아직 구성된 호스트가 없습니다",
     "justNow": "방금",
     "never": "없음",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "이름으로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 트리거가 없습니다",
+    "emptyUnfiltered": "아직 구성된 트리거가 없습니다",
     "testContainerName": "테스트 컨테이너",
     "columns": {
       "trigger": "트리거",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "이름으로 필터...",
     "clear": "초기화",
     "emptyFiltered": "필터와 일치하는 워처가 없습니다",
+    "emptyUnfiltered": "아직 구성된 워처가 없습니다",
     "columns": {
       "watcher": "워처",
       "status": "상태",

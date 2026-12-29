@@ -45,8 +45,10 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useI18n } from 'vue-i18n';
 import { preferences } from '../preferences/store';
 import type { TableDensity } from '../preferences/schema';
+import { isFromControl } from '../utils/interactive-target';
 import {
   ACTIONS_COLUMN_KEY,
+  CARD_MODE_MAX_WIDTH,
   clampColumnSize,
   normalizeTableColumnSizing,
   parsePixelSize,
@@ -101,6 +103,11 @@ const props = withDefaults(
      */
     preferCards?: boolean;
     /**
+     * Also render cards when the columns can't shrink enough to fit the measured width, so
+     * nothing (actions included) ends up behind a sideways scroll.
+     */
+    cardsWhenOverflowing?: boolean;
+    /**
      * Suppress the built-in card-mode sort bar because an ancestor toolbar (DataFilterBar)
      * is hosting the sort control instead. Views that render a DataSortControl in their
      * filter bar set this so sorting isn't duplicated. Leave false when DataTable is the
@@ -128,6 +135,7 @@ const props = withDefaults(
     isMobile: false,
     hiddenColumnKeys: () => [],
     preferCards: false,
+    cardsWhenOverflowing: false,
     hoistCardSort: false,
     cardMinWidth: '320px',
   },
@@ -138,7 +146,8 @@ const emit = defineEmits<{
   'update:sortAsc': [asc: boolean];
   'row-click': [row: Row];
   /**
-   * Fires when the measured-width card reflow (< 640px container) toggles. Distinct from
+   * Fires when the measured-width card reflow (< 640px container, or an overflow with
+   * `cardsWhenOverflowing`) toggles. Distinct from
    * `preferCards` (the desktop toggle): this is true ONLY when the width forces cards, so an
    * ancestor can hide a table/cards switch that would be a dead control at this width.
    */
@@ -151,6 +160,7 @@ defineSlots<{
   actions?(props: { row: Row; cardMode: boolean }): unknown;
   'full-row'?(props: { row: Row; index: number; cardMode: boolean }): unknown;
   card?(props: { row: Row; index: number; selected: boolean }): unknown;
+  'card-toolbar'?(): unknown;
   empty?(): unknown;
 }>();
 
@@ -293,18 +303,17 @@ function shrinkColumnWidthsToFit(
   let remainingDeficit = deficit;
 
   while (remainingDeficit > 0.5 && shrinkable.length > 0) {
+    // `widths` holds every `base` key and `shrinkable` only keeps entries with more than 0.5px
+    // of headroom, so each lookup resolves and totalHeadroom is always positive.
     const totalHeadroom = shrinkable.reduce(
-      (acc, entry) => acc + ((widths.get(entry.key) ?? 0) - entry.sizing.minSize),
+      (acc, entry) => acc + ((widths.get(entry.key) as number) - entry.sizing.minSize),
       0,
     );
-    if (totalHeadroom <= 0) {
-      break;
-    }
 
     let absorbed = 0;
     const stillShrinkable: ColumnWidthEntry[] = [];
     for (const entry of shrinkable) {
-      const width = widths.get(entry.key) ?? 0;
+      const width = widths.get(entry.key) as number;
       const headroom = width - entry.sizing.minSize;
       const shrinkBy = Math.min(remainingDeficit * (headroom / totalHeadroom), headroom);
       const nextWidth = width - shrinkBy;
@@ -319,7 +328,7 @@ function shrinkColumnWidthsToFit(
   }
 
   for (const entry of base) {
-    const width = widths.get(entry.key) ?? entry.width;
+    const width = widths.get(entry.key) as number;
     widthMap[entry.key] = Math.max(entry.sizing.minSize, Math.floor(width));
   }
 }
@@ -356,10 +365,8 @@ function resolveColumnWidths(): Record<string, number> {
     return widthMap;
   }
 
+  // flexColumns only holds entries with flex > 0, so the total is always positive.
   const totalFlex = flexColumns.reduce((acc, entry) => acc + entry.sizing.flex, 0);
-  if (totalFlex <= 0) {
-    return widthMap;
-  }
 
   let remainingExtra = extra;
   let remainingFlex = totalFlex;
@@ -383,7 +390,8 @@ const resolvedColumnWidths = computed(resolveColumnWidths);
 const resolvedColumns = computed<ResolvedDataTableColumn[]>(() =>
   normalizedColumns.value.map(({ column, sizing }) => ({
     ...column,
-    resolvedWidth: resolvedColumnWidths.value[column.key] ?? sizing.size,
+    // resolveColumnWidths() seeds the map from these same columns, so every key resolves.
+    resolvedWidth: resolvedColumnWidths.value[column.key] as number,
     sizing,
   })),
 );
@@ -465,14 +473,26 @@ const hasHorizontalOverflow = computed(
 // renders first, then self-corrects once onMounted's syncTableViewportWidth() measures it.
 // `preferCards` (desktop table/cards toggle) only ever forces cards ON at >=640px — the
 // automatic <640px reflow always wins regardless of the toggle's value.
-const CARD_MODE_MAX_WIDTH = 640;
-const isCardMode = computed(
-  () => viewportWidth.value > 0 && (viewportWidth.value < CARD_MODE_MAX_WIDTH || props.preferCards),
+// Narrowest the table can get. Judged on minimum widths, not resolved ones, so dragging a
+// column wider never flips the view.
+const tableMinWidth = computed(
+  () =>
+    normalizedColumns.value.reduce((acc, { sizing }) => acc + sizing.minSize, 0) +
+    (props.showActions ? actionsColumn.value.sizing.minSize : 0),
 );
 // True only when the measured width (not the desktop toggle) forces cards. Surfaced so an
 // ancestor toolbar can hide a table/cards switch that can't do anything at this width.
 const cardReflowForced = computed(
-  () => viewportWidth.value > 0 && viewportWidth.value < CARD_MODE_MAX_WIDTH,
+  () =>
+    viewportWidth.value > 0 &&
+    (viewportWidth.value < CARD_MODE_MAX_WIDTH ||
+      (props.cardsWhenOverflowing && viewportWidth.value < tableMinWidth.value)),
+);
+// Full-width rows of a table that reflows on overflow are details of the card above, so the
+// next card fills the gap beside it. Elsewhere they are group headings and order matters.
+const cardGridAutoFlow = computed(() => (props.cardsWhenOverflowing ? 'dense' : undefined));
+const isCardMode = computed(
+  () => cardReflowForced.value || (viewportWidth.value > 0 && props.preferCards),
 );
 watch(cardReflowForced, (value) => emit('update:cardReflowForced', value), { immediate: true });
 
@@ -584,7 +604,8 @@ const rowOffsets = computed<number[]>(() => {
 
 const totalContentHeight = computed(() => {
   const offsets = rowOffsets.value;
-  return offsets[offsets.length - 1] ?? 0;
+  // rowOffsets always holds the leading 0 entry, so the last element exists.
+  return offsets[offsets.length - 1] as number;
 });
 
 function findFirstVisibleIndex(scrollTop: number): number {
@@ -631,9 +652,8 @@ function clampScrollTop() {
     return;
   }
   virtualScrollTop.value = maxScrollTop;
-  if (scrollViewportRef.value) {
-    scrollViewportRef.value.scrollTop = maxScrollTop;
-  }
+  // The scroll viewport div renders in every mode, so the ref is set whenever this watcher runs.
+  (scrollViewportRef.value as HTMLDivElement).scrollTop = maxScrollTop;
 }
 
 watch(
@@ -721,7 +741,8 @@ const topSpacerHeight = computed(() => {
   if (!virtualizationEnabled.value) {
     return 0;
   }
-  return rowOffsets.value[visibleRangeStart.value] ?? 0;
+  // visibleRangeStart never exceeds rows.length, and rowOffsets has rows.length + 1 entries.
+  return rowOffsets.value[visibleRangeStart.value] as number;
 });
 
 const bottomSpacerHeight = computed(() => {
@@ -729,7 +750,8 @@ const bottomSpacerHeight = computed(() => {
     return 0;
   }
   const total = totalContentHeight.value;
-  const offset = rowOffsets.value[visibleRangeEnd.value] ?? total;
+  // visibleRangeEnd is capped at rows.length, so its offset entry always exists.
+  const offset = rowOffsets.value[visibleRangeEnd.value] as number;
   return Math.max(0, total - offset);
 });
 
@@ -907,6 +929,9 @@ function ariaSort(col: DataTableColumn): 'ascending' | 'descending' | 'none' | u
 }
 
 function handleRowKeydown(event: KeyboardEvent, row: Row) {
+  if (isFromControl(event.target, event.currentTarget)) {
+    return;
+  }
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
     emit('row-click', row);
@@ -974,7 +999,11 @@ function rowBackgroundColor(row: Row, localIndex: number): string {
 }
 
 function handleHeaderKeydown(event: KeyboardEvent, col: DataTableColumn) {
-  if (resizing.value || !isSortableColumn(col)) {
+  if (
+    resizing.value ||
+    !isSortableColumn(col) ||
+    isFromControl(event.target, event.currentTarget)
+  ) {
     return;
   }
   if (event.key === 'Enter' || event.key === ' ') {
@@ -1070,6 +1099,11 @@ function handleCardSortChange(event: Event): void {
 
 <template>
   <div class="dd-rounded overflow-hidden"
+       :class="{
+         'border dd-border': !isCardMode,
+         // Same box in both modes, or the 2px difference could flip the switch back and forth.
+         'border border-transparent': isCardMode && cardsWhenOverflowing,
+       }"
        :style="{ backgroundColor: isCardMode ? 'transparent' : (hasFullWidthRows ? 'var(--dd-bg)' : 'var(--dd-bg-card)') }">
     <div
       ref="scrollViewportRef"
@@ -1107,10 +1141,13 @@ function handleCardSortChange(event: Event): void {
             <span aria-hidden="true">{{ sortAsc === false ? '▼' : '▲' }}</span>
           </AppButton>
         </div>
+        <div v-if="rows.length > 0 && $slots['card-toolbar']" class="pb-2">
+          <slot name="card-toolbar" />
+        </div>
         <ul role="list"
             class="gap-3 pb-3"
             :class="virtualScroll ? 'flex flex-col' : 'grid'"
-            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(${cardMinWidth}, 1fr))`, gridAutoRows: cardGridAutoRows }">
+            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}), 1fr))`, gridAutoRows: cardGridAutoRows, gridAutoFlow: cardGridAutoFlow }">
           <li
             v-if="topSpacerHeight > 0"
             aria-hidden="true"
@@ -1340,6 +1377,10 @@ function handleCardSortChange(event: Event): void {
 </template>
 
 <style scoped>
+thead th {
+  border-block-end: 1px solid var(--dd-border);
+}
+
 tbody tr.dd-data-table-row > td.dd-data-table-cell {
   background-color: var(--dd-data-table-row-bg);
   transition:

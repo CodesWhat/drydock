@@ -1,0 +1,539 @@
+---
+title: "Update Bouncer"
+description: "Run security scanning, signature verification, and SBOM generation before applying container updates."
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+Update Bouncer runs security scanning in a safe-pull flow:
+
+1. Candidate image is scanned before update
+2. Update is blocked when CVEs match configured blocking severities
+3. Scan result is stored in `container.security.scan` and exposed in API/UI
+
+## Enablement
+
+Security scanning is disabled by default.
+To enable it, set:
+
+```bash
+DD_SECURITY_SCANNER=grype
+```
+
+Grype is the recommended scanner. The image ships no scanner binaries, so with the default `DD_SECURITY_BACKEND=auto` Drydock runs Grype in an ephemeral, pinned worker container. That needs access to a Docker API (a socket mount or a [socket proxy](/docs/configuration/watchers#option-1-socket-proxy-recommended) that allows creating and attaching containers). Leaving `DD_SECURITY_SCANNER` empty keeps scanning disabled, so a fresh install never starts downloading a vulnerability database.
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - drydock-store:/store
+
+volumes:
+  drydock-store:
+```
+
+## Variables
+
+| Env var | Required | Description | Supported values | Default value when missing |
+| --- | :---: | --- | --- | --- |
+| `DD_SECURITY_SCANNER` | 🔴 | Enable one scanner or run both and merge duplicate findings. `grype` is recommended. | `grype`, `trivy`, `both` | disabled |
+| `DD_SECURITY_BACKEND` | ⚪ | Scanner execution backend. `auto` runs a provider as a local command when its binary resolves (`DD_SECURITY_<PROVIDER>_COMMAND` set, or the binary is on `PATH`) and in a pinned Docker worker otherwise. See [Execution backends](#execution-backends). | `auto`, `command`, `docker`, `remote` | `auto` |
+| `DD_SECURITY_AVAILABILITY_POLICY` | ⚪ | Behavior when a scan cannot complete, and whether a compose update keeps a container whose local tag moved between the pull and the recreate ([Failure safety](/docs/configuration/triggers/docker-compose#failure-safety)). `block` is fail-closed; `warn` records an audit warning and permits the update. Read whether or not a scanner is configured, so it still governs the moved-tag case on an install with no Update Bouncer. Detected blocking findings always block, and so does a scanner report for the wrong platform ([Platform scanned](#platform-scanned)). | `block`, `warn` | `block` |
+| `DD_SECURITY_DOCKER_SOCKET` | ⚪ | Docker/Podman socket used to create scanner workers when no host is set | absolute socket path | `/var/run/docker.sock` |
+| `DD_SECURITY_DOCKER_HOST` | ⚪ | Docker API/socket-proxy host for scanner workers | hostname/IP | empty |
+| `DD_SECURITY_DOCKER_PORT` | ⚪ | Docker API/socket-proxy port | `1..65535` | `2375` |
+| `DD_SECURITY_DOCKER_PROTOCOL` | ⚪ | Docker API protocol | `http`, `https` | `http` |
+| `DD_SECURITY_DOCKER_NETWORK` | ⚪ | Docker network joined by workers. Set this to the Compose network when a `remote` worker must resolve a Trivy service name. | Docker network name | `bridge` |
+| `DD_SECURITY_DOCKER_CACHE_VOLUME` | ⚪ | Named-volume prefix for daemon-side provider caches | safe Docker volume prefix | `drydock-scanner-cache` |
+| `DD_SECURITY_WORKER_MEMORY` | ⚪ | Memory limit for each scanner worker container. Raise it if scans fail with `Scanner worker was killed (exit 137)`, which usually means a large image ran Grype out of memory. | integer with optional `b`, `k`, `m` or `g` suffix (`512m`, `1g`, `1536m`), at least `6m` | `1g` |
+| `DD_SECURITY_WORKER_PIDS_LIMIT` | ⚪ | Process and thread limit for each scanner worker container. Raise it if scans fail with `failed to create new OS thread`, since Go scanners start more threads on hosts with many cores. A `ulimit` on the drydock container doesn't apply to the worker. | integer from `32` to `32768` | `256` |
+| `DD_SECURITY_BLOCK_SEVERITY` | ⚪ | Blocking severities (comma-separated). Set to `NONE` for advisory-only mode (scan without blocking updates) | `NONE`, or any of `UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL` | `CRITICAL,HIGH` |
+| `DD_SECURITY_GRYPE_COMMAND` | ⚪ | Grype command. Setting it makes `auto` run Grype locally even if the path does not resolve. | executable path | `grype` |
+| `DD_SECURITY_GRYPE_TIMEOUT` | ⚪ | Grype scan timeout in milliseconds | integer (`>=1000`) | `600000` |
+| `DD_SECURITY_GRYPE_MAXOUTPUTBYTES` | ⚪ | Largest Grype JSON output drydock will capture and parse, in bytes. Raise it if a scan fails with `Grype output exceeded N bytes` or `Grype output is too large to parse`; very large images produce tens of MB of JSON (`nextcloud:30` is about 60 MB). | integer (`1048576` to `1073741824`) | `134217728` |
+| `DD_SECURITY_GRYPE_ARGS` | ⚪ | Additional Grype arguments as a JSON string array. JSON/file output flags cannot be overridden. | JSON string array | `[]` |
+| `DD_SECURITY_GRYPE_WORKER_IMAGE` | ⚪ | Digest-pinned Grype worker used when Grype runs in a worker | OCI image pinned with `@sha256:` | release-pinned Grype image |
+| `DD_SECURITY_TRIVY_SERVER` | ⚪ | Trivy server URL (enables client/server mode). Use with `DD_SECURITY_BACKEND=remote`. | URL | empty |
+| `DD_SECURITY_TRIVY_COMMAND` | ⚪ | Path to a Trivy binary you mounted into the container (must not contain shell metacharacters or `..` path traversal). Without it, Trivy runs in the pinned worker. | executable path | `trivy` |
+| `DD_SECURITY_TRIVY_TIMEOUT` | ⚪ | Trivy command timeout in milliseconds | integer (`>=1000`) | `600000` |
+| `DD_SECURITY_TRIVY_MAXOUTPUTBYTES` | ⚪ | Largest Trivy JSON or SBOM output drydock will capture and parse, in bytes | integer (`1048576` to `1073741824`) | `67108864` |
+| `DD_SECURITY_TRIVY_ARGS` | ⚪ | Additional Trivy arguments as a JSON string array. Output, timeout, server, scanner, and severity flags cannot be overridden. | JSON string array | `[]` |
+| `DD_SECURITY_TRIVY_IMAGE_SRC` | ⚪ | Override Trivy's image source order. Any value Trivy accepts (e.g. `remote`, `docker`, or comma-separated `remote,docker`). When unset, Trivy uses its default source order (`docker`, `containerd`, `podman`, `remote`) and falls back to a registry pull when the local daemon is unreachable. | string | empty (Trivy auto-detects) |
+| `DD_SECURITY_TRIVY_WORKER_IMAGE` | ⚪ | Digest-pinned Trivy worker used when Trivy runs in a worker | OCI image pinned with `@sha256:` | release-pinned Trivy image |
+| `DD_SECURITY_FASTLANE` | ⚪ | Opt every container without a `dd.security.fastlane` label in to the [security fast lane](/docs/configuration/security/fast-lane), which lets an update that fixes critical or high vulnerabilities skip the maturity, snooze and maintenance window holds. | `true`, `false` | `false` |
+| `DD_SECURITY_SCAN_CRON` | ⚪ | Cron expression for scheduled background security scans | cron expression | disabled |
+| `DD_SECURITY_SCAN_JITTER` | ⚪ | Random jitter delay (ms) before each scheduled scan starts | integer (`>=0`) | `60000` |
+| `DD_SECURITY_SCAN_CONCURRENCY` | ⚪ | Max digest scans processed in parallel during scheduled scans | integer (`>=1`) | `4` |
+| `DD_SECURITY_SCAN_BATCH_TIMEOUT` | ⚪ | Total scheduled scan batch timeout in milliseconds (`0` disables timeout) | integer (`>=0`) | `1800000` |
+| `DD_SECURITY_SCAN_DIGEST_CACHE_MAX_ENTRIES` | ⚪ | Max in-memory digest scan cache entries (LRU eviction -- least recently used entries are removed when the limit is reached) | integer (`>0`) | `DD_DEFAULT_CACHE_MAX_ENTRIES` (`500`) |
+| `DD_SECURITY_SCAN_NOTIFICATIONS` | ⚪ | When `true`, findings from **scheduled** (cron) scans are routed through notification triggers. On-demand scans always notify. | `true` / `false` | `false` |
+| `DD_SECURITY_GATE_MODE` | ⚪ | Override the security gate globally. `off` disables the gate for all containers (audit row still fires); `on` enables normal gating. A `dd.security.gate=off` label you set on a container also works, but only for that container. A label baked into the image doesn't count (see [Per-container gate label](#per-container-gate-label)). | `on`, `off` | `on` |
+| `DD_SECURITY_GATE_RELATIVE` | ⚪ | When an absolute severity threshold would block a candidate, allow it only if every severity count is less than or equal to the current image's saved scan. Missing, failed, or stale current-image scans remain blocked. | `true` / `false` | `false` |
+| `DD_SECURITY_PRUNE_ONBLOCK` | ⚪ | Prune a pulled candidate image when Update Bouncer blocks it | `true` / `false` | `true` |
+
+## Execution backends
+
+`DD_SECURITY_BACKEND` decides how each provider (Grype, Syft, Trivy, cosign) runs. The Drydock image ships none of them.
+
+| Backend | Behavior |
+| --- | --- |
+| `auto` (default) | Per provider: a local command when `DD_SECURITY_<PROVIDER>_COMMAND` is set or the binary is on `PATH`, otherwise an ephemeral Docker worker from a pinned image. |
+| `command` | Always a local command. Needs the binary mounted or installed in a custom image. Trivy is the exception: with no Trivy binary it falls back to the pinned worker (see [Trivy](#trivy)). |
+| `docker` | Always an ephemeral Docker worker. |
+| `remote` | Trivy only. Runs the Trivy client in a worker against `DD_SECURITY_TRIVY_SERVER`. |
+
+Each worker runs with a read-only root filesystem, all Linux capabilities dropped, `no-new-privileges`, bounded memory, PIDs and output, no Docker socket inside the worker, a provider-only cache mount, and an environment allowlist per provider (only that provider's registry credentials reach it). Worker images are pinned by digest and refreshed with each release.
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_AVAILABILITY_POLICY=block
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - drydock-store:/store
+
+volumes:
+  drydock-store:
+```
+
+The Security toolbar shows each worker's digest and version and offers touch-friendly **Pull** and **Warm** actions. The equivalent API is `POST /api/v1/server/security/assets/{provider}/{operation}`, with `provider=trivy|grype|syft|cosign` and `operation=pull|warm`. Pull/warm start, success, and failure are written to the audit log.
+
+## Locally built images
+
+A registry scan needs a registry copy of the image. An image you built on the Docker host (or loaded with `docker load`) and never pushed has none, so Drydock scans it from the Docker engine that runs the container: it exports the image with `docker save` to a private temporary directory, points Grype, Syft and Trivy at that archive (`docker-archive:` for Grype and Syft, `--input` for Trivy) and deletes it when the scan ends. One scan click exports the image once, and the vulnerability scan (every scanner) and the SBOM read the same archive. A bulk scan exports and scans a local image once per watcher and image ID and shares the result with every container running it. Registry credentials are not used, and the scan result is cached by image ID, so containers sharing one local image share one scan. Signature verification is skipped for a local image, since there is no registry copy to verify.
+
+Drydock treats an image as local when the watcher reports no pull origin for it: no `RepoDigests` on the classic image store, or no pull identity on the containerd image store (where every named image carries a `name@digest` entry whether it was pulled or not). A digest in the reference does not make an image a registry image.
+
+- **Local command:** the archive is written under the process temporary directory (`TMPDIR`, usually `/tmp`), which needs free space for one image.
+- **Scanner worker:** the worker has no Docker socket and keeps none. Drydock copies the archive into the worker's scratch volume before it starts, using `PUT /containers/{id}/archive` on the scanner Docker API. Each scanner run uses its own worker, so each run copies the archive again (a scan with `both` scanners and an SBOM uploads it once per run) even though the image is exported from the engine only once. A socket proxy in front of that API must allow it, and Docker's data root needs free space for the image. A failure names the copy step rather than the registry.
+- **Remote agents:** a controller can't export an image from an agent's engine, so a locally built image on an agent reports that scanning it is not supported. Push it to a registry to scan it.
+
+## Trivy
+
+<Callout type="warn">**The Trivy binary is no longer bundled in the image (removed in v1.8.0).** `DD_SECURITY_SCANNER=trivy` and `both` still work, but Trivy now runs in the pinned Trivy worker. Drydock logs one warning per process and shows the change in the deprecation banner. Recommended: switch to `DD_SECURITY_SCANNER=grype`. See [DEPRECATIONS](https://github.com/CodesWhat/drydock/blob/main/DEPRECATIONS.md).</Callout>
+
+If Docker refuses to create or attach the worker (for example a socket proxy that blocks container creation), the scan fails with an error naming the three setups that work:
+
+1. `DD_SECURITY_SCANNER=grype` (recommended).
+2. `DD_SECURITY_BACKEND=remote` with `DD_SECURITY_TRIVY_SERVER`.
+3. A Trivy binary you mount yourself, set with `DD_SECURITY_TRIVY_COMMAND`.
+
+A proxy in front of the Docker API must also allow long-lived attach connections. The worker stays attached for the whole scan, which can run several minutes with no traffic, and a proxy idle timeout (HAProxy `timeout client` and `timeout server`, for example) can cut it. Drydock reads the worker's output from the container logs after it exits, so a cut connection is normally harmless, but the proxy must also allow the logs endpoint. Raise the proxy timeouts if scans report incomplete scanner output or a closed attach stream.
+
+### Mounted binary (local CLI)
+
+Use this when you supply a `trivy` binary inside the Drydock container.
+
+<Callout type="info">**No Docker socket required for the scan itself.** Trivy uses its default source order (`docker`, `containerd`, `podman`, `remote`) and falls back to a registry pull when no local daemon is available. If you know your setup is socket-less and want to skip the probe steps, set `DD_SECURITY_TRIVY_IMAGE_SRC=remote`.</Callout>
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=trivy
+      - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
+      - DD_SECURITY_TRIVY_COMMAND=/opt/trivy/trivy
+      - DD_SECURITY_TRIVY_TIMEOUT=600000
+    volumes:
+      - ./trivy:/opt/trivy/trivy:ro
+```
+
+The 10-minute scan budget accommodates large-image analysis. In local mode, drydock separately performs a best-effort vulnerability-database warm-up before the first scan, so a successful database download does not consume this scan-command budget. If scans still regularly approach the limit, use [`DD_SECURITY_TRIVY_SERVER`](#server-mode-trivy-server) so a dedicated Trivy server owns and caches the vulnerability database.
+
+If a scan fails with `Trivy output is too large to parse` or `Trivy output exceeded N bytes`, the image's report is bigger than the output limit. Raise `DD_SECURITY_TRIVY_MAXOUTPUTBYTES` to scan it.
+
+### Server mode (Trivy server)
+
+Use this mode when running a separate Trivy server and letting drydock call it.
+
+```yaml
+services:
+  trivy:
+    image: aquasec/trivy:latest
+    command: server --listen 0.0.0.0:4954
+
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    depends_on:
+      - trivy
+    environment:
+      - DD_SECURITY_SCANNER=trivy
+      - DD_SECURITY_BACKEND=remote
+      - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
+      - DD_SECURITY_TRIVY_SERVER=http://trivy:4954
+      - DD_SECURITY_TRIVY_TIMEOUT=600000
+```
+
+`remote` is a Trivy-only backend. Drydock still needs a Trivy client to prepare and submit image data, so it runs that client in the pinned ephemeral Docker worker instead of pretending the server is a direct image-scan HTTP API. The worker requires access to the local Docker API, while the Trivy server owns the vulnerability database.
+
+## Platform scanned
+
+A multi-arch tag resolves to an index, and a scanner pointed at the index scans whichever child it prefers. The update gate instead scans the OS, architecture and variant of the image the target Docker daemon pulled, and passes that platform to Trivy, Grype and Syft (SBOM generation). Cached scan results are kept per platform.
+
+If a scanner reports a different platform, the update is refused with `security-scan-blocked`, whatever `DD_SECURITY_AVAILABILITY_POLICY` and `DD_SECURITY_BLOCK_SEVERITY` are set to. A scanner that reports no platform can't be checked and is accepted. A `--platform` in `DD_SECURITY_TRIVY_ARGS`, `DD_SECURITY_GRYPE_ARGS` or `DD_SECURITY_SYFT_ARGS` overrides the platform the gate passes, so it blocks every update on a host whose platform differs from the pin. Leave `--platform` out of those arguments unless every host runs that platform.
+
+## Advisory-Only Mode
+
+Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blocking updates. Scan results remain visible in the Security view and audit log, but no update is ever rejected due to detected vulnerabilities. This setting only covers findings, not a [platform mismatch](#platform-scanned). A scan that errors instead of finishing follows `DD_SECURITY_AVAILABILITY_POLICY`, which defaults to `block`; set it to `warn` to let the update proceed.
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_BLOCK_SEVERITY=NONE
+```
+
+## No-worse-than-current gate
+
+Set `DD_SECURITY_GATE_RELATIVE=true` to keep the absolute severity threshold while allowing a candidate that does not worsen the running image's vulnerability profile. Drydock compares `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, and `UNKNOWN` independently; every candidate count must be less than or equal to the corresponding current-image count.
+
+```yaml
+services:
+  drydock:
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
+      - DD_SECURITY_GATE_RELATIVE=true
+```
+
+The comparison is fail-closed. A relative pass requires a successful saved scan for the exact running image. If that scan is missing, failed, belongs to an older image, or any severity count increased, the normal absolute block remains in force. The candidate scan is persisted with `relativeGate.decision`, `relativeGate.reason`, and the current summary used for a successful comparison, so API clients and audit logs can explain why the update passed.
+
+## Per-container gate label
+
+`dd.security.gate=off` on a container skips the vulnerability scan for that container's updates. Set it where you define the container (Compose `labels:`, `docker run --label`). `dd.security.gate=on` keeps the gate on for a container even when `DD_SECURITY_GATE_MODE=off`.
+
+Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.gate=off` on a container can come from the image's publisher rather than from you. Before it skips a scan, drydock reads the labels of the image the container was created from. It ignores the `off` label, scans the update and logs a warning when the image carries `dd.security.gate=off` too, or when drydock can't read that image. A label you set on the container with the value the image carries can't be told apart from the image's, so it is ignored as well. To skip scans for that container anyway, set `DD_SECURITY_GATE_MODE=off`, which turns the gate off for every container.
+
+Replacing a container leaves an image-baked `dd.security.gate=off` out of the new container's labels, so an update can't turn it into a label the container sets itself. Signature verification doesn't read this label and is unaffected.
+
+## Blocked candidate cleanup
+
+When Update Bouncer blocks an update after pulling the candidate image, drydock prunes that candidate image by default (`DD_SECURITY_PRUNE_ONBLOCK=true`). This cleanup is best-effort: if Docker refuses the prune, the update still fails with the original security-block reason and the prune failure is logged as a warning for operators to review.
+
+## Signature Verification (cosign)
+
+When enabled, candidate images are verified with [cosign](https://docs.sigstore.dev/cosign/) before the update proceeds. Updates are blocked if signatures are missing, invalid, or verification fails.
+
+| Env var | Required | Description | Supported values | Default value when missing |
+| --- | :---: | --- | --- | --- |
+| `DD_SECURITY_VERIFY_SIGNATURES` | ⚪ | Enable signature verification gate | `true` / `false` | `false` |
+| `DD_SECURITY_COSIGN_KEY` | ⚪ | Path to cosign public key file | file path | empty (keyless / Sigstore) |
+| `DD_SECURITY_COSIGN_COMMAND` | ⚪ | Cosign command path. Setting it makes `auto` run cosign locally even if the path does not resolve. | executable path | `cosign` |
+| `DD_SECURITY_COSIGN_WORKER_IMAGE` | ⚪ | Digest-pinned cosign worker used when cosign runs in a worker | OCI image pinned with `@sha256:` | release-pinned cosign image |
+| `DD_SECURITY_COSIGN_TIMEOUT` | ⚪ | Cosign command timeout in milliseconds | integer (`>=1000`) | `60000` |
+| `DD_SECURITY_COSIGN_IDENTITY` | ⚪ | Certificate identity for keyless verification | string | empty |
+| `DD_SECURITY_COSIGN_ISSUER` | ⚪ | OIDC issuer for keyless verification | string | empty |
+| `DD_SECURITY_COSIGN_IDENTITYREGEXP` | ⚪ | Certificate identity regular expression (cosign `--certificate-identity-regexp`). Can't be set together with `DD_SECURITY_COSIGN_IDENTITY`. | RE2 regular expression | empty |
+| `DD_SECURITY_COSIGN_ISSUERREGEXP` | ⚪ | OIDC issuer regular expression (cosign `--certificate-oidc-issuer-regexp`). Can't be set together with `DD_SECURITY_COSIGN_ISSUER`. | RE2 regular expression | empty |
+| `DD_SECURITY_COSIGN_UNCONFIGURED` | ⚪ | What to do with a container that ends up with no key, identity or issuer to verify against. `verify` runs cosign anyway, which fails and blocks the update. `warn` skips verification and logs a warning. `skip` skips it quietly. | `verify`, `warn`, `skip` | `verify` |
+| `DD_SECURITY_COSIGN_KEYSDIR` | ⚪ | Directory that `dd.security.cosign.key` labels resolve against. Must exist. | directory path | empty (key labels are rejected) |
+
+The regexp variables have no underscore between the words (`IDENTITYREGEXP`, not `IDENTITY_REGEXP`) because Drydock reads underscores as nesting and `DD_SECURITY_COSIGN_IDENTITY_REGEXP` would collide with `DD_SECURITY_COSIGN_IDENTITY`. A regexp that RE2 can't compile, or setting both halves of an identity or issuer pair, fails startup with the variable name in the message.
+
+<Callout type="info">The image no longer bundles cosign. With the default `auto` backend, cosign runs in a pinned worker container with the same hardening as the scanner workers (read-only root filesystem, all capabilities dropped, no Docker socket, environment allowlist). The target image's registry credentials are passed to the worker the same way they are for Grype. A `DD_SECURITY_COSIGN_KEY` file is read by Drydock and handed to the worker by value, so it does not need to be mounted into the worker. Set `DD_SECURITY_COSIGN_COMMAND` to keep using a binary you mount yourself.</Callout>
+
+<Callout type="info">When `DD_SECURITY_COSIGN_KEY` is empty, cosign runs in keyless mode using Sigstore's public transparency log. Set `DD_SECURITY_COSIGN_IDENTITY` and `DD_SECURITY_COSIGN_ISSUER` to constrain keyless verification to a specific signer.</Callout>
+
+<Callout type="info">The examples below use a direct Docker socket mount for brevity. For production deployments, use a [socket proxy](/docs/configuration/watchers#option-1-socket-proxy-recommended) instead — all security features work identically with proxy-based connections.</Callout>
+
+### Per-container trust policy
+
+Images from different publishers are signed by different keys or identities, so one global key or identity can't verify them all. Set labels on a container to give it its own policy. Set them where you define the container (Compose `labels:`, `docker run --label`).
+
+| Label | Description |
+| --- | --- |
+| `dd.security.cosign` | `off` skips signature verification for this container and writes a `security-scan-skipped` audit row. Any other value is ignored. |
+| `dd.security.cosign.identity` | Exact certificate identity for keyless verification. |
+| `dd.security.cosign.identity-regexp` | Certificate identity regular expression. |
+| `dd.security.cosign.issuer` | Exact OIDC issuer. |
+| `dd.security.cosign.issuer-regexp` | OIDC issuer regular expression. |
+| `dd.security.cosign.key` | Public key file, relative to `DD_SECURITY_COSIGN_KEYSDIR`. |
+
+How the labels combine with the global settings:
+
+- An identity or issuer label switches the container to keyless verification and drops the global `DD_SECURITY_COSIGN_KEY`. A label replaces the global of the same pair (identity or identity regexp, issuer or issuer regexp). The other pair is inherited, so one global issuer plus a per-container identity works.
+- A key label switches the container to key verification and drops the global identity and issuer settings. It can't be combined with identity or issuer labels.
+- A container with none of these labels uses the global settings.
+- A container left with no key, identity or issuer follows `DD_SECURITY_COSIGN_UNCONFIGURED`.
+
+A key label must be a relative path with no `..` segment. Drydock resolves it against `DD_SECURITY_COSIGN_KEYSDIR` and follows symlinks, and the real file has to sit inside that directory, be a regular file and be at most 64 KiB. Absolute paths, `..` and symlinks that leave the directory are rejected.
+
+Anything invalid fails closed. Both halves of a pair, a key together with an identity or issuer, a value over 1024 characters or with control characters, a regexp that RE2 can't compile, or a key outside the directory blocks that container's update (or stores an `error` signature result on an on-demand scan). Drydock never falls back to a looser policy.
+
+#### Labels baked into an image
+
+Docker copies an image's `LABEL` instructions into every container created from it, so a `dd.security.cosign*` label can come from the image's publisher rather than from you. Like [`dd.security.gate`](#per-container-gate-label), Drydock reads the labels of the image the container was created from before it trusts any of them. A label whose key the image also carries with the same value is ignored with a warning. If the image can't be read, a container that sets an identity, issuer or key label is blocked (the on-demand scan reports `error`) rather than verified against a looser policy; a lone `dd.security.cosign=off` is ignored. A container without these labels never triggers that image inspection. The on-demand scan from the API reads the image the same way. For a container on a remote agent it can't, so a container with those labels reports `error` there.
+
+#### Multiple publishers
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_VERIFY_SIGNATURES=true
+      - DD_SECURITY_COSIGN_ISSUER=https://token.actions.githubusercontent.com
+      - DD_SECURITY_COSIGN_UNCONFIGURED=warn
+      - DD_SECURITY_COSIGN_KEYSDIR=/keys
+    volumes:
+      - ./keys:/keys:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  web:
+    image: ghcr.io/acme/web:1.4.0
+    labels:
+      # Keyless, signed by Acme's release workflow. The global issuer is inherited.
+      - dd.security.cosign.identity-regexp=^https://github.com/acme/web/.github/workflows/release.yml@refs/tags/.*$
+
+  db-proxy:
+    image: example.com/vendor/db-proxy:2.1.0
+    labels:
+      # Signed with a key the vendor publishes, stored as /keys/vendor.pub.
+      - dd.security.cosign.key=vendor.pub
+
+  scratch:
+    image: busybox:1.37
+    labels:
+      - dd.security.cosign=off
+```
+
+### Key-based verification
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_VERIFY_SIGNATURES=true
+      - DD_SECURITY_COSIGN_KEY=/keys/cosign.pub
+    volumes:
+      - ./cosign.pub:/keys/cosign.pub:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+### Keyless verification (Sigstore)
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_VERIFY_SIGNATURES=true
+      - DD_SECURITY_COSIGN_IDENTITY=https://github.com/CodesWhat/drydock/.github/workflows/release-cut.yml@refs/heads/main
+      - DD_SECURITY_COSIGN_ISSUER=https://token.actions.githubusercontent.com
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+## SBOM Generation
+
+When enabled, Trivy or Syft generates Software Bill of Materials (SBOM) documents for candidate images during the Update Bouncer flow. `auto` uses Syft when Grype is the only scanner and Trivy otherwise.
+
+| Env var | Required | Description | Supported values | Default value when missing |
+| --- | :---: | --- | --- | --- |
+| `DD_SECURITY_SBOM_ENABLED` | ⚪ | Enable SBOM generation | `true` / `false` | `false` |
+| `DD_SECURITY_SBOM_FORMATS` | ⚪ | Comma-separated list of SBOM formats | `spdx-json`, `cyclonedx-json` | `spdx-json` |
+| `DD_SECURITY_SBOM_GENERATOR` | ⚪ | Provider-neutral SBOM generator | `auto`, `trivy`, `syft` | `auto` |
+| `DD_SECURITY_SYFT_COMMAND` | ⚪ | Syft command. Setting it makes `auto` run Syft locally even if the path does not resolve. | executable path | `syft` |
+| `DD_SECURITY_SYFT_TIMEOUT` | ⚪ | Syft generation timeout in milliseconds | integer (`>=1000`) | `600000` |
+| `DD_SECURITY_SYFT_ARGS` | ⚪ | Additional Syft arguments as a JSON string array. Output/file flags cannot be overridden. | JSON string array | `[]` |
+| `DD_SECURITY_SYFT_WORKER_IMAGE` | ⚪ | Digest-pinned Syft worker used when Syft runs in a worker | OCI image pinned with `@sha256:` | release-pinned Syft image |
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_SBOM_ENABLED=true
+      - DD_SECURITY_SBOM_FORMATS=spdx-json,cyclonedx-json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+```
+
+<Callout type="info">SBOM documents are retrievable per-container via `GET /api/v1/containers/:id/sbom?format={format}` where `format` is one of `spdx-json` or `cyclonedx-json`.</Callout>
+
+SBOM bodies are stored off-heap at `/store/sbom/<digest-key>/<document-sha>/<format>.json`; container records retain only validated checksum/size references. Identical canonical documents for the same image digest share a blob, while divergent regenerations remain independently readable. On startup, Drydock atomically migrates legacy inline current/update SBOM records and preserves the original row for retry if any write fails.
+
+## Scheduled scanning
+
+Set `DD_SECURITY_SCAN_CRON` to automatically scan all watched containers on a schedule. A random jitter delay (`DD_SECURITY_SCAN_JITTER`, default 60 seconds) is applied before each cycle to spread load. You can tune parallelism with `DD_SECURITY_SCAN_CONCURRENCY` (default `4`) and cap total batch runtime with `DD_SECURITY_SCAN_BATCH_TIMEOUT` (default `1800000`, set `0` to disable).
+
+By default, scheduled scans update the Security view and audit log but do **not** fire notification triggers. Set `DD_SECURITY_SCAN_NOTIFICATIONS=true` to opt in to cron-driven alerts. On-demand scans (UI, single-container API, or the bulk `POST /api/v1/containers/scan-all` endpoint) always emit notifications.
+
+Digest-level scan dedup caching uses an interval derived from the cron schedule:
+
+- drydock parses `DD_SECURITY_SCAN_CRON` and uses the **shortest upcoming gap** between scheduled runs as cache TTL.
+- For irregular schedules (for example `0 3,9 * * *`), cache TTL is based on the shortest gap (`6h` in this case), not a fixed daily fallback.
+- If interval derivation fails, drydock falls back to `24h`.
+
+Transient scanner failures (daemon timeout, registry outage) no longer overwrite previously-stored scan results. The existing result is preserved for up to 7 days; error retries are floored at 15 minutes per digest regardless of cron frequency.
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_SCAN_CRON=0 3 * * *   # every day at 3 AM
+      - DD_SECURITY_SCAN_JITTER=60000      # up to 60s random delay
+      - DD_SECURITY_SCAN_CONCURRENCY=4     # scan up to 4 digests in parallel
+      - DD_SECURITY_SCAN_BATCH_TIMEOUT=1800000 # abort remaining digest queue after 30m
+      - DD_SECURITY_SCAN_NOTIFICATIONS=true    # opt in to cron-driven notifications
+```
+
+## On-demand scanning
+
+You can trigger a security scan without waiting for the next scheduled cycle.
+
+- **Single container — UI:** Click the shield button on a container row.
+- **Single container — API:** `POST /api/v1/containers/:id/scan` runs vulnerability scanning, signature verification (if configured), and SBOM generation (if configured). Rate-limited to 30 requests per minute.
+- **All containers — UI:** Click **Scan All** in the Security view toolbar. Issues one server-side bulk scan — produces a single scan cycle rather than N per-container requests.
+- **All containers — API:** `POST /api/v1/containers/scan-all` scans all watched containers in one bulk operation. Rate-limited to 1 request per 60 seconds per IP (admin bypass available). Streams progress over SSE and respects client-disconnect aborts.
+
+Real-time progress is broadcast via SSE events `dd:scan-started` and `dd:scan-completed`. Each scan cycle (cron, on-demand single, or bulk) carries a stable `cycleId` (UUID v7). When the cycle finishes, a `dd:security-scan-cycle-complete` event is emitted with `{ cycleId, scannedCount, alertCount, startedAt, completedAt }`.
+
+The `cycleId` is used by digest-mode notification triggers to group all findings from one scan cycle into a single summary notification instead of one per container.
+
+## Long-running scans
+
+Scanner and cosign commands that run longer than 30 seconds log a progress line every 30 seconds, for example `Trivy: still scanning registry.example.com/app:1.2.3 (60s)`. The line stops as soon as the command exits, fails or times out.
+
+While a scan of a container runs, Drydock marks it with `securityScanState: "scanning"` and sends a `dd:container-updated` SSE event, so the container list shows a **Scanning** chip on the row. The flag is held in memory only. It clears when the scan finishes, fails or times out, and it is gone after a restart. The same flag shows up in `GET /api/v1/containers` for a scan that is running when the page loads. This covers scheduled, on-demand and bulk scans. The pre-update scan of a candidate image does not mark the running container, because that scan describes the new image and the update has its own progress phase.
+
+## Security view update button
+
+When a newer image is available for a container shown in the Security view, an inline **Update** button appears directly next to the vulnerability data. This lets you apply the update without leaving the security context.
+
+The update button respects eligibility blockers. If a `security-scan-blocked` blocker is active (either the running image scan or the candidate image scan returned blocked-severity vulnerabilities), the button is locked. Use the force-update path to override.
+
+The Security view uses the same release-notes and source-project controls as the Containers view. When Drydock knows the current image's release notes, they are shown even if no update is pending; when source metadata is available, the **View project** link points at the resolved source repository.
+
+## security-scan-blocked eligibility blocker
+
+The `security-scan-blocked` hard blocker is raised when:
+
+- The candidate update image scan (`container.security.updateScan`) has status `blocked`, **or**
+- The current running image scan (`container.security.scan`) has status `blocked`
+
+Either condition prevents a manual update and causes `POST /api/v1/containers/:id/update` to return `409`. Use the [force-update](/docs/configuration/actions/update-eligibility) path if you need to proceed anyway.
+
+## Dual-slot scanning
+
+When a container has an available update, clicking **Scan Now** (or calling `POST /api/v1/containers/:id/scan`) scans both the current running image and the available update image in a single operation.
+
+- Results for the current image are stored in `container.security.scan`
+- Results for the update image are stored in `container.security.updateScan`
+- The UI shows delta comparison badges indicating how vulnerabilities change between versions (e.g. +3 fixed, -1 new)
+
+This differs from the pre-update Update Bouncer flow, which only scans the candidate image as a gate before applying an update. Dual-slot scanning is informational and does not block updates.
+
+## Vulnerability report export
+
+The Security detail panel includes an **Export** section for downloading vulnerability scan results in CSV or JSON format — useful for sharing with upstream image maintainers or importing into issue trackers.
+
+### UI export
+
+1. Open the Security detail panel for a container (click any container row in the Security view)
+2. Select a format from the **Export vulnerabilities** dropdown: **CSV** or **JSON**
+3. Click **Download Report**
+
+### CSV format
+
+The CSV includes one row per vulnerability with these columns:
+
+| Column | Description |
+| --- | --- |
+| ID | CVE or advisory identifier (e.g. `CVE-2024-1234`) |
+| Severity | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, or `UNKNOWN` |
+| Package | Affected package name |
+| Version | Installed version |
+| Fixed In | Version that resolves the vulnerability (empty if no fix available) |
+| Title | Short vulnerability description |
+| Target | Scan target (e.g. OS package db, language lockfile) |
+| URL | Link to the advisory |
+
+<Callout type="info">CSV fields are sanitized against formula injection — values starting with `=`, `+`, `-`, or `@` are automatically escaped so the file is safe to open in spreadsheet applications.</Callout>
+
+### JSON format
+
+The JSON export is an array of objects with the same fields as the CSV (`id`, `severity`, `package`, `version`, `fixedIn`, `title`, `target`, `url`).
+
+### API
+
+Vulnerability data is also available programmatically:
+
+- **Single container:** `GET /api/v1/containers/:id/vulnerabilities`
+- **All containers (paginated):** `GET /api/v1/containers/security/vulnerabilities?limit=100&offset=0`
+
+## SBOM download
+
+SBOM documents can be downloaded from the Security detail panel or via the API:
+
+- **UI:** Open the Security detail panel → click **Download SBOM** (works regardless of whether the SBOM viewer toggle is active)
+- **API:** `GET /api/v1/containers/:id/sbom?format={format}` where `format` is `spdx-json` or `cyclonedx-json`
+
+<Callout type="info">When the security scanner is disabled or misconfigured, `GET /api/v1/containers/:id/sbom` returns `503 Service Unavailable` with the message `"Security scanner is not configured"`. This distinguishes "feature intentionally off" from a real server error.</Callout>
+
+## Security digest notifications
+
+On large inventories, a single scheduled scan can surface many vulnerable containers. By default each one would send a separate notification. Use `SECURITYMODE=digest` on a notification trigger to receive one summary per scan cycle instead of one per container.
+
+```yaml
+environment:
+  - DD_SECURITY_SCAN_CRON=0 3 * * *
+  - DD_SECURITY_SCAN_NOTIFICATIONS=true
+
+  - DD_NOTIFICATION_SMTP_ALERTS_FROM=drydock@example.com
+  - DD_NOTIFICATION_SMTP_ALERTS_TO=security@example.com
+  - DD_NOTIFICATION_SMTP_ALERTS_SECURITYMODE=digest
+  # Optional: customize digest subject/body
+  # - DD_NOTIFICATION_SMTP_ALERTS_SECURITYDIGESTTITLE=Security scan complete: ${scan.alertCount} ${scan.containerNoun} with findings
+  # - DD_NOTIFICATION_SMTP_ALERTS_SECURITYDIGESTBODY=Found ${scan.alertCount} of ${scan.scannedCount} containers with alerts
+```
+
+The digest fires once per `cycleId`, grouped by severity. Cycles with zero findings never emit. The `SECURITYMODE` setting is independent of the update-notification `MODE` — a trigger can combine `MODE=batch` (update emails) with `SECURITYMODE=digest` (security emails) simultaneously.
+
+Digest templates use the same safe `${…}` interpolation as every other trigger template — they are **not** evaluated as JavaScript, so arbitrary expressions (arrow functions, array methods, arithmetic) resolve to an empty string rather than running code. The following `scan.*` variables are available:
+
+| Variable | Description |
+|---|---|
+| `scan.alertCount` | Containers with at least one finding |
+| `scan.scannedCount` | Containers scanned in the cycle |
+| `scan.containerNoun` | `container` when `alertCount` is 1, otherwise `containers` |
+| `scan.criticalCount` / `scan.highCount` / `scan.mediumCount` / `scan.lowCount` / `scan.unknownCount` | Container counts whose top severity is that level |
+| `scan.criticalList` / `scan.highList` | Pre-formatted, newline-joined `- name: …` lists for the critical and high tiers |
+| `scan.startedAt` / `scan.completedAt` | Cycle start/finish ISO timestamps |
+| `scan.cycleId` | The cycle's UUID v7 |
+
+## Full example (scanning + signatures + SBOM)
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.9.0
+    environment:
+      - DD_SECURITY_SCANNER=grype
+      - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
+      - DD_SECURITY_VERIFY_SIGNATURES=true
+      - DD_SECURITY_COSIGN_IDENTITY=https://github.com/CodesWhat/drydock/.github/workflows/release-cut.yml@refs/heads/main
+      - DD_SECURITY_COSIGN_ISSUER=https://token.actions.githubusercontent.com
+      - DD_SECURITY_SBOM_ENABLED=true
+      - DD_SECURITY_SBOM_FORMATS=spdx-json,cyclonedx-json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+```

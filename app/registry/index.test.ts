@@ -48,6 +48,17 @@ vi.mock('../maturity/scheduler.js', () => ({
   shutdown: vi.fn(),
 }));
 
+// The real Docker watcher below fires the volume browser helper reaper at init(), which lists and
+// inspects the stubbed daemon's containers. The reaper has its own tests in volumes/helper.test.ts.
+vi.mock('../volumes/helper.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../volumes/helper.js')>()),
+  reapVolumeBrowserHelpers: vi.fn(async () => 0),
+}));
+
+vi.mock('../autoheal/executor.js', () => ({
+  shutdown: vi.fn(),
+}));
+
 let registries = {};
 let triggers = {};
 let watchers = {};
@@ -1479,14 +1490,20 @@ test('shutdown should deregister all and exit 0', async () => {
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {});
   const securityScheduler = await import('../security/scheduler.js');
   const maturityScheduler = await import('../maturity/scheduler.js');
+  const autohealExecutor = await import('../autoheal/executor.js');
+  const reaper = await import('../security/scan-input-reaper.js');
+  const cancelFollowUp = vi.spyOn(reaper, 'cancelStaleScanInputFollowUp');
   registry.getState().trigger = {};
   registry.getState().registry = {};
   registry.getState().watcher = {};
   registry.getState().authentication = {};
   await registry.testable_shutdown();
+  expect(cancelFollowUp).toHaveBeenCalledTimes(1);
+  cancelFollowUp.mockRestore();
   expect(store.save).toHaveBeenCalledTimes(1);
   expect(securityScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(maturityScheduler.shutdown).toHaveBeenCalledTimes(1);
+  expect(autohealExecutor.shutdown).toHaveBeenCalledTimes(1);
   expect(exitSpy).toHaveBeenCalledWith(0);
   exitSpy.mockRestore();
 });

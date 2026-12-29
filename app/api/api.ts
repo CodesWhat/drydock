@@ -11,6 +11,7 @@ import { bindAuditActor } from './audit-actor.js';
 import { requireAuthentication } from './auth.js';
 import * as authenticationRouter from './authentication.js';
 import * as backupRouter from './backup.js';
+import * as buildsRouter from './builds.js';
 import * as cleanupRouter from './cleanup.js';
 import * as configRouter from './config.js';
 import * as containerRouter from './container.js';
@@ -20,6 +21,7 @@ import { requireSameOriginForMutations } from './csrf.js';
 import * as debugRouter from './debug.js';
 import * as dependencyGroupsRouter from './dependency-groups.js';
 import { sendErrorResponse } from './error-response.js';
+import * as gpuRouter from './gpu.js';
 import * as groupRouter from './group.js';
 import * as groupPolicyRouter from './group-policy.js';
 import { isIconProxyApiPath } from './icons/route.js';
@@ -47,6 +49,7 @@ import {
 } from './rate-limit-key.js';
 import * as registryRouter from './registry.js';
 import { auditFailedMutations } from './request-failure-audit.js';
+import { restrictedKeyGuard } from './restricted-key-guard.js';
 import { mountRouter, scoped } from './route-scopes.js';
 import * as selfUpdateRouter from './self-update.js';
 import * as serverRouter from './server.js';
@@ -59,8 +62,10 @@ import * as triggerRouter from './trigger.js';
 import * as triggerRoutes from './trigger-routes.js';
 import * as updateOperationsRouter from './update-operations.js';
 import * as usersRouter from './users.js';
+import * as volumesRouter from './volumes.js';
 import * as watcherRouter from './watcher.js';
 import * as webhookRouter from './webhook.js';
+import { isJsonRequestBody } from './webhooks/distribution-content-type.js';
 import * as webhooksRouter from './webhooks.js';
 
 function shouldSkipOuterApiRateLimit(req: Request): boolean {
@@ -102,13 +107,15 @@ export function init(): express.Router {
 
   const mutationJsonBodyParser = express.json({
     limit: '256kb',
+    type: isJsonRequestBody,
     verify: (req, _res, buffer) => {
       (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
     },
   });
   router.use(requireJsonContentTypeForMutations);
   router.use((req, res, next) => {
-    if (shouldParseJsonBody(req.method)) {
+    // The builds router takes larger bodies and parses them after authentication.
+    if (shouldParseJsonBody(req.method) && !/^\/builds(?:\/|$)/i.test(req.path)) {
       return mutationJsonBodyParser(req, res, next);
     }
     return next();
@@ -187,6 +194,11 @@ export function init(): express.Router {
   router.use(bindAuditActor);
   router.use(auditFailedMutations);
 
+  // Default deny for a key restricted to some agents, watchers or groups: only
+  // the routes that apply the restrictions are reachable. After the failure
+  // audit so its refusals are recorded like any other failed request.
+  router.use(restrictedKeyGuard);
+
   // Mount app router (authenticated — exposes version info)
   mountRouter(router, '/app', appRouter.init());
 
@@ -212,6 +224,9 @@ export function init(): express.Router {
 
   // Mount server router
   mountRouter(router, '/server', serverRouter.init());
+
+  // Mount image build router (admin session only)
+  mountRouter(router, '/builds', buildsRouter.init());
 
   // Mount container groups router BEFORE container router (/:id would shadow /groups)
   mountRouter(router, '/containers', groupRouter.init());
@@ -240,8 +255,15 @@ export function init(): express.Router {
   // Mount cleanup policy router (scheduled and threshold cleanup, manual run)
   mountRouter(router, '/cleanup', cleanupRouter.init());
 
+  // Mount the read-only volume browser (list and download through a helper
+  // container, admin only, local watchers only)
+  mountRouter(router, '/volumes', volumesRouter.init());
+
   // Mount fleet-aggregate stats router (dashboard summary, sibling of /containers)
   mountRouter(router, '/stats', statsRouter.init());
+
+  // Mount GPU router (per-GPU readings from the configured exporters)
+  mountRouter(router, '/gpus', gpuRouter.init());
 
   // Mount dependency groups router (bulk dependency-chain update, sibling of /containers)
   mountRouter(router, '/dependency-groups', dependencyGroupsRouter.init());

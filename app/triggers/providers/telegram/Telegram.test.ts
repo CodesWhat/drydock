@@ -1,6 +1,7 @@
 import axios from 'axios';
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios', () => ({
   default: {
@@ -169,6 +170,28 @@ test('trigger should escape MarkdownV2 special characters in body', async () => 
   );
 });
 
+test.each([...'_*[]()~>#+-=|{}.!'])(
+  'triggerBatch should escape %s in container names and versions for MarkdownV2 (WUD 74d5d411)',
+  async (character) => {
+    telegram.configuration = { ...configurationValid };
+    telegram.sendMessage = vi.fn();
+    await telegram.triggerBatch([
+      {
+        name: `app${character}one`,
+        updateKind: {
+          kind: 'tag',
+          localValue: `1${character}0`,
+          remoteValue: `2${character}0`,
+        },
+      },
+    ]);
+    const sent = telegram.sendMessage.mock.calls[0][0] as string;
+    expect(sent).toContain(`app\\${character}one`);
+    expect(sent).toContain(`tag 1\\${character}0`);
+    expect(sent).toContain(`tag 2\\${character}0`);
+  },
+);
+
 test('initTrigger should set apiUrl from bottoken', async () => {
   telegram.configuration = { ...configurationValid };
   await telegram.initTrigger();
@@ -215,7 +238,7 @@ test('sendMessage should post to telegram API and return data', async () => {
       text: 'Hello',
       parse_mode: 'MarkdownV2',
     },
-    { timeout: 30000 },
+    { timeout: 30000, beforeRedirect: rejectBodyDroppingRedirect },
   );
   expect(result).toEqual({ ok: true });
 });

@@ -2,6 +2,7 @@ import type {
   ContainerUpdateAppliedEvent,
   ContainerUpdateFailedEventPayload,
 } from '../../../event/index.js';
+import { getErrorMessage } from '../../../util/error.js';
 import {
   assertRequiredFunctionDependencies,
   resolveFunctionDependencies,
@@ -105,7 +106,10 @@ type UpdateLifecycleExecutorCallbacks = {
     context: UpdateLifecycleContext,
     container: UpdateLifecycleContainer,
     logger: UpdateLifecycleOperationLogger,
-    options?: { setPhase?: (phase: 'scanning' | 'sbom-generating') => void },
+    options?: {
+      operationId?: string;
+      setPhase?: (phase: 'scanning' | 'sbom-generating') => void;
+    },
   ) => Promise<void>;
   buildHookConfig: (
     container: UpdateLifecycleContainer,
@@ -152,7 +156,7 @@ type UpdateLifecycleExecutorCallbacks = {
     runtimeContext?: unknown,
   ) => Promise<boolean>;
   markSelfUpdateOperationFailed: (operationId: string, lastError: string) => Promise<void> | void;
-  markSelfUpdateOperationSkipped: (operationId: string, lastError: string) => Promise<void> | void;
+  markSelfUpdateOperationSkipped: (operationId: string) => Promise<void> | void;
   runPreRuntimeUpdateLifecycle: (
     context: UpdateLifecycleContext,
     container: UpdateLifecycleContainer,
@@ -384,7 +388,9 @@ class UpdateLifecycleExecutor {
         }
         await this.security.verifySignaturePreUpdate(context, container, containerLogger);
         if (binding.skipSecurityGate !== true) {
-          await this.security.scanAndGatePostPull(context, container, containerLogger);
+          await this.security.scanAndGatePostPull(context, container, containerLogger, {
+            operationId: requestedOperationId,
+          });
         }
       } else if (!context.deferSignatureVerification) {
         await this.security.verifySignaturePreUpdate(context, container, containerLogger);
@@ -432,10 +438,7 @@ class UpdateLifecycleExecutor {
           );
           if (!updated) {
             try {
-              await this.selfUpdate.markSelfUpdateOperationSkipped(
-                selfUpdateOperationId,
-                'Self-update transition skipped because dry-run mode is enabled',
-              );
+              await this.selfUpdate.markSelfUpdateOperationSkipped(selfUpdateOperationId);
             } catch (markErr: unknown) {
               containerLogger.warn?.(
                 `Failed to mark self-update operation ${selfUpdateOperationId} as skipped: ${String((markErr as Error)?.message ?? markErr)}`,
@@ -482,6 +485,7 @@ class UpdateLifecycleExecutor {
             await this.security.verifySignaturePreUpdate(gateContext, container, containerLogger);
           }
           await this.security.scanAndGatePostPull(gateContext, container, containerLogger, {
+            operationId,
             setPhase: (phase) => {
               this.runtimeUpdate.setOperationPhase?.(operationId, phase);
             },
@@ -535,12 +539,19 @@ class UpdateLifecycleExecutor {
         containerLogger,
       );
       const rollbackConfig = this.postUpdate.getRollbackConfig(container);
-      await this.postUpdate.maybeStartAutoRollbackMonitor(
-        context.dockerApi,
-        container,
-        rollbackConfig,
-        containerLogger,
-      );
+      // The replacement is running, so failing to watch it does not fail the update.
+      try {
+        await this.postUpdate.maybeStartAutoRollbackMonitor(
+          context.dockerApi,
+          container,
+          rollbackConfig,
+          containerLogger,
+        );
+      } catch (error: unknown) {
+        containerLogger.warn?.(
+          `Unable to start rollback monitoring for ${container.name}: ${getErrorMessage(error)}`,
+        );
+      }
 
       if (!requestedOperationId) {
         await this.telemetry.emitContainerUpdateApplied({

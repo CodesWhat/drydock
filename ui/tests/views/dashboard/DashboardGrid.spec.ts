@@ -43,7 +43,7 @@ describe('DashboardGrid', () => {
     const wrapper = mountGrid();
 
     expect(wrapper.get('.dd-dashboard-grid').attributes('style')).toContain(
-      'grid-template-columns: repeat(12, minmax(0, 1fr))',
+      'grid-template-columns: repeat(12, minmax(0px, 1fr))',
     );
     const cells = wrapper.findAll('.dd-grid-item');
     await cells[0]!.get('.drag-handle').trigger('pointerdown');
@@ -217,7 +217,7 @@ describe('DashboardGrid', () => {
       hiddenItems: ['stat-security'],
     });
     expect(readOnly.get('.dd-dashboard-grid').attributes('style')).toContain(
-      'grid-template-columns: repeat(1, minmax(0, 1fr))',
+      'grid-template-columns: repeat(1, minmax(0px, 1fr))',
     );
     expect(readOnly.findAll('.dd-grid-resizer')).toHaveLength(0);
     expect(readOnly.findAll('.dd-grid-item')[1]!.attributes('style')).toContain('display: none');
@@ -386,6 +386,7 @@ describe('DashboardGrid', () => {
       unobserve = vi.fn();
     }
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
     try {
       const xsLayout = layout.map((item) => ({ ...item, x: 0, w: 1 }));
       const wrapper = mountGrid({ responsiveLayouts: { xs: xsLayout } });
@@ -393,12 +394,16 @@ describe('DashboardGrid', () => {
       callback?.([], {} as ResizeObserver);
       callback?.([{ contentRect: { width: 1100 } } as ResizeObserverEntry], {} as ResizeObserver);
       callback?.([{ contentRect: { width: 500 } } as ResizeObserverEntry], {} as ResizeObserver);
+      expect(wrapper.emitted('breakpoint-changed')).toBeUndefined();
+      vi.advanceTimersToNextFrame();
       expect(wrapper.emitted('breakpoint-changed')?.at(-1)).toEqual(['xs', xsLayout]);
       await wrapper.setProps({ currentBreakpoint: 'xs' });
       callback?.([{ contentRect: { width: -1 } } as ResizeObserverEntry], {} as ResizeObserver);
       wrapper.unmount();
       expect(disconnect).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
+      vi.useRealTimers();
       globalThis.ResizeObserver = originalResizeObserver;
     }
   });

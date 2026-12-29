@@ -4,10 +4,12 @@ import yaml from 'yaml';
 import { getState } from '../../../registry/index.js';
 import { save as saveStore } from '../../../store/index.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
+import { getDownExitCode, getRestartSettleMs } from '../../../updates/post-start-liveness.js';
 import { buildComposeProjectLockKey } from '../../../updates/update-locks.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
 import Docker, { type DockerTriggerConfiguration } from '../docker/Docker.js';
+import { readWithDeadline } from '../docker/docker-read-deadline.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
@@ -26,6 +28,9 @@ const STACK_ID_LABEL = 'dd.portainer.stack-id';
 const ENDPOINT_ID_LABEL = 'dd.portainer.endpoint-id';
 const DEFAULT_REDEPLOY_TIMEOUT_MS = 5 * 60 * 1000;
 const REDEPLOY_POLL_INTERVAL_MS = 2 * 1000;
+// What a Docker call still gets once the redeploy deadline is all but spent.
+const MIN_DOCKER_CALL_MS = 1000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const PORTAINER_REQUEST_TIMEOUT_MS = 30 * 1000;
 // Portainer stack types: 1 Swarm, 2 standalone Compose, 3 Kubernetes.
 const STANDALONE_COMPOSE_STACK_TYPE = 2;
@@ -94,6 +99,8 @@ interface ResolvedPortainerUpdate {
   prePutRunningReplicas?: number;
   updatedStackFileContent: string;
   updatedEnv: PortainerStackEnv[];
+  /** What the pin wrote to the stack: a full image reference, or the tag half in env mode. */
+  pinnedValue?: string;
 }
 
 interface PortainerRecoveryDescriptor {
@@ -126,8 +133,14 @@ interface DockerContainerListItem {
   Labels?: Record<string, string>;
 }
 
+interface DockerReplicaInspection {
+  RestartCount?: number;
+  State?: { Running?: boolean; Restarting?: boolean; ExitCode?: number };
+}
+
 interface DockerApiWithListContainers {
   listContainers: (options?: { all?: boolean }) => Promise<DockerContainerListItem[]>;
+  getContainer?: (id: string) => { inspect: () => Promise<DockerReplicaInspection> };
   getImage?: (image: string) => { inspect: () => Promise<{ Id?: string; id?: string }> };
 }
 
@@ -365,6 +378,38 @@ function isMatchingServiceContainer(
     labels[COMPOSE_SERVICE_LABEL] === resolved.service &&
     labels[COMPOSE_PROJECT_LABEL] === container.labels?.[COMPOSE_PROJECT_LABEL]
   );
+}
+
+function getReplicaIds(replicas: DockerContainerListItem[]): string {
+  return replicas
+    .map((item) => item.Id)
+    .sort()
+    .join(',');
+}
+
+/** A Docker call that never answers must not hold the redeploy wait open. */
+async function answerWithin<T>(call: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Docker did not answer within ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+  });
+  try {
+    return await Promise.race([call, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function getDockerCallTimeoutMs(deadlineAt: number): number {
+  return Math.min(Math.max(deadlineAt - Date.now(), MIN_DOCKER_CALL_MS), MAX_TIMER_DELAY_MS);
+}
+
+function describeRestartLoop(exitCode: number | undefined): string {
+  const exitDetail = exitCode === undefined ? '' : ` with exit code ${exitCode}`;
+  return `the container is restarting repeatedly after start${exitDetail}`;
 }
 
 class PortainerRecoveryUnavailableError extends Error {
@@ -837,6 +882,85 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     });
   }
 
+  /** By replica ID. A replica that cannot be inspected is no evidence either way. */
+  async inspectPortainerReplicas(
+    dockerApi: DockerApiWithListContainers,
+    replicas: DockerContainerListItem[],
+    deadlineAt: number,
+  ): Promise<Map<string | undefined, DockerReplicaInspection>> {
+    const inspections = new Map<string | undefined, DockerReplicaInspection>();
+    for (const { Id } of replicas) {
+      if (!Id || typeof dockerApi.getContainer !== 'function') {
+        continue;
+      }
+      try {
+        inspections.set(
+          Id,
+          await answerWithin(
+            dockerApi.getContainer(Id).inspect(),
+            getDockerCallTimeoutMs(deadlineAt),
+          ),
+        );
+      } catch (error: unknown) {
+        this.log.debug(`Unable to inspect replica ${Id} (${getErrorMessage(error)})`);
+      }
+    }
+    return inspections;
+  }
+
+  /**
+   * One running sighting does not show that a crash-looping service stayed up.
+   * Waits, lists again and requires the same replicas, none of them down or
+   * restarted since. The wait ends at the deadline; a shortened one only counts
+   * while nothing has looked unstable.
+   */
+  async checkPortainerReplicasStayUp(
+    dockerApi: DockerApiWithListContainers,
+    replicas: DockerContainerListItem[],
+    listConverged: () => Promise<DockerContainerListItem[] | undefined>,
+    { deadlineAt, seenUnstable }: { deadlineAt: number; seenUnstable: boolean },
+  ): Promise<{ stayedUp: boolean; unstable?: boolean; restartLoop?: string }> {
+    const graceMs = this.postStartLivenessGraceMs;
+    if (graceMs <= 0) {
+      return { stayedUp: true };
+    }
+    const before = await this.inspectPortainerReplicas(dockerApi, replicas, deadlineAt);
+    const restartedBefore = [...before.values()].some(
+      (inspection) => Number(inspection.RestartCount) > 0 || inspection.State?.Restarting === true,
+    );
+    const windowMs = restartedBefore ? getRestartSettleMs(graceMs) : graceMs;
+    const remainingMs = Math.max(0, deadlineAt - Date.now());
+    if (windowMs > remainingMs && (restartedBefore || seenUnstable)) {
+      return { stayedUp: false };
+    }
+    await sleep(Math.min(windowMs, remainingMs));
+
+    const again = await listConverged();
+    if (!again) {
+      return { stayedUp: false, unstable: true };
+    }
+    if (getReplicaIds(again) !== getReplicaIds(replicas)) {
+      return { stayedUp: false };
+    }
+    const after = await this.inspectPortainerReplicas(dockerApi, again, deadlineAt);
+    for (const [id, inspection] of after) {
+      const restarted =
+        inspection.State?.Restarting === true ||
+        Number(inspection.RestartCount) > Number(before.get(id)?.RestartCount);
+      if (restarted) {
+        return {
+          stayedUp: false,
+          unstable: true,
+          restartLoop: describeRestartLoop(getDownExitCode(inspection, before.get(id))),
+        };
+      }
+      if (inspection.State?.Running === false) {
+        return { stayedUp: false, unstable: true };
+      }
+    }
+    return { stayedUp: true };
+  }
+
   async waitForPortainerRedeploy(
     dockerApi: DockerApiWithListContainers | undefined,
     container,
@@ -855,24 +979,72 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     }
 
     const expectedReplicas = resolved.prePutRunningReplicas ?? 1;
-    const startedAt = Date.now();
+    const deadlineAt = Date.now() + timeoutMs;
     let lastSeen: string | undefined;
-    do {
-      const containers = await dockerApi.listContainers({ all: true });
-      const matching = containers.filter(
+    let restartLoop: string | undefined;
+    let listFailure: string | undefined;
+    let seenUnstable = false;
+    let containers: DockerContainerListItem[] = [];
+    let matching: DockerContainerListItem[] = [];
+    const listConverged = async () => {
+      containers = await answerWithin(
+        dockerApi.listContainers({ all: true }),
+        getDockerCallTimeoutMs(deadlineAt),
+      );
+      matching = containers.filter(
         (item) =>
           item.State?.toLowerCase() === 'running' &&
           isMatchingServiceContainer(item, container, resolved),
       );
-      if (
-        matching.length >= expectedReplicas &&
+      return matching.length >= expectedReplicas &&
         matching.every((item) => isTargetServiceContainer(item, container, resolved))
-      ) {
-        const verified = matching[0];
-        logContainer.info(
-          `Portainer redeploy verified: ${verified.Names?.[0]?.replace(/^\//, '') || verified.Id?.substring(0, 12) || resolved.service} now uses ${resolved.targetImage}`,
-        );
-        return;
+        ? matching
+        : undefined;
+    };
+    do {
+      try {
+        const converged = await listConverged();
+        if (converged) {
+          const check = await this.checkPortainerReplicasStayUp(
+            dockerApi,
+            converged,
+            listConverged,
+            { deadlineAt, seenUnstable },
+          );
+          if (check.stayedUp) {
+            const verified = converged[0];
+            logContainer.info(
+              `Portainer redeploy verified: ${verified.Names?.[0]?.replace(/^\//, '') || verified.Id?.substring(0, 12) || resolved.service} now uses ${resolved.targetImage}`,
+            );
+            return;
+          }
+          seenUnstable ||= check.unstable === true;
+          restartLoop = check.restartLoop ?? restartLoop;
+        }
+
+        const restarting =
+          this.postStartLivenessGraceMs > 0
+            ? containers.find(
+                (item) =>
+                  item.State?.toLowerCase() === 'restarting' &&
+                  item.ImageID === resolved.targetImageId &&
+                  isMatchingServiceContainer(item, container, resolved),
+              )
+            : undefined;
+        if (restarting) {
+          const inspections = await this.inspectPortainerReplicas(
+            dockerApi,
+            [restarting],
+            deadlineAt,
+          );
+          seenUnstable = true;
+          restartLoop = describeRestartLoop(getDownExitCode(inspections.get(restarting.Id)));
+        }
+        listFailure = undefined;
+      } catch (error: unknown) {
+        // One unanswered listing says nothing about the rollout. Ask again.
+        listFailure = `unable to list containers (${getErrorMessage(error)})`;
+        logContainer.debug(`Portainer redeploy of ${resolved.service}: ${listFailure}`);
       }
 
       const sameService = matching.find((item) => item.Image);
@@ -883,11 +1055,13 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         );
       }
 
-      await sleep(REDEPLOY_POLL_INTERVAL_MS);
-    } while (Date.now() - startedAt < timeoutMs);
+      await sleep(Math.min(REDEPLOY_POLL_INTERVAL_MS, Math.max(0, deadlineAt - Date.now())));
+    } while (Date.now() < deadlineAt);
 
+    const failure = restartLoop ?? listFailure;
+    const failureDetail = failure ? `: ${failure}` : '';
     throw new Error(
-      `Timed out waiting for Portainer stack ${resolved.stack.Name || resolved.stack.Id} service ${resolved.service} to use ${resolved.targetImage}`,
+      `Timed out waiting for Portainer stack ${resolved.stack.Name || resolved.stack.Id} service ${resolved.service} to use ${resolved.targetImage}${failureDetail}`,
     );
   }
 
@@ -898,7 +1072,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     if (!dockerApi || typeof dockerApi.getImage !== 'function') {
       throw new Error('Unable to verify pulled image because Docker getImage is unavailable');
     }
-    const inspected = await dockerApi.getImage(image).inspect();
+    const inspected = await readWithDeadline(
+      dockerApi.getImage(image).inspect(),
+      `Inspect of image ${image}`,
+    );
     const imageId = inspected.Id || inspected.id;
     if (typeof imageId !== 'string' || imageId.trim() === '') {
       throw new Error('Unable to verify pulled image because its image ID is unavailable');
@@ -978,7 +1155,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     let local: DockerContainerInspectLike;
     let remote: PortainerDockerApiContext;
     try {
-      local = await dockerApi.getContainer(containerId).inspect();
+      local = await readWithDeadline(
+        dockerApi.getContainer(containerId).inspect(),
+        `Inspect of container ${containerId}`,
+      );
       remote = await this.portainerFetch<PortainerDockerApiContext>(
         `/api/endpoints/${endpointId}/docker/containers/${encodeURIComponent(containerId)}/json`,
       );
@@ -1200,10 +1380,6 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     if (container.updateKind?.kind !== 'tag') {
       throw new Error('Portainer provider only supports tag updates');
     }
-    if (this.configuration.dryrun) {
-      logContainer.info('Skip prune/backup in Portainer dry-run mode');
-      return;
-    }
     await super.runPreRuntimeUpdateLifecycle(context, container, logContainer, runtimeContext);
   }
 
@@ -1264,6 +1440,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         return;
       }
       resolved.updatedEnv = upsertStackEnv(resolved.updatedEnv, versionVar, pinnedTagValue);
+      resolved.pinnedValue = pinnedTagValue;
       logContainer.info(
         `Pin Portainer stack ${stackLabel} env variable ${versionVar} to ${pinnedTagValue}`,
       );
@@ -1275,6 +1452,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       resolved.service,
       pinnedImageIdentity,
     );
+    resolved.pinnedValue = pinnedImageIdentity;
     logContainer.info(`Pin Portainer stack ${stackLabel} image to ${pinnedImageIdentity}`);
   }
 
@@ -1404,6 +1582,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
 
     if (this.configuration.dryrun) {
       logContainer.info('Skip Portainer stack redeploy and verification in dry-run mode');
+      this.markRequestedOperationDryRun(container, runtimeContext);
       return false;
     }
 
@@ -1427,7 +1606,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         'Unable to update Portainer stack because Docker listContainers is unavailable',
       );
     }
-    const currentContainers = await dockerApi.listContainers({ all: true });
+    const currentContainers = await readWithDeadline(
+      dockerApi.listContainers({ all: true }),
+      'Container listing',
+    );
     const matchingCurrent = currentContainers.filter((item) =>
       isMatchingServiceContainer(item, container, resolved),
     );
@@ -1470,7 +1652,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
         resolved.mode === 'env'
           ? (resolved.stack.Env?.find((item) => item.name === resolved.versionVar)?.value ?? null)
           : resolved.serviceImage || resolved.originalImage,
-      targetValue: resolved.mode === 'env' ? resolved.targetTag || '' : resolved.targetImage,
+      // Recovery compares this with what the stack holds, and sends it again on a reissue.
+      targetValue:
+        resolved.pinnedValue ??
+        (resolved.mode === 'env' ? resolved.targetTag || '' : resolved.targetImage),
       originalImage: resolved.originalImage,
       originalImageId: resolved.originalImageId,
       targetImage: resolved.targetImage,
@@ -1614,7 +1799,10 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     const listRunning = async () => {
       let summaries: Awaited<ReturnType<typeof dockerApi.listContainers>>;
       try {
-        summaries = await dockerApi.listContainers({ all: true });
+        summaries = await readWithDeadline(
+          dockerApi.listContainers({ all: true }),
+          'Container listing',
+        );
       } catch (error: unknown) {
         throw new PortainerRecoveryUnavailableError(
           `Portainer runtime is unavailable for operation ${pending.id}: ${getErrorMessage(error)}`,
@@ -1754,7 +1942,86 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       );
     }
 
+    const resolvedFor = (
+      targetImage: string,
+      targetImageId: string,
+      updatedStackFileContent: string,
+      updatedEnv,
+    ): ResolvedPortainerUpdate => ({
+      mode: recovery.mode,
+      stack,
+      stackFileContent,
+      service: recovery.service,
+      targetImage,
+      targetImageId,
+      originalImage: recovery.originalImage,
+      prePutRunningReplicas: recovery.runningReplicas,
+      updatedStackFileContent,
+      updatedEnv,
+    });
+    const definitionFor = (desiredValue: string | null) => ({
+      content:
+        recovery.mode === 'compose'
+          ? updateComposeServiceImageInText(
+              stackFileContent,
+              recovery.service,
+              // Compose mode never captures a null originalValue (the service
+              // image is always a concrete reference at capture time); the
+              // fallback only guards the shared string | null descriptor type.
+              desiredValue ?? recovery.originalImage,
+            )
+          : stackFileContent,
+      env:
+        recovery.mode === 'env'
+          ? desiredValue === null
+            ? removeStackEnv(stack.Env, envVariable as string)
+            : upsertStackEnv(stack.Env, envVariable as string, desiredValue)
+          : stack.Env || [],
+    });
+
+    // Both shortcuts below are only as good as the redeploy check they skipped.
+    const confirmStaysUp = async (targetImage: string, targetImageId: string) => {
+      if (this.postStartLivenessGraceMs > 0) {
+        await this.waitForPortainerRedeploy(
+          dockerApi,
+          container,
+          resolvedFor(targetImage, targetImageId, stackFileContent, stack.Env || []),
+          logContainer,
+        );
+      }
+    };
     if (pending.phase === 'portainer-target' && definition === 'target' && runtime === 'target') {
+      try {
+        await confirmStaysUp(recovery.targetImage, recovery.targetImageId);
+      } catch (unstable: unknown) {
+        updateOperationStore.updateOperation(pending.id, {
+          phase: 'portainer-restore',
+          portainerRecovery: recovery,
+        });
+        await saveStore();
+        const original = definitionFor(recovery.originalValue);
+        let outcome = 'restored the original stack';
+        try {
+          await this.redeployPortainerStack(stack, original.content, original.env);
+          await this.waitForPortainerRedeploy(
+            dockerApi,
+            container,
+            resolvedFor(
+              recovery.originalImage,
+              recovery.originalImageId,
+              original.content,
+              original.env,
+            ),
+            logContainer,
+          );
+        } catch (restoreError: unknown) {
+          outcome = `Portainer recovery restore failed: ${getErrorMessage(restoreError)}`;
+          logContainer.warn(outcome);
+        }
+        throw new Error(
+          `Portainer recovery found the updated service unstable for operation ${pending.id}: ${getErrorMessage(unstable)} (${outcome})`,
+        );
+      }
       updateOperationStore.markOperationTerminal(pending.id, {
         status: 'succeeded',
         phase: 'succeeded',
@@ -1766,6 +2033,7 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
       definition === 'original' &&
       runtime === 'original'
     ) {
+      await confirmStaysUp(recovery.originalImage, recovery.originalImageId);
       updateOperationStore.markOperationTerminal(pending.id, {
         status: 'rolled-back',
         phase: 'rolled-back',
@@ -1775,24 +2043,9 @@ class Portainer extends Docker<PortainerTriggerConfiguration> {
     }
 
     const restore = pending.phase === 'portainer-restore';
-    const desiredValue = restore ? recovery.originalValue : recovery.targetValue;
-    const updatedStackFileContent =
-      recovery.mode === 'compose'
-        ? updateComposeServiceImageInText(
-            stackFileContent,
-            recovery.service,
-            // Compose mode never captures a null originalValue (the service
-            // image is always a concrete reference at capture time); the
-            // fallback only guards the shared string | null descriptor type.
-            desiredValue ?? recovery.originalImage,
-          )
-        : stackFileContent;
-    const updatedEnv =
-      recovery.mode === 'env'
-        ? desiredValue === null
-          ? removeStackEnv(stack.Env, envVariable as string)
-          : upsertStackEnv(stack.Env, envVariable as string, desiredValue)
-        : stack.Env || [];
+    const { content: updatedStackFileContent, env: updatedEnv } = definitionFor(
+      restore ? recovery.originalValue : recovery.targetValue,
+    );
     updateOperationStore.updateOperation(pending.id, {
       phase: restore ? 'portainer-restore' : 'portainer-target',
       portainerRecovery: recovery,

@@ -105,9 +105,9 @@ describe('ContainerFullPageActionsTab', () => {
     it('runs the preview, update and scan handlers for the selected container', async () => {
       const wrapper = mountComponent();
 
-      await buttonByText(wrapper, 'Preview Update').trigger('click');
-      await buttonByText(wrapper, 'Update Now').trigger('click');
-      await buttonByText(wrapper, 'Scan Now').trigger('click');
+      await buttonByText(wrapper, 'Preview update').trigger('click');
+      await buttonByText(wrapper, 'Update now').trigger('click');
+      await buttonByText(wrapper, 'Scan now').trigger('click');
 
       expect(ctx.value.runContainerPreview).toHaveBeenCalledOnce();
       expect(ctx.value.confirmUpdate).toHaveBeenCalledWith(ctx.value.selectedContainer.value);
@@ -126,22 +126,22 @@ describe('ContainerFullPageActionsTab', () => {
     it('disables Update Now when there is no new tag or an action is already running', async () => {
       ctx.value.selectedContainer.value = makeContainer({ newTag: undefined });
       const noTag = mountComponent();
-      expect(buttonByText(noTag, 'Update Now').attributes('disabled')).toBeDefined();
+      expect(buttonByText(noTag, 'Update now').attributes('disabled')).toBeDefined();
 
       ctx.value.selectedContainer.value = makeContainer();
       ctx.value.actionInProgress.value = new Map([['container-1', 'update']]);
       const busy = mountComponent();
-      expect(buttonByText(busy, 'Update Now').attributes('disabled')).toBeDefined();
+      expect(buttonByText(busy, 'Update now').attributes('disabled')).toBeDefined();
     });
 
     it('offers Force Update for a bouncer-blocked container', async () => {
       ctx.value.selectedContainer.value = makeContainer({ bouncer: 'blocked' });
 
       const wrapper = mountComponent();
-      await buttonByText(wrapper, 'Force Update').trigger('click');
+      await buttonByText(wrapper, 'Force update').trigger('click');
 
       expect(ctx.value.confirmForceUpdate).toHaveBeenCalledWith(ctx.value.selectedContainer.value);
-      expect(wrapper.text()).not.toContain('Update Now');
+      expect(wrapper.text()).not.toContain('Update now');
     });
 
     it('shows a disabled Blocked button for a hard-blocked update', () => {
@@ -158,8 +158,8 @@ describe('ContainerFullPageActionsTab', () => {
 
       const blocked = buttonByText(wrapper, 'Blocked');
       expect(blocked.attributes('disabled')).toBeDefined();
-      expect(wrapper.text()).not.toContain('Update Now');
-      expect(wrapper.text()).not.toContain('Force Update');
+      expect(wrapper.text()).not.toContain('Update now');
+      expect(wrapper.text()).not.toContain('Force update');
     });
 
     it('switches to preview-only wording and explains the condition for a dry-run action trigger', () => {
@@ -180,7 +180,7 @@ describe('ContainerFullPageActionsTab', () => {
     it('calls the snooze and skip handlers', async () => {
       const wrapper = mountComponent();
 
-      await buttonByText(wrapper, 'Skip This Update').trigger('click');
+      await buttonByText(wrapper, 'Skip this update').trigger('click');
       await buttonByText(wrapper, 'Snooze 1d').trigger('click');
       await buttonByText(wrapper, 'Snooze 7d').trigger('click');
 
@@ -190,13 +190,13 @@ describe('ContainerFullPageActionsTab', () => {
 
     it('enables Snooze Until and Unsnooze only when they have something to act on', async () => {
       const idle = mountComponent();
-      expect(buttonByText(idle, 'Snooze Until').attributes('disabled')).toBeDefined();
+      expect(buttonByText(idle, 'Snooze until').attributes('disabled')).toBeDefined();
       expect(buttonByText(idle, 'Unsnooze').attributes('disabled')).toBeDefined();
 
       ctx.value.snoozeDateInput.value = '2030-01-01';
       ctx.value.selectedSnoozeUntil.value = '2030-01-01T00:00:00Z';
       const active = mountComponent();
-      await buttonByText(active, 'Snooze Until').trigger('click');
+      await buttonByText(active, 'Snooze until').trigger('click');
       await buttonByText(active, 'Unsnooze').trigger('click');
 
       expect(ctx.value.snoozeSelectedUntilDate).toHaveBeenCalledOnce();
@@ -212,8 +212,8 @@ describe('ContainerFullPageActionsTab', () => {
       ctx.value.selectedMaturityMinAgeDays.value = 14;
 
       const wrapper = mountComponent();
-      await buttonByText(wrapper, 'Apply Maturity').trigger('click');
-      await buttonByText(wrapper, 'Clear Maturity').trigger('click');
+      await buttonByText(wrapper, 'Apply maturity').trigger('click');
+      await buttonByText(wrapper, 'Clear maturity').trigger('click');
 
       expect(ctx.value.setMaturityPolicySelected).toHaveBeenCalledWith('mature');
       expect(ctx.value.clearMaturityPolicySelected).toHaveBeenCalledOnce();
@@ -235,7 +235,7 @@ describe('ContainerFullPageActionsTab', () => {
 
       const wrapper = mountComponent();
 
-      for (const label of ['Snooze 1d', 'Snooze 7d', 'Apply Maturity']) {
+      for (const label of ['Snooze 1d', 'Snooze 7d', 'Apply maturity']) {
         expect(buttonByText(wrapper, label).attributes('disabled')).toBeDefined();
       }
       expect(wrapper.get('input[type="date"]').attributes('disabled')).toBeDefined();
@@ -247,8 +247,8 @@ describe('ContainerFullPageActionsTab', () => {
       const wrapper = mountComponent();
 
       expect(wrapper.text()).toContain('No active update policy.');
-      expect(buttonByText(wrapper, 'Clear Skips').attributes('disabled')).toBeDefined();
-      expect(buttonByText(wrapper, 'Clear Policy').attributes('disabled')).toBeDefined();
+      expect(buttonByText(wrapper, 'Clear skips').attributes('disabled')).toBeDefined();
+      expect(buttonByText(wrapper, 'Clear policy').attributes('disabled')).toBeDefined();
     });
 
     it('lists skipped tags and digests and removes them individually', async () => {
@@ -271,8 +271,8 @@ describe('ContainerFullPageActionsTab', () => {
       expect(ctx.value.removeSkipTagSelected).toHaveBeenCalledWith('1.2.0');
       expect(ctx.value.removeSkipDigestSelected).toHaveBeenCalledWith('sha256:abc');
 
-      await buttonByText(wrapper, 'Clear Skips').trigger('click');
-      await buttonByText(wrapper, 'Clear Policy').trigger('click');
+      await buttonByText(wrapper, 'Clear skips').trigger('click');
+      await buttonByText(wrapper, 'Clear policy').trigger('click');
       expect(ctx.value.clearSkipsSelected).toHaveBeenCalledOnce();
       expect(ctx.value.confirmClearPolicy).toHaveBeenCalledOnce();
     });
@@ -329,6 +329,38 @@ describe('ContainerFullPageActionsTab', () => {
       expect(text).toContain('Writes compose file:');
       expect(text).toContain('Patch preview:');
       expect(wrapper.get('pre').text()).toContain('+ image: nginx:1.1');
+    });
+
+    it('renders the env-file tag change and its refusal from the compose preview', () => {
+      ctx.value.detailPreview.value = { currentImage: 'app:1.0.0', newImage: 'app:1.1.0' };
+      ctx.value.detailComposePreview.value = {
+        files: ['/stack/compose.yml'],
+        envTag: {
+          ok: true,
+          summary: 'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+          variable: 'TAG',
+          envFile: '/stack/.env',
+          currentValue: '1.0.0',
+          nextValue: '1.1.0',
+          services: ['app', 'migrate'],
+        },
+      };
+
+      const wrapper = mountComponent();
+      expect(wrapper.get('[data-test="compose-env-tag-summary"]').text()).toBe(
+        'TAG: 1.0.0 -> 1.1.0 in /stack/.env',
+      );
+      expect(wrapper.get('[data-test="compose-env-tag-services"]').text()).toBe('app, migrate');
+      wrapper.unmount();
+
+      ctx.value.detailComposePreview.value = {
+        files: ['/stack/compose.yml'],
+        envTag: { ok: false, code: 'variable-in-process-env', reason: 'TAG is set in the shell.' },
+      };
+      const refused = mountComponent();
+      expect(refused.get('[data-test="compose-env-tag-refusal"]').text()).toBe(
+        'TAG is set in the shell.',
+      );
     });
 
     it('uses the singular compose file label and dashes for missing images', () => {

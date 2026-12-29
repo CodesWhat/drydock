@@ -41,14 +41,10 @@ const TRIGGER_REFERENCE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za
 const DEPENDS_ON_ACTIONS: readonly unknown[] = ['update', 'restart'];
 
 function isForbiddenInDisplayName(codePoint: number): boolean {
-  return (
-    codePoint <= 0x1f ||
-    (codePoint >= 0x7f && codePoint <= 0x9f) ||
-    (codePoint >= 0x202a && codePoint <= 0x202e) ||
-    (codePoint >= 0x2066 && codePoint <= 0x2069) ||
-    codePoint === 0x3c ||
-    codePoint === 0x3e
-  );
+  const control = codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f);
+  const bidi =
+    (codePoint >= 0x202a && codePoint <= 0x202e) || (codePoint >= 0x2066 && codePoint <= 0x2069);
+  return control || bidi || codePoint === 0x3c || codePoint === 0x3e;
 }
 
 function validateDisplayName(value: unknown): ValueResult {
@@ -79,8 +75,14 @@ function validateIcon(value: unknown): ValueResult {
   return { value: `${match[1].toLowerCase()}:${match[2]}` };
 }
 
+// String() throws on an object whose own `toString` is not callable, which a JSON body can
+// hold, so objects are described by their built-in tag.
 function describeEntries(entries: unknown[]): string[] {
-  return entries.map((entry) => String(entry));
+  return entries.map((entry) =>
+    entry !== null && typeof entry === 'object'
+      ? Object.prototype.toString.call(entry)
+      : String(entry),
+  );
 }
 
 function validateDependsOn(value: unknown): ValueResult {

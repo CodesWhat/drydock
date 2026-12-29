@@ -1,6 +1,7 @@
 import {
   containerIdPathParam,
   containerListQueryParams,
+  containerLookupErrorResponses,
   destructiveConfirmationHeaderParam,
   errorResponse,
   jsonResponse,
@@ -87,7 +88,7 @@ export const containerPaths = {
       tags: ['Containers'],
       summary: 'Get the full resolved dependency graph',
       description:
-        'Thin serializer over the pure dependency graph engine — nodes, edges, cycles, unresolved dependsOn targets, and cross-host edges ignored by design. Powers the dependency hierarchy view in one call.',
+        'Thin serializer over the pure dependency graph engine — nodes, edges, cycles, unresolved and ambiguous dependsOn targets, and cross-host edges ignored by design. Powers the dependency hierarchy view in one call.',
       operationId: 'getContainerDependencies',
       responses: {
         200: jsonResponse('Dependency graph', {
@@ -109,8 +110,7 @@ export const containerPaths = {
         200: jsonResponse('Update chain preview', {
           $ref: '#/components/schemas/UpdateChainPreviewResponse',
         }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -134,7 +134,7 @@ export const containerPaths = {
       operationId: 'listContainers',
       parameters: containerListQueryParams,
       responses: {
-        200: jsonResponse('Containers', { $ref: '#/components/schemas/PaginatedResult' }),
+        200: jsonResponse('Containers', { $ref: '#/components/schemas/ContainerPage' }),
         401: errorResponse('Authentication required'),
       },
     },
@@ -153,10 +153,9 @@ export const containerPaths = {
         },
       },
       responses: {
-        200: jsonResponse('Updated containers', { $ref: '#/components/schemas/PaginatedResult' }),
+        200: jsonResponse('Updated containers', { $ref: '#/components/schemas/ContainerPage' }),
         400: errorResponse('Invalid watch request payload'),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
         500: errorResponse('Watch operation failed'),
       },
     },
@@ -316,12 +315,32 @@ export const containerPaths = {
               items: {
                 type: 'object',
                 properties: {
-                  image: { type: 'string' },
+                  image: {
+                    type: 'string',
+                    description: 'Container label (display name or name), not the image reference.',
+                  },
+                  containerName: { type: 'string', description: 'Same value as image.' },
+                  imageName: {
+                    type: 'string',
+                    description:
+                      'Image reference as repo:tag (repo@digest for a digest-pinned tag).',
+                  },
+                  imageKey: {
+                    type: 'string',
+                    description:
+                      'Image digest or id, else imageName. Containers on one image share it.',
+                  },
                   containerIds: {
                     type: 'array',
                     items: { type: 'string' },
                   },
                   updateSummary: { $ref: '#/components/schemas/VulnerabilitySummary' },
+                  kevCount: {
+                    type: 'integer',
+                    minimum: 0,
+                    description:
+                      'How many of the container findings are in the CISA KEV catalog. Present only while the KEV feed is loaded (DD_SECURITY_KEV_ENABLED).',
+                  },
                   vulnerabilities: {
                     type: 'array',
                     items: {
@@ -336,6 +355,12 @@ export const containerPaths = {
                         target: { type: 'string' },
                         primaryUrl: { type: 'string' },
                         publishedDate: { type: 'string' },
+                        kev: {
+                          type: 'boolean',
+                          enum: [true],
+                          description:
+                            'Present and true only when the CVE is in the CISA KEV catalog.',
+                        },
                       },
                       required: [
                         'id',
@@ -401,8 +426,7 @@ export const containerPaths = {
         200: jsonResponse('Container resource metrics', {
           $ref: '#/components/schemas/ContainerStatsResponse',
         }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -421,8 +445,7 @@ export const containerPaths = {
             },
           },
         },
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -436,8 +459,7 @@ export const containerPaths = {
         200: jsonResponse('Container details', {
           $ref: '#/components/schemas/ContainerResource',
         }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
     delete: {
@@ -447,10 +469,9 @@ export const containerPaths = {
       parameters: [containerIdPathParam, destructiveConfirmationHeaderParam('container-delete')],
       responses: {
         204: noContentResponse,
-        401: errorResponse('Authentication required'),
+        ...containerLookupErrorResponses,
         428: errorResponse('Destructive confirmation header is required'),
         403: errorResponse('Delete feature disabled'),
-        404: errorResponse('Container not found'),
         500: errorResponse('Delete operation failed'),
       },
     },
@@ -495,8 +516,7 @@ export const containerPaths = {
           additionalProperties: false,
         }),
         400: errorResponse("Query parameter 'from' is required"),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
         422: errorResponse('Cannot determine target tag'),
         500: errorResponse('Error retrieving intermediate release notes'),
       },
@@ -525,8 +545,7 @@ export const containerPaths = {
       parameters: [containerIdPathParam, ...paginationQueryParams],
       responses: {
         200: jsonResponse('Update operations', { $ref: '#/components/schemas/CollectionResult' }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -560,8 +579,7 @@ export const containerPaths = {
           required: ['data', 'total'],
           additionalProperties: true,
         }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -620,9 +638,8 @@ export const containerPaths = {
         200: jsonResponse('Effective policy', {
           $ref: '#/components/schemas/EffectiveContainerPolicy',
         }),
-        401: errorResponse('Authentication required'),
+        ...containerLookupErrorResponses,
         403: errorResponse('API key is missing the required scope'),
-        404: errorResponse('Container not found'),
       },
     },
   },
@@ -693,8 +710,7 @@ export const containerPaths = {
           $ref: '#/components/schemas/ContainerResource',
         }),
         400: errorResponse('Invalid update policy request'),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -708,8 +724,7 @@ export const containerPaths = {
         200: jsonResponse('Updated container', {
           $ref: '#/components/schemas/ContainerResource',
         }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
         500: errorResponse('Watch operation failed'),
       },
     },
@@ -724,8 +739,7 @@ export const containerPaths = {
         200: jsonResponse('Vulnerability scan result', {
           $ref: '#/components/schemas/VulnerabilityScanResult',
         }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -752,12 +766,13 @@ export const containerPaths = {
           $ref: '#/components/schemas/SbomDocumentResponse',
         }),
         400: errorResponse('Unsupported SBOM format'),
-        401: errorResponse('Authentication required'),
+        ...containerLookupErrorResponses,
         403: errorResponse(
           'API key is missing the containers:watch scope needed to generate an SBOM',
         ),
-        404: errorResponse('Container not found'),
-        429: errorResponse('Too many concurrent security scans in progress'),
+        429: errorResponse(
+          'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
+        ),
         503: errorResponse('Security scanner is not configured'),
         500: errorResponse('SBOM generation failed'),
       },
@@ -769,9 +784,8 @@ export const containerPaths = {
     successDescription: 'Container environment variables',
     successSchemaRef: '#/components/schemas/ContainerEnvResponse',
     errorResponses: {
-      401: errorResponse('Authentication required'),
+      ...containerLookupErrorResponses,
       403: errorResponse('Anonymous access and API keys cannot reveal environment variables'),
-      404: errorResponse('Container not found'),
       429: errorResponse('Too many requests'),
       500: errorResponse('Environment could not be read from Docker or the agent'),
       501: errorResponse('Endpoint unavailable, or the agent needs upgrading'),
@@ -784,9 +798,13 @@ export const containerPaths = {
     successSchemaRef: '#/components/schemas/ContainerResource',
     errorResponses: {
       400: errorResponse('Security scanner is not configured'),
-      401: errorResponse('Authentication required'),
-      404: errorResponse('Container not found'),
-      429: errorResponse('Too many concurrent scans'),
+      ...containerLookupErrorResponses,
+      409: errorResponse(
+        'Scan skipped (code image-not-pinned): the running image is not pinned by digest',
+      ),
+      429: errorResponse(
+        'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
+      ),
       500: errorResponse('Security scan failed'),
     },
   }),
@@ -801,12 +819,16 @@ export const containerPaths = {
           name: 'stdout',
           in: 'query',
           required: false,
+          description:
+            'Include stdout. Portwing hosts honor it from Portwing v1.13 on, older ones return both streams.',
           schema: { type: 'boolean' },
         },
         {
           name: 'stderr',
           in: 'query',
           required: false,
+          description:
+            'Include stderr. Portwing hosts honor it from Portwing v1.13 on, older ones return both streams.',
           schema: { type: 'boolean' },
         },
         {
@@ -850,8 +872,8 @@ export const containerPaths = {
             },
           },
         },
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        400: errorResponse('At least one of stdout or stderr must be true'),
+        ...containerLookupErrorResponses,
         500: errorResponse('Unable to fetch logs'),
       },
     },
@@ -917,8 +939,7 @@ export const containerPaths = {
       parameters: [containerIdPathParam],
       responses: {
         200: jsonResponse('Container backups', { $ref: '#/components/schemas/CollectionResult' }),
-        401: errorResponse('Authentication required'),
-        404: errorResponse('Container not found'),
+        ...containerLookupErrorResponses,
       },
     },
   },
@@ -948,10 +969,11 @@ export const containerPaths = {
         }),
         501: errorResponse("Lifecycle actions unsupported by this container's agent connection"),
         401: errorResponse('Authentication required'),
+        403: errorResponse('Container actions feature disabled'),
         428: errorResponse('Destructive confirmation header is required'),
         404: errorResponse('Container, backup, or trigger not found'),
         409: errorResponse(
-          'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+          'Rollback refused and nothing changed. For example, the only compatible update action is in dry-run mode, or the backup came from a Portainer action, which does not support manual rollback.',
         ),
         500: errorResponse('Rollback failed'),
       },

@@ -6,7 +6,7 @@ import type {
   ContainerPreviewPayload,
   PreviewErrorAction,
 } from '../../services/preview';
-import { previewContainer } from '../../services/preview';
+import { normalizeComposeEnvTagPreview, previewContainer } from '../../services/preview';
 import { errorMessage } from '../../utils/error';
 
 interface UseContainerPreviewInput {
@@ -42,6 +42,7 @@ function buildDetailComposePreview(
       ? compose.patch
       : undefined;
   const willWrite = typeof compose.willWrite === 'boolean' ? compose.willWrite : undefined;
+  const envTag = normalizeComposeEnvTagPreview(compose.envTag);
 
   const hasComposePreviewContent = [
     files.length > 0,
@@ -49,6 +50,7 @@ function buildDetailComposePreview(
     writableFile !== undefined,
     patch !== undefined,
     willWrite !== undefined,
+    envTag !== undefined,
   ].some(Boolean);
 
   if (!hasComposePreviewContent) {
@@ -61,6 +63,7 @@ function buildDetailComposePreview(
     ...(writableFile ? { writableFile } : {}),
     ...(willWrite !== undefined ? { willWrite } : {}),
     ...(patch ? { patch } : {}),
+    ...(envTag ? { envTag } : {}),
   };
 }
 

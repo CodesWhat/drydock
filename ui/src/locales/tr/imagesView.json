@@ -25,7 +25,8 @@
     "hostError": "{host} üzerindeki imajlar listelenemedi: {message}",
     "empty": {
       "title": "İmaj yok",
-      "description": "Geçerli filtrelerle eşleşen imaj yok."
+      "description": "Geçerli filtrelerle eşleşen imaj yok.",
+      "none": "Henüz imaj yok"
     },
     "prune": {
       "previewLoadFailed": "Temizleme önizlemesi yüklenemedi",

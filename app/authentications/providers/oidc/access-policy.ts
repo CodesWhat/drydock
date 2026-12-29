@@ -32,7 +32,7 @@ export function extractGroups(claim: unknown): string[] {
     return claim.filter((entry): entry is string => typeof entry === 'string');
   }
   if (typeof claim === 'string') {
-    return claim.split(/[\s,]+/).filter((entry) => entry !== '');
+    return claim.split(/[\s,]/).filter((entry) => entry !== '');
   }
   return [];
 }
@@ -84,8 +84,11 @@ export function enforceOidcAccessPolicy(
     }
     const at = email.lastIndexOf('@');
     // An address with nothing before the @ names no mailbox, so no entry admits it.
-    const domain = at > 0 ? email.slice(at + 1) : '';
-    if (at <= 0 || (!emails.includes(email) && !(domain !== '' && domains.includes(domain)))) {
+    if (at <= 0) {
+      throw new OidcAccessDeniedError('email is not on the allowlist');
+    }
+    const domain = email.slice(at + 1);
+    if (!emails.includes(email) && !(domain !== '' && domains.includes(domain))) {
       throw new OidcAccessDeniedError('email is not on the allowlist');
     }
   }

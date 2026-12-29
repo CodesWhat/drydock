@@ -12,6 +12,7 @@ export type SseBusEvent =
   | 'container-removed'
   | 'container-unhealthy'
   | 'container-state-alert'
+  | 'gpu-alert'
   | 'update-operation-changed'
   | 'update-applied'
   | 'update-failed'
@@ -73,11 +74,14 @@ export type ResyncRequiredPayload = {
 export type UpdateAppliedPayload = {
   operationId: string;
   containerId: string;
+  newContainerId?: string;
   containerName: string;
   imageName?: string;
   previousDigest?: string | null;
   newDigest?: string | null;
   batchId?: string | null;
+  /** Set when the operation was a dry run, which replaced no container. */
+  phase?: 'dryrun';
   timestamp: string;
 };
 
@@ -94,14 +98,18 @@ export type UpdateFailedPayload = {
 export type BatchUpdateCompletedPayload = {
   batchId: string;
   total: number;
+  /** Includes the `staged` and `dryRun` operations. */
   succeeded: number;
   failed: number;
+  staged?: number;
+  dryRun?: number;
   durationMs: number;
   items: Array<{
     operationId: string;
     containerId: string;
     containerName: string;
     status: 'succeeded' | 'failed';
+    phase?: 'staged' | 'dryrun';
   }>;
   timestamp: string;
 };
@@ -131,6 +139,17 @@ export interface SseEventBus {
 }
 
 type EventStreamSubscriber = (payload: unknown, event: EventStreamEvent) => void;
+
+export interface EventStreamSubscribeOptions {
+  /**
+   * Run after every default subscriber of the same event, whatever the
+   * registration order. The operations store applies with this flag so view
+   * subscribers (display hold, toasts, ghost-row pruning) still read the
+   * pre-event operation state, as they did when the AppLayout relay ran them
+   * ahead of the store.
+   */
+  last?: boolean;
+}
 
 const MAX_RECENT_EVENTS = 500;
 const SSE_BASE_URL = '/api/v1/events/ui';
@@ -206,6 +225,7 @@ export const useEventStreamStore = defineStore('eventStream', () => {
   let serverClientId: string | undefined;
   let serverClientToken: string | undefined;
   const subscribers = new Map<SseBusEvent, Set<EventStreamSubscriber>>();
+  const lastSubscribers = new Map<SseBusEvent, Set<EventStreamSubscriber>>();
 
   function emit(
     event: SseBusEvent,
@@ -232,16 +252,24 @@ export const useEventStreamStore = defineStore('eventStream', () => {
     for (const subscriber of subscribers.get(event) || []) {
       subscriber(payload, entry);
     }
+    for (const subscriber of lastSubscribers.get(event) || []) {
+      subscriber(payload, entry);
+    }
   }
 
   function publish(event: SseBusEvent, payload?: unknown, id?: string): void {
     emit(event, payload, id, true);
   }
 
-  function subscribe(event: SseBusEvent, subscriber: EventStreamSubscriber): () => void {
-    const eventSubscribers = subscribers.get(event) || new Set<EventStreamSubscriber>();
+  function subscribe(
+    event: SseBusEvent,
+    subscriber: EventStreamSubscriber,
+    options: EventStreamSubscribeOptions = {},
+  ): () => void {
+    const registry = options.last ? lastSubscribers : subscribers;
+    const eventSubscribers = registry.get(event) || new Set<EventStreamSubscriber>();
     eventSubscribers.add(subscriber);
-    subscribers.set(event, eventSubscribers);
+    registry.set(event, eventSubscribers);
     let active = true;
     return () => {
       if (!active) {
@@ -249,8 +277,8 @@ export const useEventStreamStore = defineStore('eventStream', () => {
       }
       active = false;
       eventSubscribers.delete(subscriber);
-      if (eventSubscribers.size === 0 && subscribers.get(event) === eventSubscribers) {
-        subscribers.delete(event);
+      if (eventSubscribers.size === 0 && registry.get(event) === eventSubscribers) {
+        registry.delete(event);
       }
     };
   }
@@ -368,6 +396,10 @@ export const useEventStreamStore = defineStore('eventStream', () => {
         event?.lastEventId || undefined,
         true,
       );
+    });
+
+    source.addEventListener('dd:gpu-alert', (event: MessageEvent) => {
+      emit('gpu-alert', undefined, event?.lastEventId || undefined);
     });
 
     source.addEventListener('dd:update-operation-changed', (event) => {

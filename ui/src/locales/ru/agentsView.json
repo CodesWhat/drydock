@@ -10,6 +10,7 @@
       "filterPlaceholder": "Фильтр по имени...",
       "clearFilter": "Очистить",
       "emptyFiltered": "Нет агентов, соответствующих фильтрам",
+      "emptyUnfiltered": "Агенты ещё не настроены",
       "loadError": "Не удалось загрузить агентов",
       "status": {
         "connected": "Подключён",
@@ -66,7 +67,6 @@
         "emptyMessage": "Записей журнала для текущих фильтров не найдено.",
         "lastFetched": "Последнее получение: {time}",
         "entries": "{count} записей",
-        "statusLive": "В эфире",
         "statusOffline": "Не в сети",
         "loadError": "Не удалось загрузить журнал агента"
       },

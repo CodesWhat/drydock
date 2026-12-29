@@ -4,13 +4,15 @@
     "loadFailed": "ダッシュボードの読み込みに失敗しました",
     "dragToReorder": "ドラッグして並び替え",
     "resizeWidget": "ダッシュボードウィジェットのサイズを変更",
-    "viewAll": "すべて表示 →",
+    "viewAll": "すべて表示",
     "editToggle": {
       "showWidgetPanel": "ウィジェットパネルを表示",
       "doneCustomizing": "カスタマイズ完了",
       "customize": "ダッシュボードをカスタマイズ"
     },
     "widgetPanel": {
+      "reorder": "並べ替え",
+      "compact": "空の行を削除",
       "title": "ウィジェット",
       "closePanel": "パネルを閉じる",
       "resetToDefault": "デフォルトに戻す"
@@ -62,7 +64,7 @@
       "title": "ホストステータス",
       "connected": "接続済み",
       "disconnected": "切断済み",
-      "containerCount": "{running}/{total} 件のコンテナ"
+      "containerCount": "{total} 件中 {running} 件が実行中"
     },
     "resourceUsage": {
       "title": "リソース使用状況",
@@ -72,7 +74,10 @@
       "topCpu": "CPU トップ",
       "topMemory": "メモリトップ",
       "noCpuData": "ライブ CPU データがありません",
-      "noMemoryData": "ライブメモリデータがありません"
+      "noMemoryData": "ライブメモリデータがありません",
+      "high": "使用率が高い",
+      "veryHigh": "使用率が非常に高い",
+      "memoryOf": "{limit} 中 {used}"
     },
     "securityOverview": {
       "title": "セキュリティ概要",
@@ -86,7 +91,8 @@
       "medium": "{count} 件 中",
       "low": "{count} 件 低",
       "topVulnerabilities": "主な脆弱性",
-      "noVulnerabilities": "脆弱性の報告はありません"
+      "noVulnerabilities": "脆弱性の報告はありません",
+      "headline": "{total} 件中 {issues} 件のイメージに問題あり"
     },
     "updateBreakdown": {
       "title": "更新内訳",
@@ -97,7 +103,7 @@
       "containers": "コンテナ",
       "containerDetail": "{running} 稼働中 · {stopped} 停止中",
       "updatesAvailable": "利用可能な更新",
-      "updateDetail": "{fresh} 新規 · {mature} 成熟",
+      "updateDetail": "過去7日間の新規 {fresh} 件・その他 {mature} 件",
       "securityIssues": "セキュリティ問題",
       "registries": "レジストリ",
       "approvals": "承認",
@@ -107,7 +113,10 @@
       "triggerDetail": "{actions} 件のアクション · {notifications} 件の通知",
       "watchers": "ウォッチャー",
       "watcherDetailHealthy": "すべて接続済み",
-      "watcherDetailDisconnected": "{healthy} 接続済み · {disconnected} 切断"
+      "watcherDetailDisconnected": "{healthy} 接続済み · {disconnected} 切断",
+      "approvalsShort": "承認",
+      "oldestApproval": "最も古いリクエスト: {age}",
+      "updatesShort": "更新"
     },
     "updateKind": {
       "major": "メジャー",
@@ -135,11 +144,29 @@
     },
     "recentActivity": {
       "title": "最近のアクティビティ",
-      "viewAudit": "監査ログを表示 →",
+      "viewAudit": "監査ログを表示",
       "loading": "アクティビティを読み込み中...",
       "loadFailed": "最近のアクティビティを読み込めませんでした",
       "empty": "最近のアクティビティはありません",
       "system": "システム"
+    },
+    "operationsHistory": {
+      "title": "更新履歴",
+      "rangeLabel": "期間",
+      "range7d": "7日間",
+      "range30d": "30日間",
+      "range90d": "90日間",
+      "applied": "適用済み",
+      "failed": "失敗",
+      "rolledBack": "ロールバック",
+      "loading": "更新履歴を読み込み中...",
+      "loadFailed": "更新履歴を読み込めませんでした",
+      "empty": "この期間の更新はありません",
+      "summary": "過去{days}日間の更新結果: 適用済み{applied}件、失敗{failed}件、ロールバック{rolledBack}件。",
+      "dayTitle": "{date}: 適用済み{applied}件、失敗{failed}件、ロールバック{rolledBack}件",
+      "date": "日付",
+      "today": "今日",
+      "updates": "更新 {count} 件"
     }
   }
 }

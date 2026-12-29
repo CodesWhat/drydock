@@ -23,5 +23,5 @@ const { copyToClipboard, isCopied, isFailed } = useClipboard();
     class="cursor-pointer hover:underline"
     v-tooltip.top="isFailed(props.tag) ? t('sharedComponents.copyableTag.failed') : isCopied(props.tag) ? t('sharedComponents.copyableTag.copied') : (props.idleTooltip ?? t('sharedComponents.copyableTag.clickToCopy'))"
     @click.stop="copyToClipboard(props.tag)"
-  ><span :style="isFailed(props.tag) ? { color: 'var(--dd-danger)' } : undefined"><slot>{{ props.tag }}</slot></span></span>
+  ><span :style="isFailed(props.tag) ? { color: 'var(--dd-danger-text)' } : undefined"><slot>{{ props.tag }}</slot></span></span>
 </template>

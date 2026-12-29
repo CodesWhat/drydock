@@ -4,7 +4,12 @@ import { test } from "node:test";
 
 import { faqItems } from "../src/app/data/faq.ts";
 import { ADVISORIES } from "../src/lib/advisories.ts";
-import { BASE_URL, SITE_CONFIG, STABLE_DOCS_VERSION } from "../src/lib/site-config.ts";
+import {
+  BASE_URL,
+  DOCS_VERSION,
+  SITE_CONFIG,
+  STABLE_DOCS_VERSION,
+} from "../src/lib/site-config.ts";
 import {
   buildAdvisoryJsonLd,
   buildCompareIndexJsonLd,
@@ -26,6 +31,22 @@ const compareSlugs = readdirSync(new URL("compare/", appDir), { withFileTypes: t
 
 const advisory = ADVISORIES[0];
 
+function docsFixture(version) {
+  const root = `${BASE_URL}/docs/${version}`;
+  const url = `${root}/configuration`;
+  return buildDocsJsonLd({
+    url,
+    title: "Configuration",
+    description: "Configure Drydock.",
+    version,
+    crumbs: [
+      { name: "Home", url: BASE_URL },
+      { name: "Documentation", url: root },
+      { name: "Configuration", url },
+    ],
+  });
+}
+
 // One graph per page type, built the way the page builds it.
 const pages = {
   home: buildHomeJsonLd(),
@@ -44,29 +65,9 @@ const pages = {
       }),
     ]),
   ),
-  "docs page": buildDocsJsonLd({
-    url: `${BASE_URL}/docs/v1.8/configuration`,
-    title: "Configuration",
-    description: "Configure Drydock.",
-    version: "v1.8",
-    crumbs: [
-      { name: "Home", url: BASE_URL },
-      { name: "Documentation", url: `${BASE_URL}/docs/v1.8` },
-      { name: "Configuration", url: `${BASE_URL}/docs/v1.8/configuration` },
-    ],
-  }),
-  "archived docs page": buildDocsJsonLd({
-    url: `${BASE_URL}/docs/v1.4/configuration`,
-    title: "Configuration",
-    description: "Configure Drydock.",
-    version: "v1.4",
-    archived: true,
-    crumbs: [
-      { name: "Home", url: BASE_URL },
-      { name: "Documentation", url: `${BASE_URL}/docs/v1.4` },
-      { name: "Configuration", url: `${BASE_URL}/docs/v1.4/configuration` },
-    ],
-  }),
+  "current docs page": docsFixture(DOCS_VERSION),
+  "stable docs page": docsFixture(STABLE_DOCS_VERSION),
+  "historical docs page": docsFixture("v1.4"),
   "security index": buildSecurityIndexJsonLd(ADVISORIES),
   "security advisory": buildAdvisoryJsonLd(advisory.slug, {
     abstract: "Not affected.",
@@ -192,6 +193,28 @@ test("FAQPage text equals the visible FAQ", () => {
   assert.match(component, /\{item\.answer\}/);
 });
 
+test("the FAQ explains that raw tags are filtered before transformation", () => {
+  const faq = nodesOf(pages.home).find((n) => n["@type"] === "FAQPage");
+  const answer = faq.mainEntity.find((entry) => entry.name.includes("tags it considers"))
+    ?.acceptedAnswer.text;
+  assert.ok(answer, "tag filtering answer must be present");
+  assert.match(answer, /dd\.tag\.include/);
+  assert.match(answer, /dd\.tag\.exclude/);
+  assert.match(answer, /raw (?:registry )?tags[^.]*\bbefore\b[^.]*dd\.tag\.transform/i);
+});
+
+test("the FAQ distinguishes CVE and SBOM tools and versions the signature policy", () => {
+  const faq = nodesOf(pages.home).find((n) => n["@type"] === "FAQPage");
+  const answer = faq.mainEntity.find((entry) => entry.name.includes("signature verification"))
+    ?.acceptedAnswer.text;
+  assert.ok(answer, "scanner and signature answer must be present");
+  assert.match(answer, /Trivy (?:or|and) Grype[^.]*\b(?:CVEs?|vulnerabilit\w*)\b/i);
+  assert.match(answer, /Trivy or Syft[^.]*\bSBOMs?\b/i);
+  assert.match(answer, /\bon-demand\b[^.]*\bscans?\b|\bscans?\b[^.]*\bon demand\b/i);
+  assert.match(answer, /v1\.8[^.!?]*\bCosign signature policy\b[^.!?]*\bglobal(?:ly)?\b/i);
+  assert.match(answer, /v1\.9[^.!?]*per-container[^.!?]*identity[^.!?]*issuer[^.!?]*key/i);
+});
+
 test("comparison pages describe the competitor and reuse the meta description", () => {
   const nodes = nodesOf(pages["compare/watchtower"] ?? Object.values(pages)[2]);
   const page = nodes.find((n) => n["@type"] === "WebPage");
@@ -240,19 +263,21 @@ test("every JSON-LD script goes through the shared component", () => {
   );
 });
 
-test("archived docs versions are marked archived and versioned, the current docs are not", () => {
-  const article = (block) => nodesOf(block).find((n) => n["@type"] === "TechArticle");
-  const archived = article(pages["archived docs page"]);
+test("only historical docs have archive labels in their article and parent metadata", () => {
+  const article = (name) => nodesOf(pages[name]).find((n) => n["@type"] === "TechArticle");
+  const archived = article("historical docs page");
   assert.equal(archived.version, "1.4");
   assert.equal(archived.creativeWorkStatus, "Archived");
   assert.equal(archived.isPartOf.name, "Drydock v1.4 documentation (archived)");
   assert.equal(archived.isPartOf.url, `${BASE_URL}/docs/v1.4`);
-  const current = article(pages["docs page"]);
-  assert.equal(current.creativeWorkStatus, undefined);
-  assert.equal(current.isPartOf, undefined);
-});
 
-test("the docs page passes archived-ness from the version list to the JSON-LD", () => {
-  const source = read("../src/app/docs/[[...slug]]/page.tsx");
-  assert.match(source, /archived: versionSlug !== DOCS_VERSION/);
+  for (const [name, version] of [
+    ["current docs page", DOCS_VERSION],
+    ["stable docs page", STABLE_DOCS_VERSION],
+  ]) {
+    const active = article(name);
+    assert.equal(active.version, version.slice(1), name);
+    assert.equal(active.creativeWorkStatus, undefined, name);
+    assert.equal(active.isPartOf, undefined, name);
+  }
 });

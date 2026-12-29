@@ -114,6 +114,7 @@ describe('withTransientScanState', () => {
 
   test('returns non-objects and id-less objects unchanged', () => {
     expect(withTransientScanState(undefined)).toBeUndefined();
+    expect(withTransientScanState(null)).toBeNull();
     expect(withTransientScanState('text')).toBe('text');
     const noId = { name: 'x' };
     expect(withTransientScanState(noId)).toBe(noId);

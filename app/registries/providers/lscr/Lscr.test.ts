@@ -1,5 +1,8 @@
 import axios from 'axios';
+import { getVersion } from '../../../configuration/index.js';
 import Lscr from './Lscr.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 vi.mock('axios');
 
@@ -147,6 +150,7 @@ test('should authenticate against ghcr.io token endpoint for lscr.io images', as
     timeout: 30000,
     headers: {
       Accept: 'application/json',
+      'User-Agent': USER_AGENT,
       Authorization: `Basic ${expectedBasic}`,
     },
   });

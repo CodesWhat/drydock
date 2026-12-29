@@ -66,7 +66,8 @@ export function deriveChannelKey(input: ChannelKeyInput): string | undefined {
       ? `library/${trimmedName}`
       : trimmedName;
   const tag = input.tag.trim();
-  if (host === '' || name === '' || tag === '' || tag === 'unknown' || tag.startsWith('sha256:')) {
+  const missingTag = tag === '' || tag === 'unknown' || tag.startsWith('sha256:');
+  if (host === '' || name === '' || missingTag) {
     return undefined;
   }
   const variant = input.variant?.trim().toLowerCase();

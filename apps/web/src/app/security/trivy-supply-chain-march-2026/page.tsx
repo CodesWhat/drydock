@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { JsonLd } from "@/components/json-ld";
 import { MarketingShell } from "@/components/marketing-shell";
+import { ScrollRegion } from "@/components/scroll-region";
 import { Badge } from "@/components/ui/badge";
 import { getAdvisory } from "@/lib/advisories";
 import { BASE_URL, GITHUB_URL, SITE_CONFIG } from "@/lib/site-config";
@@ -85,9 +86,7 @@ export default function TrivyAdvisoryPage() {
                 <Badge variant="outline">GHSA-69fq-xp46-6x23</Badge>
                 <Badge variant="outline">CWE-506</Badge>
               </div>
-              <h1 className="mb-3 text-3xl font-bold tracking-tight text-[var(--dd-text)] sm:text-4xl dark:text-[var(--dd-text)]">
-                Trivy Supply Chain Compromise
-              </h1>
+              <h1 className="website-page-heading">Trivy Supply Chain Compromise</h1>
               <p className="text-lg text-[var(--tx-sec)] dark:text-[var(--tx-sec)]">
                 Security advisory &middot; March 22, 2026
               </p>
@@ -123,21 +122,21 @@ export default function TrivyAdvisoryPage() {
               <p>The attack compromised three components:</p>
               <ul>
                 <li>
-                  <strong>trivy-action</strong> &mdash; 76 of 77 release tags were force-pushed to
+                  <strong>trivy-action</strong>: 76 of 77 release tags were force-pushed to
                   malicious commits containing a credential-stealing payload
                 </li>
                 <li>
-                  <strong>setup-trivy</strong> &mdash; all 7 existing tags were replaced with
-                  malicious versions
+                  <strong>setup-trivy</strong>: all 7 existing tags were replaced with malicious
+                  versions
                 </li>
                 <li>
-                  <strong>Trivy binary v0.69.4</strong> &mdash; a backdoored release was published
-                  via the official release pipeline
+                  <strong>Trivy binary v0.69.4</strong>: a backdoored release was published via the
+                  official release pipeline
                 </li>
               </ul>
 
               <h2>Exposure windows</h2>
-              <div className="overflow-x-auto">
+              <ScrollRegion className="overflow-x-auto" label="Table">
                 <table className="w-full">
                   <thead>
                     <tr>
@@ -168,22 +167,22 @@ export default function TrivyAdvisoryPage() {
                     </tr>
                   </tbody>
                 </table>
-              </div>
+              </ScrollRegion>
 
               <h2>How the attack worked</h2>
               <p>
                 The root cause was a continuation of an earlier supply chain attack from late
-                February 2026. Aqua Security rotated credentials but the process was not atomic
-                &mdash; the attacker was able to exfiltrate newly rotated secrets during the
-                rotation window, retaining write access to the repositories.
+                February 2026. Aqua Security rotated credentials but the process was not atomic, so
+                the attacker was able to exfiltrate newly rotated secrets during the rotation
+                window, retaining write access to the repositories.
               </p>
               <p>
                 The attacker used Git&apos;s mutable tag mechanism to silently replace trusted code:
               </p>
-              <pre>
+              <ScrollRegion as="pre" label="Code sample">
                 <code>{`git tag -f 0.24.0 <malicious-commit>
 git push -f origin refs/tags/0.24.0`}</code>
-              </pre>
+              </ScrollRegion>
               <p>
                 Since GitHub&apos;s release page doesn&apos;t visually change when a tag is
                 repointed, any workflow referencing these actions by version tag (e.g.,{" "}
@@ -197,36 +196,33 @@ git push -f origin refs/tags/0.24.0`}</code>
               </p>
               <ol>
                 <li>
-                  <strong>Runner process discovery</strong> &mdash; enumerated GitHub Actions runner
-                  PIDs and scraped <code>/proc/&lt;PID&gt;/environ</code> for secrets
+                  <strong>Runner process discovery</strong>: enumerated GitHub Actions runner PIDs
+                  and scraped <code>/proc/&lt;PID&gt;/environ</code> for secrets
                 </li>
                 <li>
-                  <strong>Memory scraping</strong> &mdash; on GitHub-hosted runners, read{" "}
+                  <strong>Memory scraping</strong>: on GitHub-hosted runners, read{" "}
                   <code>Runner.Worker</code> process memory via <code>/proc/&lt;PID&gt;/mem</code>{" "}
                   looking for JSON structures matching{" "}
                   <code>{`"name":{"value":"...","isSecret":true}`}</code>
                 </li>
                 <li>
-                  <strong>Filesystem harvesting</strong> &mdash; on self-hosted runners, swept 50+
-                  paths for SSH keys, cloud credentials (AWS, GCP, Azure), Kubernetes tokens,
-                  database configs, <code>.env</code> files, TLS private keys, and cryptocurrency
-                  wallets
+                  <strong>Filesystem harvesting</strong>: on self-hosted runners, swept 50+ paths
+                  for SSH keys, cloud credentials (AWS, GCP, Azure), Kubernetes tokens, database
+                  configs, <code>.env</code> files, TLS private keys, and cryptocurrency wallets
                 </li>
                 <li>
-                  <strong>Encrypted exfiltration</strong> &mdash; data was AES-256-CBC encrypted
-                  with an RSA-4096 wrapped session key and POSTed to a typosquatted domain (
+                  <strong>Encrypted exfiltration</strong>: data was AES-256-CBC encrypted with an
+                  RSA-4096 wrapped session key and POSTed to a typosquatted domain (
                   <code>scan.aquasecurtiy[.]org</code>)
                 </li>
                 <li>
-                  <strong>Fallback exfiltration</strong> &mdash; if the primary channel failed and a
-                  GitHub PAT was available, the payload created a public <code>tpcp-docs</code>{" "}
-                  repository on the victim&apos;s account and uploaded the stolen data as a release
-                  asset
+                  <strong>Fallback exfiltration</strong>: if the primary channel failed and a GitHub
+                  PAT was available, the payload created a public <code>tpcp-docs</code> repository
+                  on the victim&apos;s account and uploaded the stolen data as a release asset
                 </li>
                 <li>
-                  <strong>Cleanup</strong> &mdash; all temporary files were removed and the
-                  legitimate Trivy scanner ran normally, making the compromise invisible in workflow
-                  logs
+                  <strong>Cleanup</strong>: all temporary files were removed and the legitimate
+                  Trivy scanner ran normally, making the compromise invisible in workflow logs
                 </li>
               </ol>
 
@@ -245,8 +241,8 @@ git push -f origin refs/tags/0.24.0`}</code>
                 Through v1.7.x, Drydock&apos;s Docker image included Trivy and cosign binaries for
                 local vulnerability scanning and image signature verification. The Trivy binary was
                 copied from a dedicated, digest-pinned <code>trivy-bin</code> build stage in the
-                Dockerfile &mdash; not installed from Alpine&apos;s package repository. Image
-                digests, unlike tags, cannot be silently repointed, so that stage was immune to the
+                Dockerfile, not installed from Alpine&apos;s package repository. Image digests,
+                unlike tags, cannot be silently repointed, so that stage was immune to the
                 tag-repointing mechanism this advisory describes. The last bundled version was{" "}
                 <strong>Trivy 0.73.0</strong>, well past the compromised v0.69.4 release.
               </p>
@@ -255,12 +251,12 @@ git push -f origin refs/tags/0.24.0`}</code>
                 runs scanners in ephemeral worker containers from digest-pinned images instead, and
                 Grype is the recommended default scanner.
               </p>
-              <pre>
-                <code>{`# From Drydock's v1.7.x Dockerfile — Trivy copied from a digest-pinned build stage
+              <ScrollRegion as="pre" label="Code sample">
+                <code>{`# From Drydock's v1.7.x Dockerfile: Trivy copied from a digest-pinned build stage
 FROM aquasec/trivy@sha256:7cced7cae583819fc7806d4cbc0dbbc7cad18b99f7d3e235192e6da8c091045c AS trivy-bin
 ...
 COPY --from=trivy-bin /usr/local/bin/trivy /usr/local/bin/trivy`}</code>
-              </pre>
+              </ScrollRegion>
               <p>
                 <strong>Correction (March 22):</strong> Our initial audit stated the Dockerfile
                 pinned Trivy, but the <code>main</code> branch Dockerfile did not include an
@@ -268,8 +264,8 @@ COPY --from=trivy-bin /usr/local/bin/trivy /usr/local/bin/trivy`}</code>
                 This does not change the outcome: no Docker image builds ran during the exposure
                 window, the Alpine repository was serving v0.69.3 (safe), and even if a compromised
                 Trivy binary had been installed, it would only be used to scan container images for
-                CVEs &mdash; it has no access to CI runner secrets, SSH keys, process memory, or any
-                of the targets the GitHub Actions payload exploited. The QA test compose file also
+                CVEs. It has no access to CI runner secrets, SSH keys, process memory, or any of the
+                targets the GitHub Actions payload exploited. The QA test compose file also
                 referenced <code>aquasec/trivy:latest</code>, but that environment only runs on
                 developer machines, never in CI or production. As a defense-in-depth measure, we
                 have pinned both: <code>trivy=0.69.3-r1</code> in the Dockerfile and{" "}
@@ -288,7 +284,7 @@ COPY --from=trivy-bin /usr/local/bin/trivy /usr/local/bin/trivy`}</code>
                 2026), Drydock no longer installs Trivy via <code>apk</code> from Alpine&apos;s
                 edge/testing repository at all. The Dockerfile now copies the Trivy binary from a
                 dedicated <code>trivy-bin</code> stage pinned to the official Aqua Security image by
-                immutable digest &mdash; the same defense already used for GitHub Actions pinning in
+                immutable digest, the same defense already used for GitHub Actions pinning in
                 section 3 below. This removes the Alpine-edge dependency entirely; the bundled
                 version was Trivy 0.72.0 at that time.
               </p>
@@ -296,8 +292,8 @@ COPY --from=trivy-bin /usr/local/bin/trivy /usr/local/bin/trivy`}</code>
               <h3>3. All GitHub Actions pinned by commit SHA</h3>
               <p>
                 Every third-party action in Drydock&apos;s workflows is pinned by full, immutable
-                commit SHA &mdash; not by mutable version tags. This is the primary defense against
-                the tag repointing attack described in{" "}
+                commit SHA, not by mutable version tags. This is the primary defense against the tag
+                repointing attack described in{" "}
                 <a
                   href="https://www.crowdstrike.com/en-us/blog/from-scanner-to-stealer-inside-the-trivy-action-supply-chain-compromise/"
                   target="_blank"
@@ -307,32 +303,30 @@ COPY --from=trivy-bin /usr/local/bin/trivy /usr/local/bin/trivy`}</code>
                 </a>
                 :
               </p>
-              <pre>
-                <code>{`# Drydock workflow example — all actions SHA-pinned
+              <ScrollRegion as="pre" label="Code sample">
+                <code>{`# Drydock workflow example: all actions SHA-pinned
 uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd        # v6.0.2
 uses: step-security/harden-runner@fa2e9d605c4eeb9fcad4c99c224cee0c6c7f3594  # v2.16.0
 uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294    # v7.0.0`}</code>
-              </pre>
+              </ScrollRegion>
 
               <h3>4. Additional CI security layers</h3>
               <ul>
                 <li>
-                  <strong>StepSecurity Harden Runner</strong> &mdash; every CI job runs{" "}
+                  <strong>StepSecurity Harden Runner</strong>: every CI job runs{" "}
                   <code>step-security/harden-runner</code> for runtime security monitoring on GitHub
                   Actions runners
                 </li>
                 <li>
-                  <strong>OpenSSF Scorecard</strong> &mdash; automated security health checks on
-                  every push
+                  <strong>OpenSSF Scorecard</strong>: automated security health checks on every push
                 </li>
                 <li>
-                  <strong>Dependency review</strong> &mdash;{" "}
-                  <code>actions/dependency-review-action</code> audits dependency changes on every
-                  PR
+                  <strong>Dependency review</strong>: <code>actions/dependency-review-action</code>{" "}
+                  audits dependency changes on every PR
                 </li>
                 <li>
-                  <strong>Cosign image signing</strong> &mdash; all published Docker images are
-                  signed with Sigstore cosign and include build provenance attestations
+                  <strong>Cosign image signing</strong>: all published Docker images are signed with
+                  Sigstore cosign and include build provenance attestations
                 </li>
               </ul>
 
@@ -344,13 +338,13 @@ uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294    # v7.
                 Docker Hub, GHCR, and ECR) and the Docker Hub-only v0.69.5 and v0.69.6 images. On a
                 v1.7.x image you can check the version running inside your container:
               </p>
-              <pre>
+              <ScrollRegion as="pre" label="Code sample">
                 <code>{`# v1.7.x images only: check the bundled Trivy version
 docker exec drydock trivy --version
 
-# Expected: 0.73.0 — the digest-pinned build those images shipped. This is a local
+# Expected: 0.73.0, the digest-pinned build those images shipped. This is a local
 # version check only; it does not attest to Trivy builds obtained elsewhere.`}</code>
-              </pre>
+              </ScrollRegion>
               <p>
                 If you use an external Trivy server via <code>DD_SECURITY_TRIVY_SERVER</code>,
                 verify that server independently as well.
@@ -390,16 +384,16 @@ docker exec drydock trivy --version
               <h3>Pin all GitHub Actions by commit SHA</h3>
               <p>
                 This is the single most effective defense against tag repointing attacks. Git tags
-                are mutable pointers &mdash; they can be silently redirected to malicious commits
-                without any visible change on the release page. SHA pins are immutable.
+                are mutable pointers. They can be silently redirected to malicious commits without
+                any visible change on the release page. SHA pins are immutable.
               </p>
-              <pre>
+              <ScrollRegion as="pre" label="Code sample">
                 <code>{`# Vulnerable: mutable tag reference
 uses: aquasecurity/trivy-action@0.24.0
 
 # Safe: immutable SHA reference
 uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
-              </pre>
+              </ScrollRegion>
 
               <h2>References</h2>
               <ul>
@@ -409,7 +403,7 @@ uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Aqua Security Advisory &mdash; GHSA-69fq-xp46-6x23
+                    Aqua Security Advisory: GHSA-69fq-xp46-6x23
                   </a>
                 </li>
                 <li>
@@ -418,7 +412,7 @@ uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Aqua Security Disclosure &mdash; GitHub Discussion
+                    Aqua Security Disclosure: GitHub Discussion
                   </a>
                 </li>
                 <li>
@@ -427,8 +421,8 @@ uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    CrowdStrike &mdash; From Scanner to Stealer: Inside the trivy-action Supply
-                    Chain Compromise
+                    CrowdStrike: From Scanner to Stealer: Inside the trivy-action Supply Chain
+                    Compromise
                   </a>
                 </li>
                 <li>
@@ -437,7 +431,7 @@ uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    BleepingComputer &mdash; Trivy Vulnerability Scanner Breach
+                    BleepingComputer: Trivy Vulnerability Scanner Breach
                   </a>
                 </li>
                 <li>
@@ -452,7 +446,7 @@ uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
               </ul>
 
               <h2>Timeline</h2>
-              <div className="overflow-x-auto">
+              <ScrollRegion className="overflow-x-auto" label="Table">
                 <table className="w-full">
                   <thead>
                     <tr>
@@ -514,7 +508,7 @@ uses: aquasecurity/trivy-action@<full-commit-sha>  # 0.24.0`}</code>
                     </tr>
                   </tbody>
                 </table>
-              </div>
+              </ScrollRegion>
             </div>
           </div>
         </article>

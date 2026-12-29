@@ -16,6 +16,26 @@
       "securitydigesttitle": "Titre de la synthèse de sécurité",
       "securitydigestbody": "Corps de la synthèse de sécurité"
     },
+    "thresholds": {
+      "all": "Toutes les mises à jour",
+      "major": "Major ou inférieur",
+      "minor": "Minor ou inférieur",
+      "patch": "Patch ou inférieur",
+      "majorOnly": "Major uniquement",
+      "minorOnly": "Minor uniquement",
+      "digest": "Changements de digest uniquement",
+      "majorNoDigest": "Major ou inférieur, sans digest",
+      "minorNoDigest": "Minor ou inférieur, sans digest",
+      "patchNoDigest": "Patch ou inférieur, sans digest",
+      "majorOnlyNoDigest": "Major uniquement, sans digest",
+      "minorOnlyNoDigest": "Minor uniquement, sans digest"
+    },
+    "modes": {
+      "simple": "Simple (une par mise à jour)",
+      "batch": "Lot (une seule liste)",
+      "digest": "Résumé (planifié)",
+      "batchDigest": "Lot et résumé"
+    },
     "templateHelp": "Supprimer un modèle rétablit les valeurs intégrées lors du rendu. Les modèles ne peuvent pas être vides. Modifier un modèle ne change pas le mode de livraison de sécurité.",
     "templateUnavailable": "Ce serveur ne fournit pas ce champ de modèle.",
     "templateEmpty": "Les modèles ne peuvent pas être vides. Saisissez du texte ou supprimez explicitement la valeur du fichier.",

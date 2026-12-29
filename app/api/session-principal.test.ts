@@ -257,6 +257,37 @@ describe('session-principal', () => {
       });
     });
 
+    test('persists the linked identity of an OIDC principal and restores it', () => {
+      const session: Record<string, unknown> = {};
+      const req = createRequest(session);
+
+      writeSessionPrincipal(req, {
+        kind: 'oidc',
+        username: 'admin',
+        providerId: 'oidc.partner',
+        identityId: 'id-1',
+      });
+
+      expect(session[SESSION_USER_KEY]).toEqual({
+        user: '{"v":2,"kind":"oidc","username":"admin","providerId":"oidc.partner","identityId":"id-1"}',
+      });
+      expect(readSessionPrincipal(req)).toEqual({
+        kind: 'session',
+        username: 'admin',
+        identity: { type: 'oidc', providerId: 'oidc.partner', identityId: 'id-1' },
+      });
+    });
+
+    test('keeps the identity id when a restored OIDC session is written back', () => {
+      const user = '{"v":2,"kind":"oidc","username":"admin","identityId":"id-1"}';
+      const container = { user };
+      const req = createRequest({ [SESSION_USER_KEY]: container });
+
+      writeSessionPrincipal(req, readSessionPrincipal(req) as never);
+
+      expect(container.user).toBe(user);
+    });
+
     test('persists the mapped role of an OIDC principal', () => {
       const session: Record<string, unknown> = {};
 
@@ -375,6 +406,32 @@ describe('session-principal', () => {
       expect(next).toHaveBeenCalledWith();
     });
 
+    test('publishes the session identity on a request that has headers but no credential', () => {
+      const req = {
+        ...createRequest({ [SESSION_USER_KEY]: { user: V2_OIDC } }),
+        headers: {},
+      } as AuthRequest;
+
+      restoreSessionPrincipal(req as never, {} as never, vi.fn());
+
+      expect(req.principal).toEqual({
+        kind: 'session',
+        username: 'admin',
+        identity: { type: 'oidc' },
+      });
+    });
+
+    test('leaves a request that presents its own credential to the authenticator chain', () => {
+      const req = {
+        ...createRequest({ [SESSION_USER_KEY]: { user: V2_OIDC } }),
+        headers: { authorization: 'Bearer abc' },
+      } as AuthRequest;
+
+      restoreSessionPrincipal(req as never, {} as never, vi.fn());
+
+      expect(req.principal).toBeUndefined();
+    });
+
     test('leaves the request unauthenticated when there is no stored identity', () => {
       const req = createRequest({});
       const next = vi.fn();
@@ -384,5 +441,59 @@ describe('session-principal', () => {
       expect(req.principal).toBeUndefined();
       expect(next).toHaveBeenCalledWith();
     });
+  });
+});
+
+describe('stored payloads that are not a signed-in user', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCheckSessionIdentity.mockReturnValue('valid');
+  });
+
+  test.each([null, '', 'garbage', 5, true])(
+    'a user container of %j reads as signed out and is replaced by the next login',
+    (container) => {
+      const session: Record<string, unknown> = { [SESSION_USER_KEY]: container };
+      const req = createRequest(session);
+
+      expect(readSessionPrincipal(req)).toBeUndefined();
+      expect(() => clearSessionPrincipal(req)).not.toThrow();
+
+      writeSessionPrincipal(req, { kind: 'session', username: 'admin' });
+
+      expect(session[SESSION_USER_KEY]).toEqual({ user: '{"username":"admin"}' });
+    },
+  );
+
+  test.each([null, 5, { username: 'admin' }, 'null', '1', '"admin"', '[]', '{}', '{"v":2}'])(
+    'a stored user of %j is refused and dropped',
+    (user) => {
+      const container: { user?: unknown } = { user };
+
+      expect(
+        readSessionPrincipal(createRequest({ [SESSION_USER_KEY]: container })),
+      ).toBeUndefined();
+      expect(container).not.toHaveProperty('user');
+    },
+  );
+
+  test('a signed-out container is read quietly, with nothing to validate', () => {
+    expect(readSessionPrincipal(createRequest({ [SESSION_USER_KEY]: {} }))).toBeUndefined();
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
+  test('a legacy session restores without an identity property', () => {
+    const req = createRequest({ [SESSION_USER_KEY]: { user: '{"username":"admin"}' } });
+
+    expect(readSessionPrincipal(req)).toStrictEqual({ kind: 'session', username: 'admin' });
+  });
+
+  test('restoring a session with no stored identity leaves the request principal alone', () => {
+    const principal = { kind: 'anonymous', username: 'anonymous' } as const;
+    const req = { ...createRequest({}), principal } as AuthRequest;
+
+    restoreSessionPrincipal(req as never, {} as never, vi.fn());
+
+    expect(req.principal).toBe(principal);
   });
 });

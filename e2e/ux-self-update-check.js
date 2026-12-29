@@ -70,7 +70,7 @@ const { loadSelfUpdatePayload } = require('./self-update-payload');
       out.triggerError = String(err && err.message ? err.message : err);
     }
 
-    const applying = page.getByText('Applying Update', { exact: false });
+    const applying = page.getByText('Applying update', { exact: false });
     await applying.waitFor({ state: 'visible', timeout: 30000 });
     out.overlaySeen = true;
     await page.screenshot({

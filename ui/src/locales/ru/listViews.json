@@ -20,6 +20,7 @@
       "nextPage": "Следующая страница"
     },
     "emptyFiltered": "Нет записей аудита, соответствующих фильтрам",
+    "emptyUnfiltered": "Записей аудита пока нет",
     "systemActor": "Система",
     "exportError": "Не удалось экспортировать журнал аудита",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Информация"
     },
     "actions": {
+      "gpu-threshold": "Порог GPU",
       "webhook-watch": "Проверка через вебхук",
       "webhook-watch-container": "Проверка контейнера через вебхук",
       "webhook-update": "Обновление через вебхук",
@@ -70,6 +72,8 @@
       "container-exited": "Контейнер завершился",
       "container-oom-killed": "Контейнер убит из-за нехватки памяти",
       "container-restart-loop": "Контейнер в цикле перезапусков",
+      "autoheal-restart": "Перезапуск автовосстановления",
+      "autoheal-gave-up": "Автовосстановление прекращено",
       "env-reveal": "Переменные окружения показаны",
       "debug-dump": "Отладочные данные скачаны",
       "config-read": "Конфигурация прочитана",
@@ -113,6 +117,7 @@
       "update-available": "Доступно обновление",
       "update-applied": "Обновление применено",
       "update-applied-dryrun": "Предпросмотр обновления (dry run)",
+      "update-staged": "Обновление подготовлено",
       "update-failed": "Ошибка обновления",
       "auto-update-blocked": "Автообновление заблокировано",
       "security-fast-lane": "Быстрая полоса безопасности",
@@ -130,6 +135,9 @@
       "security-alert": "Предупреждение безопасности",
       "maturity-cleared": "Период ожидания завершён",
       "image-prune": "Очистка образа",
+      "image-build": "Сборка образа",
+      "image-build-cancel": "Отмена сборки образа",
+      "image-push": "Отправка образа",
       "cleanup": "Очистка",
       "notification-silence-set": "Уведомления заглушены",
       "notification-silence-cleared": "Заглушение уведомлений снято",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Код регистрации агента создан",
       "agent-enroll-code-revoked": "Код регистрации агента отозван",
@@ -204,6 +215,10 @@
         "name": "Контейнер в цикле перезапусков",
         "description": "Когда отслеживаемый контейнер постоянно падает и перезапускается"
       },
+      "gpu-threshold": {
+        "name": "Порог GPU",
+        "description": "Когда GPU длительное время превышает предел, мониторинг прекращается или показатели возвращаются в норму"
+      },
       "auth-abuse": {
         "name": "Повторяющиеся неудачные входы",
         "description": "Когда неудачные попытки входа блокируют учётную запись или адрес источника"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "Обновление ожидает подтверждения",
         "description": "Когда обновление в ручном режиме попадает в очередь подтверждения"
+      },
+      "autoheal-gave-up": {
+        "name": "Автовосстановление прекращено",
+        "description": "Когда автовосстановление перестаёт перезапускать контейнер, который по-прежнему нездоров"
+      },
+      "container-rolled-back": {
+        "name": "Откат контейнера",
+        "description": "Когда неудачная проверка работоспособности откатывает контейнер к предыдущей версии"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "Переключить правило уведомления",
     "emptyFiltered": "Нет правил уведомлений, соответствующих фильтрам",
+    "emptyUnfiltered": "Правила уведомлений ещё не настроены",
     "detail": {
       "ruleStatusLabel": "Статус правила",
       "ruleStatusAriaLabel": "Статус правила",
@@ -321,6 +345,11 @@
       "new": "{count} новых",
       "both": "{fixed} исправлено, {new} новых"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "Обновление устраняет {count} уязвимость",
       "fixedMultiple": "Обновление устраняет {count} уязвимостей",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "Фильтр по имени или типу...",
     "clear": "Очистить",
     "emptyFiltered": "Нет реестров, соответствующих фильтрам",
+    "emptyUnfiltered": "Реестры ещё не настроены",
     "columns": {
       "registry": "Реестр",
       "type": "Тип",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "Фильтр по имени или адресу...",
     "clear": "Очистить",
     "emptyFiltered": "Нет хостов, соответствующих фильтрам",
+    "emptyUnfiltered": "Хосты ещё не настроены",
     "justNow": "Только что",
     "never": "Никогда",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "Фильтр по имени...",
     "clear": "Очистить",
     "emptyFiltered": "Нет триггеров, соответствующих фильтрам",
+    "emptyUnfiltered": "Триггеры ещё не настроены",
     "testContainerName": "Тестовый контейнер",
     "columns": {
       "trigger": "Триггер",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "Фильтр по имени...",
     "clear": "Очистить",
     "emptyFiltered": "Нет наблюдателей, соответствующих фильтрам",
+    "emptyUnfiltered": "Наблюдатели ещё не настроены",
     "columns": {
       "watcher": "Наблюдатель",
       "status": "Статус",

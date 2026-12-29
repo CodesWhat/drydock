@@ -20,6 +20,7 @@
       "nextPage": "Następna strona"
     },
     "emptyFiltered": "Żadne wpisy audytu nie pasują do wybranych filtrów",
+    "emptyUnfiltered": "Brak wpisów audytu",
     "systemActor": "System",
     "exportError": "Nie udało się wyeksportować dziennika audytu",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Informacja"
     },
     "actions": {
+      "gpu-threshold": "Próg GPU",
       "webhook-watch": "Sprawdzenie przez webhook",
       "webhook-watch-container": "Sprawdzenie kontenera przez webhook",
       "webhook-update": "Aktualizacja przez webhook",
@@ -70,6 +72,8 @@
       "container-exited": "Kontener zakończył działanie",
       "container-oom-killed": "Kontener zabity z powodu braku pamięci",
       "container-restart-loop": "Kontener w pętli restartów",
+      "autoheal-restart": "Restart automatycznej naprawy",
+      "autoheal-gave-up": "Automatyczna naprawa przerwana",
       "env-reveal": "Wyświetlono zmienne środowiskowe",
       "debug-dump": "Pobrano dane diagnostyczne",
       "config-read": "Odczytano konfigurację",
@@ -113,6 +117,7 @@
       "update-available": "Dostępna aktualizacja",
       "update-applied": "Aktualizacja zastosowana",
       "update-applied-dryrun": "Podgląd aktualizacji (dry run)",
+      "update-staged": "Aktualizacja przygotowana",
       "update-failed": "Aktualizacja nie powiodła się",
       "auto-update-blocked": "Automatyczna aktualizacja zablokowana",
       "security-fast-lane": "Szybka ścieżka bezpieczeństwa",
@@ -130,6 +135,9 @@
       "security-alert": "Alert bezpieczeństwa",
       "maturity-cleared": "Okres oczekiwania zakończony",
       "image-prune": "Czyszczenie obrazu",
+      "image-build": "Budowanie obrazu",
+      "image-build-cancel": "Anulowanie budowania obrazu",
+      "image-push": "Wypchnięcie obrazu",
       "cleanup": "Czyszczenie",
       "notification-silence-set": "Wyciszono powiadomienia",
       "notification-silence-cleared": "Zdjęto wyciszenie powiadomień",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Utworzono kod rejestracyjny agenta",
       "agent-enroll-code-revoked": "Unieważniono kod rejestracyjny agenta",
@@ -204,6 +215,10 @@
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
       },
+      "gpu-threshold": {
+        "name": "Próg GPU",
+        "description": "Gdy GPU przekracza limit przez dłuższy czas, monitorowanie zostaje przerwane lub sytuacja wraca do normy"
+      },
       "auth-abuse": {
         "name": "Powtarzające się nieudane logowania",
         "description": "Gdy nieudane logowania blokują konto lub adres źródłowy"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "Aktualizacja oczekuje na zatwierdzenie",
         "description": "Gdy aktualizacja w trybie ręcznym trafia do kolejki zatwierdzeń"
+      },
+      "autoheal-gave-up": {
+        "name": "Automatyczna naprawa przerwana",
+        "description": "Gdy automatyczna naprawa przestaje restartować kontener, który nadal jest niezdrowy"
+      },
+      "container-rolled-back": {
+        "name": "Kontener cofnięty",
+        "description": "Gdy nieudana kontrola kondycji cofa kontener do poprzedniej wersji"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "Przełącz regułę powiadamiania",
     "emptyFiltered": "Żadne reguły powiadomień nie pasują do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych reguł powiadomień",
     "detail": {
       "ruleStatusLabel": "Stan reguły",
       "ruleStatusAriaLabel": "Stan reguły",
@@ -321,6 +345,11 @@
       "new": "{count} nowych",
       "both": "{fixed} naprawionych, {new} nowych"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "Aktualizacja naprawia {count} podatność",
       "fixedMultiple": "Aktualizacja naprawia {count} podatności",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "Filtruj według nazwy lub typu...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żadne rejestry nie pasują do wybranych filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych rejestrów",
     "columns": {
       "registry": "Rejestr",
       "type": "Wpisz",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "Filtruj według nazwy lub adresu...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żaden host nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych hostów",
     "justNow": "Właśnie teraz",
     "never": "Nigdy",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żadne wyzwalacze nie pasują do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych wyzwalaczy",
     "testContainerName": "Kontener testowy",
     "columns": {
       "trigger": "Wyzwalacz",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clear": "Wyczyść",
     "emptyFiltered": "Żaden obserwator nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych obserwatorów",
     "columns": {
       "watcher": "Obserwator",
       "status": "Stan",

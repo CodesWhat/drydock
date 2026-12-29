@@ -132,19 +132,19 @@ describe('securityViewUtils', () => {
     it('maps severities to badge colors', () => {
       expect(severityColor('CRITICAL')).toEqual({
         bg: 'var(--dd-danger-muted)',
-        text: 'var(--dd-danger)',
+        text: 'var(--dd-danger-text)',
       });
       expect(severityColor('HIGH')).toEqual({
         bg: 'var(--dd-warning-muted)',
-        text: 'var(--dd-warning)',
+        text: 'var(--dd-warning-text)',
       });
       expect(severityColor('MEDIUM')).toEqual({
         bg: 'var(--dd-caution-muted)',
-        text: 'var(--dd-caution)',
+        text: 'var(--dd-caution-text)',
       });
       expect(severityColor('LOW')).toEqual({
         bg: 'var(--dd-info-muted)',
-        text: 'var(--dd-info)',
+        text: 'var(--dd-info-text)',
       });
     });
 
@@ -158,15 +158,15 @@ describe('securityViewUtils', () => {
     it('maps runtime tool status to badge tone', () => {
       expect(statusBadgeTone('ready')).toEqual({
         bg: 'var(--dd-success-muted)',
-        text: 'var(--dd-success)',
+        text: 'var(--dd-success-text)',
       });
       expect(statusBadgeTone('missing')).toEqual({
         bg: 'var(--dd-danger-muted)',
-        text: 'var(--dd-danger)',
+        text: 'var(--dd-danger-text)',
       });
       expect(statusBadgeTone('disabled')).toEqual({
         bg: 'var(--dd-neutral-muted)',
-        text: 'var(--dd-neutral)',
+        text: 'var(--dd-neutral-text)',
       });
     });
   });
@@ -181,10 +181,10 @@ describe('securityViewUtils', () => {
     });
 
     it('selects fixable ratio color by thresholds', () => {
-      expect(fixableColor(0, 0)).toBe('var(--dd-neutral)');
-      expect(fixableColor(90, 100)).toBe('var(--dd-success)');
-      expect(fixableColor(60, 100)).toBe('var(--dd-caution)');
-      expect(fixableColor(59, 100)).toBe('var(--dd-warning)');
+      expect(fixableColor(0, 0)).toBe('var(--dd-neutral-text)');
+      expect(fixableColor(90, 100)).toBe('var(--dd-success-text)');
+      expect(fixableColor(60, 100)).toBe('var(--dd-caution-text)');
+      expect(fixableColor(59, 100)).toBe('var(--dd-warning-text)');
     });
   });
 

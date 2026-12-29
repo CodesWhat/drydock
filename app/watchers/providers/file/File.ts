@@ -64,6 +64,9 @@ const DECLARED_FIELDS = [
   'tagFamily',
   'tagPinInfo',
   'linkTemplate',
+  'linkDocTemplate',
+  'linkChangelogTemplate',
+  'linkUpstreamTemplate',
   'portLabel',
   'actionTriggerInclude',
   'actionTriggerExclude',
@@ -103,8 +106,6 @@ class File extends Watcher<FileWatcherConfiguration> {
   // Hash of the last content that was parsed, good or bad, so an unchanged file is neither
   // re-parsed nor re-reported on every scan.
   private lastSeenContentHash?: string;
-  // Hash of the content the current list came from.
-  private goodContentHash?: string;
   private lastReportedLoadFailure?: string;
 
   getConfigurationSchema() {
@@ -223,6 +224,8 @@ class File extends Watcher<FileWatcherConfiguration> {
     try {
       content = await readFile(this.configuration.path, 'utf8');
     } catch (error: unknown) {
+      // Whatever is readable next gets parsed again, so its own state replaces this error.
+      this.lastSeenContentHash = undefined;
       this.reportLoadFailure(
         `read:${getErrorMessage(error)}`,
         `Unable to read ${this.configuration.path} (${getErrorMessage(error)}); keeping the last good list of ${this.entries.length} image(s)`,
@@ -231,9 +234,6 @@ class File extends Watcher<FileWatcherConfiguration> {
     }
     const contentHash = createHash('sha256').update(content).digest('hex');
     if (contentHash === this.lastSeenContentHash) {
-      if (contentHash === this.goodContentHash) {
-        this.markHealthy();
-      }
       return;
     }
     let entries: FileImageEntry[];
@@ -250,7 +250,6 @@ class File extends Watcher<FileWatcherConfiguration> {
       return;
     }
     this.lastSeenContentHash = contentHash;
-    this.goodContentHash = contentHash;
     this.markHealthy();
     this.entries = entries;
     this.log.info(`Loaded ${entries.length} image(s) from ${this.configuration.path}`);

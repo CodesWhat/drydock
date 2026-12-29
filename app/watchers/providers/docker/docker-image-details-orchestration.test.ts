@@ -95,6 +95,77 @@ function createHelpers(overrides: Record<string, any> = {}) {
   };
 }
 
+test('discovers the configured tag of a locally built replacement even when the daemon records a manifest digest', async () => {
+  vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+  const imageId = `sha256:${'a'.repeat(64)}`;
+  const reference = 'ghcr.io/acme/service:1.2.3';
+  const { watcher, inspectContainer, inspectImage } = createWatcher();
+  inspectContainer.mockResolvedValue({ Config: { Image: imageId } });
+  inspectImage.mockResolvedValue({
+    Id: imageId,
+    RepoTags: ['unrelated/alias:current'],
+    RepoDigests: ['ghcr.io/acme/service@sha256:digest'],
+    Config: { Labels: {} },
+  });
+  const resolveImageName = vi.fn(parseImageName);
+  await addImageDetailsToContainerOrchestration(
+    watcher as any,
+    createDockerSummaryContainer({
+      Image: 'unrelated/alias:current',
+      ImageID: imageId,
+      Labels: { 'dd.runtime.build.image': `${imageId} ${reference}` },
+    }),
+    {},
+    createHelpers({ resolveImageName }) as any,
+  );
+  expect(resolveImageName.mock.calls[0]?.[0]).toBe(reference);
+});
+
+describe.each([
+  ['ghcr.io/acme/service:1.2.3', 'ghcr.io', 'acme/service'],
+  ['acme/service:1.2.3', 'docker.io', 'acme/service'],
+])('an alias cached after a failed inspect of %s', (reference, registryUrl, name) => {
+  test('is replaced by the built reference once an inspect succeeds', async () => {
+    const stored = vi.spyOn(storeContainer, 'getContainer').mockReturnValue(undefined);
+    vi.spyOn(storeContainer, 'updateContainerFields').mockReturnValue(undefined);
+    const imageId = `sha256:${'a'.repeat(64)}`;
+    const { watcher, inspectContainer, inspectImage } = createWatcher();
+    inspectImage.mockResolvedValue({ Id: imageId, Config: { Labels: {} } });
+    const summary = createDockerSummaryContainer({
+      Image: 'quay.io/acme/alias:9.9.9',
+      ImageID: imageId,
+      Labels: { 'dd.runtime.build.image': `${imageId} ${reference}` },
+    });
+    const helpers = createHelpers({
+      // A known registry, so nothing but the built reference asks for a repair.
+      normalizeContainer: vi.fn((container: any) => ({
+        ...container,
+        image: { ...container.image, registry: { ...container.image.registry, name: 'hub' } },
+      })),
+      resolveImageName: vi.fn(parseImageName),
+      resolveTagName: vi.fn((parsed: { tag: string }) => parsed.tag),
+    });
+    const discover = () =>
+      addImageDetailsToContainerOrchestration(watcher as any, summary, {}, helpers as any);
+
+    inspectContainer.mockRejectedValueOnce(new Error('timeout'));
+    const first = await discover();
+    expect(first.image.name).toBe('acme/alias');
+    stored.mockReturnValue(first);
+    inspectContainer.mockResolvedValue({ Config: { Image: imageId } });
+
+    const repaired = await discover();
+
+    expect(repaired.image).toMatchObject({
+      name,
+      tag: { value: '1.2.3' },
+      registry: { url: registryUrl },
+    });
+    const { image } = repaired;
+    expect((await discover()).image).toBe(image);
+  });
+});
+
 describe('tag-only rollback discovery', () => {
   test.each([
     'current container',
@@ -738,6 +809,47 @@ describe('docker image details orchestration module', () => {
     expect(updateContainerFields).toHaveBeenCalledWith(
       'container-1',
       expect.objectContaining({ health: 'unhealthy' }),
+      undefined,
+      { labelOwned: 'declared' },
+    );
+  });
+
+  test('the discovery patch carries Docker failing streak with the observed health', async () => {
+    const stored = {
+      id: 'container-1',
+      name: 'service',
+      displayName: 'service',
+      status: 'running',
+      health: 'starting',
+      details: { ports: [], volumes: [], env: [] },
+      image: {
+        id: 'image-old',
+        name: 'acme/service',
+        registry: { name: 'ghcr', url: 'ghcr.io' },
+        tag: { value: 'latest', semver: false },
+        digest: { repo: 'sha256:old', value: 'sha256:old', watch: false },
+        created: '2025-01-01T00:00:00.000Z',
+      },
+    };
+    vi.spyOn(storeContainer, 'getContainer').mockReturnValue(stored as any);
+    const updateContainerFields = vi
+      .spyOn(storeContainer, 'updateContainerFields')
+      .mockReturnValue(undefined);
+    const { watcher, inspectContainer } = createWatcher();
+    inspectContainer.mockResolvedValue({
+      State: { Health: { Status: 'unhealthy', FailingStreak: 4 } },
+    });
+
+    await addImageDetailsToContainerOrchestration(
+      watcher as any,
+      createDockerSummaryContainer(),
+      {},
+      createHelpers() as any,
+    );
+
+    expect(updateContainerFields).toHaveBeenCalledWith(
+      'container-1',
+      expect.objectContaining({ health: 'unhealthy', healthFailingStreak: 4 }),
       undefined,
       { labelOwned: 'declared' },
     );

@@ -4,9 +4,11 @@ import { mapComponentsToList, mapComponentToItem } from '../../api/component.js'
 import { sendErrorResponse } from '../../api/error-response.js';
 import logger from '../../log/index.js';
 import { sanitizeLogParam } from '../../log/sanitize.js';
+import type { Container, ContainerReport } from '../../model/container.js';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
 import { triggerManualWatch } from '../../watchers/manual-watch.js';
+import { getRetainedContainers, isScanPartial } from '../../watchers/watch-outcome.js';
 
 const log = logger.child({ component: 'agent-api-watcher' });
 const INTERNAL_SERVER_ERROR_MESSAGE = 'Internal server error';
@@ -31,6 +33,40 @@ function normalizeErrorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+/**
+ * The controller prunes what a watch response leaves out, so records this agent holds but did not
+ * check go back as `superseded`: kept in the prune list, never ingested. After a scan that did not
+ * see everything that is every record, which also covers controllers that ignore the header.
+ */
+function getUncheckedReports(
+  reports: ContainerReport[],
+  watcherName: string,
+  isShort: boolean,
+): ContainerReport[] {
+  const kept = isShort
+    ? storeContainer.getContainers({ watcher: watcherName })
+    : getRetainedContainers(reports);
+  const reported = new Set(reports.map((report) => report.container.id));
+  return kept
+    .filter((container) => !reported.has(container.id))
+    .map((container) => ({ container, changed: false, superseded: true }));
+}
+
+/**
+ * Whether the primary and every update candidate already carries release evidence. The
+ * controller counts releases for a candidate picked in the primary's place, so a report whose
+ * primary has evidence but whose candidates don't still needs the collecting re-watch, which
+ * enriches the primary and every candidate from the same tag list.
+ */
+function hasReleaseMaturityEvidence(container: Container): boolean {
+  return (
+    container.result?.releaseMaturity !== undefined &&
+    Object.values(container.result.updateCandidates ?? {}).every(
+      (candidate) => candidate.releaseMaturity !== undefined,
+    )
+  );
 }
 
 /**
@@ -83,7 +119,7 @@ export async function watchWatcher(req: Request, res: Response) {
     // version than this agent); coalescing is surfaced as a header instead
     // so an older or newer AgentClient on either side of that skew keeps
     // working unchanged.
-    const { reports, coalesced } = await triggerManualWatch(watcher, 'agent-poll');
+    const { reports, coalesced, incomplete } = await triggerManualWatch(watcher, 'agent-poll');
     const requested = new Set(
       Array.isArray(req.body?.collectReleaseMaturityFor) ? req.body.collectReleaseMaturityFor : [],
     );
@@ -94,7 +130,7 @@ export async function watchWatcher(req: Request, res: Response) {
         if (
           report.superseded ||
           !requested.has(container.id) ||
-          container.result?.releaseMaturity
+          hasReleaseMaturityEvidence(container)
         ) {
           return report;
         }
@@ -115,7 +151,11 @@ export async function watchWatcher(req: Request, res: Response) {
       }),
     );
     res.set('X-Drydock-Watch-Coalesced', String(coalesced));
-    res.json(enrichedReports);
+    const isShort = incomplete === true || isScanPartial(reports);
+    if (isShort) {
+      res.set('X-Drydock-Watch-Incomplete', 'true');
+    }
+    res.json([...enrichedReports, ...getUncheckedReports(reports, watcher.name, isShort)]);
   } catch (error: unknown) {
     const message = normalizeErrorMessage(error);
     log.error(`Error watching watcher ${sanitizeLogParam(name)}: ${sanitizeLogParam(message)}`);

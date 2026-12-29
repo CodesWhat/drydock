@@ -8,6 +8,7 @@ var {
   mockRegisterUpdateOperationChanged,
   mockRegisterAgentConnected,
   mockRegisterAgentDisconnected,
+  mockRegisterGpuThreshold,
   mockRegisterAgentStatsChanged,
   mockRegisterContainerUpdateApplied,
   mockRegisterContainerUpdateFailed,
@@ -61,6 +62,7 @@ var {
     mockRegisterUpdateOperationChanged: vi.fn(),
     mockRegisterAgentConnected: vi.fn(),
     mockRegisterAgentDisconnected: vi.fn(),
+    mockRegisterGpuThreshold: vi.fn(),
     mockRegisterAgentStatsChanged: vi.fn(),
     mockRegisterContainerUpdateApplied: vi.fn(),
     mockRegisterContainerUpdateFailed: vi.fn(),
@@ -138,6 +140,7 @@ vi.mock('../event/index', () => ({
   registerUpdateOperationChanged: mockRegisterUpdateOperationChanged,
   registerAgentConnected: mockRegisterAgentConnected,
   registerAgentDisconnected: mockRegisterAgentDisconnected,
+  registerGpuThreshold: mockRegisterGpuThreshold,
   registerAgentStatsChanged: mockRegisterAgentStatsChanged,
   registerContainerUpdateApplied: mockRegisterContainerUpdateApplied,
   registerContainerUpdateFailed: mockRegisterContainerUpdateFailed,
@@ -1042,7 +1045,10 @@ describe('SSE Router', () => {
       handler(rejectedReq, rejectedRes);
 
       expect(rejectedRes.status).toHaveBeenCalledWith(429);
-      expect(rejectedRes.json).toHaveBeenCalledWith({ error: 'Too many SSE connections' });
+      expect(rejectedRes.json).toHaveBeenCalledWith({
+        error: 'Too many SSE connections',
+        code: 'rate-limited',
+      });
       expect(mockLoggerWarn).toHaveBeenCalledWith(
         expect.stringMatching(
           /^SSE per-IP connection limit reached for source IP hash h:[0-9a-f]{8} \(10\)$/,
@@ -1256,7 +1262,10 @@ describe('SSE Router', () => {
       handler(createSSERequest('203.0.113.11', sessionID), rejectedRes);
 
       expect(rejectedRes.status).toHaveBeenCalledWith(429);
-      expect(rejectedRes.json).toHaveBeenCalledWith({ error: 'Too many SSE connections' });
+      expect(rejectedRes.json).toHaveBeenCalledWith({
+        error: 'Too many SSE connections',
+        code: 'rate-limited',
+      });
     });
   });
 
@@ -1282,7 +1291,10 @@ describe('SSE Router', () => {
       handler(createSSERequest('10.0.0.3'), rejectedRes);
 
       expect(rejectedRes.status).toHaveBeenCalledWith(429);
-      expect(rejectedRes.json).toHaveBeenCalledWith({ error: 'Too many SSE connections' });
+      expect(rejectedRes.json).toHaveBeenCalledWith({
+        error: 'Too many SSE connections',
+        code: 'rate-limited',
+      });
       expect(mockLoggerWarn).toHaveBeenCalledWith(
         expect.stringMatching(/^SSE global connection limit reached \(\d+\)$/),
       );
@@ -1749,6 +1761,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-ack-invalid',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
       expect(sseRouter._pendingSelfUpdateAcks.has('op-ack-invalid')).toBe(true);
 
@@ -1818,6 +1831,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-timing-safe',
         reason: 'client-not-bound-to-operation',
+        code: 'forbidden',
       });
       expect(mockTimingSafeEqual).toHaveBeenCalled();
     });
@@ -1851,7 +1865,10 @@ describe('SSE Router', () => {
       ackHandler(req, jsonRes);
 
       expect(jsonRes.status).toHaveBeenCalledWith(400);
-      expect(jsonRes.json).toHaveBeenCalledWith({ error: 'clientId is required' });
+      expect(jsonRes.json).toHaveBeenCalledWith({
+        error: 'clientId is required',
+        code: 'bad-request',
+      });
     });
 
     test('should validate missing clientToken', () => {
@@ -1865,7 +1882,10 @@ describe('SSE Router', () => {
       ackHandler(req, jsonRes);
 
       expect(jsonRes.status).toHaveBeenCalledWith(400);
-      expect(jsonRes.json).toHaveBeenCalledWith({ error: 'clientToken is required' });
+      expect(jsonRes.json).toHaveBeenCalledWith({
+        error: 'clientToken is required',
+        code: 'bad-request',
+      });
     });
 
     test('should reject ACK from unknown client token', () => {
@@ -1895,6 +1915,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-unknown-client',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
       expect(sseRouter._pendingSelfUpdateAcks.has('op-unknown-client')).toBe(true);
     });
@@ -1927,6 +1948,7 @@ describe('SSE Router', () => {
         status: 'rejected',
         operationId: 'op-constant-time',
         reason: 'invalid-or-expired-client-token',
+        code: 'forbidden',
       });
     });
   });
@@ -2256,6 +2278,16 @@ describe('SSE Router', () => {
       const result = captureUpdateAppliedPayload({ containerName: 'foo', operationId: '' });
       expect(result).not.toHaveProperty('operationId');
     });
+
+    test('tells the browser that a dry run replaced nothing', () => {
+      const result = captureUpdateAppliedPayload({ containerName: 'foo', phase: 'dryrun' });
+      expect(result.phase).toBe('dryrun');
+    });
+
+    test('adds no phase to an applied update', () => {
+      const result = captureUpdateAppliedPayload({ containerName: 'foo' });
+      expect(result).not.toHaveProperty('phase');
+    });
   });
 
   describe('buildUpdateFailedSsePayload', () => {
@@ -2412,6 +2444,18 @@ describe('SSE Router', () => {
         expect.stringContaining(
           'event: dd:agent-disconnected\ndata: {"agentName":"edge-1","reason":"SSE connection lost"}',
         ),
+      );
+    });
+
+    test('should broadcast dd:gpu-alert when a GPU threshold event fires', () => {
+      const handler = getHandler();
+      const { res } = connectSseClient(handler);
+      const onGpuThreshold = mockRegisterGpuThreshold.mock.calls.at(-1)[0];
+
+      onGpuThreshold({ gpuId: 'nas:aaa' });
+
+      expect(res.write).toHaveBeenCalledWith(
+        expect.stringContaining('event: dd:gpu-alert\ndata: {"gpuId":"nas:aaa"}'),
       );
     });
 

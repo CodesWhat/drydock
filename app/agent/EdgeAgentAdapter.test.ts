@@ -13,6 +13,7 @@ import { WebSocketServer } from 'ws';
  */
 import { emitAgentConnected, emitAgentDisconnected } from '../event/index.js';
 import * as registry from '../registry/index.js';
+import * as updateOperationStore from '../store/update-operation.js';
 import * as ids from '../util/uuid.js';
 import { AgentClient } from './AgentClient.js';
 import {
@@ -33,8 +34,13 @@ import {
   type HelloMessage,
   type WebSocketLike,
 } from './EdgeAgentAdapter.js';
+import { AGENT_DISCONNECTED_REASON, trackInFlightRemoteOperation } from './inflight-operations.js';
 import * as manager from './manager.js';
 
+vi.mock('../store/update-operation.js', () => ({
+  getOperationById: vi.fn(),
+  markOperationTerminal: vi.fn(),
+}));
 vi.mock('../log/index.js', () => ({
   default: {
     child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() })),
@@ -1405,6 +1411,44 @@ describe('EdgeAgentAdapter — requestContainerLogs', () => {
     const error = await rejection;
     expect(error).not.toBeInstanceOf(AgentResponseTooLargeError);
     expect((error as Error).message).toBe('boom');
+  });
+
+  test.each([
+    [{}, {}],
+    [{ stdout: true, stderr: true }, {}],
+    [{ stdout: false, stderr: true }, { stdout: false }],
+    [{ stdout: true, stderr: false }, { stderr: false }],
+  ])('puts only the streams left out by %o on both log request frames', (streams, sent) => {
+    const { adapter, ws } = createAdapter();
+    adapter.activate();
+    const handlers = { onChunk: vi.fn(), onEnd: vi.fn(), onError: vi.fn() };
+
+    adapter.requestContainerLogs('c1', { tail: 5, ...streams }).catch(() => {});
+    const oneShot = ws.sentMessages.at(-1) as string;
+    adapter.streamContainerLogs('c1', { tail: 5, ...streams }, handlers);
+    const live = ws.sentMessages.at(-1) as string;
+    const requestIdOf = (frame: string) =>
+      (JSON.parse(frame) as { data: { requestId: string } }).data.requestId;
+
+    expect(oneShot).toBe(
+      JSON.stringify({
+        type: 'dd:container_log_request',
+        data: { containerId: 'c1', requestId: requestIdOf(oneShot), tail: 5, ...sent },
+      }),
+    );
+    expect(live).toBe(
+      JSON.stringify({
+        type: 'dd:container_log_request',
+        data: {
+          containerId: 'c1',
+          requestId: requestIdOf(live),
+          tail: 5,
+          ...sent,
+          follow: true,
+          stream: true,
+        },
+      }),
+    );
   });
 
   test('requestContainerLogs rejects after 30s timeout', async () => {
@@ -5266,5 +5310,62 @@ describe('EdgeAgentAdapter — pending state frame budget', () => {
     expect(second.ws.close).not.toHaveBeenCalled();
     blocked.finish();
     await settle();
+  });
+});
+
+describe('EdgeAgentAdapter — in-flight cross-host operations (COMM-219 S3)', () => {
+  beforeEach(() => {
+    vi.mocked(updateOperationStore.markOperationTerminal).mockClear();
+    vi.mocked(updateOperationStore.getOperationById).mockReturnValue({
+      id: 'op-db',
+      status: 'in-progress',
+    } as never);
+  });
+
+  test('a disconnect fails the operation the controller is waiting on with agent-disconnected', async () => {
+    const { adapter, client } = createAdapter();
+    adapter.activate();
+    const untrack = trackInFlightRemoteOperation(client.name, 'op-db');
+
+    await adapter.onDisconnect();
+    untrack();
+
+    expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledWith(
+      'op-db',
+      expect.objectContaining({
+        status: 'failed',
+        phase: 'failed',
+        lastError: expect.stringContaining(AGENT_DISCONNECTED_REASON),
+      }),
+    );
+  });
+
+  test('an old adapter disconnecting after a newer one registered leaves the operations alone', async () => {
+    const stale = createAdapter();
+    stale.adapter.activate();
+    const newer = createAdapter();
+    newer.adapter.activate();
+    const untrack = trackInFlightRemoteOperation(stale.client.name, 'op-db');
+    vi.mocked(updateOperationStore.markOperationTerminal).mockClear();
+
+    await stale.adapter.onDisconnect();
+
+    expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
+
+    await newer.adapter.onDisconnect();
+    untrack();
+    expect(updateOperationStore.markOperationTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  test('a controller shutdown leaves the waited operation alone', async () => {
+    const { adapter, client } = createAdapter();
+    adapter.activate();
+    const untrack = trackInFlightRemoteOperation(client.name, 'op-db');
+
+    adapter.shutdown();
+    await adapter.onDisconnect();
+    untrack();
+
+    expect(updateOperationStore.markOperationTerminal).not.toHaveBeenCalled();
   });
 });

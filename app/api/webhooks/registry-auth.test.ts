@@ -119,6 +119,25 @@ describe('api/webhooks/registry-auth', () => {
       ).toEqual({ status: 'missing' });
     });
 
+    test('accepts a Bearer secret preceded by an extra space', () => {
+      expect(
+        authenticateRegistryWebhook(
+          buildInput({ modes: ['bearer'], authorizationHeader: `Bearer  ${STATIC_SECRET}` }),
+        ),
+      ).toEqual({ status: 'ok', mode: 'bearer' });
+    });
+
+    test('treats empty path and query secrets as not presented', () => {
+      expect(
+        authenticateRegistryWebhook(
+          buildInput({ modes: ['path', 'query'], pathSecret: '', querySecret: '' }),
+        ),
+      ).toEqual({ status: 'missing' });
+      expect(authenticateRegistryWebhook(buildInput({ modes: ['path'], pathSecret: '' }))).toEqual({
+        status: 'missing',
+      });
+    });
+
     test('never accepts a static credential when no static secret is configured', () => {
       expect(
         authenticateRegistryWebhook(

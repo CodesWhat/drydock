@@ -35,7 +35,7 @@ On interactive terminals, Drydock prints a color startup banner with the version
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_LOG_LEVEL=debug
@@ -44,7 +44,7 @@ services:
 </Tab>
 <Tab value="Docker (Debug Level)">
 ```bash
-docker run -e DD_LOG_LEVEL=debug ... codeswhat/drydock:1.9.0
+docker run -e DD_LOG_LEVEL=debug ... codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>
@@ -55,7 +55,7 @@ docker run -e DD_LOG_LEVEL=debug ... codeswhat/drydock:1.9.0
 <Tab value="Docker (JSON Format)">
 
 ```bash
-docker run -e DD_LOG_FORMAT=json ... codeswhat/drydock:1.9.0
+docker run -e DD_LOG_FORMAT=json ... codeswhat/drydock:1.10.0-rc.1
 ```
 
 </Tab>
@@ -63,7 +63,7 @@ docker run -e DD_LOG_FORMAT=json ... codeswhat/drydock:1.9.0
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_LOG_FORMAT=json
@@ -73,7 +73,7 @@ services:
 
 ## Application Log Viewer
 
-The **Configuration > Logs** page provides a terminal-style viewer for drydock's own runtime logs — startup events, polling cycles, registry checks, trigger executions, and errors.
+The **Configuration > Logs** page provides a terminal-style viewer for drydock's own runtime logs, including startup events, polling cycles, registry checks, trigger executions, and errors.
 
 By default, this view opens a live WebSocket stream to `WS /api/v1/log/stream` and backfills the selected `tail` size on connect.
 
@@ -101,7 +101,7 @@ The log viewport is pinned to the newest entries by default. If you scroll up, i
 
 ## Container Log Viewer
 
-The container log viewer provides real-time log streaming via WebSocket — logs appear instantly as the container produces them, with no polling delay. The viewer is available in two modes:
+The container log viewer provides real-time log streaming via WebSocket. Logs appear instantly as the container produces them, with no polling delay. The viewer is available in two modes:
 
 - **Full-page viewer** at `/containers/:id/logs`, with a header showing the container name, image, and status.
 - **Compact mode** inside the slide-in container detail panel.
@@ -126,7 +126,7 @@ A maximum of 5,000 lines are retained in the viewport buffer. Older lines are di
 
 ### ANSI color rendering
 
-Terminal ANSI color codes are rendered correctly in the viewer — colored build output, test runners, and CLI tools display as they would in a real terminal.
+Terminal ANSI color codes are rendered correctly in the viewer, so colored build output, test runners, and CLI tools display as they would in a real terminal.
 
 ### JSON log detection
 

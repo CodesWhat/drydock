@@ -45,7 +45,7 @@
       "username": "Nome de usuário",
       "usernameHint": "De 1 a 64 caracteres: letras (A-Z, a-z), dígitos e . _ {'@'} -",
       "password": "Senha",
-      "passwordHint": "De 12 a 1024 caracteres, sem dois-pontos",
+      "passwordHint": "De 12 a 1024 caracteres",
       "role": "Papel",
       "submit": "Criar",
       "resetTitle": "Redefinir a senha de {name}",

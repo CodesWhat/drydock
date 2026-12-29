@@ -394,7 +394,7 @@ describe('createTriggerContext', () => {
     const first = setup({ Image: 'sha256:aaa', Config: { Image: 'cfg:1' } });
     const logContainer = logs();
     const context = await docker.createTriggerContext(first.container, logContainer);
-    expect(first.labels).toHaveBeenCalledWith(expect.anything(), 'sha256:aaa', logContainer);
+    expect(first.labels).toHaveBeenCalledWith(expect.anything(), 'sha256:aaa', logContainer, false);
     expect(context).toMatchObject({ newImage: 'reg/test/test:4.5.6', auth: { auth: 'x' } });
     expect(first.resolve).toHaveBeenCalledWith(first.container, logContainer, {
       allowAnonymousFallback: true,
@@ -404,15 +404,30 @@ describe('createTriggerContext', () => {
 
     const second = setup({ Config: { Image: 'cfg:1' } });
     await docker.createTriggerContext(second.container, logs());
-    expect(second.labels).toHaveBeenCalledWith(expect.anything(), 'cfg:1', expect.anything());
+    expect(second.labels).toHaveBeenCalledWith(
+      expect.anything(),
+      'cfg:1',
+      expect.anything(),
+      false,
+    );
 
     const third = setup({});
     await docker.createTriggerContext(third.container, logs());
-    expect(third.labels).toHaveBeenCalledWith(expect.anything(), undefined, expect.anything());
+    expect(third.labels).toHaveBeenCalledWith(
+      expect.anything(),
+      undefined,
+      expect.anything(),
+      false,
+    );
 
     const fourth = setup(undefined);
     await docker.createTriggerContext(fourth.container, logs());
-    expect(fourth.labels).toHaveBeenCalledWith(expect.anything(), undefined, expect.anything());
+    expect(fourth.labels).toHaveBeenCalledWith(
+      expect.anything(),
+      undefined,
+      expect.anything(),
+      false,
+    );
   });
 
   test('refuses quietly when the container no longer exists', async () => {

@@ -26,7 +26,12 @@ const {
   mockSetAuthReadyFn,
 } = vi.hoisted(() => {
   const mockHttpServer = { on: vi.fn(), prependListener: vi.fn() };
-  const mockHttpsServer = { on: vi.fn(), listen: vi.fn((_port: number, cb: () => void) => cb()) };
+  const mockHttpsServer = {
+    on: vi.fn(),
+    once: vi.fn(),
+    off: vi.fn(),
+    listen: vi.fn((_port: number, cb: () => void) => cb()),
+  };
   const mockLog = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   return {
     mockHttpServer,
@@ -451,6 +456,7 @@ describe('API index mutation pins', () => {
         expect(res.json).toHaveBeenCalledWith({
           error:
             'The web UI is disabled (DD_SERVER_UI_ENABLED=false); the API remains available under /api/v1',
+          code: 'not-found',
         });
       },
     );
@@ -532,6 +538,7 @@ describe('API index mutation pins', () => {
                 'WUD-era clients (wud-card, Homepage whatsupdocker widget) can enable DD_COMPAT_WUDCARD',
               docs: 'https://getdrydock.com/docs/deprecations#unversioned-api-paths',
             },
+            code: 'gone',
           });
         },
       );

@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, onUnmounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
+import NetworkTopology from '../components/NetworkTopology.vue';
 import ContainerFullPageDetail from '../components/containers/ContainerFullPageDetail.vue';
 import ContainerGroupDialog from '../components/containers/ContainerGroupDialog.vue';
 import ContainerSideDetail from '../components/containers/ContainerSideDetail.vue';
@@ -17,6 +18,7 @@ import {
   type ReconcileContainerCandidate,
   useOperationDisplayHold,
 } from '../composables/useOperationDisplayHold';
+import { useToast } from '../composables/useToast';
 import { useUpdateMode } from '../composables/useUpdateMode';
 import { preferences } from '../preferences/store';
 import { useOperationStore } from '../stores/operations';
@@ -39,6 +41,8 @@ import {
   updateKindColor,
 } from '../utils/display';
 import { errorMessage } from '../utils/error';
+import { formatLabelFilter, parseLabelFilter } from '../utils/label-filter';
+import { getTopologyIndicators } from '../utils/topology-indicators';
 import { useContainerActions } from './containers/useContainerActions';
 import { useFleetBulkActions } from './containers/useFleetBulkActions';
 import { useContainerLogs } from './containers/useContainerLogs';
@@ -62,13 +66,13 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 
 const containers = ref<Container[]>([]);
+/** List or network map; the URL's ?view=network is the persisted copy. */
+const networkView = ref(false);
+const sharedNetworksOnly = ref(false);
 const containerIdMap = ref<Record<string, string>>({});
 const containerMetaMap = ref<Record<string, unknown>>({});
-const {
-  clearAllOperationDisplayHolds,
-  projectContainerDisplayState,
-  reconcileHoldsAgainstContainers: reconcileHolds,
-} = useOperationDisplayHold();
+const { projectContainerDisplayState, reconcileHoldsAgainstContainers: reconcileHolds } =
+  useOperationDisplayHold();
 const operationStore = useOperationStore();
 
 // The store lookup ignores the display hold, otherwise every held container
@@ -183,8 +187,11 @@ function containerRowFingerprint(c: Container): string {
       c.imageTagSemver,
       c.isDigestPinned,
       c.labels,
+      c.details?.networks,
+      c.details?.gpuVendors,
       c.updateEligibility,
       c.securitySummary,
+      c.securityScanLastFailureAt,
       c.updateSecuritySummary,
       c.securityDelta,
       c.icon,
@@ -337,9 +344,14 @@ async function recheckAll() {
   rechecking.value = true;
   error.value = null;
   try {
-    await refreshAllContainers();
+    const { incomplete } = await refreshAllContainers();
     await new Promise((resolve) => setTimeout(resolve, 2000));
     await loadContainers();
+    if (incomplete?.length) {
+      useToast().warning(
+        t('containersView.toast.recheckIncomplete', { watchers: incomplete.join(', ') }),
+      );
+    }
   } catch (e: unknown) {
     error.value = errorMessage(e, t('containersView.error.recheckFailed'));
   } finally {
@@ -578,7 +590,11 @@ const {
   filterRegistry,
   filterBouncer,
   filterServer,
-  filterKind,
+  filterStack,
+  filterNetwork,
+  filterNetworkScope,
+  setNetworkFilter,
+  filterKinds,
   filterHidePinned,
   showFilters,
   activeFilterCount,
@@ -625,18 +641,24 @@ const VALID_FILTER_KIND_VALUES = [
   'minor',
   'patch',
   'digest',
+  'blocked',
 ] as const;
 type FilterKindQueryValue = (typeof VALID_FILTER_KIND_VALUES)[number];
-const DEFAULT_FILTER_KIND: FilterKindQueryValue = 'all';
 const VALID_FILTER_KINDS: ReadonlySet<FilterKindQueryValue> = new Set(VALID_FILTER_KIND_VALUES);
 const DEFAULT_FILTER_VALUE = 'all';
 const QUERY_SYNC_KEYS = new Set([
+  'view',
+  'sharedNetworks',
   'q',
   'filterKind',
   'filterStatus',
   'filterRegistry',
   'filterBouncer',
   'filterServer',
+  'filterStack',
+  'filterNetwork',
+  'filterNetworkScope',
+  'filterLabel',
   'groupByStack',
   'group-by-label',
   'sort',
@@ -657,7 +679,7 @@ type ContainerSortKey = (typeof VALID_CONTAINER_SORT_KEYS)[number];
 const DEFAULT_CONTAINER_SORT_KEY: ContainerSortKey = 'name';
 const DEFAULT_CONTAINER_SORT_ASC = true;
 const VALID_CONTAINER_SORT_KEYS_SET = new Set<string>(VALID_CONTAINER_SORT_KEYS);
-const isSyncingRouteFromState = ref(false);
+let pendingFilterQuery: Record<string, string> | undefined;
 
 function isFilterKindQueryValue(value: string): value is FilterKindQueryValue {
   return VALID_FILTER_KINDS.has(value as FilterKindQueryValue);
@@ -714,16 +736,26 @@ function encodeSortQueryValue(key: string, asc: boolean): string | undefined {
   return asc ? key : `${key}-desc`;
 }
 
+// `?filterKind=patch,minor` — a comma-separated list; a lone value (the old
+// single-select form, `?filterKind=any`) is a one-element list.
+function parseFilterKindsQuery(raw: string): string[] {
+  const kinds = raw
+    .split(',')
+    .map((kind) => kind.trim())
+    .filter((kind) => kind !== 'all' && isFilterKindQueryValue(kind));
+  return [...new Set(kinds)];
+}
+
 function applyFilterKindFromQuery(queryValue: unknown) {
   const raw = firstQueryValue(queryValue);
   if (raw === undefined) {
     return;
   }
-  if (!raw) {
-    filterKind.value = DEFAULT_FILTER_KIND;
-    return;
+  const kinds = parseFilterKindsQuery(raw);
+  const current = filterKinds.value;
+  if (kinds.length !== current.length || kinds.some((kind, index) => kind !== current[index])) {
+    filterKinds.value = kinds;
   }
-  filterKind.value = isFilterKindQueryValue(raw) ? raw : DEFAULT_FILTER_KIND;
 }
 
 function applyFilterSearchFromQuery(
@@ -743,8 +775,26 @@ function applyFilterSearchFromQuery(
     filterRegistry.value = DEFAULT_FILTER_VALUE;
     filterBouncer.value = DEFAULT_FILTER_VALUE;
     filterServer.value = DEFAULT_FILTER_VALUE;
-    filterKind.value = DEFAULT_FILTER_KIND;
+    filterStack.value = '';
+    setNetworkFilter('');
+    filterKinds.value = [];
   }
+}
+
+function applyNetworkFilterFromQuery(nameValue: unknown, scopeValue: unknown) {
+  const name = firstQueryValue(nameValue);
+  if (name !== undefined) setNetworkFilter(name, firstQueryValue(scopeValue));
+}
+
+function applyLabelFilterFromQuery(queryValue: unknown) {
+  const raw = firstQueryValue(queryValue);
+  if (raw === undefined) {
+    return;
+  }
+  const filter = parseLabelFilter(raw);
+  fleet.labelMatch.value = filter.match;
+  fleet.labelValue.value = filter.value;
+  fleet.labelKey.value = filter.key;
 }
 
 function applyOptionalFilterValueFromQuery(
@@ -833,7 +883,7 @@ let hadGroupLabelQuery = false;
 function applyGroupLabelFromQuery(queryValue: unknown, stackQueryValue: unknown) {
   const previouslyPresent = hadGroupLabelQuery;
   hadGroupLabelQuery = Object.hasOwn(route.query, 'group-by-label');
-  if (isSyncingRouteFromState.value || (!hadGroupLabelQuery && !previouslyPresent)) return;
+  if (pendingFilterQuery || (!hadGroupLabelQuery && !previouslyPresent)) return;
   const stack = firstQueryValue(stackQueryValue);
   if (stack === 'true' || stack === '1') return;
   const label = firstQueryValue(queryValue) ?? '';
@@ -848,29 +898,53 @@ function applyGroupLabelFromQuery(queryValue: unknown, stackQueryValue: unknown)
 
 watch(
   () => [
+    route.query.view,
+    route.query.sharedNetworks,
     route.query.q,
     route.query.filterKind,
     route.query.filterStatus,
     route.query.filterRegistry,
     route.query.filterBouncer,
     route.query.filterServer,
+    route.query.filterStack,
+    route.query.filterNetwork,
+    route.query.filterNetworkScope,
+    route.query.filterLabel,
     route.query.groupByStack,
     route.query['group-by-label'],
     route.query.sort,
   ],
-  ([
-    querySearch,
-    queryFilterKind,
-    queryFilterStatus,
-    queryFilterRegistry,
-    queryFilterBouncer,
-    queryFilterServer,
-    queryGroupByStack,
-    queryGroupLabel,
-    querySort,
-  ]) => {
+  (
+    [
+      queryView,
+      querySharedNetworks,
+      querySearch,
+      queryFilterKind,
+      queryFilterStatus,
+      queryFilterRegistry,
+      queryFilterBouncer,
+      queryFilterServer,
+      queryFilterStack,
+      queryFilterNetwork,
+      queryFilterNetworkScope,
+      queryFilterLabel,
+      queryGroupByStack,
+      queryGroupLabel,
+      querySort,
+    ],
+    previous,
+  ) => {
+    const showNetwork = firstQueryValue(queryView) === 'network';
+    const viewChanged = showNetwork !== networkView.value;
+    networkView.value = showNetwork;
+    // Only the network view carries the toggle, so the list view's URL leaves it alone.
+    if (showNetwork) {
+      sharedNetworksOnly.value = firstQueryValue(querySharedNetworks) === 'true';
+    }
+    // Moving between the views with the same search is not a new search.
+    const sameSearch = viewChanged && (firstQueryValue(querySearch) ?? '') === filterSearch.value;
     applyFilterSearchFromQuery(querySearch, {
-      clearDropdownFilters: !isSyncingRouteFromState.value,
+      clearDropdownFilters: !pendingFilterQuery && !sameSearch,
     });
     applyFilterKindFromQuery(queryFilterKind);
     applyOptionalFilterValueFromQuery(
@@ -901,9 +975,22 @@ watch(
       },
       DEFAULT_FILTER_VALUE,
     );
+    applyOptionalFilterValueFromQuery(
+      queryFilterStack,
+      (value) => {
+        filterStack.value = value;
+      },
+      '',
+    );
+    applyNetworkFilterFromQuery(queryFilterNetwork, queryFilterNetworkScope);
+    applyLabelFilterFromQuery(queryFilterLabel);
     applyGroupByStackFromQuery(queryGroupByStack);
     applyGroupLabelFromQuery(queryGroupLabel, queryGroupByStack);
     applySortFromQuery(querySort);
+    // Back and forward restore an older URL; write the filters that still apply into it.
+    if (previous && viewChanged && !pendingFilterQuery) {
+      void syncRouteQueryFromState();
+    }
   },
   { immediate: true },
 );
@@ -932,11 +1019,35 @@ function buildSyncedRouteQuery(): Record<string, string> {
     delete nextQuery.containerIds;
   }
 
+  if (networkView.value) {
+    nextQuery.view = 'network';
+    if (sharedNetworksOnly.value) {
+      nextQuery.sharedNetworks = 'true';
+    }
+  }
+  if (filterStack.value) {
+    nextQuery.filterStack = filterStack.value;
+  }
+  if (filterNetwork.value) {
+    nextQuery.filterNetwork = filterNetwork.value;
+    if (filterNetworkScope.value) {
+      nextQuery.filterNetworkScope = filterNetworkScope.value;
+    }
+  }
+  const labelQuery = formatLabelFilter(
+    fleet.labelKey.value,
+    fleet.labelMatch.value,
+    fleet.labelValue.value,
+  );
+  if (labelQuery) {
+    nextQuery.filterLabel = labelQuery;
+  }
+
   if (filterSearch.value) {
     nextQuery.q = filterSearch.value;
   }
-  if (filterKind.value !== DEFAULT_FILTER_KIND) {
-    nextQuery.filterKind = filterKind.value;
+  if (filterKinds.value.length > 0) {
+    nextQuery.filterKind = filterKinds.value.join(',');
   }
   if (filterStatus.value !== DEFAULT_FILTER_VALUE) {
     nextQuery.filterStatus = filterStatus.value;
@@ -974,25 +1085,34 @@ function areQueriesEqual(left: Record<string, string>, right: Record<string, str
 async function syncRouteQueryFromState() {
   const currentQuery = normalizeQueryRecord(route.query as Record<string, unknown>);
   const nextQuery = buildSyncedRouteQuery();
-  if (areQueriesEqual(currentQuery, nextQuery)) {
+  // A quick edit can return to the current URL while the previous replacement
+  // is still in a navigation guard. Supersede that pending filter too.
+  if (areQueriesEqual(pendingFilterQuery ?? currentQuery, nextQuery)) {
     return;
   }
-  isSyncingRouteFromState.value = true;
+  pendingFilterQuery = nextQuery;
   try {
     await router.replace({ query: nextQuery });
   } finally {
-    isSyncingRouteFromState.value = false;
+    if (pendingFilterQuery === nextQuery) pendingFilterQuery = undefined;
   }
 }
 
 watch(
   [
     filterSearch,
-    filterKind,
+    filterKinds,
     filterStatus,
     filterRegistry,
     filterBouncer,
     filterServer,
+    sharedNetworksOnly,
+    filterStack,
+    filterNetwork,
+    filterNetworkScope,
+    fleet.labelKey,
+    fleet.labelMatch,
+    fleet.labelValue,
     groupByStack,
     fleet.groupBy,
     fleet.groupLabel,
@@ -1003,6 +1123,21 @@ watch(
     void syncRouteQueryFromState();
   },
 );
+
+// A view switch gets its own history entry, so back returns to the other view.
+async function setNetworkView(next: boolean) {
+  if (next === networkView.value) {
+    return;
+  }
+  networkView.value = next;
+  const nextQuery = buildSyncedRouteQuery();
+  pendingFilterQuery = nextQuery;
+  try {
+    await router.push({ query: nextQuery });
+  } finally {
+    if (pendingFilterQuery === nextQuery) pendingFilterQuery = undefined;
+  }
+}
 
 function toggleContainerSort(key: string) {
   if (containerSortKey.value === key) {
@@ -1063,6 +1198,47 @@ const fleetBulk = useFleetBulkActions({
   loadContainers,
   t,
 });
+
+const viewOptions = [
+  { id: 'show-list', icon: 'list', labelKey: 'networkTopology.listView', network: false },
+  { id: 'show-network', icon: 'topology', labelKey: 'networkTopology.networkView', network: true },
+] as const;
+
+const filterSignature = computed(() =>
+  JSON.stringify([
+    filterSearch.value,
+    filterStatus.value,
+    filterRegistry.value,
+    filterBouncer.value,
+    filterServer.value,
+    filterKinds.value,
+    filterHidePinned.value,
+    filterStack.value,
+    filterNetwork.value,
+    filterNetworkScope.value,
+    fleet.labelKey.value,
+    fleet.labelMatch.value,
+    fleet.labelValue.value,
+    fleet.agent.value,
+    fleet.registry.value,
+    fleet.tagType.value,
+    [...filterContainerIds.value],
+  ]),
+);
+
+const networkViewPolicy = {
+  state: getContainerListPolicyState,
+  tooltip: containerPolicyTooltip,
+};
+const networkViewIndicators = (container: Container) =>
+  getTopologyIndicators(container, networkViewPolicy, t);
+
+function clearNetworkViewFilters() {
+  clearFilters();
+  if (filterContainerIds.value.size > 0) {
+    clearContainerIdsFilter();
+  }
+}
 
 const sortedContainers = computed(() => {
   const list = [...displayContainers.value];
@@ -1601,7 +1777,6 @@ onMounted(() => {
   document.addEventListener('scroll', handleGlobalScroll, true);
 });
 onUnmounted(() => {
-  clearAllOperationDisplayHolds();
   document.removeEventListener('click', handleGlobalClick);
   document.removeEventListener('scroll', handleGlobalScroll, true);
 });
@@ -1655,8 +1830,11 @@ provide(containersViewTemplateContextKey, {
   filterBouncer,
   filterRegistry,
   filterServer,
+  filterStack,
+  filterNetwork,
+  setNetworkFilter,
   serverNames,
-  filterKind,
+  filterKinds,
   filterHidePinned,
   clearFilters,
   allColumns,
@@ -1834,7 +2012,44 @@ provide(containersViewTemplateContextKey, {
 
 <template>
   <DataViewLayout v-if="!containerFullPage" @content-width="handleContentWidth">
-    <ContainersListContent />
+    <ContainersListContent>
+      <template #view-switch>
+        <div
+          class="flex items-center dd-rounded overflow-hidden shrink-0"
+          role="group"
+          :aria-label="t('networkTopology.viewSwitch')">
+          <AppButton
+            v-for="option in viewOptions"
+            :key="option.id"
+            size="sm"
+            variant="plain"
+            weight="semibold"
+            class="inline-flex min-h-11 items-center gap-1.5 px-3 md:min-h-8"
+            :class="option.network === networkView ? 'dd-text dd-bg-elevated' : 'dd-text-secondary hover:dd-text hover:dd-bg-elevated'"
+            :aria-pressed="String(option.network === networkView)"
+            :data-test="option.id"
+            @click="setNetworkView(option.network)">
+            <AppIcon :name="option.icon" :size="14" />
+            {{ t(option.labelKey) }}
+          </AppButton>
+        </div>
+      </template>
+      <template v-if="networkView" #alternate>
+        <NetworkTopology
+          :containers="displayContainers"
+          :all-containers="containers"
+          v-model:shared-only="sharedNetworksOnly"
+          :indicators-of="networkViewIndicators"
+          :loading="loading"
+          :panel-open="detailPanelOpen"
+          :selected-id="detailPanelOpen ? selectedContainer?.id : undefined"
+          :filtered="activeFilterCount > 0 || !!filterSearch || filterContainerIds.size > 0"
+          :filter-signature="filterSignature"
+          @select="selectContainer"
+          @filter-network="setNetworkFilter"
+          @clear-filters="clearNetworkViewFilters" />
+      </template>
+    </ContainersListContent>
     <template #panel>
       <ContainerSideDetail />
     </template>

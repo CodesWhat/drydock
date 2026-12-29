@@ -9,7 +9,7 @@ import {
   requestStaleChunkReload,
 } from '@/bootstrap/stale-chunk-recovery';
 import { useApiKeyReview } from '@/composables/useApiKeyReview';
-import { can, setCurrentAuthority } from '@/composables/useCan';
+import { can, canManageApiKeys, setCurrentAuthority } from '@/composables/useCan';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { hydrateFromServer, syncAuthenticatedUser } from '@/preferences/sync';
 import { getUser } from '@/services/auth';
@@ -29,6 +29,9 @@ const viewLoaders = {
   triggers: () => import('../views/TriggersView.vue'),
   watchers: () => import('../views/WatchersView.vue'),
   images: () => import('../views/ImagesView.vue'),
+  builds: () => import('../views/BuildsView.vue'),
+  buildNew: () => import('../views/BuildNewView.vue'),
+  buildDetail: () => import('../views/BuildDetailView.vue'),
   auth: () => import('../views/AuthView.vue'),
   notifications: () => import('../views/NotificationsView.vue'),
   notificationOutbox: () => import('../views/NotificationOutboxView.vue'),
@@ -36,6 +39,7 @@ const viewLoaders = {
   logs: () => import('../views/LogsView.vue'),
   containerLogs: () => import('../views/ContainerLogsView.vue'),
   approvals: () => import('../views/ApprovalsView.vue'),
+  apiExplorer: () => import('../views/ApiExplorerView.vue'),
 };
 
 function createLazyRoute(
@@ -64,12 +68,16 @@ const routes: RouteRecordRaw[] = [
       createLazyRoute(ROUTES.TRIGGERS, 'triggers'),
       createLazyRoute(ROUTES.WATCHERS, 'watchers'),
       createLazyRoute(ROUTES.IMAGES, 'images'),
+      createLazyRoute(ROUTES.BUILDS, 'builds'),
+      createLazyRoute(ROUTES.BUILD_NEW, 'buildNew', 'build-new'),
+      createLazyRoute(ROUTES.BUILD_DETAIL, 'buildDetail', 'build-detail'),
       createLazyRoute(ROUTES.AUTH, 'auth'),
       createLazyRoute(ROUTES.NOTIFICATIONS, 'notifications'),
       createLazyRoute(ROUTES.NOTIFICATION_OUTBOX, 'notificationOutbox', 'notification-outbox'),
       createLazyRoute(ROUTES.AUDIT, 'audit'),
       createLazyRoute(ROUTES.LOGS, 'logs'),
       createLazyRoute(ROUTES.APPROVALS, 'approvals'),
+      createLazyRoute(ROUTES.API_EXPLORER, 'apiExplorer', 'api-explorer'),
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: ROUTES.DASHBOARD },
@@ -102,7 +110,7 @@ function createLoginRedirect(to: RouteLocationNormalized) {
   return {
     name: 'login',
     query: {
-      next: to.path,
+      next: to.fullPath,
     },
   };
 }
@@ -121,13 +129,18 @@ function isApiKeyReviewRoute(to: RouteLocationNormalized): boolean {
 }
 
 const SELF_SERVICE_CONFIG_TABS = new Set(['appearance', 'profile']);
+const BUILD_ROUTES = new Set<string | symbol>(['builds', 'build-new', 'build-detail']);
 
 function isAdminOnlyConfigRoute(to: RouteLocationNormalized): boolean {
   if (to.path !== ROUTES.CONFIG) {
     return false;
   }
   const tab = Array.isArray(to.query.tab) ? to.query.tab[0] : to.query.tab;
-  return !(typeof tab === 'string' && SELF_SERVICE_CONFIG_TABS.has(tab));
+  if (typeof tab === 'string' && SELF_SERVICE_CONFIG_TABS.has(tab)) {
+    return false;
+  }
+  // An operator mints and revokes their own keys, so the key list is theirs too.
+  return !(tab === 'apiKeys' && canManageApiKeys());
 }
 
 /**
@@ -164,6 +177,9 @@ async function applyAuthNavigationGuard(to: RouteLocationNormalized) {
     // user's own, so those stay reachable for every role.
     if (isAdminOnlyConfigRoute(to) && !can('admin')) {
       return { path: ROUTES.DASHBOARD };
+    }
+    if (to.name && BUILD_ROUTES.has(to.name) && !can('admin')) {
+      return { path: ROUTES.IMAGES };
     }
     // A `next` target would only bounce straight back to the review.
     return reviewPending ? true : validateAndGetNextRoute(to);

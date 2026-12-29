@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Webhook,
 } from "lucide-react";
+import { STABLE_CAPABILITIES } from "./site-config.ts";
 
 export type FeatureCategory = "core" | "security" | "integrations" | "operations";
 
@@ -30,7 +31,6 @@ export type Feature = {
 export type Milestone = {
   version: string;
   title: string;
-  emoji: string;
   status: "released" | "next" | "planned";
   dotColor: string;
   items: string[];
@@ -70,7 +70,7 @@ export const features: Feature[] = [
   },
   {
     icon: Radio,
-    title: "27 Registries",
+    title: `${STABLE_CAPABILITIES.registries} Registries`,
     color: "text-purple-500 dark:text-purple-400",
     bg: "bg-purple-100 dark:bg-purple-900/50",
     description:
@@ -79,7 +79,7 @@ export const features: Feature[] = [
   },
   {
     icon: Bell,
-    title: "34 Triggers",
+    title: `${STABLE_CAPABILITIES.triggers} Triggers`,
     color: "text-amber-500 dark:text-amber-400",
     bg: "bg-amber-100 dark:bg-amber-900/50",
     description:
@@ -119,7 +119,7 @@ export const features: Feature[] = [
     color: "text-lime-500 dark:text-lime-400",
     bg: "bg-lime-100 dark:bg-lime-900/50",
     description:
-      "Hold updates for a human to approve before anything runs. Available in the v1.9 release candidate.",
+      "Hold updates for a human to approve before anything runs. Available since v1.8.0.",
     category: "operations",
   },
   {
@@ -200,7 +200,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.0.0",
     title: "Foundation",
-    emoji: "\u{2705}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -213,7 +212,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.1.0",
     title: "Observability",
-    emoji: "\u{2705}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -222,7 +220,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.2.0",
     title: "Core Platform",
-    emoji: "\u{2705}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -236,7 +233,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.3.0",
     title: "Security Integration",
-    emoji: "\u{1F6E1}️",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -250,7 +246,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.4.0",
     title: "UI Stack Modernization",
-    emoji: "\u{1F3A8}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -264,7 +259,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.4.1",
     title: "Patch & Polish",
-    emoji: "\u{2705}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -273,7 +267,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.5.0",
     title: "Observability & Localization",
-    emoji: "\u{26A1}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -287,7 +280,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.5.1",
     title: "Security & Maintenance",
-    emoji: "\u{1F527}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -300,7 +292,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.5.2",
     title: "Maturity & Pinned-Tag Reliability",
-    emoji: "\u{1F6E1}️",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -313,7 +304,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.6.0",
     title: "Notifications, Policy & Release Intel",
-    emoji: "\u{1F4E8}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -326,7 +316,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.6.1",
     title: "Previous stable release (final 1.6 line)",
-    emoji: "\u{1F512}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -335,7 +324,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.7.0",
     title: "Smart Updates & UX (GA 2026-10-19)",
-    emoji: "\u{1F680}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -349,7 +337,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.7.1",
     title: "Maintenance & security fixes (GA 2026-11-11)",
-    emoji: "\u{1F512}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -362,7 +349,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.8.0",
     title: "Fleet Management & Live Config (GA 2026-12-07)",
-    emoji: "\u{1F680}",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -376,7 +362,6 @@ export const roadmap: Milestone[] = [
   {
     version: "v1.8.1",
     title: "Dependency security updates (GA 2026-12-14)",
-    emoji: "\u{1F6E1}️",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
@@ -388,30 +373,54 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.9.0",
-    title: "Policy depth & Ecosystem (GA 2026-12-27)",
-    emoji: "\u{1F9ED}",
+    version: "v1.8.2",
+    title: "Registry lookup and runtime security fixes (GA 2026-12-27)",
     status: "released",
     dotColor:
       "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
     items: [
-      "Landed: per-update-type candidates and running-version ceilings",
-      "Landed: watcher include/exclude filters and a file watcher provider",
-      "Landed: container state alerts, quiet hours and silences",
-      "Landed: audit actor, OIDC sign-in allowlist and security fast lane",
-      "Landed: GitHub dispatch and GitLab pipeline rebuild triggers",
-      "Landed: admin user management and role-aware controls",
-      "Landed: WUD and Watchtower migration improvements",
+      "Registry lookup labels baked into an image are ignored",
+      "Node.js 24.24.0 and a newer BusyBox base package",
+      "semver update for GHSA-rfgr-cjwv-66j6",
+    ],
+  },
+  {
+    version: "v1.9.0",
+    title: "Policy depth & Ecosystem (GA 2026-12-27)",
+    status: "released",
+    dotColor:
+      "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-neutral-900",
+    items: [
+      "Per-update-type candidates and running-version ceilings",
+      "Watcher include/exclude filters and a file watcher provider",
+      "Container state alerts, quiet hours and silences",
+      "Audit actor, OIDC sign-in allowlist and security fast lane",
+      "GitHub dispatch and GitLab pipeline rebuild triggers",
+      "Admin user management and role-aware controls",
+      "WUD and Watchtower migration improvements",
+    ],
+  },
+  {
+    version: "v1.10.0-rc.1",
+    title: "Workload tools (RC, testing only)",
+    status: "next",
+    dotColor:
+      "border-orange-400 bg-orange-50 text-orange-500 dark:border-orange-500 dark:bg-orange-950 dark:text-orange-400",
+    items: [
+      "Landed: image builds",
+      "Landed: volume browser API, network graph and GPU monitoring",
+      "Landed: experimental cross-host dependency updates and restarts (opt-in)",
+      "Landed: preview and stage shared Compose image tags in an env file without redeploying",
+      "Landed: Containers search with autocomplete and removable filter chips",
     ],
   },
   {
     version: "v2.0+",
     title: "Platform Expansion & Beyond",
-    emoji: "\u{1F30D}",
     status: "planned",
     dotColor:
       "border-rose-400 bg-rose-50 text-rose-500 dark:border-rose-500 dark:bg-rose-950 dark:text-rose-400",
-    items: ["Swarm and Kubernetes watchers", "Health gates", "LDAP/AD"],
+    items: ["Swarm and Kubernetes watchers", "Web terminal", "LDAP/AD"],
   },
 ];
 

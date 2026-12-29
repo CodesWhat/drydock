@@ -20,6 +20,7 @@
       "nextPage": "下一頁"
     },
     "emptyFiltered": "沒有稽核記錄匹配您的篩選條件",
+    "emptyUnfiltered": "尚無稽核記錄",
     "systemActor": "系統",
     "exportError": "匯出稽核記錄失敗",
     "export": {
@@ -54,6 +55,7 @@
       "info": "資訊"
     },
     "actions": {
+      "gpu-threshold": "GPU 門檻",
       "webhook-watch": "Webhook 檢查",
       "webhook-watch-container": "Webhook 容器檢查",
       "webhook-update": "Webhook 更新",
@@ -70,6 +72,8 @@
       "container-exited": "容器已結束",
       "container-oom-killed": "容器因記憶體不足被終止",
       "container-restart-loop": "容器重新啟動迴圈",
+      "autoheal-restart": "自動修復重新啟動",
+      "autoheal-gave-up": "自動修復已放棄",
       "env-reveal": "已顯示環境變數",
       "debug-dump": "已下載偵錯資料",
       "config-read": "已讀取設定",
@@ -113,6 +117,7 @@
       "update-available": "可用更新",
       "update-applied": "更新已套用",
       "update-applied-dryrun": "更新已預覽（Dry Run）",
+      "update-staged": "更新已暫存",
       "update-failed": "更新失敗",
       "auto-update-blocked": "自動更新被阻擋",
       "security-fast-lane": "安全快速通道",
@@ -130,6 +135,9 @@
       "security-alert": "安全警報",
       "maturity-cleared": "等待期已結束",
       "image-prune": "映像檔清理",
+      "image-build": "映像檔建置",
+      "image-build-cancel": "取消映像檔建置",
+      "image-push": "映像檔推送",
       "cleanup": "清理",
       "notification-silence-set": "已設定通知靜音",
       "notification-silence-cleared": "已取消通知靜音",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "代理程式註冊碼已建立",
       "agent-enroll-code-revoked": "代理程式註冊碼已撤銷",
@@ -204,6 +215,10 @@
         "name": "容器重新啟動迴圈",
         "description": "受監控的容器反覆當機並重新啟動時"
       },
+      "gpu-threshold": {
+        "name": "GPU 門檻",
+        "description": "GPU 持續超出限制、停止監控或恢復正常時"
+      },
       "auth-abuse": {
         "name": "重複登入失敗",
         "description": "登入失敗導致帳號或來源位址被鎖定時"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "更新待審批",
         "description": "當手動模式的更新進入審批佇列時"
+      },
+      "autoheal-gave-up": {
+        "name": "自動修復已放棄",
+        "description": "當自動修復不再重啟仍不健康的容器時"
+      },
+      "container-rolled-back": {
+        "name": "容器已回滾",
+        "description": "當健康檢查失敗導致容器回滾至先前版本時"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "切換通知規則",
     "emptyFiltered": "沒有通知規則匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何通知規則",
     "detail": {
       "ruleStatusLabel": "規則狀態",
       "ruleStatusAriaLabel": "規則狀態",
@@ -321,6 +345,11 @@
       "new": "{count} 個新增",
       "both": "{fixed} 個已修復，{new} 個新增"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "更新可修復 {count} 個漏洞",
       "fixedMultiple": "更新可修復 {count} 個漏洞",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "按名稱或類型篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有倉庫匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何倉庫",
     "columns": {
       "registry": "倉庫",
       "type": "類型",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "按名稱或地址篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有主機匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何主機",
     "justNow": "剛剛",
     "never": "從未",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有觸發器匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何觸發器",
     "testContainerName": "測試容器",
     "columns": {
       "trigger": "觸發器",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有監視器匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何監視器",
     "columns": {
       "watcher": "監視器",
       "status": "狀態",

@@ -13,6 +13,7 @@ interface EntryPointOptions {
   triggerState?: Record<string, unknown>;
   configurationValidationErrors?: Array<{ path: string; envKey: string; message: string }>;
   storeInitError?: 'schema-too-new' | 'snapshot' | 'other';
+  gpuInitError?: string;
 }
 
 async function loadEntryPoint({
@@ -23,6 +24,7 @@ async function loadEntryPoint({
   triggerState = {},
   configurationValidationErrors = [],
   storeInitError,
+  gpuInitError,
 }: EntryPointOptions = {}) {
   vi.resetModules();
   vi.clearAllMocks();
@@ -77,10 +79,18 @@ async function loadEntryPoint({
   const agentManagerInit = vi.fn(async () => undefined);
   const apiInit = vi.fn(async () => undefined);
   const securitySchedulerInit = vi.fn();
+  const initKevFeed = vi.fn(async () => undefined);
   const maturitySchedulerInit = vi.fn();
   const cleanupSchedulerInit = vi.fn();
+  const initGpuMonitoring = vi.fn(() => {
+    if (gpuInitError) {
+      throw new Error(gpuInitError);
+    }
+  });
   const approvalReconcilerInit = vi.fn();
+  const autohealExecutorInit = vi.fn();
   const warmTrivyDatabase = vi.fn(async () => 'ready');
+  const reapStaleScanInputs = vi.fn(async () => undefined);
   const startOutboxWorker = vi.fn();
   const recoverInProgressOperationsOnStartup = vi.fn(async () => ({
     reconciled: 0,
@@ -117,10 +127,14 @@ async function loadEntryPoint({
   vi.doMock('./agent/index.js', () => ({ init: agentManagerInit }));
   vi.doMock('./api/index.js', () => ({ init: apiInit }));
   vi.doMock('./security/scheduler.js', () => ({ init: securitySchedulerInit }));
+  vi.doMock('./security/kev-feed.js', () => ({ initKevFeed }));
   vi.doMock('./maturity/scheduler.js', () => ({ init: maturitySchedulerInit }));
   vi.doMock('./cleanup/scheduler.js', () => ({ init: cleanupSchedulerInit }));
+  vi.doMock('./gpu/service.js', () => ({ initGpuMonitoring }));
   vi.doMock('./approvals/reconcile.js', () => ({ init: approvalReconcilerInit }));
+  vi.doMock('./autoheal/executor.js', () => ({ init: autohealExecutorInit }));
   vi.doMock('./security/scan.js', () => ({ warmTrivyDatabase }));
+  vi.doMock('./security/scan-input-reaper.js', () => ({ reapStaleScanInputs }));
   vi.doMock('./notifications/outbox-worker.js', () => ({
     startOutboxWorker: vi.fn((options: { deliver: typeof deliverOutboxEntry }) => {
       deliverOutboxEntry = options.deliver;
@@ -153,10 +167,14 @@ async function loadEntryPoint({
     agentManagerInit,
     apiInit,
     securitySchedulerInit,
+    initKevFeed,
     maturitySchedulerInit,
     cleanupSchedulerInit,
+    initGpuMonitoring,
     approvalReconcilerInit,
+    autohealExecutorInit,
     warmTrivyDatabase,
+    reapStaleScanInputs,
     startOutboxWorker,
     recoverInProgressOperationsOnStartup,
     recoverQueuedOperationsOnStartup,
@@ -244,10 +262,17 @@ describe('entrypoint', () => {
     expect(harness.agentManagerInit).toHaveBeenCalledOnce();
     expect(harness.apiInit).toHaveBeenCalledOnce();
     expect(harness.securitySchedulerInit).toHaveBeenCalledOnce();
+    expect(harness.initKevFeed).toHaveBeenCalledOnce();
     expect(harness.maturitySchedulerInit).toHaveBeenCalledOnce();
     expect(harness.cleanupSchedulerInit).toHaveBeenCalledOnce();
+    expect(harness.initGpuMonitoring).toHaveBeenCalledOnce();
+    expect(harness.initGpuMonitoring.mock.invocationCallOrder[0]).toBeLessThan(
+      harness.apiInit.mock.invocationCallOrder[0],
+    );
     expect(harness.approvalReconcilerInit).toHaveBeenCalledOnce();
+    expect(harness.autohealExecutorInit).toHaveBeenCalledOnce();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
+    expect(harness.reapStaleScanInputs).toHaveBeenCalledExactlyOnceWith({ onceMoreWhenAged: true });
     expect(harness.startOutboxWorker).toHaveBeenCalledOnce();
     expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledOnce();
     expect(harness.recoverQueuedOperationsOnStartup).toHaveBeenCalledOnce();
@@ -286,13 +311,26 @@ describe('entrypoint', () => {
     expect(harness.prometheusInit).not.toHaveBeenCalled();
     expect(harness.registryInit).toHaveBeenCalledWith({ agent: true });
     expect(harness.agentServerInit).toHaveBeenCalledOnce();
+    expect(harness.initKevFeed).not.toHaveBeenCalled();
+    expect(harness.initGpuMonitoring).not.toHaveBeenCalled();
     expect(harness.agentManagerInit).not.toHaveBeenCalled();
     expect(harness.apiInit).not.toHaveBeenCalled();
     expect(harness.approvalReconcilerInit).not.toHaveBeenCalled();
+    expect(harness.autohealExecutorInit).not.toHaveBeenCalled();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
+    expect(harness.reapStaleScanInputs).not.toHaveBeenCalled();
     expect(harness.startOutboxWorker).not.toHaveBeenCalled();
     expect(harness.recoverInProgressOperationsOnStartup).not.toHaveBeenCalled();
     expect(harness.recoverQueuedOperationsOnStartup).not.toHaveBeenCalled();
+  });
+
+  test('exits 1 with the setting named when a GPU source is wrong', async () => {
+    const harness = await loadEntryPoint({ gpuInitError: 'DD_GPU_NAS_URL is required' });
+
+    await expect(harness.imported).rejects.toThrow('process.exit(1) called');
+
+    expect(harness.logError).toHaveBeenCalledWith('DD_GPU_NAS_URL is required');
+    expect(harness.apiInit).not.toHaveBeenCalled();
   });
 
   test('blocks insecure root mode unless explicitly acknowledged', async () => {

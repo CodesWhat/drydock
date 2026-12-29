@@ -1,7 +1,6 @@
 import type { Request, Response } from 'express';
 import logger from '../../log/index.js';
 import type { Container } from '../../model/container.js';
-import type { ContainerStatsAggregator } from '../../stats/aggregator.js';
 import type { ContainerStatsCollector } from '../../stats/collector.js';
 import { STATS_STREAM_HEARTBEAT_INTERVAL_MS } from '../../stats/config.js';
 import { getErrorMessage } from '../../util/error.js';
@@ -34,7 +33,13 @@ interface StatsHandlerDependencies {
 }
 
 interface SummaryStatsHandlerDependencies {
-  aggregator: ContainerStatsAggregator;
+  /** The current snapshot and its updates; the fleet stats aggregator, or a feed like it. */
+  aggregator: {
+    getCurrent(): unknown;
+    subscribe(listener: (snapshot: unknown) => void): () => void;
+  };
+  /** SSE event name of each snapshot. */
+  eventName?: string;
 }
 
 interface SummaryStatsStreamClient {
@@ -74,8 +79,12 @@ function writeStatsEvent(res: StreamableResponse, snapshot: unknown): boolean {
   return accepted;
 }
 
-function writeSummaryStatsEvent(res: StreamableResponse, snapshot: unknown): boolean {
-  const accepted = res.write(`event: dd:stats-summary\ndata: ${JSON.stringify(snapshot)}\n\n`);
+function writeSummaryStatsEvent(
+  res: StreamableResponse,
+  snapshot: unknown,
+  eventName: string,
+): boolean {
+  const accepted = res.write(`event: ${eventName}\ndata: ${JSON.stringify(snapshot)}\n\n`);
   res.flush?.();
   return accepted;
 }
@@ -330,7 +339,7 @@ function createGetStatsSummaryHandler({ aggregator }: SummaryStatsHandlerDepende
 }
 
 function createStreamStatsSummaryHandler(
-  { aggregator }: SummaryStatsHandlerDependencies,
+  { aggregator, eventName = 'dd:stats-summary' }: SummaryStatsHandlerDependencies,
   runtime: SummaryStatsStreamRuntime,
 ) {
   return function streamStatsSummary(req: Request, res: Response): void {
@@ -352,7 +361,7 @@ function createStreamStatsSummaryHandler(
     };
     const pressureController = createStatsStreamPressureController(
       streamResponse,
-      (summary: unknown) => writeSummaryStatsEvent(streamResponse, summary),
+      (summary: unknown) => writeSummaryStatsEvent(streamResponse, summary, eventName),
       closeStream,
     );
 

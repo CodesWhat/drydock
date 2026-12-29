@@ -158,4 +158,68 @@ describe('PortwingStateAlerts mutants', () => {
     await settle();
     expect(mockEmit).not.toHaveBeenCalled();
   });
+
+  describe('replay-capable agents', () => {
+    const nano = (ms: number) => String(BigInt(ms) * 1_000_000n);
+    const crash = (dedupeKey: string, extra: Record<string, unknown> = {}) =>
+      alerts.observe(ev('die', { exitCode: 1, dedupeKey, ...extra }), true);
+
+    test('a timeNano with trailing characters is ignored and the crash still alerts', async () => {
+      expect(() => crash('k', { timeNano: '123abc' })).not.toThrow();
+      await settle();
+      expect(mockEmit).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['exactly 5 minutes ahead is used', 0, 'container-exited'],
+      ['further ahead gives way to receive time', 1, 'container-restart-loop'],
+    ])('an event time %s', async (_label, excessMs, kind) => {
+      alerts.dispose();
+      alerts = new PortwingStateAlerts('edge-1', { debug }, { threshold: 2 });
+      crash('first', { timeNano: nano(Date.now()) });
+      await settle();
+      crash('second', { timeNano: nano(Date.now() + 5 * 60 * 1000 + excessMs) });
+      await settle();
+      expect(mockEmit).toHaveBeenCalledTimes(2);
+      expect(mockEmit).toHaveBeenLastCalledWith(expect.objectContaining({ kind }));
+    });
+
+    test.each([
+      ['an empty dedupe key never dedupes', '', 2],
+      ['a 512 character dedupe key dedupes', 'k'.repeat(512), 1],
+      ['a 513 character dedupe key never dedupes', 'k'.repeat(513), 2],
+    ])('%s', async (_label, dedupeKey, alertCount) => {
+      crash(dedupeKey);
+      await settle();
+      crash(dedupeKey);
+      await settle();
+      expect(mockEmit).toHaveBeenCalledTimes(alertCount);
+    });
+
+    test('the last 1024 dedupe keys are all remembered', async () => {
+      crash('oldest');
+      await settle();
+      for (let i = 0; i < 1023; i += 1) {
+        alerts.observe(ev('stop', { dedupeKey: `filler-${i}` }), true);
+      }
+      crash('oldest');
+      await settle();
+      expect(mockEmit).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['a start action', { action: 'start' }],
+      ['an empty container id', { containerId: '' }],
+      ['a numeric container id', { containerId: 7 }],
+    ])('events with %s take no place among the remembered keys', async (_label, ignored) => {
+      crash('oldest');
+      await settle();
+      for (let i = 0; i < 1024; i += 1) {
+        alerts.observe(ev('die', { ...ignored, dedupeKey: `ignored-${i}` }), true);
+      }
+      crash('oldest');
+      await settle();
+      expect(mockEmit).toHaveBeenCalledTimes(1);
+    });
+  });
 });

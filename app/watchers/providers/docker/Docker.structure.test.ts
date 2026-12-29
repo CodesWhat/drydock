@@ -70,10 +70,20 @@ import { expect, test } from 'vitest';
 // option on watch() and onlyContainerIds on getContainers() (no prune, no snapshot for a slice
 // of the fleet), the settled-check that re-arms the timer, and the parked-request flag. The
 // single-flight and id selection logic lives in docker-cron-watch.ts and container-init.ts.
-test('Docker watcher implementation should stay under 1913 lines', () => {
+// Bumped from 1913 for the volume browser helper reaper (roadmap 7.6): one import and one
+// call site in init(). The reaper itself lives in volumes/helper.ts.
+// Bumped from 1915 for the daemon registry mirrors: the registrymirrors option and its schema
+// key, the DaemonRegistryMirrors field, and the mirror scope around findNewVersion and
+// probeChannelManifest. Reading and refreshing the mirrors lives in docker-registry-mirrors.ts.
+// Bumped from 1929 for unreadable Swarm services and incomplete scans: the failed-lookup map
+// threaded through getEffectiveContainerLabels and getSwarmServiceLabels, the prune keep-set and
+// diagnostics, and the incomplete mark in watch(). The label fallback lives in
+// swarm-service-labels.ts and the mark in watchers/watch-outcome.ts. Plus 10 for marking a
+// discovery-only scan as a subset and carrying the records a scan kept into the snapshot.
+test('Docker watcher implementation should stay under 1967 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1913);
+  expect(lineCount).toBeLessThanOrEqual(1967);
 });

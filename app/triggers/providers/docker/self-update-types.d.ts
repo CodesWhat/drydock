@@ -26,11 +26,13 @@ export interface SelfUpdateContainerSpec {
   HostConfig?: {
     Binds?: string[];
     NetworkMode?: string;
+    GroupAdd?: unknown;
   };
 }
 
 export interface SelfUpdateCurrentContainer {
   rename: (options: { name: string }) => Promise<void>;
+  inspect?: (options?: { abortSignal?: AbortSignal }) => Promise<{ State?: { Running?: boolean } }>;
 }
 
 export interface SelfUpdateCreatedContainer {
@@ -59,9 +61,11 @@ export interface SelfUpdateHelperContainerCreateOptions {
   Env: string[];
   Labels: Record<string, string>;
   HostConfig: {
-    AutoRemove: boolean;
+    AutoRemove?: boolean;
+    RestartPolicy?: { Name: string; MaximumRetryCount?: number };
     Binds?: string[];
     NetworkMode?: string;
+    GroupAdd?: string[];
   };
   name: string;
   abortSignal?: AbortSignal;
@@ -90,7 +94,12 @@ export interface SelfUpdateDockerApi {
 export interface SelfUpdateObservedHelperRuntime {
   dockerApi: SelfUpdateDockerApi;
   networkMode: string;
+  helperImage?: string;
+  /** The controller's own access to the Docker socket, which its image needs as the helper. */
+  controllerSpec?: SelfUpdateHelperAccessSpec;
 }
+
+export type SelfUpdateHelperAccessSpec = Pick<SelfUpdateContainerSpec, 'Config' | 'HostConfig'>;
 
 export interface SelfUpdateExecutionContext {
   dockerApi: SelfUpdateDockerApi;

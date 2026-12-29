@@ -73,6 +73,7 @@ export interface SystemLogStreamGatewayDependencies {
 }
 
 function parseIntegerParam(rawValue: string | null, fallback: number): number {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: parseInt of a null raw value is NaN, which the `!Number.isFinite` check below turns into the same fallback.
   if (rawValue === null) {
     return fallback;
   }
@@ -100,6 +101,7 @@ type ParsedSystemLogStreamRoute =
   | undefined;
 
 function parseSystemLogStreamUpgradeUrl(rawUrl: string | undefined): ParsedSystemLogStreamRoute {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: a missing or empty URL resolves against the base to a path that matches neither stream route pattern below, which returns the same undefined.
   if (!rawUrl) {
     return undefined;
   }
@@ -132,10 +134,10 @@ function matchesFilter(entry: LogEntry, minLevel: number, component?: string): b
 function trySendLogEntry(webSocket: WebSocketLike, entry: LogEntry): boolean {
   try {
     webSocket.send(JSON.stringify(toDisplayLogEntry(entry)));
-    return true;
   } catch {
     return false;
   }
+  return true;
 }
 
 function streamSystemLogsToWebSocket({
@@ -170,6 +172,7 @@ function streamSystemLogsToWebSocket({
         return;
       }
       if (
+        // Stryker disable next-line ConditionalExpression: an undefined bufferedAmount compares false against the cap on the next line anyway.
         webSocket.bufferedAmount !== undefined &&
         webSocket.bufferedAmount > WS_BUFFER_CAP_BYTES
       ) {
@@ -221,6 +224,7 @@ export function createSystemLogStreamGateway(dependencies: SystemLogStreamGatewa
       });
       return (key: string) => !limiter.consume(key);
     })(),
+    // Stryker disable next-line ArrowFunction: an undefined key falls back to getDefaultRateLimitKey at the `||` in handleUpgrade, the same value this default returns.
     getRateLimitKey = (request: UpgradeRequest) => getDefaultRateLimitKey(request),
     serverConfiguration,
     getBackfillEntries = (options) => getEntries(options),

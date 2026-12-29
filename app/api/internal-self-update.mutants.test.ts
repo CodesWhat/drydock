@@ -83,10 +83,18 @@ async function finalize(req: ReturnType<typeof finalizeRequest>) {
   return res;
 }
 
+const STATUS_CODE_NAMES: Record<number, string> = {
+  400: 'bad-request',
+  403: 'forbidden',
+  404: 'not-found',
+  409: 'conflict',
+  503: 'service-unavailable',
+};
+
 function expectError(res: ReturnType<typeof createMockResponse>, status: number, message: string) {
   expect(res.status).toHaveBeenCalledTimes(1);
   expect(res.status).toHaveBeenCalledWith(status);
-  expect(res.json).toHaveBeenCalledWith({ error: message });
+  expect(res.json).toHaveBeenCalledWith({ error: message, code: STATUS_CODE_NAMES[status] });
 }
 
 describe('internal-self-update mutation pins', () => {

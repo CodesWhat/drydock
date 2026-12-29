@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import yaml from 'yaml';
 
-import type { WorkflowDefinition } from './workflow-test-utils';
+import { loadWorkflow, type WorkflowDefinition } from './workflow-test-utils';
 
 const workflowsDir = fileURLToPath(new URL('../workflows', import.meta.url));
 const hardenRunnerRef = 'step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c';
@@ -18,14 +18,25 @@ type EgressPolicy = 'audit' | 'block';
 const expectedPolicy: Record<string, EgressPolicy> = {
   'ci-verify.yml/changes': 'block',
   'ci-verify.yml/dependency-review': 'block',
+  'ci-verify.yml/codeql': 'block',
   'ci-verify.yml/secrets': 'block',
   'ci-verify.yml/fuzz': 'block',
+  'ci-verify.yml/lint': 'block',
   'ci-verify.yml/test': 'block',
   'ci-verify.yml/test-repo': 'block',
   'ci-verify.yml/test-app': 'block',
   'ci-verify.yml/test-ui': 'block',
+  'ci-verify.yml/api-client': 'block',
+  'ci-verify.yml/build': 'block',
   'ci-verify.yml/web': 'block',
   'ci-verify.yml/grype-image': 'block',
+  'ci-verify.yml/ci-timing': 'block',
+  'closing-keywords-guard.yml/closing-keywords': 'block',
+  'fuzz-nightly.yml/fuzz': 'block',
+  'load-test.yml/ci': 'block',
+  'load-test.yml/behavior': 'block',
+  'load-test-dev.yml/resolve': 'block',
+  'load-test-dev.yml/dispatch': 'block',
   // Required-context rename mirrors. They run one `test` against a `needs`
   // result and touch no network at all, so they start at 'block' rather than
   // joining the audit->block migration. Deleted with the rest of that block
@@ -33,9 +44,11 @@ const expectedPolicy: Record<string, EgressPolicy> = {
   'e2e-playwright.yml/changes': 'block',
   'main-is-released.yml/grace': 'block',
   'quality-mutation-monthly.yml/stryker': 'block',
+  'quality-mutation-monthly.yml/stryker-targeted': 'block',
   'quality-mutation-monthly.yml/aggregate': 'block',
   'quality-portwing-fleet-soak.yml/fleet-soak': 'block',
   'security-grype.yml/grype-deps': 'block',
+  'security-grype.yml/grype-image': 'block',
 };
 
 function loadWorkflowFiles(): Array<{
@@ -180,4 +193,190 @@ test('Harden Runner comments match the pinned release version', () => {
     .map(({ file, lineNumber }) => `${basename(file)}:${lineNumber}`);
 
   expect(stalePins).toStrictEqual([]);
+});
+
+// Both load-test profiles build the same image and start the same compose stack.
+// dl-cdn.alpinelinux.org is only reached when an apk layer misses the cache, the
+// S3 host only when Docker Hub serves a blob from it instead of CloudFront, and
+// nodejs.org only for node-gyp headers or a toolcache miss. hub.docker.com and
+// registry-1 are also what the app under test queries for the watched nginx and
+// redis containers; those lookup errors are caught, so a run can stay green
+// without them.
+const loadTestEndpoints = [
+  '*.actions.githubusercontent.com:443',
+  'auth.docker.io:443',
+  'dl-cdn.alpinelinux.org:443',
+  'docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443',
+  'github.com:443',
+  'hub.docker.com:443',
+  'nodejs.org:443',
+  'production.cloudfront.docker.com:443',
+  'registry-1.docker.io:443',
+  'registry.npmjs.org:443',
+];
+
+// Exact sorted allowlists for jobs where a green run doesn't prove the list.
+// Keys without a workflow file are ci-verify.yml jobs.
+const pinnedEndpoints: Record<string, string[]> = {
+  // continue-on-error, and scripts/ci-timing-summary.mjs catches its own errors,
+  // so a missing or extra destination never turns CI red.
+  'ci-timing': ['*.actions.githubusercontent.com:443', 'api.github.com:443', 'github.com:443'],
+  // uploads.github.com is only reached on workflow_dispatch runs, and
+  // release-assets only on a CodeQL toolcache miss, so one green run can pass
+  // with either of them missing.
+  codeql: [
+    '*.actions.githubusercontent.com:443',
+    'api.github.com:443',
+    'github.com:443',
+    'release-assets.githubusercontent.com:443',
+    'uploads.github.com:443',
+  ],
+  // dl-cdn.alpinelinux.org is only reached when an apk layer misses the cache,
+  // the S3 host only when Docker Hub serves a blob from it instead of CloudFront,
+  // and nodejs.org only when the runner toolcache has no Node 24, so one green
+  // run can pass with any of them missing.
+  build: [
+    '*.actions.githubusercontent.com:443',
+    'auth.docker.io:443',
+    'dl-cdn.alpinelinux.org:443',
+    'docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443',
+    'github.com:443',
+    'nodejs.org:443',
+    'production.cloudfront.docker.com:443',
+    'registry-1.docker.io:443',
+    'registry.npmjs.org:443',
+  ],
+  // Qlty downloads its plugins and their runtimes on every run, and
+  // files.pythonhosted.org and proxy.golang.org were missing from the connection
+  // log of some green runs. The Qlty CLI install verifies its attestation with
+  // gh, which needs tmaproduction.blob.core.windows.net and the two TUF hosts.
+  lint: [
+    '*.actions.githubusercontent.com:443',
+    'api.github.com:443',
+    'api.osv.dev:443',
+    'dl.google.com:443',
+    'files.pythonhosted.org:443',
+    'github-proxy.qlty.sh:443',
+    'github.com:443',
+    'go.dev:443',
+    'nodejs.org:443',
+    'proxy.golang.org:443',
+    'pypi.org:443',
+    'qlty-releases.s3.amazonaws.com:443',
+    'radarlint-releases.s3.amazonaws.com:443',
+    'registry.npmjs.org:443',
+    'release-assets.githubusercontent.com:443',
+    'storage.googleapis.com:443',
+    'sum.golang.org:443',
+    'tmaproduction.blob.core.windows.net:443',
+    'tuf-repo-cdn.sigstore.dev:443',
+    'tuf-repo.github.com:443',
+  ],
+  'load-test.yml/ci': loadTestEndpoints,
+  'load-test.yml/behavior': loadTestEndpoints,
+  // Only runs on pull requests into main, so a green run on a dev PR proves
+  // nothing about this list.
+  'closing-keywords-guard.yml/closing-keywords': [
+    '*.actions.githubusercontent.com:443',
+    'github.com:443',
+  ],
+  // load-test-dev runs weekly and from main, so a green PR never exercises it.
+  'load-test-dev.yml/resolve': ['*.actions.githubusercontent.com:443', 'github.com:443'],
+  // Same weekly, main-only schedule as the resolve job.
+  'load-test-dev.yml/dispatch': ['*.actions.githubusercontent.com:443', 'api.github.com:443'],
+  // dl-cdn.alpinelinux.org is only reached when an apk layer misses the cache,
+  // and the S3 host only when Docker Hub serves a blob from it instead of
+  // CloudFront, so one green run can pass with either of them missing.
+  'security-grype.yml/grype-image': [
+    '*.actions.githubusercontent.com:443',
+    'api.github.com:443',
+    'auth.docker.io:443',
+    'dl-cdn.alpinelinux.org:443',
+    'docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443',
+    'get.anchore.io:443',
+    'github.com:443',
+    'grype.anchore.io:443',
+    'objects.githubusercontent.com:443',
+    'production.cloudfront.docker.com:443',
+    'raw.githubusercontent.com:443',
+    'registry-1.docker.io:443',
+    'registry.npmjs.org:443',
+    'release-assets.githubusercontent.com:443',
+  ],
+};
+
+function jobSteps(key: string) {
+  const [file, jobId] = key.includes('/') ? key.split('/') : ['ci-verify.yml', key];
+  const match = loadWorkflowFiles().find((entry) => entry.file === file);
+  return match?.workflow.jobs?.[jobId]?.steps ?? [];
+}
+
+test.each(Object.entries(pinnedEndpoints))(
+  '%s allows only its observed destinations',
+  (key, expected) => {
+    const hardenRunner = jobSteps(key).find((step) => step.name === 'Harden Runner');
+
+    const allowedEndpoints = String(hardenRunner?.with?.['allowed-endpoints'] ?? '')
+      .split(/\s+/)
+      .filter((entry) => entry !== '')
+      .sort();
+
+    expect(allowedEndpoints).toStrictEqual(expected);
+  },
+);
+
+test('CI timing keeps gh telemetry off', () => {
+  const publish = jobSteps('ci-timing').find((step) => step.name === 'Publish timing summary');
+
+  expect(publish?.env?.GH_TELEMETRY).toBe('false');
+});
+
+// gh samples telemetry to cafe.github.com, which the dispatch job doesn't allow.
+test('the load-test-dev dispatch step keeps gh telemetry off', () => {
+  const dispatch = jobSteps('load-test-dev.yml/dispatch').find(
+    (step) => step.name === 'Dispatch the CI and behavior profiles on the resolved ref',
+  );
+
+  expect(dispatch?.env?.GH_TELEMETRY).toBe('false');
+});
+
+// Neither host is in the lint allowlist: Qlty posts usage events to
+// cdp.customer.io and gh samples telemetry to cafe.github.com.
+test('the lint job keeps Qlty and gh telemetry off', () => {
+  const lint = loadWorkflow(join(workflowsDir, 'ci-verify.yml')).jobs?.lint;
+
+  expect(lint?.env).toMatchObject({ QLTY_TELEMETRY: 'off', GH_TELEMETRY: 'false' });
+});
+
+// Without this, checkov fetches doc links from api0.prismacloud.io on every run.
+test('checkov skips its Prisma Cloud download', () => {
+  const config = readFileSync(new URL('../../.checkov.yaml', import.meta.url), 'utf8');
+
+  expect(yaml.parse(config)).toStrictEqual({ 'skip-download': true });
+});
+
+// Artillery posts usage events to us.i.posthog.com unless this variable is set.
+// The block-mode load-test jobs don't allow that host.
+test('every step that starts Artillery keeps its telemetry off', () => {
+  // test:support includes e2e/tests/artillery-startup.test.js.
+  const startsArtillery = /run-load-test\.sh|npm run (test:support|load:)|artillery run/;
+  const steps = loadWorkflowFiles().flatMap(({ file, workflow }) =>
+    Object.entries(workflow.jobs ?? {}).flatMap(([jobId, job]) =>
+      (job.steps ?? [])
+        .filter((step) => startsArtillery.test(String(step.run ?? '')))
+        .map((step) => ({
+          step: `${file}/${jobId}/${step.name}`,
+          disabled: step.env?.ARTILLERY_DISABLE_TELEMETRY,
+        })),
+    ),
+  );
+
+  expect(steps).toStrictEqual(
+    [
+      'ci-verify.yml/e2e/Run Cucumber support tests',
+      'load-test.yml/ci/Run Artillery load test',
+      'load-test.yml/behavior/Run Artillery behavior test',
+      'load-test.yml/behavior/Run Artillery stress test (advisory)',
+    ].map((step) => ({ step, disabled: 'true' })),
+  );
 });
