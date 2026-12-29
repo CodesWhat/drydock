@@ -1262,6 +1262,7 @@ async function scanWithProvider(
     await warmGrypeDatabase(options.signal);
     throwIfAborted(options.signal);
     const output = await runGrypeVulnerabilityCommandWithRetry(options, configuration);
+    throwIfAborted(options.signal);
     const report = parseGrypeReport(output, configuration.grype.maxOutputBytes);
     assertPlatformScanned(options.platform, report.reportedPlatform);
     if (report.provenance) {

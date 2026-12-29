@@ -266,6 +266,33 @@ describe('scan provenance', () => {
     expect(result.provenance).toBeUndefined();
   });
 
+  test('an abandoned Grype scan that returns late keeps the newer provenance current', async () => {
+    mockGetSecurityConfiguration.mockReturnValue(configuration('grype', 'docker'));
+    let releaseOld: (output: string) => void = () => undefined;
+    mockDockerRuntime.run
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            releaseOld = resolve;
+          }),
+      )
+      .mockResolvedValue(grypeReport('2026-12-02T01:00:00Z'));
+    const controller = new AbortController();
+    const abandoned = scanImageForVulnerabilities({
+      image: 'repo/app:1',
+      signal: controller.signal,
+    });
+    const settled = abandoned.catch(() => undefined);
+    await vi.waitFor(() => expect(mockDockerRuntime.run).toHaveBeenCalledTimes(1));
+    controller.abort(new Error('gave up'));
+    const newer = await scanImageForVulnerabilities({ image: 'repo/app:2' });
+
+    releaseOld(grypeReport('2026-12-01T01:00:00Z'));
+    await settled;
+
+    expect(getCurrentProvenance('grype')).toEqual(newer.provenance);
+  });
+
   test('a Grype report without a descriptor leaves the scan without provenance', async () => {
     mockGetSecurityConfiguration.mockReturnValue(configuration('grype'));
     recordScannerProvenance({ scanner: 'grype', version: 'old', dbBuild: 'old' });
