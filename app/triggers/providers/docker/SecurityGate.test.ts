@@ -2753,6 +2753,13 @@ describe('locally built images', () => {
       harness.gate.scanAndGatePostPull(harness.context, createContainer({ image }), createLog()),
     ).resolves.toBeUndefined();
 
+    expect(harness.scanImageForVulnerabilities).toHaveBeenCalledOnce();
+    expect(harness.recordSecurityAudit).toHaveBeenCalledWith(
+      'security-scan-passed-relative',
+      expect.any(Object),
+      'success',
+      expect.stringContaining('no worse than current'),
+    );
     expect(harness.updateContainer).not.toHaveBeenCalled();
   });
 

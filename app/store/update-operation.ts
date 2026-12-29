@@ -7,6 +7,8 @@ import {
   emitContainerUpdateFailed,
   emitUpdateOperationChanged,
 } from '../event/index.js';
+import logger from '../log/index.js';
+import { sanitizeLogParam } from '../log/sanitize.js';
 import type { Container } from '../model/container.js';
 import { deriveContainerIdentityKey, getContainerIdentityKey } from '../model/container.js';
 import type {
@@ -31,6 +33,7 @@ import {
 } from '../model/container-update-operation.js';
 import { daysToMs } from '../model/maturity-policy.js';
 import { auditBuildRecreateResult } from '../updates/build-recreate-audit.js';
+import { getErrorMessage } from '../util/error.js';
 import { toPositiveInteger } from '../util/parse.js';
 import type { Database, Row } from './db/driver.js';
 
@@ -322,6 +325,8 @@ type TerminalUpdateOperationPatch =
       status: 'skipped-dependency';
       phase?: SkippedDependencyContainerUpdateOperationPhase;
     });
+
+const log = logger.child({ component: 'store.update-operation' });
 
 let db: Database | undefined;
 // In-memory registry: batchId → Set of operationIds. Populated on insert or startup
@@ -1040,11 +1045,22 @@ function pruneOperationsForRetention(nowMs = Date.now()): number {
   return toRemove.length;
 }
 
+/** Housekeeping only: a failed sweep must not fail the write that is already saved. */
+function tryPruneOperationsForRetention(): void {
+  try {
+    pruneOperationsForRetention();
+  } catch (error: unknown) {
+    log.warn(
+      `Unable to prune old update operations: ${sanitizeLogParam(getErrorMessage(error), 500)}`,
+    );
+  }
+}
+
 function maybePruneOperationsForRetention(): void {
   updateOperationMutationsSincePrune += 1;
   if (updateOperationMutationsSincePrune >= UPDATE_OPERATION_PRUNE_MUTATION_INTERVAL) {
-    pruneOperationsForRetention();
     updateOperationMutationsSincePrune = 0;
+    tryPruneOperationsForRetention();
   }
 }
 
@@ -1199,7 +1215,7 @@ export function createCollections(database: Database): void {
   // UI reloads state over HTTP on connect instead of depending on replay of
   // startup reconciliation events.
   reconcileStaleActiveOperationsOnStartup();
-  pruneOperationsForRetention();
+  tryPruneOperationsForRetention();
   rehydrateActiveBatchMembership();
   updateOperationMutationsSincePrune = 0;
 }
