@@ -1,4 +1,3 @@
-import { Bell, Eye, Lock, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { ROLE_DESCRIPTION, STABLE_CAPABILITIES } from "../site-config";
 
@@ -30,21 +29,10 @@ Audit log|Yes (BE only)|Yes (free)|self
 License|Zlib (CE) / Proprietary (BE)|MIT|tie
 `,
   highlightsTable: `
-rotate|Update Safety Controls|Automatic rollback on a failed health check, maintenance windows, lifecycle hooks, and dry-run preview. Portainer has no automatic rollback for standalone containers, and its change windows need Business Edition.
-shield|Free Security Scanning|Drydock scans with Trivy or Grype in separate worker containers, so its image bundles no scanner. SBOM generation and cosign verification are free too. Portainer's vulnerability scanning policy is for Kubernetes, in its STS 3.x line.
-lock|No Paywall|Every Drydock feature is free and open source. Portainer gates audit logs, RBAC, and notification integrations behind the paid Business Edition.
-bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more, all free. Portainer CE has no alerting integrations. Slack, Teams, email and webhook notifications need the paid Business Edition.
-radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more with per-registry configuration.
-eye|Focused on Updates|Drydock does one job: container updates. Portainer is a full management platform.
+Free Security Scanning|Drydock scans with Trivy or Grype in separate worker containers, so its image bundles no scanner. SBOM generation and cosign verification are free too.
+${STABLE_CAPABILITIES.triggers} Trigger Integrations|Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, Kafka, Gotify, NTFY, and more, all free.
+${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more with per-registry configuration.
 `,
-  highlightIconMap: {
-    rotate: RotateCcw,
-    shield: Shield,
-    lock: Lock,
-    bell: Bell,
-    radio: Radio,
-    eye: Eye,
-  },
   metadataTitle: "Portainer vs Drydock: Container Update Comparison",
   metadataDescription: `Portainer manages whole stacks. Drydock focuses on update monitoring with rollback, security scanning and ${STABLE_CAPABILITIES.registries} registries.`,
   metadataKeywords: [

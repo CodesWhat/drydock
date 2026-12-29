@@ -41,6 +41,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
+- The website comparison pages open with a short intro and the table, show both products side by side on a phone, and list only the differences the table doesn't show. Rows with no winner have no icon, and the demo's fullscreen button is easier to tap.
 - Dashboard widgets have colored headers, clearer summaries, and more room for updates, resource meters, and history. Summary cards fit two across on phones. Dashboard layouts remain customizable.
 
 - Containers now suggests fields and values as you type. Combine filters with free text and remove individual chips without clearing the rest ([#1999](https://github.com/CodesWhat/drydock/issues/1999)).

@@ -1,4 +1,3 @@
-import { Archive, Check, Eye, Monitor, Network, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { STABLE_CAPABILITIES } from "../site-config";
 
@@ -29,21 +28,12 @@ Webhook API|HTTP API (token-authenticated, on-demand trigger)|Event-driven webho
 License|Apache 2.0|MIT|tie
 `,
   highlightsTable: `
-monitor|Full Web Dashboard|Watchtower is CLI-only with no built-in UI. Drydock ships with a full web dashboard for browsing containers, viewing update status, triggering actions, and inspecting logs, no terminal required.
-eye|Monitor-First Design|Watchtower's default behavior auto-pulls and restarts containers without confirmation. Drydock is monitor-first by design: it detects updates and notifies you, with optional dry-run preview before any changes are applied.
-shield|Security Scanning|Drydock integrates Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign image signature verification. Watchtower has no security scanning capabilities.
-network|Distributed Architecture|Monitor remote Docker hosts via lightweight SSE-based agents with a centralized dashboard. Watchtower is limited to the local Docker socket or basic remote connections.
-radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, LSCR, ACR, Harbor, Artifactory, Nexus, and more, each with provider-specific auth handling rather than a shared Docker credential file.
-rotate|Rollback & Backup|Pre-update image backups with configurable retention and automatic rollback on health check failure. Watchtower has no rollback or backup mechanism.
+Full Web Dashboard|Drydock ships with a full web dashboard for browsing containers, viewing update status, triggering actions, and inspecting logs, no terminal required.
+Security Scanning|Drydock integrates Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign image signature verification.
+Distributed Architecture|Monitor remote Docker hosts via lightweight SSE-based agents with a centralized dashboard. Watchtower is limited to the local Docker socket or basic remote connections.
+${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, LSCR, ACR, Harbor, Artifactory, Nexus, and more, each with provider-specific auth handling rather than a shared Docker credential file.
+Rollback & Backup|Pre-update image backups with configurable retention and automatic rollback on health check failure.
 `,
-  highlightIconMap: {
-    monitor: Monitor,
-    eye: Eye,
-    shield: Shield,
-    network: Network,
-    radio: Radio,
-    rotate: RotateCcw,
-  },
   metadataTitle: "Watchtower Alternative: Drydock vs Watchtower",
   metadataDescription: `Watchtower was archived in December 2025. Drydock is maintained, with a web UI, ${STABLE_CAPABILITIES.registries} registries, vulnerability scanning and rollback.`,
   metadataKeywords: [
@@ -67,45 +57,30 @@ rotate|Rollback & Backup|Pre-update image backups with configurable retention an
   competitorName: "Watchtower",
   heroTitle: "Watchtower alternative: Drydock vs Watchtower",
   heroDescription: (
-    <>
-      <p>
-        Watchtower was{" "}
-        <strong className="text-neutral-900 dark:text-neutral-200">
-          archived in December 2025
-        </strong>
-        . Its last release was v1.7.1 in November 2023, and an unofficial community fork,
-        nicholas-fedor/watchtower, is still released. Drydock is an actively maintained,
-        MIT-licensed alternative with a web dashboard, dry-run preview, image backup and automatic
-        rollback on health-check failure, and it checks {STABLE_CAPABILITIES.registries} registries.
-      </p>
-      <p>
-        Still running Watchtower? The{" "}
-        <a href="/docs/guides/migrating-from-watchtower" className="underline">
-          Migrating from Watchtower
-        </a>{" "}
-        guide has the label and variable tables, and <code>config migrate --source watchtower</code>{" "}
-        converts the labels that have an equal. Drydock watches the same Docker socket, so label the
-        containers you want tracked with <code>dd.watch=true</code>, add a{" "}
-        <code>DD_NOTIFICATION_*</code> trigger for each service you used through Shoutrrr, and turn
-        on a <code>DD_ACTION_*</code> trigger only for the containers you want updated
-        automatically.
-      </p>
-    </>
+    <p>
+      Watchtower was{" "}
+      <strong className="text-neutral-900 dark:text-neutral-200">archived in December 2025</strong>.
+      Its last release was v1.7.1 in November 2023, and an unofficial community fork,
+      nicholas-fedor/watchtower, is still released. Drydock is an actively maintained, MIT-licensed
+      alternative with a web dashboard, dry-run preview, image backup and automatic rollback on
+      health-check failure, and it checks {STABLE_CAPABILITIES.registries} registries.
+    </p>
   ),
-  competitorBadge: {
-    icon: Archive,
-    label: "Watchtower: Archived",
-    className:
-      "bg-neutral-200 px-3 py-1 text-sm text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400",
-  },
-  selfBadge: {
-    icon: Check,
-    label: "Drydock: Actively Maintained",
-    className:
-      "bg-emerald-100 px-3 py-1 text-sm text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-400",
-  },
+  heroNotes: (
+    <p>
+      The{" "}
+      <a href="/docs/guides/migrating-from-watchtower" className="underline">
+        Migrating from Watchtower
+      </a>{" "}
+      guide has the label and variable tables, and <code>config migrate --source watchtower</code>{" "}
+      converts the labels that have an equal. Drydock watches the same Docker socket, so label the
+      containers you want tracked with <code>dd.watch=true</code>, add a{" "}
+      <code>DD_NOTIFICATION_*</code> trigger for each service you used through Shoutrrr, and turn on
+      a <code>DD_ACTION_*</code> trigger only for the containers you want updated automatically.
+    </p>
+  ),
   migrationTitle: "Coming from Watchtower?",
   migrationDescription:
-    "Drydock takes a different approach than Watchtower: it's monitor-first rather than update-first. This means you get visibility into what's available before anything changes. Getting started takes one Docker command. The migration guide at /docs/guides/migrating-from-watchtower covers every Watchtower label and variable.",
+    "Drydock takes a different approach than Watchtower: it's monitor-first rather than update-first. This means you get visibility into what's available before anything changes. Getting started takes one Docker command.",
   jsonLdName: "Watchtower Alternative: Drydock vs Watchtower",
 } satisfies ComparisonRouteRawConfig;

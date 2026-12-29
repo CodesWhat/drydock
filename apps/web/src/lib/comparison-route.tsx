@@ -1,4 +1,3 @@
-import { Check, type LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { ComparisonPage, type ComparisonRow, type Highlight } from "@/components/comparison-page";
@@ -24,28 +23,14 @@ export type ComparisonRouteConfig = {
   competitorName: string;
   heroTitle: string;
   heroDescription: ReactNode;
+  heroNotes?: ReactNode;
   comparisonData: ComparisonRow[];
   highlights: Highlight[];
   migrationTitle: string;
   migrationDescription: string;
   checked: { label: string; href: string };
   jsonLdName: string;
-  competitorBadge?: {
-    icon: LucideIcon;
-    label: string;
-    className: string;
-  };
-  selfBadge?: {
-    icon: LucideIcon;
-    label: string;
-    className: string;
-  };
 };
-
-const competitorBadgeClassName =
-  "bg-blue-100 px-3 py-1 text-sm text-blue-700 dark:bg-blue-900/50 dark:text-blue-400";
-const selfBadgeClassName =
-  "bg-emerald-100 px-3 py-1 text-sm text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-400";
 
 export function buildComparisonMetadata({
   slug,
@@ -84,17 +69,6 @@ export function buildComparisonMetadata({
 }
 
 export function createComparisonRoute(config: ComparisonRouteConfig) {
-  const competitorBadge = config.competitorBadge ?? {
-    icon: Check,
-    label: `${config.competitorName}: Active`,
-    className: competitorBadgeClassName,
-  };
-  const selfBadge = config.selfBadge ?? {
-    icon: Check,
-    label: `${SITE_CONFIG.name}: Active`,
-    className: selfBadgeClassName,
-  };
-
   const metadata = buildComparisonMetadata({
     slug: config.slug,
     title: config.metadataTitle,
@@ -111,8 +85,7 @@ export function createComparisonRoute(config: ComparisonRouteConfig) {
         competitorName={config.competitorName}
         heroTitle={config.heroTitle}
         heroDescription={config.heroDescription}
-        competitorBadge={competitorBadge}
-        selfBadge={selfBadge}
+        heroNotes={config.heroNotes}
         comparisonData={config.comparisonData}
         highlights={config.highlights}
         migrationTitle={config.migrationTitle}
@@ -140,8 +113,8 @@ export function row(
   return { feature, competitor, self, verdict };
 }
 
-export function highlight(icon: LucideIcon, title: string, description: string): Highlight {
-  return { icon, title, description };
+export function highlight(title: string, description: string): Highlight {
+  return { title, description };
 }
 
 function parsePipeTableRows(table: string): string[][] {
@@ -167,21 +140,13 @@ export function rowsFromPipeTable(table: string): ComparisonRow[] {
   });
 }
 
-export function highlightsFromPipeTable(
-  table: string,
-  iconMap: Record<string, LucideIcon>,
-): Highlight[] {
+export function highlightsFromPipeTable(table: string): Highlight[] {
   return parsePipeTableRows(table).map((columns, index) => {
-    if (columns.length !== 3) {
-      throw new Error(`Invalid highlight row at line ${index + 1}: expected 3 columns`);
+    if (columns.length !== 2) {
+      throw new Error(`Invalid highlight row at line ${index + 1}: expected 2 columns`);
     }
 
-    const [iconKey, title, description] = columns;
-    const icon = iconMap[iconKey];
-    if (!icon) {
-      throw new Error(`Unknown highlight icon key at line ${index + 1}: ${iconKey}`);
-    }
-
-    return highlight(icon, title, description);
+    const [title, description] = columns;
+    return highlight(title, description);
   });
 }

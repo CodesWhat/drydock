@@ -1,4 +1,3 @@
-import { Bell, Layers, Monitor, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { STABLE_CAPABILITIES } from "../site-config";
 
@@ -29,21 +28,12 @@ Audit log|No|Yes, with REST API|self
 License|MIT|MIT|tie
 `,
   highlightsTable: `
-monitor|Full Web Dashboard|Diun is a CLI daemon with no built-in UI. Drydock provides a full web dashboard for browsing containers, viewing update status, triggering actions, and inspecting logs, all from the browser.
-layers|Auto-Update Containers|Diun is notification-only: it tells you about updates but can't apply them. Drydock can monitor and notify, but also optionally pull images and recreate containers via Docker Compose.
-shield|Security Scanning|Drydock integrates Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign signature verification. Diun has no security scanning capabilities.
-radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Drydock has dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. Diun takes credentials from its regopts setting or Docker's config.json.
-rotate|Rollback & Backup|Pre-update image backups with configurable retention and automatic rollback on health check failure. Diun can't update containers, so rollback isn't applicable.
-bell|Audit Trail & Observability|Drydock ships a full audit log with REST API and a Prometheus /metrics endpoint with Grafana dashboard template. Diun added a basic /metrics endpoint in v4.32.0 but has no audit trail or Grafana integration.
+Full Web Dashboard|Drydock provides a full web dashboard for browsing containers, viewing update status, triggering actions, and inspecting logs, all from the browser.
+Security Scanning|Drydock integrates Trivy vulnerability scanning, SBOM generation (CycloneDX & SPDX), and cosign signature verification.
+${STABLE_CAPABILITIES.registries} Registry Integrations|Drydock has dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
+Rollback & Backup|Pre-update image backups with configurable retention and automatic rollback on health check failure.
+Audit Trail & Observability|Diun added a basic /metrics endpoint in v4.32.0 but has no audit trail or Grafana integration.
 `,
-  highlightIconMap: {
-    monitor: Monitor,
-    layers: Layers,
-    shield: Shield,
-    radio: Radio,
-    rotate: RotateCcw,
-    bell: Bell,
-  },
   metadataTitle: "Diun vs Drydock: Container Update Comparison",
   metadataDescription: `Diun only notifies. Drydock adds a web UI, auto-updates, vulnerability scanning and ${STABLE_CAPABILITIES.registries} registry integrations.`,
   metadataKeywords: [

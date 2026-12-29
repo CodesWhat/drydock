@@ -1,4 +1,3 @@
-import { Bell, Eye, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { ROLE_DESCRIPTION, STABLE_CAPABILITIES } from "../site-config";
 
@@ -30,20 +29,12 @@ Kubernetes|Yes (since v8.11)|Planned (v2.0.0)|competitor
 License|MIT|MIT|tie
 `,
   highlightsTable: `
-eye|Image Update Detection|Dozzle v11 added digest update checks. Drydock checks ${STABLE_CAPABILITIES.registries} registries and tells you whether a new version is a major, minor, patch or digest change before anything updates.
-shield|Security Scanning|Trivy vulnerability scanning, SBOM generation, and cosign signature verification before updates are applied. Dozzle has no image security capabilities: no vulnerability scanning, SBOM generation, or signature verification.
-rotate|Safe Update Pipeline|Dozzle v11 has bulk and scheduled auto-update with safe swap, cleanup, and automatic rollback when the new container fails to start or turns unhealthy. Drydock adds dry-run preview, a retained pre-update image backup, and maintenance windows.
-bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Drydock notifies across ${STABLE_CAPABILITIES.notifications} native channels including Slack, Discord, Telegram, Teams, Matrix, SMTP and MQTT. Its ${STABLE_CAPABILITIES.actions} actions run updates and commands. Dozzle sends runtime alerts (log patterns, CPU/memory spikes, container crashes) via webhooks to Slack, Discord, or ntfy.
-radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
-rotate|Works Great Together|Dozzle for deep log analysis and Drydock for update monitoring: Dozzle is a log viewer first and Drydock is built around updates, so they can run side-by-side in your Docker stack.
+Image Update Detection|Drydock checks ${STABLE_CAPABILITIES.registries} registries and tells you whether a new version is a major, minor, patch or digest change before anything updates.
+Security Scanning|Trivy vulnerability scanning, SBOM generation, and cosign signature verification before updates are applied.
+Safe Update Pipeline|Dozzle v11 has bulk and scheduled auto-update with safe swap, cleanup, and automatic rollback when the new container fails to start or turns unhealthy. Drydock adds dry-run preview, a retained pre-update image backup, and maintenance windows.
+${STABLE_CAPABILITIES.triggers} Trigger Integrations|Drydock notifies across ${STABLE_CAPABILITIES.notifications} native channels including Slack, Discord, Telegram, Teams, Matrix, SMTP and MQTT. Its ${STABLE_CAPABILITIES.actions} actions run updates and commands. Dozzle sends runtime alerts (log patterns, CPU/memory spikes, container crashes) via webhooks to Slack, Discord, or ntfy.
+${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
 `,
-  highlightIconMap: {
-    eye: Eye,
-    shield: Shield,
-    rotate: RotateCcw,
-    bell: Bell,
-    radio: Radio,
-  },
   metadataTitle: "Dozzle vs Drydock: Container Update Comparison",
   metadataDescription:
     "Dozzle is a real-time log viewer. Drydock monitors container updates. See how they complement each other.",

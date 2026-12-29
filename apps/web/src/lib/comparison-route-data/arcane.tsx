@@ -1,4 +1,3 @@
-import { Bell, CalendarClock, ListChecks, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { ROLE_DESCRIPTION, STABLE_CAPABILITIES } from "../site-config";
 
@@ -34,21 +33,11 @@ RBAC / roles|Yes, built-in and custom roles with OIDC group mapping|${ROLE_DESCR
 Scoped API keys|Yes, per-resource:action permission catalog|Yes, coarse scopes (read, containers:watch, containers:control, containers:update, triggers:test, api-keys:manage, admin)|tie
 `,
   highlightsTable: `
-rotate|Rollback on a Failed Health Check|Drydock watches the container's HEALTHCHECK after an update and can automatically stop, remove, and recreate it from an immutable digest-pinned backup. Arcane restores the old container when the new one fails to create or start. We found no health check gate.
-calendar-clock|Maintenance Windows and Update Hooks|Schedule when auto-updates are allowed to run, and fire a shell command before or after every update with dd.hook.pre and dd.hook.post. Arcane has a pre-deploy hook for Git-synced projects, and we found no maintenance windows.
-shield|SBOM and Signature Checks|Trivy or Grype scanning, an SBOM (SPDX and CycloneDX) for every scanned image and cosign signature verification. Arcane scans with Trivy, can block updates over severity limits and patches OS packages with Copacetic. It publishes an SBOM for its own releases, not for the images it scans.
-list-checks|A Real Approval Queue|Drydock's dedicated Approvals view lets you approve, reject, or defer a pending update with a full audit trail and keyboard shortcuts. Arcane's Updates page only offers apply-now or ignore per item: there's no queue, no defer, no decision log.
-bell|Severity-Aware Notifications|Drydock applies all/major/minor/patch/digest thresholds globally across ${STABLE_CAPABILITIES.triggers} native trigger integrations. Arcane can follow semver tags if you opt in, but we found no major, minor or patch notification threshold. Its notification setup documents around a dozen named providers plus a generic webhook.
-radio|${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated auth per registry: Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. Arcane's registry setup is generic credential matching plus first-class ECR token exchange, not a comparable named list.
+Rollback on a Failed Health Check|Drydock watches the container's HEALTHCHECK after an update and can automatically stop, remove, and recreate it from an immutable digest-pinned backup.
+A Real Approval Queue|Drydock's dedicated Approvals view lets you approve, reject, or defer a pending update with a full audit trail and keyboard shortcuts.
+Severity-Aware Notifications|Drydock applies all/major/minor/patch/digest thresholds globally across ${STABLE_CAPABILITIES.triggers} native trigger integrations. Arcane's notification setup documents around a dozen named providers plus a generic webhook.
+${STABLE_CAPABILITIES.registries} Registry Providers|Dedicated auth per registry: Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
 `,
-  highlightIconMap: {
-    rotate: RotateCcw,
-    "calendar-clock": CalendarClock,
-    shield: Shield,
-    "list-checks": ListChecks,
-    bell: Bell,
-    radio: Radio,
-  },
   metadataTitle: "Arcane vs Drydock: Container Update Comparison",
   metadataDescription:
     "Arcane is a broader management platform with RBAC. Drydock is a focused update watcher with rollback and security scanning.",

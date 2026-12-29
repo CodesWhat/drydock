@@ -19,9 +19,7 @@ for (const [name, path] of pages) {
   });
 }
 
-test("WUD migration instructions fit at 320px and the comparison table scrolls", async ({
-  page,
-}) => {
+test("WUD migration instructions and the comparison table fit at 320px", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   const response = await page.goto("/compare/wud");
   expect(response?.ok()).toBe(true);
@@ -29,11 +27,8 @@ test("WUD migration instructions fit at 320px and the comparison table scrolls",
   expect(await horizontalOverflow(page)).toBe(0);
   const comparison = page.getByRole("region", { name: "Detailed feature comparison" });
   expect(
-    await comparison.evaluate((element) => {
-      element.scrollLeft = element.scrollWidth;
-      return element.scrollLeft;
-    }),
-  ).toBeGreaterThan(0);
+    await comparison.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(0);
 });
 
 test("404 has no horizontal overflow at 375px", async ({ page, diagnostics }) => {

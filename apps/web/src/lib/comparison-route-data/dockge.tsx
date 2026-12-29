@@ -1,4 +1,3 @@
-import { Bell, Eye, Network, Radio, RotateCcw, Shield } from "lucide-react";
 import type { ComparisonRouteRawConfig } from "@/lib/comparison-route-data/types";
 import { STABLE_CAPABILITIES } from "../site-config";
 
@@ -28,21 +27,11 @@ Dark/light theme|Yes|Yes|tie
 License|MIT|MIT|tie
 `,
   highlightsTable: `
-eye|Image Update Detection|Dockge manages compose stacks but doesn't check for image updates. Drydock continuously monitors ${STABLE_CAPABILITIES.registries} registries and notifies you when new versions are available.
-shield|Security Scanning|Trivy vulnerability scanning, SBOM generation, and cosign signature verification before any update is applied. Dockge has no security scanning.
-rotate|Safe Update Pipeline|Dry-run preview, pre-update backup, automatic rollback on health check failure, and maintenance windows. Dockge lets you manually update stacks but has no safety controls.
-bell|${STABLE_CAPABILITIES.triggers} Trigger Integrations|Get notified about available updates via Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, and more. Dockge has no notification system.
-network|Distributed Monitoring|Drydock's lightweight agents connect to remote hosts without requiring a full web service on each machine. Dockge manages remote hosts by running a full Dockge instance on each one.
-radio|${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more. Dockge doesn't query registries at all.
+Security Scanning|Trivy vulnerability scanning, SBOM generation, and cosign signature verification before any update is applied.
+Safe Update Pipeline|Dry-run preview, pre-update backup, automatic rollback on health check failure, and maintenance windows. Dockge lets you manually update stacks but has no safety controls.
+${STABLE_CAPABILITIES.triggers} Trigger Integrations|Get notified about available updates via Slack, Discord, Telegram, Teams, Matrix, SMTP, MQTT, and more.
+${STABLE_CAPABILITIES.registries} Registry Integrations|Dedicated integrations for Docker Hub, GHCR, ECR, GCR, GAR, GitLab, Quay, Harbor, Artifactory, Nexus, and more.
 `,
-  highlightIconMap: {
-    eye: Eye,
-    shield: Shield,
-    rotate: RotateCcw,
-    bell: Bell,
-    network: Network,
-    radio: Radio,
-  },
   metadataTitle: "Dockge Alternative: Drydock vs Dockge",
   metadataDescription:
     "Dockge manages compose stacks. Drydock watches registries and updates images. See how they differ and where they fit together.",
