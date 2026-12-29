@@ -117,16 +117,16 @@ export function invalidateTrivyProvenance(): void {
   currentByProvider.delete('trivy');
 }
 
-/** Take a `trivy version` answer already read for the database status, as loaded under `hint`. */
-export function rememberTrivyProvenance(payload: unknown, hint: string): void {
+/** Take a `trivy version` answer already read for the database status. */
+export function rememberTrivyProvenance(payload: unknown): ScannerProvenance | undefined {
   const provenance = parseTrivyVersionProvenance(payload);
-  if (!provenance) {
-    return;
+  if (provenance) {
+    // Also detaches an older load still running.
+    invalidateTrivyProvenance();
+    trivyEntry = { provenance };
+    recordScannerProvenance(provenance);
   }
-  // Also detaches an older load still running.
-  invalidateTrivyProvenance();
-  trivyEntry = { provenance, hint };
-  recordScannerProvenance(provenance);
+  return provenance;
 }
 
 /**

@@ -1970,6 +1970,22 @@ describe('createDockerScannerBackend reads that never answer', () => {
     expect(pull).not.toHaveBeenCalled();
   });
 
+  test('never pulls a missing image for a run that forbids it', async () => {
+    const { backend, inspect, pull } = createHarness();
+    inspect.mockRejectedValue(Object.assign(new Error('no such image'), { statusCode: 404 }));
+
+    await expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['version'],
+        timeoutMs: 10_000,
+        maxOutputBytes: 1_024,
+        pullMissingImage: false,
+      }),
+    ).rejects.toThrow('no such image');
+    expect(pull).not.toHaveBeenCalled();
+  });
+
   test('reports a killed worker without waiting on the OOM inspect', async () => {
     const { backend } = createHarness({ exitCode: 137, containerInspect: stalled });
 

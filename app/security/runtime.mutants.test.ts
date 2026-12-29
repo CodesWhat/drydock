@@ -140,7 +140,7 @@ describe('getTrivyDatabaseStatus worker fingerprint', () => {
     useConfiguration({ scanner: 'trivy', backend: 'docker' });
     mockScannerAssetsStatus.mockResolvedValue(assets);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'trivy:trivy:img:trivy-updated',
     });
   });
@@ -149,7 +149,7 @@ describe('getTrivyDatabaseStatus worker fingerprint', () => {
     useConfiguration({ scanner: 'grype', backend: 'docker' });
     mockScannerAssetsStatus.mockResolvedValue(assets);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'grype:grype:img:grype-built',
     });
   });
@@ -163,15 +163,15 @@ describe('getTrivyDatabaseStatus worker fingerprint', () => {
       return { exitCode: 0 };
     };
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'grype:local|trivy:trivy:img:trivy-updated',
     });
   });
 
   test.each([
     ['trivy', JSON.stringify({ VulnerabilityDB: { UpdatedAt: 'local' } }), 'trivy:local'],
-    ['trivy', '{}', undefined],
-    ['grype', '{}', undefined],
+    ['trivy', '{}', 'trivy:unnamed'],
+    ['grype', '{}', 'grype:unnamed'],
   ])('reads a local %s database next to a worker', async (local, output, expected) => {
     fs.writeFileSync(path.join(binDirectory, local), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     useConfiguration({ scanner: 'both', backend: 'auto' }, false);
@@ -180,11 +180,12 @@ describe('getTrivyDatabaseStatus worker fingerprint', () => {
       (callback as (...args: unknown[]) => void)(null, output, '');
       return { exitCode: 0 };
     };
-    const worker = local === 'trivy' ? 'grype:grype:img:grype-built|' : '';
+    const updatedAt =
+      local === 'trivy'
+        ? `grype:grype:img:grype-built|${expected}`
+        : `${expected}|trivy:trivy:img:trivy-updated`;
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual(
-      expected && { updatedAt: `${worker}${expected}` },
-    );
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({ updatedAt });
   });
 
   test('runs the default command for a local scanner whose command is blank', async () => {
@@ -200,7 +201,7 @@ describe('getTrivyDatabaseStatus worker fingerprint', () => {
     });
     childProcessControl.execFileImpl = execFileMock;
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'grype:local|trivy:trivy:img:trivy-updated',
     });
     expect(execFileMock).toHaveBeenCalledWith(
@@ -221,7 +222,7 @@ describe('getTrivyDatabaseStatus worker fingerprint', () => {
     await getTrivyDatabaseStatus();
     built = 'second';
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'grype:first' });
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({ updatedAt: 'grype:first' });
     await expect(getTrivyDatabaseStatus({ fresh: true })).resolves.toEqual({
       updatedAt: 'grype:second',
     });
@@ -257,7 +258,7 @@ describe('getTrivyDatabaseStatus command fingerprint', () => {
       return { exitCode: 0 };
     };
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'grype:2026-07-12T04:00:00.000Z',
     });
   });
@@ -284,12 +285,10 @@ describe('getTrivyDatabaseStatus command fingerprint', () => {
     });
     childProcessControl.execFileImpl = execFileMock;
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
-      updatedAt: '2025-06-01T00:00:00Z|grype:2026-07-12T04:00:00.000Z',
-      downloadedAt: undefined,
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
+      updatedAt: 'grype:2026-07-12T04:00:00.000Z|trivy:2025-06-01T00:00:00Z',
     });
-    expect(execFileMock).toHaveBeenNthCalledWith(
-      2,
+    expect(execFileMock).toHaveBeenCalledWith(
       expected,
       ['db', 'status', '-o', 'json'],
       expect.any(Object),

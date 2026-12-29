@@ -33,6 +33,7 @@ import {
   buildScanProvenance,
   invalidateTrivyProvenance,
   recordScannerProvenance,
+  rememberTrivyProvenance,
   resolveTrivyProvenance,
   type ScannerProvenance,
   type ScanProvenance,
@@ -169,8 +170,8 @@ interface ScanImageOptions {
   retryTransient?: boolean;
   /** Trivy DB status the scheduler tracks; a change makes the next scan reload Trivy's provenance. */
   trivyDbUpdatedAt?: string;
-  /** Set by a shared scan: the database status once the scanners are done, read only once. */
-  readDatabasesAfterScan?: () => Promise<string>;
+  /** Set by a shared scan, which knows whether the database moved while Trivy ran. */
+  trivyProvenance?: () => Promise<ScannerProvenance | undefined>;
   signal?: AbortSignal;
   auth?: {
     username?: string;
@@ -549,7 +550,11 @@ export const warmTrivyDatabase = createTrivyDatabaseWarmup({
   getConfiguration: () => {
     const configuration = getSecurityConfiguration();
     return usesLocalCommand('trivy', configuration)
-      ? configuration
+      ? {
+          ...configuration,
+          // `TRIVY_SERVER` counts too, so no local database is downloaded for a server.
+          trivy: { ...configuration.trivy, server: resolveTrivyServer(configuration) },
+        }
       : { ...configuration, enabled: false };
   },
   timeoutMs: TRIVY_DB_WARMUP_TIMEOUT_MS,
@@ -1212,6 +1217,10 @@ type ProviderScanResult = {
 };
 
 async function warmTrivyWorker(configuration: SecurityConfiguration): Promise<void> {
+  // The server owns the database. The scan's own worker run pulls the image if it is missing.
+  if (resolveTrivyServer(configuration)) {
+    return;
+  }
   if (isBundledTrivyMigration(configuration)) {
     noteBundledTrivyRemoval();
   }
@@ -1844,13 +1853,11 @@ export async function scanImageForVulnerabilities(
   const trivyResult = providerResults.find(
     (result) => result.provider === 'trivy' && !result.error,
   );
-  if (trivyResult) {
-    const databases = await options.readDatabasesAfterScan?.();
-    trivyResult.provenance = await resolveTrivyProvenance(
-      () => loadTrivyVersionPayload(),
-      // An empty answer matches no earlier load, so the version is asked again.
-      databases ?? options.trivyDbUpdatedAt,
-    );
+  // A Trivy server scans against its own database, not the local one.
+  if (trivyResult && !resolveTrivyServer(configuration)) {
+    trivyResult.provenance = await (options.trivyProvenance
+      ? options.trivyProvenance()
+      : resolveTrivyProvenance(() => loadTrivyVersionPayload(), options.trivyDbUpdatedAt));
   }
   const errors = providerResults
     .filter((result) => result.error)
@@ -2042,13 +2049,6 @@ interface ErrorRetryFloorEntry {
   scannerFingerprint: string;
 }
 
-interface ScanDatabaseIdentity {
-  /** How the scan runs and which databases it reads. */
-  key: string;
-  /** `setup`: this setup can never name its database. `now`: it can't be read at the moment. */
-  unidentified?: 'setup' | 'now';
-}
-
 const errorRetryFloor = new Map<string, ErrorRetryFloorEntry>();
 
 /** @internal — test-only reset */
@@ -2076,8 +2076,6 @@ const digestScanCache = new Map<string, DigestScanCacheEntry>();
 const digestScansInFlight = new Map<string, DigestScanInFlightEntry>();
 /** The latest started scan of each cache key, the only one allowed to store its outcome. */
 const latestDigestScans = new Map<string, DigestScanInFlightEntry>();
-/** Setups that have named a database, so an empty answer from one is a failed read. */
-const setupsWithDatabase = new Set<string>();
 
 function waitForDigestScan(
   entry: DigestScanInFlightEntry,
@@ -2127,21 +2125,21 @@ function waitForDigestScan(
 function setDigestScanCacheEntry(
   digest: string,
   scanResult: ContainerSecurityScan,
-  identity: ScanDatabaseIdentity,
+  scannerFingerprint: string,
 ): void {
   // Stryker disable next-line ConditionalExpression: deleting an absent key is a no-op
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
-  // A scanner failed, or nothing says which database took this verdict: it must never answer
-  // for a later scan, and neither may the one before it.
-  if (scanResult.error || identity.unidentified === 'now') {
+  // A scanner failed, or a database can't be read right now: the verdict must never answer for
+  // a later scan, and neither may the one before it.
+  if (scanResult.error || !scannerFingerprint) {
     return;
   }
   digestScanCache.set(digest, {
     digest,
     scanResult,
-    scannerFingerprint: identity.key,
+    scannerFingerprint,
     cachedAt: Date.now(),
   });
 
@@ -2158,7 +2156,6 @@ function markDigestScanCacheEntryAsRecentlyUsed(digest: string, entry: DigestSca
 
 export function clearDigestScanCache(): void {
   digestScanCache.clear();
-  setupsWithDatabase.clear();
 }
 
 export function getDigestScanCacheSize(): number {
@@ -2173,28 +2170,21 @@ export function updateDigestScanCache(
   setDigestScanCacheEntry(
     digest,
     { ...scanResult, imageDigest: digest },
-    identifyScanDatabases(assetUpdatedAt),
+    assetUpdatedAt && getScannerFingerprint(assetUpdatedAt),
   );
 }
 
-/** `databases` is the database status read for the current setup, empty when there is none. */
-function identifyScanDatabases(databases: string): ScanDatabaseIdentity {
+/** How a scan runs and which databases it reads; `databases` is the status read for it. */
+function getScannerFingerprint(databases: string): string {
   const configuration = getSecurityConfiguration();
-  const providers = getScanProviders(configuration.scanner);
-  const executions = providers.map((provider) => resolveProviderExecution(provider, configuration));
-  const server = providers.includes('trivy') ? resolveTrivyServer(configuration) : '';
-  const setup = [configuration.scanner, configuration.backend, ...executions, server].join(':');
-  const key = `${setup}:${databases}`;
-  if (databases === '') {
-    // A worker and a command that has answered before both normally name one.
-    const never = !executions.includes('worker') && !setupsWithDatabase.has(setup);
-    return { key, unidentified: never ? 'setup' : 'now' };
-  }
-  if (server) {
-    return { key, unidentified: 'setup' };
-  }
-  setupsWithDatabase.add(setup);
-  return { key };
+  const executions = getScanProviders(configuration.scanner).map((provider) =>
+    resolveProviderExecution(provider, configuration),
+  );
+  return [configuration.scanner, configuration.backend, ...executions, databases].join(':');
+}
+
+function findTrivyDatabase(databases: string): string | undefined {
+  return databases.split('|').find((part) => part.startsWith('trivy:'));
 }
 
 /**
@@ -2227,11 +2217,11 @@ export async function scanImageWithDedup(
   const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
   const reuseCachedResult = options.reuseCachedResult !== false;
   const databases = options.trivyDbUpdatedAt || '';
-  const identity = identifyScanDatabases(databases);
-  const scannerFingerprint = identity.key;
-  // The update gate takes no cached verdict unless every database behind it is named.
-  const refused = options.requireIdentifiedDatabase && identity.unidentified;
-  const cached = reuseCachedResult && !refused ? digestScanCache.get(key) : undefined;
+  const scannerFingerprint = getScannerFingerprint(databases);
+  // The update gate takes no cached verdict unless every database behind it is named. A status
+  // that can't be read stores nothing, so no caller finds one under it.
+  const unnamed = options.requireIdentifiedDatabase && databases.includes(':unnamed');
+  const cached = reuseCachedResult && !unnamed ? digestScanCache.get(key) : undefined;
 
   // A real digest only serves a scan that was taken by that digest. A tag scan cached under
   // it (a bulk or on-demand scan of the mutable tag) would otherwise come back stamped as the
@@ -2286,12 +2276,10 @@ export async function scanImageWithDedup(
   }
 
   // One read after the scan serves both Trivy's provenance and the check below.
-  let databasesAfterScan: Promise<string> | undefined;
-  const readDatabasesAfterScan = () => {
-    databasesAfterScan ??= getTrivyDatabaseStatus({ afterScan: true }).then(
-      (status) => status?.updatedAt || '',
-    );
-    return databasesAfterScan;
+  let statusAfterScan: ReturnType<typeof getTrivyDatabaseStatus> | undefined;
+  const readStatusAfterScan = () => {
+    statusAfterScan ??= getTrivyDatabaseStatus({ fresh: true });
+    return statusAfterScan;
   };
 
   const controller = new AbortController();
@@ -2303,7 +2291,18 @@ export async function scanImageWithDedup(
   };
   const providerOptions: ScanImageOptions = {
     ...options,
-    ...(databases ? { readDatabasesAfterScan } : {}),
+    // The read after the scan is the current database, but only one that did not move during
+    // the scan is known to be the one Trivy used.
+    trivyProvenance: async () => {
+      const after = databases ? await readStatusAfterScan() : undefined;
+      if (!after) {
+        return undefined;
+      }
+      const current = rememberTrivyProvenance(after.trivyVersion);
+      return findTrivyDatabase(after.updatedAt) === findTrivyDatabase(databases)
+        ? current
+        : undefined;
+    },
     signal: controller.signal,
     get retryTransient() {
       return entry.retryTransient;
@@ -2320,16 +2319,19 @@ export async function scanImageWithDedup(
     const scanResult = { ...rawScanResult, imageDigest: options.digest };
     // Trivy or a warm-up may have replaced a database during the scan.
     const finished =
-      databases && !scanResult.error
-        ? identifyScanDatabases(await readDatabasesAfterScan())
-        : identifyScanDatabases(databases);
-    const storable = latestDigestScans.get(key) === entry && finished.key === scannerFingerprint;
+      databases && !scanResult.error ? (await readStatusAfterScan())?.updatedAt || '' : databases;
+    const storable =
+      !controller.signal.aborted &&
+      latestDigestScans.get(key) === entry &&
+      getScannerFingerprint(finished) === scannerFingerprint;
 
     if (scanResult.status === 'blocked' && (scanResult.error || !storable)) {
-      // Not kept, but no older pass may outlive it.
-      digestScanCache.delete(key);
+      // Not kept, but no older pass may outlive it. A newer blocked verdict stays.
+      if (digestScanCache.get(key)?.scanResult.status === 'passed') {
+        digestScanCache.delete(key);
+      }
     } else if (!storable) {
-      // A later scan of this image owns the entry, or the database moved under this one.
+      // Nobody waits for this scan, a later one owns the entry, or the database moved.
     } else if (scanResult.status === 'error') {
       // Record the error so we can enforce the retry floor on subsequent calls.
       // Do not cache the error in the main cache — a later successful scan
@@ -2342,7 +2344,7 @@ export async function scanImageWithDedup(
     } else {
       // Clear any previous error floor entry and store the successful result.
       errorRetryFloor.delete(key);
-      setDigestScanCacheEntry(key, scanResult, identity);
+      setDigestScanCacheEntry(key, scanResult, databases && scannerFingerprint);
     }
 
     return { scanResult, fromCache: false };

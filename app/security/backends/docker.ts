@@ -80,6 +80,8 @@ interface DockerScannerInputVolume {
 export interface DockerScannerRunOptions {
   image: string;
   args: string[];
+  /** `false` fails the run on a missing image instead of pulling it. */
+  pullMissingImage?: boolean;
   env?: Record<string, string>;
   inputVolume?: DockerScannerInputVolume;
   timeoutMs: number;
@@ -760,6 +762,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     image: string,
     auth: DockerScannerRegistryAuth | undefined,
     timeoutMs: number,
+    pullMissingImage = true,
   ): Promise<void> {
     try {
       // Only a missing image is pulled. A stalled inspect rejects as a 504.
@@ -770,7 +773,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
         Math.min(DOCKER_READ_TIMEOUT_MS, timeoutMs),
       );
     } catch (error: unknown) {
-      if ((error as { statusCode?: unknown })?.statusCode !== 404) {
+      if ((error as { statusCode?: unknown })?.statusCode !== 404 || !pullMissingImage) {
         throw error;
       }
       await pullImage(image, auth, timeoutMs);
@@ -792,7 +795,12 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     const cancellation = waitForAbort(runOptions.signal);
     try {
       await Promise.race([
-        ensureImage(runOptions.image, runOptions.auth, runOptions.timeoutMs),
+        ensureImage(
+          runOptions.image,
+          runOptions.auth,
+          runOptions.timeoutMs,
+          runOptions.pullMissingImage,
+        ),
         preparationTimeout.promise,
         cancellation.promise,
       ]);

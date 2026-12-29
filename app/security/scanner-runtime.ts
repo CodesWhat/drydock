@@ -28,6 +28,7 @@ type ScannerBackend = {
     env?: Record<string, string>;
     timeoutMs: number;
     maxOutputBytes: number;
+    pullMissingImage?: boolean;
     signal?: AbortSignal;
   }): Promise<{ stdout: string }>;
   stageInput(options: {
@@ -83,6 +84,8 @@ export interface ScannerWorkerInvocation {
    */
   inputScanId?: string;
   env?: NodeJS.ProcessEnv | Record<string, string>;
+  /** `false` fails the run on a missing image instead of pulling it. */
+  pullMissingImage?: boolean;
   timeoutMs: number;
   maxOutputBytes: number;
   signal?: AbortSignal;
@@ -254,6 +257,7 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
       ),
       timeoutMs: invocation.timeoutMs,
       maxOutputBytes: invocation.maxOutputBytes,
+      pullMissingImage: invocation.pullMissingImage,
       signal: invocation.signal,
     });
     return result.stdout;

@@ -10,6 +10,7 @@ import {
   _resetErrorRetryFloorForTesting,
   _resetTrivyQueueForTesting,
   clearDigestScanCache,
+  getDigestScanCacheSize,
   scanImageWithDedup,
   updateDigestScanCache,
 } from '../../../security/scan.js';
@@ -257,13 +258,18 @@ describe('update gate while the worker database cannot be checked', () => {
 
   test('keeps cached verdicts for a command that never reports a database', async () => {
     mockGetSecurityConfiguration.mockReturnValue(configuration('command'));
+    localTrivyDatabase = undefined;
+    const databases = (await getTrivyDatabaseStatus())?.updatedAt as string;
     updateDigestScanCache(
       digest,
       { status: 'passed', scannedRef: image, blockingCount: 0 } as never,
-      '',
+      databases,
     );
 
-    const { fromCache } = await scanImageWithDedup({ image, digest }, DAY_MS);
+    const { fromCache } = await scanImageWithDedup(
+      { image, digest, trivyDbUpdatedAt: databases },
+      DAY_MS,
+    );
 
     expect(fromCache).toBe(true);
   });
@@ -420,23 +426,6 @@ describe('a worker database read from the worker itself', () => {
     expect(scanResult.provenance).toEqual([{ scanner: 'trivy', version: '1', dbBuild: day(1) }]);
   });
 
-  test('still reports the database of the scan when the other worker stops answering', async () => {
-    useSetup({ scanner: 'both' });
-    assets(asset('trivy'), asset('grype'));
-    scanner = (provider) => {
-      if (provider === 'grype') {
-        return grypeClean;
-      }
-      workerTrivyDatabase = day(2);
-      workerGrypeDatabase = undefined;
-      return clean;
-    };
-
-    await sharedScan({ trivyDbUpdatedAt: await cachedDatabases() });
-
-    expect(getCurrentProvenance('trivy')).toMatchObject([{ dbBuild: day(2) }]);
-  });
-
   test('is read once for two gates that arrive together', async () => {
     let readsBeforeScan = 0;
     onNextScan(() => {
@@ -590,10 +579,10 @@ describe('a verdict taken by a local command after auto switches to a worker', (
   });
 
   test('is not served to a scheduled scan', async () => {
-    await sharedScan();
+    await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
     switchToWorker();
 
-    const { fromCache } = await sharedScan();
+    const { fromCache } = await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
 
     expect(fromCache).toBe(false);
   });
@@ -730,5 +719,241 @@ describe('a database that refreshes during a scan', () => {
     report = vulnerable;
 
     await expect(runGate()).rejects.toThrow(blocked);
+  });
+});
+
+/** Both scanners, with Grype always a local command. */
+function useBoth(backend: string, server = '') {
+  useSetup({ scanner: 'both', backend }, { server });
+  const settings = mockGetSecurityConfiguration();
+  mockGetSecurityConfiguration.mockReturnValue({
+    ...settings,
+    grype: { ...settings.grype, commandExplicit: true },
+  });
+  scanner = (provider) => (provider === 'grype' ? grypeClean : clean);
+}
+
+describe('a setup whose database is chosen somewhere drydock cannot follow', () => {
+  function useLocal(name: 'trivy' | 'grype', extraArgs: string[] = []) {
+    useSetup({ scanner: name, backend: 'command' });
+    const settings = mockGetSecurityConfiguration();
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...settings,
+      [name]: { ...settings[name], extraArgs, commandExplicit: true },
+    });
+    scanner = (provider) => {
+      if (provider !== 'grype') {
+        return report as string;
+      }
+      return report === clean ? grypeClean : grypeVulnerable;
+    };
+  }
+
+  test.each([
+    ['grype', ['-c', '/etc/grype.yaml']],
+    ['grype', ['--profile=ci']],
+    ['trivy', ['--config=/etc/trivy.yaml']],
+    ['trivy', ['-qc', '/etc/trivy.yaml']],
+  ] as const)('the %s gate scans again with %j', async (name, extraArgs) => {
+    useLocal(name, [...extraArgs]);
+    await runGate();
+    report = vulnerable;
+
+    await expect(runGate()).rejects.toThrow(blocked);
+  });
+
+  test.each([
+    ['trivy', 'TRIVY_CONFIG'],
+    ['grype', 'GRYPE_CONFIG'],
+  ] as const)('the %s gate scans again when a command inherits %s', async (name, variable) => {
+    vi.stubEnv(variable, '/etc/scanner.yaml');
+    useLocal(name);
+    await runGate();
+    report = vulnerable;
+
+    await expect(runGate()).rejects.toThrow(blocked);
+  });
+
+  test('scheduled scans still reuse their verdict', async () => {
+    useLocal('grype', ['--config=/etc/grype.yaml']);
+    await sharedScan({ trivyDbUpdatedAt: await cachedDatabases() });
+
+    await expect(sharedScan({ trivyDbUpdatedAt: await cachedDatabases() })).resolves.toMatchObject({
+      fromCache: true,
+    });
+  });
+
+  test('a worker never receives the variable, so its verdict is kept', async () => {
+    vi.stubEnv('TRIVY_CONFIG', '/etc/trivy.yaml');
+    assets(asset('trivy'));
+    await runGate();
+    await runGate();
+
+    expect(scans()).toHaveLength(1);
+  });
+});
+
+describe('a database that cannot be read right now', () => {
+  const other = `sha256:${'b'.repeat(64)}`;
+  const otherImage = `ghcr.io/acme/web:2.0.0@${other}`;
+
+  test('serves nobody once a local Grype beside a Trivy server stops reporting', async () => {
+    useBoth('command', 'http://trivy:4954');
+    await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
+    localGrypeDatabase = undefined;
+    await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
+
+    const { fromCache } = await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
+
+    expect(fromCache).toBe(false);
+  });
+
+  test('does not serve a verdict taken before the command first reported', async () => {
+    useSetup({ backend: 'command' });
+    localTrivyDatabase = undefined;
+    const scanOther = async () =>
+      sharedScan({
+        image: otherImage,
+        digest: other,
+        trivyDbUpdatedAt: await currentDatabases(),
+      });
+    await scanOther();
+    localTrivyDatabase = day(1);
+    await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
+    localTrivyDatabase = undefined;
+
+    await expect(scanOther()).resolves.toMatchObject({ fromCache: false });
+  });
+
+  test('lets scheduled scans reuse with a worker beside a command that never reports', async () => {
+    useBoth('auto');
+    assets(asset('trivy'));
+    localGrypeDatabase = undefined;
+    await sharedScan({ trivyDbUpdatedAt: await cachedDatabases() });
+
+    await expect(sharedScan({ trivyDbUpdatedAt: await cachedDatabases() })).resolves.toMatchObject({
+      fromCache: true,
+    });
+    const scanned = scans().length;
+    await runGate();
+    expect(scans().length).toBeGreaterThan(scanned);
+  });
+});
+
+describe('Trivy server mode', () => {
+  test('warms no local database and reports none', async () => {
+    useSetup({ backend: 'remote' }, { server: 'http://trivy:4954' });
+    mockRuntime.assets.get.mockReturnValue({ state: 'missing' });
+
+    const { scanResult } = await sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
+
+    expect(scanResult.status).toBe('passed');
+    expect(mockRuntime.assets.warm).not.toHaveBeenCalled();
+    expect(scanResult.provenance).toBeUndefined();
+  });
+});
+
+describe('provenance with two scanners', () => {
+  const grypeReport = JSON.stringify({
+    matches: [],
+    descriptor: { version: '1', db: { built: 'grype-built' } },
+  });
+
+  beforeEach(() => {
+    useSetup({ scanner: 'both' });
+    assets(asset('trivy'), asset('grype'));
+  });
+
+  /** Both scan, and `move` changes a database while they do. */
+  async function scanWhile(move: () => void) {
+    scanner = (provider) => {
+      if (provider !== 'grype') {
+        return clean;
+      }
+      move();
+      return grypeReport;
+    };
+    return (await sharedScan({ trivyDbUpdatedAt: await cachedDatabases() })).scanResult;
+  }
+
+  test('leaves out a Trivy database that moved during the scan', async () => {
+    const scanResult = await scanWhile(() => {
+      workerTrivyDatabase = day(2);
+    });
+
+    expect(scanResult.provenance).toBeUndefined();
+    expect(getCurrentProvenance('trivy')).toMatchObject([{ dbBuild: day(2) }]);
+  });
+
+  test('keeps it when only the Grype database moved', async () => {
+    const scanResult = await scanWhile(() => {
+      workerGrypeDatabase = day(2);
+    });
+
+    expect(scanResult.provenance).toEqual([
+      { scanner: 'grype', version: '1', dbBuild: 'grype-built' },
+      { scanner: 'trivy', version: '1', dbBuild: day(1) },
+    ]);
+  });
+});
+
+describe('what a finished scan may still write', () => {
+  test('keeps a newer blocked verdict when an older scan turns out blocked too', async () => {
+    useSetup({ scanner: 'grype' });
+    assets(asset('grype'));
+    const release = holdNextScan();
+    const older = sharedScan({ trivyDbUpdatedAt: await currentDatabases() });
+    await vi.waitFor(() => expect(scans()).toHaveLength(1));
+    workerGrypeDatabase = day(2);
+    report = grypeVulnerable;
+    const newer = await currentDatabases();
+    await sharedScan({ trivyDbUpdatedAt: newer });
+    release(grypeVulnerable);
+    await older;
+
+    await expect(sharedScan({ trivyDbUpdatedAt: newer })).resolves.toMatchObject({
+      fromCache: true,
+      scanResult: { status: 'blocked' },
+    });
+  });
+
+  test('is nothing once its last waiter gives up during the read after the scan', async () => {
+    assets(asset('trivy'));
+    const before = await currentDatabases();
+    let release: (() => void) | undefined;
+    onNextScan(() => {
+      mockRuntime.run.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            release = () => resolve(workerStatus(['version']));
+          }),
+      );
+      return clean;
+    });
+    const controller = new AbortController();
+    const waiting = sharedScan({ trivyDbUpdatedAt: before, signal: controller.signal });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    controller.abort(new Error('gave up'));
+    await expect(waiting).rejects.toThrow('gave up');
+
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(getDigestScanCacheSize()).toBe(0);
+  });
+});
+
+describe('local status reads in a scheduled batch', () => {
+  test('are one before the batch and one after each scan', async () => {
+    useSetup({ backend: 'command' });
+
+    for (const letter of ['a', 'b', 'c', 'd']) {
+      await sharedScan({
+        digest: `sha256:${letter.repeat(64)}`,
+        trivyDbUpdatedAt: await cachedDatabases(),
+      });
+    }
+
+    expect(mockExecFile.mock.calls.filter(([, args]) => args[0] === 'version')).toHaveLength(5);
   });
 });

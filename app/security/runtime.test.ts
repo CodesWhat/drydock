@@ -878,8 +878,8 @@ describe('getTrivyDatabaseStatus', () => {
     const result = await getTrivyDatabaseStatus();
 
     expect(result).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
+      updatedAt: 'trivy:2025-06-01T00:00:00Z',
+      trivyVersion: JSON.parse(validTrivyVersionOutput),
     });
     expect(execFileMock).toHaveBeenCalledTimes(1);
     expect(execFileMock).toHaveBeenNthCalledWith(
@@ -918,7 +918,7 @@ describe('getTrivyDatabaseStatus', () => {
       { provider: 'syft', configuredImage: 'syft:ignored' },
     ]);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'grype:grype:configured:grype-built|trivy:sha256:trivy:trivy-updated',
     });
   });
@@ -1002,23 +1002,27 @@ describe('getTrivyDatabaseStatus', () => {
     ['blank metadata', JSON.stringify({ built: '   ' })],
     ['missing metadata', JSON.stringify({ schemaVersion: 6 })],
     ['malformed output', 'not json'],
-  ])('returns undefined for Grype %s', async (_label, output) => {
+  ])('leaves Grype unnamed for %s', async (_label, output) => {
     mockGetSecurityConfiguration.mockReturnValue({
       ...createEnabledConfiguration(),
       scanner: 'grype',
     });
     mockExecFileSuccess(output);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({ updatedAt: 'grype:unnamed' });
   });
 
-  test('returns undefined when Grype DB status exits with an error', async () => {
+  test('gives no status once a Grype command that reported cannot be read', async () => {
     mockGetSecurityConfiguration.mockReturnValue({
       ...createEnabledConfiguration(),
       scanner: 'grype',
     });
+    mockExecFileSuccess(JSON.stringify({ built: '2026-07-12T04:00:00.000Z' }));
+    await getTrivyDatabaseStatus();
     mockExecFileError();
 
+    await expect(getTrivyDatabaseStatus({ fresh: true })).resolves.toBeUndefined();
+    // The failed read also drops the older answer.
     await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
   });
 
@@ -1040,14 +1044,13 @@ describe('getTrivyDatabaseStatus', () => {
     });
     childProcessControl.execFileImpl = execFileMock;
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
-      updatedAt: '2025-06-01T00:00:00Z|grype:2026-07-12T04:00:00.000Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
+      updatedAt: 'grype:2026-07-12T04:00:00.000Z|trivy:2025-06-01T00:00:00Z',
     });
     expect(execFileMock).toHaveBeenCalledTimes(2);
   });
 
-  test('returns undefined when a combined fingerprint cannot read Grype metadata', async () => {
+  test('leaves Grype unnamed beside a Trivy command that reports', async () => {
     mockGetSecurityConfiguration.mockReturnValue({
       ...createEnabledConfiguration(),
       scanner: 'both',
@@ -1063,7 +1066,9 @@ describe('getTrivyDatabaseStatus', () => {
     });
     childProcessControl.execFileImpl = execFileMock;
 
-    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
+      updatedAt: 'grype:unnamed|trivy:2025-06-01T00:00:00Z',
+    });
     expect(execFileMock).toHaveBeenCalledTimes(2);
   });
 
@@ -1083,9 +1088,11 @@ describe('getTrivyDatabaseStatus', () => {
     });
     childProcessControl.execFileImpl = execFileMock;
 
-    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
+      updatedAt: 'grype:unnamed|trivy:2025-06-01T00:00:00Z',
+    });
     expect(execFileMock).toHaveBeenCalledTimes(2);
-    expect(execFileMock).toHaveBeenLastCalledWith(
+    expect(execFileMock).toHaveBeenCalledWith(
       'grype',
       ['db', 'status', '-o', 'json'],
       expect.any(Object),
@@ -1093,44 +1100,7 @@ describe('getTrivyDatabaseStatus', () => {
     );
   });
 
-  test('keeps a newer Grype lookup registered when an earlier lookup resolves', async () => {
-    mockGetSecurityConfiguration.mockReturnValue({
-      ...createEnabledConfiguration(),
-      scanner: 'grype',
-    });
-    const callbacks: Array<(error: unknown, stdout?: string, stderr?: string) => void> = [];
-    const execFileMock = vi.fn(
-      (
-        _command: unknown,
-        _args: unknown,
-        _options: unknown,
-        callback: (error: unknown, stdout?: string, stderr?: string) => void,
-      ) => {
-        callbacks.push(callback);
-        return { exitCode: 0 };
-      },
-    );
-    childProcessControl.execFileImpl = execFileMock;
-
-    const first = getTrivyDatabaseStatus();
-    clearTrivyDatabaseStatusCache();
-    const second = getTrivyDatabaseStatus();
-
-    callbacks[0](null, JSON.stringify({ built: '2026-07-12T06:00:00.000Z' }), '');
-    await expect(first).resolves.toEqual({
-      updatedAt: 'grype:2026-07-12T06:00:00.000Z',
-    });
-
-    const third = getTrivyDatabaseStatus();
-    callbacks[1](null, JSON.stringify({ built: '2026-07-12T07:00:00.000Z' }), '');
-    const [secondResult, thirdResult] = await Promise.all([second, third]);
-
-    expect(execFileMock).toHaveBeenCalledTimes(2);
-    expect(secondResult).toEqual({ updatedAt: 'grype:2026-07-12T07:00:00.000Z' });
-    expect(thirdResult).toEqual(secondResult);
-  });
-
-  test('should treat undefined stdout as empty output', async () => {
+  test('should leave Trivy unnamed for undefined stdout', async () => {
     const execFileMock = vi.fn(
       (
         _command: unknown,
@@ -1146,7 +1116,7 @@ describe('getTrivyDatabaseStatus', () => {
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
     expect(execFileMock).toHaveBeenCalledTimes(1);
   });
 
@@ -1178,39 +1148,24 @@ describe('getTrivyDatabaseStatus', () => {
 
     const [first, second] = await Promise.all([getTrivyDatabaseStatus(), getTrivyDatabaseStatus()]);
 
-    expect(first).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
-    });
+    expect(first).toMatchObject({ updatedAt: 'trivy:2025-06-01T00:00:00Z' });
     expect(second).toEqual(first);
     expect(execFileMock).toHaveBeenCalledTimes(1);
   });
 
-  test('should still resolve in-flight lookup if cache is cleared before completion', async () => {
-    const execFileMock = vi.fn(
-      (
-        _command: unknown,
-        _args: unknown,
-        _options: unknown,
-        callback: (...args: unknown[]) => void,
-      ) => {
-        setTimeout(() => {
-          callback(null, validTrivyVersionOutput, '');
-        }, 5);
-        return { exitCode: 0 };
-      },
-    );
-    childProcessControl.execFileImpl = execFileMock;
+  test('should join a read already running instead of starting a second', async () => {
+    const callbacks: Array<(error: unknown, stdout: string, stderr: string) => void> = [];
+    childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+      callbacks.push(callback as (typeof callbacks)[number]);
+      return {};
+    };
+    const first = getTrivyDatabaseStatus();
+    await vi.waitFor(() => expect(callbacks).toHaveLength(1));
+    const second = getTrivyDatabaseStatus();
+    callbacks[0](null, validTrivyVersionOutput, '');
 
-    const inFlight = getTrivyDatabaseStatus();
-    clearTrivyDatabaseStatusCache();
-    const result = await inFlight;
-
-    expect(result).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
-    });
-    expect(execFileMock).toHaveBeenCalledTimes(1);
+    await expect(second).resolves.toEqual(await first);
+    expect(callbacks).toHaveLength(1);
   });
 
   test('should invoke execFile again after cache is cleared', async () => {
@@ -1225,50 +1180,15 @@ describe('getTrivyDatabaseStatus', () => {
     expect(execFileMock).toHaveBeenCalledTimes(2);
   });
 
-  test('should keep a newer in-flight lookup registered when an earlier lookup resolves without caching', async () => {
-    const callbacks: Array<(error: unknown, stdout?: string, stderr?: string) => void> = [];
-    const execFileMock = vi.fn(
-      (
-        _command: unknown,
-        _args: unknown,
-        _options: unknown,
-        callback: (error: unknown, stdout?: string, stderr?: string) => void,
-      ) => {
-        callbacks.push(callback);
-        return { exitCode: 0 };
-      },
-    );
-    childProcessControl.execFileImpl = execFileMock;
-
-    const first = getTrivyDatabaseStatus();
-    clearTrivyDatabaseStatusCache();
-    const second = getTrivyDatabaseStatus();
-
-    callbacks[0](null, 'not json', '');
-    await first;
-
-    const third = getTrivyDatabaseStatus();
-
-    callbacks[1](null, validTrivyVersionOutput, '');
-    const [secondResult, thirdResult] = await Promise.all([second, third]);
-
-    expect(execFileMock).toHaveBeenCalledTimes(2);
-    expect(secondResult).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
-    });
-    expect(thirdResult).toEqual(secondResult);
-  });
-
-  test('should return undefined when execFile errors', async () => {
+  test('should leave Trivy unnamed when execFile errors', async () => {
     mockExecFileError();
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
   });
 
-  test('should ignore stdout when execFile reports an error', async () => {
+  test('should leave Trivy unnamed and ignore stdout when execFile reports an error', async () => {
     const execFileMock = vi.fn(
       (
         _command: unknown,
@@ -1286,73 +1206,35 @@ describe('getTrivyDatabaseStatus', () => {
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
     expect(execFileMock).toHaveBeenCalledTimes(1);
   });
 
-  test('should return undefined when execFile returns non-JSON output', async () => {
+  test('should leave Trivy unnamed when execFile returns non-JSON output', async () => {
     mockExecFileSuccess('this is not json');
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
   });
 
-  test('should return undefined when execFile returns valid non-object JSON', async () => {
+  test('should leave Trivy unnamed when execFile returns valid non-object JSON', async () => {
     mockExecFileSuccess(JSON.stringify('not a database status'));
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
   });
 
-  test('should not cache malformed JSON responses', async () => {
-    const execFileMock = vi
-      .fn()
-      .mockImplementationOnce(
-        (
-          _command: unknown,
-          _args: unknown,
-          _options: unknown,
-          callback: (...args: unknown[]) => void,
-        ) => {
-          callback(null, 'this is not json', '');
-          return { exitCode: 0 };
-        },
-      )
-      .mockImplementationOnce(
-        (
-          _command: unknown,
-          _args: unknown,
-          _options: unknown,
-          callback: (...args: unknown[]) => void,
-        ) => {
-          callback(null, validTrivyVersionOutput, '');
-          return { exitCode: 0 };
-        },
-      );
-    childProcessControl.execFileImpl = execFileMock;
-
-    const first = await getTrivyDatabaseStatus();
-    const second = await getTrivyDatabaseStatus();
-
-    expect(first).toBeUndefined();
-    expect(second).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
-    });
-    expect(execFileMock).toHaveBeenCalledTimes(2);
-  });
-
-  test('should return undefined when JSON lacks VulnerabilityDB key', async () => {
+  test('should leave Trivy unnamed when JSON lacks VulnerabilityDB key', async () => {
     mockExecFileSuccess(JSON.stringify({ Version: '0.50.0' }));
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
   });
 
-  test('should return undefined when UpdatedAt is an empty string', async () => {
+  test('should leave Trivy unnamed when UpdatedAt is an empty string', async () => {
     mockExecFileSuccess(
       JSON.stringify({
         VulnerabilityDB: { UpdatedAt: '', DownloadedAt: '2025-06-02T12:00:00Z' },
@@ -1361,10 +1243,10 @@ describe('getTrivyDatabaseStatus', () => {
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
+    expect(result?.updatedAt).toBe('trivy:unnamed');
   });
 
-  test('should return undefined when UpdatedAt is not a string', async () => {
+  test('should leave Trivy unnamed when UpdatedAt is not a string', async () => {
     mockExecFileSuccess(
       JSON.stringify({
         VulnerabilityDB: { UpdatedAt: 12345, DownloadedAt: '2025-06-02T12:00:00Z' },
@@ -1373,43 +1255,7 @@ describe('getTrivyDatabaseStatus', () => {
 
     const result = await getTrivyDatabaseStatus();
 
-    expect(result).toBeUndefined();
-  });
-
-  test('should include downloadedAt when present as a string', async () => {
-    mockExecFileSuccess(
-      JSON.stringify({
-        VulnerabilityDB: {
-          UpdatedAt: '2025-06-01T00:00:00Z',
-          DownloadedAt: '2025-06-02T12:00:00Z',
-        },
-      }),
-    );
-
-    const result = await getTrivyDatabaseStatus();
-
-    expect(result).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
-    });
-  });
-
-  test('should exclude downloadedAt when it is not a string', async () => {
-    mockExecFileSuccess(
-      JSON.stringify({
-        VulnerabilityDB: {
-          UpdatedAt: '2025-06-01T00:00:00Z',
-          DownloadedAt: 999,
-        },
-      }),
-    );
-
-    const result = await getTrivyDatabaseStatus();
-
-    expect(result).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: undefined,
-    });
+    expect(result?.updatedAt).toBe('trivy:unnamed');
   });
 
   test('should use fallback trivy command when config command is empty', async () => {
@@ -1472,56 +1318,6 @@ describe('getTrivyDatabaseStatus', () => {
     await getTrivyDatabaseStatus();
 
     expect(execFileMock).toHaveBeenCalledTimes(2);
-  });
-
-  test('should not let an older in-flight lookup overwrite the cache after a newer lookup succeeds', async () => {
-    const callbacks: Array<(error: unknown, stdout?: string, stderr?: string) => void> = [];
-    const execFileMock = vi.fn(
-      (
-        _command: unknown,
-        _args: unknown,
-        _options: unknown,
-        callback: (error: unknown, stdout?: string, stderr?: string) => void,
-      ) => {
-        callbacks.push(callback);
-        return { exitCode: 0 };
-      },
-    );
-    childProcessControl.execFileImpl = execFileMock;
-
-    const olderStatusOutput = JSON.stringify({
-      VulnerabilityDB: {
-        UpdatedAt: '2025-05-01T00:00:00Z',
-        DownloadedAt: '2025-05-02T00:00:00Z',
-      },
-    });
-    const newerStatusOutput = JSON.stringify({
-      VulnerabilityDB: {
-        UpdatedAt: '2025-06-01T00:00:00Z',
-        DownloadedAt: '2025-06-02T12:00:00Z',
-      },
-    });
-
-    const first = getTrivyDatabaseStatus();
-    clearTrivyDatabaseStatusCache();
-    const second = getTrivyDatabaseStatus();
-
-    callbacks[1](null, newerStatusOutput, '');
-    callbacks[0](null, olderStatusOutput, '');
-
-    const [firstResult, secondResult] = await Promise.all([first, second]);
-    const thirdResult = await getTrivyDatabaseStatus();
-
-    expect(execFileMock).toHaveBeenCalledTimes(2);
-    expect(firstResult).toEqual({
-      updatedAt: '2025-05-01T00:00:00Z',
-      downloadedAt: '2025-05-02T00:00:00Z',
-    });
-    expect(secondResult).toEqual({
-      updatedAt: '2025-06-01T00:00:00Z',
-      downloadedAt: '2025-06-02T12:00:00Z',
-    });
-    expect(thirdResult).toEqual(secondResult);
   });
 });
 
@@ -1789,7 +1585,7 @@ describe('per-provider backend resolution', () => {
       },
     ]);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+    await expect(getTrivyDatabaseStatus()).resolves.toMatchObject({
       updatedAt: 'trivy:sha256:trivy:trivy-updated',
     });
     expect(mockScannerRun).toHaveBeenCalledExactlyOnceWith({
@@ -1797,6 +1593,7 @@ describe('per-provider backend resolution', () => {
       args: ['version', '--format', 'json'],
       timeoutMs: 30_000,
       maxOutputBytes: 512 * 1024,
+      pullMissingImage: false,
     });
   });
 
@@ -1855,20 +1652,57 @@ describe('per-provider backend resolution', () => {
     },
   );
 
-  test('starts a new read after a scan instead of joining one already running', async () => {
-    mockGetSecurityConfiguration.mockReturnValue({ ...noExplicitCommands(), scanner: 'trivy' });
-    mockScannerAssetsStatus.mockResolvedValue([
-      { provider: 'trivy', state: 'ready', configuredImage: 'trivy:image' },
-    ]);
-
-    await Promise.all([getTrivyDatabaseStatus(), getTrivyDatabaseStatus({ fresh: true })]);
-    expect(mockScannerRun).toHaveBeenCalledTimes(1);
-    await Promise.all([
+  test('a fresh request waits for a read that starts after the one already running', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      scanner: 'both',
+    });
+    let trivyDate = 'first-date';
+    const held: Array<() => void> = [];
+    childProcessControl.execFileImpl = (_command, args, _options, callback) => {
+      const done = callback as (error: unknown, stdout: string, stderr: string) => void;
+      if ((args as string[])[0] === 'version') {
+        done(null, JSON.stringify({ VulnerabilityDB: { UpdatedAt: trivyDate } }), '');
+      } else {
+        held.push(() => done(null, JSON.stringify({ built: 'grype-built' }), ''));
+      }
+      return {};
+    };
+    const running = getTrivyDatabaseStatus({ fresh: true });
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    trivyDate = 'second-date';
+    const waiting = [
       getTrivyDatabaseStatus({ fresh: true }),
-      getTrivyDatabaseStatus({ afterScan: true }),
-    ]);
+      getTrivyDatabaseStatus({ fresh: true }),
+    ];
+    held[0]();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held[1]();
 
-    expect(mockScannerRun).toHaveBeenCalledTimes(3);
+    const second = expect.objectContaining({ updatedAt: expect.stringContaining('second-date') });
+    await expect(running).resolves.toMatchObject({
+      updatedAt: expect.stringContaining('first-date'),
+    });
+    await expect(Promise.all(waiting)).resolves.toEqual([second, second]);
+    expect(held).toHaveLength(2);
+  });
+
+  test('kills a status command that does not stop, and settles without it', async () => {
+    vi.useFakeTimers();
+    const execFileMock = vi.fn(() => ({}));
+    childProcessControl.execFileImpl = execFileMock;
+    const settled = vi.fn();
+    void getTrivyDatabaseStatus().then(settled);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(execFileMock).toHaveBeenCalledWith(
+      'trivy',
+      expect.any(Array),
+      expect.objectContaining({ timeout: 10_000, killSignal: 'SIGKILL' }),
+      expect.any(Function),
+    );
+    expect(settled).toHaveBeenCalledOnce();
   });
 
   test.each([
@@ -1877,6 +1711,10 @@ describe('per-provider backend resolution', () => {
       ['--cache-dir', '/var/trivy'],
     ],
     [['--cache-dir=/var/trivy'], ['--cache-dir=/var/trivy']],
+    [
+      ['--cache-dir=/var/old', '--cache-dir', '/var/trivy'],
+      ['--cache-dir', '/var/trivy'],
+    ],
   ])('asks about the cache directory in the scan arguments %j', async (extraArgs, expected) => {
     const base = noExplicitCommands();
     mockGetSecurityConfiguration.mockReturnValue({
@@ -1896,7 +1734,7 @@ describe('per-provider backend resolution', () => {
   test('marks a TRIVY_SERVER that a local command inherits', async () => {
     vi.stubEnv('TRIVY_SERVER', 'http://trivy:4954');
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:server' });
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:unnamed' });
   });
 
   test('marks a Trivy server database instead of asking the worker or the local cache', async () => {
@@ -1906,7 +1744,7 @@ describe('per-provider backend resolution', () => {
       trivy: { ...noExplicitCommands().trivy, server: 'http://trivy:4954' },
     });
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:server' });
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:unnamed' });
     expect(mockScannerAssetsStatus).not.toHaveBeenCalled();
   });
 

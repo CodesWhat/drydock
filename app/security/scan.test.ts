@@ -662,6 +662,16 @@ test('Trivy warm-up adapter should reject an invalid command path and tolerate f
   expect(() => adapter?.onFailure(new Error('registry unavailable'))).not.toThrow();
 });
 
+test('Trivy warm-up adapter treats TRIVY_SERVER in the environment as server mode', () => {
+  vi.stubEnv('TRIVY_SERVER', 'http://trivy:4954');
+  mockGetSecurityConfiguration.mockReturnValue(createEnabledConfiguration());
+
+  expect(warmupFactoryControl.options?.getConfiguration()).toMatchObject({
+    trivy: { server: 'http://trivy:4954' },
+  });
+  vi.unstubAllEnvs();
+});
+
 test('scanImageForVulnerabilities should parse trivy output and block by severity', async () => {
   mockGetSecurityConfiguration.mockReturnValue({
     ...createEnabledConfiguration(),
@@ -6500,7 +6510,12 @@ describe('locally built images', () => {
       useLocalConfiguration({ scanner: 'grype' });
       const seen = stubScanner(JSON.stringify({ matches: [] }));
       const localImage = createLocalImage();
-      const scanOptions = { image, localImage, digest: imageId };
+      const scanOptions = {
+        image,
+        localImage,
+        digest: imageId,
+        trivyDbUpdatedAt: scannedDatabase.updatedAt,
+      };
 
       const first = await scanImageWithDedup(scanOptions, 3_600_000);
       const second = await scanImageWithDedup(
