@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
 import { destroyPullStream, type PullStream, readPullStream } from '../../docker/pull-stream.js';
-import { readWithDeadline } from '../../triggers/providers/docker/docker-read-deadline.js';
+import {
+  DOCKER_READ_TIMEOUT_MS,
+  readWithDeadline,
+} from '../../triggers/providers/docker/docker-read-deadline.js';
 import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
@@ -760,7 +763,12 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
   ): Promise<void> {
     try {
       // Only a missing image is pulled. A stalled inspect rejects as a 504.
-      await readWithDeadline(options.client.getImage(image).inspect(), `Inspect of image ${image}`);
+      await readWithDeadline(
+        options.client.getImage(image).inspect(),
+        `Inspect of image ${image}`,
+        // The caller gives up after timeoutMs, so a later 404 must not start a pull.
+        Math.min(DOCKER_READ_TIMEOUT_MS, timeoutMs),
+      );
     } catch (error: unknown) {
       if ((error as { statusCode?: unknown })?.statusCode !== 404) {
         throw error;

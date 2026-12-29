@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockScannerAssetsStatus = vi.hoisted(() => vi.fn());
+const mockScannerRun = vi.hoisted(() => vi.fn());
 
 const childProcessControl = vi.hoisted(() => ({
   execFileImpl: null as null | ((...args: unknown[]) => unknown),
@@ -34,7 +35,10 @@ vi.mock('node:child_process', async () => {
 });
 
 vi.mock('./scanner-runtime.js', () => ({
-  getDefaultScannerRuntime: () => ({ assets: { status: mockScannerAssetsStatus } }),
+  getDefaultScannerRuntime: () => ({
+    run: mockScannerRun,
+    assets: { status: mockScannerAssetsStatus },
+  }),
 }));
 
 import {
@@ -104,11 +108,19 @@ function useConfiguration(overrides: Record<string, unknown>, explicit = true) {
 
 let binDirectory: string;
 
+/** What a worker answers when asked about its database. */
+async function workerDatabaseAnswer({ args }: { args: string[] }) {
+  return args[0] === 'db'
+    ? JSON.stringify({ built: 'grype-built' })
+    : JSON.stringify({ Version: '1', VulnerabilityDB: { UpdatedAt: 'trivy-updated' } });
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   childProcessControl.execFileImpl = null;
   clearTrivyDatabaseStatusCache();
   mockScannerAssetsStatus.mockResolvedValue([]);
+  mockScannerRun.mockImplementation(workerDatabaseAnswer);
   binDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-runtime-mutants-'));
   vi.stubEnv('PATH', binDirectory);
 });
@@ -120,31 +132,98 @@ afterEach(() => {
 
 describe('getTrivyDatabaseStatus worker fingerprint', () => {
   const assets = [
-    { provider: 'trivy', configuredImage: 'trivy:img', cacheUpdatedAt: 't1' },
-    { provider: 'grype', configuredImage: 'grype:img', cacheUpdatedAt: 'g1' },
+    { provider: 'trivy', state: 'ready', configuredImage: 'trivy:img' },
+    { provider: 'grype', state: 'ready', configuredImage: 'grype:img' },
   ];
 
   test('fingerprints only the trivy asset when only trivy scans', async () => {
     useConfiguration({ scanner: 'trivy', backend: 'docker' });
     mockScannerAssetsStatus.mockResolvedValue(assets);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:trivy:img:t1' });
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+      updatedAt: 'trivy:trivy:img:trivy-updated',
+    });
   });
 
   test('fingerprints only the grype asset when only grype scans', async () => {
     useConfiguration({ scanner: 'grype', backend: 'docker' });
     mockScannerAssetsStatus.mockResolvedValue(assets);
 
-    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'grype:grype:img:g1' });
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+      updatedAt: 'grype:grype:img:grype-built',
+    });
   });
 
-  test('uses the asset fingerprint when any one scanner runs as a worker', async () => {
+  test('adds the local database when only the other scanner runs as a worker', async () => {
     fs.writeFileSync(path.join(binDirectory, 'grype'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     useConfiguration({ scanner: 'both', backend: 'auto' }, false);
     mockScannerAssetsStatus.mockResolvedValue(assets);
+    childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+      (callback as (...args: unknown[]) => void)(null, JSON.stringify({ built: 'local' }), '');
+      return { exitCode: 0 };
+    };
 
     await expect(getTrivyDatabaseStatus()).resolves.toEqual({
-      updatedAt: 'grype:grype:img:g1|trivy:trivy:img:t1',
+      updatedAt: 'grype:local|trivy:trivy:img:trivy-updated',
+    });
+  });
+
+  test.each([
+    ['trivy', JSON.stringify({ VulnerabilityDB: { UpdatedAt: 'local' } }), 'trivy:local'],
+    ['trivy', '{}', undefined],
+    ['grype', '{}', undefined],
+  ])('reads a local %s database next to a worker', async (local, output, expected) => {
+    fs.writeFileSync(path.join(binDirectory, local), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    useConfiguration({ scanner: 'both', backend: 'auto' }, false);
+    mockScannerAssetsStatus.mockResolvedValue(assets);
+    childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+      (callback as (...args: unknown[]) => void)(null, output, '');
+      return { exitCode: 0 };
+    };
+    const worker = local === 'trivy' ? 'grype:grype:img:grype-built|' : '';
+
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual(
+      expected && { updatedAt: `${worker}${expected}` },
+    );
+  });
+
+  test('runs the default command for a local scanner whose command is blank', async () => {
+    fs.writeFileSync(path.join(binDirectory, 'grype'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    useConfiguration(
+      { scanner: 'both', backend: 'auto', grype: { ...createConfiguration().grype, command: '' } },
+      false,
+    );
+    mockScannerAssetsStatus.mockResolvedValue(assets);
+    const execFileMock = vi.fn((_command, _args, _options, callback) => {
+      callback(null, JSON.stringify({ built: 'local' }), '');
+      return { exitCode: 0 };
+    });
+    childProcessControl.execFileImpl = execFileMock;
+
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({
+      updatedAt: 'grype:local|trivy:trivy:img:trivy-updated',
+    });
+    expect(execFileMock).toHaveBeenCalledWith(
+      'grype',
+      ['db', 'status', '-o', 'json'],
+      expect.any(Object),
+      expect.any(Function),
+    );
+  });
+
+  test('reads a local database again when a fresh answer is asked for', async () => {
+    useConfiguration({ scanner: 'grype', backend: 'command' });
+    let built = 'first';
+    childProcessControl.execFileImpl = (_command, _args, _options, callback) => {
+      (callback as (...args: unknown[]) => void)(null, JSON.stringify({ built }), '');
+      return { exitCode: 0 };
+    };
+    await getTrivyDatabaseStatus();
+    built = 'second';
+
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'grype:first' });
+    await expect(getTrivyDatabaseStatus({ fresh: true })).resolves.toEqual({
+      updatedAt: 'grype:second',
     });
   });
 

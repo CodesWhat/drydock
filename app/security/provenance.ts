@@ -117,6 +117,18 @@ export function invalidateTrivyProvenance(): void {
   currentByProvider.delete('trivy');
 }
 
+/** Take a `trivy version` answer already read for the database status, as loaded under `hint`. */
+export function rememberTrivyProvenance(payload: unknown, hint: string): void {
+  const provenance = parseTrivyVersionProvenance(payload);
+  if (!provenance) {
+    return;
+  }
+  // Also detaches an older load still running.
+  invalidateTrivyProvenance();
+  trivyEntry = { provenance, hint };
+  recordScannerProvenance(provenance);
+}
+
 /**
  * Trivy's version and DB build, loaded once. It reloads only after `invalidateTrivyProvenance`
  * or when `hint` (the DB status the scheduler already tracks) differs from the one it was

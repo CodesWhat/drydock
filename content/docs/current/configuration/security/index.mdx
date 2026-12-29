@@ -417,6 +417,8 @@ Digest-level scan dedup caching uses an interval derived from the cron schedule:
 
 Scheduled scans, **Scan All** and the fast lane's candidate scans share one scanner run per image digest, so two containers on the same image (for example `authentik-server` and `authentik-worker`) are scanned once. **Scan All** reuses a fresh cached result under the same interval and scanner-database rules as scheduled scans. Scanning a single container is a deliberate rescan and never takes a cached result. It only joins a scan of the same digest that is already running. The update gate and fast lane never reuse a cached verdict for a different digest.
 
+An update reuses a cached verdict only when drydock can name every scanner database behind it and none has changed. Otherwise it scans again, which means every update in Trivy server mode (including `TRIVY_SERVER` set for a local Trivy), and any update while a scanner worker can't report its database date. For a worker, drydock asks the scanner itself, so an update starts a short status container before and after a scan.
+
 Transient scanner failures (daemon timeout, registry outage) no longer overwrite previously-stored scan results. The existing result is preserved for up to 7 days; error retries are floored at 15 minutes per digest regardless of cron frequency.
 
 ```yaml

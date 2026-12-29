@@ -5,6 +5,7 @@ import { afterEach, vi } from 'vitest';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
 const mockScannerAssetsStatus = vi.hoisted(() => vi.fn());
+const mockScannerRun = vi.hoisted(() => vi.fn());
 
 const childProcessControl = vi.hoisted(() => ({
   execFileImpl: null as null | ((...args: unknown[]) => unknown),
@@ -34,7 +35,10 @@ vi.mock('node:child_process', async () => {
 });
 
 vi.mock('./scanner-runtime.js', () => ({
-  getDefaultScannerRuntime: () => ({ assets: { status: mockScannerAssetsStatus } }),
+  getDefaultScannerRuntime: () => ({
+    run: mockScannerRun,
+    assets: { status: mockScannerAssetsStatus },
+  }),
 }));
 
 import {
@@ -92,12 +96,20 @@ function createEnabledConfiguration() {
   };
 }
 
+/** What a worker answers when asked about its database. */
+async function workerDatabaseAnswer({ args }: { args: string[] }) {
+  return args[0] === 'db'
+    ? JSON.stringify({ built: 'grype-built' })
+    : JSON.stringify({ Version: '1', VulnerabilityDB: { UpdatedAt: 'trivy-updated' } });
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   childProcessControl.execFileImpl = null;
   mockGetSecurityConfiguration.mockReturnValue(createEnabledConfiguration());
   clearTrivyDatabaseStatusCache();
   mockScannerAssetsStatus.mockResolvedValue([]);
+  mockScannerRun.mockImplementation(workerDatabaseAnswer);
 });
 
 afterEach(() => {
@@ -892,28 +904,22 @@ describe('getTrivyDatabaseStatus', () => {
     mockScannerAssetsStatus.mockResolvedValue([
       {
         provider: 'trivy',
+        state: 'ready',
         resolvedDigest: 'sha256:trivy',
         configuredImage: 'trivy:configured',
-        databaseUpdatedAt: '2026-07-12T01:00:00.000Z',
       },
       {
         provider: 'grype',
+        state: 'ready',
         configuredImage: 'grype:configured',
-        cacheUpdatedAt: '2026-07-12T02:00:00.000Z',
-      },
-      {
-        provider: 'trivy',
-        configuredImage: 'trivy:fallback',
+        // When Drydock last warmed it, which is not the database's own date.
+        databaseUpdatedAt: '2026-07-12T02:00:00.000Z',
       },
       { provider: 'syft', configuredImage: 'syft:ignored' },
     ]);
 
     await expect(getTrivyDatabaseStatus()).resolves.toEqual({
-      updatedAt: [
-        'grype:grype:configured:2026-07-12T02:00:00.000Z',
-        'trivy:sha256:trivy:2026-07-12T01:00:00.000Z',
-        'trivy:trivy:fallback:unknown',
-      ].join('|'),
+      updatedAt: 'grype:grype:configured:grype-built|trivy:sha256:trivy:trivy-updated',
     });
   });
 
@@ -1775,22 +1781,146 @@ describe('per-provider backend resolution', () => {
   test('uses the Docker asset fingerprint for a Trivy worker under auto', async () => {
     mockGetSecurityConfiguration.mockReturnValue({ ...noExplicitCommands(), scanner: 'trivy' });
     mockScannerAssetsStatus.mockResolvedValue([
-      { provider: 'trivy', resolvedDigest: 'sha256:trivy', configuredImage: 'trivy:configured' },
+      {
+        provider: 'trivy',
+        state: 'ready',
+        resolvedDigest: 'sha256:trivy',
+        configuredImage: 'trivy:configured',
+      },
     ]);
 
     await expect(getTrivyDatabaseStatus()).resolves.toEqual({
-      updatedAt: 'trivy:sha256:trivy:unknown',
+      updatedAt: 'trivy:sha256:trivy:trivy-updated',
     });
+    expect(mockScannerRun).toHaveBeenCalledExactlyOnceWith({
+      provider: 'trivy',
+      args: ['version', '--format', 'json'],
+      timeoutMs: 30_000,
+      maxOutputBytes: 512 * 1024,
+    });
+  });
+
+  test.each([
+    ['is not listed', []],
+    ['was never installed', [{ provider: 'trivy', state: 'missing' }]],
+    ['is being warmed', [{ provider: 'trivy', state: 'warming' }]],
+    ['cannot be inspected', [{ provider: 'trivy', state: 'error' }]],
+  ])('asks nothing of a worker whose asset %s', async (_label, assets) => {
+    mockGetSecurityConfiguration.mockReturnValue({ ...noExplicitCommands(), scanner: 'trivy' });
+    mockScannerAssetsStatus.mockResolvedValue(assets);
+
+    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+    expect(mockScannerRun).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['trivy', '{}'],
+    ['trivy', 'null'],
+    ['trivy', 'not json'],
+    ['grype', '{}'],
+    ['grype', 'null'],
+  ])('gives no fingerprint when the %s worker answers %s', async (scanner, output) => {
+    mockGetSecurityConfiguration.mockReturnValue({ ...noExplicitCommands(), scanner });
+    mockScannerAssetsStatus.mockResolvedValue([{ provider: scanner, state: 'ready' }]);
+    mockScannerRun.mockResolvedValue(output);
+
+    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+  });
+
+  test.each([
+    ['trivy', 120_000, 30_000],
+    ['grype', 5_000, 5_000],
+  ])(
+    'stops waiting for a %s worker with a %d ms timeout after %d ms',
+    async (scanner, timeout, bound) => {
+      vi.useFakeTimers();
+      const base = noExplicitCommands();
+      mockGetSecurityConfiguration.mockReturnValue({
+        ...base,
+        scanner,
+        trivy: { ...base.trivy, timeout },
+        grype: { ...base.grype, timeout },
+      });
+      mockScannerAssetsStatus.mockResolvedValue([{ provider: scanner, state: 'ready' }]);
+      mockScannerRun.mockReturnValue(new Promise<never>(() => {}));
+      const settled = vi.fn();
+      void getTrivyDatabaseStatus().then(settled);
+
+      await vi.advanceTimersByTimeAsync(bound - 1);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(settled).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(mockScannerRun).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: bound }));
+    },
+  );
+
+  test('starts a new read after a scan instead of joining one already running', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({ ...noExplicitCommands(), scanner: 'trivy' });
+    mockScannerAssetsStatus.mockResolvedValue([
+      { provider: 'trivy', state: 'ready', configuredImage: 'trivy:image' },
+    ]);
+
+    await Promise.all([getTrivyDatabaseStatus(), getTrivyDatabaseStatus({ fresh: true })]);
+    expect(mockScannerRun).toHaveBeenCalledTimes(1);
+    await Promise.all([
+      getTrivyDatabaseStatus({ fresh: true }),
+      getTrivyDatabaseStatus({ afterScan: true }),
+    ]);
+
+    expect(mockScannerRun).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    [
+      ['--cache-dir', '/var/trivy', '--quiet'],
+      ['--cache-dir', '/var/trivy'],
+    ],
+    [['--cache-dir=/var/trivy'], ['--cache-dir=/var/trivy']],
+  ])('asks about the cache directory in the scan arguments %j', async (extraArgs, expected) => {
+    const base = noExplicitCommands();
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...base,
+      scanner: 'trivy',
+      trivy: { ...base.trivy, extraArgs },
+    });
+    mockScannerAssetsStatus.mockResolvedValue([{ provider: 'trivy', state: 'ready' }]);
+
+    await getTrivyDatabaseStatus();
+
+    expect(mockScannerRun).toHaveBeenCalledWith(
+      expect.objectContaining({ args: ['version', '--format', 'json', ...expected] }),
+    );
+  });
+
+  test('marks a TRIVY_SERVER that a local command inherits', async () => {
+    vi.stubEnv('TRIVY_SERVER', 'http://trivy:4954');
+
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:server' });
+  });
+
+  test('marks a Trivy server database instead of asking the worker or the local cache', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...noExplicitCommands(),
+      backend: 'remote',
+      trivy: { ...noExplicitCommands().trivy, server: 'http://trivy:4954' },
+    });
+
+    await expect(getTrivyDatabaseStatus()).resolves.toEqual({ updatedAt: 'trivy:server' });
+    expect(mockScannerAssetsStatus).not.toHaveBeenCalled();
   });
 
   test('uses the Docker asset fingerprint for a Grype worker under auto', async () => {
     mockGetSecurityConfiguration.mockReturnValue({ ...noExplicitCommands(), scanner: 'grype' });
     mockScannerAssetsStatus.mockResolvedValue([
-      { provider: 'grype', configuredImage: 'grype:configured', cacheUpdatedAt: 'now' },
+      { provider: 'grype', state: 'ready', configuredImage: 'grype:configured' },
     ]);
 
     await expect(getTrivyDatabaseStatus()).resolves.toEqual({
-      updatedAt: 'grype:grype:configured:now',
+      updatedAt: 'grype:grype:configured:grype-built',
     });
+    expect(mockScannerRun).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'grype', args: ['db', 'status', '-o', 'json'] }),
+    );
   });
 });

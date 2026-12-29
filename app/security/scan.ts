@@ -22,6 +22,7 @@ import {
   isDockerAccessDenied,
   noteBundledTrivyRemoval,
   resolveProviderExecution,
+  resolveTrivyServer,
 } from './backend-resolution.js';
 import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
@@ -42,7 +43,7 @@ import {
   buildGrypeWarmupArgs,
   parseGrypeReport,
 } from './providers/grype.js';
-import { hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
+import { getTrivyDatabaseStatus, hasValidCommandPath, loadTrivyVersionPayload } from './runtime.js';
 import { platformsMatch, readTrivyPlatform, ScanPlatformMismatchError } from './scan-platform.js';
 import { parseScannerJson } from './scanner-json.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
@@ -168,6 +169,8 @@ interface ScanImageOptions {
   retryTransient?: boolean;
   /** Trivy DB status the scheduler tracks; a change makes the next scan reload Trivy's provenance. */
   trivyDbUpdatedAt?: string;
+  /** Set by a shared scan: the database status once the scanners are done, read only once. */
+  readDatabasesAfterScan?: () => Promise<string>;
   signal?: AbortSignal;
   auth?: {
     username?: string;
@@ -1246,12 +1249,7 @@ async function scanWithProvider(
       const output = await runTrivyVulnerabilityCommandWithRetry(options, configuration);
       const report = parseTrivyReport(output, configuration.trivy.maxOutputBytes);
       assertPlatformScanned(options.platform, report.reportedPlatform);
-      // After the scan, so the database it used (Trivy may refresh it) is the one reported.
-      const provenance = await resolveTrivyProvenance(
-        () => loadTrivyVersionPayload(),
-        options.trivyDbUpdatedAt,
-      );
-      return { provider, vulnerabilities: report.vulnerabilities, provenance };
+      return { provider, vulnerabilities: report.vulnerabilities };
     }
     await warmGrypeDatabase(options.signal);
     throwIfAborted(options.signal);
@@ -1842,6 +1840,18 @@ export async function scanImageForVulnerabilities(
     logSecurity.error(`Security scan failed (${sanitizeLogParam(error.message)})`);
     return mapToErrorResult(options.image, blockSeverities, error.message, scanner);
   }
+  // Once every scanner is done, so the database Trivy used (it may refresh it) is reported.
+  const trivyResult = providerResults.find(
+    (result) => result.provider === 'trivy' && !result.error,
+  );
+  if (trivyResult) {
+    const databases = await options.readDatabasesAfterScan?.();
+    trivyResult.provenance = await resolveTrivyProvenance(
+      () => loadTrivyVersionPayload(),
+      // An empty answer matches no earlier load, so the version is asked again.
+      databases ?? options.trivyDbUpdatedAt,
+    );
+  }
   const errors = providerResults
     .filter((result) => result.error)
     .map((result) =>
@@ -2032,6 +2042,13 @@ interface ErrorRetryFloorEntry {
   scannerFingerprint: string;
 }
 
+interface ScanDatabaseIdentity {
+  /** How the scan runs and which databases it reads. */
+  key: string;
+  /** `setup`: this setup can never name its database. `now`: it can't be read at the moment. */
+  unidentified?: 'setup' | 'now';
+}
+
 const errorRetryFloor = new Map<string, ErrorRetryFloorEntry>();
 
 /** @internal — test-only reset */
@@ -2057,6 +2074,10 @@ interface DigestScanInFlightEntry {
 
 const digestScanCache = new Map<string, DigestScanCacheEntry>();
 const digestScansInFlight = new Map<string, DigestScanInFlightEntry>();
+/** The latest started scan of each cache key, the only one allowed to store its outcome. */
+const latestDigestScans = new Map<string, DigestScanInFlightEntry>();
+/** Setups that have named a database, so an empty answer from one is a failed read. */
+const setupsWithDatabase = new Set<string>();
 
 function waitForDigestScan(
   entry: DigestScanInFlightEntry,
@@ -2106,20 +2127,21 @@ function waitForDigestScan(
 function setDigestScanCacheEntry(
   digest: string,
   scanResult: ContainerSecurityScan,
-  assetUpdatedAt: string,
+  identity: ScanDatabaseIdentity,
 ): void {
   // Stryker disable next-line ConditionalExpression: deleting an absent key is a no-op
   if (digestScanCache.has(digest)) {
     digestScanCache.delete(digest);
   }
-  // Nothing says which database took this verdict, so it must never answer for a later scan.
-  if (isDatabaseFreshnessUnknown(assetUpdatedAt)) {
+  // A scanner failed, or nothing says which database took this verdict: it must never answer
+  // for a later scan, and neither may the one before it.
+  if (scanResult.error || identity.unidentified === 'now') {
     return;
   }
   digestScanCache.set(digest, {
     digest,
     scanResult,
-    scannerFingerprint: getScannerFingerprint(assetUpdatedAt),
+    scannerFingerprint: identity.key,
     cachedAt: Date.now(),
   });
 
@@ -2136,6 +2158,7 @@ function markDigestScanCacheEntryAsRecentlyUsed(digest: string, entry: DigestSca
 
 export function clearDigestScanCache(): void {
   digestScanCache.clear();
+  setupsWithDatabase.clear();
 }
 
 export function getDigestScanCacheSize(): number {
@@ -2147,35 +2170,41 @@ export function updateDigestScanCache(
   scanResult: ContainerSecurityScan,
   assetUpdatedAt: string,
 ): void {
-  setDigestScanCacheEntry(digest, { ...scanResult, imageDigest: digest }, assetUpdatedAt);
-}
-
-/**
- * A worker-backed scanner's assets always give a fingerprint, so an empty one means the engine
- * could not be asked just now. A command that reports no database version never has one, and
- * its verdicts are cached without it.
- */
-function isDatabaseFreshnessUnknown(assetUpdatedAt: string): boolean {
-  if (assetUpdatedAt !== '') {
-    return false;
-  }
-  const configuration = getSecurityConfiguration();
-  return getScanProviders(configuration.scanner).some(
-    (provider) => !usesLocalCommand(provider, configuration),
+  setDigestScanCacheEntry(
+    digest,
+    { ...scanResult, imageDigest: digest },
+    identifyScanDatabases(assetUpdatedAt),
   );
 }
 
-function getScannerFingerprint(assetUpdatedAt: string): string {
+/** `databases` is the database status read for the current setup, empty when there is none. */
+function identifyScanDatabases(databases: string): ScanDatabaseIdentity {
   const configuration = getSecurityConfiguration();
-  return `${configuration.scanner}:${configuration.backend}:${assetUpdatedAt}`;
+  const providers = getScanProviders(configuration.scanner);
+  const executions = providers.map((provider) => resolveProviderExecution(provider, configuration));
+  const server = providers.includes('trivy') ? resolveTrivyServer(configuration) : '';
+  const setup = [configuration.scanner, configuration.backend, ...executions, server].join(':');
+  const key = `${setup}:${databases}`;
+  if (databases === '') {
+    // A worker and a command that has answered before both normally name one.
+    const never = !executions.includes('worker') && !setupsWithDatabase.has(setup);
+    return { key, unidentified: never ? 'setup' : 'now' };
+  }
+  if (server) {
+    return { key, unidentified: 'setup' };
+  }
+  setupsWithDatabase.add(setup);
+  return { key };
 }
 
 /**
  * One scanner run per image digest, shared by every caller.
  *
- * By default a fresh cached result (same scanner fingerprint, inside `scanIntervalMs`) is served
+ * By default a fresh cached result (same setup and databases, inside `scanIntervalMs`) is served
  * and an in-flight scan of the same key is joined. That suits the scheduled scan, bulk "scan
- * all" and the update gate, where an unchanged digest needs no new verdict.
+ * all" and the update gate, where an unchanged digest needs no new verdict. The update gate
+ * sets `requireIdentifiedDatabase`, so it only takes a cached verdict whose databases are all
+ * named and unchanged.
  *
  * `reuseCachedResult: false` is for a deliberate rescan (a user clicking "scan" on one
  * container, the fast lane's candidate scan). It never serves the cache or the error retry
@@ -2188,6 +2217,7 @@ export async function scanImageWithDedup(
     digest: string;
     trivyDbUpdatedAt?: string;
     reuseCachedResult?: boolean;
+    requireIdentifiedDatabase?: boolean;
   },
   scanIntervalMs: number,
 ): Promise<{ scanResult: ContainerSecurityScan; fromCache: boolean }> {
@@ -2196,9 +2226,12 @@ export async function scanImageWithDedup(
   // share a verdict. Callers that pass no platform keep the digest-only key.
   const key = options.platform ? `${options.digest}|${options.platform}` : options.digest;
   const reuseCachedResult = options.reuseCachedResult !== false;
-  const cached = reuseCachedResult ? digestScanCache.get(key) : undefined;
-  const dbUpdatedAt = options.trivyDbUpdatedAt;
-  const scannerFingerprint = getScannerFingerprint(dbUpdatedAt || '');
+  const databases = options.trivyDbUpdatedAt || '';
+  const identity = identifyScanDatabases(databases);
+  const scannerFingerprint = identity.key;
+  // The update gate takes no cached verdict unless every database behind it is named.
+  const refused = options.requireIdentifiedDatabase && identity.unidentified;
+  const cached = reuseCachedResult && !refused ? digestScanCache.get(key) : undefined;
 
   // A real digest only serves a scan that was taken by that digest. A tag scan cached under
   // it (a bulk or on-demand scan of the mutable tag) would otherwise come back stamped as the
@@ -2235,14 +2268,15 @@ export async function scanImageWithDedup(
     };
   }
 
-  const existingEntry = digestScansInFlight.get(key);
+  const inFlightKey = `${key}|${scannerFingerprint}`;
+  const existingEntry = digestScansInFlight.get(inFlightKey);
   if (existingEntry) {
     // Stryker disable next-line BlockStatement: the new run overwrites this map entry with digestScansInFlight.set below, so deleting the aborted one first changes nothing
     if (existingEntry.controller.signal.aborted) {
       // No await between reading `existingEntry` above and deleting here, so
       // nothing can replace the map entry in between. The identity recheck
       // this used to carry could never be false.
-      digestScansInFlight.delete(key);
+      digestScansInFlight.delete(inFlightKey);
     } else {
       if (options.retryTransient) {
         existingEntry.retryTransient = true;
@@ -2250,6 +2284,15 @@ export async function scanImageWithDedup(
       return waitForDigestScan(existingEntry, options.signal);
     }
   }
+
+  // One read after the scan serves both Trivy's provenance and the check below.
+  let databasesAfterScan: Promise<string> | undefined;
+  const readDatabasesAfterScan = () => {
+    databasesAfterScan ??= getTrivyDatabaseStatus({ afterScan: true }).then(
+      (status) => status?.updatedAt || '',
+    );
+    return databasesAfterScan;
+  };
 
   const controller = new AbortController();
   const entry: DigestScanInFlightEntry = {
@@ -2260,6 +2303,7 @@ export async function scanImageWithDedup(
   };
   const providerOptions: ScanImageOptions = {
     ...options,
+    ...(databases ? { readDatabasesAfterScan } : {}),
     signal: controller.signal,
     get retryTransient() {
       return entry.retryTransient;
@@ -2274,8 +2318,19 @@ export async function scanImageWithDedup(
   entry.promise = (async () => {
     const rawScanResult = await scanImageForVulnerabilities(providerOptions);
     const scanResult = { ...rawScanResult, imageDigest: options.digest };
+    // Trivy or a warm-up may have replaced a database during the scan.
+    const finished =
+      databases && !scanResult.error
+        ? identifyScanDatabases(await readDatabasesAfterScan())
+        : identifyScanDatabases(databases);
+    const storable = latestDigestScans.get(key) === entry && finished.key === scannerFingerprint;
 
-    if (scanResult.status === 'error') {
+    if (scanResult.status === 'blocked' && (scanResult.error || !storable)) {
+      // Not kept, but no older pass may outlive it.
+      digestScanCache.delete(key);
+    } else if (!storable) {
+      // A later scan of this image owns the entry, or the database moved under this one.
+    } else if (scanResult.status === 'error') {
       // Record the error so we can enforce the retry floor on subsequent calls.
       // Do not cache the error in the main cache — a later successful scan
       // should always overwrite without a TTL barrier.
@@ -2284,20 +2339,24 @@ export async function scanImageWithDedup(
         scanResult,
         scannerFingerprint,
       });
-    } else if (!scanResult.error) {
+    } else {
       // Clear any previous error floor entry and store the successful result.
       errorRetryFloor.delete(key);
-      setDigestScanCacheEntry(key, scanResult, dbUpdatedAt || '');
+      setDigestScanCacheEntry(key, scanResult, identity);
     }
 
     return { scanResult, fromCache: false };
   })().finally(async () => {
-    if (digestScansInFlight.get(key) === entry) {
-      digestScansInFlight.delete(key);
+    if (digestScansInFlight.get(inFlightKey) === entry) {
+      digestScansInFlight.delete(inFlightKey);
+    }
+    if (latestDigestScans.get(key) === entry) {
+      latestDigestScans.delete(key);
     }
     await exportedImage?.release();
   });
-  digestScansInFlight.set(key, entry);
+  digestScansInFlight.set(inFlightKey, entry);
+  latestDigestScans.set(key, entry);
   void entry.promise.catch(() => undefined);
   return waitForDigestScan(entry, options.signal);
 }

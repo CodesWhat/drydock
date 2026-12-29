@@ -1,8 +1,13 @@
 import { execFile } from 'node:child_process';
 import { isAbsolute as isAbsolutePath, win32 as win32Path } from 'node:path';
 import { getSecurityConfiguration, type SecuritySbomFormat } from '../configuration/index.js';
+import {
+  DOCKER_READ_TIMEOUT_MS,
+  readWithDeadline,
+} from '../triggers/providers/docker/docker-read-deadline.js';
 import type { ScannerAssetManager, ScannerAssetStatus } from './assets.js';
-import { resolveProviderExecution } from './backend-resolution.js';
+import { resolveProviderExecution, resolveTrivyServer } from './backend-resolution.js';
+import { rememberTrivyProvenance } from './provenance.js';
 import { getDefaultScannerRuntime } from './scanner-runtime.js';
 
 type SecurityRuntimeToolStatus = {
@@ -266,10 +271,15 @@ async function runDatabaseStatusCommand(
   }
 }
 
-async function getGrypeDatabaseUpdatedAt(command: string): Promise<string | undefined> {
-  const parsed = await runDatabaseStatusCommand(command, ['db', 'status', '-o', 'json']);
+const GRYPE_DB_STATUS_ARGS = ['db', 'status', '-o', 'json'];
+
+function readGrypeBuilt(parsed: ScannerDatabaseStatusPayload | undefined): string | undefined {
   const built = parsed?.built ?? parsed?.database?.built ?? parsed?.db?.built;
   return typeof built === 'string' && built.trim() ? built.trim() : undefined;
+}
+
+async function getGrypeDatabaseUpdatedAt(command: string): Promise<string | undefined> {
+  return readGrypeBuilt(await runDatabaseStatusCommand(command, GRYPE_DB_STATUS_ARGS));
 }
 
 async function withDatabaseStatusCache(
@@ -297,7 +307,34 @@ async function withDatabaseStatusCache(
   }
 }
 
-const TRIVY_VERSION_ARGS = ['version', '--format', 'json'];
+/** `trivy version` as JSON, against the cache directory the scans are told to use. */
+function trivyVersionArgs(extraArgs: string[] = []): string[] {
+  const index = extraArgs.findIndex(
+    (argument) => argument === '--cache-dir' || argument.startsWith('--cache-dir='),
+  );
+  const cacheDir =
+    index < 0 ? [] : extraArgs.slice(index, index + (extraArgs[index] === '--cache-dir' ? 2 : 1));
+  return ['version', '--format', 'json', ...cacheDir];
+}
+
+/** A short-lived worker that only reports on the database in the provider's cache volume. */
+function runDatabaseStatusWorker(
+  provider: 'trivy' | 'grype',
+  args: string[],
+  providerTimeoutMs: number,
+): Promise<string> {
+  const timeoutMs = Math.min(DOCKER_READ_TIMEOUT_MS, providerTimeoutMs);
+  return readWithDeadline(
+    getDefaultScannerRuntime().run({
+      provider,
+      args,
+      timeoutMs,
+      maxOutputBytes: TRIVY_DB_STATUS_MAX_BUFFER,
+    }),
+    `Database status from the ${provider} worker`,
+    timeoutMs,
+  );
+}
 
 /**
  * `trivy version --format json` (the version and the DB build), through the local command or
@@ -306,29 +343,125 @@ const TRIVY_VERSION_ARGS = ['version', '--format', 'json'];
  */
 export async function loadTrivyVersionPayload(): Promise<unknown> {
   const configuration = getSecurityConfiguration();
+  const args = trivyVersionArgs(configuration.trivy.extraArgs);
   if (resolveProviderExecution('trivy', configuration) === 'worker') {
-    const output = await getDefaultScannerRuntime().run({
-      provider: 'trivy',
-      args: TRIVY_VERSION_ARGS,
-      timeoutMs: TRIVY_DB_STATUS_TIMEOUT_MS,
-      maxOutputBytes: TRIVY_DB_STATUS_MAX_BUFFER,
-    });
-    return JSON.parse(output);
+    return JSON.parse(await runDatabaseStatusWorker('trivy', args, configuration.trivy.timeout));
   }
   const command = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
   if (!hasValidCommandPath(command)) {
     throw new Error(`Trivy command "${command}" is invalid`);
   }
-  const payload = await runDatabaseStatusCommand(command, TRIVY_VERSION_ARGS);
+  const payload = await runDatabaseStatusCommand(command, args);
   if (payload === undefined) {
     throw new Error('Trivy did not report its version');
   }
   return payload;
 }
 
-export async function getTrivyDatabaseStatus(): Promise<TrivyDatabaseStatus | undefined> {
+function readTrivyUpdatedAt(payload: unknown): string | undefined {
+  const updatedAt = (payload as ScannerDatabaseStatusPayload | null | undefined)?.VulnerabilityDB
+    ?.UpdatedAt;
+  return typeof updatedAt === 'string' && updatedAt ? updatedAt : undefined;
+}
+
+/** The database date a worker reports, and Trivy's whole answer for provenance. */
+async function readWorkerDatabase(
+  provider: 'trivy' | 'grype',
+  configuration: ReturnType<typeof getSecurityConfiguration>,
+): Promise<{ updatedAt: string | undefined; trivyVersion?: unknown }> {
+  if (provider === 'trivy') {
+    const trivyVersion = await loadTrivyVersionPayload();
+    return { updatedAt: readTrivyUpdatedAt(trivyVersion), trivyVersion };
+  }
+  const output = await runDatabaseStatusWorker(
+    provider,
+    GRYPE_DB_STATUS_ARGS,
+    configuration.grype.timeout,
+  );
+  return { updatedAt: readGrypeBuilt(JSON.parse(output) ?? undefined) };
+}
+
+async function readCommandDatabase(
+  provider: 'trivy' | 'grype',
+  configuration: ReturnType<typeof getSecurityConfiguration>,
+): Promise<string | undefined> {
+  const command = `${configuration[provider].command || ''}`.trim() || provider;
+  if (provider === 'grype') {
+    return getGrypeDatabaseUpdatedAt(command);
+  }
+  const args = trivyVersionArgs(configuration.trivy.extraArgs);
+  return readTrivyUpdatedAt(await runDatabaseStatusCommand(command, args));
+}
+
+/**
+ * The fingerprint of a setup that uses a worker or a Trivy server, one part per scanner.
+ * Undefined when any scanner's database can't be read right now.
+ */
+async function getMixedDatabaseStatus(
+  configuration: ReturnType<typeof getSecurityConfiguration>,
+  providers: Array<'trivy' | 'grype'>,
+): Promise<TrivyDatabaseStatus | undefined> {
+  // The Trivy server owns its database, and the client can't report which one it has.
+  const onServer = (provider: 'trivy' | 'grype') =>
+    provider === 'trivy' && resolveTrivyServer(configuration) !== '';
+  const inWorker = (provider: 'trivy' | 'grype') =>
+    resolveProviderExecution(provider, configuration) === 'worker';
+  let trivyVersion: unknown;
+  try {
+    const assets = providers.some((provider) => !onServer(provider) && inWorker(provider))
+      ? await getDefaultScannerRuntime().assets.status()
+      : [];
+    const parts = await Promise.all(
+      providers.map(async (provider) => {
+        if (onServer(provider)) {
+          return 'trivy:server';
+        }
+        if (!inWorker(provider)) {
+          const updatedAt = await readCommandDatabase(provider, configuration);
+          return updatedAt ? `${provider}:${updatedAt}` : undefined;
+        }
+        const asset = assets.find((candidate) => candidate.provider === provider);
+        // Only a present, idle image is asked, so reading a status never pulls one.
+        if (asset?.state !== 'ready') {
+          return undefined;
+        }
+        const database = await readWorkerDatabase(provider, configuration);
+        trivyVersion ??= database.trivyVersion;
+        return (
+          database.updatedAt &&
+          `${provider}:${asset.resolvedDigest || asset.configuredImage}:${database.updatedAt}`
+        );
+      }),
+    );
+    if (!parts.every(isDefinedValue)) {
+      return undefined;
+    }
+    const updatedAt = parts.sort().join('|');
+    // The answer doubles as the provenance of the scan it was read after.
+    rememberTrivyProvenance(trivyVersion, updatedAt);
+    return { updatedAt };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The databases behind the configured scanners, reused for a few minutes. `fresh` skips that
+ * reuse but still shares a read already running. `afterScan` starts a new one, since a running
+ * read may predate what the scan changed.
+ */
+export async function getTrivyDatabaseStatus({
+  fresh = false,
+  afterScan = false,
+}: {
+  fresh?: boolean;
+  afterScan?: boolean;
+} = {}): Promise<TrivyDatabaseStatus | undefined> {
+  if (afterScan) {
+    clearTrivyDatabaseStatusCache();
+  }
   const now = Date.now();
-  if (trivyDbStatusCache && trivyDbStatusCache.expiresAt > now) {
+  if (!fresh && trivyDbStatusCache && trivyDbStatusCache.expiresAt > now) {
     return trivyDbStatusCache.status;
   }
   if (trivyDbStatusInFlight) {
@@ -343,32 +476,14 @@ export async function getTrivyDatabaseStatus(): Promise<TrivyDatabaseStatus | un
         ? ['grype']
         : ['trivy'];
   if (
+    (scannerProviderIds.includes('trivy') && resolveTrivyServer(configuration) !== '') ||
     scannerProviderIds.some(
       (provider) => resolveProviderExecution(provider, configuration) === 'worker',
     )
   ) {
-    try {
-      const assets = await getDefaultScannerRuntime().assets.status();
-      const selected = assets.filter((asset) =>
-        scannerProviderIds.includes(asset.provider as 'trivy' | 'grype'),
-      );
-      // An asset that could not be inspected keeps its old metadata, which must not stand in
-      // for the current database and let a cached verdict be served.
-      if (selected.length === 0 || selected.some((asset) => asset.state === 'error')) {
-        return undefined;
-      }
-      return {
-        updatedAt: selected
-          .map(
-            (asset) =>
-              `${asset.provider}:${asset.resolvedDigest || asset.configuredImage}:${asset.databaseUpdatedAt || asset.cacheUpdatedAt || 'unknown'}`,
-          )
-          .sort()
-          .join('|'),
-      };
-    } catch {
-      return undefined;
-    }
+    return withDatabaseStatusCache(now, () =>
+      getMixedDatabaseStatus(configuration, scannerProviderIds),
+    );
   }
   if (configuration.scanner === 'grype') {
     return withDatabaseStatusCache(now, async () => {
@@ -381,7 +496,8 @@ export async function getTrivyDatabaseStatus(): Promise<TrivyDatabaseStatus | un
   const trivyCommand = configuration.trivy.command || 'trivy';
 
   return withDatabaseStatusCache(now, async () => {
-    const parsed = await runDatabaseStatusCommand(trivyCommand, ['version', '--format', 'json']);
+    const args = trivyVersionArgs(configuration.trivy.extraArgs);
+    const parsed = await runDatabaseStatusCommand(trivyCommand, args);
     const updatedAt = parsed?.VulnerabilityDB?.UpdatedAt;
     if (typeof updatedAt !== 'string' || updatedAt === '') {
       return undefined;

@@ -756,7 +756,7 @@ describe('runScheduledScans', () => {
     expect(mockUpdateContainer).toHaveBeenCalledTimes(3);
   });
 
-  test('should query trivy db status once and pass it to each digest scan', async () => {
+  test('should read the trivy db status for each digest scan', async () => {
     const container1 = createContainer({ id: 'c1' });
     const container2 = createContainer({
       id: 'c2',
@@ -775,7 +775,7 @@ describe('runScheduledScans', () => {
 
     await runScheduledScans();
 
-    expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledTimes(1);
+    expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledTimes(2);
     expect(mockScanImageWithDedup).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({

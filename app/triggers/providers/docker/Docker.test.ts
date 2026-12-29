@@ -503,6 +503,15 @@ beforeEach(async () => {
   mockGetInProgressOperationByContainerIdentity.mockReturnValue(undefined);
 });
 
+test('the update gate reads the scanner database fresh, not from the last few minutes', async () => {
+  mockGetTrivyDatabaseStatus.mockResolvedValue({ updatedAt: '2026-07-12T01:00:00.000Z' });
+
+  await expect(docker.getSecurityGate().scanCache.getTrivyDbUpdatedAt?.()).resolves.toBe(
+    '2026-07-12T01:00:00.000Z',
+  );
+  expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledWith({ fresh: true });
+});
+
 test('getSelfUpdateFinalizeUrl should keep loopback finalize callbacks on plain HTTP even when public TLS is enabled', () => {
   mockGetServerConfiguration.mockReturnValue({
     port: 3443,

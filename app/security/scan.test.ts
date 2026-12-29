@@ -82,8 +82,12 @@ vi.mock('./backend-resolution.js', async () => {
   };
 });
 
+// The database the post-scan read reports; most tests pass this same one in.
+const scannedDatabase = vi.hoisted(() => ({ updatedAt: '2025-01-01T00:00:00Z' }));
+
 vi.mock('./runtime.js', () => ({
   hasValidCommandPath: (...args: unknown[]) => mockHasValidCommandPath(...args),
+  getTrivyDatabaseStatus: async () => ({ updatedAt: scannedDatabase.updatedAt }),
 }));
 
 vi.mock('./scanner-runtime.js', () => ({
@@ -5334,7 +5338,12 @@ describe('scan decisions pinned by mutation testing', () => {
         const first = dedupScan('sha256:shared');
         await vi.waitFor(() => expect(callbacks).toHaveLength(1));
         const second = scanImageWithDedup(
-          { image: 'img:test', digest: 'sha256:shared', retryTransient: true },
+          {
+            image: 'img:test',
+            digest: 'sha256:shared',
+            trivyDbUpdatedAt: noTrivyDbUpdate,
+            retryTransient: true,
+          },
           3_600_000,
         );
 

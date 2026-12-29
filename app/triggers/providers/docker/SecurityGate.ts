@@ -123,6 +123,7 @@ type ScanImageWithDedupFn = (
     digest: string;
     trivyDbUpdatedAt?: string;
     retryTransient?: boolean;
+    requireIdentifiedDatabase?: boolean;
   },
   scanIntervalMs: number,
 ) => Promise<{ scanResult: VulnerabilityScanResult; fromCache: boolean }>;
@@ -639,6 +640,7 @@ class SecurityGate {
             digest,
             trivyDbUpdatedAt,
             retryTransient: true,
+            requireIdentifiedDatabase: true,
           },
           scanIntervalMs,
         );
