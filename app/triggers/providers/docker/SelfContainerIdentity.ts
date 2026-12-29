@@ -1,4 +1,5 @@
 import { hostname as getRuntimeHostname } from 'node:os';
+import { readWithDeadline } from './docker-read-deadline.js';
 
 const DOCKER_ID_PATTERN = /^[a-f0-9]{12,64}$/i;
 const HOSTNAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
@@ -75,7 +76,10 @@ export async function probeSelfContainerIdentity(
 
   let summaries: DockerContainerSummary[];
   try {
-    summaries = await dockerApi.listContainers({ all: true });
+    summaries = await readWithDeadline(
+      dockerApi.listContainers({ all: true }),
+      'Container listing',
+    );
   } catch {
     return UNKNOWN_PROBE;
   }
@@ -104,7 +108,10 @@ export async function probeSelfContainerIdentity(
 
   const inspected = await Promise.allSettled(
     summaries.map((summary) =>
-      Promise.resolve().then(() => dockerApi.getContainer(summary.Id as string).inspect()),
+      readWithDeadline(
+        Promise.resolve().then(() => dockerApi.getContainer(summary.Id as string).inspect()),
+        `Inspect of container ${summary.Id}`,
+      ),
     ),
   );
   if (inspected.some((result) => result.status !== 'fulfilled')) {

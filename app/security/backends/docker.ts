@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
 import { destroyPullStream, type PullStream, readPullStream } from '../../docker/pull-stream.js';
+import { readWithDeadline } from '../../triggers/providers/docker/docker-read-deadline.js';
 import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
@@ -218,7 +219,8 @@ function formatMemoryLimit(bytes: number): string {
 
 async function wasOomKilled(container: DockerScannerContainer): Promise<boolean> {
   try {
-    return (await container.inspect()).State?.OOMKilled === true;
+    const inspected = await readWithDeadline(container.inspect(), 'Inspect of scanner worker');
+    return inspected.State?.OOMKilled === true;
   } catch {
     return false;
   }
@@ -943,10 +945,10 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
   async function removeInput(scanId: string): Promise<void> {
     assertScanId(scanId);
     const volumeName = scanInputVolumeName(scanId);
-    const users = await options.client.listContainers({
-      all: true,
-      filters: { volume: [volumeName] },
-    });
+    const users = await readWithDeadline(
+      options.client.listContainers({ all: true, filters: { volume: [volumeName] } }),
+      'Container listing',
+    );
     await Promise.all(
       users.map(({ Id }) =>
         ignoreNotFound(options.client.getContainer(Id).remove({ force: true, v: true })),

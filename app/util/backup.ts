@@ -1,5 +1,9 @@
 import type { ImageBackup } from '../model/backup.js';
 import { type Container, deriveContainerIdentityKey } from '../model/container.js';
+import {
+  isDockerReadTimeout,
+  readWithDeadline,
+} from '../triggers/providers/docker/docker-read-deadline.js';
 import { getErrorMessage } from './error.js';
 
 export interface ContainerBackupScope {
@@ -115,10 +119,17 @@ export async function resolveRollbackImageReference(
   try {
     const inspectApi = dockerApi as RollbackLocalImageInspectApi;
     if (typeof inspectApi.getImage === 'function') {
-      const localImageInspect = await inspectApi.getImage(localImageReference).inspect();
+      const localImageInspect = await readWithDeadline(
+        inspectApi.getImage(localImageReference).inspect(),
+        `Inspect of image ${localImageReference}`,
+      );
       localImageId = localImageInspect?.Id?.trim();
     }
-  } catch {
+  } catch (error: unknown) {
+    // Unread, the tag could name the running image and pin the rollback to it.
+    if (isDockerReadTimeout(error)) {
+      throw error;
+    }
     localImageId = undefined;
   }
 

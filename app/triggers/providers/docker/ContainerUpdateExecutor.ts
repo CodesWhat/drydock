@@ -1770,7 +1770,9 @@ class ContainerUpdateExecutor {
     if (recovery === 'restored') {
       // Recovery removed the container this update was built from. Hold the
       // restored one by id: the replacement is about to take its name.
-      currentContainerSpec = (await dockerApi.getContainer(oldName).inspect()) as ContainerSpecLike;
+      currentContainerSpec = (await inspectWithDeadline(
+        dockerApi.getContainer(oldName) as unknown as DockerContainerHandle,
+      )) as ContainerSpecLike;
       currentContainer = dockerApi.getContainer(currentContainerSpec.Id);
     }
     const tempName = `${oldName}-old-${Date.now()}`;
@@ -2078,7 +2080,7 @@ class ContainerUpdateExecutor {
     logContainer: ContainerUpdateLogger,
   ) {
     try {
-      return (await container.inspect())?.Id;
+      return (await inspectWithDeadline(container))?.Id;
     } catch (inspectError: unknown) {
       logContainer.warn(
         `Unable to inspect candidate container ${containerName} after creation (${getErrorMessage(

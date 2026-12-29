@@ -425,3 +425,35 @@ describe('a Docker API that stops answering', () => {
     ]);
   });
 });
+
+describe('a recreated dependent that cannot be read back', () => {
+  afterEach(() => vi.useRealTimers());
+
+  test('is reported as failed after the read deadline', async () => {
+    vi.useFakeTimers();
+    const api = createApi({
+      [NEW_ID]: owner,
+      d1: { Id: 'd1', Name: '/app', HostConfig: { NetworkMode: `container:${OLD_ID}` } },
+    });
+    const inspect = api.getContainer.getMockImplementation()!;
+    let recreated = false;
+    api.getContainer.mockImplementation((identifier: string) =>
+      recreated ? { inspect: vi.fn(() => new Promise<never>(() => {})) } : inspect(identifier),
+    );
+
+    const pending = recreateSharedNamespaceDependents({
+      dockerApi: api,
+      previousContainerId: OLD_ID,
+      containerName: 'vpn',
+      logContainer: createLog(),
+      recreateDependent: vi.fn(async () => {
+        recreated = true;
+      }),
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(pending).resolves.toMatchObject({
+      failures: [expect.stringContaining('did not answer within 30000ms')],
+    });
+  });
+});

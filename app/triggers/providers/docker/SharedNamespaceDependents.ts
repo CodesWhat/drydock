@@ -352,7 +352,8 @@ export async function recreateSharedNamespaceDependents(options: {
     );
     try {
       await recreateDependent(dependentSpec, hostConfig);
-      newIds.set(id, (await (await dockerApi.getContainer(dependentName)).inspect()).Id);
+      const recreated = await dockerApi.getContainer(dependentName);
+      newIds.set(id, (await readWithDeadline(recreated.inspect(), 'inspect')).Id);
     } catch (error: unknown) {
       failedIds.add(id);
       fail(`Unable to recreate ${dependentName} (${getErrorMessage(error)})`);

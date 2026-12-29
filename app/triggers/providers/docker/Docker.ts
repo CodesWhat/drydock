@@ -30,6 +30,7 @@ import { buildImageReference, cleanRegistryUrl } from '../../../registries/image
 import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
+import { exportDockerImage } from '../../../security/local-image-source.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
 import { offloadSbomDocuments } from '../../../security/sbom-migration.js';
 import { createSbomStorage } from '../../../security/sbom-storage.js';
@@ -67,13 +68,18 @@ import ContainerUpdateExecutor, {
   type BuiltImageUpdateRequest,
 } from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
-import { type InlineConfigSnapshot, restoreInlineConfigs } from './compose-inline-configs.js';
+import {
+  type InlineConfigSnapshot,
+  mayHaveInlineConfigs,
+  restoreInlineConfigs,
+} from './compose-inline-configs.js';
 import {
   attachCreatedContainerCandidate,
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
 import { assertDispatchedDigest } from './dispatched-digest.js';
+import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
 import { assertAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
@@ -1145,7 +1151,7 @@ class Docker<
   async inspectContainer(container, logContainer) {
     this.log.debug(`Inspect container ${container.id}`);
     try {
-      return await container.inspect();
+      return await readWithDeadline(container.inspect(), `Inspect of container ${container.id}`);
     } catch (e: unknown) {
       logContainer.warn(`Error when inspecting container ${container.id}`);
       throw e;
@@ -1165,7 +1171,7 @@ class Docker<
     logContainer.info('Pruning previous tags');
     try {
       // Get all pulled images
-      const images = await dockerApi.listImages();
+      const images = await readWithDeadline(dockerApi.listImages(), 'Image listing');
 
       // Find all pulled images to remove
       const imagesToRemove = images
@@ -1342,11 +1348,20 @@ class Docker<
    * skipping the pull for one that is not there is the create failure the
    * caller exists to prevent (DR-110).
    */
-  async isImageOnHost(dockerApi, imageReference): Promise<boolean> {
+  async isImageOnHost(dockerApi, imageReference, mustAnswer = false): Promise<boolean> {
     try {
-      await dockerApi.getImage(imageReference).inspect();
+      await readWithDeadline(
+        dockerApi.getImage(imageReference).inspect(),
+        `Inspect of image ${imageReference}`,
+      );
       return true;
-    } catch {
+    } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        if (mustAnswer) {
+          throw error;
+        }
+        this.log.warn(error.message);
+      }
       return false;
     }
   }
@@ -1388,7 +1403,8 @@ class Docker<
    * `requireLocalImage`.
    */
   async pullRollbackImage(dockerApi, rollbackImage, container, logContainer) {
-    if (await this.isImageOnHost(dockerApi, rollbackImage)) {
+    // Pulling a bare tag could move it off the backup image. A digest cannot move.
+    if (await this.isImageOnHost(dockerApi, rollbackImage, !rollbackImage.includes('@'))) {
       logContainer.info(`Backup image ${rollbackImage} is already on the host, skipping pull`);
       return;
     }
@@ -1863,7 +1879,10 @@ class Docker<
     const tag = dependentSpec.Config?.Image;
     if (tag) {
       try {
-        const tagged = await dockerApi.getImage(tag).inspect();
+        const tagged = await readWithDeadline(
+          dockerApi.getImage(tag).inspect(),
+          `Inspect of image ${tag}`,
+        );
         // Stryker disable next-line OptionalChaining: an undefined inspect result throws a TypeError that the catch below treats like an unresolvable tag.
         if (tagged?.Id === dependentSpec.Image) {
           return tag;
@@ -2015,7 +2034,7 @@ class Docker<
         currentContainerSpec,
         rollback.image,
         logContainer,
-        pinRollbackImage,
+        { pinTargetImage: pinRollbackImage },
       );
       if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
         throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
@@ -2070,6 +2089,8 @@ class Docker<
         currentContainerSpec,
         newImage,
         logContainer,
+        // The old container is gone by now, so carry on as after any failed read.
+        { tolerateReadTimeout: true },
       ));
     const rollbackImageId = rollbackRuntimeConfig?.targetImageId;
     const containerToCreateInspect = this.cloneContainer(
@@ -2504,7 +2525,7 @@ class Docker<
     const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
       inspect: () => Promise<ControllerInspect>;
     };
-    return handle.inspect();
+    return readWithDeadline(handle.inspect(), `Inspect of container ${controllerId}`);
   }
 
   /**
@@ -2519,6 +2540,9 @@ class Docker<
     try {
       return readControllerHelperSettings(await this.inspectController(dockerApi, controllerId));
     } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        throw error;
+      }
       this.log.warn(
         `Unable to resolve the controller image ID, using its tag for the helper (${getErrorMessage(error)})`,
       );
@@ -2580,7 +2604,7 @@ class Docker<
       if (typeof targetHandle?.inspect !== 'function') {
         throw new Error('stable Docker target handle is not inspectable');
       }
-      return await targetHandle.inspect();
+      return await readWithDeadline(targetHandle.inspect(), `Inspect of container ${targetId}`);
     } catch (error: unknown) {
       throw new Error(
         `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
@@ -2857,7 +2881,10 @@ class Docker<
 
     let localImageId: string | undefined;
     try {
-      const imageInspect = await dockerApi.getImage(imageReference).inspect();
+      const imageInspect = await readWithDeadline(
+        dockerApi.getImage(imageReference).inspect(),
+        `Inspect of image ${imageReference}`,
+      );
       const imageId = imageInspect?.Id?.trim();
       localImageId = imageId;
       const imageWithoutDigest = imageReference.split('@', 1)[0];
@@ -2904,6 +2931,19 @@ class Docker<
         return { imageIdentity: matchingRepoDigest, unboundWarn: false };
       }
     } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        // Unbound would skip the gate or signature check. A rollback (`options`) runs neither,
+        // and a shared compose preflight (`bindingPolicyOverride`) speaks for every replica.
+        const skipsSecurityCheck =
+          !options &&
+          (bindingPolicyOverride
+            ? this.getActiveSecurityConfiguration() !== undefined
+            : bindingPolicy !== 'disabled');
+        if (skipsSecurityCheck) {
+          throw error;
+        }
+        logContainer.warn(error.message);
+      }
       return this.handleMissingPulledImageIdentity(
         container,
         bindingPolicy,
@@ -3114,10 +3154,8 @@ class Docker<
     );
   }
 
-  protected async getPostPullIdentityBindingPolicy(
-    container,
-  ): Promise<'required' | 'optional' | 'disabled'> {
-    const securityGate = this.getSecurityGate() as {
+  private getSecurityGateView() {
+    return this.getSecurityGate() as {
       securityConfig?: {
         getSecurityConfiguration?: () => {
           enabled?: boolean;
@@ -3137,14 +3175,30 @@ class Docker<
         },
       ) => Promise<string>;
     };
+  }
+
+  /** The security configuration, when it has a gate or a signature check to run at all. */
+  private getActiveSecurityConfiguration() {
+    const securityGate = this.getSecurityGateView();
     const securityConfiguration = securityGate.securityConfig?.getSecurityConfiguration?.();
     if (!securityConfiguration || securityConfiguration.enabled !== true) {
-      return 'disabled';
+      return undefined;
     }
     if (
       securityGate.shouldRunSecurityGate &&
       !securityGate.shouldRunSecurityGate(securityConfiguration)
     ) {
+      return undefined;
+    }
+    return securityConfiguration;
+  }
+
+  protected async getPostPullIdentityBindingPolicy(
+    container,
+  ): Promise<'required' | 'optional' | 'disabled'> {
+    const securityGate = this.getSecurityGateView();
+    const securityConfiguration = this.getActiveSecurityConfiguration();
+    if (!securityConfiguration) {
       return 'disabled';
     }
     if (securityConfiguration.signature?.verify === true) {
@@ -3192,6 +3246,8 @@ class Docker<
       dockerApi,
       currentContainerSpec?.Image ?? currentContainerSpec?.Config?.Image,
       logContainer,
+      // Without them a compose service's inline configs are not copied into its replacement.
+      mayHaveInlineConfigs(currentContainerSpec?.Config?.Labels),
     );
     return {
       dockerApi,
@@ -3224,14 +3280,24 @@ class Docker<
     dockerApi,
     imageRef: string | undefined,
     logContainer,
+    mustAnswer = false,
   ): Promise<Record<string, string> | undefined> {
     if (!imageRef) {
       return undefined;
     }
     try {
-      const imageInspect = await dockerApi.getImage(imageRef).inspect();
+      const imageInspect = await readWithDeadline(
+        dockerApi.getImage(imageRef).inspect(),
+        `Inspect of image ${imageRef}`,
+      );
       return imageInspect?.Config?.Labels ?? {};
     } catch (e: unknown) {
+      if (isDockerReadTimeout(e)) {
+        if (mustAnswer) {
+          throw e;
+        }
+        logContainer.warn(e.message);
+      }
       logContainer.debug(
         `Unable to inspect image ${imageRef} for compose label provenance (${getErrorMessage(e)})`,
       );
@@ -3664,7 +3730,11 @@ class Docker<
         dockerApi,
         newImage: tag,
         auth: undefined,
-        localImage: { imageId, exportImage: () => dockerApi.getImage(imageId).get() },
+        localImage: {
+          imageId,
+          exportImage: (abortSignal?: AbortSignal) =>
+            exportDockerImage(dockerApi.getImage(imageId), abortSignal),
+        },
       };
       await this.verifySignaturePreUpdate(securityContext, container, logContainer);
       scanPassed = false;

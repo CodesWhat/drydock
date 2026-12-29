@@ -1754,6 +1754,36 @@ describe('a new update after recovery restored the old container', () => {
   });
 });
 
+describe('a restored container that cannot be read back', () => {
+  afterEach(() => vi.useRealTimers());
+
+  test('fails the new update before anything is renamed', async () => {
+    vi.useFakeTimers();
+    const executor = createExecutor();
+    vi.spyOn(executor, 'reconcileInProgressContainerUpdateOperation').mockResolvedValue('restored');
+    const rename = vi.fn();
+
+    const updated = executor.execute(
+      {
+        dockerApi: {
+          getContainer: () => ({ inspect: () => new Promise<never>(() => {}), rename }),
+        } as never,
+        auth: {},
+        newImage: 'ghcr.io/acme/web:1.0.1',
+        currentContainer: { rename } as never,
+        currentContainerSpec: { Name: '/web', Id: 'new-id', State: { Running: false } },
+      },
+      container,
+      createLog(),
+    );
+    const refused = expect(updated).rejects.toThrow('did not answer within 30000ms');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(rename).not.toHaveBeenCalled();
+  });
+});
+
 describe('forward recovery and containers sharing the namespace', () => {
   const repairing = (result: string[] | Error = []) =>
     createExecutor({

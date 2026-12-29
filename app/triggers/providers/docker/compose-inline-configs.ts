@@ -289,6 +289,11 @@ async function readComposeDocumentsFromLabels(
   return documents;
 }
 
+/** Whether the container carries the compose labels that lead to inline configs. */
+export function mayHaveInlineConfigs(labels: Record<string, string> | undefined): boolean {
+  return Boolean(labels?.[COMPOSE_CONFIG_FILES_LABEL] && labels[COMPOSE_SERVICE_LABEL]);
+}
+
 /**
  * The docker action's capture. It has no compose model, so it reads the
  * project files the container's own Compose labels name, mapped through
@@ -304,7 +309,7 @@ export async function captureInlineConfigsFromLabels(options: {
   log: InlineConfigLogger;
 }): Promise<InlineConfigSnapshot | undefined> {
   const { oldContainer, labels, imageLabels, dockerApi, log } = options;
-  if (!labels?.[COMPOSE_CONFIG_FILES_LABEL] || !labels[COMPOSE_SERVICE_LABEL]) {
+  if (!labels || !mayHaveInlineConfigs(labels)) {
     return undefined;
   }
   if (!imageLabels) {

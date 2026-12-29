@@ -2,6 +2,7 @@ import type {
   ContainerUpdateAppliedEvent,
   ContainerUpdateFailedEventPayload,
 } from '../../../event/index.js';
+import { getErrorMessage } from '../../../util/error.js';
 import {
   assertRequiredFunctionDependencies,
   resolveFunctionDependencies,
@@ -532,12 +533,19 @@ class UpdateLifecycleExecutor {
         containerLogger,
       );
       const rollbackConfig = this.postUpdate.getRollbackConfig(container);
-      await this.postUpdate.maybeStartAutoRollbackMonitor(
-        context.dockerApi,
-        container,
-        rollbackConfig,
-        containerLogger,
-      );
+      // The replacement is running, so failing to watch it does not fail the update.
+      try {
+        await this.postUpdate.maybeStartAutoRollbackMonitor(
+          context.dockerApi,
+          container,
+          rollbackConfig,
+          containerLogger,
+        );
+      } catch (error: unknown) {
+        containerLogger.warn?.(
+          `Unable to start rollback monitoring for ${container.name}: ${getErrorMessage(error)}`,
+        );
+      }
 
       if (!requestedOperationId) {
         await this.telemetry.emitContainerUpdateApplied({

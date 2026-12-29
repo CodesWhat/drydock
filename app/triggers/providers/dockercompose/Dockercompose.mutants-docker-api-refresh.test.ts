@@ -874,7 +874,10 @@ describe('Dockercompose post-start liveness', () => {
       await restoreFrom(spec);
 
       expect(mockDockerApi.getImage).toHaveBeenCalledWith('nginx:1.0.0');
-      expect(options).toHaveBeenCalledWith(mockDockerApi, spec, 'sha256:old', mockLog, true);
+      expect(options).toHaveBeenCalledWith(mockDockerApi, spec, 'sha256:old', mockLog, {
+        pinTargetImage: true,
+        tolerateReadTimeout: true,
+      });
       expect(recreate.mock.calls[0][6]).toEqual(config);
     });
 

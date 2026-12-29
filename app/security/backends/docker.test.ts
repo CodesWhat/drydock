@@ -1892,3 +1892,39 @@ describe('createDockerScannerBackend reapStaleInputs', () => {
     expect(client.listContainers).not.toHaveBeenCalled();
   });
 });
+
+describe('createDockerScannerBackend reads that never answer', () => {
+  const stalled = () => new Promise<never>(() => {});
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  test('gives up listing the containers that mount a scan input', async () => {
+    const { backend, client } = createHarness();
+    client.listContainers.mockImplementation(stalled);
+
+    const refused = expect(backend.removeInput('scan-1')).rejects.toThrow(
+      'Container listing did not answer within 30000ms',
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+    expect(client.volumeRemove).not.toHaveBeenCalled();
+  });
+
+  test('reports a killed worker without waiting on the OOM inspect', async () => {
+    const { backend } = createHarness({ exitCode: 137, containerInspect: stalled });
+
+    const refused = expect(
+      backend.run({
+        image: PINNED_IMAGE,
+        args: ['scan'],
+        timeoutMs: 120_000,
+        maxOutputBytes: 1_024,
+      }),
+    ).rejects.toThrow('137');
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+});

@@ -25,7 +25,7 @@ import {
 } from '../../../security/scan-platform.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
-import { readWithDeadline } from './docker-read-deadline.js';
+import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
 import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
@@ -375,8 +375,6 @@ class SecurityGate {
   async resolveGateModeOverride(
     container: SecurityContainer,
     logContainer?: SecurityGateLogger,
-    /** Set under a recreation's update lock, which a stalled read must not keep. */
-    boundedRead = false,
   ): Promise<'on' | 'off' | undefined> {
     const labelMode = this.getContainerGateModeOverride(container);
     if (labelMode !== 'off') {
@@ -385,10 +383,7 @@ class SecurityGate {
 
     let imageLabels: Record<string, string> | undefined;
     try {
-      const read = this.readRunningImageLabels(container);
-      imageLabels = await (boundedRead
-        ? readWithDeadline(read, 'Inspect of the running image')
-        : read);
+      imageLabels = await this.readRunningImageLabels(container);
     } catch {
       imageLabels = undefined;
     }
@@ -420,9 +415,8 @@ class SecurityGate {
     container: SecurityContainer,
     securityConfiguration: SecurityConfiguration,
     logContainer?: SecurityGateLogger,
-    boundedRead = false,
   ): Promise<'on' | 'off'> {
-    const labelMode = await this.resolveGateModeOverride(container, logContainer, boundedRead);
+    const labelMode = await this.resolveGateModeOverride(container, logContainer);
     if (labelMode) {
       return labelMode;
     }
@@ -437,8 +431,7 @@ class SecurityGate {
     const securityConfiguration = this.securityConfig.getSecurityConfiguration();
     return (
       this.shouldRunSecurityGate(securityConfiguration) &&
-      (await this.getEffectiveGateMode(container, securityConfiguration, logContainer, true)) ===
-        'on'
+      (await this.getEffectiveGateMode(container, securityConfiguration, logContainer)) === 'on'
     );
   }
 
@@ -587,8 +580,15 @@ class SecurityGate {
       return undefined;
     }
     try {
-      return await dockerApi.getImage(image).inspect();
-    } catch {
+      return await readWithDeadline(
+        dockerApi.getImage(image).inspect(),
+        `Inspect of image ${image}`,
+      );
+    } catch (error: unknown) {
+      // Without this read the platform of the scanned image goes unchecked.
+      if (isDockerReadTimeout(error)) {
+        throw error;
+      }
       return undefined;
     }
   }
@@ -678,7 +678,11 @@ class SecurityGate {
     const { localImage } = context;
     const inspected = localImage
       ? undefined
-      : await this.inspectImage(context.newImage, context.dockerApi);
+      : await this.inspectImage(context.newImage, context.dockerApi).catch((error: unknown) => {
+          // Only a stalled read gets this far, and the SBOM can do without it.
+          logContainer.warn((error as Error).message);
+          return undefined;
+        });
     const platform = platformFromImageInspect(inspected);
     const generatedSbom = await this.scanners.generateImageSbom({
       image: context.newImage,
@@ -879,11 +883,7 @@ class SecurityGate {
 
     const labelMode = scanRequired
       ? 'on'
-      : await this.resolveGateModeOverride(
-          container,
-          logContainer,
-          options.builtImage !== undefined,
-        );
+      : await this.resolveGateModeOverride(container, logContainer);
     const gateMode = labelMode ?? securityConfiguration.gate?.mode ?? 'on';
     if (gateMode === 'off') {
       logContainer.info(

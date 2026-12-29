@@ -20,6 +20,7 @@ import {
   getSelfContainerBindMounts,
   mapComposePathToContainerBindMount,
 } from '../dockercompose/ComposePathBindMounts.js';
+import { readWithDeadline } from './docker-read-deadline.js';
 
 const COMPOSE_PROJECT_CONFIG_FILES_LABEL = 'com.docker.compose.project.config_files';
 const COMPOSE_PROJECT_WORKING_DIR_LABEL = 'com.docker.compose.project.working_dir';
@@ -69,9 +70,9 @@ async function resolveComposeFilePath(
   }
 
   try {
-    const bindMounts = await getSelfContainerBindMounts(
-      options.dockerApi,
-      options.selfContainerIdentifier,
+    const bindMounts = await readWithDeadline(
+      getSelfContainerBindMounts(options.dockerApi, options.selfContainerIdentifier),
+      'Inspect of own bind mounts',
     );
     return {
       filePath: mapComposePathToContainerBindMount(resolvedComposeFilePath, bindMounts),
