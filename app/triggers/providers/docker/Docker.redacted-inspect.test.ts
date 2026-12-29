@@ -26,10 +26,9 @@ test('createContainer sends nothing to Docker when a field is hidden', async () 
   expect(dockerApi.getNetwork).not.toHaveBeenCalled();
 });
 
-test('a refused update never stops the old container and gives it its name back', async () => {
+test('a refused update changes nothing, holds no version back and works once complete', async () => {
   stubTriggerFlow({ running: true, inspectOverrides: { HostConfig: redactedLogConfig } });
   vi.mocked(docker.cloneContainer).mockRestore();
-  vi.mocked(docker.createContainer).mockRestore();
   const persist = vi.spyOn(docker.containerUpdateExecutor, 'persistRollbackState');
   const oldContainer = await docker.getCurrentContainer({}, {});
 
@@ -37,15 +36,31 @@ test('a refused update never stops the old container and gives it its name back'
     'HostConfig.LogConfig.Config.splunk-auth',
   );
 
+  expect(oldContainer.rename).not.toHaveBeenCalled();
   expect(docker.stopContainer).not.toHaveBeenCalled();
   expect(docker.removeContainer).not.toHaveBeenCalled();
-  expect(vi.mocked(oldContainer.rename).mock.calls.at(-1)).toEqual([{ name: 'container-name' }]);
+  expect(docker.createContainer).not.toHaveBeenCalled();
   expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
     expect.anything(),
-    expect.objectContaining({ status: 'rolled-back', rollbackReason: 'create_new_failed' }),
+    expect.objectContaining({ status: 'failed', phase: 'failed' }),
   );
-  // Like any other create failure, the version is recorded as rolled back.
-  expect(persist).toHaveBeenCalledWith(expect.anything(), 'rolled-back', expect.anything());
+  expect(persist).not.toHaveBeenCalled();
+
+  vi.mocked(docker.inspectContainer).mockResolvedValue({
+    Name: '/container-name',
+    Id: '123',
+    State: { Running: true },
+    Config: {},
+    HostConfig: {},
+    NetworkSettings: { Networks: {} },
+  });
+  await docker.trigger(createTriggerContainer());
+
+  expect(docker.createContainer).toHaveBeenCalledOnce();
+  expect(mockMarkOperationTerminal).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ status: 'succeeded' }),
+  );
 });
 
 // The step manual and automatic rollback share, ahead of their create.

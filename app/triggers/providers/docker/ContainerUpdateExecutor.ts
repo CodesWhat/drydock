@@ -38,6 +38,7 @@ import {
   readWithDeadline,
   retryStalledRead,
 } from './docker-read-deadline.js';
+import { assertVisibleCreateConfig } from './redacted-create-config.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
@@ -2460,6 +2461,11 @@ class ContainerUpdateExecutor {
         currentContainerSpec,
         pinnedImage,
         logContainer,
+      );
+      // Before the rename, so a refusal is a plain failure that holds no version back.
+      assertVisibleCreateConfig(
+        this.cloneContainer(currentContainerSpec, pinnedImage, cloneRuntimeConfigOptions),
+        oldName,
       );
       await builtImage?.validate();
 

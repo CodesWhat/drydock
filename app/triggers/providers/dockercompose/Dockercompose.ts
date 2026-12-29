@@ -5727,6 +5727,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       )),
       explicitEndpointMacAddresses,
     };
+    // Before the rename, so a refusal is a plain failure that holds no version back.
+    assertVisibleCreateConfig(
+      this.cloneContainer(currentContainerSpec, pinnedImage, cloneRuntimeConfigOptions),
+      container.name,
+    );
 
     // The image the restore rebuilds from, should the old container be gone.
     // Stryker disable next-line OptionalChaining: equivalent, currentContainerSpec was inspected and dereferenced (State.Running) earlier in this refresh
