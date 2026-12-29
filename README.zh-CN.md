@@ -92,6 +92,7 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 - **支持回滚**。它会保留旧镜像的备份。设置 `dd.rollback.auto=true` 后，健康检查失败时会恢复该备份。
 - **拦截不安全的镜像**。[配置扫描器](https://getdrydock.com/docs/configuration/security)后，Grype 或 Trivy 会先扫描新镜像。它还可以验证 cosign 签名并导出 SBOM。
 - **遵循你的规则**。用正则表达式过滤标签，等版本发布几天后再更新，或将自动更新限制在维护窗口内。
+- **监控 GPU**。从 NVIDIA 和 AMD 的 GPU exporter 读取使用率、显存、温度和功耗，并可在 GPU 过热或占满时提醒你。
 - **覆盖远程主机**。各个 Agent 向同一个仪表板上报，[Portwing](https://github.com/CodesWhat/portwing) 可以主动向外连接，因此无需开放入站端口。
 - **适配你的环境**。REST API、webhook、Prometheus 指标、基于 MQTT 的 Home Assistant、OIDC、双因素登录，以及支持 17 种语言的界面。
 
@@ -124,7 +125,7 @@ echo -n "yourpassword" | argon2 $(openssl rand -base64 32) -id -m 16 -t 3 -p 4 -
 | --- | --- | --- |
 | **v1.8** | 稳定版 | SQLite 存储、审批队列、`drydock.yml`、分组策略、API 密钥、双因素登录 |
 | **v1.9** | 稳定版 | 用户账户与角色、状态告警、静默时段、WUD 和 Watchtower 迁移工具、更多提供程序 |
-| **v1.10** | 开发中 | [构建镜像](https://github.com/CodesWhat/drydock/discussions/1460)、卷浏览器、网络拓扑图、[跨主机依赖](https://github.com/CodesWhat/drydock/discussions/219)、[env 文件中的 Compose 标签](https://github.com/CodesWhat/drydock/discussions/1831)、[容器搜索过滤器](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | 开发中 | [构建镜像](https://github.com/CodesWhat/drydock/discussions/1460)、卷浏览器、网络拓扑图、GPU 监控、[跨主机依赖](https://github.com/CodesWhat/drydock/discussions/219)、[env 文件中的 Compose 标签](https://github.com/CodesWhat/drydock/discussions/1831)、[容器搜索过滤器](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | 规划中 | Swarm 和 Kubernetes 监视器、Web 终端、LDAP/AD |
 
 本路线图涵盖未来一年，至 2027 年 10 月。所有版本记录见 [`CHANGELOG.md`](CHANGELOG.md) 和[发布页面](https://github.com/CodesWhat/drydock/releases)。
