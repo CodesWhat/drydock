@@ -234,3 +234,53 @@ test('rejects a deleted image and rechecks the stored tag on retries', async () 
   });
   expect(inspectBuildContainer).toHaveBeenCalledTimes(3);
 });
+
+describe('a host-UTS container, whose hostname proves nothing', () => {
+  const hostUts = live({ HostConfig: { UTSMode: 'host' } } as never);
+
+  function validateOn(runtimeHostname: string, listContainers = vi.fn()) {
+    vi.mocked(hostname).mockReturnValue(runtimeHostname);
+    vi.mocked(inspectBuildContainer).mockResolvedValue(hostUts);
+    listContainers.mockResolvedValue([
+      { Id: ID, Names: ['/app'] },
+      { Id: SECOND_ID, Names: ['/drydock'] },
+    ]);
+    const dockerApi = {
+      listContainers,
+      getContainer: (id: string) => ({
+        inspect: async () => ({
+          Id: id,
+          Name: id === ID ? '/app' : '/drydock',
+          Config: { Hostname: id === ID ? 'app' : 'drydock-host' },
+          HostConfig: { UTSMode: id === ID ? 'host' : '' },
+        }),
+      }),
+    } as unknown as Dockerode;
+    return validateBuildRecreate(BUILD, { ...HOST, dockerApi }, [ID], lookup);
+  }
+
+  test('is recreated when Drydock is another container, found by its ID', async () => {
+    await expect(validateOn(SECOND_ID.slice(0, 12))).resolves.toMatchObject({
+      targets: [{ id: ID }],
+    });
+  });
+
+  test.each([
+    ['a host name', 'node-1'],
+    ['only another container hostname', 'drydock-host'],
+    ['an ID this daemon does not list', 'c'.repeat(12)],
+  ])('is refused when Drydock is known by %s', async (_label, runtimeHostname) => {
+    await expect(validateOn(runtimeHostname)).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('host UTS'),
+    });
+    expect(inspectImage).not.toHaveBeenCalled();
+  });
+
+  test('is refused when the daemon cannot be listed', async () => {
+    const listContainers = vi.fn();
+    const validation = validateOn(SECOND_ID.slice(0, 12), listContainers);
+    listContainers.mockRejectedValue(new Error('denied'));
+    await expect(validation).rejects.toMatchObject({ status: 422 });
+  });
+});

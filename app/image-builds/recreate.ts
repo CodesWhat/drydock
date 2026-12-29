@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import type Dockerode from 'dockerode';
 import { type Container, isRollbackContainerName } from '../model/container.js';
 import { isSelfContainerImage } from '../model/update-eligibility.js';
+import { probeSelfContainerIdentity } from '../triggers/providers/docker/SelfContainerIdentity.js';
 import { withDeadline } from './deadline.js';
 import {
   DOCKER_REQUEST_MS,
@@ -60,6 +61,27 @@ function validateTargetRole(
   }
 }
 
+/**
+ * A host-UTS container wears the host's mutable name, so failing to match it proves nothing.
+ * Only finding this process in another container, by its ID, does.
+ */
+async function assertProvablyNotOwnRuntime(
+  docker: Dockerode,
+  live: Dockerode.ContainerInspectInfo,
+  runtimeHostname: string,
+): Promise<void> {
+  if (live.HostConfig?.UTSMode !== 'host') {
+    return;
+  }
+  const api = docker as unknown as Parameters<typeof probeSelfContainerIdentity>[0];
+  // An ID match on the target itself was already refused, so a match here is another container.
+  if ((await probeSelfContainerIdentity(api, runtimeHostname)).status !== 'found') {
+    throw unsupported(
+      "A selected container uses the host UTS namespace and Drydock can't prove it isn't Drydock itself, so it can't be recreated from a build",
+    );
+  }
+}
+
 async function readTarget(
   docker: Dockerode,
   container: Container,
@@ -72,7 +94,9 @@ async function readTarget(
     throw conflict('A selected container changed identity or no longer exists');
   }
   const reference = await readBuildContainerReference(docker, live, signal);
-  validateTargetRole(live, reference, hostname());
+  const runtimeHostname = hostname();
+  validateTargetRole(live, reference, runtimeHostname);
+  await assertProvablyNotOwnRuntime(docker, live, runtimeHostname);
   if (canonicalName(reference) !== tag) {
     throw conflict('A selected container no longer uses the built tag');
   }

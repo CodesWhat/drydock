@@ -212,12 +212,16 @@ function checkSelection(plan: BuildRecreatePlan, actor: string, scanned: boolean
 }
 
 /** Close the rows of a selection that could not be recorded in full, so it can be retried. */
-function abandonAccepted(accepted: AcceptedContainerUpdateRequest[], cause: unknown): void {
+function abandonAccepted(operationIds: readonly string[], cause: unknown): void {
   const lastError = `The recreation could not be recorded: ${getErrorMessage(cause)}`;
-  for (const { operationId } of accepted) {
+  for (const operationId of operationIds) {
     // Let go even if it cannot be closed, so that it can still expire.
     updateOperationStore.releaseRecreation(operationId);
     try {
+      // The insert that threw may have failed before saving anything.
+      if (!updateOperationStore.getOperationById(operationId)) {
+        continue;
+      }
       updateOperationStore.markOperationTerminal(operationId, {
         status: 'failed',
         phase: 'failed',
@@ -247,6 +251,8 @@ export async function requestBuildRecreate({
   const queueTotal = checked.filter((entry) => 'prepared' in entry).length;
   const batchId = queueTotal > 1 ? crypto.randomUUID() : undefined;
   const accepted: AcceptedContainerUpdateRequest[] = [];
+  // Named before each insert, which can fail after its row is saved.
+  const attempted: string[] = [];
   // Held operations whose turn has not come yet.
   const undispatched = new Set<string>();
 
@@ -256,11 +262,13 @@ export async function requestBuildRecreate({
       return { ...identity, error: entry.error };
     }
     const { prepared } = entry;
+    const operationId = crypto.randomUUID();
+    attempted.push(operationId);
     const request = createAcceptedContainerUpdateRequest(
       prepared,
       batchId ? { batchId, queuePosition: accepted.length + 1, queueTotal } : undefined,
+      operationId,
     );
-    const { operationId } = request;
     updateOperationStore.holdRecreation(operationId);
     undispatched.add(operationId);
     // What admission required of the scan stays required, whatever the recheck finds now.
@@ -296,7 +304,7 @@ export async function requestBuildRecreate({
   try {
     outcomes = checked.map(admit);
   } catch (error: unknown) {
-    abandonAccepted(accepted, error);
+    abandonAccepted(attempted, error);
     throw error;
   }
 

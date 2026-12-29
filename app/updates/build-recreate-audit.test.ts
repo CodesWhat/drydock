@@ -40,8 +40,8 @@ function entry(result: string, status: string) {
     status,
     container: expect.objectContaining({ id: 'c1', name: 'web' }),
     containerImage: 'me/web:stable',
-    fromVersion: PREVIOUS,
-    toVersion: IMAGE,
+    fromVersion: `sha256:${'b'.repeat(12)}`,
+    toVersion: `sha256:${'a'.repeat(12)}`,
     details: `build=build-1 operation=op-1 result=${result}`,
     actor: 'ann',
   };

@@ -2764,18 +2764,29 @@ describe('locally built images', () => {
 
   test('applies the relative gate without storing its verdict', async () => {
     const harness = createLocalHarness({ gate: { allowNoWorse: true } });
+    const image = {
+      registry: { url: 'https://ghcr.io/v2' },
+      name: 'acme/web',
+      tag: { value: '1.0.0' },
+    };
     harness.scanImageForVulnerabilities.mockResolvedValueOnce(blocked);
     harness.getContainer.mockReturnValue(
       createContainer({
+        image,
         security: {
-          scan: { ...blocked, scannedAt: new Date().toISOString(), scanner: 'trivy' },
+          scan: {
+            ...blocked,
+            image: 'ghcr.io/acme/web:1.0.0',
+            scannedAt: new Date().toISOString(),
+            scanner: 'trivy',
+          },
         },
       }),
     );
 
-    await harness.gate
-      .scanAndGatePostPull(harness.context, createContainer(), createLog())
-      .catch(() => undefined);
+    await expect(
+      harness.gate.scanAndGatePostPull(harness.context, createContainer({ image }), createLog()),
+    ).resolves.toBeUndefined();
 
     expect(harness.updateContainer).not.toHaveBeenCalled();
   });
