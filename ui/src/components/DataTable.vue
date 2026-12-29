@@ -488,6 +488,9 @@ const cardReflowForced = computed(
     (viewportWidth.value < CARD_MODE_MAX_WIDTH ||
       (props.cardsWhenOverflowing && viewportWidth.value < tableMinWidth.value)),
 );
+// Full-width rows of a table that reflows on overflow are details of the card above, so the
+// next card fills the gap beside it. Elsewhere they are group headings and order matters.
+const cardGridAutoFlow = computed(() => (props.cardsWhenOverflowing ? 'dense' : undefined));
 const isCardMode = computed(
   () => cardReflowForced.value || (viewportWidth.value > 0 && props.preferCards),
 );
@@ -1144,7 +1147,7 @@ function handleCardSortChange(event: Event): void {
         <ul role="list"
             class="gap-3 pb-3"
             :class="virtualScroll ? 'flex flex-col' : 'grid'"
-            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}), 1fr))`, gridAutoRows: cardGridAutoRows }">
+            :style="virtualScroll ? undefined : { gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${cardMinWidth}), 1fr))`, gridAutoRows: cardGridAutoRows, gridAutoFlow: cardGridAutoFlow }">
           <li
             v-if="topSpacerHeight > 0"
             aria-hidden="true"

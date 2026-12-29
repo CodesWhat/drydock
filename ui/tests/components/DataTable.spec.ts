@@ -2622,6 +2622,13 @@ describe('DataTable', () => {
       expect(cards.classes()).toEqual(expect.arrayContaining(['border', 'border-transparent']));
     });
 
+    it('fills the gap a detail row leaves beside its card, but keeps group headings in order', async () => {
+      const cards = await mountAt(700, { cardsWhenOverflowing: true });
+      expect(cards.get('ul').attributes('style')).toContain('grid-auto-flow: dense');
+      const preferred = await mountAt(900, { preferCards: true });
+      expect(preferred.get('ul').attributes('style')).not.toContain('grid-auto-flow');
+    });
+
     it('renders the card toolbar only above cards', async () => {
       const slots = { 'card-toolbar': '<span data-test="toolbar">all</span>' };
       const cards = await mountAt(700, { cardsWhenOverflowing: true }, slots);
