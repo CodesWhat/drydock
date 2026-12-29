@@ -97,6 +97,7 @@ services:
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Already keep the store in a host folder? Leave that mount as it is.
       - drydock-store:/store
     # The image includes a built-in HEALTHCHECK — no override needed.
     # If you need custom intervals, use the built-in binary. It reads the

@@ -96,7 +96,8 @@ services:
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /opt/drydock/store:/store
+      # Already keep the store in a host folder? Leave that mount as it is.
+      - drydock-store:/store
     # The image includes a built-in HEALTHCHECK — no override needed.
     # If you need custom intervals, use the built-in binary:
     healthcheck:
@@ -108,6 +109,9 @@ services:
     labels:
       - 'dd.tag.include=^1\.9\.\d+$$'
       - 'dd.link.template=https://github.com/orgs/CodesWhat/packages/container/package/drydock'
+
+volumes:
+  drydock-store:
 ```
 
 ## Secret management

@@ -32,6 +32,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - drydock-store:/store
+
+volumes:
+  drydock-store:
 ```
 
 ## Variables
@@ -96,6 +99,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - drydock-store:/store
+
+volumes:
+  drydock-store:
 ```
 
 The Security toolbar shows each worker's digest and version and offers touch-friendly **Pull** and **Warm** actions. The equivalent API is `POST /api/v1/server/security/assets/{provider}/{operation}`, with `provider=trivy|grype|syft|cosign` and `operation=pull|warm`. Pull/warm start, success, and failure are written to the audit log.

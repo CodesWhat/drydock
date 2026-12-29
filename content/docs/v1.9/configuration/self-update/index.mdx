@@ -148,6 +148,9 @@ services:
       - DD_ACTION_DOCKER_LOCAL_AUTO=onauto
     volumes:
       - drydock-data:/store
+
+volumes:
+  drydock-data:
 ```
 
 <Callout type="info">`dd.update.mode=infrastructure` is only needed for the socket proxy container (or another infrastructure container that Drydock routes through). Regular application containers do not need this label.</Callout>

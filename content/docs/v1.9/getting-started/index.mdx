@@ -389,7 +389,8 @@ services:
       socket-proxy:
         condition: service_healthy
     volumes:
-      - /opt/drydock/store:/store
+      # Already keep the store in a host folder? Leave that mount as it is.
+      - drydock-store:/store
       - /path/to/my-stack/compose.yml:/compose/stack.yml
     environment:
       # Watcher
@@ -439,6 +440,9 @@ services:
 secrets:
   admin_hash:
     file: ./secrets/admin_hash.txt
+
+volumes:
+  drydock-store:
 ```
 
 This example does not auto-update anything yet. The global update mode on a fresh install is `manual`, so switch it to `auto` under **Settings → General → Update mode**, and add a `dd.action.include=<trigger-name>` label to each container you want updated (the trigger name is the `STACK` part of `DD_ACTION_DOCKERCOMPOSE_STACK_FILE`, so `dd.action.include=stack`), because action triggers default to `AUTO=oninclude`. The socket proxy needs `POST=1` for Drydock to create and remove containers and `NETWORKS=1` to reattach them to their networks when it recreates them.

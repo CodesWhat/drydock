@@ -396,6 +396,7 @@ services:
       socket-proxy:
         condition: service_healthy
     volumes:
+      # Already keep the store in a host folder? Leave that mount as it is.
       - drydock-store:/store
       - /path/to/my-stack/compose.yml:/compose/stack.yml
     environment:

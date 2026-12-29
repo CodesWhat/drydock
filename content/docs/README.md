@@ -21,7 +21,7 @@ The v1.7 tree is bound to the published `v1.7.1-rc.7` tag, promoted unchanged to
 
 The v1.8 tree is bound to the published `v1.8.0` tag by `v1.8-provenance.json`. `v1.8-errata.json` records the corrected install pins, release status claims and `config migrate` commands, and the archive contract reconstructs them.
 
-The v1.9 tree is bound to the `main` commit after the v1.9.0 GA by `v1.9-provenance.json`, because the `v1.9.0` tag still carries release-candidate wording. `v1.9-errata.json` records the examples that now keep `/store` in a named volume, plus the quickstart note about host folders, and the archive contract reconstructs them.
+The v1.9 tree is bound to the `main` commit after the v1.9.0 GA by `v1.9-provenance.json`, because the `v1.9.0` tag still carries release-candidate wording. `v1.9-errata.json` records the examples that now keep `/store` in a named volume, the volume declarations some Compose examples lacked, plus the quickstart note about host folders, and the archive contract reconstructs them.
 
 The v1.6 tree is initialized from the `v1.6.0` release commit on `main`, whose source tree records the GA identity while the promoted `v1.6.0` image tag retains the exact `v1.6.0-rc.13` candidate tree. Its generated changelog and any reviewed documentation corrections follow the same policy.
 
