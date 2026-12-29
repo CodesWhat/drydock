@@ -777,10 +777,15 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
   });
 
   const watch = () => {
+    // A deferred rollback can outlast the window, and a poll must not run after it.
+    if (Date.now() >= expiresAt) {
+      handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome);
+      return;
+    }
     timers.pollTimer = setInterval(checkHealth, interval);
     timers.windowTimer = setTimeout(
       () => handleWindowExpiry(signal, containerName, cleanup, log, mode, outcome),
-      Math.max(0, expiresAt - Date.now()),
+      expiresAt - Date.now(),
     );
   };
   watch();

@@ -2217,14 +2217,30 @@ describe('what a restore says about the new version', () => {
       replacement({ state: created() }),
     );
     const pending = pendingOperation({ phase: 'old-stopped' });
-    const { executor, outcome } = await reconcile(daemon, pending);
+    // The row as the store holds it, patched by what recovery writes.
+    mockUpdateOperation.mockImplementation((_id, patch) => Object.assign(pending, patch));
+    const { outcome } = await reconcile(daemon, pending);
     expect(outcome).toBe('deferred');
 
-    // What the interrupted restore had written.
-    pending.phase = 'rollback-started';
-    await reconcile(daemon, pending, executor);
+    // A Drydock restart: nothing is left but the row.
+    const { executor } = await reconcile(daemon, pending, createExecutor());
 
     expect(terminalPatch()).toMatchObject({ status: 'rolled-back' });
     expect(executor.persistRollbackState).not.toHaveBeenCalled();
+  });
+
+  test('records that the replacement never started before removing it', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ state: created() }));
+    mockUpdateOperation.mockImplementation(() => {
+      daemon.calls.push('row written');
+    });
+
+    await reconcile(daemon, pendingOperation({ phase: 'old-stopped' }));
+
+    expect(mockUpdateOperation).toHaveBeenCalledWith('op-1', {
+      phase: 'rollback-started',
+      replacementNeverStarted: true,
+    });
+    expect(daemon.calls.indexOf('row written')).toBeLessThan(daemon.calls.indexOf('remove new-id'));
   });
 });

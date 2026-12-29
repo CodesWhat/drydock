@@ -104,6 +104,9 @@ export const IMAGE_BUILDS_MIGRATION_VERSION = 26;
 /** Adds GPU alert state, history and known devices. */
 export const GPU_MONITORING_MIGRATION_VERSION = 27;
 
+/** update_operations.replacement_never_started, so recovery keeps it across a restart. */
+export const REPLACEMENT_NEVER_STARTED_MIGRATION_VERSION = 28;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -357,6 +360,12 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: GPU_MONITORING_MIGRATION_VERSION,
     note: 'add GPU alert state, 24 hour history and known devices (GPU monitoring)',
     sql: GPU_MONITORING_SQL,
+  },
+  {
+    version: REPLACEMENT_NEVER_STARTED_MIGRATION_VERSION,
+    // Nullable: only recovery sets it, and an older row reads back as not known.
+    note: 'add update_operations.replacement_never_started',
+    sql: 'ALTER TABLE update_operations ADD COLUMN replacement_never_started INTEGER;',
   },
 ];
 

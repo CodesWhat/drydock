@@ -298,17 +298,19 @@ describe('the check before the rollback starts', () => {
   });
 
   test('says at once that the window is over when the rollback outlasted it', async () => {
-    const { log } = await rollBackWithOwner((stack) => {
+    const { triggerInstance, log } = await rollBackWithOwner((stack) => {
       stopOwner(stack);
       vi.setSystemTime(Date.now() + 20_000);
     });
-    // The fake clock gives a timer armed during a tick one millisecond.
-    await vi.advanceTimersByTimeAsync(1);
 
     expect(vi.getTimerCount()).toBe(0);
-    expect(log.info).toHaveBeenCalledWith(
-      expect.stringContaining('window expired for container web — container was left alone'),
-    );
+    await poll(3);
+    expect(triggerInstance.pullRollbackImage).toHaveBeenCalledTimes(1);
+    expect(
+      log.info.mock.calls.filter(([message]) =>
+        String(message).includes('window expired for container web — container was left alone'),
+      ),
+    ).toHaveLength(1);
   });
 
   test('leaves no timer behind when it is cancelled during the deferred rollback', async () => {

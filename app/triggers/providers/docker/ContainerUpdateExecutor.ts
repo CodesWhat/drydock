@@ -787,9 +787,6 @@ class ContainerUpdateExecutor {
   /** What a deferred update pulled, which its operation row does not carry. */
   private readonly deferredPulledImages = new Map<string, string>();
 
-  /** Replacements seen not to have been started, which the operation row cannot say. */
-  private readonly neverStartedReplacements = new Set<string>();
-
   /** Operations whose later look already leaves a stop the time to finish. */
   private readonly stopGraceWaited = new Set<string>();
 
@@ -896,7 +893,6 @@ class ContainerUpdateExecutor {
     this.deferredSharerRecords.delete(operationId);
     this.deferredPulledImages.delete(operationId);
     this.deferredPostStartHooks.delete(operationId);
-    this.neverStartedReplacements.delete(operationId);
     this.stopGraceWaited.delete(operationId);
   }
 
@@ -1116,7 +1112,7 @@ class ContainerUpdateExecutor {
     if (verdict.action === 'reject') {
       // A start is only recorded once it answered, so Docker is asked too.
       if (pending.phase === 'old-stopped' && active.inspection.State?.Status === 'created') {
-        this.neverStartedReplacements.add(pending.id);
+        pending.replacementNeverStarted = true;
       }
       return this.restoreInterruptedUpdate(
         context,
@@ -1521,7 +1517,11 @@ class ContainerUpdateExecutor {
     // the old container is not mistaken for one the update never touched.
     if (!ROLLBACK_PHASES.has(pending.phase)) {
       try {
-        updateOperationStore.updateOperation(pending.id, { phase: 'rollback-started' });
+        updateOperationStore.updateOperation(pending.id, {
+          phase: 'rollback-started',
+          // Kept on the row: the replacement is about to go, and Drydock can restart.
+          ...(pending.replacementNeverStarted ? { replacementNeverStarted: true } : {}),
+        });
       } catch {
         // The active-TTL sweep may have closed the row; the restore still matters.
       }
@@ -1609,7 +1609,7 @@ class ContainerUpdateExecutor {
     // Nor has one whose update the operator cancelled.
     if (
       pending.oldContainerStopped !== false &&
-      !this.neverStartedReplacements.has(pending.id) &&
+      !pending.replacementNeverStarted &&
       !updateOperationStore.isOperationCancelRequested(pending.id) &&
       (!pending.targetImage || !IMAGE_ID.test(pending.targetImage))
     ) {

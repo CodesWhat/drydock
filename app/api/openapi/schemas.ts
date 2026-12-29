@@ -2742,6 +2742,7 @@ export const openApiSchemas = {
       tempName: { type: 'string' },
       oldContainerWasRunning: { type: 'boolean' },
       oldContainerStopped: { type: 'boolean' },
+      replacementNeverStarted: { type: 'boolean' },
       newContainerId: { type: 'string' },
       fromVersion: { type: 'string' },
       toVersion: { type: 'string' },
