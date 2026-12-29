@@ -80,6 +80,8 @@ Set `DD_ACTION_DOCKER_<name>_DRYRUN=true` (or the equivalent Docker Compose acti
 
 Docker, Docker Compose and Portainer actions report dry runs this way, including a preview of Drydock's own container or of an update labeled `dd.update.mode=infrastructure`. After a dry run, the action waits an hour before it previews the same update automatically again, in digest mode too. In a batch, dry runs are not counted as updated containers. A Docker Compose preview that finds nothing to preview, for example because the Compose file is missing, fails with an error.
 
+Dry-run mode covers updates and manual rollbacks. A rollback answers `409` when the container's only matching actions are in dry-run mode. Starting, stopping and restarting a container still work, and so do [auto-heal](/docs/configuration/autoheal) and dependency restarts.
+
 <Callout type="warn">Dry-run still pulls the candidate image, and runs the signature check and security gate when you configure them. It doesn't run lifecycle hooks, record a backup or prune images. It doesn't stop or replace the running container, and it doesn't write the Compose file. The log says the hook, backup and prune were skipped. Set the action trigger's `DRYRUN=false` and recreate Drydock before expecting updates to be applied.</Callout>
 
 ## Update concurrency
