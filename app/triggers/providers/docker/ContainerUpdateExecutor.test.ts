@@ -80,6 +80,7 @@ vi.mock('../../../updates/health-gate-heartbeat.js', () => ({
 }));
 
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
+import { HealthGateUnansweredError } from './docker-read-deadline.js';
 
 function createContainer(overrides = {}) {
   return {
@@ -3837,6 +3838,35 @@ describe('ContainerUpdateExecutor', () => {
         'op-1',
         expect.objectContaining({ phase: 'health-gate-passed' }),
       );
+    });
+
+    test('an unanswered last look still rolls the update back, recording what was attempted', async () => {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({
+          State: { Running: true },
+          HostConfig: { AutoRemove: false },
+        }),
+      });
+      const persistRollbackState = vi.fn();
+      const executor = createExecutor({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi
+          .fn()
+          .mockRejectedValue(new HealthGateUnansweredError('Health gate timed out')),
+        persistRollbackState,
+      });
+      const container = createContainer();
+
+      await expect(executor.execute(context, container, createLog())).rejects.toThrow(
+        'Health gate timed out',
+      );
+
+      expect(persistRollbackState).toHaveBeenCalledWith('container-id', 'rolled-back', {
+        reason: 'health_gate_failed',
+        lastError: 'Health gate timed out',
+        attempted: container,
+      });
     });
 
     test('heartbeat emitter calls updateOperation with phase: health-gate', async () => {

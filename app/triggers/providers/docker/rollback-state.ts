@@ -3,8 +3,11 @@ import * as storeContainer from '../../../store/container.js';
 
 const rollbackStateLog = log.child({ component: 'rollback-state' });
 
-interface RollbackCandidateSource {
-  image?: { tag?: { value?: string }; digest?: { watch?: boolean; value?: string } };
+export interface RollbackCandidateSource {
+  image?: {
+    tag?: { value?: string };
+    digest?: { watch?: boolean; value?: string; repoDigests?: string[] };
+  };
   result?: { digest?: string; tag?: string };
 }
 
@@ -50,10 +53,14 @@ export function getRollbackCandidateTarget(
 /**
  * The same identity for the running version, which a manual rollback undoes.
  * `result` can't name it: it holds whatever is pending, maybe something newer.
+ * Without digest watch the digest is the local RepoDigest, which is the list or
+ * manifest digest a candidate reports. Only digest watch picks the current one
+ * of several, so without it an image with several goes by its tag.
  */
 export function getRunningVersionTarget(container: RollbackCandidateSource): RollbackTarget {
   const tag = container.image?.tag?.value;
-  const digest = container.image?.digest?.watch ? container.image.digest.value : undefined;
+  const { watch, value, repoDigests } = container.image?.digest ?? {};
+  const digest = watch || new Set(repoDigests).size < 2 ? value : undefined;
   if (digest === undefined) {
     return { targetDigest: tag ?? '' };
   }

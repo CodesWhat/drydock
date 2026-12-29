@@ -157,6 +157,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   getOperationById: (...args: any[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: any[]) => mockMarkOperationTerminal(...args),
   emitSelfUpdateTerminalLifecycleEvent: vi.fn(),
+  getUpdateOperationActiveTtlMs: () => 1_800_000,
   getInProgressOperationByContainerIdentity: (...args: any[]) =>
     mockGetInProgressOperationByContainerIdentity(...args),
   getInProgressOperationByContainerId: (...args: any[]) =>
@@ -8139,6 +8140,28 @@ describe('persistRollbackState callback', () => {
       targetDigest: '',
       reason: '',
       lastError: '',
+    });
+  });
+
+  test.each([
+    ['the attempted candidate, not a newer one the store picked up', { tag: '2' }, '2'],
+    ['the stored candidate when the attempted container names none', {}, '3'],
+    ['the stored candidate when the attempted container was never checked', undefined, '3'],
+  ])('rolled-back outcome records %s', async (_name, result, targetDigest) => {
+    const storeContainer = await import('../../../store/container.js');
+    const stored = { id: 'jkl012', name: 'web', result: { tag: '3' } };
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.('jkl012', 'rolled-back', {
+      reason: 'health_gate_failed',
+      lastError: 'unhealthy',
+      attempted: { image: { tag: { value: '1' } }, result },
+    });
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...stored,
+      updateRollback: expect.objectContaining({ targetDigest }),
     });
   });
 

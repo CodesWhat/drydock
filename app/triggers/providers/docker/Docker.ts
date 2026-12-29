@@ -80,7 +80,11 @@ import {
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
 import { assertDispatchedDigest } from './dispatched-digest.js';
-import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
+import {
+  HealthGateUnansweredError,
+  isDockerReadTimeout,
+  readWithDeadline,
+} from './docker-read-deadline.js';
 import { assertAdmittedDigest, isHeldToAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
@@ -843,12 +847,16 @@ class Docker<
         if (!containerCurrent) {
           return;
         }
+        // The store can hold a newer candidate by now than the one rolled back.
+        const attempted = rollbackInfo?.attempted?.result;
+        const source =
+          attempted?.digest || attempted?.tag ? rollbackInfo!.attempted! : containerCurrent;
         storeContainer.updateContainer({
           ...containerCurrent,
           updateRollback: {
             recordedAt: new Date().toISOString(),
             // The rollback gate compares against this on the next update attempt.
-            ...getRollbackCandidateTarget(containerCurrent, undefined),
+            ...getRollbackCandidateTarget(source, undefined),
             reason: rollbackInfo?.reason ?? '',
             lastError: rollbackInfo?.lastError ?? '',
           },
@@ -1002,6 +1010,7 @@ class Docker<
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),
         touchOperation: (operationId) => updateOperationStore.refreshActiveOperation(operationId),
+        getOperationActiveTtlMs: () => updateOperationStore.getUpdateOperationActiveTtlMs(),
         readRunningImageLabels: (container) => this.readRunningImageLabels(container),
         offloadSbom: async (sbom, subjectDigest) => {
           if (isMemoryStore()) {
@@ -2453,10 +2462,12 @@ class Docker<
     }
 
     // One last look, so polls that hung don't roll back a container that got healthy.
-    if ((await poll(pollLimit(deadlineAt + HEALTH_GATE_OVERRUN_MS - Date.now()))) === 'healthy') {
+    const last = await poll(pollLimit(deadlineAt + HEALTH_GATE_OVERRUN_MS - Date.now()));
+    if (last === 'healthy') {
       return;
     }
-    throw new Error(
+    const TimedOut = last === 'unanswered' ? HealthGateUnansweredError : Error;
+    throw new TimedOut(
       `Health gate timed out after ${healthGateTimeoutMs}ms for container ${containerName}`,
     );
   }
@@ -3648,6 +3659,7 @@ class Docker<
           this.containerUpdateExecutor.persistRollbackState?.(rollbackContainerId, 'rolled-back', {
             reason: composeRollbackPatch.rollbackReason ?? '',
             lastError: composeRollbackPatch.lastError,
+            attempted: container,
           });
         }
       }

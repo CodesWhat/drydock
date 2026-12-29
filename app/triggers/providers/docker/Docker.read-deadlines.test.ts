@@ -697,6 +697,31 @@ describe('health gate', () => {
     await run;
   });
 
+  test('says so when the last look went unanswered', async () => {
+    const from = Date.now();
+    const inspect = vi.fn(async (): Promise<unknown> => {
+      const elapsed = Date.now() - from;
+      return elapsed === 0 || elapsed >= 120_000 ? stalled() : starting;
+    });
+    const refused = expect(gate(inspect)).rejects.toMatchObject({
+      name: 'HealthGateUnansweredError',
+      message: 'Health gate timed out after 120000ms for container web',
+    });
+
+    await vi.advanceTimersByTimeAsync(150_000);
+
+    await refused;
+  });
+
+  test('a last look that answered and was not healthy is a plain timeout', async () => {
+    const inspect = vi.fn(async (): Promise<unknown> => starting);
+    const refused = expect(gate(inspect)).rejects.toMatchObject({ name: 'Error' });
+
+    await vi.advanceTimersByTimeAsync(121_000);
+
+    await refused;
+  });
+
   test('a refused inspect still fails the gate at once', async () => {
     const inspect = vi.fn(async () => {
       throw new Error('denied');

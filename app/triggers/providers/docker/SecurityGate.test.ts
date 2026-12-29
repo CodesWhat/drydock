@@ -2878,6 +2878,23 @@ describe('an update operation that waits for its scan', () => {
     expect(waiting.touchOperation).toHaveBeenCalledTimes(3);
   });
 
+  test.each([
+    ['half a short active limit', 40_000, 20_000],
+    ['at most half a minute', 30 * 60_000, 30_000],
+    ['no sooner than a second', 100, 1_000],
+  ])('is refreshed after %s', async (_name, activeLimitMs, intervalMs) => {
+    const waiting = createWaitingScan({ getOperationActiveTtlMs: () => activeLimitMs });
+    const run = waiting.run({ operationId: 'op-1' });
+
+    await vi.advanceTimersByTimeAsync(intervalMs - 1);
+    expect(waiting.touchOperation).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(waiting.touchOperation).toHaveBeenCalledOnce();
+
+    waiting.finish();
+    await run;
+  });
+
   test('is left alone once the scan has failed', async () => {
     const waiting = createWaitingScan();
     const failed = expect(waiting.run({ operationId: 'op-1' })).rejects.toThrow('no scanner');

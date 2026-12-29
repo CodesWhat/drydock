@@ -191,6 +191,7 @@ describe('requested operation bookkeeping', () => {
     expect(persist).toHaveBeenCalledWith('from-operation', 'rolled-back', {
       reason: 'health',
       lastError: 'unhealthy',
+      attempted: expect.objectContaining({ id: 'from-container' }),
     });
 
     persist.mockClear();
@@ -219,6 +220,7 @@ describe('requested operation bookkeeping', () => {
     expect(persist).toHaveBeenCalledWith('from-container', 'rolled-back', {
       reason: '',
       lastError: 'compose failed',
+      attempted: expect.objectContaining({ id: 'from-container' }),
     });
   });
 

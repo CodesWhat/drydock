@@ -30,8 +30,12 @@ import { parseGateMode, SECURITY_GATE_LABEL } from './security-gate-label.js';
 import TriggerPipelineError from './TriggerPipelineError.js';
 
 const DEFAULT_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
-/** Far inside the active-operation TTL, which a wait for a scan slot can outlast. */
-const OPERATION_TOUCH_INTERVAL_MS = 30_000;
+/**
+ * An operation that waits for a scan slot is refreshed this often, or twice per
+ * active-operation TTL when that is configured shorter.
+ */
+const MAX_OPERATION_TOUCH_INTERVAL_MS = 30_000;
+const MIN_OPERATION_TOUCH_INTERVAL_MS = 1_000;
 const GATE_LABEL = SECURITY_GATE_LABEL;
 
 type SecurityContainer = Container;
@@ -164,6 +168,7 @@ type SecurityGateDependencies = {
   offloadSbom?: (sbom: SbomResult, subjectDigest?: string) => Promise<SbomResult>;
   /** Restarts an active update operation's TTL clock; a finished one is left alone. */
   touchOperation?: (operationId: string) => void;
+  getOperationActiveTtlMs?: () => number;
   /**
    * Labels of the image the running container was created from, read by image
    * ID. Resolves undefined when they cannot be read. Without it a
@@ -187,6 +192,7 @@ type SecurityGateConstructorOptions = Omit<
   | 'pruneImage'
   | 'offloadSbom'
   | 'touchOperation'
+  | 'getOperationActiveTtlMs'
   | 'readRunningImageLabels'
   | 'resolveCosignPolicy'
   | 'getCosignTrustPolicyConfiguration'
@@ -198,6 +204,7 @@ type SecurityGateConstructorOptions = Omit<
   pruneImage?: SecurityGateDependencies['pruneImage'];
   offloadSbom?: SecurityGateDependencies['offloadSbom'];
   touchOperation?: SecurityGateDependencies['touchOperation'];
+  getOperationActiveTtlMs?: SecurityGateDependencies['getOperationActiveTtlMs'];
   readRunningImageLabels?: SecurityGateDependencies['readRunningImageLabels'];
   resolveCosignPolicy?: SecurityGateDependencies['resolveCosignPolicy'];
   getCosignTrustPolicyConfiguration?: SecurityGateDependencies['getCosignTrustPolicyConfiguration'];
@@ -273,6 +280,8 @@ class SecurityGate {
 
   touchOperation: NonNullable<SecurityGateDependencies['touchOperation']>;
 
+  getOperationActiveTtlMs: NonNullable<SecurityGateDependencies['getOperationActiveTtlMs']>;
+
   readRunningImageLabels: NonNullable<SecurityGateDependencies['readRunningImageLabels']>;
 
   resolveCosignPolicy: NonNullable<SecurityGateDependencies['resolveCosignPolicy']>;
@@ -315,6 +324,8 @@ class SecurityGate {
     };
     this.offloadSbom = options.offloadSbom ?? (async (sbom) => sbom);
     this.touchOperation = options.touchOperation ?? (() => undefined);
+    this.getOperationActiveTtlMs =
+      options.getOperationActiveTtlMs ?? (() => Number.POSITIVE_INFINITY);
     this.readRunningImageLabels = options.readRunningImageLabels ?? (async () => undefined);
     this.resolveCosignPolicy = options.resolveCosignPolicy ?? resolveCosignPolicyDefault;
     this.getCosignTrustPolicyConfiguration =
@@ -882,6 +893,10 @@ class SecurityGate {
     if (!operationId) {
       return () => undefined;
     }
+    const intervalMs = Math.max(
+      MIN_OPERATION_TOUCH_INTERVAL_MS,
+      Math.min(MAX_OPERATION_TOUCH_INTERVAL_MS, this.getOperationActiveTtlMs() / 2),
+    );
     const timer = setInterval(() => {
       try {
         this.touchOperation(operationId);
@@ -890,7 +905,7 @@ class SecurityGate {
           `Unable to refresh update operation ${operationId} (${getErrorMessage(error)})`,
         );
       }
-    }, OPERATION_TOUCH_INTERVAL_MS);
+    }, intervalMs);
     return () => clearInterval(timer);
   }
 

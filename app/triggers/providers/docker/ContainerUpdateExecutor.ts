@@ -32,11 +32,15 @@ import {
 } from './compose-inline-configs.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
-import { readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
+import {
+  HealthGateUnansweredError,
+  readWithDeadline,
+  retryStalledRead,
+} from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
-import type { StoredContainerReference } from './rollback-state.js';
+import type { RollbackCandidateSource, StoredContainerReference } from './rollback-state.js';
 import {
   assertNoSharedNamespaceDependents,
   recordSharedNamespaceSharers,
@@ -230,15 +234,20 @@ type InspectSamples = {
 };
 
 function sampleContainer(handle: DockerContainerHandle): InspectSamples {
+  let taken = 0;
   const samples: InspectSamples = {
     inspect: async () => {
+      const sample = ++taken;
       try {
         const inspection = await inspectWithDeadline(handle);
         samples.lastError = undefined;
         return inspection;
       } catch (error: unknown) {
         samples.error = error;
-        samples.lastError = error;
+        // One the caller gave up on can fail after a later one answered.
+        if (sample === taken) {
+          samples.lastError = error;
+        }
         throw error;
       }
     },
@@ -591,7 +600,12 @@ type ContainerUpdateExecutorDependencies = {
       | [
           containerId: string,
           outcome: 'rolled-back',
-          rollbackInfo?: { reason: string; lastError: string },
+          rollbackInfo?: {
+            reason: string;
+            lastError: string;
+            /** The container as the update attempted it, with its candidate. */
+            attempted?: RollbackCandidateSource;
+          },
         ]
   ) => void;
 };
@@ -1247,8 +1261,11 @@ class ContainerUpdateExecutor {
       );
       return FORWARD;
     } catch (error: unknown) {
-      return samples.lastError && !this.isContainerNotFoundError(samples.lastError)
-        ? unknownReplacement(samples.lastError)
+      // The gate's last look can give up before the inspect under it fails.
+      const unanswered =
+        samples.lastError ?? (error instanceof HealthGateUnansweredError ? error : undefined);
+      return unanswered && !this.isContainerNotFoundError(unanswered)
+        ? unknownReplacement(unanswered)
         : rejectReplacement(getErrorMessage(error));
     } finally {
       cancelHeartbeat();
@@ -1423,6 +1440,7 @@ class ContainerUpdateExecutor {
       this.persistRollbackState?.(container.id, 'rolled-back', {
         reason: pending.rollbackReason ?? '',
         lastError: pending.lastError ?? cause ?? '',
+        attempted: pending.container,
       });
     }
     this.recordRollbackTelemetry({
@@ -2478,6 +2496,7 @@ class ContainerUpdateExecutor {
         this.persistRollbackState?.(container.id, 'rolled-back', {
           reason: attemptState.failureReason,
           lastError: getErrorMessage(error),
+          attempted: container,
         });
       }
     } else {

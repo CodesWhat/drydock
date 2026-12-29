@@ -44,6 +44,7 @@ vi.mock('../../../updates/health-gate-heartbeat.js', () => ({
 }));
 
 import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
+import { HealthGateUnansweredError } from './docker-read-deadline.js';
 
 type State = {
   Status: string;
@@ -857,6 +858,70 @@ describe('recovery with both containers', () => {
       expectRestored(daemon);
       expect(terminalPatch().lastError).toBe('Health gate failed: unhealthy');
     }
+  });
+
+  test('decides nothing when the health gate says its last look went unanswered', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ state: running('starting') }));
+    const executor = createExecutor({
+      waitForContainerHealthy: vi.fn(async (handle) => {
+        // The gate's own limit ended first, so this inspect answered or never failed.
+        await handle.inspect();
+        throw new HealthGateUnansweredError('Health gate timed out');
+      }),
+    });
+
+    const { outcome } = await reconcile(daemon, pendingOperation(), executor);
+
+    expect(outcome).toBe('deferred');
+    expectUntouched(daemon);
+  });
+
+  test('a poll given up on earlier does not make a later answer look unanswered', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ state: running('starting') }));
+    let failAbandoned!: (error: Error) => void;
+    let reads = 0;
+    const real = daemon.getContainer;
+    daemon.getContainer = (ref: string) => {
+      const handle = real(ref);
+      if (ref !== 'new-id') {
+        return handle;
+      }
+      return {
+        ...handle,
+        inspect: () => {
+          reads += 1;
+          return reads === 1
+            ? new Promise<never>((_resolve, reject) => {
+                failAbandoned = reject;
+              })
+            : handle.inspect();
+        },
+      };
+    };
+    const waitForContainerHealthy = vi.fn(async (handle) => {
+      const abandoned = handle.inspect().catch(() => undefined);
+      await handle.inspect();
+      failAbandoned(serverError());
+      await abandoned;
+      throw new Error('Health gate timed out');
+    });
+
+    await reconcile(daemon, pendingOperation(), createExecutor({ waitForContainerHealthy }));
+
+    expectRestored(daemon);
+  });
+
+  test('records the rollback of the container the operation was opened for', async () => {
+    const attempted = { ...container, result: { tag: '1.0.1' } };
+    const daemon = createDaemon(oldContainer(), replacement({ state: running('unhealthy') }));
+
+    const { executor } = await reconcile(daemon, pendingOperation({ container: attempted }));
+
+    expect(executor.persistRollbackState).toHaveBeenCalledWith('store-id', 'rolled-back', {
+      reason: '',
+      lastError: 'the replacement is unhealthy',
+      attempted,
+    });
   });
 
   test('never removes a container that took the name while the health gate ran', async () => {

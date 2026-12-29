@@ -71,7 +71,7 @@ describe('getRollbackCandidateTarget', () => {
 });
 
 describe('getRunningVersionTarget', () => {
-  test('names the running version by digest and tag with digest watch, otherwise by tag', () => {
+  test('names the running version by a known digest and its tag, otherwise by tag', () => {
     const tag = { value: '2' };
     expect(
       getRunningVersionTarget({ image: { tag, digest: { watch: true, value: 'sha256:r' } } }),
@@ -84,8 +84,18 @@ describe('getRunningVersionTarget', () => {
     });
     expect(
       getRunningVersionTarget({ image: { tag, digest: { watch: false, value: 'sha256:r' } } }),
-    ).toStrictEqual({ targetDigest: '2' });
+    ).toStrictEqual({ targetDigest: 'sha256:r', targetTag: '2' });
     expect(getRunningVersionTarget({})).toStrictEqual({ targetDigest: '' });
+  });
+
+  test.each([
+    ['one digest under two names', false, ['sha256:r', 'sha256:r'], 'sha256:r'],
+    ['several digests and digest watch', true, ['sha256:o', 'sha256:r'], 'sha256:r'],
+    ['several digests and no digest watch', false, ['sha256:o', 'sha256:r'], '2'],
+  ])('for an image with %s', (_name, watch, repoDigests, target) => {
+    const image = { tag: { value: '2' }, digest: { watch, value: 'sha256:r', repoDigests } };
+
+    expect(getRunningVersionTarget({ image }).targetDigest).toBe(target);
   });
 });
 

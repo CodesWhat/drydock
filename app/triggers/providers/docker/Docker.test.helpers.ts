@@ -153,6 +153,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   getOperationById: (...args: any[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: any[]) => mockMarkOperationTerminal(...args),
   emitSelfUpdateTerminalLifecycleEvent: vi.fn(),
+  getUpdateOperationActiveTtlMs: () => 1_800_000,
   getInProgressOperationByContainerIdentity: (...args: any[]) =>
     mockGetInProgressOperationByContainerIdentity(...args),
   getInProgressOperationByContainerId: (...args: any[]) =>

@@ -34,7 +34,7 @@ import {
   RollbackDigestRequiredError,
   resolveRollbackImageReference,
 } from '../util/backup.js';
-import { getErrorMessage } from '../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
 import parseImageName from '../util/parse-image-name.js';
 import { recordAuditEvent } from './audit-events.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
@@ -247,11 +247,29 @@ async function rollbackContainer(req: Request, res: Response) {
     const { dockerApi } = watcher;
     const reg = registry.getState().registry[container.image.registry.name];
 
+    const inspectHandle = async (reference: string) => {
+      const handle = await trigger.getCurrentContainer(dockerApi, { id: reference });
+      return handle ? { handle, spec: await trigger.inspectContainer(handle, log) } : undefined;
+    };
     // Looked up by name since the Docker ID may have changed after the most
     // recent update recreated the container.
-    const inspectRunning = async () => {
-      const handle = await trigger.getCurrentContainer(dockerApi, { id: container.name });
-      return handle ? { handle, spec: await trigger.inspectContainer(handle, log) } : undefined;
+    const inspectRunning = () => inspectHandle(container.name);
+    // A name can move to a newer container, an id can't, so what gets stopped
+    // and removed is taken by the inspected id.
+    const takeById = async (id: string) => {
+      let taken: Awaited<ReturnType<typeof inspectHandle>>;
+      try {
+        taken = await inspectHandle(id);
+      } catch (e: unknown) {
+        if (getErrorStatusCode(e) !== 404) {
+          throw e;
+        }
+      }
+      // The lookup follows ids the trigger replaced itself.
+      if (taken?.spec.Id !== id) {
+        throw new ContainerReplacedError();
+      }
+      return taken.handle;
     };
     // What this rollback was asked about. The pull and the lock take long enough
     // for an update to install something else.
@@ -314,13 +332,23 @@ async function rollbackContainer(req: Request, res: Response) {
         if (!running) {
           return false;
         }
-        const { handle: currentContainer, spec: currentContainerSpec } = running;
+        const { spec: currentContainerSpec } = running;
+        // Right after an update the stored row still has the removed container's
+        // id. The trigger acts on the inspected one; records keep the row.
+        const target = { ...container, id: currentContainerSpec.Id };
         // A restarted owner can still be joined, so only one that is down refuses.
         const outage = await findNamespaceOwnerOutage(dockerApi, currentContainerSpec);
         if (outage && outage.state !== 'restarted') {
           throw new NamespaceOwnerDownError(outage);
         }
         undone = getUndoneVersion(container, currentContainerSpec);
+
+        const sharerRecord = await recordSharedNamespaceSharers(
+          dockerApi,
+          currentContainerSpec,
+          log,
+        );
+        const currentContainer = await takeById(currentContainerSpec.Id);
 
         // Recorded like an update so container state alerts hold off while the
         // container is stopped and recreated on purpose.
@@ -331,16 +359,11 @@ async function rollbackContainer(req: Request, res: Response) {
           reason: 'manual-rollback',
         });
 
-        const sharerRecord = await recordSharedNamespaceSharers(
-          dockerApi,
-          currentContainerSpec,
-          log,
-        );
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
           currentContainer,
           currentContainerSpec,
-          container,
+          target,
           log,
           { dockerApi, image: backupImage },
         );
@@ -350,7 +373,7 @@ async function rollbackContainer(req: Request, res: Response) {
           dockerApi,
           currentContainerSpec,
           backupImage,
-          container,
+          target,
           log,
           undefined,
           rollbackRuntimeConfig,
