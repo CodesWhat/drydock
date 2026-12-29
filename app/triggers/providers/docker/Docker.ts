@@ -729,6 +729,9 @@ function isHeldToDigest(container): boolean {
   );
 }
 
+/** A container created from a tag did not read back as the image it had to be on. */
+class CreatedImageMismatchError extends Error {}
+
 /**
  * Replace a Docker container with an updated one.
  */
@@ -2284,6 +2287,7 @@ class Docker<
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
     inlineConfigs?: InlineConfigSnapshot,
+    requiredImageId?: string,
   ): Promise<unknown> {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
@@ -2327,6 +2331,10 @@ class Docker<
       logContainer,
     );
 
+    if (requiredImageId) {
+      await this.assertCreatedOnImage(newContainer, container.name, requiredImageId, logContainer);
+    }
+
     // Compose inline `configs:` files live in the writable layer, so the
     // caller hands over what it read out of the old container.
     await restoreInlineConfigs({ newContainer, snapshot: inlineConfigs, log: logContainer });
@@ -2348,6 +2356,37 @@ class Docker<
       }
     }
     return newContainer;
+  }
+
+  /**
+   * A tag can move between being checked and being created from. Throws with the container
+   * attached, before it is started, unless it reads back as the image the caller needs.
+   */
+  private async assertCreatedOnImage(
+    newContainer,
+    containerName: string,
+    imageId: string,
+    logContainer,
+  ): Promise<void> {
+    let createdImageId: string | undefined;
+    try {
+      const created = await readWithDeadline(
+        newContainer.inspect(),
+        `Inspect of new container ${containerName}`,
+      );
+      createdImageId = created.Image;
+    } catch (error: unknown) {
+      logContainer.warn(
+        `Unable to read back the image of ${containerName} (${getErrorMessage(error)})`,
+      );
+    }
+    if (createdImageId !== imageId) {
+      const mismatch = new CreatedImageMismatchError(
+        `${containerName} was not shown to be on image ${imageId}`,
+      );
+      attachCreatedContainerCandidate(mismatch, newContainer);
+      throw mismatch;
+    }
   }
 
   /**
@@ -3634,6 +3673,20 @@ class Docker<
     } catch {
       // The reference no longer resolves locally: pin by ID.
     }
+    return this.pinRestoreRuntimeConfig(
+      dockerApi,
+      originalContainerSpec,
+      originalImageId,
+      logContainer,
+    );
+  }
+
+  private async pinRestoreRuntimeConfig(
+    dockerApi,
+    originalContainerSpec,
+    originalImageId: string,
+    logContainer,
+  ) {
     const runtimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
       dockerApi,
       originalContainerSpec,
@@ -3662,17 +3715,32 @@ class Docker<
   ) {
     const image: string = spec.Config.Image;
     // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
-    await Docker.prototype.recreateContainer.call(
-      this,
-      dockerApi,
-      spec,
-      image,
-      container,
-      logContainer,
-      undefined,
-      await this.resolveRestoreRuntimeConfig(dockerApi, spec, image, logContainer),
-      inlineConfigs,
-    );
+    const recreate = (runtimeConfig?: RuntimeConfigOptions, requiredImageId?: string) =>
+      Docker.prototype.recreateContainer.call(
+        this,
+        dockerApi,
+        spec,
+        image,
+        container,
+        logContainer,
+        undefined,
+        runtimeConfig,
+        inlineConfigs,
+        requiredImageId,
+      );
+    const pinned = await this.resolveRestoreRuntimeConfig(dockerApi, spec, image, logContainer);
+    try {
+      // Unpinned, the tag named the captured image a moment ago. A digest cannot move.
+      await recreate(pinned, pinned || image.includes('@') ? undefined : spec.Image);
+    } catch (error: unknown) {
+      if (!(error instanceof CreatedImageMismatchError)) {
+        throw error;
+      }
+      await getCreatedContainerCandidate<{ remove: (options: object) => Promise<unknown> }>(
+        error,
+      )!.remove({ force: true });
+      await recreate(await this.pinRestoreRuntimeConfig(dockerApi, spec, spec.Image, logContainer));
+    }
     await verifyContainerStillRunning({
       container: dockerApi.getContainer(container.name),
       containerName: container.name,

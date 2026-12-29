@@ -712,6 +712,34 @@ describe('recovery with both containers', () => {
     expect(executor.sleep).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['restores a replacement that turns unhealthy', 'unhealthy', 'new-started'],
+    [
+      'restores one that had passed the gate and turns unhealthy',
+      'unhealthy',
+      'health-gate-passed',
+    ],
+    ['keeps a replacement whose health is starting again', 'starting', 'health-gate-passed'],
+  ])('%s during the liveness check', async (_what, health, phase) => {
+    const daemon = createDaemon(oldContainer(), replacement({ state: running('healthy') }));
+    const executor = createExecutor();
+    executor.sleep = vi.fn(async () => {
+      const current = daemon.find('new-id');
+      if (current) {
+        current.state = running(health);
+      }
+    });
+
+    await reconcile(daemon, pendingOperation({ phase }), executor);
+
+    if (health === 'unhealthy') {
+      expectRestored(daemon);
+      expect(terminalPatch().lastError).toBe('the replacement is unhealthy');
+    } else {
+      expectWentForward(daemon);
+    }
+  });
+
   test('restores a replacement that exits during the liveness check', async () => {
     const daemon = createDaemon(oldContainer(), replacement());
     const executor = createExecutor();

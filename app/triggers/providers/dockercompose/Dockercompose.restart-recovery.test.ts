@@ -2431,6 +2431,95 @@ describe('compose post_start hooks across a restart', () => {
       });
     });
 
+    const notRead =
+      'any post_start hooks of nginx were not run because its compose file was not read within 60 seconds';
+
+    test.each([
+      ['the replacement it keeps', 'succeeded', 'nginx:1.1.0', 'answers'],
+      ['the replacement it keeps', 'succeeded', 'nginx:1.1.0', 'fails'],
+      ['the container it restores', 'rolled-back', 'nginx:1.0.0', 'answers'],
+    ])(
+      'carries on without a compose file it cannot read for %s (%s, %s), where the read later %s',
+      async (_which, status, image, later) => {
+        const { snapshots } = await runUpdate({ postStart: ready });
+        const cut =
+          status === 'succeeded' ? atPhase(snapshots, 'new-started') : beforeStart(snapshots);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const warn = watchRecoveryWarnings();
+        let reading!: () => void;
+        const read = new Promise<void>((resolve) => {
+          reading = resolve;
+        });
+        let answer!: () => void;
+        let fail!: (error: Error) => void;
+        let ranOn: string[] = [];
+        let done = false;
+
+        const recovering = recover(cut, (trigger, docker) => {
+          ranOn = declarePostStart(trigger, docker);
+          const resolved = trigger.resolveComposeServiceContext();
+          // Only the hook's read stalls; the restore's later look at the file answers.
+          vi.mocked(trigger.resolveComposeServiceContext).mockImplementationOnce(() => {
+            reading();
+            return new Promise((resolve, reject) => {
+              answer = () => resolve(resolved);
+              fail = reject;
+            });
+          });
+        }).then((recovered) => {
+          done = true;
+          return recovered;
+        });
+        await read;
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(done).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        const { docker, operation } = await recovering;
+
+        expect(docker.containers).toMatchObject([{ image, running: true }]);
+        expect(operation.status).toBe(status);
+        expect(operation.lastError).toContain(notRead);
+        expect(warn).toHaveBeenCalledWith(notRead);
+        expect(vi.getTimerCount()).toBe(0);
+
+        if (later === 'answers') {
+          answer();
+        } else {
+          fail(new Error('EIO'));
+        }
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(ranOn).toEqual([]);
+        expect(updateOperationStore.getOperationById('op-1')).toMatchObject({ status });
+      },
+    );
+
+    test('a slow compose read and its hooks share the one limit', async () => {
+      const { snapshots } = await runUpdate({ postStart: ready });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const hook = heldHook();
+      let done = false;
+
+      const recovering = recover(atPhase(snapshots, 'new-started'), (trigger, docker) => {
+        declarePostStart(trigger, docker, hook.run);
+        const resolved = trigger.resolveComposeServiceContext();
+        vi.mocked(trigger.resolveComposeServiceContext).mockImplementationOnce(
+          () => new Promise((resolve) => setTimeout(() => resolve(resolved), 40_000)),
+        );
+      }).then((recovered) => {
+        done = true;
+        return recovered;
+      });
+      await vi.advanceTimersByTimeAsync(40_000);
+      await hook.running;
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect((await recovering).operation.lastError).toBe(stillRunning);
+      hook.finish();
+    });
+
     test('hooks that finish in time leave no timer behind', async () => {
       const { snapshots } = await runUpdate({ postStart: ready });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -2672,6 +2761,87 @@ describe('a replacement Docker removed when it exited (AutoRemove)', () => {
       expect(outcomeOf(failure)).toMatchObject({ phase: 'rollback-failed' });
     },
   );
+
+  test.each([
+    ['the tag moved before the create', 'moved'],
+    ['what was created cannot be read back', 'unread'],
+  ])('Docker creates it again from the captured image id when %s', async (_why, how) => {
+    const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
+    docker.failures.imageThatExits = NEW_IMAGE;
+    const { createContainer } = docker.dockerApi;
+    const specs: any[] = [];
+    docker.dockerApi.createContainer = async (spec: any) => {
+      specs.push(spec);
+      const handle = await createContainer(spec);
+      if (spec.Image !== OLD_IMAGE) {
+        return handle;
+      }
+      return {
+        ...handle,
+        inspect: async () => {
+          if (how === 'unread') {
+            throw new Error('connect ECONNREFUSED');
+          }
+          return { ...(await handle.inspect()), Image: 'sha256:moved' };
+        },
+      };
+    };
+
+    await expect(dockerUpdate(trigger, docker)).rejects.toThrow();
+
+    const imageId = `sha256:${OLD_IMAGE}`;
+    expect(specs.map(({ Image }) => Image)).toEqual([NEW_IMAGE, OLD_IMAGE, imageId]);
+    expect(specs.at(-1).Labels).toMatchObject({
+      'dd.runtime.rollback.image': `${imageId} ${OLD_IMAGE}`,
+    });
+    // The one on the moved tag is never started.
+    expect(docker.calls).not.toContain(`start nginx ${OLD_IMAGE}`);
+    expect(docker.containers).toMatchObject([{ name: 'nginx', image: imageId, running: true }]);
+    expect(operation()).toMatchObject({ status: 'rolled-back' });
+  });
+
+  test('Docker does not try the image id when the create fails for another reason', async () => {
+    const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
+    docker.failures.imageThatExits = NEW_IMAGE;
+    const { createContainer } = docker.dockerApi;
+    const images: string[] = [];
+    docker.dockerApi.createContainer = async (spec) => {
+      images.push(spec.Image);
+      if (spec.Image === OLD_IMAGE) {
+        throw dockerError(500, 'no space left on device');
+      }
+      return createContainer(spec);
+    };
+
+    await expect(dockerUpdate(trigger, docker)).rejects.toThrow();
+
+    expect(images).toEqual([NEW_IMAGE, OLD_IMAGE]);
+    expect(operation()).toMatchObject({ phase: 'rollback-failed' });
+  });
+
+  test('Docker creates a digest reference as it is, since it cannot move', async () => {
+    const { docker, trigger } = arrangeRemoval([], Docker);
+    const image = 'nginx@sha256:abc';
+    const spec = {
+      Id: 'old-id',
+      Name: '/nginx',
+      Image: 'sha256:captured',
+      Config: { Image: image, Env: [], Labels: {} },
+      HostConfig: { AutoRemove: true },
+      NetworkSettings: { Networks: {} },
+      State: { Running: true },
+    };
+
+    await (trigger as any).rebuildRemovedContainer(
+      docker.dockerApi,
+      spec,
+      composeContainer(),
+      trigger.log,
+      {},
+    );
+
+    expect(docker.containers).toMatchObject([{ name: 'nginx', image, running: true }]);
+  });
 
   test('Docker names what could not follow the container it created again', async () => {
     const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
