@@ -15,7 +15,7 @@ import { readWithDeadline } from './docker-read-deadline.js';
 import { announceRollbackOutcome } from './rollback-events.js';
 import { finishRollbackOperation, startRollbackOperation } from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
-import { recordSharedNamespaceSharers } from './SharedNamespaceDependents.js';
+import { recordSharedNamespaceSharers, type SharerFollowUp } from './SharedNamespaceDependents.js';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -78,7 +78,7 @@ interface TriggerInstanceLike {
     previousContainerId: string,
     containerName: string,
     log: LoggerLike,
-    containerRef?: ContainerRef,
+    followUp?: SharerFollowUp<ContainerRef>,
   ): Promise<unknown>;
   /**
    * Same post-pull identity binder the update path and the manual rollback
@@ -406,7 +406,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
       toVersion: latestBackup.imageTag,
       reason: mode === 'liveness' ? 'liveness-failure' : 'health-check-failure',
     });
-    await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
+    const sharerRecord = await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
     const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
       currentContainer,
       currentContainerSpec,
@@ -445,7 +445,7 @@ async function runRollback(context: RollbackContext): Promise<void> {
       (currentContainerSpec as { Id: string }).Id,
       containerName,
       log,
-      containerRef,
+      { container: containerRef, record: sharerRecord },
     );
 
     recordUpdateRollback(

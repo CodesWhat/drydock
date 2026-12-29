@@ -1,4 +1,5 @@
 const DOCKER_READ_TIMEOUT_MS = 30_000;
+const MIN_RETRY_TIMEOUT_MS = 1_000;
 
 export class DockerReadTimeoutError extends Error {
   // The status of a gateway timeout, so callers treat it as unanswered.
@@ -42,13 +43,18 @@ export async function retryStalledRead<Read>(
   read: () => Read,
   what: string,
   attempts = 2,
-  mayRetry: () => boolean = () => true,
+  getRemainingMs: () => number = () => Number.POSITIVE_INFINITY,
 ): Promise<Awaited<Read>> {
   for (let attempt = 1; ; attempt += 1) {
+    // No attempt waits past the caller's deadline, beyond a moment to answer in.
+    const timeoutMs = Math.max(
+      MIN_RETRY_TIMEOUT_MS,
+      Math.min(DOCKER_READ_TIMEOUT_MS, getRemainingMs()),
+    );
     try {
-      return await readWithDeadline(read(), what);
+      return await readWithDeadline(read(), what, timeoutMs);
     } catch (error: unknown) {
-      if (attempt >= attempts || !isDockerReadTimeout(error) || !mayRetry()) {
+      if (attempt >= attempts || !isDockerReadTimeout(error) || getRemainingMs() <= 0) {
         throw error;
       }
     }

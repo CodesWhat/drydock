@@ -47,7 +47,10 @@ import {
   retryStalledRead,
 } from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
-import { recordSharedNamespaceSharers } from '../docker/SharedNamespaceDependents.js';
+import {
+  recordSharedNamespaceSharers,
+  type SharerRecord,
+} from '../docker/SharedNamespaceDependents.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
@@ -4663,6 +4666,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     updateError: unknown,
     explicitEndpointMacAddresses?: Record<string, string>,
     inlineConfigs?: InlineConfigSnapshot,
+    sharerRecord?: SharerRecord,
   ): Promise<ComposeRollbackOutcome> {
     const containerName = container.name;
     const lastError = getErrorMessage(updateError);
@@ -4691,6 +4695,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
             originalContainerSpec.Id,
             container,
             logContainer,
+            sharerRecord,
           )
         : [];
       logContainer.info(
@@ -4739,6 +4744,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     previousContainerId: string,
     container,
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
+    sharerRecord?: SharerRecord,
   ): Promise<string[]> {
     await this._pendingPostStartHooks
       .get(container)
@@ -4759,7 +4765,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       previousContainerId,
       container.name,
       logContainer,
-      container,
+      { container, record: sharerRecord },
     );
   }
 
@@ -5322,7 +5328,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
 
     // The stop kills whatever shares the PID namespace, so read the sharers first.
     // The recreate after this refresh, or after a restore, starts them again.
-    await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, logContainer);
+    const sharerRecord = await recordSharedNamespaceSharers(
+      dockerApi,
+      currentContainerSpec,
+      logContainer,
+    );
 
     // Intentionally bypass Dockercompose.stopAndRemoveContainer() no-op: this
     // internal Engine API refresh path must perform the real stop/remove.
@@ -5352,7 +5362,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           currentContainerSpec.Id,
           container.name,
           logContainer,
-          container,
+          { container, record: sharerRecord },
         );
       }
       if (keptMovedTagAudit) {
@@ -5384,6 +5394,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         recreateError,
         explicitEndpointMacAddresses,
         inlineConfigs,
+        sharerRecord,
       );
       Dockercompose.attachComposeRollbackOutcome(recreateError, rollbackOutcome);
       throw recreateError;

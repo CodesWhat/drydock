@@ -1053,13 +1053,10 @@ describe('Dockercompose post_start hooks and restored containers', () => {
 
     const failure = await update().catch((error) => error);
 
-    expect(dependents).toHaveBeenCalledWith(
-      mockDockerApi,
-      'old',
-      'nginx',
-      expect.anything(),
-      expect.objectContaining({ name: 'nginx' }),
-    );
+    expect(dependents).toHaveBeenCalledWith(mockDockerApi, 'old', 'nginx', expect.anything(), {
+      container: expect.objectContaining({ name: 'nginx' }),
+      record: expect.objectContaining({ sharers: expect.any(Map) }),
+    });
     expect(failure.composeRollbackOutcome).toMatchObject({
       status: 'rolled-back',
       lastError: message,

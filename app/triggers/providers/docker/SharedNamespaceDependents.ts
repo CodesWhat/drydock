@@ -255,39 +255,32 @@ function orderBorrowers(
   return { affected, order, borrowsFrom, resolveTarget };
 }
 
+/** The owner's store entry, for the audit log, and what was recorded before it stopped. */
+export type SharerFollowUp<Container = unknown> = { container?: Container; record?: SharerRecord };
+
 /** What shared an owner's namespace or volumes while it was still running. */
-type SharerRecord = {
+export type SharerRecord = {
   ownerStartedAt: string | undefined;
   sharers: Map<string, SharedNamespaceContainerSpec>;
   /** Containers that borrow nothing. A host config never changes, so they aren't read again. */
   unrelated: Set<string>;
 };
 
-/** Keyed by the owner's id, from just before it stops until its sharers are dealt with. */
-const sharerRecords = new Map<string, SharerRecord>();
-
-function takeSharerRecord(ownerId: string): SharerRecord | undefined {
-  const record = sharerRecords.get(ownerId);
-  sharerRecords.delete(ownerId);
-  return record;
-}
-
 /**
  * Call just before stopping an owner: stopping it kills everything in its PID
- * namespace, so afterwards there is no telling which sharers were running. The
- * recreate or restart that follows reads the record. Never throws; without a
- * record the update goes on and a killed sharer is reported by name.
+ * namespace, so afterwards there is no telling which sharers were running. Hand
+ * the record to the recreate or restart that follows. Never throws; without one
+ * the update goes on and a killed sharer is reported by name.
  */
 export async function recordSharedNamespaceSharers(
   dockerApi: unknown,
   owner: unknown,
   logContainer: unknown,
-): Promise<void> {
+): Promise<SharerRecord | undefined> {
   const api = dockerApi as SharedNamespaceDockerApi;
   const { Id, Name, State } = owner as SharedNamespaceContainerSpec;
-  sharerRecords.delete(Id);
   if (!api.listContainers || State?.Running !== true) {
-    return;
+    return undefined;
   }
   const log = logContainer as SharedNamespaceLogger;
   const ownerName = String(Name).replace(/^\//, '');
@@ -306,7 +299,7 @@ export async function recordSharedNamespaceSharers(
       },
     );
     const { affected } = orderBorrowers(specs, { Id, Name: ownerName }, getBorrowedReferences);
-    sharerRecords.set(Id, {
+    return {
       ownerStartedAt: State.StartedAt,
       sharers: new Map([...affected].map((id) => [id, specs.get(id)!])),
       unrelated: new Set(
@@ -314,11 +307,12 @@ export async function recordSharedNamespaceSharers(
           .filter((spec) => getBorrowedReferences(spec.HostConfig).length === 0)
           .map((spec) => spec.Id),
       ),
-    });
+    };
   } catch (error: unknown) {
     log.warn(
       `Unable to read which containers share a namespace of ${ownerName} (${getErrorMessage(error)}); one that stops with it may stay stopped`,
     );
+    return undefined;
   }
 }
 
@@ -348,6 +342,23 @@ function mayHaveDiedWithOwner(spec: SharedNamespaceContainerSpec): boolean {
     spec.State?.Running === false &&
     spec.State.ExitCode === 137
   );
+}
+
+function getPidReferences(hostConfig: HostConfigLike | undefined): string[] {
+  const reference = getNetworkNamespaceReference(hostConfig?.PidMode);
+  return reference ? [reference] : [];
+}
+
+/**
+ * Stopping an owner kills its PID namespace, directly and down a chain. A sharer
+ * in it that was running and exited 137 died that way; any other stop stands.
+ */
+function diedWithOwner(
+  spec: SharedNamespaceContainerSpec,
+  before: SharedNamespaceContainerSpec | undefined,
+  pidSharers: Set<string>,
+): boolean {
+  return before?.State?.Running === true && spec.State?.ExitCode === 137 && pidSharers.has(spec.Id);
 }
 
 function describeLeftStopped(name: string): string {
@@ -458,9 +469,13 @@ export async function recreateSharedNamespaceDependents(options: {
   containerName: string;
   logContainer: SharedNamespaceLogger;
   recreateDependent: RecreateDependent;
+  record?: SharerRecord;
+  /** Told the new id of each borrower recreated, for later lookups by the old one. */
+  onReplaced?: (oldId: string, newId: string) => void;
 }): Promise<SharedNamespaceRecreateResult> {
   const { dockerApi, previousContainerId, containerName, logContainer, recreateDependent } =
     options;
+  const { record, onReplaced } = options;
   const failures: string[] = [];
   const unchecked: string[] = [];
   const report = (messages: string[], message: string) => {
@@ -469,7 +484,6 @@ export async function recreateSharedNamespaceDependents(options: {
   };
   const fail = (message: string) => report(failures, message);
 
-  const record = takeSharerRecord(previousContainerId);
   let ownerNewId: string;
   let specs: Map<string, SharedNamespaceContainerSpec>;
   try {
@@ -493,11 +507,13 @@ export async function recreateSharedNamespaceDependents(options: {
   }
 
   describeRemovedSharers(record, specs, containerName).forEach(fail);
+  const previousOwner = { Id: previousContainerId, Name: containerName };
   const { affected, order, borrowsFrom, resolveTarget } = orderBorrowers(
     specs,
-    { Id: previousContainerId, Name: containerName },
+    previousOwner,
     getBorrowedReferences,
   );
+  const { affected: pidSharers } = orderBorrowers(specs, previousOwner, getPidReferences);
 
   const newIds = new Map<string, string>([[previousContainerId, ownerNewId]]);
   const failedIds = new Set<string>();
@@ -530,16 +546,17 @@ export async function recreateSharedNamespaceDependents(options: {
       `Recreate ${dependentName} so it follows the replaced container ${containerName}`,
     );
     const isRunning = dependentSpec.State?.Running === true;
-    const wasRunning = record?.sharers.get(id)?.State?.Running === true;
+    const killed = !isRunning && diedWithOwner(dependentSpec, record?.sharers.get(id), pidSharers);
     try {
       await recreateDependent(
-        wasRunning && !isRunning ? { ...dependentSpec, startAfterRecreate: true } : dependentSpec,
+        killed ? { ...dependentSpec, startAfterRecreate: true } : dependentSpec,
         hostConfig,
       );
       const recreated = await dockerApi.getContainer(dependentName);
       const inspection = await readWithDeadline(recreated.inspect(), 'inspect');
       newIds.set(id, inspection.Id);
-      if ((wasRunning || isRunning) && inspection.State?.Running === false) {
+      onReplaced?.(id, inspection.Id);
+      if ((isRunning || killed) && inspection.State?.Running === false) {
         fail(`${dependentName} was running before but is not running after being recreated`);
       } else if (!record?.sharers.has(id) && mayHaveDiedWithOwner(dependentSpec)) {
         fail(describeLeftStopped(dependentName));
@@ -560,21 +577,25 @@ type RestartableContainer = {
   restart: (...options: [] | [{ t: number }]) => Promise<unknown>;
 };
 
+function getStartTime(spec: SharedNamespaceContainerSpec): number {
+  return Date.parse(String(spec.State?.StartedAt));
+}
+
 /**
- * Whether a sharer that was up is still dead, or in the namespaces its owner had
- * before. Without a record only one running since before the owner started is
- * known to be.
+ * Whether a sharer that was up is still dead, or in the namespaces what it
+ * borrows from had before. Without a record only one running since before that
+ * started is known to be.
  */
 function isLeftBehind(
   spec: SharedNamespaceContainerSpec,
-  ownerStart: number,
+  sourceStart: number,
   recorded: boolean,
 ): boolean {
-  const startedAt = Date.parse(String(spec.State?.StartedAt));
-  if (spec.State?.Running === true && spec.State.Restarting !== true && startedAt >= ownerStart) {
+  const startedAt = getStartTime(spec);
+  if (spec.State?.Running === true && spec.State.Restarting !== true && startedAt >= sourceStart) {
     return false;
   }
-  return recorded || startedAt < ownerStart;
+  return recorded || startedAt < sourceStart;
 }
 
 /** Why a sharer that needs a restart can't have one, if it can't. */
@@ -591,15 +612,17 @@ function describeRestartBlocker(
     : undefined;
 }
 
+/** Restart a sharer and return when it started. */
 async function restartAndCheck(
   getContainer: () => Promise<RestartableContainer>,
   spec: SharedNamespaceContainerSpec,
-): Promise<void> {
+): Promise<number> {
   await (await getContainer()).restart(...containerStopArgs(spec));
   const restarted = await readWithDeadline((await getContainer()).inspect(), 'inspect');
   if (restarted.State?.Running === false) {
     throw new Error('it is not running after the restart');
   }
+  return getStartTime(restarted);
 }
 
 /** When the owner started and what to look through, or nothing if there's nothing to do. */
@@ -641,22 +664,23 @@ async function readAfterRestart(options: {
 /**
  * After an owner was stopped and the same container started again (a rolled
  * back update), its namespaces are new ones and every sharer is left dead or in
- * the old ones. Restart those that were running, each after what it borrows.
+ * the old ones. Restart those still running and those that died with it, each
+ * after what it borrows; one stopped since for another reason stays stopped.
  * volumes_from needs nothing. Without a record only a sharer still running from
- * before the owner started is known to need it. Failures are returned and
- * logged, never thrown.
+ * before what it borrows from started is known to need it. Failures are
+ * returned and logged, never thrown.
  */
 export async function restartSharedNamespaceSharers(options: {
   dockerApi: unknown;
   ownerId: string;
   containerName: string;
   logContainer: SharedNamespaceLogger;
+  record?: SharerRecord;
 }): Promise<string[]> {
-  const { ownerId, containerName, logContainer } = options;
+  const { ownerId, containerName, logContainer, record } = options;
   const dockerApi = options.dockerApi as SharedNamespaceDockerApi;
   const getContainer = async (id: string) =>
     (await dockerApi.getContainer(id)) as unknown as RestartableContainer;
-  const record = takeSharerRecord(ownerId);
   const failures: string[] = [];
   const fail = (message: string) => {
     failures.push(message);
@@ -669,30 +693,32 @@ export async function restartSharedNamespaceSharers(options: {
   const { ownerStart, specs } = after;
 
   describeRemovedSharers(record, specs, containerName).forEach(fail);
-  const { order, borrowsFrom } = orderBorrowers(
-    specs,
-    { Id: ownerId, Name: containerName },
-    getNamespaceReferences,
-  );
+  const restoredOwner = { Id: ownerId, Name: containerName };
+  const { order, borrowsFrom } = orderBorrowers(specs, restoredOwner, getNamespaceReferences);
+  const { affected: pidSharers } = orderBorrowers(specs, restoredOwner, getPidReferences);
+  const starts = new Map([...specs.values()].map((spec) => [spec.Id, getStartTime(spec)]));
+  starts.set(ownerId, ownerStart);
   const down = new Set<string>();
   for (const id of order) {
     const spec = specs.get(id)!;
     const name = spec.Name.replace(/^\//, '');
     const before = record?.sharers.get(id);
-    if (spec.State?.Running !== true && before?.State?.Running !== true) {
+    if (spec.State?.Running !== true && !diedWithOwner(spec, before, pidSharers)) {
       down.add(id);
       if (!before && mayHaveDiedWithOwner(spec)) {
         fail(describeLeftStopped(name));
       }
       continue;
     }
-    if (!isLeftBehind(spec, ownerStart, record !== undefined)) {
+    const sources = [...borrowsFrom.get(id)!];
+    const sourceStart = Math.max(ownerStart, ...sources.map((source) => starts.get(source)!));
+    if (!isLeftBehind(spec, sourceStart, record !== undefined)) {
       continue;
     }
     const blocker = describeRestartBlocker(
       spec,
       name,
-      [...borrowsFrom.get(id)!].some((target) => down.has(target)),
+      sources.some((source) => down.has(source)),
     );
     if (blocker) {
       down.add(id);
@@ -701,7 +727,7 @@ export async function restartSharedNamespaceSharers(options: {
     }
     logContainer.info(`Restart ${name} so it rejoins the namespace of ${containerName}`);
     try {
-      await restartAndCheck(() => getContainer(id), spec);
+      starts.set(id, await restartAndCheck(() => getContainer(id), spec));
     } catch (error: unknown) {
       down.add(id);
       fail(`Unable to restart ${name} (${getErrorMessage(error)})`);

@@ -1044,6 +1044,25 @@ describe('rollback after a failed update', () => {
     );
   });
 
+  test('a deferred restore keeps what it read about sharers', async () => {
+    const connectionError = new Error('connect ECONNREFUSED 127.0.0.1:2375');
+    const { context, executor, log } = setupRunning(
+      {},
+      {
+        startContainer: vi.fn().mockRejectedValue(connectionError),
+        scheduleDeferredReconciliation: vi.fn(),
+      },
+    );
+    context.dockerApi.listContainers = vi.fn().mockResolvedValue([]);
+
+    await expect(executor.execute(context, createContainer(), log)).rejects.toThrow('ECONNREFUSED');
+
+    expect(
+      (executor as unknown as { deferredSharerRecords: Map<string, unknown> }).deferredSharerRecords
+        .size,
+    ).toBe(1);
+  });
+
   test('a deferred restore after the health gate asks for a failure notification', async () => {
     const connectionError = new Error('connect ECONNREFUSED 127.0.0.1:2375');
     const scheduleDeferredReconciliation = vi.fn();

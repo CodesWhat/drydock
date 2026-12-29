@@ -2025,7 +2025,7 @@ describe('ContainerUpdateExecutor', () => {
       'old-container-id',
       'web',
       log,
-      expect.objectContaining({ id: 'container-id' }),
+      { container: expect.objectContaining({ id: 'container-id' }) },
     );
   });
 
@@ -2272,7 +2272,10 @@ describe('ContainerUpdateExecutor', () => {
         'old-container-id',
         'web',
         expect.anything(),
-        expect.objectContaining({ name: 'web' }),
+        {
+          container: expect.objectContaining({ name: 'web' }),
+          record: expect.objectContaining({ sharers: expect.any(Map) }),
+        },
       );
       expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
         'op-1',
@@ -2307,6 +2310,44 @@ describe('ContainerUpdateExecutor', () => {
     });
   });
 
+  describe('an operation that ends while the last reads run', () => {
+    function setup(whileReading: () => void) {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({ State: { Running: true } }),
+      });
+      context.dockerApi.listContainers = vi.fn(async () => {
+        whileReading();
+        return [];
+      });
+      const executor = createExecutor();
+      return { context, execute: () => executor.execute(context, createContainer(), createLog()) };
+    }
+
+    test('does not rename once it has been cancelled', async () => {
+      const harness = setup(() => mockIsOperationCancelRequested.mockReturnValue(true));
+
+      await expect(harness.execute()).resolves.toBe(false);
+
+      expect(harness.context.currentContainer.rename).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+        'op-1',
+        expect.objectContaining({ status: 'failed', lastError: 'Cancelled by operator' }),
+      );
+    });
+
+    test('does not rename once it has expired', async () => {
+      const harness = setup(() =>
+        mockUpdateOperation.mockImplementationOnce(() => {
+          throw new Error('updateOperation cannot modify terminal operations');
+        }),
+      );
+
+      await expect(harness.execute()).rejects.toThrow('cannot modify terminal operations');
+
+      expect(harness.context.currentContainer.rename).not.toHaveBeenCalled();
+    });
+  });
+
   describe('health gate decided by the replacement', () => {
     function setup({ oldHealthcheck, replacement, running = true, executorOverrides = {} }) {
       const context = createContext({
@@ -2330,6 +2371,33 @@ describe('ContainerUpdateExecutor', () => {
         execute: () => executor.execute(context, createContainer(), createLog()),
       };
     }
+
+    test.each([
+      ['the retry answers', 1, 0],
+      ['only the start check gets an answer', 2, 10],
+    ])('gates it when its first inspect stalls and %s', async (_name, stalls, graceMs) => {
+      vi.useFakeTimers();
+      try {
+        const replacement = {
+          Id: 'new-container-id',
+          State: { Running: true },
+          Config: { Healthcheck: { Test: ['CMD', 'false'] } },
+        };
+        const harness = setup({ oldHealthcheck: false, replacement });
+        harness.executor.postStartLivenessGraceMs = graceMs;
+        for (let stall = 0; stall < stalls; stall += 1) {
+          harness.context.newContainer.inspect.mockImplementationOnce(() => new Promise(() => {}));
+        }
+
+        const run = harness.execute();
+        await vi.advanceTimersByTimeAsync(70_000);
+
+        await expect(run).resolves.toBe(true);
+        expect(harness.executor.waitForContainerHealthy).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
     test.each([
       ['CMD', ['CMD', 'false']],

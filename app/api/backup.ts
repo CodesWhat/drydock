@@ -252,7 +252,11 @@ async function rollbackContainer(req: Request, res: Response) {
           reason: 'manual-rollback',
         });
 
-        await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, log);
+        const sharerRecord = await recordSharedNamespaceSharers(
+          dockerApi,
+          currentContainerSpec,
+          log,
+        );
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
           currentContainer,
@@ -277,7 +281,7 @@ async function rollbackContainer(req: Request, res: Response) {
           currentContainerSpec.Id,
           container.name,
           log,
-          container,
+          { container, record: sharerRecord },
         );
         return true;
       },

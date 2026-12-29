@@ -584,7 +584,7 @@ describe('reads of an infrastructure or dependent update', () => {
       >
     ).getContainerIdBestEffort({ inspect: stalled }, 'web', logger());
 
-    await expect(settleAfter(id)).resolves.toBeUndefined();
+    await expect(settleAfter(id, 60_000)).resolves.toBeUndefined();
   });
 });
 
@@ -617,10 +617,13 @@ describe('retryStalledRead', () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
-  test('stops when the caller has no time left', async () => {
+  test('stops when the caller has no time left, after one short wait', async () => {
     const read = vi.fn(stalled);
 
-    await expectStalled(retryStalledRead(read, 'Inspect of web', 3, () => false));
+    await expectStalled(
+      retryStalledRead(read, 'Inspect of web', 3, () => 0),
+      'did not answer within 1000ms',
+    );
     expect(read).toHaveBeenCalledOnce();
   });
 });
@@ -649,17 +652,49 @@ describe('health gate', () => {
     await settleAfter(run, 1);
   });
 
-  test('times out as usual when no inspect ever answers', async () => {
+  test('times out as usual when no inspect ever answers, after one last look', async () => {
     const inspect = vi.fn(stalled);
     const refused = expect(gate(inspect)).rejects.toThrow(
       'Health gate timed out after 120000ms for container web',
     );
 
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(150_000);
 
     await refused;
-    expect(inspect).toHaveBeenCalledTimes(4);
+    expect(inspect).toHaveBeenCalledTimes(5);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  const starting = { State: { Health: { Status: 'starting' } } };
+
+  test('a poll that hangs near the end does not cost a container that became healthy', async () => {
+    const from = Date.now();
+    let hung = false;
+    const inspect = vi.fn(async (): Promise<unknown> => {
+      const elapsed = Date.now() - from;
+      if (elapsed >= 100_000 && !hung) {
+        hung = true;
+        return stalled();
+      }
+      return elapsed > 100_000 ? healthy : starting;
+    });
+    const run = expect(gate(inspect)).resolves.toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(150_000);
+
+    await run;
+  });
+
+  test('looks once more before failing', async () => {
+    const from = Date.now();
+    const inspect = vi.fn(
+      async (): Promise<unknown> => (Date.now() - from >= 120_000 ? healthy : starting),
+    );
+    const run = expect(gate(inspect)).resolves.toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(121_000);
+
+    await run;
   });
 
   test('a refused inspect still fails the gate at once', async () => {

@@ -872,7 +872,7 @@ describe('Backup Router', () => {
         mockContainerSpec.Id,
         'nginx',
         expect.anything(),
-        container,
+        { container, record: expect.objectContaining({ sharers: expect.any(Map) }) },
       );
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({

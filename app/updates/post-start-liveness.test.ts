@@ -592,6 +592,17 @@ describe('verifyContainerStillRunning with an inspect that never answers', () =>
     expect(inspect).toHaveBeenCalledTimes(3);
   });
 
+  test('gives a retry only the time left before the deadline', async () => {
+    const inspect = vi.fn(stalled);
+    const { run } = check(inspect, { requireInspection: true, deadlineAt: 40_000 });
+    const refused = expect(run).rejects.toThrow('did not answer within 10000ms');
+
+    await vi.advanceTimersByTimeAsync(40_000);
+
+    await refused;
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
   test('does not ask again once the deadline has passed', async () => {
     const inspect = vi.fn(stalled);
     const { run } = check(inspect, { requireInspection: true, deadlineAt: 10_000 });

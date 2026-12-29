@@ -126,7 +126,7 @@ async function inspectStartedContainer(
         () => args.container.inspect(),
         `Inspect of container ${args.containerName}`,
         STALLED_INSPECT_ATTEMPTS,
-        () => getRemainingMs(args.deadlineAt) > 0,
+        () => getRemainingMs(args.deadlineAt),
       );
     } catch (error: unknown) {
       const message = `Unable to verify post-start liveness for container ${args.containerName} (${getErrorMessage(error)})`;

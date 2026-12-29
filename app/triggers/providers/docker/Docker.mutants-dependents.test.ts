@@ -27,7 +27,7 @@ describe('recreateSharedNamespaceDependents', () => {
     });
     const container = createTriggerContainer();
     await expect(
-      docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), container),
+      docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), { container }),
     ).resolves.toEqual(['db: boom', 'cache: bust']);
     expect(mockInsertAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -42,13 +42,9 @@ describe('recreateSharedNamespaceDependents', () => {
   test('a container that could not be checked is not called a failed recreate', async () => {
     mockRecreateDependents.mockResolvedValue({ failures: [], unchecked: ['x: unread'] });
     await expect(
-      docker.recreateSharedNamespaceDependents(
-        {},
-        'old-id',
-        'web',
-        logs(),
-        createTriggerContainer(),
-      ),
+      docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {
+        container: createTriggerContainer(),
+      }),
     ).resolves.toEqual(['x: unread']);
     expect(mockInsertAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -61,13 +57,9 @@ describe('recreateSharedNamespaceDependents', () => {
 
   test('both problems are recorded together', async () => {
     mockRecreateDependents.mockResolvedValue({ failures: ['db: boom'], unchecked: ['x: unread'] });
-    await docker.recreateSharedNamespaceDependents(
-      {},
-      'old-id',
-      'web',
-      logs(),
-      createTriggerContainer(),
-    );
+    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {
+      container: createTriggerContainer(),
+    });
     expect(mockInsertAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         details:
@@ -78,16 +70,14 @@ describe('recreateSharedNamespaceDependents', () => {
 
   test('nothing is recorded when every dependent followed, or the owner is unknown', async () => {
     mockRecreateDependents.mockResolvedValue({ failures: [], unchecked: [] });
-    await docker.recreateSharedNamespaceDependents(
-      {},
-      'old-id',
-      'web',
-      logs(),
-      createTriggerContainer(),
-    );
+    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {
+      container: createTriggerContainer(),
+    });
     mockRecreateDependents.mockResolvedValue({ failures: ['db: boom'], unchecked: [] });
-    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), undefined);
-    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {});
+    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), {
+      container: undefined,
+    });
+    await docker.recreateSharedNamespaceDependents({}, 'old-id', 'web', logs(), { container: {} });
     expect(mockInsertAudit).not.toHaveBeenCalled();
   });
 
@@ -109,19 +99,40 @@ describe('recreateSharedNamespaceDependents', () => {
   });
 });
 
+describe('a container recreated to follow its owner', () => {
+  test('is found under its new id by later lookups on the same Docker host', async () => {
+    const getContainer = vi.fn((id: string) => ({ id }));
+    const dockerApi = { getContainer };
+    const otherHost = { getContainer: vi.fn((id: string) => ({ id })) };
+    mockRecreateDependents.mockImplementation(async ({ onReplaced }) => {
+      onReplaced('b-first', 'b-second');
+      onReplaced('b-second', 'b-third');
+      return { failures: [], unchecked: [] };
+    });
+
+    await docker.recreateSharedNamespaceDependents(dockerApi, 'old-id', 'web', logs());
+
+    await expect(docker.getCurrentContainer(dockerApi, { id: 'b-first' })).resolves.toEqual({
+      id: 'b-third',
+    });
+    await expect(docker.getCurrentContainer(dockerApi, { id: 'other' })).resolves.toEqual({
+      id: 'other',
+    });
+    await expect(docker.getCurrentContainer(otherHost, { id: 'b-first' })).resolves.toEqual({
+      id: 'b-first',
+    });
+  });
+});
+
 describe('restartSharedNamespaceSharers', () => {
   test('returns what did not restart and records it against the owner', async () => {
     mockRestartSharers.mockResolvedValue(['Unable to restart db (boom)']);
     const logContainer = logs();
 
     await expect(
-      docker.restartSharedNamespaceSharers(
-        {},
-        'old-id',
-        'web',
-        logContainer,
-        createTriggerContainer(),
-      ),
+      docker.restartSharedNamespaceSharers({}, 'old-id', 'web', logContainer, {
+        container: createTriggerContainer(),
+      }),
     ).resolves.toEqual(['Unable to restart db (boom)']);
 
     expect(mockRestartSharers).toHaveBeenCalledWith({
@@ -142,13 +153,9 @@ describe('restartSharedNamespaceSharers', () => {
 
   test('records nothing when they all came back, or the owner is unknown', async () => {
     mockRestartSharers.mockResolvedValue([]);
-    await docker.restartSharedNamespaceSharers(
-      {},
-      'old-id',
-      'web',
-      logs(),
-      createTriggerContainer(),
-    );
+    await docker.restartSharedNamespaceSharers({}, 'old-id', 'web', logs(), {
+      container: createTriggerContainer(),
+    });
     mockRestartSharers.mockResolvedValue(['x']);
     await docker.restartSharedNamespaceSharers({}, 'old-id', 'web', logs());
 
@@ -225,6 +232,31 @@ describe('recreateSharedNamespaceDependent', () => {
     );
     expect(recreate.mock.contexts[0]).toBe(docker);
     expect(remove).toHaveBeenCalledWith(oldContainer, 'dep-old-1234', 'dep-id', logContainer);
+  });
+
+  test('a dependent that stopped since it was read is still recreated and started', async () => {
+    const { dockerApi, dependentSpec, recreate, stop } = setup();
+    stop.mockRejectedValue(Object.assign(new Error('already stopped'), { statusCode: 304 }));
+
+    await docker.recreateSharedNamespaceDependent(dockerApi, dependentSpec, {}, logs());
+
+    expect(recreate).toHaveBeenCalledWith(
+      dockerApi,
+      expect.objectContaining({ State: { Running: true } }),
+      'dep:1',
+      { name: 'dep' },
+      expect.anything(),
+    );
+  });
+
+  test('a dependent that cannot be stopped is not recreated', async () => {
+    const { dockerApi, dependentSpec, recreate, stop } = setup();
+    stop.mockRejectedValue(Object.assign(new Error('busy'), { statusCode: 500 }));
+
+    await expect(
+      docker.recreateSharedNamespaceDependent(dockerApi, dependentSpec, {}, logs()),
+    ).rejects.toThrow('busy');
+    expect(recreate).not.toHaveBeenCalled();
   });
 
   test('a stopped dependent, or one with no state or host config, is not stopped', async () => {

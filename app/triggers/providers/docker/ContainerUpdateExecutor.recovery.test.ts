@@ -1807,7 +1807,7 @@ describe('forward recovery and containers sharing the namespace', () => {
       'old-id',
       'web',
       expect.anything(),
-      container,
+      { container },
     );
     expect(terminalPatch()).toMatchObject({ status: 'succeeded' });
     expect(terminalPatch()).not.toHaveProperty('lastError');
@@ -1885,7 +1885,7 @@ describe('a restore during recovery and containers sharing the namespace', () =>
       'old-id',
       'web',
       expect.anything(),
-      container,
+      { container },
     );
     expect(terminalPatch()).toMatchObject({ status: 'rolled-back' });
     expect(terminalPatch()).not.toHaveProperty('lastError');
@@ -1927,5 +1927,33 @@ describe('a restore during recovery and containers sharing the namespace', () =>
     );
 
     expect(executor.restartSharedNamespaceSharers).not.toHaveBeenCalled();
+  });
+});
+
+describe('what recovery in the same process knows about sharers', () => {
+  const record = { ownerStartedAt: 'then', sharers: new Map(), unrelated: new Set<string>() };
+  const records = (executor: unknown) =>
+    (executor as { deferredSharerRecords: Map<string, unknown> }).deferredSharerRecords;
+
+  test.each([
+    ['a restore', [oldContainer()], 'old-stopped', 'restartSharedNamespaceSharers'],
+    [
+      'a finished replacement',
+      [oldContainer(), replacement()],
+      'health-gate-passed',
+      'recreateSharedNamespaceDependents',
+    ],
+  ])('hands it to %s and drops it', async (_name, containers, phase, method) => {
+    const step = vi.fn().mockResolvedValue([]);
+    const executor = createExecutor({ [method]: step });
+    records(executor).set('op-1', record);
+
+    await reconcile(createDaemon(...containers), pendingOperation({ phase }), executor);
+
+    expect(step).toHaveBeenCalledWith(expect.anything(), 'old-id', 'web', expect.anything(), {
+      container,
+      record,
+    });
+    expect(records(executor).size).toBe(0);
   });
 });

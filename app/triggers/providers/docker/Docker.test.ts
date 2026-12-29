@@ -6851,7 +6851,7 @@ describe('additional direct wrapper coverage', () => {
         'old-owner',
         'vpn',
         logContainer,
-        container,
+        { container },
       );
 
       expect(recreateSpy).toHaveBeenCalledWith(
@@ -7971,7 +7971,7 @@ describe('additional direct wrapper coverage', () => {
       const rejection = expect(waitPromise).rejects.toThrow('Health gate timed out');
       await vi.advanceTimersByTimeAsync(5_000);
       await rejection;
-      expect(containerToCheck.inspect).toHaveBeenCalledTimes(1);
+      expect(containerToCheck.inspect).toHaveBeenCalledTimes(2);
     } finally {
       dateNowSpy.mockRestore();
       vi.useRealTimers();

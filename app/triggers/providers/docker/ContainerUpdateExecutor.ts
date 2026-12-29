@@ -32,13 +32,15 @@ import {
 } from './compose-inline-configs.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
-import { readWithDeadline } from './docker-read-deadline.js';
+import { readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import {
   assertNoSharedNamespaceDependents,
   recordSharedNamespaceSharers,
+  type SharerFollowUp,
+  type SharerRecord,
 } from './SharedNamespaceDependents.js';
 import type { PostPullHookOptions } from './UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from './update-runtime-context.js';
@@ -382,6 +384,8 @@ type PreparedContainerUpdateExecution = {
   builtImage?: BuiltImageExecution;
   /** Compose inline config files read out of the old container, for the replacement. */
   inlineConfigs?: InlineConfigSnapshot;
+  /** What shared the old container's namespaces before it was stopped. */
+  sharerRecord?: SharerRecord;
 };
 
 type ContainerUpdateOperation = ReturnType<typeof updateOperationStore.insertOperation>;
@@ -509,7 +513,7 @@ type ContainerUpdateExecutorDependencies = {
     previousContainerId: string,
     containerName: string,
     logContainer: ContainerUpdateLogger,
-    container?: unknown,
+    followUp?: SharerFollowUp,
   ) => Promise<string[] | undefined>;
   /** Optional for the same reason. */
   restartSharedNamespaceSharers?: (
@@ -517,7 +521,7 @@ type ContainerUpdateExecutorDependencies = {
     ownerId: string,
     containerName: string,
     logContainer: ContainerUpdateLogger,
-    container?: unknown,
+    followUp?: SharerFollowUp,
   ) => Promise<string[]>;
   getCloneRuntimeConfigOptions: (
     dockerApi: DockerApiLike,
@@ -696,6 +700,8 @@ class ContainerUpdateExecutor {
   sleep: (ms: number) => Promise<void> = defaultSleep;
 
   private readonly deferredReconciliationAttempts = new Map<string, number>();
+  /** By operation id, for the reconciliation that finishes a deferred rollback. */
+  private readonly deferredSharerRecords = new Map<string, SharerRecord>();
 
   constructor(options: ContainerUpdateExecutorConstructorOptions) {
     const dependencies = resolveFunctionDependencies<ContainerUpdateExecutorDependencies>(options, {
@@ -777,7 +783,16 @@ class ContainerUpdateExecutor {
     logContainer.warn(
       `Found in-progress update operation ${pending.id} for ${container.name}; attempting recovery`,
     );
-    return this.reconcilePendingOperation(dockerApi, pending, container, logContainer);
+    const outcome = await this.reconcilePendingOperation(
+      dockerApi,
+      pending,
+      container,
+      logContainer,
+    );
+    if (outcome !== 'deferred') {
+      this.deferredSharerRecords.delete(pending.id);
+    }
+    return outcome;
   }
 
   /** A scheduled reconciliation must never pick up a later update of the same container. */
@@ -1017,7 +1032,7 @@ class ContainerUpdateExecutor {
       pending.oldContainerId,
       pending.oldName!,
       logContainer,
-      container,
+      { container, record: this.deferredSharerRecords.get(pending.id) },
     );
   }
 
@@ -1357,7 +1372,7 @@ class ContainerUpdateExecutor {
             oldId,
             pending.oldName!,
             logContainer,
-            context.container,
+            { container: context.container, record: this.deferredSharerRecords.get(pending.id) },
           )
         : undefined;
     this.recordRestored(context, cause, sharerFailures);
@@ -1717,7 +1732,7 @@ class ContainerUpdateExecutor {
           preparedExecution.currentContainerSpec.Id,
           preparedExecution.oldName,
           logContainer,
-          container,
+          { container, record: preparedExecution.sharerRecord },
         );
         if (failures) {
           this.recordDependentFailures(preparedExecution.operationId, failures);
@@ -1938,20 +1953,9 @@ class ContainerUpdateExecutor {
       return undefined;
     }
 
-    if (updateOperationStore.isOperationCancelRequested(operation.id)) {
-      logContainer.info(
-        `Cancellation requested for ${oldName} before rename; aborting cleanly without rollback`,
-      );
-      updateOperationStore.markOperationTerminal(operation.id, {
-        status: 'failed',
-        phase: 'failed',
-        lastError: 'Cancelled by operator',
-      });
-      return undefined;
-    }
-
     let cloneRuntimeConfigOptions: unknown;
     let inlineConfigs: InlineConfigSnapshot | undefined;
+    let sharerRecord: SharerRecord | undefined;
     try {
       cloneRuntimeConfigOptions = await this.getCloneRuntimeConfigOptions(
         dockerApi,
@@ -1960,8 +1964,6 @@ class ContainerUpdateExecutor {
         logContainer,
       );
       await builtImage?.validate();
-
-      updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
 
       // Compose writes inline `configs:` files into the container's writable
       // layer, so a rebuilt container has none of them. They are read out of the
@@ -1980,8 +1982,27 @@ class ContainerUpdateExecutor {
 
       // Read while the old container is untouched. A build recreation refuses sharers.
       if (!builtImage) {
-        await recordSharedNamespaceSharers(dockerApi, currentContainerSpec, logContainer);
+        sharerRecord = await recordSharedNamespaceSharers(
+          dockerApi,
+          currentContainerSpec,
+          logContainer,
+        );
       }
+
+      // Last, because the reads above can outlast the operation. It may have been
+      // cancelled, or expired and closed, which makes this write throw.
+      if (updateOperationStore.isOperationCancelRequested(operation.id)) {
+        logContainer.info(
+          `Cancellation requested for ${oldName} before rename; aborting cleanly without rollback`,
+        );
+        updateOperationStore.markOperationTerminal(operation.id, {
+          status: 'failed',
+          phase: 'failed',
+          lastError: 'Cancelled by operator',
+        });
+        return undefined;
+      }
+      updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
 
       logContainer.info(`Rename container ${oldName} to ${tempName}`);
       await currentContainer.rename({ name: tempName });
@@ -2029,6 +2050,7 @@ class ContainerUpdateExecutor {
       operationId: operation.id,
       builtImage,
       inlineConfigs,
+      sharerRecord,
     };
   }
 
@@ -2133,7 +2155,7 @@ class ContainerUpdateExecutor {
     onConfig?: (config: unknown) => void,
   ) {
     try {
-      const inspection = await inspectWithDeadline(container);
+      const inspection = await retryStalledRead(() => container.inspect(), 'inspect');
       onConfig?.(inspection?.Config);
       return inspection?.Id;
     } catch (inspectError: unknown) {
@@ -2172,12 +2194,20 @@ class ContainerUpdateExecutor {
     await this.startContainer(newContainer, preparedExecution.oldName, logContainer);
     updateOperationStore.updateOperation(preparedExecution.operationId, { phase: 'new-started' });
 
+    let started: ContainerInspection | undefined;
     await verifyContainerStillRunning({
-      container: newContainer,
+      container: {
+        inspect: async () => {
+          started = await newContainer.inspect();
+          return started;
+        },
+      },
       containerName: preparedExecution.oldName,
       graceMs: this.postStartLivenessGraceMs,
       logger: logContainer,
     });
+    // Decides it if the replacement couldn't be read when it was created.
+    this.decideHealthGate(preparedExecution, started?.Config);
 
     if (!preparedExecution.shouldHealthGate) {
       return;
@@ -2276,7 +2306,7 @@ class ContainerUpdateExecutor {
     previousContainerId: string,
     containerName: string,
     logContainer: ContainerUpdateLogger,
-    container: ContainerForUpdate,
+    followUp: SharerFollowUp<ContainerForUpdate>,
   ): Promise<string | undefined> {
     if (!this.recreateSharedNamespaceDependents) {
       return undefined;
@@ -2287,7 +2317,7 @@ class ContainerUpdateExecutor {
         previousContainerId,
         containerName,
         logContainer,
-        container,
+        followUp,
       );
       return failures && failures.length > 0
         ? `dependents_recreate_failed: ${failures.join('; ')}`
@@ -2308,7 +2338,7 @@ class ContainerUpdateExecutor {
     ownerId: string,
     containerName: string,
     logContainer: ContainerUpdateLogger,
-    container: ContainerForUpdate,
+    followUp: SharerFollowUp<ContainerForUpdate>,
   ): Promise<string | undefined> {
     try {
       const failures = await this.restartSharedNamespaceSharers?.(
@@ -2316,7 +2346,7 @@ class ContainerUpdateExecutor {
         ownerId,
         containerName,
         logContainer,
-        container,
+        followUp,
       );
       return failures && failures.length > 0
         ? `dependents_restart_failed: ${failures.join('; ')}`
@@ -2396,11 +2426,17 @@ class ContainerUpdateExecutor {
             preparedExecution.currentContainerSpec.Id,
             preparedExecution.oldName,
             logContainer,
-            container,
+            { container, record: preparedExecution.sharerRecord },
           )
         : undefined;
 
     if (shouldDeferReconciliation) {
+      if (preparedExecution.sharerRecord) {
+        this.deferredSharerRecords.set(
+          preparedExecution.operationId,
+          preparedExecution.sharerRecord,
+        );
+      }
       updateOperationStore.updateOperation(preparedExecution.operationId, {
         status: 'in-progress',
         phase: 'rollback-deferred',

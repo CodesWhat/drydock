@@ -431,7 +431,7 @@ describe('HealthMonitor', () => {
       'abc123',
       'test-container',
       log,
-      expect.objectContaining({ id: 'container-123' }),
+      { container: expect.objectContaining({ id: 'container-123' }) },
     );
 
     abortController.abort();
@@ -445,6 +445,7 @@ describe('HealthMonitor', () => {
     });
     var listContainers = vi.fn().mockResolvedValue([]);
     dockerApi.listContainers = listContainers;
+    triggerInstance.recreateSharedNamespaceDependents = vi.fn().mockResolvedValue([]);
     mockGetBackupsByName.mockReturnValue([
       {
         id: 'backup-1',
@@ -474,6 +475,9 @@ describe('HealthMonitor', () => {
     expect(listContainers.mock.invocationCallOrder[0]).toBeLessThan(
       triggerInstance.stopAndRemoveContainer.mock.invocationCallOrder[0],
     );
+    expect(triggerInstance.recreateSharedNamespaceDependents.mock.calls[0][4]).toMatchObject({
+      record: { sharers: expect.any(Map) },
+    });
 
     abortController.abort();
   });
