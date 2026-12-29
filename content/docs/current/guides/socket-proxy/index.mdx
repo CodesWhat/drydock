@@ -58,7 +58,7 @@ services:
 
 Don't publish port `2375`. Drydock reaches sockguard over the private Compose network by service name, and the plain TCP settings above are only safe there. `DOCKER_SOCK_GID` is the group ID of `/var/run/docker.sock` on the host, so sockguard can read it without running as root.
 
-Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one.
+Here's the `sockguard.yaml` for Drydock. It covers watching and updating containers, and it's the same rule set as the `drydock.yaml` preset in the sockguard repo, trimmed to the calls Drydock makes. If your sockguard release ships a newer `drydock.yaml`, prefer that one. Use sockguard 3.6.0 or later: older releases hide log options such as `max-size` from Drydock, and Docker then refuses the new container.
 
 ```yaml title="sockguard.yaml"
 upstream:
@@ -86,8 +86,14 @@ request_body:
     allow_force: true
   container_create:
     # Host paths of containers Drydock will recreate that bind-mount host
-    # directories. Empty denies every bind-mounted workload.
+    # directories. Empty denies every bind-mounted workload. Add
+    # /var/run/docker.sock if Drydock should update sockguard itself.
     allowed_bind_mounts: []
+    # Group IDs that containers Drydock will recreate get from group_add.
+    # Sockguard's own is DOCKER_SOCK_GID, for example ["999"].
+    allowed_group_add: []
+    # Docker's default on cgroup v1 hosts such as Synology. No effect elsewhere.
+    allow_host_cgroupns_on_cgroup_v1: true
     # Recreates replay the daemon's explicit runtime, usually runc.
     allowed_runtimes:
       - runc
@@ -159,6 +165,10 @@ rules:
 
 <Callout type="info">
 sockguard denies endpoint configs that pin a static IP or MAC address unless its policy allows them, so macvlan and static-IP containers need `request_body.network` set before Drydock can recreate them. The sockguard [drydock preset](https://github.com/CodesWhat/sockguard/blob/main/app/configs/drydock.yaml) comments cover each option.
+</Callout>
+
+<Callout type="warn">
+Sockguard still hides log driver options that hold credentials, such as a Splunk token, and Drydock would recreate the container with `<redacted>` in their place. If you have containers like that, add `redact_sensitive_data: false` under `response`.
 </Callout>
 
 ## Read-only versus updates
