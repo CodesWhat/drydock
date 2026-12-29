@@ -252,6 +252,10 @@ function deriveRecentUpdateVersion(
   container: Container,
   operation: ContainerUpdateOperation | undefined,
 ): string {
+  // Both ends come from the operation, which may not be moving to the container's new tag.
+  if (operation?.fromVersion && operation.toVersion) {
+    return operation.toVersion;
+  }
   if (container.newTag) {
     return container.newTag;
   }
