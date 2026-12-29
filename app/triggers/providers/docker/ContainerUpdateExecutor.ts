@@ -1542,11 +1542,10 @@ class ContainerUpdateExecutor {
       }
       return this.judgeLiveReplacement(pending, container, replacement, current, logContainer);
     }
-    if (!this.hasHealthcheckConfigured(inspection as unknown as ContainerSpecLike)) {
-      return this.checkReplacementStaysUp(pending, replacement, logContainer);
-    }
-    return health === 'healthy'
-      ? FORWARD
+    // Docker still calls a container healthy for a moment while it dies, so that isn't enough.
+    return health === 'healthy' ||
+      !this.hasHealthcheckConfigured(inspection as unknown as ContainerSpecLike)
+      ? this.checkReplacementStaysUp(pending, replacement, logContainer)
       : this.waitForRecoveredReplacement(pending, container, replacement, logContainer);
   }
 

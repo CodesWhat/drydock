@@ -1994,6 +1994,39 @@ describe('compose post_start hooks across a restart', () => {
     expect(operation).toMatchObject({ status: 'rolled-back' });
   });
 
+  test('restores the old one when Docker still calls a dying replacement healthy', async () => {
+    const { snapshots } = await runUpdate({ postStart: ready });
+    let dying = false;
+
+    const { docker, operation } = await recover(
+      atPhase(snapshots, 'new-started'),
+      (trigger, docker) => {
+        watchReplacement(trigger, docker, { health: 'healthy', looks: 0 });
+        const { getContainer } = docker.dockerApi;
+        docker.dockerApi.getContainer = (reference: string) => {
+          const handle = getContainer(reference);
+          return {
+            ...handle,
+            inspect: async () => {
+              const inspection = await handle.inspect();
+              if (dying && inspection.Id === 'new-1') {
+                // This answer is the last one that says it runs.
+                docker.containers.find(({ id }) => id === 'new-1')!.running = false;
+              }
+              return inspection;
+            },
+          };
+        };
+        declarePostStart(trigger, docker, async () => {
+          dying = true;
+        });
+      },
+    );
+
+    expect(docker.containers).toMatchObject([{ id: 'old-id', image: OLD_IMAGE, running: true }]);
+    expect(operation).toMatchObject({ status: 'rolled-back' });
+  });
+
   test('decides nothing when the replacement cannot be read after its hooks', async () => {
     const { snapshots } = await runUpdate({ postStart: ready });
     const state = { health: 'healthy', unreadable: false, looks: 0 };
