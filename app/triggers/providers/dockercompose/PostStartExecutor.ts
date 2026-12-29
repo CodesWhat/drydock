@@ -1,3 +1,4 @@
+import { retryStalledRead } from '../docker/docker-read-deadline.js';
 import { waitForExecStream } from '../exec-stream.js';
 
 const POST_START_ENVIRONMENT_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -169,7 +170,10 @@ class PostStartExecutor {
       return null;
     }
     const containerToUpdate = dockerApi.getContainer(`${container.name}`);
-    const containerState = await containerToUpdate.inspect();
+    const containerState = await retryStalledRead(
+      () => containerToUpdate.inspect(),
+      `Inspect of container ${container.name}`,
+    );
     if (!containerState?.State?.Running) {
       this.getLog()?.info?.(
         `Skip compose post_start hooks for ${container.name} (${serviceKey}) because container is not running`,
@@ -254,7 +258,10 @@ class PostStartExecutor {
       execStream.resume();
     }
     await this.waitForPostStartHookExecStream(execStream);
-    const execResult = await exec.inspect();
+    const execResult = await retryStalledRead(
+      () => exec.inspect(),
+      `Inspect of post_start hook exec for ${container.name}`,
+    );
     this.ensurePostStartHookExecSucceeded(execResult, `${container.name}`, serviceKey);
   }
 

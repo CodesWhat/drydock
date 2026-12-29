@@ -816,6 +816,7 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
         shouldStart: true,
         skipPull: true,
         forceRecreate: true,
+        restoring: true,
         runtimeContext: { newImage: 'nginx:0.9.0', preferredDigest: null },
       });
       expect(mutateSpy.mock.calls[0][2]).toMatchObject({

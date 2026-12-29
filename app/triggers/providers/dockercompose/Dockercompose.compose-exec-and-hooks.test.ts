@@ -2571,6 +2571,52 @@ describe('Dockercompose Trigger', () => {
     ]);
   });
 
+  test('recreateContainer should leave a replacement of the inspected container alone', async () => {
+    trigger.configuration.dryrun = false;
+    const container = makeContainer({
+      name: 'nginx',
+      labels: {
+        'dd.compose.file': '/opt/drydock/test/stack.yml',
+        'com.docker.compose.service': 'nginx',
+      },
+    });
+    const composeFileContent = ['services:', '  nginx:', '    image: nginx:1.1.0', ''].join('\n');
+    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
+      makeCompose({ nginx: { image: 'nginx:1.1.0' } }),
+    );
+    const writeComposeFileSpy = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+    vi.spyOn(trigger, 'inspectContainer').mockResolvedValue({
+      Id: 'replacement-id',
+      State: { Running: true },
+    } as any);
+    const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
+    const stopContainerSpy = vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
+    const removeContainerSpy = vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
+    const createContainerSpy = vi.spyOn(trigger, 'createContainer');
+
+    await expect(
+      trigger.recreateContainer(
+        mockDockerApi,
+        { Id: 'inspected-id', State: { Running: true }, Config: { Image: 'nginx:1.1.0' } },
+        'nginx:1.0.0',
+        container,
+        mockLog,
+      ),
+    ).rejects.toThrow(
+      'Unable to refresh compose service nginx from /opt/drydock/test/stack.yml because container nginx has been recreated since it was inspected',
+    );
+
+    expect(pullImageSpy).not.toHaveBeenCalled();
+    expect(stopContainerSpy).not.toHaveBeenCalled();
+    expect(removeContainerSpy).not.toHaveBeenCalled();
+    expect(createContainerSpy).not.toHaveBeenCalled();
+    expect(writeComposeFileSpy.mock.calls).toEqual([
+      ['/opt/drydock/test/stack.yml', expect.stringContaining('nginx:1.0.0')],
+      ['/opt/drydock/test/stack.yml', composeFileContent],
+    ]);
+  });
+
   test('recreateContainer should report rollback-failed when compose text restore fails', async () => {
     trigger.configuration.dryrun = false;
     const container = makeContainer({

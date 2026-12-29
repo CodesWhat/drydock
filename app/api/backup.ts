@@ -14,12 +14,14 @@ import {
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
+  recordDependentFailures,
   startRollbackOperation,
 } from '../triggers/providers/docker/rollback-operation.js';
 import {
   getRollbackCandidateTarget,
   recordUpdateRollback,
 } from '../triggers/providers/docker/rollback-state.js';
+import { recordSharedNamespaceSharers } from '../triggers/providers/docker/SharedNamespaceDependents.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import {
   createContainerBackupScope,
@@ -251,6 +253,11 @@ async function rollbackContainer(req: Request, res: Response) {
           reason: 'manual-rollback',
         });
 
+        const sharerRecord = await recordSharedNamespaceSharers(
+          dockerApi,
+          currentContainerSpec,
+          log,
+        );
         // Stop and remove current container
         const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
           currentContainer,
@@ -270,13 +277,14 @@ async function rollbackContainer(req: Request, res: Response) {
           undefined,
           rollbackRuntimeConfig,
         );
-        await trigger.recreateSharedNamespaceDependents?.(
+        const sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,
           currentContainerSpec.Id,
           container.name,
           log,
-          container,
+          { container, record: sharerRecord, restored: true },
         );
+        recordDependentFailures(operationId, sharerFailures);
         return true;
       },
       { bypassGlobalCap: true },

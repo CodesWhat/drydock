@@ -41,8 +41,17 @@ import Docker, {
   type DockerContainerHandle,
   type DockerTriggerConfiguration,
 } from '../docker/Docker.js';
-import { isDockerReadTimeout, readWithDeadline } from '../docker/docker-read-deadline.js';
+import {
+  isDockerReadTimeout,
+  readWithDeadline,
+  retryStalledRead,
+} from '../docker/docker-read-deadline.js';
 import { assertAdmittedDigest } from '../docker/fast-lane-guard.js';
+import { recordDependentFailures } from '../docker/rollback-operation.js';
+import {
+  recordSharedNamespaceSharers,
+  type SharerRecord,
+} from '../docker/SharedNamespaceDependents.js';
 import type { PostPullHookOptions } from '../docker/UpdateLifecycleExecutor.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 import {
@@ -352,6 +361,10 @@ type ComposeRuntimeRefreshOptions = {
   forceRecreate?: boolean;
   composeFiles?: string[];
   runtimeContext?: ComposeRuntimeContext;
+  /** The refresh is part of a rollback. */
+  restoring?: boolean;
+  /** The id the caller inspected. A different container found here is left alone. */
+  expectedContainerId?: string;
   postPullHook?: (
     operationId: string,
     imageIdentity?: string,
@@ -4658,6 +4671,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     updateError: unknown,
     explicitEndpointMacAddresses?: Record<string, string>,
     inlineConfigs?: InlineConfigSnapshot,
+    sharerRecord?: SharerRecord,
   ): Promise<ComposeRollbackOutcome> {
     const containerName = container.name;
     const lastError = getErrorMessage(updateError);
@@ -4686,6 +4700,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
             originalContainerSpec.Id,
             container,
             logContainer,
+            sharerRecord,
           )
         : [];
       logContainer.info(
@@ -4734,6 +4749,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     previousContainerId: string,
     container,
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
+    sharerRecord?: SharerRecord,
   ): Promise<string[]> {
     await this._pendingPostStartHooks
       .get(container)
@@ -4754,7 +4770,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       previousContainerId,
       container.name,
       logContainer,
-      container,
+      { container, record: sharerRecord, restored: true },
     );
   }
 
@@ -4978,7 +4994,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     if (typeof inspect !== 'function') {
       return undefined;
     }
-    const createdImageId = (await inspect.call(newContainer))?.Image;
+    const createdImageId = (
+      await retryStalledRead(
+        () => inspect.call(newContainer),
+        `Inspect of recreated container ${container.name}`,
+      )
+    )?.Image;
     if (!createdImageId || createdImageId === expectedImageId) {
       return undefined;
     }
@@ -5094,6 +5115,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       shouldStart = undefined,
       skipPull = false,
       forceRecreate = false,
+      restoring,
+      expectedContainerId,
       postPullHook,
     } = options;
 
@@ -5132,6 +5155,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
     }
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    // The lookup follows replaced ids, so it can land on another update's replacement.
+    if (expectedContainerId && currentContainerSpec.Id !== expectedContainerId) {
+      throw new Error(
+        `Unable to refresh compose service ${service} from ${composeFile} because container ${container.name} has been recreated since it was inspected`,
+      );
+    }
     this.ensureComposeRuntimeState(currentContainerSpec, composeFile, service);
     const serviceShouldStart =
       shouldStart !== undefined ? shouldStart : currentContainerSpec.State.Running;
@@ -5310,6 +5339,14 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       logContainer,
     );
 
+    // The stop kills whatever shares the PID namespace, so read the sharers first.
+    // The recreate after this refresh, or after a restore, starts them again.
+    const sharerRecord = await recordSharedNamespaceSharers(
+      dockerApi,
+      currentContainerSpec,
+      logContainer,
+    );
+
     // Intentionally bypass Dockercompose.stopAndRemoveContainer() no-op: this
     // internal Engine API refresh path must perform the real stop/remove.
     await super.stopAndRemoveContainer(
@@ -5333,12 +5370,19 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       if (serviceShouldStart) {
         // Never throws: the replacement is already running, so a dependent that
         // cannot follow it is logged rather than rolled back.
-        await this.recreateSharedNamespaceDependents(
+        const sharerFailures = await this.recreateSharedNamespaceDependents(
           dockerApi,
           currentContainerSpec.Id,
           container.name,
           logContainer,
-          container,
+          { container, record: sharerRecord, restored: restoring },
+        );
+        // A rollback through here has no operation id to pass: it is the one open
+        // on the container.
+        recordDependentFailures(
+          getRequestedOperationId(container, runtimeContext),
+          sharerFailures,
+          container.id,
         );
       }
       if (keptMovedTagAudit) {
@@ -5370,6 +5414,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         recreateError,
         explicitEndpointMacAddresses,
         inlineConfigs,
+        sharerRecord,
       );
       Dockercompose.attachComposeRollbackOutcome(recreateError, rollbackOutcome);
       throw recreateError;
@@ -5445,6 +5490,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       shouldStart: currentContainerSpec?.State?.Running === true,
       skipPull: true,
       forceRecreate: true,
+      restoring: true,
+      expectedContainerId: currentContainerSpec?.Id,
       // The caller names the image this recreates from, and the compose file
       // was just rewritten to it above. Without handing it to the runtime
       // refresh, that refresh re-derives its own target from the container's

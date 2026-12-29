@@ -1,7 +1,7 @@
-/** `HostConfig.NetworkMode` prefix of a container that uses another container's network. */
+/** Prefix of a network, PID or IPC mode that uses another container's namespace. */
 export const NETWORK_NAMESPACE_PREFIX = 'container:';
 
-/** The id or name of the container whose network namespace a network mode borrows. */
+/** The id or name of the container whose namespace a mode borrows. */
 export function getNetworkNamespaceReference(networkMode: unknown): string | undefined {
   if (typeof networkMode !== 'string' || !networkMode.startsWith(NETWORK_NAMESPACE_PREFIX)) {
     return undefined;

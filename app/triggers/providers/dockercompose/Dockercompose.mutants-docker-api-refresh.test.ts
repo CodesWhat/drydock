@@ -1,6 +1,7 @@
 import { watch } from 'node:fs';
 import fs from 'node:fs/promises';
 import { getState } from '../../../registry/index.js';
+import * as updateOperationStore from '../../../store/update-operation.js';
 import Docker from '../docker/Docker.js';
 import Dockercompose from './Dockercompose.js';
 import {
@@ -1040,6 +1041,32 @@ describe('Dockercompose post_start hooks and restored containers', () => {
   });
 
   test.each([
+    ['its own', {}, 'op-update'],
+    ['the rollback it is part of', { rollingBack: true }, 'op-rollback'],
+  ])('records borrowers that did not follow on %s operation', async (_name, how, operationId) => {
+    vi.spyOn(trigger, 'createContainer').mockResolvedValue(
+      candidateInspecting(vi.fn().mockResolvedValue({ State: { Running: true } })) as never,
+    );
+    vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'recreateSharedNamespaceDependents').mockResolvedValue(['no vpn']);
+    const record = vi.spyOn(updateOperationStore, 'updateOperation').mockReturnValue(undefined);
+    vi.spyOn(updateOperationStore, 'getInProgressOperationByContainerId').mockReturnValue(
+      'rollingBack' in how ? ({ id: 'op-rollback' } as never) : undefined,
+    );
+
+    await trigger.updateContainerWithCompose(
+      '/opt/drydock/test/stack.yml',
+      'nginx',
+      makeContainer({ name: 'nginx', id: 'nginx-id' }),
+      'rollingBack' in how ? {} : { runtimeContext: { operationId: 'op-update' } },
+    );
+
+    expect(record).toHaveBeenCalledWith(operationId, {
+      lastError: 'dependents_recreate_failed: no vpn',
+    });
+  });
+
+  test.each([
     ['follow it', [], 'create failed'],
     ['cannot follow it', ['no vpn'], 'create failed; dependents_recreate_failed: no vpn'],
   ])('reattaches borrowers to the restored container when they %s', async (_l, failed, message) => {
@@ -1053,16 +1080,66 @@ describe('Dockercompose post_start hooks and restored containers', () => {
 
     const failure = await update().catch((error) => error);
 
-    expect(dependents).toHaveBeenCalledWith(
-      mockDockerApi,
-      'old',
-      'nginx',
-      expect.anything(),
-      expect.objectContaining({ name: 'nginx' }),
-    );
+    expect(dependents).toHaveBeenCalledWith(mockDockerApi, 'old', 'nginx', expect.anything(), {
+      container: expect.objectContaining({ name: 'nginx' }),
+      record: expect.objectContaining({ sharers: expect.any(Map) }),
+      restored: true,
+    });
     expect(failure.composeRollbackOutcome).toMatchObject({
       status: 'rolled-back',
       lastError: message,
     });
+  });
+
+  test.each([
+    ['the update', false],
+    ['a restore', true],
+  ])('starts a PID sharer that the stop killed, after %s', async (_name, createFails) => {
+    const running = {
+      Id: 'old',
+      Name: '/nginx',
+      State: { Running: true },
+      HostConfig: {},
+      Config: { Image: 'nginx:1.0.0' },
+      NetworkSettings: { Networks: {} },
+    };
+    const owner = makeDockerContainerHandle();
+    owner.inspect.mockResolvedValue(running);
+    let ownerStopped = false;
+    const sharerHandle = {
+      inspect: vi.fn(async () => ({
+        Id: 'sharer',
+        Name: '/sharer',
+        State: { Running: !ownerStopped, ExitCode: ownerStopped ? 137 : 0 },
+        HostConfig: { PidMode: 'container:old' },
+      })),
+    };
+    mockDockerApi.listContainers.mockResolvedValue([{ Id: 'sharer' }]);
+    mockDockerApi.getContainer.mockImplementation((id: string) =>
+      id === 'sharer' ? sharerHandle : owner,
+    );
+    vi.mocked(trigger.stopContainer).mockImplementation(async () => {
+      ownerStopped = true;
+    });
+    const create = vi.spyOn(trigger, 'createContainer');
+    if (createFails) {
+      create.mockRejectedValueOnce(new Error('create failed'));
+    }
+    create.mockResolvedValue(
+      candidateInspecting(vi.fn().mockResolvedValue({ State: { Running: true } })) as never,
+    );
+    vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue(undefined);
+    const recreate = vi
+      .spyOn(trigger, 'recreateSharedNamespaceDependent')
+      .mockResolvedValue(undefined);
+
+    await update().catch((error) => error);
+
+    expect(recreate).toHaveBeenCalledWith(
+      mockDockerApi,
+      expect.objectContaining({ Name: '/sharer', startAfterRecreate: true }),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 });
