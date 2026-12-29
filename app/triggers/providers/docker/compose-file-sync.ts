@@ -20,7 +20,7 @@ import {
   getSelfContainerBindMounts,
   mapComposePathToContainerBindMount,
 } from '../dockercompose/ComposePathBindMounts.js';
-import { readWithDeadline } from './docker-read-deadline.js';
+import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
 
 const COMPOSE_PROJECT_CONFIG_FILES_LABEL = 'com.docker.compose.project.config_files';
 const COMPOSE_PROJECT_WORKING_DIR_LABEL = 'com.docker.compose.project.working_dir';
@@ -80,6 +80,11 @@ async function resolveComposeFilePath(
     };
   } catch (error: unknown) {
     const message = getErrorMessage(error);
+    // Unmapped, the path could name a different file on this side of the mount.
+    if (isDockerReadTimeout(error)) {
+      options.logContainer.warn(`Skipping compose file sync: ${message}`);
+      return { filePath: '', allowedRoots: [] };
+    }
     options.logContainer.debug(
       `Unable to inspect bind mounts for compose file sync path remapping (${message})`,
     );

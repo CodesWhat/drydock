@@ -205,7 +205,7 @@ services:
 
 ## A Docker API that stops answering
 
-Drydock gives the Docker reads it makes before touching the old container 30 seconds to answer. If the daemon or socket proxy stays silent on one the update needs, the update fails, nothing is changed and you can run it again. Reads it can do without, such as the image listing used for pruning, are skipped with a warning. The health gate and the start check on the new container still wait for an answer. Exporting a locally built image for scanning fails as a scan error if the engine sends nothing for 2 minutes.
+Drydock gives the Docker reads it makes before touching the old container 30 seconds to answer. If the daemon or socket proxy stays silent on one the update needs, the update fails, the old container keeps running and you can run it again. A pre-update hook, backup or image pruning may already have run by then. Reads it can do without, such as the image listing used for pruning, are skipped with a warning. The health gate and the start check on the new container still wait for an answer. Exporting a locally built image for scanning fails as a scan error if the engine sends nothing for 2 minutes.
 
 ## Post-start liveness check
 

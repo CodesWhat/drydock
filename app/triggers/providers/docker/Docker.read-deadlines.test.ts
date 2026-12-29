@@ -163,14 +163,20 @@ describe('reads of an ordinary update', () => {
     await expect(docker.inspectImageLabels(dockerApi, 'app:1', logger())).resolves.toBeUndefined();
   });
 
-  const bind = (override?: 'optional', options?: { preferredDigest: null }) =>
+  const bind = (
+    override?: 'optional',
+    options?: { preferredDigest: null },
+    container = createTriggerContainer(),
+    replicas?: unknown[],
+  ) =>
     docker.capturePulledImageIdentity(
       stalledImages as never,
       'app:1',
-      createTriggerContainer(),
+      container,
       logger(),
       options,
       override,
+      replicas as never,
     );
   const securityWarns = () =>
     mockGetSecurityConfiguration.mockReturnValue(
@@ -193,12 +199,49 @@ describe('reads of an ordinary update', () => {
     await expect(settleAfter(bind(override))).resolves.toBeDefined();
   });
 
-  test('a rollback goes on unpinned where the policy only warns', async () => {
-    securityWarns();
+  test.each([
+    ['security off', () => {}],
+    ['a policy that only warns', securityWarns],
+  ])('a stalled identity read stops a rollback with %s', async (_name, arrange) => {
+    arrange();
 
-    await expect(settleAfter(bind(undefined, { preferredDigest: null }))).resolves.toMatchObject({
-      unboundWarn: true,
-    });
+    await expectStalled(bind(undefined, { preferredDigest: null }));
+  });
+
+  // Each of these admits one digest, which an unread pull cannot be held to.
+  const held: [string, Record<string, unknown>][] = [
+    ['an approved digest', { approvedDigest: { digest: IMAGE } }],
+    ['a dispatched digest', { dispatchedDigest: { digest: IMAGE } }],
+    ['a maturity policy', { updatePolicy: { maturityMode: 'mature' }, result: { digest: IMAGE } }],
+    ['a maturity admission', { maturityAdmission: { digest: IMAGE } }],
+    ['the security fast lane', { securityFastLane: { fixedCount: 1 }, result: { digest: IMAGE } }],
+  ];
+
+  test.each(held)('a stalled identity read fails an update held to %s', async (_name, fields) => {
+    await expectStalled(bind(undefined, undefined, createTriggerContainer(fields)));
+  });
+
+  test.each(held)('a shared preflight fails when a later replica has %s', async (_name, fields) => {
+    const first = createTriggerContainer();
+
+    await expectStalled(
+      bind('optional', undefined, first, [first, createTriggerContainer(fields)]),
+    );
+  });
+
+  test('a rollback without a recorded digest does not fall back to the tag', async () => {
+    const inspect = vi.fn(stalled).mockResolvedValueOnce({ Id: 'sha256:retained' } as never);
+
+    await expectStalled(
+      resolveRollbackImageReference(
+        docker,
+        { getImage: () => ({ inspect }) },
+        createTriggerContainer(),
+        { imageName: 'app', imageTag: '1' },
+        logger(),
+      ),
+    );
+    expect(inspect).toHaveBeenCalledTimes(2);
   });
 
   test('a stalled image listing skips pruning and lets the update go on', async () => {

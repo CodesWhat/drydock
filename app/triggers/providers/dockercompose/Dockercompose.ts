@@ -2945,7 +2945,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const mappingsByService = new Map<string, ComposeRuntimeUpdateMapping[]>();
     for (const mapping of mappingsNeedingRuntimeUpdate) {
       const serviceMappings = mappingsByService.get(mapping.service);
-      // Stryker disable next-line BlockStatement: equivalent, only serviceMappings[0] is read below, so the replicas pushed here never matter
       if (serviceMappings) {
         serviceMappings.push(mapping);
       } else {
@@ -2975,12 +2974,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const serviceTargets = [...mappingsByService.entries()].map(([service, serviceMappings]) => ({
       service,
       container: serviceMappings[0].container,
+      replicas: serviceMappings.map((mapping) => mapping.container),
       newImage: this.resolveComposeFileOnceServiceTarget(
         service,
         allMappingsByService.get(service) as ComposeRuntimeUpdateMapping[],
       ),
     }));
-    for (const { service, container: runtimeContainer, newImage } of serviceTargets) {
+    for (const { service, container: runtimeContainer, replicas, newImage } of serviceTargets) {
       const logContainer = this.log.child({
         container: runtimeContainer.name,
       });
@@ -3011,6 +3011,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           logContainer,
           undefined,
           'optional',
+          replicas,
         );
         // Pre-flight guard (DR-41): confirm the bound image runs on this host
         // before any service in the batch is touched. A single-arch image
@@ -4872,7 +4873,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       );
       return undefined;
     }
-    return captureInlineConfigs({ oldContainer, targets, log: logContainer });
+    // The old container is still in place, so a stalled read can fail the update and keep it.
+    return captureInlineConfigs({ oldContainer, targets, log: logContainer, readDeadline: true });
   }
 
   private async cleanupFailedReplacementCandidate(

@@ -1912,6 +1912,18 @@ describe('createDockerScannerBackend reads that never answer', () => {
     expect(client.volumeRemove).not.toHaveBeenCalled();
   });
 
+  test('gives up inspecting the worker image', async () => {
+    const { backend, inspect } = createHarness();
+    inspect.mockImplementation(stalled);
+
+    const refused = expect(backend.inspectImage(PINNED_IMAGE)).rejects.toThrow(
+      'did not answer within 30000ms',
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await refused;
+  });
+
   test('reports a killed worker without waiting on the OOM inspect', async () => {
     const { backend } = createHarness({ exitCode: 137, containerInspect: stalled });
 

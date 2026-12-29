@@ -1087,7 +1087,10 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
 
   async function inspectImage(image: string): Promise<DockerScannerImageInfo> {
     assertPinnedImage(image);
-    const inspected = await options.client.getImage(image).inspect();
+    const inspected = await readWithDeadline(
+      options.client.getImage(image).inspect(),
+      `Inspect of image ${image}`,
+    );
     const version = inspected.Config?.Labels?.['org.opencontainers.image.version'];
     return {
       image,

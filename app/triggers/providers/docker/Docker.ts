@@ -30,6 +30,7 @@ import { buildImageReference, cleanRegistryUrl } from '../../../registries/image
 import { getPullAuthForReference } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
+import { isImmutableDigest } from '../../../security/digest.js';
 import { exportDockerImage } from '../../../security/local-image-source.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
 import { offloadSbomDocuments } from '../../../security/sbom-migration.js';
@@ -80,7 +81,7 @@ import {
 } from './created-container-candidate.js';
 import { assertDispatchedDigest } from './dispatched-digest.js';
 import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
-import { assertAdmittedDigest } from './fast-lane-guard.js';
+import { assertAdmittedDigest, isHeldToAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
 import ImagePreloader, {
@@ -629,6 +630,15 @@ type BuildRecreation = Pick<BuiltImageUpdateRequest, 'plan' | 'validate'> & {
   /** Refuses what policy no longer allows, and answers whether the image must be scanned. */
   recheck: () => Promise<boolean>;
 };
+
+/** Whether any post-pull guard would compare this container's pull with one digest. */
+function isHeldToDigest(container): boolean {
+  return (
+    isHeldToAdmittedDigest(container) ||
+    isImmutableDigest(container.approvedDigest?.digest) ||
+    Boolean(container.dispatchedDigest)
+  );
+}
 
 /**
  * Replace a Docker container with an updated one.
@@ -2834,6 +2844,8 @@ class Docker<
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
     options?: PulledImageIdentityOptions,
     bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
+    // Every container a shared compose preflight resolves this image for.
+    replicas: readonly unknown[] = [],
   ): Promise<PulledImageIdentityOutcome> {
     const outcome = await this.resolvePulledImageIdentity(
       dockerApi,
@@ -2842,6 +2854,7 @@ class Docker<
       logContainer,
       options,
       bindingPolicyOverride,
+      replicas,
     );
     // Fast-lane and maturity admission each qualified one candidate digest, but the update
     // pulls by tag, so the digest that arrived must be that candidate.
@@ -2852,6 +2865,23 @@ class Docker<
     // the controller dispatched.
     assertDispatchedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
+  }
+
+  /**
+   * Whether going on with an unbound pull would leave a digest guard or a security
+   * check with nothing to compare.
+   */
+  private isUnboundPullUnchecked(
+    containers: readonly unknown[],
+    bindingPolicy: 'required' | 'optional' | 'disabled',
+    sharedPreflight: boolean,
+  ): boolean {
+    if (containers.some(isHeldToDigest)) {
+      return true;
+    }
+    return sharedPreflight
+      ? this.getActiveSecurityConfiguration() !== undefined
+      : bindingPolicy !== 'disabled';
   }
 
   private async resolvePulledImageIdentity(
@@ -2868,6 +2898,7 @@ class Docker<
     // there gets the raw `{ imageIdentity | reason }` back without either
     // failure mode; each container then applies its own policy to that result.
     bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
+    replicas: readonly unknown[] = [],
   ): Promise<PulledImageIdentityOutcome> {
     const bindingPolicy =
       bindingPolicyOverride ?? (await this.getPostPullIdentityBindingPolicy(container));
@@ -2932,14 +2963,16 @@ class Docker<
       }
     } catch (error: unknown) {
       if (isDockerReadTimeout(error)) {
-        // Unbound would skip the gate or signature check. A rollback (`options`) runs neither,
-        // and a shared compose preflight (`bindingPolicyOverride`) speaks for every replica.
-        const skipsSecurityCheck =
-          !options &&
-          (bindingPolicyOverride
-            ? this.getActiveSecurityConfiguration() !== undefined
-            : bindingPolicy !== 'disabled');
-        if (skipsSecurityCheck) {
+        // A caller that named the image (`options`) is rolling back, and a shared compose
+        // preflight (`bindingPolicyOverride`) speaks for every replica.
+        if (
+          options !== undefined ||
+          this.isUnboundPullUnchecked(
+            [container, ...replicas],
+            bindingPolicy,
+            bindingPolicyOverride !== undefined,
+          )
+        ) {
           throw error;
         }
         logContainer.warn(error.message);

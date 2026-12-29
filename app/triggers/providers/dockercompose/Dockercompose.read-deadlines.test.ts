@@ -1,10 +1,15 @@
 import { watch } from 'node:fs';
+import fs from 'node:fs/promises';
 import { getState } from '../../../registry/index.js';
 import { syncComposeFileTag } from '../docker/compose-file-sync.js';
 import Docker from '../docker/Docker.js';
 import { DockerReadTimeoutError } from '../docker/docker-read-deadline.js';
 import Dockercompose from './Dockercompose.js';
-import { setupDockercomposeTestContext } from './Dockercompose.test.helpers.js';
+import {
+  makeContainer,
+  makeDockerContainerHandle,
+  setupDockercomposeTestContext,
+} from './Dockercompose.test.helpers.js';
 
 vi.mock('../../../registry', () => ({
   getState: vi.fn(),
@@ -94,6 +99,73 @@ describe('compose reads before the old container is removed', () => {
   });
 });
 
+describe('compose reads that decide an update', () => {
+  test('a stalled inline config read fails the refresh with the old container kept', async () => {
+    const container = makeContainer({ id: 'old-id', name: 'nginx' });
+    trigger.configuration.dryrun = false;
+    mockDockerApi.getContainer.mockReturnValue({
+      ...makeDockerContainerHandle({ id: 'old-id', name: 'nginx' }),
+      getArchive: stalled,
+    });
+    vi.spyOn(trigger, 'pullImage').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'inspectContainer').mockResolvedValue({
+      Id: 'old-id',
+      Name: '/nginx',
+      Config: { Image: 'nginx:1.0.0', Env: [], Labels: {} },
+      HostConfig: {},
+      NetworkSettings: { Networks: {} },
+      State: { Running: true },
+    });
+    vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue({
+      services: { nginx: { configs: [{ source: 'app', target: '/etc/app.conf' }] } },
+      configs: { app: { content: 'x' } },
+    });
+    const remove = vi.spyOn(Docker.prototype, 'stopAndRemoveContainer');
+
+    await expectStalled(
+      trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container),
+    );
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  const preflight = (second: Record<string, unknown>) => {
+    mockDockerApi.getImage.mockReturnValue({ inspect: stalled });
+    vi.spyOn(trigger, 'getWatcher').mockReturnValue({ dockerApi: mockDockerApi });
+    vi.spyOn(trigger, 'resolveRegistryManager').mockReturnValue(getState().registry.hub);
+    vi.spyOn(trigger, 'getPullAuthForReference').mockResolvedValue({});
+    vi.spyOn(trigger, 'pullImage').mockResolvedValue(undefined);
+    const compatibility = vi
+      .spyOn(trigger, 'verifyPulledImageCompatibility')
+      .mockResolvedValue(undefined);
+    const mapping = (name: string, extra = {}) => ({
+      service: 'web',
+      container: { ...makeContainer({ name, id: name }), ...extra },
+    });
+    const run = trigger.buildComposeFileOnceRuntimeContextByService([
+      mapping('web-1'),
+      mapping('web-2', second),
+    ]);
+    return { run, compatibility };
+  };
+
+  test('the shared preflight fails when only a later replica is held to a digest', async () => {
+    const { run, compatibility } = preflight({
+      dispatchedDigest: { digest: `sha256:${'a'.repeat(64)}` },
+    });
+
+    await expectStalled(run);
+    expect(compatibility).not.toHaveBeenCalled();
+  });
+
+  test('the shared preflight goes on when no replica is held to a digest', async () => {
+    const { run, compatibility } = preflight({});
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(run).resolves.toHaveProperty('size', 1);
+    expect(compatibility).toHaveBeenCalledOnce();
+  });
+});
+
 describe('compose restore after the old container is gone', () => {
   test('pins by image ID when the original reference cannot be read in time', async () => {
     mockDockerApi.getImage.mockReturnValue({ inspect: stalled });
@@ -116,8 +188,9 @@ describe('compose restore after the old container is gone', () => {
 });
 
 describe('compose file sync', () => {
-  test('a stalled bind mount inspect keeps the unmapped path, as a failed one does', async () => {
+  test('a stalled bind mount inspect skips the sync rather than guess the path', async () => {
     const log = logger();
+    const read = vi.spyOn(fs, 'readFile');
     const run = syncComposeFileTag({
       dockerApi: { getContainer: () => ({ inspect: stalled }) },
       labels: {
@@ -130,9 +203,10 @@ describe('compose file sync', () => {
       logContainer: log,
     });
     await vi.advanceTimersByTimeAsync(30_000);
-    await run;
 
-    expect(log.debug).toHaveBeenCalledWith(expect.stringContaining(STALLED));
+    await expect(run).resolves.toBe(false);
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(STALLED));
+    expect(read).not.toHaveBeenCalled();
   });
 
   test('the deadline error is told apart from a gateway answer', () => {

@@ -79,6 +79,31 @@ export function assertFastLaneDigest(
   );
 }
 
+/** The candidate an enforced maturity policy holds this install to, if any. */
+function maturityBoundDigest(
+  container: FastLaneGuardContainer,
+): { admitted: string; indexDigest?: string } | undefined {
+  // An agent-hosted container carries the controller's admission, which is the decision that
+  // actually cleared the candidate: the agent's own record can hold a different policy (the
+  // controller's override and group layers never reach it) or a digest its watcher rescanned
+  // after admission. Without one, the container's own policy and recorded candidate decide.
+  const admission = container.maturityAdmission;
+  if (admission === undefined && container.updatePolicy?.maturityMode !== 'mature') {
+    return undefined;
+  }
+  const admitted = admission ? admission.digest : container.result?.digest;
+  if (!isImmutableDigest(admitted)) {
+    return undefined;
+  }
+  const indexDigest = admission ? admission.indexDigest : container.result?.indexDigest;
+  return { admitted, indexDigest };
+}
+
+/** Whether `assertAdmittedDigest` would hold this container's pull to a candidate. */
+export function isHeldToAdmittedDigest(container: FastLaneGuardContainer): boolean {
+  return Boolean(container.securityFastLane) || maturityBoundDigest(container) !== undefined;
+}
+
 /**
  * Maturity is decided against the candidate the watcher recorded, but the update pulls by tag.
  * If the tag moved after admission, the digest that arrives has not been through the maturity
@@ -95,20 +120,12 @@ function assertMaturityDigest(
   container: FastLaneGuardContainer,
   imageIdentity: string | undefined,
 ): void {
-  // An agent-hosted container carries the controller's admission, which is the decision that
-  // actually cleared the candidate: the agent's own record can hold a different policy (the
-  // controller's override and group layers never reach it) or a digest its watcher rescanned
-  // after admission. Without one, the container's own policy and recorded candidate decide.
-  const admission = container.maturityAdmission;
-  if (admission === undefined && container.updatePolicy?.maturityMode !== 'mature') {
+  const bound = maturityBoundDigest(container);
+  if (!bound) {
     return;
   }
-  const admitted = admission ? admission.digest : container.result?.digest;
-  if (!isImmutableDigest(admitted)) {
-    return;
-  }
+  const { admitted, indexDigest } = bound;
   const pulled = pulledDigestOf(imageIdentity);
-  const indexDigest = admission ? admission.indexDigest : container.result?.indexDigest;
   if (
     pulled === undefined ||
     pulled === admitted ||

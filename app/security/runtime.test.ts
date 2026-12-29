@@ -932,6 +932,23 @@ describe('getTrivyDatabaseStatus', () => {
     await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
   });
 
+  test('gives no fingerprint from metadata kept for an asset it could not inspect', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...createEnabledConfiguration(),
+      backend: 'docker',
+    });
+    mockScannerAssetsStatus.mockResolvedValue([
+      {
+        provider: 'trivy',
+        state: 'error',
+        resolvedDigest: 'sha256:trivy',
+        databaseUpdatedAt: '2026-07-12T01:00:00.000Z',
+      },
+    ]);
+
+    await expect(getTrivyDatabaseStatus()).resolves.toBeUndefined();
+  });
+
   test('uses Grype database metadata as the command-backend fingerprint', async () => {
     mockGetSecurityConfiguration.mockReturnValue({
       ...createEnabledConfiguration(),
