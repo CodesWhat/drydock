@@ -38,7 +38,7 @@ test.describe('Config and management views', () => {
     await page.locator('main').getByRole('button', { name: 'Profile' }).click({ force: true });
     await expect(page).toHaveURL(/\/config\?tab=profile/);
     await expect(page.locator('main')).toContainText(
-      /Active Sessions|Loading profile|Failed to load profile/i,
+      /Username|Loading profile|Failed to load profile/i,
     );
 
     await dismissAnnouncementBanners(page);

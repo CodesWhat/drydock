@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "This tag is pinned to an exact version, so drydock won't climb to newer versions automatically. Set dd.tag.family=loose or add a dd.tag.include filter to allow it.",
       "unknownKindLabel": "Unknown",
       "emptyState": "No containers match your filters",
+      "emptyStateUnfiltered": "No containers watched yet",
       "currentLabel": "Current",
       "latestLabel": "Latest",
       "blockedByBouncer": "Security hold",

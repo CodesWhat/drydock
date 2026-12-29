@@ -321,7 +321,7 @@ onMounted(fetchServers);
           </template>
           <template #cell-containers="{ row }">
             <div class="flex items-center justify-center gap-2">
-              <span class="text-2xs" :style="{ color: row.containers.running > 0 ? 'var(--dd-success)' : 'var(--dd-text-muted)' }">
+              <span class="text-2xs" :style="{ color: row.containers.running > 0 ? 'var(--dd-success-text)' : 'var(--dd-text-muted)' }">
                 <span class="font-semibold">{{ row.containers.running }}/{{ row.containers.total }}</span>
                 {{ t('serversView.detail.running') }}
               </span>
@@ -363,7 +363,7 @@ onMounted(fetchServers);
                   </div>
                   <div>
                     <span class="dd-text-muted">{{ t('serversView.card.running') }}</span>
-                    <span class="ml-1 font-semibold" :style="{ color: row.containers.running > 0 ? 'var(--dd-success)' : 'var(--dd-text-muted)' }">
+                    <span class="ml-1 font-semibold" :style="{ color: row.containers.running > 0 ? 'var(--dd-success-text)' : 'var(--dd-text-muted)' }">
                       {{ row.containers.running }}
                     </span>
                   </div>
@@ -383,7 +383,7 @@ onMounted(fetchServers);
               <div class="px-4 py-2.5 mt-auto"
                    :style="{ backgroundColor: 'var(--dd-bg-elevated)' }">
                 <span class="text-2xs"
-                      :style="{ color: row.containers.running > 0 ? 'var(--dd-success)' : 'var(--dd-text-muted)' }">
+                      :style="{ color: row.containers.running > 0 ? 'var(--dd-success-text)' : 'var(--dd-text-muted)' }">
                   {{ row.containers.running }}/{{ row.containers.total }} {{ t('serversView.detail.running') }}
                 </span>
               </div>
@@ -395,7 +395,7 @@ onMounted(fetchServers);
         <EmptyState
           v-if="filteredServers.length === 0 && !loading && !error"
           icon="servers"
-          :message="t('serversView.emptyFiltered')"
+          :message="activeFilterCount > 0 ? t('serversView.emptyFiltered') : t('serversView.emptyUnfiltered')"
           :show-clear="activeFilterCount > 0"
           @clear="searchQuery = ''"
         />
@@ -432,11 +432,11 @@ onMounted(fetchServers);
             <DetailField :label="t('serversView.detail.containers')">
               <div class="flex items-baseline gap-3 mt-1">
                 <span class="text-lg font-bold dd-text">{{ selectedServer.containers.total }}</span>
-                <span class="text-2xs-plus font-medium" :style="{ color: 'var(--dd-success)' }">
+                <span class="text-2xs-plus font-medium" :style="{ color: 'var(--dd-success-text)' }">
                   {{ selectedServer.containers.running }} {{ t('serversView.detail.running') }}
                 </span>
                 <span v-if="selectedServer.containers.stopped > 0"
-                      class="text-2xs-plus font-medium" style="color: var(--dd-danger);">
+                      class="text-2xs-plus font-medium" style="color: var(--dd-danger-text);">
                   {{ selectedServer.containers.stopped }} {{ t('serversView.detail.stopped') }}
                 </span>
               </div>

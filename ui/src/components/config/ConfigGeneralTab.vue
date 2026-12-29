@@ -370,7 +370,7 @@ function isStaticTableRow() {
             {{ props.debugDumpDownloading ? t('configView.general.diagnostics.debugDump.preparing') : t('configView.general.diagnostics.debugDump.download') }}
           </AppButton>
         </div>
-        <div v-if="props.debugDumpError" class="dd-text-body-sm" :style="{ color: 'var(--dd-danger)' }">
+        <div v-if="props.debugDumpError" class="dd-text-body-sm" :style="{ color: 'var(--dd-danger-text)' }">
           {{ props.debugDumpError }}
         </div>
       </div>

@@ -204,11 +204,7 @@ const syncError = ref('');
 interface ProfileData {
   username: string;
   displayName: string;
-  email: string;
   role: string;
-  provider: string;
-  lastLogin: string;
-  sessions: number;
   sessionLogin?: boolean;
 }
 
@@ -216,11 +212,7 @@ function emptyProfileData(): ProfileData {
   return {
     username: '',
     displayName: '',
-    email: '',
     role: '',
-    provider: '',
-    lastLogin: '',
-    sessions: 0,
   };
 }
 
@@ -336,6 +328,7 @@ async function loadProfileData() {
       profileData.value = {
         ...emptyProfileData(),
         username: user.username ?? '',
+        role: user.role ?? '',
         sessionLogin: user.sessionLogin === true,
       };
     }

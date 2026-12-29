@@ -25,7 +25,8 @@
     "hostError": "Could not list images on {host}: {message}",
     "empty": {
       "title": "No images",
-      "description": "No images match the current filters."
+      "description": "No images match the current filters.",
+      "none": "No images yet"
     },
     "prune": {
       "previewLoadFailed": "Failed to load prune preview",

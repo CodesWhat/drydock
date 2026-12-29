@@ -522,10 +522,10 @@ function ansiColorValue(color: AnsiColor | null): string | null {
 
   const colorMap: Readonly<Record<AnsiColor, string>> = {
     black: '#111827',
-    red: 'var(--dd-danger)',
-    green: 'var(--dd-success)',
-    yellow: 'var(--dd-warning)',
-    blue: 'var(--dd-info)',
+    red: 'var(--dd-danger-text)',
+    green: 'var(--dd-success-text)',
+    yellow: 'var(--dd-warning-text)',
+    blue: 'var(--dd-info-text)',
     magenta: '#d946ef',
     cyan: '#06b6d4',
     white: 'var(--dd-log-text)',
@@ -713,7 +713,7 @@ function toggleSortOrder(): void {
         <slot name="filter-bar" />
       </div>
 
-      <div v-if="searchError" class="text-2xs" style="color: var(--dd-danger)">
+      <div v-if="searchError" class="text-2xs" style="color: var(--dd-danger-text)">
         {{ searchError }}
       </div>
     </div>
@@ -831,7 +831,7 @@ function toggleSortOrder(): void {
   --dd-bg-elevated: var(--dd-log-footer-bg);
 }
 .log-status-label {
-  color: color-mix(in srgb, var(--log-status) 45%, white);
+  color: color-mix(in srgb, var(--log-status) 30%, white);
 }
 .log-controls input::placeholder {
   color: var(--dd-text-muted);

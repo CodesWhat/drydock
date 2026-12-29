@@ -1140,23 +1140,29 @@ describe('ConfigView', () => {
       expect(profileTab).toBeDefined();
     });
 
-    it('shows profile data after loading', async () => {
+    function profileRows(wrapper: Awaited<ReturnType<typeof mountProfileTab>>) {
+      return Object.fromEntries(
+        wrapper
+          .findAll('[data-test="profile-row"]')
+          .map((row) => [row.element.children[0].textContent, row.element.children[1].textContent]),
+      );
+    }
+
+    it('shows the username and role after loading', async () => {
+      mockGetUser.mockResolvedValue({ username: 'admin', role: 'operator' });
       const w = await mountProfileTab();
       await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
       await nextTick();
 
-      const text = w.text();
-      expect(text).toContain('admin');
-      expect(text).toContain('Active Sessions');
-      expect(text).not.toContain('admin@test.com');
+      expect(profileRows(w)).toEqual({ Username: 'admin', Role: 'Operator' });
+      expect(w.get('.badge').text()).toBe('Operator');
     });
 
-    it('keeps empty profile fields when the response includes unsupported metadata', async () => {
+    it('has no rows or captions for fields the server never sends', async () => {
       mockGetUser.mockResolvedValue({
         username: 'admin',
         displayName: 'Legacy Display Name',
         email: 'legacy@example.com',
-        role: 'legacy-role',
         provider: 'legacy-provider',
         lastLogin: '2026-01-01',
         sessions: 7,
@@ -1166,20 +1172,13 @@ describe('ConfigView', () => {
       await vi.waitFor(() => expect(mockGetUser).toHaveBeenCalled());
       await nextTick();
 
-      expect(w.text()).toContain('admin');
+      expect(profileRows(w)).toEqual({ Username: 'admin', Role: '—' });
       expect(w.text()).not.toContain('Legacy Display Name');
       expect(w.text()).not.toContain('legacy@example.com');
-      expect(w.text()).not.toContain('legacy-role');
       expect(w.text()).not.toContain('legacy-provider');
-      const sessions = w
-        .findAll('div')
-        .find(
-          (element) =>
-            element.element.children.length === 2 &&
-            element.element.children[0].textContent === 'Active Sessions',
-        );
-      // Nothing supplies a session count, so it must not read as zero sessions.
-      expect(sessions?.element.children[1].textContent).toBe('—');
+      for (const label of ['Email', 'Provider', 'Last Login', 'Active Sessions']) {
+        expect(w.text()).not.toContain(label);
+      }
     });
 
     it('shows profile error state when user fetch fails', async () => {
@@ -1202,7 +1201,7 @@ describe('ConfigView', () => {
 
       const text = w.text();
       expect(text).toContain('Username');
-      expect(text).toContain('Active Sessions');
+      expect(text).toContain('Role');
     });
   });
 

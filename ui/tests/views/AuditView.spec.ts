@@ -217,6 +217,17 @@ function findButtonByIcon(wrapper: any, icon: string) {
 }
 
 describe('AuditView', () => {
+  it('says there are no audit entries yet when the log is empty and unfiltered', async () => {
+    vi.mocked(getAuditLog).mockResolvedValue({ entries: [], total: 0, page: 1, limit: 50 });
+    const wrapper = await mountAuditView();
+    expect(wrapper.find('.empty-state').text()).toContain('No audit entries yet');
+
+    await wrapper.find('input[name="container-name"]').setValue('redis');
+    await flushPromises();
+    expect(wrapper.find('.empty-state').text()).toContain('No audit entries match your filters');
+    wrapper.unmount();
+  });
+
   it('keeps long event and detail text inside their cells', async () => {
     vi.mocked(getAuditLog).mockResolvedValue({
       entries: [

@@ -64,20 +64,26 @@ const BRAND_BADGE_LABELS: Record<string, string> = {
 };
 
 function registryTypeBadge(type: string) {
-  if (type === 'hub') return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)', label: 'Hub' };
-  if (type === 'ghcr') return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt)', label: 'GHCR' };
+  if (type === 'hub')
+    return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)', label: 'Hub' };
+  if (type === 'ghcr')
+    return { bg: 'var(--dd-alt-muted)', text: 'var(--dd-alt-text)', label: 'GHCR' };
   if (type === 'quay')
-    return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger)', label: 'Quay' };
+    return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger-text)', label: 'Quay' };
   if (type === 'ecr')
-    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)', label: 'ECR' };
+    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)', label: 'ECR' };
   if (type === 'gitlab')
-    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)', label: 'GitLab' };
+    return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)', label: 'GitLab' };
   const brandLabel = BRAND_BADGE_LABELS[type];
   if (brandLabel) {
     // 26 = 15% alpha on the brand colour, so the tint holds up on light and dark themes.
     return { bg: `${getRegistryProviderColor(type)}26`, text: 'var(--dd-text)', label: brandLabel };
   }
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)', label: type.toUpperCase() };
+  return {
+    bg: 'var(--dd-neutral-muted)',
+    text: 'var(--dd-neutral-text)',
+    label: type.toUpperCase(),
+  };
 }
 
 function isPrivate(reg: RegistryRow): boolean {
@@ -315,13 +321,13 @@ onMounted(async () => {
               <div class="grid grid-cols-2 gap-2 text-2xs-plus">
                 <div>
                   <span class="dd-text-muted">{{ t('registriesView.card.auth') }}</span>
-                  <span class="ml-1 font-semibold" :style="{ color: isPrivate(row) ? 'var(--dd-warning)' : 'var(--dd-text-muted)' }">
+                  <span class="ml-1 font-semibold" :style="{ color: isPrivate(row) ? 'var(--dd-warning-text)' : 'var(--dd-text-muted)' }">
                     {{ isPrivate(row) ? t('registriesView.badge.private') : t('registriesView.badge.public') }}
                   </span>
                 </div>
                 <div>
                   <span class="dd-text-muted">{{ t('registriesView.card.status') }}</span>
-                  <span class="ml-1 font-semibold" :style="{ color: row.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }">
+                  <span class="ml-1 font-semibold" :style="{ color: row.status === 'connected' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)' }">
                     {{ registryStatusLabel(row.status) }}
                   </span>
                 </div>
@@ -341,7 +347,7 @@ onMounted(async () => {
         <template #empty>
           <EmptyState v-if="!error"
                       icon="registries"
-                      :message="t('registriesView.emptyFiltered')"
+                      :message="activeFilterCount > 0 ? t('registriesView.emptyFiltered') : t('registriesView.emptyUnfiltered')"
                       :show-clear="activeFilterCount > 0"
                       @clear="searchQuery = ''" />
         </template>

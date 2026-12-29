@@ -54,16 +54,16 @@ describe('audit-helpers', () => {
 
   describe('statusColor', () => {
     it('returns success color', () => {
-      expect(statusColor('success')).toBe('var(--dd-success)');
+      expect(statusColor('success')).toBe('var(--dd-success-text)');
     });
     it('returns error/danger color', () => {
-      expect(statusColor('error')).toBe('var(--dd-danger)');
+      expect(statusColor('error')).toBe('var(--dd-danger-text)');
     });
     it('returns info color for info', () => {
-      expect(statusColor('info')).toBe('var(--dd-info)');
+      expect(statusColor('info')).toBe('var(--dd-info-text)');
     });
     it('returns info color for unknown status', () => {
-      expect(statusColor('unknown')).toBe('var(--dd-info)');
+      expect(statusColor('unknown')).toBe('var(--dd-info-text)');
     });
   });
 

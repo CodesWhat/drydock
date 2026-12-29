@@ -595,7 +595,7 @@ onMounted(loadRules);
             </div>
             <span
               class="inline-flex items-center gap-1.5 shrink-0 text-2xs-plus font-semibold"
-              :style="{ color: row.enabled ? 'var(--dd-success)' : 'var(--dd-text-muted)' }"
+              :style="{ color: row.enabled ? 'var(--dd-success-text)' : 'var(--dd-text-muted)' }"
             >
               <span class="h-2 w-2 shrink-0 rounded-full"
                     :style="{ backgroundColor: row.enabled ? 'var(--dd-success)' : 'var(--dd-text-muted)' }"></span>
@@ -638,7 +638,7 @@ onMounted(loadRules);
       </template>
       <template #empty>
         <EmptyState icon="notifications"
-                    :message="t('notificationsView.emptyFiltered')"
+                    :message="activeFilterCount > 0 ? t('notificationsView.emptyFiltered') : t('notificationsView.emptyUnfiltered')"
                     :show-clear="activeFilterCount > 0"
                     @clear="clearFilters" />
       </template>

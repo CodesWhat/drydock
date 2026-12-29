@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "此標籤已固定到確切版本 — drydock 不會自動升級到更新版本。設定 dd.tag.family=loose 或新增 dd.tag.include 篩選器以允許升級。",
       "unknownKindLabel": "未知",
       "emptyState": "沒有容器匹配您的篩選條件",
+      "emptyStateUnfiltered": "尚未監視任何容器",
       "currentLabel": "目前",
       "latestLabel": "最新",
       "blockedByBouncer": "被 Bouncer 阻止",

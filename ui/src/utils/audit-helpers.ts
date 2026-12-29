@@ -40,9 +40,9 @@ export function auditDateBound(date: string, bound: 'from' | 'to'): string | und
 }
 
 export function statusColor(status: string): string {
-  if (status === 'success') return 'var(--dd-success)';
-  if (status === 'error') return 'var(--dd-danger)';
-  return 'var(--dd-info)';
+  if (status === 'success') return 'var(--dd-success-text)';
+  if (status === 'error') return 'var(--dd-danger-text)';
+  return 'var(--dd-info-text)';
 }
 
 export function statusBg(status: string): string {

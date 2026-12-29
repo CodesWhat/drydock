@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "このタグは特定のバージョンに固定されています — drydock は自動的に新しいバージョンへ移行しません。dd.tag.family=loose を設定するか、dd.tag.include フィルターを追加して許可してください。",
       "unknownKindLabel": "不明",
       "emptyState": "フィルターに一致するコンテナがありません",
+      "emptyStateUnfiltered": "監視中のコンテナはまだありません",
       "currentLabel": "現在",
       "latestLabel": "最新",
       "blockedByBouncer": "Bouncer によりブロック済み",

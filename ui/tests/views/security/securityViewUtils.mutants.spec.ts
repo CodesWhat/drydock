@@ -147,11 +147,11 @@ describe('securityViewUtils mutants', () => {
     });
 
     it('picks colors at the thresholds', () => {
-      expect(fixableColor(0, 0)).toBe('var(--dd-neutral)');
-      expect(fixableColor(9, 10)).toBe('var(--dd-success)');
-      expect(fixableColor(89, 100)).toBe('var(--dd-caution)');
-      expect(fixableColor(6, 10)).toBe('var(--dd-caution)');
-      expect(fixableColor(59, 100)).toBe('var(--dd-warning)');
+      expect(fixableColor(0, 0)).toBe('var(--dd-neutral-text)');
+      expect(fixableColor(9, 10)).toBe('var(--dd-success-text)');
+      expect(fixableColor(89, 100)).toBe('var(--dd-caution-text)');
+      expect(fixableColor(6, 10)).toBe('var(--dd-caution-text)');
+      expect(fixableColor(59, 100)).toBe('var(--dd-warning-text)');
     });
   });
 

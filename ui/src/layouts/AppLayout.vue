@@ -1880,7 +1880,7 @@ onUnmounted(() => {
                   {{ t('configView.tabs.apiKeys') }}
                 </AppButton>
                 <div class="my-0.5" :style="{ borderTop: '1px solid var(--dd-border)' }" />
-                <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2" style="color: var(--dd-danger);"
+                <AppButton size="md" variant="plain" weight="medium" class="w-full text-start flex items-center gap-2" style="color: var(--dd-danger-text);"
                         @click="handleSignOut">
                   <AppIcon name="sign-out" :size="11" />
                   {{ t('appShell.layout.topbar.signOut') }}
@@ -1924,12 +1924,12 @@ onUnmounted(() => {
           @dismiss="legacyConfigDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyConfigDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyConfigBody" tag="span">
-            <template #triggerEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_TRIGGER_*</code></template>
-            <template #actionEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_ACTION_*</code></template>
-            <template #notificationEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_NOTIFICATION_*</code></template>
-            <template #triggerLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.trigger.*</code></template>
-            <template #actionLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.action.*</code></template>
-            <template #notificationLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">dd.notification.*</code></template>
+            <template #triggerEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_TRIGGER_*</code></template>
+            <template #actionEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_ACTION_*</code></template>
+            <template #notificationEnv><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_NOTIFICATION_*</code></template>
+            <template #triggerLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">dd.trigger.*</code></template>
+            <template #actionLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">dd.action.*</code></template>
+            <template #notificationLabel><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">dd.notification.*</code></template>
           </i18n-t>
           <span v-if="legacyEnvKeysPreview" class="block mt-1 [overflow-wrap:anywhere]">
             {{ t('appShell.banners.envKeysLabel', { count: legacyInputSummary?.env.keys.length, keys: legacyEnvKeysPreview }) }}
@@ -1950,10 +1950,10 @@ onUnmounted(() => {
           @dismiss="legacyApiPathDeprecationBanner.dismissForSession"
           @dismiss-permanent="legacyApiPathDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.legacyApiBody" tag="span">
-            <template #oldPrefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/api/*</code></template>
-            <template #statusCode><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">410</code></template>
-            <template #v1Prefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/api/v1/*</code></template>
-            <template #compatFlag><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">DD_COMPAT_WUDCARD=true</code></template>
+            <template #oldPrefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">/api/*</code></template>
+            <template #statusCode><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">410</code></template>
+            <template #v1Prefix><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">/api/v1/*</code></template>
+            <template #compatFlag><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">DD_COMPAT_WUDCARD=true</code></template>
           </i18n-t>
           <template v-if="legacyApiCallerLines.length > 0">
             <span
@@ -1978,7 +1978,7 @@ onUnmounted(() => {
           @dismiss="curlHealthcheckDeprecationBanner.dismissForSession"
           @dismiss-permanent="curlHealthcheckDeprecationBanner.dismissPermanently">
           <i18n-t keypath="appShell.banners.curlHealthcheckBody" tag="span">
-            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning)' }">/bin/healthcheck</code></template>
+            <template #bin><code class="px-1 py-0.5 dd-rounded-sm" :style="{ backgroundColor: 'var(--dd-bg)', color: 'var(--dd-warning-text)' }">/bin/healthcheck</code></template>
           </i18n-t>
           <span v-if="curlHealthcheckOverrideSummary?.commandPreview" class="block mt-1 [overflow-wrap:anywhere]">
             {{ t('appShell.banners.healthcheckCommandLabel', { command: curlHealthcheckOverrideSummary.commandPreview }) }}
@@ -2097,7 +2097,7 @@ onUnmounted(() => {
                 :style="searchScopeChipStyles(scopeOption.id, scopeOption.id === effectiveSearchScope)"
                 @click="applySearchScope(scopeOption.id)">
                 {{ scopeOption.label }}
-                <span class="text-3xs opacity-80">{{ searchScopeCounts[scopeOption.id] }}</span>
+                <span class="text-3xs">{{ searchScopeCounts[scopeOption.id] }}</span>
               </AppButton>
               <span class="ms-auto text-2xs dd-text-muted">
                 {{ t('appShell.layout.search.shown', { count: searchResults.length }) }}

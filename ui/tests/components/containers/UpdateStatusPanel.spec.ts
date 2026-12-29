@@ -64,6 +64,18 @@ describe('UpdateStatusPanel', () => {
     expect(wrapper.find('[data-test="update-status-action-policy-badge"]').exists()).toBe(false);
   });
 
+  it('paints panel and condition text with the text colours, not the fills', () => {
+    const wrapper = mount(UpdateStatusPanel, {
+      props: { container: container('snoozed'), mode: 'manual' },
+      global: { stubs: { AppIcon: { template: '<span />' } } },
+    });
+
+    const panel = wrapper.get('[data-test="update-status-panel"]').attributes('style');
+    expect(panel).toMatch(/[^-]color: var\(--dd-[a-z]+-badge\)/);
+    const condition = wrapper.get('[data-reason="snoozed"]').attributes('style');
+    expect(condition).toMatch(/color: var\(--dd-[a-z]+-text\)/);
+  });
+
   it('shows the Auto badge when the eligibility payload resolves to auto', () => {
     const wrapper = mount(UpdateStatusPanel, {
       props: {

@@ -36,9 +36,14 @@ const emit = defineEmits<{
 }>();
 
 const OUTCOMES = [
-  { key: 'applied', color: 'var(--dd-success)', text: 'var(--dd-success-badge)', icon: 'check' },
-  { key: 'failed', color: 'var(--dd-danger)', text: 'var(--dd-danger-badge)', icon: 'xmark' },
-  { key: 'rolledBack', color: 'var(--dd-warning)', text: 'var(--dd-warning-badge)', icon: '' },
+  {
+    key: 'applied',
+    color: 'var(--dd-success-text)',
+    text: 'var(--dd-success-badge)',
+    icon: 'check',
+  },
+  { key: 'failed', color: 'var(--dd-danger-text)', text: 'var(--dd-danger-badge)', icon: 'xmark' },
+  { key: 'rolledBack', color: 'var(--dd-warning-text)', text: 'var(--dd-warning-badge)', icon: '' },
 ] as const;
 
 const totalCount = computed(() => {
@@ -118,7 +123,7 @@ function segmentHeight(count: number): string {
           weight="none"
           class="whitespace-nowrap dd-text"
           :class="option === range ? 'font-bold shadow-sm' : 'font-medium'"
-          :style="option === range ? { backgroundColor: 'var(--dd-widget-selected)' } : undefined"
+          :style="option === range ? { backgroundColor: 'var(--dd-widget-selected)', color: 'var(--dd-band-text)' } : undefined"
           :data-range="option"
           :aria-pressed="option === range"
           @click="emit('update:range', option)">{{ rangeLabel(option) }}</AppButton>

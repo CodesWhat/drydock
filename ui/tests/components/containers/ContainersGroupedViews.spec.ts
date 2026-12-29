@@ -329,6 +329,7 @@ function makeContext(overrides: Record<string, unknown> = {}) {
         : registry,
     activeFilterCount,
     filterSearch,
+    containers: ref<Container[]>([]),
     clearFilters: spies.clearFilters,
   } as any;
 
@@ -1468,7 +1469,7 @@ describe('ContainersGroupedViews', () => {
     expect(pill.attributes('title')).toBe(
       "Newer version available: v1.46.1. This tag is pinned, so drydock won't update it automatically.",
     );
-    expect(pill.attributes('style')).toContain('var(--dd-info)');
+    expect(pill.attributes('style')).toContain('var(--dd-info-text)');
     expect(updateState.text()).not.toContain('v1.46.1');
     expect(row.text()).toContain('v1.46.1');
   });
@@ -1500,7 +1501,7 @@ describe('ContainersGroupedViews', () => {
     expect(stateBadge.attributes('title')).toBe(
       "Newer version available: v1.46.1. This tag is pinned, so drydock won't update it automatically.",
     );
-    expect(stateBadge.attributes('style')).toContain('var(--dd-info)');
+    expect(stateBadge.attributes('style')).toContain('var(--dd-info-text)');
   });
 
   it('keeps the stacked pinned-tag insight visible beside an actionable digest update (#498)', async () => {
@@ -1574,7 +1575,7 @@ describe('ContainersGroupedViews', () => {
     const stateBadge = card.get('[data-test="container-card-update-state"]');
     expect(stateBadge.text()).toContain('Minor');
     expect(stateBadge.text()).not.toContain('Current');
-    expect(stateBadge.attributes('style')).toContain('var(--dd-info)');
+    expect(stateBadge.attributes('style')).toContain('var(--dd-info-text)');
     expect(card.text()).toContain('v1.46.1');
     const reasonText = card.get('[data-test="no-update-reason-badge"]').attributes('aria-label');
     expect(reasonText).toContain('no actionable update detection is running');
@@ -1621,7 +1622,7 @@ describe('ContainersGroupedViews', () => {
     expect(updateState.text()).toContain('Minor');
     expect(updateState.text()).not.toContain('Current');
     const pill = updateState.get('.font-semibold');
-    expect(pill.attributes('style')).toContain('var(--dd-info)');
+    expect(pill.attributes('style')).toContain('var(--dd-info-text)');
     expect(updateState.find('[data-test="update-insight-kind-badge"]').exists()).toBe(false);
     expect(row.text()).toContain('v1.46.1');
 
@@ -1715,7 +1716,7 @@ describe('ContainersGroupedViews', () => {
     expect(pinnedState.text()).not.toContain('Current');
     expect(pinnedState.text()).not.toContain('Pinned');
     const pinnedLabel = pinnedState.find('.font-semibold');
-    expect(pinnedLabel.attributes('style')).toContain('var(--dd-info)');
+    expect(pinnedLabel.attributes('style')).toContain('var(--dd-info-text)');
   });
 
   it('renders the pin glyph for a pinned tag and omits it for an unpinned one in table mode (#display-honesty)', () => {

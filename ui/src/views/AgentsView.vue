@@ -626,7 +626,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
               </AppBadge>
             </template>
             <template #cell-containers="{ row }">
-              <span class="font-bold" style="color: var(--dd-success);">{{ row.containers.running }}</span>
+              <span class="font-bold" style="color: var(--dd-success-text);">{{ row.containers.running }}</span>
               <span class="dd-text-muted">/{{ row.containers.total }}</span>
             </template>
             <template #cell-os="{ row }">
@@ -657,7 +657,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                   </div>
                   <span
                     class="inline-flex items-center gap-1.5 shrink-0 text-2xs-plus font-semibold"
-                    :style="{ color: row.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }"
+                    :style="{ color: row.status === 'connected' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)' }"
                   >
                     <span class="h-2 w-2 shrink-0 rounded-full"
                           :style="{ backgroundColor: row.status === 'connected' ? 'var(--dd-success)' : 'var(--dd-danger)' }"></span>
@@ -669,7 +669,7 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
                   <div class="field flex items-baseline justify-between gap-3">
                     <span class="dd-text-label dd-text-muted shrink-0">{{ t('agentsView.list.columns.containers') }}</span>
                     <span class="text-2xs-plus">
-                      <span class="font-bold" style="color: var(--dd-success);">{{ row.containers.running }}</span><span class="dd-text-muted">/{{ row.containers.total }}</span>
+                      <span class="font-bold" style="color: var(--dd-success-text);">{{ row.containers.running }}</span><span class="dd-text-muted">/{{ row.containers.total }}</span>
                     </span>
                   </div>
                   <div class="field flex items-baseline justify-between gap-3">
@@ -696,8 +696,8 @@ function getConfigFields(agent: Agent): AgentDetailField[] {
             </template>
             <template #empty>
               <EmptyState v-if="!error"
-                          icon="filter"
-                          :message="t('agentsView.list.emptyFiltered')"
+                          :icon="activeFilterCount > 0 ? 'filter' : 'agents'"
+                          :message="activeFilterCount > 0 ? t('agentsView.list.emptyFiltered') : t('agentsView.list.emptyUnfiltered')"
                           :show-clear="activeFilterCount > 0"
                           @clear="searchQuery = ''" />
             </template>

@@ -20,6 +20,7 @@
       "nextPage": "下一頁"
     },
     "emptyFiltered": "沒有稽核記錄匹配您的篩選條件",
+    "emptyUnfiltered": "尚無稽核記錄",
     "systemActor": "系統",
     "exportError": "匯出稽核記錄失敗",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "切換通知規則",
     "emptyFiltered": "沒有通知規則匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何通知規則",
     "detail": {
       "ruleStatusLabel": "規則狀態",
       "ruleStatusAriaLabel": "規則狀態",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "按名稱或類型篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有倉庫匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何倉庫",
     "columns": {
       "registry": "倉庫",
       "type": "類型",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "按名稱或地址篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有主機匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何主機",
     "justNow": "剛剛",
     "never": "從未",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有觸發器匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何觸發器",
     "testContainerName": "測試容器",
     "columns": {
       "trigger": "觸發器",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "按名稱篩選……",
     "clear": "清除",
     "emptyFiltered": "沒有監視器匹配您的篩選條件",
+    "emptyUnfiltered": "尚未設定任何監視器",
     "columns": {
       "watcher": "監視器",
       "status": "狀態",

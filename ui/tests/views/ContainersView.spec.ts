@@ -2201,11 +2201,17 @@ describe('ContainersView', () => {
 
   describe('empty state', () => {
     it('shows empty state when no containers match filters', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
       mockFilteredContainers.value = [];
-      const wrapper = await mountContainersView([]);
+      await flushPromises();
       const empty = wrapper.find('.empty-state');
       expect(empty.exists()).toBe(true);
       expect(empty.text()).toContain('No containers match your filters');
+    });
+
+    it('says no containers are watched yet when there are none and no filter is on', async () => {
+      const wrapper = await mountContainersView([]);
+      expect(wrapper.find('.empty-state').text()).toContain('No containers watched yet');
     });
   });
 

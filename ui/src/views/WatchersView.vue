@@ -38,9 +38,9 @@ const loading = ref(true);
 const error = ref('');
 
 function watcherStatusColor(status: string) {
-  if (status === 'watching') return 'var(--dd-success)';
-  if (status === 'paused') return 'var(--dd-warning)';
-  return 'var(--dd-neutral)';
+  if (status === 'watching') return 'var(--dd-success-text)';
+  if (status === 'paused') return 'var(--dd-warning-text)';
+  return 'var(--dd-neutral-text)';
 }
 
 const nextRunFormatters = computed(() => {
@@ -415,7 +415,7 @@ onMounted(async () => {
     <EmptyState
       v-if="filteredWatchers.length === 0 && !loading && !error"
       icon="watchers"
-      :message="t('watchersView.emptyFiltered')"
+      :message="activeFilterCount > 0 ? t('watchersView.emptyFiltered') : t('watchersView.emptyUnfiltered')"
       :show-clear="activeFilterCount > 0"
       @clear="searchQuery = ''"
     />

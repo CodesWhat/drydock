@@ -747,7 +747,7 @@ onUnmounted(() => {
     <EmptyState
       v-if="filteredEntries.length === 0 && !loading && !loadFailed && !dateRangeInvalid"
       icon="audit"
-      :message="t('auditView.emptyFiltered')"
+      :message="activeFilterCount > 0 ? t('auditView.emptyFiltered') : t('auditView.emptyUnfiltered')"
       :show-clear="activeFilterCount > 0"
       @clear="clearFilters"
     />

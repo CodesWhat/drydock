@@ -20,6 +20,7 @@
       "nextPage": "Next page"
     },
     "emptyFiltered": "No audit entries match your filters",
+    "emptyUnfiltered": "No audit entries yet",
     "systemActor": "System",
     "exportError": "Failed to export audit log",
     "export": {
@@ -250,6 +251,7 @@
     },
     "toggleAriaLabel": "Toggle notification rule",
     "emptyFiltered": "No notification rules match your filters",
+    "emptyUnfiltered": "No notification rules configured yet",
     "detail": {
       "ruleStatusLabel": "Rule status",
       "ruleStatusAriaLabel": "Rule status",
@@ -422,6 +424,7 @@
     "filterPlaceholder": "Filter by name or type...",
     "clear": "Clear",
     "emptyFiltered": "No registries match your filters",
+    "emptyUnfiltered": "No registries configured yet",
     "columns": {
       "registry": "Registry",
       "type": "Type",
@@ -455,6 +458,7 @@
     "filterPlaceholder": "Filter by name or address...",
     "clear": "Clear",
     "emptyFiltered": "No hosts match your filters",
+    "emptyUnfiltered": "No hosts configured yet",
     "justNow": "Just now",
     "never": "Never",
     "status": {
@@ -489,6 +493,7 @@
     "filterPlaceholder": "Filter by name...",
     "clear": "Clear",
     "emptyFiltered": "No triggers match your filters",
+    "emptyUnfiltered": "No triggers configured yet",
     "testContainerName": "Test Container",
     "columns": {
       "trigger": "Trigger",
@@ -536,6 +541,7 @@
     "filterPlaceholder": "Filter by name...",
     "clear": "Clear",
     "emptyFiltered": "No watchers match your filters",
+    "emptyUnfiltered": "No watchers configured yet",
     "columns": {
       "watcher": "Watcher",
       "status": "Status",

@@ -5,6 +5,7 @@
     "filterPlaceholder": "Filter op naam...",
     "clearFilter": "Wissen",
     "emptyFiltered": "Er zijn geen providers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen authenticatieproviders geconfigureerd",
     "detailRefreshing": "Verificatiegegevens vernieuwen...",
     "detailLoadError": "Kan de nieuwste authenticatiegegevens niet laden",
     "noConfig": "Geen configuratie-eigenschappen",

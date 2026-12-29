@@ -490,7 +490,7 @@ async function handlePrune(mode: PruneMode) {
     <EmptyState
       v-if="tableRows.length === 0 && !loading && !error"
       icon="images"
-      :message="t('imagesView.empty.description')"
+      :message="activeFilterCount > 0 ? t('imagesView.empty.description') : t('imagesView.empty.none')"
     />
   </DataViewLayout>
 </template>

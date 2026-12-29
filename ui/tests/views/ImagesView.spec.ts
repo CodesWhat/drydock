@@ -530,10 +530,23 @@ describe('ImagesView', () => {
     expect(wrapper.text()).toContain('Could not list images on local: agent unreachable');
   });
 
-  it('shows the empty state when no images match', async () => {
+  it('says there are no images yet when the inventory is empty and unfiltered', async () => {
     mockGetImages.mockResolvedValue({ images: [], hosts: [makeHost()] });
 
     const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).toContain('No images yet');
+    expect(wrapper.text()).not.toContain('No images match the current filters.');
+  });
+
+  it('blames the filter when unused-only leaves no images', async () => {
+    mockGetImages.mockResolvedValue({
+      images: [makeImage({ id: 'sha256:used', containers: 2 })],
+      hosts: [makeHost()],
+    });
+
+    const wrapper = await mountImagesView();
+    await wrapper.find('input[type="checkbox"]').setValue(true);
 
     expect(wrapper.text()).toContain('No images match the current filters.');
   });

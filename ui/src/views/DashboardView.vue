@@ -701,9 +701,9 @@ function widgetSizes(id: DashboardWidgetId): string[] {
 }
 
 function sizeColor(size: string): { bg: string; fg: string } {
-  if (size === 'S') return { bg: 'var(--dd-info-muted)', fg: 'var(--dd-info)' };
-  if (size === 'L') return { bg: 'var(--dd-warning-muted)', fg: 'var(--dd-warning)' };
-  return { bg: 'var(--dd-neutral-muted)', fg: 'var(--dd-neutral)' };
+  if (size === 'S') return { bg: 'var(--dd-info-muted)', fg: 'var(--dd-info-text)' };
+  if (size === 'L') return { bg: 'var(--dd-warning-muted)', fg: 'var(--dd-warning-text)' };
+  return { bg: 'var(--dd-neutral-muted)', fg: 'var(--dd-neutral-text)' };
 }
 
 // The label replaces the card's text for screen readers, so it has to carry the detail line too.
@@ -911,7 +911,7 @@ function confirmDashboardUpdateAll() {
         <div class="text-xs dd-text-muted">{{ error }}</div>
         <AppButton
           size="none" variant="plain" weight="none"
-          class="mt-4 px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text hover:opacity-90"
+          class="mt-4 px-3 py-1.5 dd-rounded text-2xs-plus font-semibold transition-colors dd-bg-elevated dd-text enabled:hover:inset-ring enabled:hover:inset-ring-current/40"
           @click="fetchDashboardData">
           {{ t('common.retry') }}
         </AppButton>

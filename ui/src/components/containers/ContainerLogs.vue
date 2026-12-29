@@ -354,7 +354,7 @@ onBeforeUnmount(() => {
           </option>
         </select>
 
-        <span v-if="downloadError" class="text-2xs" style="color: var(--dd-danger)">
+        <span v-if="downloadError" class="text-2xs" style="color: var(--dd-danger-text)">
           {{ downloadError }}
         </span>
       </template>
@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
       <template #entry-prefix="{ entry }">
         <span
           class="shrink-0 font-semibold uppercase text-2xs"
-          :style="{ color: entry.channel === 'stderr' ? 'var(--dd-danger)' : 'var(--dd-success)' }"
+          :style="{ color: entry.channel === 'stderr' ? 'var(--dd-danger-text)' : 'var(--dd-success-text)' }"
         >
           {{ entry.channel || '-' }}
         </span>

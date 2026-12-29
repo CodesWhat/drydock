@@ -303,6 +303,7 @@
       "pinnedTagTooltip": "Esta tag está fixada em uma versão exata — o drydock não vai avançar automaticamente para versões mais novas. Defina dd.tag.family=loose ou adicione um filtro dd.tag.include para permitir isso.",
       "unknownKindLabel": "Desconhecido",
       "emptyState": "Nenhum contêiner corresponde aos filtros",
+      "emptyStateUnfiltered": "Nenhum contêiner monitorado ainda",
       "currentLabel": "Atual",
       "latestLabel": "Mais recente",
       "blockedByBouncer": "Bloqueado pelo Bouncer",

@@ -25,7 +25,8 @@
     "hostError": "无法列出 {host} 上的镜像：{message}",
     "empty": {
       "title": "没有镜像",
-      "description": "没有镜像匹配当前的过滤条件。"
+      "description": "没有镜像匹配当前的过滤条件。",
+      "none": "暂无镜像"
     },
     "prune": {
       "previewLoadFailed": "无法加载清理预览",
