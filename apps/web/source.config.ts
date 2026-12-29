@@ -10,6 +10,10 @@ export const docs = defineDocs({
 
 export default defineConfig({
   mdxOptions: {
+    rehypeCodeOptions: {
+      // github-dark's comment grey is under 4.5:1 on the dark code backgrounds.
+      colorReplacements: { "github-dark": { "#6a737d": "#9da5b1" } },
+    },
     remarkPlugins: [remarkCustomHeadingId, remarkLiteralIdentifierExpressions, remarkGithubAlerts],
   },
 });

@@ -128,7 +128,7 @@ describe('portwingPaths', () => {
     test('403 response covers an API key caller and a recovery-code session', () => {
       expect(postPath.responses[403]).toStrictEqual(
         errorResponse(
-          'The caller is an API key, or the calling session signed in with a recovery code',
+          'The caller is an API key, anonymous, or lacks the admin role, or the calling session signed in with a recovery code',
         ),
       );
     });
@@ -285,5 +285,26 @@ describe('portwingPaths enrollment codes', () => {
     expect(Object.keys(item.delete.responses).map(Number)).toStrictEqual([
       204, 400, 401, 403, 404, 409,
     ]);
+  });
+});
+
+describe('portwing admin session refusals', () => {
+  test.each([
+    ['GET keys', portwingPaths['/api/v1/portwing/keys'].get],
+    ['DELETE key', portwingPaths['/api/v1/portwing/keys/{keyId}'].delete],
+    ['GET enrollment codes', portwingPaths['/api/v1/portwing/enrollment-codes'].get],
+    ['DELETE enrollment code', portwingPaths['/api/v1/portwing/enrollment-codes/{codeId}'].delete],
+  ])('%s documents the API key and admin role 403', (_name, operation) => {
+    expect(operation.responses[403]).toStrictEqual(
+      errorResponse('The caller is an API key, or lacks the admin role'),
+    );
+  });
+
+  test('minting a code documents the role and recovery-session 403', () => {
+    expect(portwingPaths['/api/v1/portwing/enrollment-codes'].post.responses[403]).toStrictEqual(
+      errorResponse(
+        'The caller is an API key or lacks the admin role, or the calling session signed in with a recovery code',
+      ),
+    );
   });
 });

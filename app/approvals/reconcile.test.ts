@@ -136,6 +136,7 @@ describe('init', () => {
   });
 
   test('deregisters its listeners', async () => {
+    reconcile.init();
     reconcile.deregisterForTests();
 
     await emitContainerReport({ container: createContainer(), changed: true });
@@ -236,6 +237,7 @@ describe('reconcileContainer', () => {
     await emitContainerReport({ changed: true } as never);
 
     expect(allRows()).toHaveLength(0);
+    expect(warnMock).not.toHaveBeenCalled();
   });
 
   test('creates no row when the candidate carries neither a tag nor a digest', async () => {
@@ -248,6 +250,7 @@ describe('reconcileContainer', () => {
     await emitContainerReport({ container, changed: true });
 
     expect(allRows()).toHaveLength(0);
+    expect(warnMock).not.toHaveBeenCalled();
   });
 
   // Spec edge case 10 (the #411 class of bug).
@@ -594,6 +597,51 @@ describe('an operator decision survives the ref flipping between digest and tag'
     expect(notified).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['digest then tag', () => withDigest(), withoutDigest],
+    ['tag then digest', withoutDigest, () => withDigest()],
+  ])(
+    'an approved candidate still running is not queued again, %s',
+    async (_label, first, second) => {
+      await emitContainerReport({ container: first(), changed: true });
+      const [row] = allRows();
+      approvalStore.updateApproval(row.id, { decision: 'approved', operationId: 'op-1' });
+      notified.mockClear();
+
+      await emitContainerReport({ container: second(), changed: true });
+
+      expect(allRows()).toHaveLength(1);
+      expect(approvalStore.countApprovals().pending).toBe(0);
+      expect(notified).not.toHaveBeenCalled();
+    },
+  );
+
+  test('resolves a pending duplicate of an approved candidate as superseded', async () => {
+    const seed = (candidateRef: string) =>
+      approvalStore.insertApproval({
+        containerId: 'container-1',
+        containerIdentityKey: '::local::nginx',
+        containerName: 'nginx',
+        watcher: 'local',
+        image: 'library/nginx',
+        fromRef: '1.2.3',
+        toRef: '1.2.4',
+        candidateRef,
+        updateKind: 'tag',
+        semverDiff: 'patch',
+      });
+    const approved = seed('sha256:aaa');
+    approvalStore.updateApproval(approved.id, { decision: 'approved', operationId: 'op-1' });
+    const duplicate = seed('1.2.4');
+
+    await emitContainerReport({ container: withDigest(), changed: true });
+
+    expect(allRows().find((r) => r.id === duplicate.id)).toMatchObject({
+      resolution: 'superseded',
+    });
+    expect(approvalStore.countApprovals().pending).toBe(0);
+  });
+
   test('two different known digests for the same tag supersede the pending candidate', async () => {
     await emitContainerReport({ container: withDigest('sha256:aaa'), changed: true });
     await emitContainerReport({ container: withDigest('sha256:bbb'), changed: true });
@@ -662,6 +710,18 @@ describe('container removal', () => {
 
   test('ignores a removal payload with no id', () => {
     expect(() => emitContainerRemoved({})).not.toThrow();
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  test('leaves a decided row as the operator left it', async () => {
+    await emitContainerReport({ container: createContainer(), changed: true });
+    const [row] = allRows();
+    approvalStore.updateApproval(row.id, { decision: 'rejected', decidedBy: 'scott' });
+
+    emitContainerRemoved({ id: 'container-1' });
+
+    expect(allRows()[0]).toMatchObject({ decision: 'rejected' });
+    expect(allRows()[0].resolution).toBeUndefined();
   });
 });
 
@@ -919,6 +979,7 @@ describe('operation outcomes', () => {
     await emitContainerUpdateApplied({ containerName: 'nginx' });
 
     expect(approvalStore.getApprovalById(id)?.outcome).toBeUndefined();
+    expect(warnMock).not.toHaveBeenCalled();
   });
 
   test('ignores an operation id no row carries', async () => {
@@ -927,6 +988,7 @@ describe('operation outcomes', () => {
     await emitContainerUpdateApplied({ containerName: 'nginx', operationId: 'op-2' });
 
     expect(approvalStore.getApprovalById(id)?.outcome).toBeUndefined();
+    expect(warnMock).not.toHaveBeenCalled();
   });
 });
 

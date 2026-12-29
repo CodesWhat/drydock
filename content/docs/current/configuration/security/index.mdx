@@ -277,7 +277,7 @@ The regexp variables have no underscore between the words (`IDENTITYREGEXP`, not
 
 <Callout type="info">When `DD_SECURITY_COSIGN_KEY` is empty, cosign runs in keyless mode using Sigstore's public transparency log. Set `DD_SECURITY_COSIGN_IDENTITY` and `DD_SECURITY_COSIGN_ISSUER` to constrain keyless verification to a specific signer.</Callout>
 
-<Callout type="info">The examples below use a direct Docker socket mount for brevity. For production deployments, use a [socket proxy](/docs/configuration/watchers#option-1-socket-proxy-recommended) instead — all security features work identically with proxy-based connections.</Callout>
+<Callout type="info">The examples below use a direct Docker socket mount for brevity. For production deployments, use a [socket proxy](/docs/configuration/watchers#option-1-socket-proxy-recommended) instead. All security features work identically with proxy-based connections.</Callout>
 
 ### Per-container trust policy
 
@@ -438,10 +438,10 @@ services:
 
 You can trigger a security scan without waiting for the next scheduled cycle.
 
-- **Single container — UI:** Click the shield button on a container row.
-- **Single container — API:** `POST /api/v1/containers/:id/scan` runs vulnerability scanning, signature verification (if configured), and SBOM generation (if configured). Rate-limited to 30 requests per minute.
-- **All containers — UI:** Click **Scan All** in the Security view toolbar. Issues one server-side bulk scan — produces a single scan cycle rather than N per-container requests.
-- **All containers — API:** `POST /api/v1/containers/scan-all` scans all watched containers in one bulk operation. Rate-limited to 1 request per 60 seconds per IP (admin bypass available). Streams progress over SSE and respects client-disconnect aborts.
+- **Single container, UI:** Click the shield button on a container row.
+- **Single container, API:** `POST /api/v1/containers/:id/scan` runs vulnerability scanning, signature verification (if configured), and SBOM generation (if configured). Rate-limited to 30 requests per minute.
+- **All containers, UI:** Click **Scan All** in the Security view toolbar. Issues one server-side bulk scan, which produces a single scan cycle rather than N per-container requests.
+- **All containers, API:** `POST /api/v1/containers/scan-all` scans all watched containers in one bulk operation. Rate-limited to 1 request per 60 seconds per IP (admin bypass available). Streams progress over SSE and respects client-disconnect aborts.
 
 Real-time progress is broadcast via SSE events `dd:scan-started` and `dd:scan-completed`. Each scan cycle (cron, on-demand single, or bulk) carries a stable `cycleId` (UUID v7). When the cycle finishes, a `dd:security-scan-cycle-complete` event is emitted with `{ cycleId, scannedCount, failedCount, alertCount, startedAt, completedAt }`. `scannedCount` is the number of containers that were scanned and `failedCount` the number whose scan failed. Agents that don't report failures leave `failedCount` out.
 
@@ -484,7 +484,7 @@ This differs from the pre-update Update Bouncer flow, which only scans the candi
 
 ## Vulnerability report export
 
-The Security detail panel includes an **Export** section for downloading vulnerability scan results in CSV or JSON format — useful for sharing with upstream image maintainers or importing into issue trackers.
+The Security detail panel includes an **Export** section for downloading vulnerability scan results in CSV or JSON format, which is useful for sharing with upstream image maintainers or importing into issue trackers.
 
 ### UI export
 
@@ -507,7 +507,7 @@ The CSV includes one row per vulnerability with these columns:
 | Target | Scan target (e.g. OS package db, language lockfile) |
 | URL | Link to the advisory |
 
-<Callout type="info">CSV fields are sanitized against formula injection — values starting with `=`, `+`, `-`, or `@` are automatically escaped so the file is safe to open in spreadsheet applications.</Callout>
+<Callout type="info">CSV fields are sanitized against formula injection. Values starting with `=`, `+`, `-`, or `@` are automatically escaped so the file is safe to open in spreadsheet applications.</Callout>
 
 ### JSON format
 
@@ -546,9 +546,9 @@ environment:
   # - DD_NOTIFICATION_SMTP_ALERTS_SECURITYDIGESTBODY=Found ${scan.alertCount} of ${scan.scannedCount} containers with alerts
 ```
 
-The digest fires once per `cycleId`, grouped by severity. Cycles with zero findings never emit. The `SECURITYMODE` setting is independent of the update-notification `MODE` — a trigger can combine `MODE=batch` (update emails) with `SECURITYMODE=digest` (security emails) simultaneously.
+The digest fires once per `cycleId`, grouped by severity. Cycles with zero findings never emit. The `SECURITYMODE` setting is independent of the update-notification `MODE`, so a trigger can combine `MODE=batch` (update emails) with `SECURITYMODE=digest` (security emails) simultaneously.
 
-Digest templates use the same safe `${…}` interpolation as every other trigger template — they are **not** evaluated as JavaScript, so arbitrary expressions (arrow functions, array methods, arithmetic) resolve to an empty string rather than running code. The following `scan.*` variables are available:
+Digest templates use the same safe `${…}` interpolation as every other trigger template. They are **not** evaluated as JavaScript, so arbitrary expressions (arrow functions, array methods, arithmetic) resolve to an empty string rather than running code. The following `scan.*` variables are available:
 
 | Variable | Description |
 |---|---|

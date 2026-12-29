@@ -71,10 +71,11 @@ test("v1.9 roadmap identifies the promoted release", () => {
   const milestone = siteContent.match(/version: "v1\.9\.0",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.9 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*GA 2026-12-27/i);
-  assert.match(milestone, /Landed:.*ceilings/);
-  assert.match(milestone, /Landed:.*file watcher/);
-  assert.match(milestone, /Landed:.*admin user management and role-aware controls/);
-  assert.match(milestone, /Landed:.*WUD and Watchtower migration/);
+  assert.doesNotMatch(milestone, /Landed/);
+  assert.match(milestone, /ceilings/);
+  assert.match(milestone, /file watcher/);
+  assert.match(milestone, /admin user management and role-aware controls/i);
+  assert.match(milestone, /WUD and Watchtower migration/);
   assert.match(milestone, /status: "released"/);
 });
 
@@ -150,5 +151,30 @@ test("Arcane comparison lists all seven API key scopes", () => {
     "admin",
   ]) {
     assert.ok(arcane.includes(scope), `arcane.tsx must name the ${scope} scope`);
+  }
+});
+
+test("roadmap lists v1.8.2 and matches the README rows for v1.10 and v2.0+", () => {
+  const titled = Object.fromEntries(marketing.roadmap.map((item) => [item.version, item]));
+  assert.match(titled["v1.8.2"].title, /GA 2026-12-27/);
+  const next = titled["v1.10"].items.join("\n");
+  for (const phrase of [
+    /image builds/i,
+    /volume browser/i,
+    /network graph/i,
+    /cross-host dependency/i,
+    /Compose image tags in an env file/i,
+    /search/i,
+  ]) {
+    assert.match(next, phrase);
+  }
+  assert.deepEqual(titled["v2.0+"].items, [
+    "Swarm and Kubernetes watchers",
+    "Web terminal",
+    "LDAP/AD",
+  ]);
+  for (const item of marketing.roadmap) {
+    assert.doesNotMatch(item.title, /\p{Extended_Pictographic}/u, item.version);
+    assert.equal("emoji" in item, false, item.version);
   }
 });

@@ -40,7 +40,7 @@ services:
     ...
     environment:
         - DD_NOTIFICATION_KAFKA_KARAKFA_BROKERS=kafka-1.example.com:9094,kafka-2.example.com:9094,kafka-3.example.com:9094
-        - DD_NOTIFICATION_KAFKA_KARAKFA_SSL="true"
+        - DD_NOTIFICATION_KAFKA_KARAKFA_SSL=true
         - DD_NOTIFICATION_KAFKA_KARAKFA_TOPIC=my-user-id-drydock-image
         - DD_NOTIFICATION_KAFKA_KARAKFA_AUTHENTICATION_USER=my-user-id
         - DD_NOTIFICATION_KAFKA_KARAKFA_AUTHENTICATION_PASSWORD=my-secret
@@ -98,4 +98,4 @@ docker run \
 
 ### Batch mode
 
-When `MODE=batch`, each container in the batch is sent as a separate Kafka message in a single `send()` call. Messages have no key set (key is `undefined`/`null`) — the value is the JSON-serialized container object. Kafka will distribute messages using default partitioning (round-robin or hash of the null key). Key-based partitioning by container name is not currently supported.
+When `MODE=batch`, each container in the batch is sent as a separate Kafka message in a single `send()` call. Messages have no key set (key is `undefined`/`null`). The value is the JSON-serialized container object. Kafka will distribute messages using default partitioning (round-robin or hash of the null key). Key-based partitioning by container name is not currently supported.

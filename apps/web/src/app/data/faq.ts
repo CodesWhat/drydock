@@ -18,7 +18,7 @@ export const faqItems: Array<{ question: string; answer: string }> = [
   {
     question: "What is the difference between a notification and an action trigger?",
     answer:
-      "Notifications (DD_NOTIFICATION_* env vars) send a message when an update is detected, Slack, Discord, Telegram, Microsoft Teams, SMTP, Gotify, NTFY, MQTT, Kafka, HTTP webhooks, and more. Actions (DD_ACTION_* env vars) execute the update: the docker action re-pulls and restarts the container, dockercompose runs docker compose pull/up on your stack, portainer re-pulls and redeploys the container through the Portainer API, and command invokes an arbitrary shell script. You can combine both in the same pipeline, notify a channel and apply the update. Note: DD_TRIGGER_* was removed in v1.7.0 and now fails startup with an error naming each offending variable and its DD_ACTION_* or DD_NOTIFICATION_* replacement; always use those canonical prefixes.",
+      "Notifications (DD_NOTIFICATION_* env vars) send a message when an update is detected, Slack, Discord, Telegram, Microsoft Teams, SMTP, Gotify, NTFY, MQTT, Kafka, HTTP webhooks, and more. Actions (DD_ACTION_* env vars) execute the update: the docker action re-pulls and restarts the container, dockercompose updates your Compose services through the Docker API, portainer redeploys the stack through the Portainer API, and command invokes an arbitrary shell script. You can combine both in the same pipeline, notify a channel and apply the update. Note: DD_TRIGGER_* was removed in v1.7.0 and now fails startup with an error naming each offending variable and its DD_ACTION_* or DD_NOTIFICATION_* replacement; always use those canonical prefixes.",
   },
   {
     question: "How do I control which containers Drydock watches and which tags it considers?",
@@ -28,7 +28,7 @@ export const faqItems: Array<{ question: string; answer: string }> = [
   {
     question: "What is the controller-agent architecture and when do I need it?",
     answer:
-      "A Drydock instance can run as a controller (hosts the REST API and dashboard), an agent (runs watchers and triggers on a remote Docker host), or both. Agents stream container events back to the controller over SSE, so you can monitor containers spread across multiple hosts or cloud environments from a single dashboard — no raw Docker socket needs to be exposed across the network. A single-host setup runs everything in one container; add agents with DD_AGENT_* variables when you need to reach remote hosts.",
+      "A Drydock instance can run as a controller (hosts the REST API and dashboard), an agent (runs watchers and triggers on a remote Docker host), or both. Agents stream container events back to the controller over SSE, so you can monitor containers spread across multiple hosts or cloud environments from a single dashboard. No raw Docker socket needs to be exposed across the network. A single-host setup runs everything in one container; add agents with DD_AGENT_* variables when you need to reach remote hosts.",
   },
   {
     question: "How does Drydock compare to Watchtower?",
@@ -47,6 +47,6 @@ export const faqItems: Array<{ question: string; answer: string }> = [
   {
     question: "Is Drydock open source, and how do I get started?",
     answer:
-      "Drydock is MIT licensed and free to self-host. The fastest path is a single docker run mounting /var/run/docker.sock and setting DD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock plus DD_ANONYMOUS_AUTH_CONFIRM=true for a quick local trial — the dashboard is available on port 3000. For production, use Docker Compose with a persistent volume at /store for the database and add a notification trigger such as DD_NOTIFICATION_SLACK_* for update alerts. Authentication (OIDC via Authelia/Auth0/Authentik, the built-in username/password, or an explicit anonymous opt-in) is required — without one configured the instance fails closed, API requests return 401, and /health returns 503. Full configuration docs are at getdrydock.com/docs.",
+      "Drydock is MIT licensed and free to self-host. The fastest path is a single docker run mounting /var/run/docker.sock and setting DD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock plus DD_ANONYMOUS_AUTH_CONFIRM=true for a quick local trial. The dashboard is available on port 3000. For production, use Docker Compose with a persistent volume at /store for the database and add a notification trigger such as DD_NOTIFICATION_SLACK_* for update alerts. Authentication (OIDC via Authelia/Auth0/Authentik, the built-in username/password, or an explicit anonymous opt-in) is required. Without one configured the instance fails closed, API requests return 401, and /health returns 503. Full configuration docs are at getdrydock.com/docs.",
   },
 ];

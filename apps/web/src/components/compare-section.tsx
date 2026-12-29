@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { ComparisonCellChip, ComparisonCellIcon } from "@/components/comparison-cell-icon";
 import { SectionHeading } from "@/components/section-heading";
+import { COMPARISON_CELLS, type FeatureKey } from "@/lib/comparison-cells";
 import { SITE_CONFIG, STABLE_CAPABILITIES } from "@/lib/site-config";
 
 // Locked: Compare = the mini comparison table teaser.
@@ -16,37 +17,33 @@ interface FeatureRow {
   portainer: FeatureValue;
 }
 
-// Cells come from the cited competitor docs and Drydock code (compared 2026-11-27).
+// The rows the /compare matrix also has come from the same cells.
+const shared = (key: FeatureKey) => ({
+  drydock: COMPARISON_CELLS.drydock[key],
+  wud: COMPARISON_CELLS.wud[key],
+  arcane: COMPARISON_CELLS.arcane[key],
+  portainer: COMPARISON_CELLS.portainer[key],
+});
+
+// Cells come from the cited competitor docs and Drydock code (compared 2026-12-29).
 const featureRows: FeatureRow[] = [
-  { label: "Web UI / dashboard", drydock: "yes", wud: "yes", arcane: "yes", portainer: "yes" },
+  { label: "Web UI / dashboard", ...shared("webui") },
   {
     label: "Semver-aware updates",
     drydock: "yes",
     wud: "yes",
-    arcane: "partial",
+    arcane: "yes",
     portainer: "no",
   },
   {
     label: "Image backup & rollback",
     drydock: "yes",
     wud: "partial",
-    arcane: "no",
+    arcane: "partial",
     portainer: "partial",
   },
-  {
-    label: "Vulnerability scanning",
-    drydock: "yes",
-    wud: "no",
-    arcane: "yes",
-    portainer: "partial",
-  },
-  {
-    label: "Distributed agents",
-    drydock: "yes",
-    wud: "partial",
-    arcane: "yes",
-    portainer: "yes",
-  },
+  { label: "Vulnerability scanning", ...shared("vulnscan") },
+  { label: "Distributed agents", ...shared("agents") },
   {
     label: "Pending-approval queue",
     drydock: "yes",
@@ -59,7 +56,7 @@ const featureRows: FeatureRow[] = [
     drydock: "yes",
     wud: "no",
     arcane: "no",
-    portainer: "no",
+    portainer: "partial",
   },
   { label: "Audit log", drydock: "yes", wud: "no", arcane: "yes", portainer: "partial" },
   {
@@ -74,7 +71,7 @@ const featureRows: FeatureRow[] = [
     label: "Swarm / Kubernetes / Nomad",
     drydock: "no",
     wud: "partial",
-    arcane: "yes",
+    arcane: "partial",
     portainer: "yes",
   },
   { label: "One-shot CI mode", drydock: "yes", wud: "yes", arcane: "no", portainer: "no" },

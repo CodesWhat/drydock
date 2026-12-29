@@ -32,7 +32,7 @@ curl -X POST http://drydock:3000/api/v1/api-keys \
 }
 ```
 
-<Callout type="warn">`apiKey` appears in this response and nowhere else. Drydock stores a digest, so no later call can reproduce it — a client that loses it has to create another key.</Callout>
+<Callout type="warn">`apiKey` appears in this response and nowhere else. Drydock stores a digest, so no later call can reproduce it. A client that loses it has to create another key.</Callout>
 
 | Field | Required | Description |
 | --- | :---: | --- |
@@ -46,7 +46,7 @@ Responses:
 
 | Status | Meaning |
 | --- | --- |
-| `201` | Created — the body carries the credential |
+| `201` | Created. The body carries the credential |
 | `400` | Unknown scope, missing name, an invalid expiry, or invalid restrictions (an empty list, an unknown dimension, or an entry over the limits) |
 | `403` | The calling key lacks `api-keys:manage`, the request exceeds its scope, expiry or restriction ceiling (`details.restrictions` lists the dimensions that went wider), the request asks for a scope the calling session's role doesn't hold (`details.scopes` lists them), the calling session is a viewer, the calling session signed in with a recovery code, or the caller is anonymous (`details.reason` is `anonymous-enrollment`) |
 
@@ -120,7 +120,7 @@ An operator can revoke only the keys they own, the same set the list shows them.
 | Status | Meaning |
 | --- | --- |
 | `200` | Revoked, with the full cascade |
-| `403` | The calling key lacks `api-keys:manage` or is trying to revoke itself or its parent, or the calling session is a viewer |
+| `403` | The calling key lacks `api-keys:manage` or is trying to revoke itself or any key further up its chain, or the calling session is a viewer |
 | `404` | No key with that id, or the caller is an operator and the key isn't one they own |
 | `428` | The `X-DD-Confirm-Action: api-key-revoke` header is missing |
 
@@ -128,6 +128,6 @@ There is no rotate verb. Rotation is create-then-revoke: two keys can be valid a
 
 ## Authentication failures
 
-A request whose `Authorization: Bearer ddk_…` credential doesn't check out gets `401` and stops there — it is not retried against a session cookie riding along on the same request, so a revoked key can't be rescued by a stale browser session.
+A request whose `Authorization: Bearer ddk_…` credential doesn't check out gets `401` and stops there. It is not retried against a session cookie riding along on the same request, so a revoked key can't be rescued by a stale browser session.
 
 Every failure returns the same `401`, whatever the cause. Unknown key, wrong secret, revoked, expired and malformed are indistinguishable to the caller, so the endpoint can't be used to enumerate key ids or read the state of somebody else's key.

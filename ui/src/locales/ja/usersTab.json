@@ -45,7 +45,7 @@
       "username": "ユーザー名",
       "usernameHint": "1〜64文字: 英字 (A-Z, a-z)、数字、. _ {'@'} -",
       "password": "パスワード",
-      "passwordHint": "12〜1024文字、コロン不可",
+      "passwordHint": "12〜1024文字",
       "role": "ロール",
       "submit": "作成",
       "resetTitle": "{name} のパスワードをリセット",

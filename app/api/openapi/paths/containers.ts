@@ -964,6 +964,7 @@ export const containerPaths = {
         }),
         501: errorResponse("Lifecycle actions unsupported by this container's agent connection"),
         401: errorResponse('Authentication required'),
+        403: errorResponse('Container actions feature disabled'),
         428: errorResponse('Destructive confirmation header is required'),
         404: errorResponse('Container, backup, or trigger not found'),
         409: errorResponse(

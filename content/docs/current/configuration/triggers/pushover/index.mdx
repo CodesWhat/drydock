@@ -14,7 +14,7 @@ The `pushover` trigger lets you send realtime notifications to your devices (And
 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
-| `DD_NOTIFICATION_PUSHOVER_{trigger_name}_DEVICE` | ⚪ | Optional device(s) to notify | Coma separated list of devices (e.g. dev1,dev2) ([see here](https://pushover.net/api#identifiers)) | |
+| `DD_NOTIFICATION_PUSHOVER_{trigger_name}_DEVICE` | ⚪ | Optional device(s) to notify | Comma separated list of devices (e.g. dev1,dev2) ([see here](https://pushover.net/api#identifiers)) | |
 | `DD_NOTIFICATION_PUSHOVER_{trigger_name}_EXPIRE` | ⚪ | Optional notification expire in seconds (only when priority=2) | [see here](https://pushover.net/api#priority) | |
 | `DD_NOTIFICATION_PUSHOVER_{trigger_name}_HTML` | ⚪ | Allow HTML formatting in message body (supported in Pushover 2.3+) | [see here](https://pushover.net/api#html) | `0` |
 | `DD_NOTIFICATION_PUSHOVER_{trigger_name}_PRIORITY` | ⚪ | The notification priority | [see here](https://pushover.net/api#priority) | `0` |

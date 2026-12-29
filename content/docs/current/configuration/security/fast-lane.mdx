@@ -104,6 +104,6 @@ The default simple update message adds `(security fast lane: fixes N critical or
 ${container.securityFastLane ? "Security update: fixes " + container.securityFastLane.fixedCount + " critical or high vulnerabilities" : ""}
 ```
 
-The container's update status in the UI shows a **Security fast lane** row explaining why the usual holds don't apply, and `GET /api/containers` returns `updateEligibility.securityFastLane` with the list of `bypassedHolds`.
+The container's update status in the UI shows a **Security fast lane** row explaining why the usual holds don't apply, and `GET /api/v1/containers` returns `updateEligibility.securityFastLane` with the list of `bypassedHolds`.
 
 <Callout type="info">The fast lane follows the scans. If a newer scan changes the picture, for example the running image is rescanned or the candidate moves, the container drops off the fast lane and the usual holds apply again.</Callout>
