@@ -1,3 +1,4 @@
+import { requestTagSuggestionRefresh } from './tag-suggestion-refresh.js';
 import { isScanIncomplete } from './watch-outcome.js';
 
 /**
@@ -65,6 +66,8 @@ export async function triggerManualWatch<TReports>(
   watcher: MinimalWatcher<TReports>,
   reason: string,
 ): Promise<ManualWatchResult<TReports>> {
+  // A scan someone asked for lists tags again instead of showing a day-old suggestion.
+  requestTagSuggestionRefresh();
   if (!isCronCapableWatcher(watcher)) {
     return toManualWatchResult(await watcher.watch(), false);
   }

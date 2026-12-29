@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import logger from '../log/index.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
 import { getErrorMessage } from '../util/error.js';
+import { listenOrExit, listenWithErrors } from '../util/listen.js';
 
 const log = logger.child({ component: 'api' });
 
@@ -332,16 +333,18 @@ function startHttpsServer(app) {
   const serverCert = readTlsFile(certPath, 'cert');
 
   const server = https.createServer({ key: serverKey, cert: serverCert }, app);
-  server.listen(configuration.port, () => {
-    log.info(`Server listening on port ${configuration.port} (HTTPS)`);
-  });
-  return server;
+  return listenOrExit(
+    { log, label: 'Server', port: configuration.port, protocol: 'HTTPS' },
+    (done) => listenWithErrors(server, configuration.port, done),
+  );
 }
 
 function startHttpServer(app) {
-  return app.listen(configuration.port, () => {
-    log.info(`Server listening on port ${configuration.port} (HTTP)`);
-  });
+  // Express hands a listen failure to the listen callback.
+  return listenOrExit(
+    { log, label: 'Server', port: configuration.port, protocol: 'HTTP' },
+    (done) => app.listen(configuration.port, done),
+  );
 }
 
 function startServer(app) {
@@ -453,7 +456,7 @@ export async function init() {
 
   log.debug(`API/UI enabled => Start Http listener on port ${configuration.port}`);
   const app = createApp();
-  const server = startServer(app);
+  const { server, listening } = startServer(app);
   if (configuration.basepath) {
     // WebSocket upgrades bypass Express, so strip the prefix before the gateways match on the URL.
     server.prependListener('upgrade', (request) => {
@@ -497,4 +500,6 @@ export async function init() {
   } else {
     log.info('portwing/1.0 edge endpoint disabled by DD_EXPERIMENTAL_PORTWING=false');
   }
+  // Awaited so startup goes no further (queued updates included) until the port is bound.
+  await listening;
 }

@@ -49,30 +49,30 @@ function findStoredContainer(container: StoredContainerReference) {
  * Persist `updateRollback` for a rollback that ran after the update had
  * already succeeded (health or liveness failure, or the manual rollback API).
  * Without it the "last update rolled back" gate has no input and the same bad
- * candidate is re-applied once the recently-applied suppression lapses. A
- * store failure is logged, never thrown: the rollback itself already worked.
+ * candidate is re-applied once the recently-applied suppression lapses.
+ * `container.id` is the container the rollback removed. A store failure is
+ * logged, never thrown: the rollback itself already worked.
  */
 export function recordUpdateRollback(
   container: StoredContainerReference,
   options: RecordUpdateRollbackOptions,
 ): void {
   try {
+    const updateRollback = {
+      recordedAt: new Date().toISOString(),
+      targetDigest: options.targetDigest,
+      reason: options.reason,
+      lastError: options.lastError ?? '',
+    };
     const stored = findStoredContainer(container);
-    if (!stored) {
-      rollbackStateLog.warn(
-        `Cannot record rollback state for ${container.name}: container not found in the store`,
-      );
-      return;
+    // The rollback recreated the container. Unless the watcher already stored the
+    // replacement, hold the record for it.
+    if (!stored || stored.id === container.id) {
+      storeContainer.retainUpdateRollback(container, updateRollback);
     }
-    storeContainer.updateContainer({
-      ...stored,
-      updateRollback: {
-        recordedAt: new Date().toISOString(),
-        targetDigest: options.targetDigest,
-        reason: options.reason,
-        lastError: options.lastError ?? '',
-      },
-    });
+    if (stored) {
+      storeContainer.updateContainer({ ...stored, updateRollback });
+    }
   } catch (error: unknown) {
     rollbackStateLog.warn(
       `Cannot record rollback state for ${container.name}: ${error instanceof Error ? error.message : String(error)}`,

@@ -56,7 +56,13 @@ vi.mock('node:fs', () => ({
 }));
 
 vi.mock('node:https', () => ({
-  default: { createServer: vi.fn().mockReturnValue({ listen: vi.fn((port, cb) => cb?.()) }) },
+  default: {
+    createServer: vi.fn().mockReturnValue({
+      once: vi.fn(),
+      off: vi.fn(),
+      listen: vi.fn((port, cb) => cb?.()),
+    }),
+  },
 }));
 
 vi.mock('../../log/index.js', () => ({

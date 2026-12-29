@@ -13,6 +13,7 @@ import logger from '../../log/index.js';
 import { sanitizeLogParam } from '../../log/sanitize.js';
 import { getState } from '../../registry/index.js';
 import { hashToken } from '../../util/crypto.js';
+import { listenOrExit, listenWithErrors } from '../../util/listen.js';
 import { parseLogQueryInteger } from '../../util/parse.js';
 import * as containerApi from './container.js';
 import * as eventApi from './event.js';
@@ -246,12 +247,15 @@ export async function init() {
       key: fs.readFileSync(configuration.tls.key),
       cert: fs.readFileSync(configuration.tls.cert),
     };
-    https.createServer(options, app).listen(configuration.port, () => {
-      log.info(`Agent Server listening on port ${configuration.port} (HTTPS)`);
-    });
+    const server = https.createServer(options, app);
+    await listenOrExit(
+      { log, label: 'Agent Server', port: configuration.port, protocol: 'HTTPS' },
+      (done) => listenWithErrors(server, configuration.port, done),
+    ).listening;
   } else {
-    app.listen(configuration.port, () => {
-      log.info(`Agent Server listening on port ${configuration.port} (HTTP)`);
-    });
+    await listenOrExit(
+      { log, label: 'Agent Server', port: configuration.port, protocol: 'HTTP' },
+      (done) => app.listen(configuration.port, done),
+    ).listening;
   }
 }
