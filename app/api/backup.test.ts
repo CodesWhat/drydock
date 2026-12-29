@@ -1963,6 +1963,7 @@ describe('Backup Router', () => {
         inspect: vi.fn().mockResolvedValue(currentContainerSpec),
         stop: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn().mockResolvedValue(undefined),
+        rename: vi.fn().mockResolvedValue(undefined),
       };
       const dockerApi = {
         getContainer: vi.fn(() => containerHandle),
@@ -3010,6 +3011,7 @@ describe('manual rollback of the container that was inspected', () => {
       inspect: vi.fn().mockResolvedValue(running),
       stop: vi.fn().mockResolvedValue(undefined),
       remove: vi.fn().mockResolvedValue(undefined),
+      rename: vi.fn().mockResolvedValue(undefined),
     };
     const gone = {
       inspect: vi

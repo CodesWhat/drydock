@@ -134,6 +134,8 @@ export function makeDockerContainerHandle({
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     wait: vi.fn().mockResolvedValue(undefined),
+    rename: vi.fn().mockResolvedValue(undefined),
+    start: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -233,6 +235,8 @@ export function setupDockercomposeTestContext({
 
   const trigger = new DockercomposeCtor();
   trigger.postStartLivenessGraceMs = 0;
+  // A restore waits for the old container to settle before judging it.
+  trigger.containerUpdateExecutor.sleep = vi.fn().mockResolvedValue(undefined);
   trigger.log = mockLog;
   trigger.resetHostToContainerBindMountCache();
   trigger.configuration = {

@@ -527,6 +527,7 @@ const CONTAINER_UPDATE_ORCHESTRATOR_METHODS = [
   'hasHealthcheckConfigured',
   'waitForContainerHealthy',
   'bindPulledImageIdentity',
+  'describeComposeFileLeftover',
 ] as const;
 const ROLLBACK_MONITOR_ORCHESTRATOR_METHODS = ['getCurrentContainer', 'inspectContainer'] as const;
 const UPDATE_LIFECYCLE_ORCHESTRATOR_METHODS = [
@@ -3486,6 +3487,18 @@ class Docker<
 
   resolveContainerBackupScope(container) {
     return createContainerBackupScope(container);
+  }
+
+  /**
+   * A compose file this trigger changed that no longer matches a container
+   * recovery left on its old image. Only the compose trigger changes one first.
+   */
+  async describeComposeFileLeftover(
+    _container,
+    _targetImage: string | undefined,
+    _oldImage: string | undefined,
+  ): Promise<string | undefined> {
+    return undefined;
   }
 
   async runPreRuntimeUpdateLifecycle(context, container, logContainer, _runtimeContext?: unknown) {

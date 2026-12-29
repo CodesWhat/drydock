@@ -71,6 +71,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- A Docker Compose update interrupted by a Drydock restart is now finished or undone at startup instead of leaving the service stopped or missing, and a failed update gets the old container back rather than a copy of it. The compose file isn't changed back, so the operation says when it still names the new image.
 - `DD_SECURITY_SCAN_CONCURRENCY` now limits all image scans together. Scheduled scans, Scan all, single scans and update checks each had their own limit, so several times as many scans could run at once. Update checks and single scans go first when scans are waiting.
 - Scanner containers left behind when Drydock is killed are now removed, including ones that scanned an image straight from a registry. Cleanup only removes containers more than 2 hours old, or twice your longest scan timeout. It runs at startup, once more after that long so a restart right after a kill is covered, and before each scheduled scan.
 - Grype's database check now gets 2 minutes, so a slow disk no longer makes every update scan again.
