@@ -2,7 +2,7 @@
 
 Active deprecations and their removal timeline. Each entry includes the version it was deprecated, the version it will be removed, and migration guidance.
 
-Entries marked v1.8.0 first appeared in a v1.8.0 release candidate. v1.9.0 is the latest stable release (GA 2026-12-27). The current test candidate is v1.10.0-rc.1; v1.10.0 GA is not released.
+Entries marked v1.8.0 first appeared in a v1.8.0 release candidate. v1.9.0 is the latest stable release (GA 2026-12-27). The current test candidate is v1.10.0-rc.2; v1.10.0 GA is not released.
 
 **API versioning policy:** `/api/v1` is the frozen, canonical API contract. Breaking response-shape changes are never made to `/api/v1`. They only ever land as a new `/api/v2`. The unversioned `/api` alias is removed in v1.6.0. Two kinds of endpoint used to keep responding at `/api/*` after that removal, both because they were registered directly on the app rather than through the removed alias router: the flag-gated wud-card compatibility endpoints (see the Unversioned `/api/*` path entry below), and the standalone auth aliases `GET /api/auth/methods` and `GET /api/auth/status`. `GET /api/auth/methods` was removed on its own v1.7.0 schedule (see Removed compatibility behaviors below) and now falls through to the same tombstone as the rest of the unversioned surface; `GET /api/auth/status` remains, with no removal scheduled (see its entry below).
 
@@ -240,7 +240,7 @@ Setting `DD_SERVER_CORS_ENABLED=true` without specifying `DD_SERVER_CORS_ORIGIN`
 
 **Migration:** Update all API calls to use the `/api/v1/` prefix (e.g., `/api/v1/containers` instead of `/api/containers`).
 
-Expand **Unversioned API requests** to see the resource, client class and last request time. The count includes requests served by wud-card compatibility. A client class of `none` means the request had no `User-Agent` header. For removed routes, search the server log for `Removed unversioned API path hit`. The first entry per resource and client each hour includes the method, path without the query string, user agent and remote address.
+Expand **Unversioned API requests** to see the resource, client class and last request time. The count includes only requests answered with `410 Gone`, so requests the wud-card compatibility endpoints handle aren't in it. A client class of `none` means the request had no `User-Agent` header. For removed routes, search the server log for `Removed unversioned API path hit`. The first entry per resource and client each hour includes the method, path without the query string, user agent and remote address.
 
 **Exceptions:** the opt-in wud-card compatibility endpoints (`DD_COMPAT_WUDCARD`, default `false`) remain mounted at `/api/*` and are unaffected by this removal. The compat router dispatches its four whitelisted routes directly into the same `apiRouter` instance mounted at `/api/v1` (shared, not a second independent one, as `app/api/compat/wudcard.ts` shows) rather than by falling through to the (now-removed) `/api` alias, so auth and rate limiting are genuinely identical rather than merely implemented identically. They exist solely to keep the Home Assistant [wud-card](https://github.com/angryvoegi/wud-card) integration (and Homepage's native `whatsupdocker` widget, which expects the same bare-array shape) working, are off by default, and are best-effort with no compatibility guarantee. See [Server configuration](https://getdrydock.com/docs/configuration/server) for details.
 

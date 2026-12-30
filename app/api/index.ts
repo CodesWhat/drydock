@@ -143,54 +143,27 @@ function configurePermissionsPolicy(app) {
   });
 }
 
-// Unversioned /api/* alias removal (v1.6.0, DEPRECATIONS.md) — track real
-// usage through the same compatibility/legacyInputs mechanism the WUD_*
-// env/label sources use (recordLegacyInput + dd_legacy_input_total), so the
-// UI deprecation banner keeps reflecting live traffic against the removed
-// path instead of going dark the moment it starts 410ing. Mounted only on
-// the former alias mount below (not on /api/v1), and mounted BEFORE the
-// (optional) wud-card compat router so every request under the unversioned
-// /api prefix is counted. This ordering matters now: the compat router owns
-// its own internal apiRouter instance and answers its whitelisted requests
-// directly, without calling next() into anything mounted after it — so if
-// this tracking middleware were mounted after the compat router instead,
-// whitelisted requests would never reach it.
+// Unversioned /api/* alias removal (v1.6.0, DEPRECATIONS.md): count and log
+// callers still hitting the removed paths, so the UI deprecation banner and
+// dd_legacy_input_total reflect live traffic. Only a 410 counts. Requests the
+// optional wud-card compat router answers or refuses are supported traffic.
+// Mounted before that router so the 'finish' listener is in place for every
+// request.
 //
 // The v1 router's catch-all (app/api/api.ts) is GET-only, so a non-GET
-// request to an unmatched /api/v1/* path never resolves inside that router
-// at all — Express falls through past the /api/v1 mount and back into this
-// '/api'-mounted middleware, arriving with req.path like '/v1/bogus'. Guard
-// explicitly against that so genuine /api/v1/* traffic (any method) is never
-// misrecorded as unversioned-alias usage.
+// request to an unmatched /api/v1/* path falls through into this
+// '/api'-mounted middleware with req.path like '/v1/bogus'. Skip those.
 //
-// The recorded key MUST be a bounded route *pattern* (e.g.
-// "/api/containers/:id/stats"), never the raw request path — every dynamic
-// route beneath the alias embeds a live identifier (container id, operation
-// id, agent name, trigger name...), so keying by req.path would grow the
-// legacyInputCounts map and the dd_legacy_input_total series unboundedly,
-// one entry per distinct id ever seen. Express's router sets req.route and
-// req.baseUrl synchronously the instant a route matches — before the
-// handler runs — and they persist on the request for its lifetime, so
-// reading them once the response has finished reliably yields the literal
-// `:param` template the request resolved to, capping the key space at the
-// size of the API surface (same order of magnitude as the fixed env/label
-// name sets those other legacy-input sources use). Now that the real alias
-// router is gone, req.route is only ever set for the compat router's four
-// whitelisted routes (when DD_COMPAT_WUDCARD is enabled) — every other hit
-// falls straight through to the tombstone below without matching a route,
-// so the unmatched fallback is the common case. For those hits the key is the
-// allowlisted first path segment (`/api/containers/*`, never an id) plus a
-// coarse client class (`via homepage`), see legacy-alias-diagnostics.ts, and
-// the first hit per resource and client each hour is logged with the caller's
-// details so the banner has something to point at.
+// The key is bounded (allowlisted first path segment plus a coarse client
+// class, never an id), see legacy-alias-diagnostics.ts.
 function trackLegacyApiAliasUsage(req, res, next) {
   if (req.path === '/v1' || req.path.startsWith('/v1/')) {
     next();
     return;
   }
   res.on('finish', () => {
-    recordLegacyInput('api', buildLegacyApiAliasKey(req));
-    if (!req.route) {
+    if (res.statusCode === 410) {
+      recordLegacyInput('api', buildLegacyApiAliasKey(req));
       logLegacyApiAliasHit(req);
     }
   });
