@@ -97,14 +97,16 @@ export function recordDependentFailures(
     return;
   }
   try {
-    const id =
-      operationId ??
-      (containerId
-        ? updateOperationStore.getInProgressOperationByContainerId(containerId)?.id
-        : undefined);
+    const operation = operationId
+      ? updateOperationStore.getOperationById(operationId)
+      : containerId
+        ? updateOperationStore.getInProgressOperationByContainerId(containerId)
+        : undefined;
+    const id = operationId ?? operation?.id;
     if (id) {
+      const message = `dependents_recreate_failed: ${failures.join('; ')}`;
       updateOperationStore.updateOperation(id, {
-        lastError: `dependents_recreate_failed: ${failures.join('; ')}`,
+        lastError: operation?.lastError ? `${operation.lastError}; ${message}` : message,
       });
     }
   } catch {

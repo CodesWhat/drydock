@@ -277,6 +277,7 @@ describe('Dockercompose Trigger', () => {
     };
 
     mockDockerApi = {
+      listContainers: async () => [],
       modem: {
         socketPath: '/var/run/docker.sock',
       },

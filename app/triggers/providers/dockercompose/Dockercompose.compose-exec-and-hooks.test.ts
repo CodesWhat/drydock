@@ -503,7 +503,7 @@ describe('Dockercompose Trigger', () => {
     const postPullHook = vi.fn().mockImplementation(async () => {
       order.push('postPull');
     });
-    const container = makeContainer({ name: 'nginx' });
+    const container = makeContainer({ name: 'nginx', id: 'deleted-id' });
 
     await trigger.performContainerUpdate(
       {
@@ -526,7 +526,10 @@ describe('Dockercompose Trigger', () => {
 
     expect(order).toEqual(['pull', 'postPull', 'create', 'stop', 'start', 'postStart', 'remove']);
     expect(postPullHook).toHaveBeenCalledTimes(1);
-    expect(postPullHook).toHaveBeenCalledWith('op-compose-order');
+    expect(postPullHook).toHaveBeenCalledWith('op-compose-order', undefined, {
+      currentContainerId: expect.any(String),
+    });
+    expect(postPullHook.mock.calls[0][2].currentContainerId).not.toBe('deleted-id');
   });
 
   test('performContainerUpdate should invoke the scan once without Docker mutation in dry-run mode', async () => {

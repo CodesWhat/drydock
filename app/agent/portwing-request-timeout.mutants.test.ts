@@ -3,7 +3,6 @@ import {
   CAPABILITY_REQUEST_TIMEOUT,
   clampTimeoutHintMs,
   containerStopArgs,
-  containerStopArgsBestEffort,
   controllerTimeoutForHint,
   longRequestTimeoutHintMs,
   TIMEOUT_HINT_HEADER,
@@ -168,14 +167,5 @@ describe('timeout hint helpers', () => {
     expect(containerStopArgs({})).toEqual([]);
     expect(containerStopArgs(null)).toEqual([]);
     expect(containerStopArgs(undefined)).toEqual([]);
-  });
-
-  test('containerStopArgsBestEffort inspects, and sends nothing when inspect fails', async () => {
-    const inspect = vi.fn().mockResolvedValue({ Config: { StopTimeout: 20 } });
-    await expect(containerStopArgsBestEffort({ inspect })).resolves.toEqual([{ t: 20 }]);
-    expect(inspect).toHaveBeenCalledTimes(1);
-    await expect(
-      containerStopArgsBestEffort({ inspect: vi.fn().mockRejectedValue(new Error('gone')) }),
-    ).resolves.toEqual([]);
   });
 });

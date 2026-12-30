@@ -41,7 +41,6 @@ import parseImageName from '../util/parse-image-name.js';
 import { recordAuditEvent } from './audit-events.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
 import {
-  AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
   findDockerTriggerForContainer,
   isAgentLifecycleUnsupported,
   NO_DOCKER_TRIGGER_FOUND_ERROR,
@@ -259,7 +258,11 @@ async function rollbackContainer(req: Request, res: Response) {
   }
 
   if (isAgentLifecycleUnsupported(container)) {
-    sendErrorResponse(res, 501, AGENT_LIFECYCLE_UNSUPPORTED_ERROR);
+    sendErrorResponse(
+      res,
+      501,
+      `Manual rollback is not supported over this container's agent connection (${container.agent}). The agent must advertise controller Docker transport.`,
+    );
     return;
   }
 
@@ -299,6 +302,7 @@ async function rollbackContainer(req: Request, res: Response) {
 
   const latestBackup = backup;
   let operationId: string | undefined;
+  let sharerFailures: string[] | undefined;
 
   try {
     const watcher = trigger.getWatcher(container);
@@ -454,7 +458,7 @@ async function rollbackContainer(req: Request, res: Response) {
         );
         // Whatever the trigger did, what the monitor watched has been replaced.
         cancelMonitor();
-        const sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
+        sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,
           currentContainerSpec.Id,
           container.name,
@@ -489,7 +493,9 @@ async function rollbackContainer(req: Request, res: Response) {
     });
 
     res.status(200).json({
-      message: 'Container rolled back successfully',
+      message: sharerFailures?.length
+        ? `Container rolled back successfully. ${sharerFailures.join('; ')}`
+        : 'Container rolled back successfully',
       backup: latestBackup,
     });
   } catch (e: unknown) {

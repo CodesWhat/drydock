@@ -134,7 +134,7 @@ describe('a compose update that would kill a Drydock', () => {
     acceptOperation(container, 'op-nginx');
 
     await expect(trigger.trigger(container, { operationId: 'op-nginx' })).rejects.toThrow(
-      "nginx can't be updated by Drydock because drydock shares its PID namespace",
+      "nginx can't be stopped or replaced by Drydock because drydock shares its PID namespace",
     );
 
     expect(helpers.writeComposeFileSpy).not.toHaveBeenCalled();

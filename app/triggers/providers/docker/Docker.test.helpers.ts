@@ -190,6 +190,7 @@ function createDefaultRegistryState() {
         getId: () => 'docker.test',
         watch: () => Promise.resolve(),
         dockerApi: {
+          listContainers: async () => [],
           getContainer: (id) => {
             if (id === '123456789') {
               return Promise.resolve({

@@ -180,8 +180,8 @@ describe('getDrydockPidNamespaceRefusal', () => {
     );
 
     expect(refusal?.message).toBe(
-      "db can't be updated by Drydock because drydock shares its PID namespace and would be killed. " +
-        'Update it by hand, or remove pid: container:... from Drydock.',
+      "db can't be stopped or replaced by Drydock because drydock shares its PID namespace and would be killed. " +
+        'Do it by hand, or remove pid: container:... from Drydock.',
     );
   });
 
@@ -191,6 +191,46 @@ describe('getDrydockPidNamespaceRefusal', () => {
     await expect(
       getDrydockPidNamespaceRefusal(listingApi([db, middle, drydock(middle)]), '/db', createLog()),
     ).resolves.toBeDefined();
+  });
+
+  test.each(['NetworkMode', 'IpcMode', 'VolumesFrom'])(
+    'protects Drydock when its PID owner joins another container through %s',
+    async (mode) => {
+      const reference = mode === 'VolumesFrom' ? [db.Id] : BORROWED;
+      const middle = spec('middle', 'b', { HostConfig: { [mode]: reference } });
+
+      await expect(
+        getDrydockPidNamespaceRefusal(listingApi([db, middle, drydock(middle)]), 'db', createLog()),
+      ).resolves.toMatchObject({ message: expect.stringContaining('middle') });
+    },
+  );
+
+  test.each([
+    ['owner', 'NetworkMode', false],
+    ['namespace-sharers', 'NetworkMode', true],
+    ['namespace-sharers', 'VolumesFrom', false],
+  ] as const)(
+    'only checks what stopping the %s reaches through %s',
+    async (stops, mode, refused) => {
+      const reference = mode === 'VolumesFrom' ? [db.Id] : BORROWED;
+      const middle = spec('middle', 'b', { HostConfig: { [mode]: reference } });
+      const refusal = await getDrydockPidNamespaceRefusal(
+        listingApi([db, middle, drydock(middle)]),
+        'db',
+        createLog(),
+        { stops },
+      );
+
+      expect(refusal !== undefined).toBe(refused);
+    },
+  );
+
+  test('refuses to stop only the owner when Drydock is in its PID namespace', async () => {
+    await expect(
+      getDrydockPidNamespaceRefusal(listingApi([db, drydock(db)]), 'db', createLog(), {
+        stops: 'owner',
+      }),
+    ).resolves.toBeInstanceOf(DrydockPidNamespaceError);
   });
 
   test('recognises a renamed Drydock by what its image sets', async () => {

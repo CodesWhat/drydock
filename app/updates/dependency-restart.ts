@@ -1,4 +1,3 @@
-import { containerStopArgsBestEffort } from '../agent/portwing-request-timeout.js';
 import { recordAuditEvent } from '../api/audit-events.js';
 import {
   AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
@@ -12,6 +11,7 @@ import type { Container } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
+import { type LifecycleDockerApi, runContainerLifecycleAction } from './container-lifecycle.js';
 
 /**
  * Dependency-chain restart primitive (`dd.depends_on.action=restart`, v1.7
@@ -26,17 +26,6 @@ import { getErrorMessage } from '../util/error.js';
 
 const log = logger.child({ component: 'updates.dependency-restart' });
 
-type DockerContainerHandle = {
-  restart: (options?: { t: number }) => Promise<void>;
-  inspect: () => Promise<{ State?: { Status?: string } }>;
-};
-
-type DockerWatcher = {
-  dockerApi: {
-    getContainer: (id: string) => DockerContainerHandle;
-  };
-};
-
 export async function restartDependentContainer(container: Container): Promise<void> {
   if (isAgentLifecycleUnsupported(container)) {
     throw new Error(AGENT_LIFECYCLE_UNSUPPORTED_ERROR);
@@ -47,9 +36,14 @@ export async function restartDependentContainer(container: Container): Promise<v
     throw new Error(NO_DOCKER_TRIGGER_FOUND_ERROR);
   }
 
-  const watcher = trigger.getWatcher(container) as DockerWatcher;
-  const dockerContainer = watcher.dockerApi.getContainer(container.id);
-  await dockerContainer.restart(...(await containerStopArgsBestEffort(dockerContainer)));
+  const { dockerApi } = trigger.getWatcher(container) as { dockerApi: LifecycleDockerApi };
+  const { handle: dockerContainer, details } = await runContainerLifecycleAction(
+    trigger,
+    dockerApi,
+    container,
+    'restart',
+    log,
+  );
 
   // Best-effort store refresh, mirroring the /:id/restart handler — never let a
   // status-sync hiccup fail the restart itself, the dispatcher only cares
@@ -73,6 +67,7 @@ export async function restartDependentContainer(container: Container): Promise<v
     action: 'container-restart',
     container,
     status: 'success',
+    details,
   });
   log.info(
     `Restarted ${sanitizeLogParam(container.name)} as a dependency-chain action (dd.depends_on.action=restart)`,

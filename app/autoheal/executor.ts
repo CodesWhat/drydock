@@ -23,7 +23,6 @@
  * agent's controller-side Docker transport. An agent that doesn't advertise that
  * transport can't be restarted from here and is skipped.
  */
-import { containerStopArgsBestEffort } from '../agent/portwing-request-timeout.js';
 import { recordAuditEvent } from '../api/audit-events.js';
 import {
   AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
@@ -50,6 +49,10 @@ import {
   getActiveOperationByContainerIdentity,
 } from '../store/update-operation.js';
 import { isRollbackMonitorActive } from '../triggers/providers/docker/rollback-monitor-registry.js';
+import {
+  type LifecycleDockerApi,
+  runContainerLifecycleAction,
+} from '../updates/container-lifecycle.js';
 import { getErrorMessage } from '../util/error.js';
 import { type AutohealPolicy, resolveAutohealPolicy } from './policy.js';
 
@@ -96,17 +99,6 @@ interface Episode {
   /** The give-up has been announced; stay quiet until the container is healthy. */
   gaveUp: boolean;
 }
-
-type DockerContainerHandle = {
-  restart: (options?: { t: number }) => Promise<void>;
-  inspect: () => Promise<unknown>;
-};
-
-type DockerWatcher = {
-  dockerApi: {
-    getContainer: (id: string) => DockerContainerHandle;
-  };
-};
 
 const episodes = new Map<string, Episode>();
 // Containers with a restart running, by episode key. Outlives an episode closed
@@ -212,15 +204,20 @@ function reserveRestartSlot(): boolean {
   return true;
 }
 
-async function restartThroughDocker(container: Container): Promise<void> {
+async function restartThroughDocker(container: Container): Promise<string | undefined> {
   const trigger = findDockerTriggerForContainer(registry.getState().trigger, container);
   if (!trigger) {
     throw new Error(NO_DOCKER_TRIGGER_FOUND_ERROR);
   }
-  const { dockerApi } = trigger.getWatcher(container) as unknown as DockerWatcher;
-  const handle = dockerApi.getContainer(container.id);
-  // The container's own stop timeout, so a slow stop isn't cut off at the default.
-  await handle.restart(...(await containerStopArgsBestEffort(handle)));
+  const { dockerApi } = trigger.getWatcher(container) as { dockerApi: LifecycleDockerApi };
+  const { details } = await runContainerLifecycleAction(
+    trigger,
+    dockerApi,
+    container,
+    'restart',
+    log,
+  );
+  return details;
 }
 
 /** Run a side effect of a restart or give-up; one failing must not stop the others. */
@@ -266,11 +263,12 @@ async function restart(episode: Episode, container: Container): Promise<void> {
   episode.lastRestartAt = Date.now();
   const attempt = episode.attempts;
   let failure: string | undefined;
+  let details: string | undefined;
   log.info(
     `Auto-heal restarting unhealthy container ${sanitizeLogParam(container.name)} (attempt ${attempt})`,
   );
   try {
-    await restartThroughDocker(container);
+    details = await restartThroughDocker(container);
   } catch (error: unknown) {
     failure = getErrorMessage(error);
     log.warn(
@@ -288,7 +286,7 @@ async function restart(episode: Episode, container: Container): Promise<void> {
       container,
       status: success ? 'success' : 'error',
       details: success
-        ? `Auto-heal restart ${attempt} of an unhealthy container`
+        ? `Auto-heal restart ${attempt} of an unhealthy container${details ? `. ${details}` : ''}`
         : `Auto-heal restart ${attempt} failed: ${failure}`,
     }),
   );

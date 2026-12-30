@@ -5771,6 +5771,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         `Cannot verify which image ${container.name} is recreated from because ${newImage} was not resolved to a local image ID`,
       );
     }
+    const currentId = currentContainerSpec.Id;
+    const hookOptions =
+      currentId && container.id && currentId !== container.id
+        ? { currentContainerId: currentId }
+        : undefined;
     if (securityGateUnboundWarn) {
       // Compose-file-once already recorded this service's skipped scan in its
       // preflight, so recording it again here would add one audit row per
@@ -5783,12 +5788,15 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         // carries the deferred pre-update hook and prune/backup step, which
         // still have to run before the replacement.
         await postPullHook(getRequestedOperationId(container, runtimeContext) ?? '', undefined, {
+          ...hookOptions,
           skipSecurityGate: true,
         });
       }
     } else if (postPullHook) {
       const operationId = getRequestedOperationId(container, runtimeContext) ?? '';
-      if (imageIdentity) {
+      if (hookOptions) {
+        await postPullHook(operationId, imageIdentity, hookOptions);
+      } else if (imageIdentity) {
         await postPullHook(operationId, imageIdentity);
       } else {
         await postPullHook(operationId);

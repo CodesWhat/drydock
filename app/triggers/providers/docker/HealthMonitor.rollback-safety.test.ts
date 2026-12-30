@@ -30,6 +30,7 @@ vi.mock('../../../store/update-operation.js', () => ({
     operations.push(saved);
     return saved;
   }),
+  getOperationById: vi.fn(),
   markOperationTerminal: vi.fn((id: string, patch: Record<string, unknown>) => {
     const operation = operations.find((candidate) => candidate.id === id);
     Object.assign(operation ?? {}, patch, { completedAt: new Date().toISOString() });
@@ -121,6 +122,7 @@ function createDockerApi(
     start,
   });
   const dockerApi = {
+    listContainers: async () => [],
     getContainer: vi.fn((idOrName: string) => {
       if (idOrName === 'web' || idOrName === 'replacement-1') {
         return state.created && state.current.removed

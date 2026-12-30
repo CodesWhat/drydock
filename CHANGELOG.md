@@ -14,6 +14,15 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Manual rollbacks through a compatible agent recreate namespace and volume sharers and report follow-up failures. Rollback errors name agents that lack the required transport.
+- Manual, dependency and auto-heal restarts follow a stale container ID to a replacement recorded by Drydock on the same watcher.
+- Compose pre-update hooks receive the current container ID after Drydock recreates a sharer.
+- Sharer failures during rollback preserve the earlier operation error.
+- Separate sharer chains wait for their own liveness checks in parallel.
+- Updates, rollbacks, stops and restarts refuse actions that would kill Drydock through a direct or indirect shared PID namespace.
+- Auto-rollback does not count a restart that rejoins a restarted namespace owner as a failure of the new version.
+- PID sharers stopped by the operator before their immediate owner is stopped stay stopped.
+- Manual, dependency and auto-heal restarts bring running namespace sharers back in dependency order. Stop names the affected sharers without restarting them.
 - New dashboards give the GPUs card a full row and size it to fit its content.
 - Manual updates prefer a compatible `AUTO=false` action named in `dd.action.include`. Manual actions omitted from the label remain available. Without a matching preference, standalone containers use Docker before a configured Compose file fallback.
 - Docker and Docker Compose keep the previous container until the replacement has been seen running, and use the existing rollback path if inspection fails after retries.

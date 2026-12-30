@@ -1277,6 +1277,76 @@ describe('a chain of sharers, and sharers stopped during the update', () => {
     off: sharer('off', { PidMode: 'container:net' }, killed),
   });
 
+  test.each(['recreate', 'restart'])(
+    'preserves a user stop after listing a dynamic PID sharer on %s',
+    async (action) => {
+      const needsRestart = action === 'restart';
+      const api = createSharerApi({
+        [needsRestart ? OLD_ID : NEW_ID]: needsRestart
+          ? oldOwner({ State: { Running: true, StartedAt: AFTER } })
+          : owner,
+        net: sharer('net', { NetworkMode: borrowed }),
+        pid: sharer('pid', { PidMode: 'container:net' }),
+      });
+      const original = api.getContainer.getMockImplementation()!;
+      let sawPid = false;
+      api.getContainer.mockImplementation((id: string) => {
+        const handle = original(id);
+        if (id !== 'pid') return handle;
+        return {
+          ...handle,
+          inspect: vi.fn(async () => {
+            const snapshot = await handle.inspect();
+            if (!sawPid) {
+              sawPid = true;
+              // The first read returned running. The user stopped it before its owner.
+              stopOwner(api, 'pid');
+            }
+            return snapshot;
+          }),
+        };
+      });
+      if (needsRestart) {
+        await rejoin(api);
+        expect(api.restarted).toEqual(['net']);
+      } else {
+        const recreate = createStartingRecreate(api);
+        await follow(api, recreate);
+        expect(startFlags(recreate)).toEqual({ net: false, pid: false });
+      }
+    },
+  );
+
+  test('names a PID sharer whose running state cannot be refreshed before its owner stops', async () => {
+    const api = createSharerApi({
+      [NEW_ID]: owner,
+      net: sharer('net', { NetworkMode: borrowed }),
+      pid: sharer('pid', { PidMode: 'container:net' }),
+    });
+    const original = api.getContainer.getMockImplementation()!;
+    const readPid = vi
+      .fn()
+      .mockImplementationOnce(() => original('pid').inspect())
+      .mockRejectedValueOnce(new Error('daemon unavailable'))
+      .mockRejectedValueOnce(new Error('daemon unavailable'))
+      .mockImplementation(() => original('pid').inspect());
+    api.getContainer.mockImplementation((id) =>
+      id === 'pid' ? { inspect: readPid } : original(id),
+    );
+    const recreate = createStartingRecreate(api);
+    recreate.mockImplementationOnce(async (spec, hostConfig) => {
+      stopOwner(api, 'pid');
+      return createStartingRecreate(api)(spec, hostConfig);
+    });
+
+    const result = await follow(api, recreate);
+
+    expect(result.failures).toContain(
+      'Unable to check whether pid was still running before its PID owner stopped (daemon unavailable)',
+    );
+    expect(startFlags(recreate)).toEqual({ net: false, pid: false });
+  });
+
   test('starts again what shared the PID namespace of a borrower it recreates', async () => {
     const api = createSharerApi(mixed());
     const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
@@ -1562,6 +1632,25 @@ describe('sharers watched after they are started', () => {
     expect(startFlags(recreate)).toEqual({ net: false, deep: false });
     expect(recreate.mock.calls[1][0].State).toMatchObject({ Running: false });
   });
+
+  test.each(['recreate', 'restart'])(
+    'does not serialize independent grace periods on %s',
+    async (action) => {
+      const api = createSharerApi({
+        [action === 'recreate' ? NEW_ID : OLD_ID]: action === 'recreate' ? owner : restartedOwner,
+        a: sharer('a', { NetworkMode: borrowed }),
+        aLeaf: sharer('aLeaf', { NetworkMode: 'container:a' }),
+        b: sharer('b', { NetworkMode: borrowed }),
+        bLeaf: sharer('bLeaf', { NetworkMode: 'container:b' }),
+      });
+      const recreate = createStartingRecreate(api);
+      const run = action === 'recreate' ? watch(api, recreate) : rewatch(api);
+
+      expect(await settle<unknown>(run, 2000)).toEqual(
+        action === 'recreate' ? { failures: [], unchecked: [] } : [],
+      );
+    },
+  );
 
   test('reads again the sharers that are reached after a wait', async () => {
     const api = createSharerApi({

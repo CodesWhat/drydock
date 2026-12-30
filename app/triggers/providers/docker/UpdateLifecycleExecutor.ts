@@ -77,6 +77,7 @@ type UpdateLifecycleContext = {
  */
 export type PostPullHookOptions = {
   skipSecurityGate?: boolean;
+  currentContainerId?: string;
 };
 
 export interface SelfUpdateLifecycleResult {
@@ -492,7 +493,10 @@ class UpdateLifecycleExecutor {
           });
         }
         if (deferPreRuntimeUpdateLifecycle) {
-          await this.hooks.runPreUpdateHook(container, hookConfig, containerLogger);
+          const hookContainer = options?.currentContainerId
+            ? { ...container, id: options.currentContainerId }
+            : container;
+          await this.hooks.runPreUpdateHook(hookContainer, hookConfig, containerLogger);
           await this.runtimeUpdate.runPreRuntimeUpdateLifecycle(
             context,
             container,

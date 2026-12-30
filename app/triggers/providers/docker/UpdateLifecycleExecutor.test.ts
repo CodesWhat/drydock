@@ -933,35 +933,51 @@ describe('UpdateLifecycleExecutor', () => {
     expect(scanAndGatePostPull).toHaveBeenCalledTimes(1);
   });
 
-  test('a deferred pre-runtime lifecycle still runs when the post-pull gate is skipped', async () => {
-    const harness = createHarness({
-      createTriggerContext: vi.fn().mockResolvedValue(
-        createContext({
-          newImage: 'ghcr.io/acme/web:1.1.0',
-          deferSignatureVerification: true,
-          deferPreRuntimeUpdateLifecycle: true,
-        }),
-      ),
-      performContainerUpdate: vi
-        .fn()
-        .mockImplementation(
-          async (_context, _container, _logger, _runtimeContext, postPullHook) => {
-            // What the caller does when the pulled image could not be bound to a
-            // digest and the availability policy is warn: no gate, but the rest
-            // of the deferred lifecycle still has to run.
-            await postPullHook?.('op-123', undefined, { skipSecurityGate: true });
-            return true;
-          },
+  test.each([undefined, 'new-id'])(
+    'runs the deferred pre-update hook with the current ID %s',
+    async (currentContainerId) => {
+      const harness = createHarness({
+        createTriggerContext: vi.fn().mockResolvedValue(
+          createContext({
+            newImage: 'ghcr.io/acme/web:1.1.0',
+            deferSignatureVerification: true,
+            deferPreRuntimeUpdateLifecycle: true,
+          }),
         ),
-    });
+        performContainerUpdate: vi
+          .fn()
+          .mockImplementation(
+            async (_context, _container, _logger, _runtimeContext, postPullHook) => {
+              // What the caller does when the pulled image could not be bound to a
+              // digest and the availability policy is warn: no gate, but the rest
+              // of the deferred lifecycle still has to run.
+              await postPullHook?.('op-123', undefined, {
+                skipSecurityGate: true,
+                currentContainerId,
+              });
+              return true;
+            },
+          ),
+      });
 
-    await harness.executor.run(createContainer());
+      const container = createContainer();
+      await harness.executor.run(container);
 
-    expect(harness.verifySignaturePreUpdate).not.toHaveBeenCalled();
-    expect(harness.scanAndGatePostPull).not.toHaveBeenCalled();
-    expect(harness.runPreUpdateHook).toHaveBeenCalledTimes(1);
-    expect(harness.runPreRuntimeUpdateLifecycle).toHaveBeenCalledTimes(1);
-  });
+      expect(harness.verifySignaturePreUpdate).not.toHaveBeenCalled();
+      expect(harness.scanAndGatePostPull).not.toHaveBeenCalled();
+      expect(harness.runPreUpdateHook).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: currentContainerId ?? container.id }),
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(harness.runPreRuntimeUpdateLifecycle).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        container,
+        expect.anything(),
+        undefined,
+      );
+    },
+  );
 
   test('fails a deferred update whose runtime override never invokes the post-pull hook', async () => {
     const harness = createHarness({

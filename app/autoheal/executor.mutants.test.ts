@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   recordAuditEvent: vi.fn(),
   findDockerTriggerForContainer: vi.fn(),
   isAgentLifecycleUnsupported: vi.fn(),
-  containerStopArgsBestEffort: vi.fn(),
   getAutohealDefaults: vi.fn(),
   getServerConfiguration: vi.fn(),
   getState: vi.fn(),
@@ -58,9 +57,6 @@ vi.mock('../api/docker-trigger.js', () => ({
   NO_DOCKER_TRIGGER_FOUND_ERROR: 'No docker trigger found for this container',
   findDockerTriggerForContainer: mocks.findDockerTriggerForContainer,
   isAgentLifecycleUnsupported: mocks.isAgentLifecycleUnsupported,
-}));
-vi.mock('../agent/portwing-request-timeout.js', () => ({
-  containerStopArgsBestEffort: mocks.containerStopArgsBestEffort,
 }));
 vi.mock('../configuration/index.js', () => ({
   getAutohealDefaults: mocks.getAutohealDefaults,
@@ -147,7 +143,6 @@ beforeEach(() => {
   mocks.isRollbackMonitorActive.mockReset().mockReturnValue(false);
   mocks.recordAuditEvent.mockReset();
   mocks.isAgentLifecycleUnsupported.mockReset().mockReturnValue(false);
-  mocks.containerStopArgsBestEffort.mockReset().mockResolvedValue([{ t: 10 }]);
   mocks.getAutohealDefaults.mockReset().mockReturnValue({
     enabled: false,
     delayMs: 30_000,
@@ -156,11 +151,14 @@ beforeEach(() => {
   });
   mocks.getServerConfiguration.mockReset().mockReturnValue({ feature: { containeractions: true } });
   mocks.restart.mockReset().mockResolvedValue(undefined);
-  const handle = { restart: mocks.restart, inspect: vi.fn() };
+  const handle = {
+    restart: mocks.restart,
+    inspect: vi.fn().mockResolvedValue({ Config: { StopTimeout: 10 } }),
+  };
   mocks.getDockerContainer.mockReset().mockReturnValue(handle);
-  mocks.getWatcher
-    .mockReset()
-    .mockReturnValue({ dockerApi: { getContainer: mocks.getDockerContainer } });
+  mocks.getWatcher.mockReset().mockReturnValue({
+    dockerApi: { listContainers: async () => [], getContainer: mocks.getDockerContainer },
+  });
   mocks.findDockerTriggerForContainer.mockReset().mockReturnValue({ getWatcher: mocks.getWatcher });
   mocks.getState.mockReset().mockReturnValue({ trigger: { 'docker.local': {} } });
 

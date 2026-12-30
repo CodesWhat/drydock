@@ -186,6 +186,7 @@ vi.mock('../../../registry', () => ({
       getId: () => 'docker.test',
       watch: () => Promise.resolve(),
       dockerApi: {
+        listContainers: async () => [],
         getContainer: (id) => {
           if (id === '123456789') {
             return Promise.resolve({
@@ -1687,6 +1688,7 @@ test('trigger should not throw when all is ok', async () => {
     docker.trigger({
       watcher: 'test',
       id: '123456789',
+      name: 'container-name',
       Name: '/container-name',
       image: {
         name: 'test/test',

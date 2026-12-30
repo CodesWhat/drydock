@@ -1,6 +1,5 @@
 import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
-import { containerStopArgsBestEffort } from '../agent/portwing-request-timeout.js';
 import { getServerConfiguration } from '../configuration/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
@@ -9,6 +8,11 @@ import type { Container } from '../model/container.js';
 import { getContainerActionsCounter } from '../prometheus/container-actions.js';
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
+import { DrydockPidNamespaceError } from '../triggers/providers/docker/SharedNamespaceDependents.js';
+import {
+  type LifecycleDockerApi,
+  runContainerLifecycleAction,
+} from '../updates/container-lifecycle.js';
 import {
   type RejectedContainerUpdateRequest,
   requestContainerUpdates,
@@ -55,15 +59,11 @@ type ContainerAuditAction = Extract<
 
 type DockerContainerHandle = {
   start: () => Promise<void>;
-  stop: (options?: { t: number }) => Promise<void>;
-  restart: (options?: { t: number }) => Promise<void>;
   inspect: () => Promise<{ State?: { Status?: string } }>;
 };
 
 type DockerWatcher = {
-  dockerApi: {
-    getContainer: (id: string) => DockerContainerHandle;
-  };
+  dockerApi: LifecycleDockerApi;
 };
 
 type BulkUpdateResponseItem = {
@@ -142,19 +142,27 @@ async function executeAction(
     return;
   }
 
-  let dockerContainer: DockerContainerHandle;
+  let dockerContainer: Pick<DockerContainerHandle, 'inspect'>;
+  let details: string | undefined;
   try {
     const watcher = trigger.getWatcher(container) as DockerWatcher;
     const { dockerApi } = watcher;
-    dockerContainer = dockerApi.getContainer(container.id);
     if (method === 'start') {
-      await dockerContainer.start();
+      const handle = dockerApi.getContainer(container.id);
+      await handle.start();
+      dockerContainer = handle;
     } else {
-      // Send the container's own stop timeout so a slow stop isn't cut off at
-      // the agent's 30 s default (the hint is derived from `t`).
-      await dockerContainer[method](...(await containerStopArgsBestEffort(dockerContainer)));
+      const result = await runContainerLifecycleAction(trigger, dockerApi, container, method, log);
+      dockerContainer = result.handle;
+      details = result.details;
     }
   } catch (e: unknown) {
+    if (e instanceof DrydockPidNamespaceError) {
+      recordAuditEvent({ action, container, status: 'error', details: e.message });
+      sendErrorResponse(res, 409, e.message);
+      getContainerActionsCounter()?.inc({ action });
+      return;
+    }
     handleContainerActionError({
       error: e,
       action,
@@ -196,11 +204,12 @@ async function executeAction(
     action,
     container,
     status: 'success',
+    ...(details ? { details } : {}),
   });
   getContainerActionsCounter()?.inc({ action });
 
   res.status(200).json({
-    message: ACTION_MESSAGES[method],
+    message: details ? `${ACTION_MESSAGES[method]}. ${details}` : ACTION_MESSAGES[method],
     result: toApiContainer(responseContainer),
   });
 }

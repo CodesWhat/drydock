@@ -16,6 +16,7 @@ const controllerMocks = vi.hoisted(() => {
     inspectContainer: vi.fn(),
     stopAndRemoveContainer: vi.fn(),
     recreateContainer: vi.fn(),
+    recreateSharedNamespaceDependents: vi.fn(),
     reconcileInProgressContainerUpdateOperation: vi.fn(),
     deregister: vi.fn().mockResolvedValue(undefined),
   };
@@ -327,6 +328,18 @@ describe('AgentTrigger', () => {
       'nginx:1.26',
       container,
       log,
+    );
+    controllerMocks.delegate.recreateSharedNamespaceDependents.mockResolvedValue(['vpn failed']);
+    const followUp = { container, restored: true };
+    await expect(
+      trigger.recreateSharedNamespaceDependents(dockerApi, 'runtime-c1', 'web', log, followUp),
+    ).resolves.toEqual(['vpn failed']);
+    expect(controllerMocks.delegate.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
+      dockerApi,
+      'runtime-c1',
+      'web',
+      log,
+      followUp,
     );
     await expect(
       trigger.reconcileInProgressContainerUpdateOperation(dockerApi, container, log),

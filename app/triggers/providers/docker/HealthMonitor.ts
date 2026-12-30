@@ -133,6 +133,7 @@ interface HealthMonitorOptions {
    */
   mode?: MonitorMode;
   baselineRestartCount?: number;
+  baselineStartedAt?: string;
   /**
    * Whether the container was running before the update. A rollback restores
    * that state: the container the monitor sees at failure time is usually dead
@@ -224,6 +225,7 @@ interface HealthPollContext {
   onUnhealthy: (failureReason: string) => Promise<void>;
   mode: MonitorMode;
   baselineRestartCount: number;
+  lastStartedAt?: number;
   ownerOutageLogged?: boolean;
   log: LoggerLike;
 }
@@ -701,9 +703,10 @@ async function isOwnFailure(
   context: HealthPollContext,
   inspection: unknown,
   failure: string,
+  previousStart?: number,
 ): Promise<boolean> {
   const { containerId } = context;
-  const outage = await findNamespaceOwnerOutage(context.dockerApi, inspection);
+  const outage = await findNamespaceOwnerOutage(context.dockerApi, inspection, previousStart);
   if (context.containerId !== containerId) {
     return false;
   }
@@ -743,17 +746,33 @@ async function inspectLivenessAndHandle(context: HealthPollContext): Promise<voi
   }
   context.outcome.lastInspectError = undefined;
   context.outcome.ownerOutage = undefined;
-  const failure = getLivenessFailure(inspection, context.baselineRestartCount);
-  if (!failure || notNow()) {
+  if (notNow()) {
     return;
   }
-  const own = await isOwnFailure(context, inspection, failure);
+  const record = asUnknownRecord(inspection);
+  const state = asUnknownRecord(record?.State);
+  const startedAt = Date.parse(String(state?.StartedAt));
+  const restartCount = record?.RestartCount;
+  const failure = getLivenessFailure(inspection, context.baselineRestartCount);
+  if (!failure) {
+    context.lastStartedAt = startedAt;
+    return;
+  }
+  // A restart policy can rejoin the owner's new namespace between two polls.
+  const previousStart =
+    state?.Running === true &&
+    state.OOMKilled !== true &&
+    restartCount === context.baselineRestartCount + 1 &&
+    startedAt > (context.lastStartedAt ?? Number.POSITIVE_INFINITY)
+      ? context.lastStartedAt
+      : undefined;
+  const own = await isOwnFailure(context, inspection, failure, previousStart);
   if (context.containerId !== containerId || notNow()) {
     return;
   }
+  context.lastStartedAt = startedAt;
   if (!own) {
     // A restart that came with the owner's isn't counted against this version later.
-    const restartCount = asUnknownRecord(inspection)?.RestartCount;
     if (typeof restartCount === 'number') {
       context.baselineRestartCount = restartCount;
     }
@@ -882,6 +901,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     interval,
     mode = 'health',
     baselineRestartCount = 0,
+    baselineStartedAt,
     wasRunning = true,
     triggerInstance: triggerInstanceOption,
     log: logOption,
@@ -943,6 +963,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     },
     mode,
     baselineRestartCount,
+    lastStartedAt: Date.parse(String(baselineStartedAt)),
     log,
   };
   const checkHealth = createPollHandler(context);
@@ -952,6 +973,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     if (previousId !== context.containerId || Date.now() >= expiresAt) return;
     context.containerId = newId;
     context.baselineRestartCount = 0;
+    context.lastStartedAt = undefined;
     context.ownerOutageLogged = false;
     outcome.lastInspectError = undefined;
     outcome.lastHealthStatus = undefined;

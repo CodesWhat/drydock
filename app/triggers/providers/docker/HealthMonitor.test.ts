@@ -50,6 +50,7 @@ function createMockLog() {
 // which is what the older mocks and the agent proxies look like.
 function createMockDockerApi(inspectResult, imageInspect?) {
   const dockerApi: Record<string, unknown> = {
+    listContainers: async () => [],
     getContainer: vi.fn().mockReturnValue({
       inspect: vi.fn().mockResolvedValue(inspectResult),
     }),
@@ -295,7 +296,10 @@ describe('HealthMonitor', () => {
     var inspect = vi.fn().mockRejectedValue(new Error('connection refused'));
 
     startHealthMonitor({
-      dockerApi: { getContainer: vi.fn().mockReturnValue({ inspect }) },
+      dockerApi: {
+        listContainers: async () => [],
+        getContainer: vi.fn().mockReturnValue({ inspect }),
+      },
       container: createMonitoredContainer(),
       containerId: 'container-123',
       containerName: 'test-container',
@@ -332,6 +336,7 @@ describe('HealthMonitor', () => {
     // First poll: healthy, second poll: unhealthy
     var pollCount = 0;
     var dockerApi = {
+      listContainers: async () => [],
       getContainer: vi.fn().mockReturnValue({
         inspect: vi.fn().mockImplementation(async () => {
           pollCount++;
@@ -431,7 +436,11 @@ describe('HealthMonitor', () => {
       'container-123',
       'test-container',
       log,
-      { container: expect.objectContaining({ id: 'container-123' }), restored: true },
+      {
+        container: expect.objectContaining({ id: 'container-123' }),
+        record: expect.objectContaining({ sharers: expect.any(Map) }),
+        restored: true,
+      },
     );
 
     abortController.abort();
@@ -1018,6 +1027,7 @@ describe('HealthMonitor', () => {
   test('should handle inspect error gracefully during health check', async () => {
     var log = createMockLog();
     var dockerApi = {
+      listContainers: async () => [],
       getContainer: vi.fn().mockReturnValue({
         inspect: vi.fn().mockRejectedValue(new Error('connection refused')),
       }),
@@ -1752,6 +1762,7 @@ describe('HealthMonitor', () => {
 
     // First inspect hangs until we resolve it; second resolves immediately
     const dockerApi = {
+      listContainers: async () => [],
       getContainer: vi.fn().mockReturnValue({
         inspect: vi.fn().mockImplementation(() => {
           inspectCallCount++;
@@ -1821,7 +1832,10 @@ describe('HealthMonitor', () => {
         inspect.mockResolvedValueOnce(result);
       }
       inspect.mockResolvedValue(inspectResults[inspectResults.length - 1]);
-      const dockerApi = { getContainer: vi.fn().mockReturnValue({ inspect }) };
+      const dockerApi = {
+        listContainers: async () => [],
+        getContainer: vi.fn().mockReturnValue({ inspect }),
+      };
       mockGetBackupsByName.mockReturnValue([backup]);
       const abortController = startHealthMonitor({
         dockerApi,
@@ -1884,6 +1898,55 @@ describe('HealthMonitor', () => {
       abortController.abort();
     });
 
+    test.each([false, true])(
+      'ignores a restart that rejoins a restarted owner (before first poll: %s)',
+      async (beforeFirstPoll) => {
+        const ownerBefore = '2026-01-01T00:00:00Z';
+        const sharerBefore = '2026-01-01T00:00:01Z';
+        const ownerAfter = '2026-01-01T00:00:10Z';
+        const sharerAfter = '2026-01-01T00:00:11Z';
+        const ownerInspect = vi.fn().mockResolvedValue({
+          Name: '/vpn',
+          State: { Running: true, StartedAt: ownerBefore },
+        });
+        const sharerInspect = vi.fn();
+        const hostConfig = { PidMode: 'container:vpn' };
+        const reportSharer = (RestartCount: number, StartedAt: string) =>
+          sharerInspect.mockResolvedValue({
+            HostConfig: hostConfig,
+            RestartCount,
+            State: { Running: true, StartedAt },
+          });
+        reportSharer(0, sharerBefore);
+        const dockerApi = {
+          listContainers: async () => [],
+          getContainer: vi.fn((id: string) => ({
+            inspect: id === 'vpn' ? ownerInspect : sharerInspect,
+          })),
+        };
+        const { triggerInstance, abortController } = startLiveness([], {
+          dockerApi,
+          ...(beforeFirstPoll ? { baselineStartedAt: sharerBefore } : {}),
+        });
+
+        if (!beforeFirstPoll) {
+          await vi.advanceTimersByTimeAsync(10_000);
+        }
+        ownerInspect.mockResolvedValue({
+          Name: '/vpn',
+          State: { Running: true, StartedAt: ownerAfter },
+        });
+        reportSharer(1, sharerAfter);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(triggerInstance.recreateContainer).not.toHaveBeenCalled();
+
+        reportSharer(2, '2026-01-01T00:00:12Z');
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(triggerInstance.recreateContainer).toHaveBeenCalledTimes(1);
+        abortController.abort();
+      },
+    );
+
     test('rolls back when the container was OOM-killed', async () => {
       const { log, triggerInstance, abortController } = startLiveness([
         { RestartCount: 0, State: { Running: true, OOMKilled: true } },
@@ -1917,7 +1980,10 @@ describe('HealthMonitor', () => {
       const triggerInstance = createMockTriggerInstance();
       mockGetBackupsByName.mockReturnValue([backup]);
       startHealthMonitor({
-        dockerApi: { getContainer: vi.fn().mockReturnValue({ inspect }) },
+        dockerApi: {
+          listContainers: async () => [],
+          getContainer: vi.fn().mockReturnValue({ inspect }),
+        },
         container: createMonitoredContainer(),
         containerId: 'container-123',
         containerName: 'test-container',
@@ -1962,7 +2028,10 @@ describe('HealthMonitor', () => {
       const triggerInstance = createMockTriggerInstance();
       mockGetBackupsByName.mockReturnValue([backup]);
       const abortController = startHealthMonitor({
-        dockerApi: { getContainer: vi.fn().mockReturnValue({ inspect }) },
+        dockerApi: {
+          listContainers: async () => [],
+          getContainer: vi.fn().mockReturnValue({ inspect }),
+        },
         container: createMonitoredContainer(),
         containerId: 'container-123',
         containerName: 'test-container',
@@ -2202,7 +2271,10 @@ describe('HealthMonitor inspect that never answers', () => {
         .fn()
         .mockImplementationOnce(() => new Promise(() => {}))
         .mockResolvedValue({ State: { Running: true, Health: { Status: 'healthy' } } });
-      const dockerApi = { getContainer: vi.fn().mockReturnValue({ inspect }) };
+      const dockerApi = {
+        listContainers: async () => [],
+        getContainer: vi.fn().mockReturnValue({ inspect }),
+      };
       const controller = startHealthMonitor({
         dockerApi,
         container: createMonitoredContainer(),

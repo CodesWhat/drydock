@@ -33,6 +33,7 @@ test('trigger should not throw when all is ok', async () => {
     docker.trigger({
       watcher: 'test',
       id: '123456789',
+      name: 'container-name',
       Name: '/container-name',
       image: {
         name: 'test/test',
