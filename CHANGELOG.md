@@ -8,6 +8,16 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Changed
+
+- Docker Compose updates wait for a new container with a healthcheck to become healthy. If it doesn't, the old container and the Compose file change are restored. The wait is the rollback window, 5 minutes by default.
+
+### Fixed
+
+- Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.
+- Compose rollback restores a deleted `--rm` container from its original image if the tag moves during creation.
+- Recovery errors name containers still using the old network namespace when a failed replacement is left in place.
+
 ## [1.10.0-rc.2] - 2026-12-30
 
 > [!WARNING]
@@ -16,9 +26,6 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - With `DD_COMPAT_WUDCARD=true`, requests the compatibility endpoints answer no longer trigger the banner about the removed API path. The banner and `dd_legacy_input_total{source="api"}` now count only requests that got a `410` ([#2058](https://github.com/CodesWhat/drydock/issues/2058)).
-- Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.
-- Compose rollback restores a deleted `--rm` container from its original image if the tag moves during creation.
-- Recovery errors name containers still using the old network namespace when a failed replacement is left in place.
 
 ## [1.10.0-rc.1] - 2026-12-29
 
