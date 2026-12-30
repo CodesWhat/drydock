@@ -57,8 +57,14 @@ type SharedNamespaceInspectApi<T> = {
   };
 };
 
+type ListedContainer = {
+  Id: string;
+  Names?: string[];
+  HostConfig?: Pick<HostConfigLike, 'NetworkMode'>;
+};
+
 type SharedNamespaceDockerApi = SharedNamespaceInspectApi<SharedNamespaceContainerSpec> & {
-  listContainers: (options: { all: boolean }) => Promise<Array<{ Id: string; Names?: string[] }>>;
+  listContainers: (options: { all: boolean }) => Promise<ListedContainer[]>;
 };
 
 type RecreateDependent = (
@@ -75,17 +81,46 @@ export type SharedNamespaceRecreateResult = {
 
 const MIN_ABBREVIATED_ID_LENGTH = 12;
 
+function matchesContainerId(reference: string, id: string): boolean {
+  return (
+    reference === id || (reference.length >= MIN_ABBREVIATED_ID_LENGTH && id.startsWith(reference))
+  );
+}
+
 function matchesContainer(
   reference: string,
   spec: { Id: string; Name: string },
 ): 'id' | 'name' | undefined {
-  if (
-    reference === spec.Id ||
-    (reference.length >= MIN_ABBREVIATED_ID_LENGTH && spec.Id.startsWith(reference))
-  ) {
+  if (matchesContainerId(reference, spec.Id)) {
     return 'id';
   }
   return reference === spec.Name.replace(/^\//, '') ? 'name' : undefined;
+}
+
+/** Report borrowers of a missing owner's network without attempting to reconnect them. */
+export async function listNetworkSharerNames(
+  dockerApi: Partial<Pick<SharedNamespaceDockerApi, 'listContainers'>>,
+  ownerId: string,
+): Promise<string[]> {
+  if (!dockerApi.listContainers) {
+    return [];
+  }
+  try {
+    const listed = await readWithDeadline(
+      dockerApi.listContainers({ all: true }),
+      'container listing',
+    );
+    return listed
+      .filter(({ HostConfig }) => {
+        const reference = getNetworkNamespaceReference(HostConfig?.NetworkMode);
+        return reference !== undefined && matchesContainerId(reference, ownerId);
+      })
+      .map(
+        ({ Id, Names }) => Names?.[0]?.replace(/^\//, '') ?? Id.slice(0, MIN_ABBREVIATED_ID_LENGTH),
+      );
+  } catch {
+    return [];
+  }
 }
 
 function isContainerGoneError(error: unknown): boolean {

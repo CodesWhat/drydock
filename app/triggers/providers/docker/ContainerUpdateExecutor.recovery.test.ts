@@ -1664,6 +1664,63 @@ describe('recovery with only the replacement', () => {
     expectKept(daemon, 'unhealthy');
   });
 
+  test('names each network sharer left behind with an unhealthy replacement', async () => {
+    const oldId = 'a'.repeat(64);
+    const daemon = alone({ state: running('unhealthy') });
+    const listContainers = vi.fn().mockResolvedValue([
+      { Id: 'sidecar-id', Names: ['/sidecar'], HostConfig: { NetworkMode: `container:${oldId}` } },
+      {
+        Id: 'metrics-id',
+        Names: ['/metrics'],
+        HostConfig: { NetworkMode: `container:${oldId.slice(0, 12)}` },
+      },
+      { Id: 'logger-id', Names: ['/logger'], HostConfig: { PidMode: `container:${oldId}` } },
+      { Id: 'worker-id', Names: ['/worker'], HostConfig: { NetworkMode: 'container:new-id' } },
+      { Id: 'unknown-id', Names: ['/unknown'] },
+      { Id: 'b'.repeat(64), HostConfig: { NetworkMode: `container:${oldId}` } },
+      { Id: 'c'.repeat(64), Names: [], HostConfig: { NetworkMode: `container:${oldId}` } },
+    ]);
+    const dockerApi = { ...daemon, listContainers };
+
+    await reconcile(dockerApi, pendingOperation({ phase: 'health-gate', oldContainerId: oldId }));
+
+    expectKept(daemon, 'unhealthy');
+    expect(daemon.calls).toEqual([]);
+    expect(terminalPatch().lastError).toMatch(
+      /containers still referencing the old network namespace: sidecar, metrics, bbbbbbbbbbbb, cccccccccccc$/,
+    );
+    expect(listContainers).toHaveBeenCalledWith({ all: true });
+  });
+
+  test('does not look for network sharers without an old container ID', async () => {
+    const daemon = alone({ state: running('unhealthy') });
+    const listContainers = vi.fn();
+
+    await reconcile(
+      { ...daemon, listContainers },
+      pendingOperation({ phase: 'health-gate', oldContainerId: undefined }),
+    );
+
+    expectKept(daemon, 'unhealthy');
+    expect(listContainers).not.toHaveBeenCalled();
+  });
+
+  test('reports the unhealthy replacement when a network sharer listing stalls', async () => {
+    const daemon = alone({ state: running('unhealthy') });
+    const listContainers = vi.fn(() => new Promise<never>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const recovering = reconcile({ ...daemon, listContainers });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await recovering;
+
+      expectKept(daemon, 'unhealthy');
+      expect(terminalPatch().lastError).not.toContain('old network namespace');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test.each(['rollback-started', 'rollback-deferred'])(
     'does not report success for a failed update in phase %s',
     async (phase) => {

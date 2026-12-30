@@ -3736,22 +3736,16 @@ class Docker<
     return { ...runtimeConfig, targetImageId: originalImageId };
   }
 
-  /**
-   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec, on
-   * the image it ran, check that it stays up and point what shares its namespace at it.
-   * Returns the containers that could not follow.
-   */
-  async rebuildRemovedContainer(
+  /** Recreate a removed container on its original image even if the tag moves during the create. */
+  protected async recreateRemovedContainerOnOriginalImage(
     dockerApi,
     spec,
+    image: string,
     container,
     logContainer,
-    {
-      inlineConfigs,
-      sharerRecord,
-    }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
-  ) {
-    const image: string = spec.Config.Image;
+    explicitEndpointMacAddresses?: Record<string, string>,
+    inlineConfigs?: InlineConfigSnapshot,
+  ): Promise<void> {
     // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
     const recreate = (runtimeConfig?: RuntimeConfigOptions, requiredImageId?: string) =>
       Docker.prototype.recreateContainer.call(
@@ -3761,7 +3755,7 @@ class Docker<
         image,
         container,
         logContainer,
-        undefined,
+        explicitEndpointMacAddresses,
         runtimeConfig,
         inlineConfigs,
         requiredImageId,
@@ -3786,6 +3780,32 @@ class Docker<
       }
       await recreate(await this.pinRestoreRuntimeConfig(dockerApi, spec, spec.Image, logContainer));
     }
+  }
+
+  /**
+   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec, on
+   * the image it ran, check that it stays up and point what shares its namespace at it.
+   * Returns the containers that could not follow.
+   */
+  async rebuildRemovedContainer(
+    dockerApi,
+    spec,
+    container,
+    logContainer,
+    {
+      inlineConfigs,
+      sharerRecord,
+    }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
+  ) {
+    await this.recreateRemovedContainerOnOriginalImage(
+      dockerApi,
+      spec,
+      spec.Config.Image,
+      container,
+      logContainer,
+      undefined,
+      inlineConfigs,
+    );
     await verifyContainerStillRunning({
       container: dockerApi.getContainer(container.name),
       containerName: container.name,

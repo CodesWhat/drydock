@@ -374,6 +374,7 @@ describe('Dockercompose mutation hardening: Docker Engine API refresh', () => {
           { net1: '02:42:ac:11:00:02' },
           undefined,
           undefined,
+          undefined,
         );
         expect(mockLog.warn).toHaveBeenCalledWith(
           'Recreate failed for web; attempting to restore the original container from captured spec',

@@ -2531,6 +2531,34 @@ describe('compose post_start hooks across a restart', () => {
       },
     );
 
+    test('finishes the restore when the second compose read stalls', async () => {
+      const { snapshots } = await runUpdate();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const stalledRead = vi.fn(() => new Promise<never>(() => {}));
+      const recovering = recover(beforeStart(snapshots), (trigger) => {
+        vi.mocked(trigger.resolveComposeServiceContext)
+          .mockResolvedValueOnce({
+            composeFile: COMPOSE_FILE,
+            compose: { services: { nginx: { image: NEW_IMAGE } } },
+            service: 'nginx',
+          })
+          .mockImplementationOnce(stalledRead);
+      });
+
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(stalledRead).toHaveBeenCalledOnce();
+      expect(updateOperationStore.getOperationById('op-1')?.status).toBe('in-progress');
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(updateOperationStore.getOperationById('op-1')).toMatchObject({
+        status: 'rolled-back',
+        lastError: expect.stringContaining('the compose file could not be checked'),
+      });
+      const { docker } = await recovering;
+      expect(docker.containers).toMatchObject([{ image: OLD_IMAGE, running: true }]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     test('a slow compose read and its hooks share the one limit', async () => {
       const { snapshots } = await runUpdate({ postStart: ready });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -2800,42 +2828,53 @@ describe('a replacement Docker removed when it exited (AutoRemove)', () => {
   );
 
   test.each([
-    ['the tag moved before the create', 'moved'],
-    ['what was created cannot be read back', 'unread'],
-  ])('Docker creates it again from the captured image id when %s', async (_why, how) => {
-    const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
-    docker.failures.imageThatExits = NEW_IMAGE;
-    const { createContainer } = docker.dockerApi;
-    const specs: any[] = [];
-    docker.dockerApi.createContainer = async (spec: any) => {
-      specs.push(spec);
-      const handle = await createContainer(spec);
-      if (spec.Image !== OLD_IMAGE) {
-        return handle;
-      }
-      return {
-        ...handle,
-        inspect: async () => {
-          if (how === 'unread') {
-            throw new Error('connect ECONNREFUSED');
-          }
-          return { ...(await handle.inspect()), Image: 'sha256:moved' };
-        },
+    ['Docker', 'the tag moved before the create', Docker, dockerUpdate, 'moved'],
+    ['Docker', 'what was created cannot be read back', Docker, dockerUpdate, 'unread'],
+    ['Docker Compose', 'the tag moved before the create', Dockercompose, composeUpdate, 'moved'],
+    [
+      'Docker Compose',
+      'what was created cannot be read back',
+      Dockercompose,
+      composeUpdate,
+      'unread',
+    ],
+  ])(
+    '%s creates it again from the captured image id when %s',
+    async (_action, _why, Ctor, update, how) => {
+      const { docker, trigger } = arrangeRemoval([rmContainer()], Ctor);
+      docker.failures.imageThatExits = NEW_IMAGE;
+      const { createContainer } = docker.dockerApi;
+      const specs: any[] = [];
+      docker.dockerApi.createContainer = async (spec: any) => {
+        specs.push(spec);
+        const handle = await createContainer(spec);
+        if (spec.Image !== OLD_IMAGE) {
+          return handle;
+        }
+        return {
+          ...handle,
+          inspect: async () => {
+            if (how === 'unread') {
+              throw new Error('connect ECONNREFUSED');
+            }
+            return { ...(await handle.inspect()), Image: 'sha256:moved' };
+          },
+        };
       };
-    };
 
-    await expect(dockerUpdate(trigger, docker)).rejects.toThrow();
+      const failure = await update(trigger, docker).catch((error) => error);
 
-    const imageId = `sha256:${OLD_IMAGE}`;
-    expect(specs.map(({ Image }) => Image)).toEqual([NEW_IMAGE, OLD_IMAGE, imageId]);
-    expect(specs.at(-1).Labels).toMatchObject({
-      'dd.runtime.rollback.image': `${imageId} ${OLD_IMAGE}`,
-    });
-    // The one on the moved tag is never started.
-    expect(docker.calls).not.toContain(`start nginx ${OLD_IMAGE}`);
-    expect(docker.containers).toMatchObject([{ name: 'nginx', image: imageId, running: true }]);
-    expect(operation()).toMatchObject({ status: 'rolled-back' });
-  });
+      const imageId = `sha256:${OLD_IMAGE}`;
+      expect(specs.map(({ Image }) => Image)).toEqual([NEW_IMAGE, OLD_IMAGE, imageId]);
+      expect(specs.at(-1).Labels).toMatchObject({
+        'dd.runtime.rollback.image': `${imageId} ${OLD_IMAGE}`,
+      });
+      // The one on the moved tag is never started.
+      expect(docker.calls).not.toContain(`start nginx ${OLD_IMAGE}`);
+      expect(docker.containers).toMatchObject([{ name: 'nginx', image: imageId, running: true }]);
+      expect(outcomeOf(failure)).toMatchObject({ status: 'rolled-back' });
+    },
+  );
 
   test('Docker does not try the image id when the create fails for another reason', async () => {
     const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);

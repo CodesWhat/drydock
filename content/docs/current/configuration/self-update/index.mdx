@@ -179,7 +179,7 @@ For these phases Drydock looks at the container under the original name and at t
 - **The replacement is kept** when it had passed the health gate (Drydock starts it if it's stopped and checks that it stays up), when it is healthy, or when it has no `HEALTHCHECK` and passes the [post-start liveness check](/docs/configuration/actions#post-start-liveness-check). A replacement that is still `starting` gets the same health gate as the update. The old container is then removed.
 - **The old container is restored** when the update was already rolling back, when the replacement was never started, or when it is gone, stopped, restarting or unhealthy. The replacement is removed, the old container gets its name back and is started if it was running before. The operation is recorded as `rolled-back` only once it is running, and as `failed` if that can't be done.
 
-If **only the replacement** is left there's nothing to restore. The update is recorded as `succeeded` when the replacement is healthy (or passes the liveness check). A replacement that was prepared but never started, or had already passed the health gate, is started first. Otherwise, including when the update was already rolling back, the operation is recorded as `failed` and the container is left in place for you to check.
+If **only the replacement** is left there's nothing to restore. The update is recorded as `succeeded` when the replacement is healthy (or passes the liveness check). A replacement that was prepared but never started, or had already passed the health gate, is started first. Otherwise, including when the update was already rolling back, the operation is recorded as `failed` and the container is left in place for you to check. The last error names any containers Docker lists as still referencing the old network namespace by container ID.
 
 If **only the old container** is left, it gets its name back and is started if it was running before. If it was never renamed, nothing was replaced. It's left as it is and the operation is recorded as `failed`.
 
@@ -191,7 +191,7 @@ For a Compose service, recovery also [runs its `post_start` hooks](/docs/configu
 
 Docker deletes an `AutoRemove` container when it stops, and recovery doesn't have its configuration after a restart. If both containers are gone, the operation is recorded as `failed` and you create the container again.
 
-For a Compose service, recovery doesn't change the compose file back. If the old container is restored, the operation's last error says which file still names the new image.
+For a Compose service, recovery doesn't change the compose file back. If the old container is restored, the operation's last error says which file still names the new image. Recovery waits up to 60 seconds for this check and reports if it couldn't check the file in time.
 
 <Callout type="info">Self-update operations are never resumed automatically. The `queued` and `pulling` self-update phases expire at startup. Fresh in-progress self-updates outside `pulling` receive a 10-minute grace window so an already-running helper can finalize them; otherwise they expire. After the prior operation becomes terminal, the self-update must be re-triggered manually.</Callout>
 

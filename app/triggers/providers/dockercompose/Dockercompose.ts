@@ -4877,19 +4877,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       `Recreate failed for ${containerName}; attempting to restore the original container from captured spec`,
     );
     try {
-      await super.recreateContainer(
+      await this.recreateRemovedContainerOnOriginalImage(
         dockerApi,
         originalContainerSpec,
         originalImage,
         container,
         logContainer,
         explicitEndpointMacAddresses,
-        await this.resolveRestoreRuntimeConfig(
-          dockerApi,
-          originalContainerSpec,
-          originalImage,
-          logContainer,
-        ),
         inlineConfigs,
       );
       const dependentFailures = originalContainerSpec.State?.Running
@@ -4918,7 +4912,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         `Failed to restore original container ${containerName} after failed update ` +
           `(${getErrorMessage(rollbackError)}). Manual intervention may be required.`,
       );
-      // #macvlan incident: super.recreateContainer (Docker.recreateContainer)
+      // #macvlan incident: Docker.recreateContainer
       // attaches a created-but-unstarted/unconnected container handle to the
       // thrown error when create succeeds but start (or a network connect)
       // fails. Without recovering and cleaning it up here, that orphan is

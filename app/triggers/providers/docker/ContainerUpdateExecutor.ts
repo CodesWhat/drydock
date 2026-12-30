@@ -45,6 +45,7 @@ import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import type { RollbackCandidateSource, StoredContainerReference } from './rollback-state.js';
 import {
   assertNoSharedNamespaceDependents,
+  listNetworkSharerNames,
   recordSharedNamespaceSharers,
   type SharerFollowUp,
   type SharerRecord,
@@ -95,7 +96,11 @@ type DockerContainerHandle = {
 
 type DockerApiLike = {
   getContainer: (identifier: string) => DockerContainerHandle;
-  listContainers?: (options: { all: boolean }) => Promise<Array<{ Id: string; Names?: string[] }>>;
+  listContainers?: (options: {
+    all: boolean;
+  }) => Promise<
+    Array<{ Id: string; Names?: string[]; HostConfig?: Pick<ContainerHostConfig, 'NetworkMode'> }>
+  >;
 };
 
 type ContainerSpecLike = {
@@ -1874,7 +1879,11 @@ class ContainerUpdateExecutor {
     container: ContainerForUpdate,
     old: ContainerInspection,
   ): Promise<string | undefined> {
-    return this.describeComposeFileLeftover?.(container, pending.targetImage, old.Config?.Image);
+    return withDeadline(RECOVERY_POST_START_WAIT_MS, async () =>
+      this.describeComposeFileLeftover?.(container, pending.targetImage, old.Config?.Image),
+    ).catch(
+      () => 'the compose file could not be checked; check it before the next docker compose up',
+    );
   }
 
   private recordRestored(
@@ -2054,10 +2063,16 @@ class ContainerUpdateExecutor {
       return this.deferReconciliation(pending, logContainer, verdict.reason);
     }
     if (verdict.action === 'reject') {
+      const sharers = pending.oldContainerId
+        ? await listNetworkSharerNames(dockerApi, pending.oldContainerId)
+        : [];
+      const sharerNote = sharers.length
+        ? `; containers still referencing the old network namespace: ${sharers.join(', ')}`
+        : '';
       this.failRecovery(
         pending,
         container,
-        `Only container ${pending.oldName} (${activeContainerId}) was found and ${verdict.reason}; it was left in place, check it by hand`,
+        `Only container ${pending.oldName} (${activeContainerId}) was found and ${verdict.reason}; it was left in place, check it by hand${sharerNote}`,
         'startup_reconcile_replacement_rejected',
       );
       return;
