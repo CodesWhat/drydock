@@ -298,6 +298,27 @@ describe('recovery when Docker cannot be read', () => {
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('leaving it in progress'));
   });
 
+  test('names the network sharer when the replacement cannot be read during recovery', async () => {
+    const daemon = {
+      ...createDaemon(oldContainer(), replacement({ errors: { inspect: [serverError()] } })),
+      listContainers: vi.fn().mockResolvedValue([
+        {
+          Id: 'sidecar-id',
+          Names: ['/sidecar'],
+          HostConfig: { NetworkMode: 'container:old-id' },
+        },
+      ]),
+    };
+
+    const { outcome, log } = await reconcile(daemon);
+
+    expect(outcome).toBe('deferred');
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('containers still referencing the old network namespace: sidecar'),
+    );
+    expect(daemon.calls).toEqual([]);
+  });
+
   test('stops rescheduling after a bounded number of attempts', async () => {
     const executor = createExecutor();
     const daemon = createDaemon(oldContainer(), replacement());

@@ -121,7 +121,7 @@ function createContext(overrides = {}) {
     inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
   };
   const newContainer = {
-    inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id' }),
+    inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id', State: { Running: true } }),
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
   };
@@ -2190,7 +2190,7 @@ describe('ContainerUpdateExecutor', () => {
         HostConfig: { AutoRemove: true },
       }),
     });
-    context.newContainer.inspect.mockRejectedValue(new Error('inspect unavailable'));
+    context.newContainer.inspect.mockRejectedValueOnce(new Error('inspect unavailable'));
     const executor = createExecutor({
       createContainer: vi.fn().mockResolvedValue(context.newContainer),
       getRollbackConfig: vi.fn(() => ({ autoRollback: true })),
@@ -2364,7 +2364,11 @@ describe('ContainerUpdateExecutor', () => {
           },
         }),
       });
-      context.newContainer.inspect.mockResolvedValue({ Id: 'new-container-id', ...replacement });
+      context.newContainer.inspect.mockResolvedValue({
+        Id: 'new-container-id',
+        State: { Running: true },
+        ...replacement,
+      });
       const executor = createExecutor({
         createContainer: vi.fn().mockResolvedValue(context.newContainer),
         hasHealthcheckConfigured: Docker.prototype.hasHealthcheckConfigured,
@@ -2416,7 +2420,7 @@ describe('ContainerUpdateExecutor', () => {
       await expect(harness.execute()).resolves.toBe(true);
 
       // Counted first: formatting a matcher calls the handle's inspect() again.
-      expect(harness.context.newContainer.inspect).toHaveBeenCalledTimes(1);
+      expect(harness.context.newContainer.inspect).toHaveBeenCalledTimes(2);
       expect(harness.executor.waitForContainerHealthy).toHaveBeenCalledWith(
         harness.context.newContainer,
         'web',
@@ -2565,6 +2569,46 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
+  test('keeps the old container when inspection after starting the replacement stalls', async () => {
+    vi.useFakeTimers();
+    try {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({ State: { Running: true } }),
+      });
+      context.currentContainer.inspect
+        .mockResolvedValueOnce({ State: { Running: false } })
+        .mockResolvedValue({ State: { Running: true } });
+      context.newContainer.inspect
+        .mockResolvedValueOnce({ Id: 'new-container-id' })
+        .mockImplementation(() => new Promise(() => {}));
+      const executor = createExecutor({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      });
+      executor.postStartLivenessGraceMs = 10;
+      const result = executor
+        .execute(context, createContainer(), createLog())
+        .catch((error) => error);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(await result).toEqual(
+        expect.objectContaining({
+          message: expect.stringContaining('Unable to verify post-start liveness'),
+        }),
+      );
+      expect(context.newContainer.inspect).toHaveBeenCalledTimes(4);
+      expect(executor.removeContainer).not.toHaveBeenCalled();
+      expect(executor.startContainer).toHaveBeenCalledWith(
+        context.currentContainer,
+        'web',
+        expect.anything(),
+      );
+      expect(context.currentContainer.rename).toHaveBeenLastCalledWith({ name: 'web' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('execute proceeds when post-start liveness check sees new container still running', async () => {
     const context = createContext({
       currentContainerSpec: createCurrentContainerSpec({
@@ -2593,14 +2637,16 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
-  test('execute skips post-start liveness check when grace is 0', async () => {
+  test('execute confirms the replacement is running even when grace is 0', async () => {
     const context = createContext({
       currentContainerSpec: createCurrentContainerSpec({
         State: { Running: true },
         HostConfig: { AutoRemove: false },
       }),
     });
-    const inspectSpy = vi.fn().mockResolvedValue({ Id: 'new-container-id' });
+    const inspectSpy = vi
+      .fn()
+      .mockResolvedValue({ Id: 'new-container-id', State: { Running: true } });
     context.newContainer.inspect = inspectSpy;
     const executor = createExecutor({
       createContainer: vi.fn().mockResolvedValue(context.newContainer),
@@ -2609,7 +2655,7 @@ describe('ContainerUpdateExecutor', () => {
 
     await expect(executor.execute(context, createContainer(), createLog())).resolves.toBe(true);
 
-    expect(inspectSpy).toHaveBeenCalledTimes(1);
+    expect(inspectSpy).toHaveBeenCalledTimes(2);
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
       'op-1',
       expect.objectContaining({ status: 'succeeded', phase: 'succeeded' }),

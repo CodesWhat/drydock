@@ -14,6 +14,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Manual updates prefer a compatible `AUTO=false` action named in `dd.action.include`. Manual actions omitted from the label remain available. Without a matching preference, standalone containers use Docker before a configured Compose file fallback.
+- Docker and Docker Compose keep the previous container until the replacement has been seen running, and use the existing rollback path if inspection fails after retries.
+- Update and recovery messages name network sharers that may be left behind when Docker reads fail.
+- Updates and rollbacks name missing namespace sharers, including containers without AutoRemove.
 - The controller recovers Docker and Docker Compose update results when a Drydock agent reconnects after either side restarts.
 - Drydock agents recover interrupted Docker and Docker Compose container updates after a restart.
 - Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.

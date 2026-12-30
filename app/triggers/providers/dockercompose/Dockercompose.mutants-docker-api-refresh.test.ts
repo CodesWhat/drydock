@@ -553,9 +553,9 @@ describe('Dockercompose mutation hardening: Docker Engine API refresh', () => {
         pullImage: vi.spyOn(trigger, 'pullImage').mockResolvedValue(),
         stopContainer: vi.spyOn(trigger, 'stopContainer').mockResolvedValue(),
         removeContainer: vi.spyOn(trigger, 'removeContainer').mockResolvedValue(),
-        createContainer: vi
-          .spyOn(trigger, 'createContainer')
-          .mockResolvedValue({ inspect: async () => ({ Image: 'sha256:A' }) } as any),
+        createContainer: vi.spyOn(trigger, 'createContainer').mockResolvedValue({
+          inspect: async () => ({ Image: 'sha256:A', State: { Running: true } }),
+        } as any),
         startContainer: vi.spyOn(trigger, 'startContainer').mockResolvedValue(),
         capture: vi.spyOn(trigger, 'capturePulledImageIdentity').mockResolvedValue({
           imageIdentity: undefined,
@@ -705,7 +705,7 @@ describe('Dockercompose mutation hardening: Docker Engine API refresh', () => {
     describe('moved tag handling', () => {
       beforeEach(() => {
         spies.createContainer.mockResolvedValue({
-          inspect: async () => ({ Image: 'sha256:B' }),
+          inspect: async () => ({ Image: 'sha256:B', State: { Running: true } }),
         } as any);
         vi.spyOn(trigger, 'isSecurityAvailabilityPolicyPermissive').mockReturnValue(true);
         vi.spyOn(trigger, 'recordSecurityAudit').mockImplementation(() => undefined);
@@ -851,6 +851,25 @@ describe('Dockercompose post-start liveness', () => {
     expect(createSpy).toHaveBeenCalledTimes(1);
     expect(previous.rename).toHaveBeenLastCalledWith({ name: 'nginx' });
     expect(previous.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('restores the old service when the replacement cannot be inspected after start', async () => {
+    const candidate = candidateInspecting(undefined);
+    candidate.inspect.mockRejectedValue(new Error('Docker unavailable'));
+    vi.spyOn(trigger, 'createContainer').mockResolvedValue(candidate);
+    const previous = makeDockerContainerHandle();
+    mockDockerApi.getContainer.mockReturnValue(previous);
+
+    const result = await refresh().catch((error) => error);
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('Unable to verify post-start liveness'),
+      }),
+    );
+    expect(candidate.inspect).toHaveBeenCalledTimes(4);
+    expect(trigger.removeContainer).not.toHaveBeenCalled();
+    expect(previous.rename).toHaveBeenLastCalledWith({ name: 'nginx' });
   });
 
   test('leaves a service that should stay stopped unchecked', async () => {

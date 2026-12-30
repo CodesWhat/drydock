@@ -5,6 +5,7 @@ import {
   PostStartUninspectableError,
   parsePostStartLivenessGraceMs,
   verifyContainerStillRunning,
+  verifyReplacementStillRunning,
 } from './post-start-liveness.js';
 
 describe('parsePostStartLivenessGraceMs', () => {
@@ -439,6 +440,22 @@ describe('verifyContainerStillRunning restart evidence', () => {
       expect(failure).toBeInstanceOf(PostStartLivenessFailedError);
       expect(failure.message).toBe('Unable to verify post-start liveness for container web (down)');
       expect(inspect).toHaveBeenCalledTimes(3);
+    });
+
+    test('requires Docker to report running even when the grace is disabled', async () => {
+      const { inspect, sleep } = setup(undefined, {}, { State: {} });
+
+      await expect(
+        verifyReplacementStillRunning({
+          container: { inspect },
+          containerName: 'web',
+          logger: { info: vi.fn(), warn: vi.fn() },
+          graceMs: 0,
+          sleep,
+        }),
+      ).rejects.toThrow('Docker did not report whether the container is running');
+      expect(inspect).toHaveBeenCalledTimes(3);
+      expect(sleep.mock.calls).toEqual([[1000], [1000]]);
     });
 
     test('also requires the second inspect', async () => {

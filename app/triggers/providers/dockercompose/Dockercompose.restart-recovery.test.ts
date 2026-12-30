@@ -3584,7 +3584,11 @@ describe('a replacement Docker removed when it exited (AutoRemove)', () => {
     const { docker, trigger } = arrangeRemoval([rmContainer()], Docker);
     trigger.containerUpdateExecutor.postStartLivenessGraceMs = 0;
     trigger.containerUpdateExecutor.hasHealthcheckConfigured = () => true;
-    docker.failures.imageThatExits = NEW_IMAGE;
+    const waitForHealthy = trigger.containerUpdateExecutor.waitForContainerHealthy;
+    trigger.containerUpdateExecutor.waitForContainerHealthy = async (replacement, ...args) => {
+      await replacement.remove({ force: true });
+      await waitForHealthy(replacement, ...args);
+    };
 
     await expect(dockerUpdate(trigger, docker)).rejects.toThrow('no such container');
 

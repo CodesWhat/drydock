@@ -89,7 +89,8 @@ function isPortainerExecutionCompatibleWithContainer(container: ContainerTrigger
 export type DockerTriggerSpecificity =
   | 'compose-file-matched'
   | 'compose-catch-all'
-  | 'docker-generic';
+  | 'docker-generic'
+  | 'compose-file-fallback';
 
 function normalizeComposeFilePath(value: unknown): string | null {
   if (typeof value !== 'string') {
@@ -276,7 +277,11 @@ function isComposeTriggerCompatibleWithContainer(
 ): boolean {
   const configuredComposeFilePath = getConfiguredComposeFilePath(trigger);
   if (!configuredComposeFilePath) {
-    return true;
+    return (
+      !trigger.getComposeFilesForContainer ||
+      container.labels?.[COMPOSE_PROJECT_LABEL] !== undefined ||
+      getComposeFilesForContainer(trigger, container).length > 0
+    );
   }
 
   const composeFilesForContainer = getComposeFilesForContainer(trigger, container);
@@ -386,12 +391,20 @@ export function getDockerTriggerSpecificity(
   }
 
   const configuredComposeFilePath = getConfiguredComposeFilePath(trigger);
-  if (!configuredComposeFilePath) {
-    return 'compose-catch-all';
-  }
-
   const composeFilesForContainer = getComposeFilesForContainer(trigger, container);
   if (composeFilesForContainer.length === 0) {
+    // A configured file can still be used by name. Prefer Docker when there is
+    // no Compose provenance. Agent proxies cannot resolve label paths locally.
+    if (
+      (trigger.getComposeFilesForContainer || trigger.agent) &&
+      container.labels?.[COMPOSE_PROJECT_LABEL] === undefined &&
+      container.labels?.['com.docker.compose.project.config_files'] === undefined
+    ) {
+      return 'compose-file-fallback';
+    }
+    return 'compose-catch-all';
+  }
+  if (!configuredComposeFilePath) {
     return 'compose-catch-all';
   }
 

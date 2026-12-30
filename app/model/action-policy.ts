@@ -87,6 +87,7 @@ const SPECIFICITY_RANK: Record<DockerTriggerSpecificity, number> = {
   'compose-file-matched': 0,
   'compose-catch-all': 1,
   'docker-generic': 2,
+  'compose-file-fallback': 3,
 };
 
 /**
@@ -295,7 +296,11 @@ function getCompatibleCandidates(
   return candidates;
 }
 
-function warnAboutTiedCandidates(tied: RankedCandidate[]): void {
+function warnAboutTiedCandidates(ranked: RankedCandidate[]): void {
+  const tied = ranked.filter((candidate) => candidate.specificity === ranked[0].specificity);
+  if (tied.length < 2) {
+    return;
+  }
   const triggerIds = tied.map((candidate) => candidate.trigger.getId());
   const dedupKey = [...triggerIds].sort().join(',');
   if (tiedSpecificityWarningsSeen.has(dedupKey)) {
@@ -311,24 +316,13 @@ function warnAboutTiedCandidates(tied: RankedCandidate[]): void {
 
 /**
  * Rank compatible candidates by specificity tier (file-matched dockercompose
- * > catch-all dockercompose > generic docker), stably preserving registry
- * insertion order within a tier. Warns once (per distinct tied-id set) when
- * the top tier has more than one candidate, since insertion order deciding
- * the winner in that case is an ambiguous configuration worth flagging.
+ * > catch-all dockercompose > generic docker > Compose fallback), preserving
+ * registry insertion order within each tier.
  */
 function rankCandidates(candidates: RankedCandidate[]): RankedCandidate[] {
-  const ranked = [...candidates].sort(
+  return [...candidates].sort(
     (a, b) => SPECIFICITY_RANK[a.specificity] - SPECIFICITY_RANK[b.specificity],
   );
-  // Stryker disable next-line EqualityOperator: a single candidate is its own top tier, so the tie check below finds one entry and never warns.
-  if (ranked.length > 1) {
-    const topSpecificity = ranked[0].specificity;
-    const tied = ranked.filter((candidate) => candidate.specificity === topSpecificity);
-    if (tied.length > 1) {
-      warnAboutTiedCandidates(tied);
-    }
-  }
-  return ranked;
 }
 
 /**
@@ -343,7 +337,9 @@ function rankCandidates(candidates: RankedCandidate[]): RankedCandidate[] {
  * (the container is blocked — a more permissive, less-specific trigger
  * cannot override an explicit exclude), a not-included verdict is skipped
  * (the walk continues to the next candidate), and the first manual/auto
- * verdict wins (auto-only when `requireAuto`). Returns `undefined` when no
+ * verdict establishes access (auto-only when `requireAuto`). When that
+ * verdict is manual, an allowed `AUTO=none` candidate that matches the include
+ * label takes precedence over the default winner. Returns `undefined` when no
  * candidate produces a winning verdict — callers distinguish "no compatible
  * trigger at all" from "compatible triggers exist but none authorized this
  * container" using their own compatibility probe (this function does not
@@ -362,6 +358,7 @@ export function selectActionTrigger(
       compatible.filter((candidate) => options.triggerTypes?.includes(candidate.trigger.type))
     : compatible;
   const ranked = rankCandidates(scoped);
+  let selection: SelectActionTriggerResult | undefined;
 
   for (const candidate of ranked) {
     const result = resolveForTrigger(candidate.trigger, container);
@@ -371,7 +368,8 @@ export function selectActionTrigger(
       // Hard stop: an explicit exclude on a candidate the walk has reached
       // authoritatively blocks the container, even if a less-specific,
       // still-unranked candidate would otherwise have authorized it.
-      return { ...result, trigger: candidate.trigger, triggerId: candidate.trigger.getId() };
+      selection = { ...result, trigger: candidate.trigger, triggerId: candidate.trigger.getId() };
+      break;
     }
 
     if (result.state === 'blocked') {
@@ -383,10 +381,31 @@ export function selectActionTrigger(
       continue;
     }
 
-    return { ...result, trigger: candidate.trigger, triggerId: candidate.trigger.getId() };
+    selection = { ...result, trigger: candidate.trigger, triggerId: candidate.trigger.getId() };
+    break;
   }
 
-  return undefined;
+  const preferred =
+    selection?.state === 'manual' && container.actionTriggerInclude
+      ? ranked.filter(
+          ({ trigger }) =>
+            normalizeAutoMode(trigger.configuration?.auto) === 'none' &&
+            matchesTriggerReferenceList(
+              trigger.getId(),
+              container.actionTriggerInclude,
+              container,
+            ) &&
+            resolveForTrigger(trigger, container).state === 'manual',
+        )
+      : [];
+  if (preferred.length > 0) {
+    warnAboutTiedCandidates(preferred);
+    const { trigger } = preferred[0];
+    return { state: 'manual', trigger, triggerId: trigger.getId() };
+  }
+
+  warnAboutTiedCandidates(ranked);
+  return selection;
 }
 
 /**

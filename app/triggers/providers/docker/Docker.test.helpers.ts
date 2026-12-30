@@ -223,7 +223,7 @@ function createDefaultRegistryState() {
                 inspect: () =>
                   Promise.resolve({
                     Id: 'new-container-id',
-                    State: { Health: { Status: 'healthy' } },
+                    State: { Running: true, Health: { Status: 'healthy' } },
                   }),
                 stop: () => Promise.resolve(),
                 remove: () => Promise.resolve(),
@@ -425,7 +425,7 @@ export function stubTriggerFlow(opts = {}) {
     start: vi.fn(),
     inspect: vi.fn().mockResolvedValue({
       Id: 'new-container-id',
-      State: { Health: { Status: 'healthy' } },
+      State: { Running: true, Health: { Status: 'healthy' } },
     }),
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),

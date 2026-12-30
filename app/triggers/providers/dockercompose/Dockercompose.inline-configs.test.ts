@@ -138,6 +138,7 @@ describe('Dockercompose Compose inline configs', () => {
 
   function createNewContainer() {
     return {
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
       start: vi.fn(async () => {
         order.push('start new');
       }),

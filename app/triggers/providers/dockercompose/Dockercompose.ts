@@ -22,7 +22,10 @@ import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../../../runtime/paths.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
-import { verifyContainerStillRunning } from '../../../updates/post-start-liveness.js';
+import {
+  verifyContainerStillRunning,
+  verifyReplacementStillRunning,
+} from '../../../updates/post-start-liveness.js';
 import {
   buildComposeFileLockKeys,
   buildComposeProjectLockKey,
@@ -1731,14 +1734,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * Compose files for trigger affinity (`api/docker-trigger.ts`), which only
    * compares paths and never reads them. A label path containment rejected
    * (DR-127) is still the file the container named, so it is returned here:
-   * an empty list tells the affinity walk this trigger is a catch-all for the
-   * container, which would hand a container that named some other stack to
-   * this trigger and then fail the update. Nothing is logged on this path; the
-   * read path logs the rejection once when it actually matters.
+   * otherwise the trigger could use a default file for another stack.
+   * Only label-sourced files establish affinity. Nothing is logged on this
+   * path; the read path logs the rejection once when it actually matters.
    */
   getComposeFilesForContainer(container: ComposeContainerReference): string[] {
     const context = this.createComposeLabelResolutionContext(null, { logRejections: false });
-    const composeFiles = this.getConfiguredComposeFilesForContainer(container, { context });
+    const composeFiles = this.getConfiguredComposeFilesForContainer(container, {
+      context,
+      includeDefaultComposeFile: false,
+    });
     // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent, with no rejected paths the spread below is the same empty array composeFiles already is
     if (composeFiles.length === 0 && context.rejectedLabelPaths.length > 0) {
       return [...context.rejectedLabelPaths];
@@ -5429,7 +5434,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         },
       );
     }
-    await verifyContainerStillRunning({
+    await verifyReplacementStillRunning({
       container: {
         inspect: async () => {
           const inspection = await newContainer.inspect();

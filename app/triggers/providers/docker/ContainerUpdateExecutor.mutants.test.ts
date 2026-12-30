@@ -102,7 +102,7 @@ function createSpec(overrides: Record<string, unknown> = {}) {
 
 function createNewContainer(overrides: Record<string, unknown> = {}) {
   return {
-    inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id' }),
+    inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id', State: { Running: true } }),
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -833,7 +833,12 @@ describe('update sequence and operation phases', () => {
     const { context, executor, log } = setupRunning(
       {},
       {},
-      { inspect: vi.fn().mockResolvedValue(undefined) },
+      {
+        inspect: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockResolvedValue({ State: { Running: true } }),
+      },
     );
 
     await expect(executor.execute(context, createContainer(), log)).resolves.toBe(true);
@@ -846,7 +851,12 @@ describe('update sequence and operation phases', () => {
     const { context, executor, log } = setupRunning(
       {},
       {},
-      { inspect: vi.fn().mockRejectedValue(new Error('inspect broke')) },
+      {
+        inspect: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('inspect broke'))
+          .mockResolvedValue({ State: { Running: true } }),
+      },
     );
 
     await expect(executor.execute(context, createContainer(), log)).resolves.toBe(true);

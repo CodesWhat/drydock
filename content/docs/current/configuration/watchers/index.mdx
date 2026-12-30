@@ -1085,13 +1085,11 @@ The preview shows the cross-host chain before you confirm it. With the flag on, 
 Portainer is an action trigger, so `dd.action.include` and `dd.action.exclude` apply to it like Docker and Docker Compose actions. Portainer still requires its local Compose identity and is never routed through an agent.
 
 <Callout type="warn" title="AUTO also sets the baseline access default, not just automatic execution">
-An action trigger's `AUTO` value (`all` / `oninclude` / `onauto` / `none`) is not only about whether an update fires automatically. Under `all` and `none`, it _also_ decides whether `dd.action.include` is consulted at all:
+The action trigger's `AUTO` setting controls how labels affect access.
 
-- **`AUTO=none`** opens **manual** access to **every** watched container for that trigger, regardless of `dd.action.include`. Reading the name, you'd expect `none` to mean "closed," but it means "no automatic execution," not "no access." Automatic execution never fires either way.
-- **`AUTO=all`** (the historical default before v1.5.0) likewise opens both manual and automatic access to every container, ignoring `dd.action.include`.
-- **`AUTO=oninclude`** and **`AUTO=onauto`** are the modes where `dd.action.include` (and, under `onauto`, `dd.action.auto`) actually gate access. Access is closed by default. On v1.8, an action's [`MANUAL=all`](/docs/configuration/triggers#manual-updates-by-default) opens manual access for containers without an explicit include list, while automatic execution still requires the matching label and explicit exclusions still win.
-
-If you're trying to restrict which containers a trigger can touch at all, set `AUTO=oninclude` or `AUTO=onauto` and use `dd.action.include` / `dd.action.auto`. `AUTO=none` will not do that.
+- **`AUTO=none`** allows manual updates through compatible Docker, Docker Compose and Portainer actions. If several allowed actions apply, Drydock prefers an `AUTO=none` action that matches `dd.action.include`.
+- **`AUTO=all`** opens both manual and automatic access regardless of `dd.action.include`.
+- **`AUTO=oninclude`** and **`AUTO=onauto`** use `dd.action.include` and, under `onauto`, `dd.action.auto` to grant access. An action's [`MANUAL=all`](/docs/configuration/triggers#manual-updates-by-default) opens manual access for containers without an explicit include list. Automatic execution still requires a matching label and explicit exclusions still win.
 
 `dd.action.include` and `dd.action.auto` only count when they are set on the container itself (Compose `labels:`, `docker run --label`, a swarm service). Docker also merges an image's own `LABEL` instructions into the container, and Drydock ignores a grant whose value matches the one baked into the image, so an image publisher can't opt your deployment into automatic updates. If Drydock can't inspect the image it ignores both labels until it can. A label baked into your own image has to be re-granted another way, because the same value on the container is still ignored: give the container a value that differs from the image's (for example the full trigger ID `docker.local` where the image says `local`, or the reverse), set it with an [override](#override-labels-with-the-api), or rebuild the image without the label. `dd.action.exclude` and `dd.notification.*` labels are honored wherever they come from.
 </Callout>

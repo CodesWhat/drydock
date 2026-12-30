@@ -65,6 +65,8 @@ For every update, Drydock resolves the active compose-file chain in this order, 
 3. **Docker inspect fallback** re-reads those standard Compose project labels from the live container when they were absent from the watcher snapshot.
 4. **Trigger-level `FILE` configuration**. `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILE` is the last-resort default. If it names a directory, Drydock probes `compose.yaml`, `compose.yml`, `docker-compose.yaml`, then `docker-compose.yml`. A configured `FILE` also limits the action: a container whose resolved compose files don't include it is skipped with a warning.
 
+By default, when both Docker and Docker Compose actions apply, Drydock prefers Compose for a container with Compose labels and Docker for a standalone container. A compatible `AUTO=false` action named in `dd.action.include` takes priority. A local Compose action without `FILE` needs a Compose project or file label in the watcher snapshot before it can be selected.
+
 Most Docker Compose users do not need to configure the file path at all. As long as containers were started with `docker compose up`, the `config_files` label is present and Drydock resolves the path automatically.
 
 The removed `wud.compose.file` label is not part of this chain and is ignored in v1.6.

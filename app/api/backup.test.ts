@@ -2070,9 +2070,10 @@ describe('Backup Router', () => {
           service: 'web',
         } as any);
         vi.spyOn(realCompose, 'mutateComposeFile').mockResolvedValue({} as any);
-        const createContainerSpy = vi
-          .spyOn(realCompose, 'createContainer')
-          .mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) } as any);
+        const createContainerSpy = vi.spyOn(realCompose, 'createContainer').mockResolvedValue({
+          start: vi.fn().mockResolvedValue(undefined),
+          inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        } as any);
 
         const composeTrigger = {
           type: 'dockercompose',
@@ -3208,9 +3209,10 @@ describe('manual rollback of the container that was inspected', () => {
       service: 'web',
     } as any);
     vi.spyOn(realCompose, 'mutateComposeFile').mockResolvedValue({} as any);
-    const createContainerSpy = vi
-      .spyOn(realCompose, 'createContainer')
-      .mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) } as any);
+    const createContainerSpy = vi.spyOn(realCompose, 'createContainer').mockResolvedValue({
+      start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
+    } as any);
     mockGetState.mockReturnValue({
       trigger: {
         'dockercompose.default': {
@@ -3247,10 +3249,16 @@ describe('manual rollback of the container that was inspected', () => {
 describe('rollback through a dry-run update action', () => {
   const DRY_RUN_ERROR =
     "This container's update action is in dry-run mode, so it can't be rolled back. Turn off DRYRUN on the action to roll back.";
+  const composeLabels = {
+    'com.docker.compose.project': 'stack',
+    'com.docker.compose.project.config_files': '/opt/drydock/stack.yml',
+    'com.docker.compose.service': 'web',
+  };
   const container = {
     id: 'c1',
     name: 'nginx',
     watcher: 'local',
+    labels: composeLabels,
     image: { name: 'nginx', registry: { name: 'hub' }, tag: { value: '1.25' } },
     updateKind: { kind: 'tag', remoteValue: '1.25' },
   };
@@ -3264,7 +3272,7 @@ describe('rollback through a dry-run update action', () => {
   const currentContainerSpec = {
     Id: 'c1',
     Name: '/nginx',
-    Config: { Image: 'nginx:1.25', Env: [], Labels: {} },
+    Config: { Image: 'nginx:1.25', Env: [], Labels: composeLabels },
     HostConfig: { AutoRemove: false },
     NetworkSettings: { Networks: {} },
     State: { Running: true },

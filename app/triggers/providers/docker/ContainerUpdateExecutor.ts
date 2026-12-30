@@ -21,6 +21,7 @@ import {
   POST_START_LIVENESS_GRACE_MS,
   PostStartLivenessFailedError,
   verifyContainerStillRunning,
+  verifyReplacementStillRunning,
 } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -45,7 +46,7 @@ import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import type { RollbackCandidateSource, StoredContainerReference } from './rollback-state.js';
 import {
   assertNoSharedNamespaceDependents,
-  listNetworkSharerNames,
+  describeNetworkSharers,
   recordSharedNamespaceSharers,
   type SharerFollowUp,
   type SharerRecord,
@@ -1045,10 +1046,10 @@ class ContainerUpdateExecutor {
     );
 
     if (isUnknownLookup(activeByOriginalName)) {
-      return this.deferReconciliation(pending, logContainer, activeByOriginalName.unknownError);
+      return this.deferRecoveryRead(context, activeByOriginalName.unknownError);
     }
     if (isUnknownLookup(tempByRenamedName)) {
-      return this.deferReconciliation(pending, logContainer, tempByRenamedName.unknownError);
+      return this.deferRecoveryRead(context, tempByRenamedName.unknownError);
     }
 
     const stopGraceMs = this.getUnwaitedStopGraceMs(
@@ -1134,6 +1135,21 @@ class ContainerUpdateExecutor {
       : undefined;
   }
 
+  private async deferRecoveryRead(
+    { dockerApi, pending, logContainer }: RecoveryContext,
+    reason: string,
+  ): Promise<'deferred'> {
+    const sharers =
+      pending.oldContainerStopped && pending.oldContainerId
+        ? await describeNetworkSharers(
+            dockerApi,
+            { Id: pending.oldContainerId, Name: pending.oldName! },
+            this.deferredSharerRecords.get(pending.id),
+          )
+        : '';
+    return this.deferReconciliation(pending, logContainer, reason + sharers);
+  }
+
   private deferReconciliation(
     pending: PendingContainerUpdateOperation,
     logContainer: ContainerUpdateLogger,
@@ -1203,7 +1219,7 @@ class ContainerUpdateExecutor {
     );
 
     if (verdict.action === 'unknown') {
-      return this.deferReconciliation(pending, logContainer, verdict.reason);
+      return this.deferRecoveryRead(context, verdict.reason);
     }
     if (verdict.action === 'reject') {
       // A start is only recorded once it answered, so Docker is asked too. A rollback can
@@ -1879,7 +1895,7 @@ class ContainerUpdateExecutor {
       }
     } catch (error: unknown) {
       if (isOutcomeUnknown(error)) {
-        return this.deferReconciliation(pending, logContainer, getErrorMessage(error));
+        return this.deferRecoveryRead(context, getErrorMessage(error));
       }
       this.recordFailedRestore(context, getErrorMessage(error));
       return undefined;
@@ -2091,14 +2107,17 @@ class ContainerUpdateExecutor {
       logContainer,
     );
     if (verdict.action === 'unknown') {
-      return this.deferReconciliation(pending, logContainer, verdict.reason);
+      return this.deferRecoveryRead(
+        { dockerApi, pending, container, logContainer },
+        verdict.reason,
+      );
     }
     if (verdict.action === 'reject') {
-      const sharers = pending.oldContainerId
-        ? await listNetworkSharerNames(dockerApi, pending.oldContainerId)
-        : [];
-      const sharerNote = sharers.length
-        ? `; containers still referencing the old network namespace: ${sharers.join(', ')}`
+      const sharerNote = pending.oldContainerId
+        ? await describeNetworkSharers(dockerApi, {
+            Id: pending.oldContainerId,
+            Name: pending.oldName!,
+          })
         : '';
       this.failRecovery(
         pending,
@@ -3013,7 +3032,7 @@ class ContainerUpdateExecutor {
     await this.startReplacement(preparedExecution, newContainer, logContainer);
 
     let started: ContainerInspection | undefined;
-    await verifyContainerStillRunning({
+    await verifyReplacementStillRunning({
       container: {
         inspect: async () => {
           started = await newContainer.inspect();

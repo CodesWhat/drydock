@@ -1359,6 +1359,7 @@ describe('Dockercompose Trigger', () => {
       .mockImplementation(async (_dockerApi, containerToCreate) => ({
         start: vi.fn().mockResolvedValue(undefined),
         image: (containerToCreate as { Image?: string }).Image,
+        inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
       }));
     vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
@@ -1424,6 +1425,7 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
     } as any);
     vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
@@ -1500,7 +1502,9 @@ describe('Dockercompose Trigger', () => {
     const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
       remove: removeCreated,
-      inspect: vi.fn().mockResolvedValue({ Image: 'sha256:nginx-local-id' }),
+      inspect: vi
+        .fn()
+        .mockResolvedValue({ Image: 'sha256:nginx-local-id', State: { Running: true } }),
     } as any);
     vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     vi.spyOn(trigger, 'runServicePostStartHooks').mockResolvedValue();
@@ -1571,7 +1575,9 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'runPostUpdateHook').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
-    const containerInspect = vi.fn().mockResolvedValue({ Image: 'sha256:nginx-local-id' });
+    const containerInspect = vi
+      .fn()
+      .mockResolvedValue({ Image: 'sha256:nginx-local-id', State: { Running: true } });
     const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
       inspect: containerInspect,
@@ -1588,7 +1594,7 @@ describe('Dockercompose Trigger', () => {
     // again and potentially getting a different one.
     expect(capturePulledImageIdentitySpy).toHaveBeenCalledTimes(1);
     expect(createContainerSpy).toHaveBeenCalledTimes(2);
-    expect(containerInspect).toHaveBeenCalledTimes(2);
+    expect(containerInspect).toHaveBeenCalledTimes(4);
     for (const call of createContainerSpy.mock.calls) {
       expect((call[1] as { Image?: string }).Image).toBe('nginx:1.1.0');
     }
@@ -1688,7 +1694,9 @@ describe('Dockercompose Trigger', () => {
       start: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn().mockResolvedValue(undefined),
       remove: removeCreated,
-      inspect: vi.fn().mockResolvedValue({ Image: 'sha256:retagged-image' }),
+      inspect: vi
+        .fn()
+        .mockResolvedValue({ Image: 'sha256:retagged-image', State: { Running: true } }),
     } as any);
 
     await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container, {
@@ -1756,7 +1764,9 @@ describe('Dockercompose Trigger', () => {
       start: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn().mockResolvedValue(undefined),
       remove: removeCreated,
-      inspect: vi.fn().mockResolvedValue({ Image: 'sha256:retagged-image' }),
+      inspect: vi
+        .fn()
+        .mockResolvedValue({ Image: 'sha256:retagged-image', State: { Running: true } }),
     } as any);
 
     await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container, {
@@ -1963,7 +1973,9 @@ describe('Dockercompose Trigger', () => {
       start: vi.fn().mockResolvedValue(undefined),
       stop: vi.fn().mockResolvedValue(undefined),
       remove: removeCreated,
-      inspect: vi.fn().mockResolvedValue({ Image: 'sha256:retagged-image' }),
+      inspect: vi
+        .fn()
+        .mockResolvedValue({ Image: 'sha256:retagged-image', State: { Running: true } }),
     } as any);
 
     await trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container, {
@@ -2279,7 +2291,7 @@ describe('Dockercompose Trigger', () => {
       return {
         start: vi.fn().mockResolvedValue(undefined),
         remove: removeCreated,
-        inspect: vi.fn().mockResolvedValue({ Image: createdImageId }),
+        inspect: vi.fn().mockResolvedValue({ Image: createdImageId, State: { Running: true } }),
       } as any;
     });
     vi.spyOn(trigger, 'startContainer').mockResolvedValue();

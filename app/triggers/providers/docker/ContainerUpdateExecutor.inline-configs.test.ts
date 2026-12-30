@@ -79,7 +79,7 @@ function setup(options: { running?: boolean; labels?: Record<string, string> } =
     }),
   };
   const newContainer = {
-    inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id' }),
+    inspect: vi.fn().mockResolvedValue({ Id: 'new-container-id', State: { Running: true } }),
     putArchive: vi.fn(async () => {
       order.push('putArchive new');
     }),

@@ -93,6 +93,7 @@ vi.mock('./dependency-restart.js', () => ({
 import { listInFlightRemoteOperationIds } from '../agent/inflight-operations.js';
 import * as configuration from '../configuration/index.js';
 import * as event from '../event/index.js';
+import type { Container } from '../model/container.js';
 import * as groupPolicyStore from '../store/group-policy.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import { awaitOperationTerminal } from './operation-terminal-wait.js';
@@ -600,6 +601,147 @@ describe('request-update', () => {
         queueTotal: 2,
       }),
       expect.objectContaining({ skipChangeEvent: true }),
+    );
+  });
+
+  describe('manual Docker and Compose action choice', () => {
+    const file = '/opt/drydock/test/stack.yml';
+    const composeLabels = {
+      'com.docker.compose.project': 'test',
+      'com.docker.compose.service': 'nginx',
+      'com.docker.compose.project.config_files': file,
+    };
+
+    function configureActions(configuredFile: string | undefined, agent?: string) {
+      const docker = {
+        type: 'docker',
+        agent,
+        configuration: { auto: false },
+        getId: () => (agent ? `${agent}.docker.local` : 'docker.local'),
+        trigger: vi.fn().mockResolvedValue(undefined),
+      };
+      const compose = {
+        ...docker,
+        type: 'dockercompose',
+        configuration: { auto: false, file: configuredFile },
+        getId: () => (agent ? `${agent}.dockercompose.local` : 'dockercompose.local'),
+        getComposeFilesForContainer: agent
+          ? undefined
+          : ({ labels }: Pick<Container, 'labels'>) =>
+              labels?.['com.docker.compose.project.config_files'] ? [file] : [],
+        trigger: vi.fn().mockResolvedValue(undefined),
+      };
+      const otherHost = {
+        ...docker,
+        agent: undefined,
+        getId: () => 'docker.local',
+        trigger: vi.fn(),
+      };
+      mockGetState.mockReturnValue({
+        trigger: {
+          ...(agent ? { 'docker.controller': otherHost } : {}),
+          'dockercompose.local': compose,
+          'docker.local': docker,
+        },
+      });
+      return { docker, compose, otherHost };
+    }
+
+    test.each([undefined, file])(
+      'uses Docker for standalone containers with Compose FILE=%s',
+      async (configuredFile) => {
+        const { docker, compose } = configureActions(configuredFile);
+        const accepted = await requestContainerUpdate(createContainer({ labels: {} }));
+        await flushAsyncWork();
+
+        expect(accepted.trigger).toBe(docker);
+        expect(compose.trigger).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([undefined, file])(
+      'honors an explicit Docker include with Compose FILE=%s',
+      async (configuredFile) => {
+        const { docker, compose } = configureActions(configuredFile);
+        const accepted = await requestContainerUpdate(
+          createContainer({ labels: {}, actionTriggerInclude: 'docker.local' }),
+        );
+        await flushAsyncWork();
+
+        expect(accepted.trigger).toBe(docker);
+        expect(compose.trigger).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([
+      ['normally', undefined, 'compose'],
+      ['with an explicit Docker include', 'docker.local', 'docker'],
+    ] as const)('routes a Compose container %s', async (_name, actionTriggerInclude, expected) => {
+      const actions = configureActions(file);
+      const accepted = await requestContainerUpdate(
+        createContainer({
+          labels: composeLabels,
+          actionTriggerInclude,
+        }),
+      );
+      await flushAsyncWork();
+
+      expect(accepted.trigger).toBe(actions[expected]);
+    });
+
+    test('keeps an explicitly named Compose file fallback available', async () => {
+      const { compose } = configureActions(file);
+      const accepted = await requestContainerUpdate(
+        createContainer({
+          labels: {},
+          actionTriggerInclude: 'dockercompose.local',
+        }),
+      );
+      await flushAsyncWork();
+
+      expect(accepted.trigger).toBe(compose);
+    });
+
+    test('an exclude still blocks the chosen action', async () => {
+      configureActions(undefined);
+      await expect(
+        requestContainerUpdate(
+          createContainer({
+            labels: {},
+            image: { name: 'nginx', tag: { value: '1.0.0' } },
+            result: { tag: '1.1.0' },
+            actionTriggerInclude: 'docker.local',
+            actionTriggerExclude: 'docker.local',
+          }),
+        ),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    test.each([
+      ['standalone', {}, 'docker.local', 'docker'],
+      ['Compose', composeLabels, undefined, 'compose'],
+      [
+        'with config_files only',
+        { 'com.docker.compose.project.config_files': file },
+        undefined,
+        'compose',
+      ],
+    ] as const)(
+      'keeps %s manual choice on the owning agent',
+      async (_name, labels, actionTriggerInclude, expected) => {
+        const actions = configureActions(undefined, 'edge-node');
+        const accepted = await requestContainerUpdate(
+          createContainer({
+            agent: 'edge-node',
+            labels,
+            actionTriggerInclude,
+          }),
+        );
+        await flushAsyncWork();
+
+        expect(accepted.trigger).toBe(actions[expected]);
+        expect(actions.otherHost.trigger).not.toHaveBeenCalled();
+      },
     );
   });
 

@@ -749,6 +749,104 @@ describe('sharers recorded before the owner is stopped', () => {
     ]);
   });
 
+  test.each([
+    [borrowed, 'containers still referencing the old network namespace'],
+    ['container:vpn', 'containers that may still use the old network namespace'],
+  ])(
+    'names the network sharer with %s when reading the replacement stalls',
+    async (mode, message) => {
+      vi.useFakeTimers();
+      try {
+        const api = createSharerApi({ sidecar: sharer('sidecar', { NetworkMode: mode }) });
+        const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+        api.listContainers.mockImplementation(async () =>
+          [...api.specs.values()].map(({ Id, Name, HostConfig }) => ({
+            Id,
+            Names: [Name],
+            HostConfig,
+          })),
+        );
+        api.getContainer.mockReturnValueOnce({ inspect: () => new Promise(() => {}) } as never);
+        const result = follow(api, createStartingRecreate(api), record);
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect((await result).unchecked).toEqual([expect.stringContaining(`${message}: sidecar`)]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test.each(['replacement', 'rollback'])(
+    'names recorded network sharers when listing stalls after %s',
+    async (direction) => {
+      vi.useFakeTimers();
+      try {
+        const api = createSharerApi({
+          sidecar: sharer('sidecar', { NetworkMode: borrowed }),
+          pid: sharer('pid', { PidMode: borrowed }),
+        });
+        const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+        api.specs.set(NEW_ID, owner);
+        api.specs.set(OLD_ID, oldOwner({ State: { Running: true, StartedAt: '2026-01-02' } }));
+        api.listContainers.mockImplementation(() => new Promise(() => {}));
+        const result =
+          direction === 'replacement'
+            ? follow(api, createStartingRecreate(api), record).then(({ unchecked }) => unchecked)
+            : rejoin(api, record);
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(await result).toEqual([
+          expect.stringContaining(
+            'containers that may still use the old network namespace: sidecar',
+          ),
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test('names missing sharers that Docker did not remove with AutoRemove', async () => {
+    const api = createSharerApi({
+      sidecar: sharer('sidecar', { NetworkMode: borrowed }),
+      stopped: sharer('stopped', { NetworkMode: borrowed }, killed),
+    });
+    const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+    api.specs.clear();
+    api.specs.set(NEW_ID, owner);
+    api.specs.set(OLD_ID, oldOwner({ State: { Running: true, StartedAt: '2026-01-02' } }));
+    const recreate = createStartingRecreate(api);
+    const messages = [
+      'sidecar was present before vpn stopped but is now missing',
+      'stopped was present before vpn stopped but is now missing',
+    ];
+
+    expect((await follow(api, recreate, record)).failures).toEqual(messages);
+    expect(await rejoin(api, record)).toEqual(messages);
+    expect(recreate).not.toHaveBeenCalled();
+  });
+
+  test('does not report a listed but unreadable sharer as missing', async () => {
+    const api = createSharerApi({ sidecar: sharer('sidecar', { NetworkMode: borrowed }) });
+    const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+    api.specs.set(NEW_ID, owner);
+    api.specs.set(OLD_ID, oldOwner({ State: { Running: true, StartedAt: '2026-01-02' } }));
+    const getContainer = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((id) =>
+      id === 'sidecar'
+        ? { inspect: vi.fn().mockRejectedValue(new Error('daemon busy')) }
+        : getContainer(id),
+    );
+
+    const result = await follow(api, createStartingRecreate(api), record);
+    expect(result.failures).toEqual([]);
+    expect(result.unchecked).toEqual([expect.stringContaining('daemon busy')]);
+    expect(await rejoin(api, record)).toEqual([expect.stringContaining('daemon busy')]);
+  });
+
   test('reports an AutoRemove sharer that the stop removed', async () => {
     const api = createSharerApi({ pid: sharer('pid', { PidMode: borrowed, AutoRemove: true }) });
     const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
