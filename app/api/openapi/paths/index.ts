@@ -628,7 +628,26 @@ export const openApiPaths = {
       summary: 'List known agents with health and inventory stats',
       operationId: 'listAgents',
       responses: {
-        200: jsonResponse('Agent list', { $ref: '#/components/schemas/CollectionResult' }),
+        200: jsonResponse('Agent list', {
+          type: 'object',
+          required: ['data', 'total'],
+          properties: {
+            data: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  hostMetricsUnavailable: {
+                    type: 'boolean',
+                    description:
+                      'True when the edge agent reports that host metrics cannot be collected.',
+                  },
+                },
+              },
+            },
+            total: { type: 'integer', minimum: 0 },
+          },
+        }),
         401: errorResponse('Authentication required'),
       },
     },

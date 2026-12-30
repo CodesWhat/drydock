@@ -37,6 +37,7 @@ import type Trigger from '../triggers/providers/Trigger.js';
 import { setAgentProcess } from '../util/agent-process.js';
 import { capitalize } from '../util/capitalize.js';
 import { getErrorMessage } from '../util/error.js';
+import { exitAfterLog } from '../util/exit-after-log.js';
 import type Watcher from '../watchers/Watcher.js';
 import type Component from './Component.js';
 import type { ComponentConfiguration } from './Component.js';
@@ -428,7 +429,7 @@ async function registerWatchers(options: RegistrationOptions = {}): Promise<Set<
     if (Object.keys(configurations).length === 0) {
       if (options.agent) {
         log.error('Agent mode requires at least one watcher configured.');
-        process.exit(1);
+        await exitAfterLog(1);
       }
       if (!getLocalWatcherEnabled()) {
         log.info('Default local watcher disabled (DD_LOCAL_WATCHER=false)');
@@ -1262,7 +1263,7 @@ async function shutdown() {
     process.exit(0);
   } catch (e: unknown) {
     log.error(getErrorMessage(e));
-    process.exit(1);
+    await exitAfterLog(1);
   }
 }
 

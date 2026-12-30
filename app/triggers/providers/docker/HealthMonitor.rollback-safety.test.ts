@@ -80,6 +80,7 @@ function createDockerApi(
     replacementRunning?: boolean;
     unhealthy?: boolean;
     image?: string;
+    imageId?: string | null;
   } = {},
 ) {
   const {
@@ -87,6 +88,7 @@ function createDockerApi(
     replacementRunning = false,
     unhealthy = false,
     image = 'library/nginx:2.0.0',
+    imageId = 'sha256:running',
   } = options;
   const state = {
     current: { id: 'replacement-1', running: replacementRunning, removed: false },
@@ -102,6 +104,7 @@ function createDockerApi(
     inspect: async () => ({
       Name: '/web',
       Id: entry.id,
+      Image: imageId,
       State: {
         Running: entry.running,
         ExitCode: 1,
@@ -222,6 +225,27 @@ describe('rollback restores the pre-update running state', () => {
     expect(state.current.removed).toBe(false);
   });
 
+  test('checks the old image again before removing the replacement', async () => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi({ replacementRunning: true });
+    const docker = createRealDocker(log);
+    vi.mocked(docker.runtimeConfigManager.getCloneRuntimeConfigOptions).mockResolvedValue({
+      targetImageId: 'sha256:running',
+    });
+    const current = dockerApi.getContainer('web');
+
+    await expect(
+      docker.stopAndRemoveContainer(current, await current.inspect(), createMonitored(), log, {
+        dockerApi,
+        image: 'library/nginx:latest',
+        expectedImageId: 'sha256:previous',
+      }),
+    ).rejects.toThrow('the tag no longer points to the previous image');
+
+    expect(state.current.running).toBe(true);
+    expect(state.current.removed).toBe(false);
+  });
+
   test('creates from the inspected backup image when its tag moves during stop', async () => {
     const log = createLog();
     const { dockerApi } = createDockerApi({ replacementRunning: true, unhealthy: true });
@@ -245,7 +269,10 @@ describe('rollback restores the pre-update running state', () => {
       tagImageId = movedId;
     });
 
-    const controller = arm({ ...dockerApi, getImage }, docker, log, { mode: 'health' });
+    const controller = arm({ ...dockerApi, getImage }, docker, log, {
+      mode: 'health',
+      container: createMonitored({ image: { ...createMonitored().image, id: backupId } }),
+    });
 
     await vi.advanceTimersByTimeAsync(10_000);
 
@@ -374,15 +401,78 @@ describe('rollbacks record updateRollback so the eligibility gate blocks the can
 });
 
 describe('a rollback of a replacement pinned to what was pulled', () => {
+  test.each([
+    ['the tag points at the failed image', 'sha256:old', 'sha256:running', 'sha256:running'],
+    ['the previous image is unknown', undefined, 'sha256:running', 'sha256:old'],
+    ['the failed image is unknown', 'sha256:old', null, 'sha256:old'],
+    ['the failed image ID is empty', 'sha256:old', '', 'sha256:old'],
+    ['both image IDs are the same', 'sha256:old', 'sha256:old', 'sha256:old'],
+  ])('leaves the replacement intact when %s', async (_scenario, previousId, imageId, tagId) => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi({ image: 'library/nginx:latest', imageId });
+    dockerApi.getImage.mockReturnValue({ inspect: async () => ({ Id: tagId }) });
+    const docker = createRealDocker(log);
+    const bind = vi.spyOn(docker, 'bindPulledImageIdentity').mockResolvedValue({
+      imageIdentity: 'library/nginx:latest@sha256:bad',
+    });
+    mockGetBackups.mockReturnValue([{ ...BACKUP, imageTag: 'latest', imageDigest: undefined }]);
+
+    const controller = arm(dockerApi, docker, log, {
+      container: createMonitored({
+        image: {
+          id: previousId,
+          registry: { name: 'hub' },
+          tag: { value: 'latest' },
+        },
+      }),
+      backupImageTag: 'latest',
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(bind).not.toHaveBeenCalled();
+    expect(state.current.removed).toBe(false);
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('previous image'));
+    controller.abort();
+  });
+
+  test('leaves the replacement intact when the old tag changes during pull', async () => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi();
+    let imageId = 'sha256:old';
+    dockerApi.getImage.mockReturnValue({ inspect: async () => ({ Id: imageId }) });
+    const docker = createRealDocker(log);
+    vi.spyOn(docker, 'bindPulledImageIdentity').mockResolvedValue({});
+    vi.mocked(docker.runtimeConfigManager.getCloneRuntimeConfigOptions).mockRestore();
+    vi.spyOn(docker, 'pullRollbackImage').mockImplementation(async () => {
+      imageId = 'sha256:running';
+    });
+    mockGetBackups.mockReturnValue([{ ...BACKUP, imageDigest: undefined }]);
+
+    const controller = arm(dockerApi, docker, log, {
+      container: createMonitored({
+        image: { ...createMonitored().image, id: 'sha256:old' },
+      }),
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(state.current.removed).toBe(false);
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('previous image'));
+    controller.abort();
+  });
+
   test('records the pulled digest, not the one found at discovery', async () => {
     const log = createLog();
     const { dockerApi } = createDockerApi({
       image: 'library/nginx:2.0.0@sha256:0ddba11',
     });
-    const controller = arm(dockerApi, createRealDocker(log), log);
+    const docker = createRealDocker(log);
+    const resyncRecreatedContainer = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(docker, 'getWatcher').mockReturnValue({ resyncRecreatedContainer });
+    const controller = arm(dockerApi, docker, log);
 
     await vi.advanceTimersByTimeAsync(10_000);
 
+    expect(resyncRecreatedContainer).toHaveBeenCalledWith(expect.objectContaining({ name: 'web' }));
     expect(mockUpdateContainer.mock.calls[0][0].updateRollback).toMatchObject({
       targetDigest: 'sha256:0ddba11',
       targetTag: '2.0.0',

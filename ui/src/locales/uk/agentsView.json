@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Ресурси",
+        "hostMetricsUnavailable": "На цьому хості системні метрики недоступні.",
         "system": "Система",
         "containers": "Контейнери",
         "containerTotal": "Всього",

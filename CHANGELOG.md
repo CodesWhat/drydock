@@ -14,6 +14,13 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- The agent detail page reports when an edge host cannot provide metrics.
+- Containers restored by a manual or automatic rollback reappear without waiting for discovery settling.
+- Fatal startup errors give queued logs time to reach stdout before exiting.
+- Slow registry checks preserve newer tag suggestions from manual checks.
+- Urgent Trivy scans run ahead of scheduled scans waiting for an SBOM.
+- Manual rollback records leave the previous version blank when a replacement was created from an unrecognized image ID.
+- Automatic rollback refuses a tag-only backup when it cannot verify the previous image.
 - New dashboards give the GPUs card a full row and size it to fit its content.
 - Manual updates prefer a compatible `AUTO=false` action named in `dd.action.include`. Manual actions omitted from the label remain available. Without a matching preference, standalone containers use Docker before a configured Compose file fallback.
 - Docker and Docker Compose keep the previous container until the replacement has been seen running, and use the existing rollback path if inspection fails after retries.

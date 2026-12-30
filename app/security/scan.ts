@@ -920,7 +920,7 @@ function runTrivySbomCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   format: SecuritySbomFormat,
 ): Promise<string> {
-  return enqueueTrivy(() => {
+  const run = () => {
     // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'trivy'`
     const trivyCommand = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
     if (!hasValidCommandPath(trivyCommand)) {
@@ -959,7 +959,17 @@ function runTrivySbomCommand(
       },
       configuration,
     );
-  }, options);
+  };
+  const scan = () => enqueueTrivy(run, options);
+  // A Trivy-only scan occupies an image slot before reaching the Trivy queue.
+  // The SBOM takes the same slot so a waiting background scan cannot block an urgent one.
+  return configuration.scanner === 'trivy'
+    ? imageScanSlots(scan, {
+        limit: 1,
+        signal: options.signal,
+        isUrgent: () => isUrgentScan(options),
+      })
+    : scan();
 }
 
 async function runTrivyVulnerabilityCommandWithRetry(

@@ -341,6 +341,38 @@ describe('one process-wide limit on running image scans', () => {
     await next;
   });
 
+  test('runs an urgent Trivy scan next when an SBOM holds Trivy', async () => {
+    configure('trivy', 2);
+    const sbom = generateImageSbom({ image: 'img:sbom' });
+    await settle();
+    expect(images()).toEqual(['img:sbom']);
+    const scheduled = scanImageForVulnerabilities({ image: 'img:scheduled', background: true });
+    await settle();
+    const urgent = scanImageForVulnerabilities({ image: 'img:urgent' });
+    await settle();
+
+    for (const image of ['img:sbom', 'img:urgent', 'img:scheduled']) {
+      expect(images()).toEqual([image]);
+      await finish(image);
+    }
+    await Promise.all([sbom, urgent, scheduled]);
+  });
+
+  test('runs a waiting Trivy SBOM ahead of a scheduled scan', async () => {
+    configure('trivy', 1);
+    const runningScan = scanImageForVulnerabilities({ image: 'img:first' });
+    await settle();
+    const scheduled = scanImageForVulnerabilities({ image: 'img:scheduled', background: true });
+    const sbom = generateImageSbom({ image: 'img:sbom' });
+    await settle();
+
+    for (const image of ['img:first', 'img:sbom', 'img:scheduled']) {
+      expect(images()).toEqual([image]);
+      await finish(image);
+    }
+    await Promise.all([runningScan, scheduled, sbom]);
+  });
+
   test('lets an urgent Trivy scan pass a background one that has not started', async () => {
     configure('trivy', 2);
     const scans = [

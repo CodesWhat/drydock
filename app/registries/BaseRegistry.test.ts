@@ -1539,6 +1539,24 @@ test('getTags should deduplicate concurrent repository lookups within a poll cyc
   expect(superGetTagsSpy).toHaveBeenCalledTimes(1);
 });
 
+test('poll lookups after a standalone refresh use the fresh listing', async () => {
+  const older = Promise.withResolvers<string[]>();
+  vi.spyOn(Registry.prototype, 'getTags')
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(['19']);
+  const image = { name: 'library/postgres', registry: { url: 'docker.io' } };
+
+  baseRegistry.startDigestCachePollCycle();
+  const first = baseRegistry.getTags(image);
+  await expect(baseRegistry.getTags(image, { usePollCycleCache: false })).resolves.toEqual(['19']);
+  const later = baseRegistry.getTags(image);
+  older.resolve(['18']);
+
+  await expect(first).resolves.toEqual(['18']);
+  await expect(later).resolves.toEqual(['19']);
+  await expect(baseRegistry.getTags(image)).resolves.toEqual(['19']);
+});
+
 test('getTags should return isolated arrays for cached results', async () => {
   vi.spyOn(Registry.prototype, 'getTags').mockResolvedValue(['2.0.0', '1.0.0']);
   baseRegistry.startDigestCachePollCycle();

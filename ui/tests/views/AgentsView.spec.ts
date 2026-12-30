@@ -728,6 +728,17 @@ describe('AgentsView', () => {
     expect(detailContent).not.toContain('Docker');
   });
 
+  it('explains when the host cannot provide metrics', async () => {
+    mockGetAgents.mockResolvedValue([{ ...makeAgent(), hostMetricsUnavailable: true }]);
+
+    const wrapper = await mountAgentsView();
+    await wrapper.get('.row-click-first').trigger('click');
+
+    expect(wrapper.get('.detail-content').text()).toContain(
+      'Host metrics are unavailable on this host.',
+    );
+  });
+
   it('formats uptimeSeconds instead of unsupported uptime strings', async () => {
     mockGetAgents.mockResolvedValue([{ ...makeAgent(), uptime: 'legacy uptime' }]);
 

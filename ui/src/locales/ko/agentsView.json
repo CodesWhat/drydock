@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "리소스",
+        "hostMetricsUnavailable": "이 호스트에서는 호스트 메트릭을 사용할 수 없습니다.",
         "system": "시스템",
         "containers": "컨테이너",
         "containerTotal": "전체",

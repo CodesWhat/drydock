@@ -33,6 +33,7 @@ import {
 } from '../../../updates/update-locks.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep } from '../../../util/sleep.js';
+import type { RuntimeConfigOptions } from '../docker/ContainerRuntimeConfigManager.js';
 import {
   buildContainerUpdateVersionFields,
   type ContainerReplacement,
@@ -5308,7 +5309,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         oldName,
         logContainer,
       );
-      let createdInspection: Awaited<ReturnType<DockerContainerHandle['inspect']>>;
+      let createdInspection: Awaited<ReturnType<DockerContainerHandle['inspect']>> | undefined;
       keptMovedTagAudit = await this.assertReplacementContainerImage(
         progress.newContainer,
         replacement.expectedImageId,
@@ -5320,6 +5321,16 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           createdInspection = inspection;
         },
       );
+
+      if (
+        replacement.restoring &&
+        replacement.preflightedServiceIdentity &&
+        !createdInspection?.Image
+      ) {
+        throw new Error(
+          `Cannot verify the previous image of recreated container ${container.name}`,
+        );
+      }
 
       // Between create and start, from what was read out of the old container.
       await restoreInlineConfigs({
@@ -5956,8 +5967,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     _currentContainerSpec,
     container,
     logContainer,
-    rollback?: { onStop?: () => void },
-  ): Promise<undefined> {
+    rollback?: { onStop?: () => void; expectedImageId?: string },
+  ): Promise<RuntimeConfigOptions | undefined> {
     logContainer.info(
       `Skip direct stop/remove for compose-managed container ${container.name}; using compose lifecycle`,
     );
@@ -5965,10 +5976,21 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     if (rollback?.onStop) {
       this.rollbackStopCallbacks.set(container, rollback.onStop);
     }
+    if (rollback?.expectedImageId) {
+      return { targetImageId: rollback.expectedImageId };
+    }
     return undefined;
   }
 
-  async recreateContainer(_dockerApi, currentContainerSpec, newImage, container, logContainer) {
+  async recreateContainer(
+    _dockerApi,
+    currentContainerSpec,
+    newImage,
+    container,
+    logContainer,
+    _explicitEndpointMacAddresses?: Record<string, string>,
+    rollbackRuntimeConfig?: RuntimeConfigOptions,
+  ) {
     const registry = getState().registry[container.image.registry.name];
     const fallbackCurrentImage = registry.getImageFullName(
       container.image,
@@ -6035,11 +6057,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         // candidate this recreate is moving away from) never breaks the tie
         // by default (DR-64).
         preferredDigest: null,
+        ...(rollbackRuntimeConfig?.targetImageId
+          ? { pulledImageId: rollbackRuntimeConfig.targetImageId }
+          : {}),
       },
-      // Deliberately no `pulledImageId`, `imageIdentity` or
-      // `onPulledImageIdResolved`: this path has no compose-file-once
-      // preflight behind it, so it must not read as a preflighted service
-      // identity in the post-create image check (DR-67).
     } as ComposeRuntimeRefreshOptions;
     if (composeFiles.length > 1) {
       composeUpdateOptions.composeFiles = composeFiles;

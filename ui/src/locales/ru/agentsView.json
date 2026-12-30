@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Ресурсы",
+        "hostMetricsUnavailable": "На этом узле метрики хоста недоступны.",
         "system": "Система",
         "containers": "Контейнеры",
         "containerTotal": "Всего",

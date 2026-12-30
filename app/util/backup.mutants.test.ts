@@ -1,5 +1,10 @@
 import { describe, expect, test, vi } from 'vitest';
-import { RollbackDigestRequiredError, resolveRollbackImageReference } from './backup.js';
+import { DOCKER_READ_TIMEOUT_MS } from '../triggers/providers/docker/docker-read-deadline.js';
+import {
+  RollbackDigestRequiredError,
+  requirePreviousRollbackImage,
+  resolveRollbackImageReference,
+} from './backup.js';
 
 // Fake digests and image ids, assembled at runtime.
 const digest = ['sha256', 'a'.repeat(64)].join(':');
@@ -112,4 +117,20 @@ describe('resolveRollbackImageReference local tag check', () => {
     );
     expect(trigger.bindPulledImageIdentity).not.toHaveBeenCalled();
   });
+});
+
+test('refuses to verify a previous image when its inspection times out', async () => {
+  vi.useFakeTimers();
+  try {
+    const inspection = Promise.withResolvers<never>();
+    const dockerApi = { getImage: () => ({ inspect: () => inspection.promise }) };
+    const result = requirePreviousRollbackImage(dockerApi, 'library/nginx:1.25', imageId, digest);
+    const rejection = expect(result).rejects.toThrow(
+      'Inspect of image library/nginx:1.25 did not answer',
+    );
+    await vi.advanceTimersByTimeAsync(DOCKER_READ_TIMEOUT_MS);
+    await rejection;
+  } finally {
+    vi.useRealTimers();
+  }
 });

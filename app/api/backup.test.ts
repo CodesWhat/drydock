@@ -1050,7 +1050,7 @@ describe('Backup Router', () => {
           getWatcher: vi.fn(() => ({ dockerApi: {} })),
           pullImage: vi.fn().mockResolvedValue(undefined),
           getCurrentContainer: vi.fn().mockResolvedValue({}),
-          inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
+          inspectContainer: vi.fn().mockResolvedValue({ Id: 'c1', State: { Running: true } }),
           stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
           recreateContainer: vi.fn().mockResolvedValue(undefined),
           recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
@@ -1342,8 +1342,8 @@ describe('Backup Router', () => {
           undefined,
           `sha256:${'b'.repeat(64)}`,
         ],
-        ['the stored row, for an image id', `sha256:${'c'.repeat(64)}`, '2.0.0', 'sha256:bad'],
-        ['the stored row, for no reference', 'NOT A REFERENCE', '2.0.0', 'sha256:bad'],
+        ['an image ID', `sha256:${'c'.repeat(64)}`, undefined, undefined],
+        ['an unreadable reference', 'NOT A REFERENCE', undefined, undefined],
       ])(
         'names the undone version of a container the store has not seen by %s',
         async (_by, reference, fromVersion, targetDigest) => {
@@ -1362,11 +1362,15 @@ describe('Backup Router', () => {
           expect(recordAuditEvent).toHaveBeenCalledWith(
             expect.objectContaining({ action: 'rollback', fromVersion }),
           );
-          expect(mockUpdateContainer).toHaveBeenCalledWith(
-            expect.objectContaining({
-              updateRollback: expect.objectContaining({ targetDigest }),
-            }),
-          );
+          if (targetDigest === undefined) {
+            expect(mockUpdateContainer).not.toHaveBeenCalled();
+          } else {
+            expect(mockUpdateContainer).toHaveBeenCalledWith(
+              expect.objectContaining({
+                updateRollback: expect.objectContaining({ targetDigest }),
+              }),
+            );
+          }
         },
       );
 
@@ -2836,9 +2840,10 @@ describe('manual rollback of the container that was inspected', () => {
     mockGetBackupsByName.mockReturnValue([
       { id: 'b1', containerName: 'nginx', imageName: 'library/nginx', imageTag: '1.24' },
     ]);
+    const resyncRecreatedContainer = vi.fn().mockResolvedValue(undefined);
     const trigger = {
       type: 'docker',
-      getWatcher: vi.fn(() => ({ dockerApi })),
+      getWatcher: vi.fn(() => ({ dockerApi, resyncRecreatedContainer })),
       pullImage: vi.fn().mockResolvedValue(undefined),
       // A handle goes on naming what it was asked for.
       getCurrentContainer: vi.fn(async (_api: unknown, { id }: { id: string }) => ({ ref: id })),
@@ -2889,6 +2894,9 @@ describe('manual rollback of the container that was inspected', () => {
     );
     expect(trigger.recreateContainer.mock.calls[0][3]).toStrictEqual({ ...row, id: 'new-id' });
     expect(trigger.recreateSharedNamespaceDependents.mock.calls[0][4].container).toBe(row);
+    expect(trigger.getWatcher.mock.results[0].value.resyncRecreatedContainer).toHaveBeenCalledWith(
+      row,
+    );
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ container: row }));
     expect(mockInsertOperation).toHaveBeenCalledWith(
       expect.objectContaining({ containerId: 'c1' }),
@@ -3017,7 +3025,7 @@ describe('manual rollback of the container that was inspected', () => {
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
-  test('names the undone version by the stored row for a short image id', async () => {
+  test('records no undone version for an unseen container created from a short image ID', async () => {
     setup({
       inspect: unseen({
         Config: { Image: 'abcdef123456' },
@@ -3033,13 +3041,12 @@ describe('manual rollback of the container that was inspected', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(recordAuditEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ fromVersion: '2.0.0' }),
+      expect.objectContaining({ fromVersion: undefined }),
     );
-    expect(mockUpdateContainer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        updateRollback: expect.objectContaining({ targetDigest: 'sha256:bad' }),
-      }),
+    expect(mockInsertOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ fromVersion: undefined }),
     );
+    expect(mockUpdateContainer).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -3190,6 +3197,7 @@ describe('manual rollback of the container that was inspected', () => {
       getImage: vi.fn(() => ({ inspect: vi.fn().mockResolvedValue({}) })),
       info: vi.fn().mockResolvedValue({}),
     };
+    const resyncRecreatedContainer = vi.fn().mockResolvedValue(undefined);
     const realCompose = new Dockercompose();
     realCompose.log = {
       info: vi.fn(),
@@ -3217,7 +3225,7 @@ describe('manual rollback of the container that was inspected', () => {
       trigger: {
         'dockercompose.default': {
           type: 'dockercompose',
-          getWatcher: vi.fn(() => ({ dockerApi })),
+          getWatcher: vi.fn(() => ({ dockerApi, resyncRecreatedContainer })),
           pullImage: vi.fn().mockResolvedValue(undefined),
           getCurrentContainer: realCompose.getCurrentContainer.bind(realCompose),
           inspectContainer: realCompose.inspectContainer.bind(realCompose),
@@ -3237,6 +3245,7 @@ describe('manual rollback of the container that was inspected', () => {
     const res = await rollback();
 
     expect(res.status).toHaveBeenCalledWith(200);
+    expect(resyncRecreatedContainer).toHaveBeenCalledWith(row);
     expect(createContainerSpy).toHaveBeenCalledWith(
       dockerApi,
       expect.objectContaining({ Image: 'library/nginx:1.24' }),

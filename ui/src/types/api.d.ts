@@ -35,6 +35,7 @@ export interface ApiAgent {
   arch?: string;
   cpus?: number;
   memoryGb?: number;
+  hostMetricsUnavailable?: boolean;
   uptimeSeconds?: number;
   lastSeen?: string;
   logLevel?: string;

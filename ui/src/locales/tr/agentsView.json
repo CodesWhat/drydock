@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Kaynaklar",
+        "hostMetricsUnavailable": "Bu sunucuda sistem ölçümleri kullanılamıyor.",
         "system": "Sistem",
         "containers": "Konteynerler",
         "containerTotal": "Toplam",

@@ -45,19 +45,17 @@ function createMockLog() {
 }
 
 // `imageInspect` stands in for dockerApi.getImage(ref).inspect(): a resolving
-// one is a backup image already on the host, a rejecting one is a backup image
-// the rollback still has to pull. Left off, the api has no getImage at all,
-// which is what the older mocks and the agent proxies look like.
-function createMockDockerApi(inspectResult, imageInspect?) {
-  const dockerApi: Record<string, unknown> = {
+// one is the backup image on the host; a rejecting one simulates a missing image.
+function createMockDockerApi(
+  inspectResult,
+  imageInspect = vi.fn().mockResolvedValue({ Id: 'sha256:previous' }),
+) {
+  return {
     getContainer: vi.fn().mockReturnValue({
-      inspect: vi.fn().mockResolvedValue(inspectResult),
+      inspect: vi.fn().mockResolvedValue({ Image: 'sha256:failed', ...inspectResult }),
     }),
-  };
-  if (imageInspect) {
-    dockerApi.getImage = vi.fn().mockReturnValue({ inspect: imageInspect });
-  }
-  return dockerApi;
+    getImage: vi.fn().mockReturnValue({ inspect: imageInspect }),
+  } as Record<string, any>;
 }
 
 function createImageNotOnHostInspect() {
@@ -76,7 +74,12 @@ function createMonitoredContainer(overrides = {}) {
       'dd.compose.file': '/opt/drydock/stack.yml',
       'com.docker.compose.service': 'web',
     },
-    image: { registry: { name: 'hub' }, name: 'test-image', tag: { value: '2.0.0' } },
+    image: {
+      id: 'sha256:previous',
+      registry: { name: 'hub' },
+      name: 'test-image',
+      tag: { value: '2.0.0' },
+    },
     updateKind: { kind: 'tag', remoteValue: '2.0.0' },
     ...overrides,
   };
@@ -331,17 +334,22 @@ describe('HealthMonitor', () => {
 
     // First poll: healthy, second poll: unhealthy
     var pollCount = 0;
-    var dockerApi = {
-      getContainer: vi.fn().mockReturnValue({
-        inspect: vi.fn().mockImplementation(async () => {
-          pollCount++;
-          if (pollCount === 1) {
-            return { State: { Running: true, Health: { Status: 'healthy' } } };
-          }
-          return { State: { Running: true, Health: { Status: 'unhealthy' } } };
-        }),
+    var dockerApi = createMockDockerApi({});
+    dockerApi.getContainer.mockReturnValue({
+      inspect: vi.fn().mockImplementation(async () => {
+        pollCount++;
+        if (pollCount === 1) {
+          return {
+            Image: 'sha256:failed',
+            State: { Running: true, Health: { Status: 'healthy' } },
+          };
+        }
+        return {
+          Image: 'sha256:failed',
+          State: { Running: true, Health: { Status: 'unhealthy' } },
+        };
       }),
-    };
+    });
 
     mockGetBackupsByName.mockReturnValue([
       {
@@ -1355,7 +1363,7 @@ describe('HealthMonitor', () => {
     };
     var dockerApi = createMockDockerApi(
       { State: { Running: true, Health: { Status: 'unhealthy' } } },
-      vi.fn().mockResolvedValue({ Id: `sha256:${'a'.repeat(64)}` }),
+      vi.fn().mockResolvedValue({ Id: 'sha256:previous' }),
     );
     dockerApi.createContainer = vi.fn().mockResolvedValue(newContainerHandle);
 
@@ -1410,6 +1418,7 @@ describe('HealthMonitor', () => {
       // rollback still has a pull to do.
       createImageNotOnHostInspect(),
     );
+    const resyncRecreatedContainer = vi.fn().mockResolvedValue(undefined);
     mockGetState.mockReturnValue({
       registry: {
         hub: {
@@ -1417,7 +1426,7 @@ describe('HealthMonitor', () => {
           getAuthPull: vi.fn().mockResolvedValue({ username: 'u', password: 'p' }),
         },
       },
-      watcher: { 'docker.local': { dockerApi } },
+      watcher: { 'docker.local': { dockerApi, resyncRecreatedContainer } },
     });
     mockGetBackupsByName.mockReturnValue([
       {
@@ -1480,6 +1489,9 @@ describe('HealthMonitor', () => {
       'library/nginx:1.0.0@sha256:kept',
       log,
     );
+    expect(resyncRecreatedContainer).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'container-123', name: 'test-container' }),
+    );
     expect(mutateComposeFileSpy).toHaveBeenCalledWith(
       '/opt/drydock/stack.yml',
       expect.any(Function),
@@ -1507,101 +1519,107 @@ describe('HealthMonitor', () => {
     abortController.abort();
   });
 
-  test('rolls back from a backup image already on the host without reaching the registry', async () => {
-    var log = createMockLog();
-    var dockerApi = createMockDockerApi(
-      { Id: 'container-123', State: { Running: true, Health: { Status: 'unhealthy' } } },
-      vi.fn().mockResolvedValue({ Id: 'sha256:already-here' }),
-    );
-    // Airgapped host, or a Docker Hub anonymous 429: anything that touches the
-    // registry fails. The retained backup image is all this rollback needs.
-    var getAuthPull = vi.fn().mockRejectedValue(new Error('registry unreachable'));
-    mockGetState.mockReturnValue({
-      registry: {
-        hub: {
-          getImageFullName: (image, tag) => `${image.name}:${tag}`,
-          getAuthPull,
+  test.each([
+    ['digest-pinned', 'sha256:kept', 'library/nginx:1.0.0@sha256:kept'],
+    ['tag-only', undefined, 'library/nginx:1.0.0'],
+  ])(
+    'rolls back from a retained %s backup without reaching the registry',
+    async (_kind, imageDigest, reference) => {
+      var log = createMockLog();
+      var dockerApi = createMockDockerApi(
+        { Id: 'container-123', State: { Running: true, Health: { Status: 'unhealthy' } } },
+        vi.fn().mockResolvedValue({ Id: 'sha256:previous' }),
+      );
+      // Airgapped host, or a Docker Hub anonymous 429: anything that touches the
+      // registry fails. The retained backup image is all this rollback needs.
+      var getAuthPull = vi.fn().mockRejectedValue(new Error('registry unreachable'));
+      mockGetState.mockReturnValue({
+        registry: {
+          hub: {
+            getImageFullName: (image, tag) => `${image.name}:${tag}`,
+            getAuthPull,
+          },
         },
-      },
-      watcher: { 'docker.local': { dockerApi } },
-    });
-    mockGetBackupsByName.mockReturnValue([
-      {
-        id: 'backup-1',
-        containerId: 'container-000',
+        watcher: { 'docker.local': { dockerApi } },
+      });
+      mockGetBackupsByName.mockReturnValue([
+        {
+          id: 'backup-1',
+          containerId: 'container-000',
+          containerName: 'test-container',
+          imageName: 'library/nginx',
+          imageTag: '1.0.0',
+          imageDigest,
+          timestamp: new Date().toISOString(),
+          triggerName: 'dockercompose.default',
+        },
+      ]);
+
+      var composeTrigger = new Dockercompose();
+      composeTrigger.postStartLivenessGraceMs = 0;
+      vi.spyOn(composeTrigger, 'bindPulledImageIdentity').mockResolvedValue({});
+      var pullImageSpy = vi.spyOn(composeTrigger, 'pullImage').mockResolvedValue(undefined);
+      composeTrigger.log = { ...createMockLog(), child: vi.fn().mockReturnThis() } as any;
+      composeTrigger.configuration = {
+        dryrun: false,
+        backup: false,
+        composeFileLabel: 'dd.compose.file',
+      } as any;
+      vi.spyOn(composeTrigger, 'resolveComposeServiceContext').mockResolvedValue({
+        composeFile: '/opt/drydock/stack.yml',
+        composeFiles: ['/opt/drydock/stack.yml'],
+        service: 'web',
+      } as any);
+      vi.spyOn(composeTrigger, 'mutateComposeFile').mockResolvedValue({} as any);
+      var refreshSpy = vi
+        .spyOn(composeTrigger as any, 'refreshComposeServiceWithDockerApi')
+        .mockResolvedValue(undefined);
+
+      var abortController = startHealthMonitor({
+        dockerApi,
+        container: createMonitoredContainer(),
+        containerId: 'container-123',
         containerName: 'test-container',
-        imageName: 'library/nginx',
-        imageTag: '1.0.0',
-        imageDigest: 'sha256:kept',
-        timestamp: new Date().toISOString(),
-        triggerName: 'dockercompose.default',
-      },
-    ]);
+        backupImageTag: '2.0.0',
+        backupScope: { containerName: 'test-container' },
+        window: 300000,
+        interval: 10000,
+        triggerInstance: composeTrigger,
+        log,
+      });
 
-    var composeTrigger = new Dockercompose();
-    composeTrigger.postStartLivenessGraceMs = 0;
-    var pullImageSpy = vi.spyOn(composeTrigger, 'pullImage').mockResolvedValue(undefined);
-    composeTrigger.log = { ...createMockLog(), child: vi.fn().mockReturnThis() } as any;
-    composeTrigger.configuration = {
-      dryrun: false,
-      backup: false,
-      composeFileLabel: 'dd.compose.file',
-    } as any;
-    vi.spyOn(composeTrigger, 'resolveComposeServiceContext').mockResolvedValue({
-      composeFile: '/opt/drydock/stack.yml',
-      composeFiles: ['/opt/drydock/stack.yml'],
-      service: 'web',
-    } as any);
-    vi.spyOn(composeTrigger, 'mutateComposeFile').mockResolvedValue({} as any);
-    var refreshSpy = vi
-      .spyOn(composeTrigger as any, 'refreshComposeServiceWithDockerApi')
-      .mockResolvedValue(undefined);
+      await vi.advanceTimersByTimeAsync(10000);
 
-    var abortController = startHealthMonitor({
-      dockerApi,
-      container: createMonitoredContainer(),
-      containerId: 'container-123',
-      containerName: 'test-container',
-      backupImageTag: '2.0.0',
-      backupScope: { containerName: 'test-container' },
-      window: 300000,
-      interval: 10000,
-      triggerInstance: composeTrigger,
-      log,
-    });
+      // Prune retains the backup image, so the pull that DR-110 added is
+      // redundant in exactly the case where it fails. Skipping it keeps the
+      // offline rollback working, and the credential lookup has to sit behind
+      // the same check because it is a network call of its own.
+      expect(dockerApi.getImage).toHaveBeenCalledWith(reference);
+      expect(pullImageSpy).not.toHaveBeenCalled();
+      expect(getAuthPull).not.toHaveBeenCalled();
+      expect(log.info).toHaveBeenCalledWith(
+        expect.stringContaining(`Backup image ${reference} is already on the host`),
+      );
+      expect(refreshSpy).toHaveBeenCalledWith(
+        '/opt/drydock/stack.yml',
+        'web',
+        expect.objectContaining({ id: 'container-123', name: 'test-container' }),
+        expect.objectContaining({
+          runtimeContext: {
+            newImage: reference,
+            ...(imageDigest ? {} : { pulledImageId: 'sha256:previous' }),
+            preferredDigest: null,
+          },
+        }),
+      );
+      expect(log.error).not.toHaveBeenCalled();
+      expect(mockInsertAudit).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'auto-rollback', status: 'success' }),
+      );
 
-    await vi.advanceTimersByTimeAsync(10000);
-
-    // Prune retains the backup image, so the pull that DR-110 added is
-    // redundant in exactly the case where it fails. Skipping it keeps the
-    // offline rollback working, and the credential lookup has to sit behind
-    // the same check because it is a network call of its own.
-    expect(dockerApi.getImage).toHaveBeenCalledWith('library/nginx:1.0.0@sha256:kept');
-    expect(pullImageSpy).not.toHaveBeenCalled();
-    expect(getAuthPull).not.toHaveBeenCalled();
-    expect(log.info).toHaveBeenCalledWith(
-      expect.stringContaining(
-        'Backup image library/nginx:1.0.0@sha256:kept is already on the host',
-      ),
-    );
-    expect(refreshSpy).toHaveBeenCalledWith(
-      '/opt/drydock/stack.yml',
-      'web',
-      expect.objectContaining({ id: 'container-123', name: 'test-container' }),
-      expect.objectContaining({
-        runtimeContext: {
-          newImage: 'library/nginx:1.0.0@sha256:kept',
-          preferredDigest: null,
-        },
-      }),
-    );
-    expect(log.error).not.toHaveBeenCalled();
-    expect(mockInsertAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'auto-rollback', status: 'success' }),
-    );
-
-    abortController.abort();
-  });
+      abortController.abort();
+    },
+  );
 
   test('should pull the digest-pinned backup reference before any destructive step', async () => {
     var log = createMockLog();
@@ -1813,15 +1831,19 @@ describe('HealthMonitor', () => {
       triggerName: 'docker.update',
     };
 
-    function startLiveness(inspectResults: unknown[], overrides = {}) {
+    function startLiveness(inspectResults: Record<string, unknown>[], overrides = {}) {
       const log = createMockLog();
       const triggerInstance = createMockTriggerInstance();
       const inspect = vi.fn();
       for (const result of inspectResults.slice(0, -1)) {
-        inspect.mockResolvedValueOnce(result);
+        inspect.mockResolvedValueOnce({ Image: 'sha256:failed', ...result });
       }
-      inspect.mockResolvedValue(inspectResults[inspectResults.length - 1]);
-      const dockerApi = { getContainer: vi.fn().mockReturnValue({ inspect }) };
+      inspect.mockResolvedValue({
+        Image: 'sha256:failed',
+        ...inspectResults[inspectResults.length - 1],
+      });
+      const dockerApi = createMockDockerApi({});
+      dockerApi.getContainer.mockReturnValue({ inspect });
       mockGetBackupsByName.mockReturnValue([backup]);
       const abortController = startHealthMonitor({
         dockerApi,
@@ -1957,12 +1979,18 @@ describe('HealthMonitor', () => {
       const inspect = vi
         .fn()
         .mockRejectedValueOnce(new Error('transient'))
-        .mockResolvedValue({ RestartCount: 0, State: { Running: false, ExitCode: 1 } });
+        .mockResolvedValue({
+          Image: 'sha256:failed',
+          RestartCount: 0,
+          State: { Running: false, ExitCode: 1 },
+        });
+      const dockerApi = createMockDockerApi({});
+      dockerApi.getContainer.mockReturnValue({ inspect });
       const log = createMockLog();
       const triggerInstance = createMockTriggerInstance();
       mockGetBackupsByName.mockReturnValue([backup]);
       const abortController = startHealthMonitor({
-        dockerApi: { getContainer: vi.fn().mockReturnValue({ inspect }) },
+        dockerApi,
         container: createMonitoredContainer(),
         containerId: 'container-123',
         containerName: 'test-container',

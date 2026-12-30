@@ -784,6 +784,7 @@ export class EdgeAgentAdapter {
       lastSeen: new Date().toISOString(),
       ...metrics,
     };
+    delete this.client.info.hostMetricsUnavailable;
     this.client.scheduleStatsChangedPublic();
   }
 
@@ -1153,6 +1154,10 @@ export class EdgeAgentAdapter {
   private handleErrorFrame(data: Record<string, unknown>): void {
     const requestId = typeof data.requestId === 'string' ? data.requestId : undefined;
     if (!requestId) {
+      if (data.code === 'host-metrics-unavailable') {
+        this.client.info.hostMetricsUnavailable = true;
+        this.client.scheduleStatsChangedPublic();
+      }
       return;
     }
     // Check bare key first (non-stream requests); fall back to stream: prefix for streaming requests.

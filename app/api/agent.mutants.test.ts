@@ -153,6 +153,7 @@ describe('agent list projection', () => {
         'containers',
         'cpus',
         'host',
+        'hostMetricsUnavailable',
         'images',
         'lastSeen',
         'logLevel',

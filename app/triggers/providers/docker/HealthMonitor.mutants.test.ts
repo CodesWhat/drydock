@@ -34,7 +34,8 @@ vi.mock('../../../store/backup.js', () => ({
   pruneOldBackups: vi.fn(),
 }));
 vi.mock('../../../prometheus/audit.js', () => ({ getAuditCounter: mockGetAuditCounter }));
-vi.mock('./rollback-operation.js', () => ({
+vi.mock('./rollback-operation.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./rollback-operation.js')>()),
   startRollbackOperation: mockStartOperation,
   finishRollbackOperation: mockFinishOperation,
   recordDependentFailures: mockRecordDependentFailures,
@@ -50,6 +51,7 @@ const BACKUP = {
   containerName: 'web',
   imageName: 'registry/web',
   imageTag: '1.0.0',
+  imageDigest: 'sha256:kept',
   timestamp: '2026-01-01T00:00:00.000Z',
   triggerName: 'docker.update',
 };
