@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/CodesWhat/drydock/security/openssl-rfc3779-3.5.10-r0",
+  "author": "https://github.com/CodesWhat",
+  "timestamp": "2026-12-30T13:30:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-120664"
+      },
+      "products": [
+        {
+          "@id": "pkg:apk/alpine/openssl@3.5.10-r0"
+        },
+        {
+          "@id": "pkg:apk/alpine/libssl3@3.5.10-r0"
+        },
+        {
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.10-r0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The vulnerable RFC 3779 code is present in libcrypto3. The OpenSSL advisory says it causes significant extra work only when an application's verify callback accepts verification errors. In the image, libcurl (used by git), BusyBox ssl_client, apk and the openssl command use the packaged OpenSSL libraries. Both libcurl 8.23.0 and BusyBox ssl_client pass a NULL verify callback. Drydock never runs the openssl command or apk. This statement excludes user hooks and shell sessions that run openssl s_client, and the separate OpenSSL copy compiled into the Node.js binary. No other APK revision or CVE is covered."
+    }
+  ]
+}
