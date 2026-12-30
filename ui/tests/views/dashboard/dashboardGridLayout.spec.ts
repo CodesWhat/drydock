@@ -116,7 +116,12 @@ describe('dashboardGridLayout', () => {
   it('places a new configured GPU widget after updates on desktop and on a phone', () => {
     const initial = createDefaultLayout();
     for (const columns of [1, 12]) {
-      const placed = placeGpuAfterUpdates(initial, columns, DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS);
+      const placed = placeGpuAfterUpdates(
+        initial,
+        columns,
+        DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS,
+        true,
+      );
       const visible = placed.filter(
         (item) =>
           !(DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS as readonly DashboardWidgetId[]).includes(item.i),
@@ -126,9 +131,9 @@ describe('dashboardGridLayout', () => {
       expect(gpu).toMatchObject({ x: updates.x, y: updates.y + updates.h });
       expect(layoutsOverlap(visible)).toBe(false);
     }
-    expect(placeGpuAfterUpdates(initial, 12, ['gpu'])).toBe(initial);
-    expect(placeGpuAfterUpdates(initial, 12, ['recent-updates'])).toBe(initial);
-    expect(placeGpuAfterUpdates(row, 12, [])).toBe(row);
+    expect(placeGpuAfterUpdates(initial, 12, ['gpu'], true)).toBe(initial);
+    expect(placeGpuAfterUpdates(initial, 12, ['recent-updates'], true)).toBe(initial);
+    expect(placeGpuAfterUpdates(row, 12, [], true)).toBe(row);
   });
 
   describe('placement contract', () => {

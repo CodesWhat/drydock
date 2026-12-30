@@ -166,10 +166,12 @@ export function restoreGpuSpace(
   return [...settle(visible, columns, [gpu.i]), ...hidden];
 }
 
+/** The default board gives the GPUs a full row. A saved board only makes room for the card. */
 export function placeGpuAfterUpdates(
   layout: readonly WidgetLayoutItem[],
   columns: number,
   hiddenIds: readonly DashboardWidgetId[],
+  fullRow: boolean,
 ): readonly WidgetLayoutItem[] {
   const gpu = layout.find(({ i }) => i === 'gpu');
   const updates = layout.find(({ i }) => i === 'recent-updates');
@@ -186,14 +188,16 @@ export function placeGpuAfterUpdates(
   }
 
   const y = updates.y + updates.h;
-  const placed = { ...gpu, x: updates.x, y };
+  const placed = fullRow ? { ...gpu, x: 0, y, w: columns } : { ...gpu, x: updates.x, y };
   return packDashboardLayout(
     layout.map((item) => {
       if (item.i === gpu.i) return placed;
       const acrossGpu = item.x < placed.x + placed.w && item.x + item.w > placed.x;
-      return acrossGpu && item.y >= y && !hiddenIds.includes(item.i)
-        ? { ...item, y: item.y + gpu.h }
-        : item;
+      if (!acrossGpu || item.y < y || hiddenIds.includes(item.i)) return item;
+
+      // Images shares a two-column row with the four-row Registries card.
+      const h = fullRow && columns === 2 && item.i === 'stat-images' ? 4 : item.h;
+      return { ...item, y: item.y + gpu.h, h };
     }),
     columns,
     { hiddenIds },

@@ -14,6 +14,7 @@ const props = defineProps<{
   layout: DashboardGridItem[];
   columns: number;
   rowHeight: number;
+  fitContentWidget?: DashboardWidgetId;
   margin: [number, number];
   editable: boolean;
   hiddenItems: DashboardWidgetId[];
@@ -36,18 +37,28 @@ const activeBreakpoint = ref(props.currentBreakpoint);
 let resizeObserver: ResizeObserver | undefined;
 let breakpointFrame: number | undefined;
 
+const fitContentItem = computed(() =>
+  props.layout.find((item) => item.i === props.fitContentWidget),
+);
 const gridStyle = computed(() => ({
   display: 'grid',
   gridTemplateColumns: `repeat(${Math.max(1, props.columns)}, minmax(0, 1fr))`,
   gridAutoRows: `${props.rowHeight}px`,
+  gridTemplateRows: fitContentItem.value
+    ? `repeat(${fitContentItem.value.y}, ${props.rowHeight}px) auto`
+    : undefined,
   columnGap: `${props.margin[0]}px`,
   rowGap: `${props.margin[1]}px`,
 }));
 
 function itemStyle(item: DashboardGridItem) {
+  const fitted = fitContentItem.value;
+  // Render the full-width widget in one intrinsic row without changing its grid coordinates.
+  const y = fitted && item.y >= fitted.y + fitted.h ? item.y - fitted.h + 1 : item.y;
+  const h = item === fitted ? 1 : item.h;
   return {
     gridColumn: `${item.x + 1} / span ${item.w}`,
-    gridRow: `${item.y + 1} / span ${item.h}`,
+    gridRow: `${y + 1} / span ${h}`,
     touchAction: props.editable ? 'pan-y' : undefined,
   };
 }

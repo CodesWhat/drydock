@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- New dashboards give the GPUs card a full row and size it to fit its content.
 - Manual updates prefer a compatible `AUTO=false` action named in `dd.action.include`. Manual actions omitted from the label remain available. Without a matching preference, standalone containers use Docker before a configured Compose file fallback.
 - Docker and Docker Compose keep the previous container until the replacement has been seen running, and use the existing rollback path if inspection fails after retries.
 - Update and recovery messages name network sharers that may be left behind when Docker reads fail.

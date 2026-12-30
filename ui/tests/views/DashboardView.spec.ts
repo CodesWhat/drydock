@@ -6,6 +6,7 @@ import { nextTick, ref } from 'vue';
 import { i18n } from '@/boot/i18n';
 import DataTable from '@/components/DataTable.vue';
 import { useToast } from '@/composables/useToast';
+import { DASHBOARD_LAYOUT_BREAKPOINTS, type PersistedLayoutItem } from '@/preferences/schema';
 import type { GpuView } from '@/services/gpu';
 import { useEventStreamStore } from '@/stores/eventStream';
 import { useOperationStore } from '@/stores/operations';
@@ -60,6 +61,45 @@ const gpuSnapshot: GpuView = {
   unmatched: [],
   historyVersion: 1,
 };
+
+function gpuSnapshotWithDevices(count: number): GpuView {
+  return {
+    ...gpuSnapshot,
+    data: Array.from({ length: count }, (_, index) => ({
+      id: `gpu-${index}`,
+      host: { watcher: 'local', agent: null },
+      model: 'NVIDIA L4',
+      vendor: 'NVIDIA',
+      index,
+      utilizationPercent: 38,
+      memoryUsedBytes: 8 * 1024 ** 3,
+      memoryTotalBytes: 24 * 1024 ** 3,
+      temperatureCelsius: 44,
+      temperatureSensor: null,
+      powerWatts: 58,
+      powerLimitWatts: 72,
+      encoderPercent: null,
+      decoderPercent: null,
+      sampledAt: '2026-12-28T17:00:00.000Z',
+      stale: false,
+      missing: false,
+      memoryAttributed: false,
+      limits: { utilizationPercent: null, memoryPercent: null, temperatureCelsius: null },
+      peak24h: {
+        utilizationPercent: null,
+        utilizationAt: null,
+        memoryUsedBytes: null,
+        memoryUsedAt: null,
+        temperatureCelsius: null,
+        temperatureAt: null,
+        powerWatts: null,
+        powerAt: null,
+      },
+      over: [],
+      containers: [],
+    })),
+  };
+}
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mockRouterPush }),
@@ -360,6 +400,104 @@ describe('DashboardView', () => {
       await flushPromises();
     }
 
+    const defaultBoards = DASHBOARD_LAYOUT_BREAKPOINTS.flatMap((breakpoint) =>
+      [0, 1, 4].map((gpuCount) => ({ breakpoint, gpuCount })),
+    );
+
+    it.each(defaultBoards)(
+      'fills the $breakpoint default board with $gpuCount GPUs',
+      async ({ breakpoint, gpuCount }) => {
+        gpuView.value = gpuCount ? gpuSnapshotWithDevices(gpuCount) : undefined;
+        const wrapper = await mountDashboard();
+        const grid = wrapper.getComponent(DashboardGrid);
+        grid.vm.$emit('breakpoint-changed', breakpoint);
+        await nextTick();
+
+        const columns = grid.props('columns');
+        const visible = readGrid(wrapper).filter(
+          (item) => !grid.props('hiddenItems').includes(item.i),
+        );
+        const height = Math.max(...visible.map(({ y, h }) => y + h));
+        const occupancy = Array.from({ length: height * columns }, (_, cell) => {
+          const x = cell % columns;
+          const y = Math.floor(cell / columns);
+          return visible.filter(
+            (item) => x >= item.x && x < item.x + item.w && y >= item.y && y < item.y + item.h,
+          ).length;
+        });
+        const last = occupancy.lastIndexOf(1);
+        const gaps = occupancy
+          .slice(0, last + 1)
+          .flatMap((count, cell) => (count === 0 ? [cell] : []));
+        // The existing two-column board has a one-cell gap below Images.
+        expect(gaps, 'empty cells before the last widget').toEqual(
+          !gpuCount && columns === 2 ? [117] : [],
+        );
+        expect(occupancy.some((count) => count > 1)).toBe(false);
+        expect(occupancy.slice(last + 1).every((count) => count === 0)).toBe(true);
+      },
+    );
+
+    it.each([1, 4])('fits the GPU row to its content with %i GPUs', async (gpuCount) => {
+      gpuView.value = gpuSnapshotWithDevices(gpuCount);
+      const wrapper = await mountDashboard();
+      const grid = wrapper.getComponent(DashboardGrid);
+
+      expect(grid.findAll('[data-test="dashboard-gpu"]')).toHaveLength(gpuCount);
+      expect((grid.element as HTMLElement).style.gridTemplateRows).toMatch(/\bauto\b/);
+      const gpu = grid.get<HTMLElement>('[data-widget-id="gpu"]');
+      expect(gpu.element.style.gridRow).toMatch(/\/ span 1$/);
+    });
+
+    const oldDefault: PersistedLayoutItem[] = [
+      { i: 'stat-approvals', x: 0, y: 0, w: 3, h: 3 },
+      { i: 'stat-updates', x: 3, y: 0, w: 3, h: 3 },
+      { i: 'stat-containers', x: 6, y: 0, w: 3, h: 3 },
+      { i: 'stat-security', x: 9, y: 0, w: 3, h: 3 },
+      { i: 'recent-updates', x: 0, y: 3, w: 8, h: 10 },
+      { i: 'security-overview', x: 8, y: 3, w: 4, h: 10 },
+      { i: 'gpu', x: 0, y: 13, w: 8, h: 12 },
+      { i: 'host-status', x: 8, y: 13, w: 4, h: 9 },
+      { i: 'stat-images', x: 8, y: 22, w: 4, h: 3 },
+      { i: 'resource-usage', x: 0, y: 25, w: 4, h: 12 },
+      { i: 'update-breakdown', x: 4, y: 25, w: 4, h: 8 },
+      { i: 'stat-registries', x: 4, y: 33, w: 4, h: 4 },
+      { i: 'operations-history', x: 0, y: 37, w: 12, h: 8 },
+    ];
+
+    it('preserves a stored previous default', async () => {
+      const { preferences } = await import('@/preferences/store');
+      preferences.dashboard.gridLayouts.lg = structuredClone(oldDefault);
+      gpuView.value = gpuSnapshotWithDevices(1);
+      const wrapper = await mountDashboard();
+
+      expect(readGrid(wrapper)).toEqual(
+        expect.arrayContaining(oldDefault.map((item) => expect.objectContaining(item))),
+      );
+      expect(
+        (wrapper.getComponent(DashboardGrid).element as HTMLElement).style.gridTemplateRows,
+      ).toBe('');
+      expect(preferences.dashboard.gridLayouts.lg).toEqual(oldDefault);
+    });
+
+    it('makes room under the updates list in a board stored before the GPU widget existed', async () => {
+      const { preferences } = await import('@/preferences/store');
+      const saved = oldDefault
+        .filter(({ i }) => i !== 'gpu')
+        .map((item) => (item.y >= 25 ? { ...item, y: item.y - 12 } : item));
+      preferences.dashboard.gridLayouts.lg = structuredClone(saved);
+      gpuView.value = gpuSnapshotWithDevices(1);
+      const wrapper = await mountDashboard();
+
+      expect(readGrid(wrapper)).toEqual(
+        expect.arrayContaining(oldDefault.map((item) => expect.objectContaining(item))),
+      );
+      expect(
+        (wrapper.getComponent(DashboardGrid).element as HTMLElement).style.gridTemplateRows,
+      ).toBe('');
+      expect(preferences.dashboard.gridLayouts.lg).toEqual(saved);
+    });
+
     it('does not move the GPU widget when the user opens and saves a layout without edits', async () => {
       gpuView.value = gpuSnapshot;
       const wrapper = await mountDashboard();
@@ -373,6 +511,39 @@ describe('DashboardView', () => {
       expect(preferences.dashboard.gridLayouts.lg?.find((item) => item.i === 'gpu')?.y).toBe(
         gpuRow,
       );
+    });
+
+    it('keeps the default GPU row through compaction and reset', async () => {
+      gpuView.value = gpuSnapshotWithDevices(1);
+      const wrapper = await mountDashboard();
+      const gpuRow = rowOf(wrapper, 'gpu');
+
+      document.querySelector<HTMLButtonElement>('[data-test="dashboard-edit-toggle"]')!.click();
+      await nextTick();
+      const compact = wrapper
+        .findAll('aside button')
+        .find((button) => button.text() === i18n.global.t('dashboardView.widgetPanel.compact'));
+      await compact!.trigger('click');
+
+      expect(rowOf(wrapper, 'gpu')).toBe(gpuRow);
+      await wrapper.get('[data-preset="default"]').trigger('click');
+      expect(rowOf(wrapper, 'gpu')).toBe(gpuRow);
+    });
+
+    it('preserves an in-progress edit when the GPU exporter becomes available', async () => {
+      const wrapper = await mountDashboard();
+      document.querySelector<HTMLButtonElement>('[data-test="dashboard-edit-toggle"]')!.click();
+      await nextTick();
+      const grid = wrapper.getComponent(DashboardGrid);
+      const edited = readGrid(wrapper).map((item) =>
+        item.i === 'operations-history' ? { ...item, y: 60 } : item,
+      );
+      grid.vm.$emit('update:layout', edited);
+      await nextTick();
+
+      gpuView.value = gpuSnapshotWithDevices(1);
+      await nextTick();
+      expect(readGrid(wrapper)).toEqual(edited);
     });
 
     it('closes the unavailable GPU row on phones without changing its saved position', async () => {
