@@ -8,6 +8,18 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.10.0-rc.2] - 2026-12-30
+
+> [!WARNING]
+> **Downgrading from 1.10 to 1.9 needs the pre-upgrade backup.** Stop Drydock and back up the complete store directory before upgrading from 1.9, and restore that backup to go back.
+
+### Fixed
+
+- With `DD_COMPAT_WUDCARD=true`, requests the compatibility endpoints answer no longer trigger the banner about the removed API path. The banner and `dd_legacy_input_total{source="api"}` now count only requests that got a `410` ([#2058](https://github.com/CodesWhat/drydock/issues/2058)).
+- Grype, Trivy and Syft scans work again on Docker hosts whose log driver splits long lines, such as Synology DSM. They failed in 1.9.0 with `Bad control character in string literal in JSON` or `Grype output was incomplete` ([#2063](https://github.com/CodesWhat/drydock/issues/2063)).
+- Updated the `ws` WebSocket library to 8.23.4 for two denial-of-service advisories (GHSA-w7p6-25gg-jppr, GHSA-rx28-c24h-x234). The edge agent endpoint is on by default. Set `DD_EXPERIMENTAL_PORTWING=false` to turn it off.
+- Updated the `glob` build dependency to 15.0.20 for GHSA-ph72-6qx5-m2gq. It is a development and test dependency, not part of the released image.
+
 ## [1.10.0-rc.1] - 2026-12-29
 
 > [!WARNING]
@@ -4723,7 +4735,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.2...HEAD
+[1.10.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.1...v1.10.0-rc.2
 [1.10.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.9.0...v1.10.0-rc.1
 [1.9.0]: https://github.com/CodesWhat/drydock/compare/v1.8.2...v1.9.0
 [1.9.0-rc.15]: https://github.com/CodesWhat/drydock/compare/v1.9.0-rc.14...v1.9.0-rc.15

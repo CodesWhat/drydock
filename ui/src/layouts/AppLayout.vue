@@ -910,8 +910,8 @@ const legacyLabelKeysPreview = computed(() =>
   summarizeLegacyKeys(legacyInputSummary.value?.label.keys ?? []),
 );
 // Keys recorded for the removed alias look like "/api/containers/* via homepage"
-// (resource, then a coarse client class). Older or compat-route keys without
-// the suffix are shown as recorded.
+// (resource, then a coarse client class). A key without that suffix is shown
+// as recorded.
 const LEGACY_API_CALLER_KEY = /^(.+) via ([a-z-]+)$/;
 const legacyApiCallerLines = computed(() => {
   const api = legacyInputSummary.value?.api;

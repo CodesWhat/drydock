@@ -17,7 +17,7 @@ The site/docs app lives in `/apps/web` and uses `npm run sync:docs` to copy each
 
 | Line | Status | Maps to |
 |---|---|---|
-| v1.10 | v1.10.0-rc.1, opt-in testing; GA pending | `content/docs/current`, served as v1.10 |
+| v1.10 | v1.10.0-rc.2, opt-in testing; GA pending | `content/docs/current`, served as v1.10 |
 | v1.9 | v1.9.0 released 2026-12-27 (GA) | `content/docs/v1.9` |
 | v1.8 | v1.8.2 released 2026-12-27 (GA) | `content/docs/v1.8` |
 | v1.7 | v1.7.0 released 2026-10-19 (GA) | `content/docs/v1.7` |

@@ -479,9 +479,9 @@ describe('API index mutation pins', () => {
         expect(res.on).not.toHaveBeenCalled();
       });
 
-      test('tracker records an unversioned hit once the response finishes', async () => {
+      test('tracker records and logs a 410 once the response finishes', async () => {
         const { tracker } = await aliasMiddlewares();
-        const res = jsonResponse();
+        const res = { ...jsonResponse(), statusCode: 410 };
         const next = vi.fn();
         const req = { path: '/containers' };
 
@@ -496,17 +496,19 @@ describe('API index mutation pins', () => {
         expect(mockLogLegacyApiAliasHit).toHaveBeenCalledWith(req);
       });
 
-      test('tracker does not log a hit that resolved to a route', async () => {
-        const { tracker } = await aliasMiddlewares();
-        const res = jsonResponse();
-        const req = { path: '/containers', route: { path: '/containers' } };
+      test.each([200, 401, 403, 404, 429])(
+        'tracker neither records nor logs a %i response',
+        async (statusCode) => {
+          const { tracker } = await aliasMiddlewares();
+          const res = { ...jsonResponse(), statusCode };
 
-        tracker(req, res, vi.fn());
-        res.on.mock.calls[0][1]();
+          tracker({ path: '/containers' }, res, vi.fn());
+          res.on.mock.calls[0][1]();
 
-        expect(mockRecordLegacyInput).toHaveBeenCalledWith('api', 'legacy-key');
-        expect(mockLogLegacyApiAliasHit).not.toHaveBeenCalled();
-      });
+          expect(mockRecordLegacyInput).not.toHaveBeenCalled();
+          expect(mockLogLegacyApiAliasHit).not.toHaveBeenCalled();
+        },
+      );
 
       test.each(['/v1', '/v1/app'])('tombstone lets %s continue to the v1 mount', async (path) => {
         const { tombstone } = await aliasMiddlewares();

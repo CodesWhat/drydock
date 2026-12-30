@@ -111,10 +111,7 @@ export function getLegacyApiAliasResourceKey(path: string): string {
 
 export function buildLegacyApiAliasKey(req: Request): string {
   const client = classifyLegacyApiClient(req.headers?.['user-agent']);
-  const resource = req.route
-    ? `${req.baseUrl}${req.route.path}`
-    : getLegacyApiAliasResourceKey(req.path);
-  return `${resource} via ${client}`;
+  return `${getLegacyApiAliasResourceKey(req.path)} via ${client}`;
 }
 
 export function logLegacyApiAliasHit(req: Request, now: number = Date.now()) {
