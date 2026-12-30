@@ -442,11 +442,7 @@ describe('HealthMonitor', () => {
       'container-123',
       'test-container',
       log,
-      {
-        container: expect.objectContaining({ id: 'container-123' }),
-        record: expect.objectContaining({ sharers: expect.any(Map) }),
-        restored: true,
-      },
+      { container: expect.objectContaining({ id: 'container-123' }), restored: true },
     );
 
     abortController.abort();
@@ -1930,17 +1926,16 @@ describe('HealthMonitor', () => {
         const hostConfig = { PidMode: 'container:vpn' };
         const reportSharer = (RestartCount: number, StartedAt: string) =>
           sharerInspect.mockResolvedValue({
+            Image: 'sha256:failed',
             HostConfig: hostConfig,
             RestartCount,
             State: { Running: true, StartedAt },
           });
         reportSharer(0, sharerBefore);
-        const dockerApi = {
-          listContainers: async () => [],
-          getContainer: vi.fn((id: string) => ({
-            inspect: id === 'vpn' ? ownerInspect : sharerInspect,
-          })),
-        };
+        const dockerApi = createMockDockerApi({});
+        dockerApi.getContainer.mockImplementation((id: string) => ({
+          inspect: id === 'vpn' ? ownerInspect : sharerInspect,
+        }));
         const { triggerInstance, abortController } = startLiveness([], {
           dockerApi,
           ...(beforeFirstPoll ? { baselineStartedAt: sharerBefore } : {}),
