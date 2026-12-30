@@ -187,7 +187,7 @@ By default an update's image is pulled when the update runs. With `PRELOAD` set 
 
 When a Docker or Docker Compose action updates a running container and the new container has a healthcheck, it waits for `healthy` before removing the old one. Drydock reads the replacement's configuration after creation, so a `HEALTHCHECK` added by the new image makes it wait, and a dropped or disabled healthcheck skips the wait. A healthcheck you set on the container yourself is carried over. If Drydock can't read the replacement's configuration, the old container's healthcheck decides.
 
-The gate waits up to the container's [rollback window](/docs/configuration/rollback) (`dd.rollback.window` or `DD_ROLLBACK_WINDOW`, 5 minutes by default). An unhealthy result or timeout restores the previous container. Compose also restores its file changes for the failed service. The gate runs even when post-update auto-rollback is off. Portainer has no update-time health gate, and Drydock's self-update uses its own checks.
+The gate waits up to the container's [rollback window](/docs/configuration/rollback) (`dd.rollback.window` or `DD_ROLLBACK_WINDOW`, 5 minutes by default), and never less than 120 seconds. An unhealthy result or timeout restores the previous container. Compose also restores its file changes for the failed service. The gate runs even when post-update auto-rollback is off. Portainer has no update-time health gate, and Drydock's self-update uses its own checks.
 
 ## Containers that share a namespace or volumes
 
