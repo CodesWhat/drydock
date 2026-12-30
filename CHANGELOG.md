@@ -14,6 +14,9 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Docker rollback recovery recognizes a backup container created just before Drydock exited and restores the previous container without touching unrelated containers.
+- Rolling back a running auto-remove container handles Docker removing it before the wait begins and works through proxies that block the wait endpoint.
+- When a backup fails to run and Drydock restores the previous container, the rollback API returns a conflict with an explanation.
 - Docker rollbacks keep the current container until the backup container is verified. Drydock can recover an interrupted rollback on restart.
 - After a verified update, Drydock waits up to five minutes each for old-container removal and optional image cleanup. Unfinished cleanup is reported without failing the update.
 - Manual rollbacks through a compatible agent recreate namespace and volume sharers and report follow-up failures. Rollback errors name agents that lack the required transport.

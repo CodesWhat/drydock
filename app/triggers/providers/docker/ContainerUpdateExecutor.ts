@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import type { ContainerRollbackTrigger } from '../../../event/index.js';
 import { withDeadline } from '../../../image-builds/deadline.js';
@@ -26,6 +27,7 @@ import {
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep as defaultSleep } from '../../../util/sleep.js';
+import { ddRuntimeRecreateId } from '../../../watchers/providers/docker/label.js';
 import type { DockerApiBindMountInspector } from '../dockercompose/ComposePathBindMounts.js';
 import {
   captureInlineConfigsFromLabels,
@@ -47,6 +49,7 @@ import { announceRollbackOutcome, type RollbackEventContainer } from './rollback
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
+  NativeRollbackOriginalRestoredError,
   NativeRollbackRecoveryDeferredError,
 } from './rollback-operation.js';
 import {
@@ -84,6 +87,7 @@ type ContainerInspection = {
   HostConfig?: ContainerHostConfig;
   Config?: {
     Image?: string;
+    Labels?: Record<string, string>;
     [key: string]: unknown;
   };
   State?: {
@@ -454,9 +458,9 @@ type RestoreOptions = {
 type NativeRollbackReplacement = ContainerReplacement & {
   operationId: string;
   dockerApi: DockerApiLike;
-  createSpec: unknown;
+  createSpec: Record<string, unknown> & { Labels?: Record<string, string> };
   targetImage: string;
-  shouldRun: boolean;
+  rollbackRecovery: NonNullable<PendingContainerUpdateOperation['rollbackRecovery']>;
   inlineConfigs?: InlineConfigSnapshot;
   container: ContainerForUpdate;
   sharerRecord?: SharerRecord;
@@ -1357,7 +1361,12 @@ class ContainerUpdateExecutor {
     const candidateId = candidate?.inspection.Id;
     // A container created by the user can have the same name and image.
     const candidateMatches =
-      candidateId && candidateId === newContainerId && candidate.inspection.Image === targetImage;
+      candidateId &&
+      candidate.inspection.Image === targetImage &&
+      (newContainerId
+        ? candidateId === newContainerId
+        : recovery.recreateId &&
+          candidate.inspection.Config?.Labels?.[ddRuntimeRecreateId] === recovery.recreateId);
     if (
       !oldName ||
       !tempName ||
@@ -3079,20 +3088,28 @@ class ContainerUpdateExecutor {
     replacement: NativeRollbackReplacement,
     logContainer: ContainerUpdateLogger,
   ) {
-    const { dockerApi, oldName, operationId, shouldRun, targetImage, wasRunning } = replacement;
+    const { dockerApi, oldName, operationId, rollbackRecovery, targetImage, wasRunning } =
+      replacement;
     const progress: ReplacementProgress = {
       oldContainerStopped: false,
       oldContainerStopAttempted: false,
     };
     let candidate: DockerContainerHandle | undefined;
     const create = async () => {
+      // Each create, including a retry, owns just one candidate. Save its marker
+      // before Docker can create it, even if Drydock never sees the response.
+      const recreateId = randomUUID();
+      if (
+        !this.recordPhase(operationId, { rollbackRecovery: { ...rollbackRecovery, recreateId } })
+      ) {
+        throw new Error(`Cannot record the rollback create for ${oldName}`);
+      }
+      const createSpec = {
+        ...replacement.createSpec,
+        Labels: { ...replacement.createSpec.Labels, [ddRuntimeRecreateId]: recreateId },
+      };
       try {
-        candidate = await this.createContainer(
-          dockerApi,
-          replacement.createSpec,
-          oldName,
-          logContainer,
-        );
+        candidate = await this.createContainer(dockerApi, createSpec, oldName, logContainer);
         return candidate;
       } catch (error: unknown) {
         candidate = getCreatedContainerCandidate<DockerContainerHandle>(error);
@@ -3139,7 +3156,7 @@ class ContainerUpdateExecutor {
       if (wasRunning && !progress.oldContainerStopped) {
         await this.stopReplacedContainer(replacement, progress, logContainer);
       }
-      if (shouldRun) {
+      if (rollbackRecovery.shouldRun) {
         await this.startReplacement(replacement, handle, logContainer);
         const started = await inspectWithDeadline(handle);
         if (started.State?.Running !== true) {
@@ -3193,10 +3210,11 @@ class ContainerUpdateExecutor {
               { container: replacement.container, record: replacement.sharerRecord },
             )
           : undefined;
-      throw new Error(
-        [getErrorMessage(error), outcome, sharerFailures].filter(Boolean).join('; '),
-        { cause: error },
-      );
+      const message = [getErrorMessage(error), outcome, sharerFailures].filter(Boolean).join('; ');
+      if (restored === 'restored') {
+        throw new NativeRollbackOriginalRestoredError(message, outcome, error);
+      }
+      throw new Error(message, { cause: error });
     }
     await this.cleanupRenamedContainer(replacement, logContainer);
   }

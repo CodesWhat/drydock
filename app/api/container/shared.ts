@@ -7,6 +7,7 @@ import {
 import { getLocalImageId } from '../../security/digest.js';
 import { withTransientScanState } from '../../security/scan-state.js';
 import { getErrorMessage, getErrorStatusCode } from '../../util/error.js';
+import { ddRuntimeRecreateId } from '../../watchers/providers/docker/label.js';
 
 type RegistryAuth = { username?: string; password?: string };
 
@@ -240,7 +241,13 @@ export function projectLabelOwnedForApi<T>(container: T): T {
  * projected, and the in-memory scanning state overlaid while a scan runs.
  */
 export function toApiContainer<T>(container: T): T {
-  return withTransientScanState(projectLabelOwnedForApi(classifyContainerRuntimeEnv(container)));
+  const projected = projectLabelOwnedForApi(classifyContainerRuntimeEnv(container));
+  const labels = (projected as Container | undefined)?.labels;
+  if (labels && Object.hasOwn(labels, ddRuntimeRecreateId)) {
+    const { [ddRuntimeRecreateId]: _recreateId, ...visibleLabels } = labels;
+    return withTransientScanState({ ...projected, labels: visibleLabels });
+  }
+  return withTransientScanState(projected);
 }
 
 export function toApiContainers<T>(containers: T): T {

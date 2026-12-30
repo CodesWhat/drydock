@@ -16,6 +16,7 @@ import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
+  NativeRollbackOriginalRestoredError,
   NativeRollbackRecoveryDeferredError,
   recordDependentFailures,
   resyncAfterRollback,
@@ -308,6 +309,7 @@ async function rollbackContainer(req: Request, res: Response) {
   const latestBackup = backup;
   let operationId: string | undefined;
   let sharerFailures: string[] | undefined;
+  let autoRemoveRollback = false;
 
   try {
     const watcher = trigger.getWatcher(container);
@@ -459,6 +461,8 @@ async function rollbackContainer(req: Request, res: Response) {
             },
           );
         } else {
+          autoRemoveRollback =
+            trigger.type === 'docker' && currentContainerSpec.HostConfig?.AutoRemove === true;
           operationId = startRollbackOperation(container, {
             ...operation,
             triggerName: trigger.getId?.(),
@@ -554,6 +558,23 @@ async function rollbackContainer(req: Request, res: Response) {
     // already stopped/removed above, so reclaim the orphan so it doesn't
     // squat the container name.
     await cleanupCreatedContainerCandidate(getCreatedContainerCandidate(e), container.name, log);
+    if (e instanceof NativeRollbackOriginalRestoredError || autoRemoveRollback) {
+      const message = getErrorMessage(e);
+      log.warn(
+        `Error rolling back container ${sanitizeLogParam(id)} (${sanitizeLogParam(message)})`,
+      );
+      recordAuditEvent({ action: 'rollback', container, status: 'error', details: message });
+      if (e instanceof NativeRollbackOriginalRestoredError) {
+        sendErrorResponse(res, 409, `Rollback failed, ${e.restoreMessage}.`);
+      } else {
+        sendErrorResponse(
+          res,
+          502,
+          `Docker could not complete rollback of the auto-remove container ${container.name}. Check the container in Docker.`,
+        );
+      }
+      return;
+    }
     handleContainerActionError({
       error: e,
       action: 'rollback',

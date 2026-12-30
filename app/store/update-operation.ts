@@ -40,6 +40,7 @@ import type { Database, Row } from './db/driver.js';
 interface RollbackRecovery {
   shouldRun: boolean;
   gate?: { targetDigest: string; targetTag?: string };
+  recreateId?: string;
 }
 
 interface UpdateOperationBase {

@@ -1167,16 +1167,21 @@ describe('Update Operation Store', () => {
         phase: 'rollback-started',
         containerName: 'legacy',
       });
+      const recreateId = 'c1d71c4f-1210-4b02-bcd8-be244827e95a';
+      updateOperation.updateOperation(native.id, {
+        phase: 'renamed',
+        rollbackRecovery: { ...rollbackRecovery, recreateId },
+      });
 
       updateOperation.createCollections(database, { agent });
 
       const rehydrated = updateOperation.getOperationById(native.id)!;
       expect(rehydrated).toMatchObject({
         status: 'in-progress',
-        phase: 'prepare',
+        phase: 'renamed',
         recoveredAt: expect.any(String),
         rollbackReason: 'liveness-failure',
-        rollbackRecovery,
+        rollbackRecovery: { ...rollbackRecovery, recreateId },
         oldContainerWasRunning: false,
         oldName: 'web',
         tempName: 'web-old-1',

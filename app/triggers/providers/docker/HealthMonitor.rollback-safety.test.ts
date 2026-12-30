@@ -390,6 +390,89 @@ describe('rollback restores the pre-update running state', () => {
     controller.abort();
   });
 
+  test('records the UUID from the create payload before dispatching the native rollback create', async () => {
+    const log = createLog();
+    const { dockerApi } = createDockerApi();
+    const docker = createRealDocker(log);
+    const current = dockerApi.getContainer('replacement-1');
+    const spec = await current.inspect();
+    const create = dockerApi.createContainer.getMockImplementation()!;
+    dockerApi.createContainer.mockImplementationOnce(async (payload) => {
+      const labels = (payload as { Labels?: Record<string, string> }).Labels;
+      const recreateId = labels?.['dd.runtime.recreate-id'];
+      expect(recreateId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(labels).toMatchObject({ 'com.docker.compose.service': 'web' });
+      expect(operations[0]).toMatchObject({
+        phase: 'renamed',
+        rollbackRecovery: { recreateId, shouldRun: false, gate: { targetDigest: 'sha256:bad' } },
+      });
+      expect(operations[0]).not.toHaveProperty('newContainerId');
+      return create(payload);
+    });
+
+    await docker.rollbackNativeContainer(
+      current,
+      {
+        ...spec,
+        Config: {
+          ...spec.Config,
+          Labels: {
+            'dd.runtime.recreate-id': 'previous-attempt',
+            'com.docker.compose.service': 'web',
+          },
+        },
+      },
+      createMonitored({ id: current.id }),
+      log,
+      {
+        dockerApi,
+        image: `${BACKUP.imageName}:${BACKUP.imageTag}`,
+        shouldRun: false,
+        gate: { targetDigest: 'sha256:bad' },
+        reason: 'manual-rollback',
+        onStop: vi.fn(),
+      },
+    );
+
+    expect(dockerApi.createContainer).toHaveBeenCalledOnce();
+    expect(operations[0]).toMatchObject({ newContainerId: 'restored-1' });
+  });
+
+  test('restores the original without dispatching create if the create identity cannot be saved', async () => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi({ replacementRunning: true });
+    const docker = createRealDocker(log);
+    const current = dockerApi.getContainer('replacement-1');
+    const write = vi.mocked(updateOperation).getMockImplementation()!;
+    await vi.mocked(updateOperation).withImplementation(
+      (id, patch) =>
+        (patch?.rollbackRecovery as { recreateId?: string } | undefined)?.recreateId
+          ? undefined
+          : write(id, patch),
+      async () => {
+        await expect(
+          docker.rollbackNativeContainer(
+            current,
+            await current.inspect(),
+            createMonitored({ id: current.id }),
+            log,
+            {
+              dockerApi,
+              image: `${BACKUP.imageName}:${BACKUP.imageTag}`,
+              shouldRun: true,
+              reason: 'manual-rollback',
+              onStop: vi.fn(),
+            },
+          ),
+        ).rejects.toThrow('the previous container web was restored');
+      },
+    );
+    expect(dockerApi.createContainer).not.toHaveBeenCalled();
+    expect(state.current).toMatchObject({ name: 'web', running: true });
+  });
+
   test('leaves a verified backup in place when removing the renamed container never answers', async () => {
     const log = createLog();
     const { dockerApi, state } = createDockerApi({
@@ -653,6 +736,12 @@ describe('rollback restores the pre-update running state', () => {
       await vi.advanceTimersByTimeAsync(10_000);
 
       expect(dockerApi.createContainer).toHaveBeenCalledTimes(2);
+      const [first, retry] = dockerApi.createContainer.mock.calls.map(
+        ([payload]) =>
+          (payload as { Labels: Record<string, string> }).Labels['dd.runtime.recreate-id'],
+      );
+      expect(retry).not.toBe(first);
+      expect(operations[0]).toMatchObject({ rollbackRecovery: { recreateId: retry } });
       expect(calls.slice(partial ? 2 : 1)).toEqual([
         'refused network allocation',
         ...(partial ? ['remove restored-1'] : []),
@@ -818,26 +907,27 @@ describe('rollback restores the pre-update running state', () => {
       vi.spyOn(agents, 'getAgent').mockReturnValue({
         isConnected: scenario === 'connected agent',
       } as never);
-      if (scenario === 'store failure') {
-        const write = vi.mocked(updateOperation).getMockImplementation()!;
-        vi.mocked(updateOperation)
-          .mockImplementationOnce(write)
-          .mockImplementationOnce(write)
-          .mockImplementationOnce(() => {
+      const write = vi.mocked(updateOperation).getMockImplementation()!;
+      await vi.mocked(updateOperation).withImplementation(
+        (id, patch) => {
+          if (scenario === 'store failure' && patch?.phase === 'rollback-deferred') {
             throw new Error('store refused recovery');
-          });
-      }
-
-      await expect(
-        docker.rollbackNativeContainer(current, await current.inspect(), container, log, {
-          dockerApi,
-          image: 'library/nginx:1.0.0',
-          shouldRun: true,
-          reason: 'manual-rollback',
-          onStop: vi.fn(),
-        }),
-      ).rejects.toThrow(
-        'backup create refused; Docker did not confirm restoration of web. Rollback recovery is pending.',
+          }
+          return write(id, patch);
+        },
+        async () => {
+          await expect(
+            docker.rollbackNativeContainer(current, await current.inspect(), container, log, {
+              dockerApi,
+              image: 'library/nginx:1.0.0',
+              shouldRun: true,
+              reason: 'manual-rollback',
+              onStop: vi.fn(),
+            }),
+          ).rejects.toThrow(
+            'backup create refused; Docker did not confirm restoration of web. Rollback recovery is pending.',
+          );
+        },
       );
 
       expect(state.current.name).toMatch(/^web-old-/);

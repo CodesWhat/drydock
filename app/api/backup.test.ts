@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import * as updateOperationStore from '../store/update-operation.js';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import { attachCreatedContainerCandidate } from '../triggers/providers/docker/created-container-candidate.js';
 import Docker from '../triggers/providers/docker/Docker.js';
@@ -1101,6 +1102,162 @@ describe('Backup Router', () => {
           expect.anything(),
           expect.objectContaining({ restored: true }),
         );
+      });
+
+      function setupDockerRollback(autoRemove: boolean, waitError?: Error, removalDelay = 0) {
+        const imageId = 'sha256:backup';
+        let name = '/nginx-safety';
+        let running = true;
+        let removed = false;
+        const original = {
+          inspect: vi.fn(async () => {
+            if (removed && removalDelay-- <= 0) {
+              throw Object.assign(new Error('No such container'), { statusCode: 404 });
+            }
+            return {
+              Id: 'c1',
+              Name: name,
+              Image: 'sha256:bad',
+              State: { Running: running },
+              Config: { Image: 'nginx:2.0.0', Labels: {} },
+              HostConfig: { AutoRemove: autoRemove },
+            };
+          }),
+          rename: vi.fn(async ({ name: next }: { name: string }) => {
+            name = `/${next}`;
+          }),
+          stop: vi.fn(async () => {
+            running = false;
+            removed = autoRemove;
+          }),
+          start: vi.fn(async () => {
+            running = true;
+          }),
+          wait: vi.fn(async () => {
+            if (waitError) throw waitError;
+            if (removed) throw Object.assign(new Error('No such container'), { statusCode: 404 });
+          }),
+        };
+        const candidate = {
+          id: 'backup-id',
+          inspect: vi.fn(async () => ({
+            Id: 'backup-id',
+            Image: imageId,
+            State: { Running: false },
+          })),
+          start: vi.fn().mockResolvedValue(undefined),
+          remove: vi.fn().mockResolvedValue(undefined),
+        };
+        const dockerApi = {
+          listContainers: async () => [],
+          getContainer: vi.fn((ref: string) => (ref === candidate.id ? candidate : original)),
+          createContainer: vi.fn().mockResolvedValue(candidate),
+        };
+        const action = new Docker();
+        action.type = 'docker';
+        action.name = 'default';
+        action.configuration = { autoremovetimeout: 1000 } as never;
+        vi.spyOn(action.runtimeConfigManager, 'getCloneRuntimeConfigOptions').mockResolvedValue({
+          targetImageId: imageId,
+        });
+        setup({
+          getWatcher: vi.fn(() => ({ dockerApi })),
+          getCurrentContainer: vi.fn((_api, { id }) => dockerApi.getContainer(id)),
+          inspectContainer: vi.fn((handle) => handle.inspect()),
+          stopAndRemoveContainer: action.stopAndRemoveContainer.bind(action),
+          recreateContainer: action.recreateContainer.bind(action),
+          rollbackNativeContainer: action.rollbackNativeContainer.bind(action),
+        });
+        return { original, candidate, dockerApi };
+      }
+
+      test.each([
+        ['Docker already auto-removed the running original', undefined, 0],
+        [
+          'a Docker proxy blocks POST wait and auto-removal is still in progress',
+          Object.assign(new Error('Container mutation is not enabled'), { statusCode: 403 }),
+          1,
+        ],
+      ])('returns 200 when %s', async (_case, waitError, removalDelay) => {
+        const { original, candidate, dockerApi } = setupDockerRollback(
+          true,
+          waitError,
+          removalDelay,
+        );
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(original.stop).toHaveBeenCalledOnce();
+        expect(original.wait).toHaveBeenCalledWith(
+          expect.objectContaining({ condition: 'removed' }),
+        );
+        expect(dockerApi.createContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            Image: 'sha256:backup',
+            HostConfig: expect.objectContaining({ AutoRemove: true }),
+          }),
+        );
+        expect(candidate.start).toHaveBeenCalledOnce();
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('rollback-op-1', {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+        });
+      });
+
+      test.each([
+        ['wait times out', new Error('wait timed out'), 0],
+        [
+          'a proxy blocks wait and repeated inspections still find the original',
+          Object.assign(new Error('Container mutation is not enabled'), { statusCode: 403 }),
+          Infinity,
+        ],
+      ])('reports a clear auto-remove error if %s', async (_case, waitError, removalDelay) => {
+        const { dockerApi } = setupDockerRollback(true, waitError, removalDelay);
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(502);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error: expect.stringContaining('auto-remove container nginx-safety'),
+          }),
+        );
+        expect(dockerApi.createContainer).not.toHaveBeenCalled();
+      });
+
+      test('reports the restored original when the backup exits immediately', async () => {
+        const { original, candidate } = setupDockerRollback(false);
+        mockUpdateOperation
+          .mockReturnValueOnce({ id: 'rollback-op-1' })
+          .mockReturnValueOnce({ id: 'rollback-op-1' });
+        const lookup = vi
+          .spyOn(updateOperationStore, 'getOperationById')
+          .mockReturnValue({ id: 'rollback-op-1' } as never);
+        try {
+          const res = await rollback();
+
+          expect(res.status).toHaveBeenCalledWith(409);
+          expect(res.json).toHaveBeenCalledWith(
+            expect.objectContaining({
+              error: expect.stringContaining('the previous container nginx-safety was restored'),
+            }),
+          );
+          expect(candidate.start).toHaveBeenCalledOnce();
+          expect(candidate.remove).toHaveBeenCalledOnce();
+          expect(await original.inspect()).toMatchObject({
+            Name: '/nginx-safety',
+            State: { Running: true },
+          });
+          expect(mockMarkOperationTerminal).toHaveBeenCalledExactlyOnceWith('rollback-op-1', {
+            status: 'failed',
+            phase: 'rollback-failed',
+            lastError:
+              'restored container nginx-safety is not running after the rollback; the previous container nginx-safety was restored',
+          });
+        } finally {
+          lookup.mockRestore();
+        }
       });
 
       test('reports deferred native rollback recovery without closing the operation', async () => {

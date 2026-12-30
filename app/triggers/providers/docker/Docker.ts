@@ -64,7 +64,7 @@ import {
 } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
-import { getErrorMessage } from '../../../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
 import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
@@ -1651,21 +1651,45 @@ class Docker<
    */
   async waitContainerRemoved(container, containerName, containerId, logContainer) {
     logContainer.info(`Wait container ${containerName} with id ${containerId}`);
+    const timeout = this.configuration.autoremovetimeout;
+    const deadline = Date.now() + timeout;
     try {
-      await container.wait({
-        condition: 'removed',
-        abortSignal: AbortSignal.timeout(this.configuration.autoremovetimeout),
-      });
-      logContainer.info(
-        `Container ${containerName} with id ${containerId} auto-removed successfully`,
-      );
+      try {
+        await container.wait({ condition: 'removed', abortSignal: AbortSignal.timeout(timeout) });
+      } catch (error: unknown) {
+        if (getErrorStatusCode(error) !== 403) {
+          throw error;
+        }
+        // Some Docker proxies block POST /wait. Inspect the old ID until it disappears.
+        for (
+          let remaining = deadline - Date.now();
+          remaining > 0;
+          remaining = deadline - Date.now()
+        ) {
+          await readWithDeadline(
+            container.inspect(),
+            `Auto-removal of ${containerName}`,
+            remaining,
+          );
+          await sleep(Math.min(100, Math.max(0, deadline - Date.now())));
+        }
+        throw new Error(`Docker did not remove ${containerName} within ${timeout}ms`, {
+          cause: error,
+        });
+      }
     } catch (e: unknown) {
-      logContainer.warn(
-        e,
-        `Error while waiting for container ${containerName} with id ${containerId}`,
-      );
-      throw e;
+      // Docker can finish auto-removal before the wait is registered.
+      if (getErrorStatusCode(e) !== 404) {
+        logContainer.warn(
+          e,
+          `Error while waiting for container ${containerName} with id ${containerId}`,
+        );
+        throw e;
+      }
     }
+    logContainer.info(
+      `Container ${containerName} with id ${containerId} auto-removed successfully`,
+    );
   }
 
   /**
@@ -2397,6 +2421,7 @@ class Docker<
 
     const wasRunning = currentContainerSpec.State.Running;
     const tempName = `${oldName}-old-${Date.now()}`;
+    const rollbackRecovery = { shouldRun, gate };
     const operationId = startRollbackOperation(
       container,
       { fromVersion, toVersion, reason, triggerName: this.getId() },
@@ -2408,7 +2433,7 @@ class Docker<
         oldContainerStopped: false,
         targetImage,
         container,
-        rollbackRecovery: { shouldRun, gate },
+        rollbackRecovery,
       },
     );
     if (!operationId || !updateOperationStore.getOperationById(operationId)) {
@@ -2430,7 +2455,7 @@ class Docker<
           operationId,
           createSpec,
           targetImage,
-          shouldRun,
+          rollbackRecovery,
           container,
           sharerRecord: options.sharerRecord,
           inlineConfigs,

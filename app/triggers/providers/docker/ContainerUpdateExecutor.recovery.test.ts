@@ -61,6 +61,7 @@ type FakeContainer = {
   id: string;
   name: string;
   image: string;
+  labels?: Record<string, string>;
   state: State;
   restarts?: number;
   stopTimeout?: number;
@@ -117,7 +118,7 @@ function createDaemon(...containers: FakeContainer[]) {
           Id: target.id,
           Image: target.image,
           Name: `/${target.name}`,
-          Config: { Image: target.image, StopTimeout: target.stopTimeout },
+          Config: { Image: target.image, StopTimeout: target.stopTimeout, Labels: target.labels },
           State: { ...target.state },
           RestartCount: target.restarts ?? 0,
         };
@@ -430,6 +431,62 @@ describe('startup recovery of a native rollback', () => {
       }),
     );
     expect(daemon.calls).toEqual([]);
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+  });
+
+  test('restores the original after create returned but its container ID was never recorded', async () => {
+    const recreateId = 'c1d71c4f-1210-4b02-bcd8-be244827e95a';
+    const daemon = createDaemon(
+      oldContainer({ state: running() }),
+      replacement({ image, state: created(), labels: { 'dd.runtime.recreate-id': recreateId } }),
+    );
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'renamed',
+        newContainerId: undefined,
+        oldContainerStopped: false,
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true, recreateId },
+      }),
+    );
+
+    expect(daemon.calls).toEqual(['remove new-id', 'rename old-id']);
+    expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: running() });
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'rollback-failed' });
+  });
+
+  test.each([
+    ['same image without a label', image, undefined, undefined],
+    ['same image with an older attempt label', image, 'older-attempt', undefined],
+    ['copy of the attempt label on a different image', 'sha256:wrong', 'this-attempt', undefined],
+    ['copy of the attempt label after the Docker ID was recorded', image, 'this-attempt', 'new-id'],
+  ])('leaves a user-recreated container with the %s untouched', async (_case, tag, marker, id) => {
+    const daemon = createDaemon(
+      oldContainer({ state: running() }),
+      replacement({
+        id: 'user-id',
+        image: tag,
+        state: created(),
+        labels: marker === undefined ? undefined : { 'dd.runtime.recreate-id': marker },
+      }),
+    );
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'renamed',
+        newContainerId: id,
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true, recreateId: 'this-attempt' },
+      }),
+    );
+
+    expect(daemon.calls).toEqual([]);
+    expect(daemon.find('web')).toMatchObject({ id: 'user-id', state: created() });
     expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
   });
 

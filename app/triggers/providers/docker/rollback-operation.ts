@@ -4,6 +4,16 @@ import { getErrorMessage } from '../../../util/error.js';
 
 const rollbackOperationLog = log.child({ component: 'rollback-operation' });
 
+export class NativeRollbackOriginalRestoredError extends Error {
+  constructor(
+    message: string,
+    readonly restoreMessage: string,
+    cause: unknown,
+  ) {
+    super(message, { cause });
+  }
+}
+
 export class NativeRollbackRecoveryDeferredError extends Error {
   constructor(containerName: string, cause: unknown) {
     super(

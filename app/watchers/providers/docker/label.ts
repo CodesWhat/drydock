@@ -93,6 +93,9 @@ export const ddWatchDigest = 'dd.watch.digest';
 /** Drydock records the original tag alongside the local image ID for tag-only rollbacks. */
 export const ddRuntimeRollbackImage = 'dd.runtime.rollback.image';
 
+/** Identifies a native rollback create until Drydock has recorded the Docker ID. */
+export const ddRuntimeRecreateId = 'dd.runtime.recreate-id';
+
 /**
  * Optional templated string pointing to a browsable link.
  */

@@ -67,6 +67,15 @@ describe('api/container/shared', () => {
       expect(list[0].labelOwnedSources).toEqual(sources);
       expect(toApiContainers('nope' as never)).toBe('nope');
     });
+
+    test('omits the Docker rollback identity from the visible labels', () => {
+      const container = {
+        id: 'c1',
+        labels: { 'dd.runtime.recreate-id': 'attempt-id', 'dd.watch': 'true' },
+      };
+      expect(toApiContainer(container).labels).toEqual({ 'dd.watch': 'true' });
+      expect(container.labels['dd.runtime.recreate-id']).toBe('attempt-id');
+    });
   });
 
   describe('transient scanning state', () => {
