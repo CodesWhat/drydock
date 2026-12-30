@@ -307,7 +307,7 @@ describe('entrypoint', () => {
     await harness.imported;
 
     expect(harness.renderBanner).toHaveBeenCalledWith({ mode: 'agent' });
-    expect(harness.storeInit).toHaveBeenCalledWith({ memory: true });
+    expect(harness.storeInit).toHaveBeenCalledWith({ memory: true, agentUpdates: true });
     expect(harness.prometheusInit).not.toHaveBeenCalled();
     expect(harness.registryInit).toHaveBeenCalledWith({ agent: true });
     expect(harness.agentServerInit).toHaveBeenCalledOnce();
@@ -320,7 +320,13 @@ describe('entrypoint', () => {
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
     expect(harness.reapStaleScanInputs).not.toHaveBeenCalled();
     expect(harness.startOutboxWorker).not.toHaveBeenCalled();
-    expect(harness.recoverInProgressOperationsOnStartup).not.toHaveBeenCalled();
+    expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledWith({ agent: true });
+    expect(harness.registryInit).toHaveBeenCalledBefore(
+      harness.recoverInProgressOperationsOnStartup,
+    );
+    expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledBefore(
+      harness.agentServerInit,
+    );
     expect(harness.recoverQueuedOperationsOnStartup).not.toHaveBeenCalled();
   });
 

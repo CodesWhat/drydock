@@ -1037,6 +1037,35 @@ describe('Dockercompose Trigger', () => {
     expect(processComposeFileSpy).toHaveBeenCalledWith('/opt/drydock/test/b.yml', [container2]);
   });
 
+  test('triggerBatch can wait for other Compose groups after one group fails', async () => {
+    trigger.configuration.file = undefined;
+    fs.access.mockResolvedValue(undefined);
+    const containers = [
+      { name: 'local', image: { isLocalImage: true } },
+      { name: 'app1', watcher: 'local', labels: { 'dd.compose.file': '/opt/drydock/test/a.yml' } },
+      { name: 'app2', watcher: 'local', labels: { 'dd.compose.file': '/opt/drydock/test/b.yml' } },
+    ];
+    const sibling = Promise.withResolvers<boolean>();
+    vi.spyOn(trigger, 'processComposeFile').mockImplementation(async (file) => {
+      if (file === '/opt/drydock/test/a.yml') {
+        throw new Error('Compose update failed');
+      }
+      return sibling.promise;
+    });
+    const batch = trigger.triggerBatch(containers, undefined, true);
+    const rejected = vi.fn();
+    const result = batch.catch(rejected);
+
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(rejected).not.toHaveBeenCalled();
+    } finally {
+      sibling.resolve(true);
+      await result;
+    }
+    expect(rejected).toHaveBeenCalledWith(new Error('Compose update failed'));
+  });
+
   test('triggerBatch should group multiple containers under the same compose file', async () => {
     trigger.configuration.file = undefined;
     fs.access.mockResolvedValue(undefined);

@@ -333,6 +333,7 @@ type TerminalUpdateOperationPatch =
 const log = logger.child({ component: 'store.update-operation' });
 
 let db: Database | undefined;
+let agentOperations = false;
 // In-memory registry: batchId → Set of operationIds. Populated on insert or startup
 // rehydration and cleared when the batch completes.
 const batchMemberRegistry = new Map<string, Set<string>>();
@@ -995,7 +996,10 @@ function getFreshActiveOperation(
   if (!isActiveUpdateOperation(operation)) {
     return undefined;
   }
-  if (!isStaleActiveOperation(operation, nowMs)) {
+  if (
+    (agentOperations && isAgentDockerRecoveryCandidate(operation)) ||
+    !isStaleActiveOperation(operation, nowMs)
+  ) {
     return operation;
   }
   expireStaleActiveOperation(operation);
@@ -1068,6 +1072,40 @@ function maybePruneOperationsForRetention(): void {
   if (updateOperationMutationsSincePrune >= UPDATE_OPERATION_PRUNE_MUTATION_INTERVAL) {
     updateOperationMutationsSincePrune = 0;
     tryPruneOperationsForRetention();
+  }
+}
+
+function isAgentDockerRecoveryCandidate(operation: ActiveUpdateOperation): boolean {
+  return (
+    operation.kind !== 'self-update' &&
+    operation.kind !== 'rollback' &&
+    operation.status === 'in-progress' &&
+    operation.phase !== 'pulling' &&
+    operation.phase !== 'scanning' &&
+    operation.phase !== 'sbom-generating' &&
+    (operation.phase !== 'prepare' || Boolean(operation.oldName && operation.tempName))
+  );
+}
+
+function reconcileAgentOperationsOnStartup(database: Database): void {
+  for (const status of ACTIVE_STATUSES) {
+    for (const operation of selectOperationsByStatus(database, status) as ActiveUpdateOperation[]) {
+      if (isAgentDockerRecoveryCandidate(operation)) {
+        refreshInProgressOperationForStartupRecovery(
+          database,
+          operation as InProgressUpdateOperation,
+        );
+        continue;
+      }
+      const unsupported = operation.kind === 'self-update' || operation.kind === 'rollback';
+      markOperationTerminal(operation.id, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: unsupported
+          ? 'The agent restarted during this operation. Its outcome could not be confirmed.'
+          : 'The agent restarted before the update started. No containers were changed.',
+      });
+    }
   }
 }
 
@@ -1212,8 +1250,9 @@ function rehydrateActiveBatchMembership(): void {
  * collection used to run on `addCollection`.
  * @param database
  */
-export function createCollections(database: Database): void {
+export function createCollections(database: Database, options: { agent?: boolean } = {}): void {
   db = database;
+  agentOperations = options.agent === true;
   updateOperationMutationsSincePrune = 0;
   batchMemberRegistry.clear();
   incompleteRehydratedBatchIds.clear();
@@ -1221,9 +1260,15 @@ export function createCollections(database: Database): void {
   // initialization has registered subscribers. That is acceptable because the
   // UI reloads state over HTTP on connect instead of depending on replay of
   // startup reconciliation events.
-  reconcileStaleActiveOperationsOnStartup();
-  tryPruneOperationsForRetention();
-  rehydrateActiveBatchMembership();
+  if (agentOperations) {
+    rehydrateActiveBatchMembership();
+    reconcileAgentOperationsOnStartup(database);
+    tryPruneOperationsForRetention();
+  } else {
+    reconcileStaleActiveOperationsOnStartup();
+    tryPruneOperationsForRetention();
+    rehydrateActiveBatchMembership();
+  }
   updateOperationMutationsSincePrune = 0;
 }
 

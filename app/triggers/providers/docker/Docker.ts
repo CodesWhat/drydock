@@ -914,22 +914,23 @@ class Docker<
       scheduleDeferredReconciliation: (containerName, operationId, delayMs) => {
         setTimeout(async () => {
           try {
-            // Resolve by operation ID first — avoids cross-agent name collision
-            // when both agents share the same default watcher name ('local') (#386).
             const persistedOperation = updateOperationStore.getOperationById(operationId);
             const operationContainerId = persistedOperation?.containerId;
-            const container =
-              (operationContainerId
-                ? storeContainer.getContainer(operationContainerId)
-                : undefined) ??
-              storeContainer
-                .getContainers()
-                .find(
-                  (c) =>
-                    c.name === containerName &&
-                    (c.agent ?? undefined) === (this.agent ?? undefined),
-                ) ??
-              persistedOperation?.container;
+            // An agent retries against its saved watcher and original name, even if
+            // the watcher has since populated the inventory with a replacement.
+            const container = process.argv.includes('--agent')
+              ? persistedOperation?.container
+              : ((operationContainerId
+                  ? storeContainer.getContainer(operationContainerId)
+                  : undefined) ??
+                storeContainer
+                  .getContainers()
+                  .find(
+                    (c) =>
+                      c.name === containerName &&
+                      (c.agent ?? undefined) === (this.agent ?? undefined),
+                  ) ??
+                persistedOperation?.container);
             if (!container) {
               return;
             }
@@ -4334,14 +4335,35 @@ class Docker<
    * @param containers
    * @returns {Promise<unknown[]>}
    */
-  async triggerBatch(containers, runtimeContext?: unknown): Promise<unknown[]> {
-    return Promise.all(
+  async triggerBatch(
+    containers,
+    runtimeContext?: unknown,
+    waitForAllOnError = false,
+  ): Promise<unknown[]> {
+    return this.finishUpdateBatch(
       containers.map((container) =>
         runtimeContext === undefined
           ? this.trigger(container)
           : this.trigger(container, runtimeContext),
       ),
+      waitForAllOnError,
     );
+  }
+
+  protected async finishUpdateBatch<T>(
+    updates: Promise<T>[],
+    waitForAllOnError: boolean,
+  ): Promise<T[]> {
+    const batch = Promise.all(updates);
+    if (!waitForAllOnError) {
+      return batch;
+    }
+    try {
+      return await batch;
+    } catch (error) {
+      await Promise.allSettled(updates);
+      throw error;
+    }
   }
 }
 

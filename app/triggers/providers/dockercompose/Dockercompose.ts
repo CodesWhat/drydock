@@ -2895,7 +2895,11 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    * @param containers the containers
    * @returns {Promise<boolean[]>}
    */
-  async triggerBatch(containers, runtimeContext?: unknown): Promise<boolean[]> {
+  async triggerBatch(
+    containers,
+    runtimeContext?: unknown,
+    waitForAllOnError = false,
+  ): Promise<boolean[]> {
     // Never replace a locally built image (compose `build:` service) with the pulled
     // upstream base: a base image update is notification-only. A project often mixes
     // one local build with stock services, so skip the local builds and update the rest.
@@ -2914,6 +2918,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       return this.triggerBatch(
         containers.filter((container) => !isLocalBuildContainer(container)),
         runtimeContext,
+        waitForAllOnError,
       );
     }
 
@@ -2954,7 +2959,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // every single-container call routed through it, draws from the same
     // pool of permits.
     const semaphore = this.getUpdateSemaphore();
-    return Promise.all(
+    return this.finishUpdateBatch(
       Array.from(containersByComposeFile.values()).map(
         async ({ composeFile, composeFiles, containers: queuedContainersInFile }) => {
           const release = await semaphore.acquire();
@@ -2992,6 +2997,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
           }
         },
       ),
+      waitForAllOnError,
     );
   }
 
@@ -5230,11 +5236,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
    */
   private recordReplacementStart(
     replacement: ComposeReplacement,
-    operationId: string,
+    operationId: string | undefined,
     recordedImage: string,
   ): void {
     const { container, currentContainerSpec, oldName, tempName, wasRunning } = replacement;
-    const queued = updateOperationStore.getOperationById(operationId)?.container;
+    const queued = operationId
+      ? updateOperationStore.getOperationById(operationId)?.container
+      : undefined;
     // A cancelled row, the one case with nothing to return, stopped the refresh earlier.
     replacement.operationId = this.containerUpdateExecutor.resolveOrCreateOperation(operationId, {
       status: 'in-progress',
@@ -5862,6 +5870,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       });
       return 'cancelled';
     }
+    if (!restoring) {
+      this.containerUpdateExecutor.assertNoPendingAgentUpdate(container);
+    }
     const operationId = this.findReplacementOperationId(container, requestedOperationId);
     const replacement: ComposeReplacement = {
       dockerApi,
@@ -5884,7 +5895,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       sharerRecord,
       onStop,
     };
-    if (operationId) {
+    if (operationId || (!restoring && process.argv.includes('--agent'))) {
       this.recordReplacementStart(replacement, operationId, newImage);
     }
     const keptMovedTagAudit = await this.replaceComposeContainer(replacement);

@@ -311,6 +311,96 @@ describe('recovery when Docker cannot be read', () => {
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
 
+  test('an agent can update again after Docker answers a slow reconciliation retry', async () => {
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--agent'];
+    vi.useFakeTimers();
+    try {
+      const pending = pendingOperation();
+      const daemon = createDaemon(oldContainer(), replacement());
+      const getContainer = daemon.getContainer;
+      let dockerAvailable = false;
+      const noAnswer = new Promise<never>(() => {});
+      daemon.getContainer = (ref) => {
+        const handle = getContainer(ref);
+        return {
+          ...handle,
+          inspect: () => (dockerAvailable || ref !== 'web' ? handle.inspect() : noAnswer),
+        };
+      };
+      const log = createLog();
+      const schedule = vi.fn((_name, id: string, delay: number) => {
+        setTimeout(() => runRecovery(id), delay);
+      });
+      const executor = createExecutor({
+        scheduleDeferredReconciliation: schedule,
+        createContainer: vi.fn(async () => {
+          daemon.all.set('next-id', replacement({ id: 'next-id', state: created() }));
+          return daemon.getContainer('next-id');
+        }),
+      });
+      const runRecovery = (id?: string) =>
+        executor.reconcileInProgressContainerUpdateOperation(daemon, container, log, id);
+      const update = () =>
+        executor.execute(
+          {
+            dockerApi: daemon,
+            auth: {},
+            newImage: 'ghcr.io/acme/web:1.0.2',
+            currentContainer: daemon.getContainer('new-id'),
+            currentContainerSpec: {
+              Name: '/web',
+              Id: 'new-id',
+              Config: {},
+              HostConfig: {},
+              State: { Running: false },
+            },
+          },
+          container,
+          log,
+        );
+      mockGetInProgressOperationByContainerId.mockReturnValue(pending);
+      mockGetOperationById.mockReturnValue({ ...pending, status: 'in-progress' });
+      mockMarkOperationTerminal.mockImplementation((id) => {
+        if (id === pending.id) {
+          mockGetInProgressOperationByContainerId.mockReturnValue(undefined);
+          mockGetOperationById.mockReturnValue(undefined);
+        }
+      });
+      mockUpdateOperation.mockReturnValue({ id: 'op-new' });
+
+      const initialRecovery = runRecovery();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await initialRecovery).toBe('deferred');
+      await vi.advanceTimersByTimeAsync(179 * (10_000 + 30_000));
+      expect(schedule).toHaveBeenCalledTimes(180);
+      expect(schedule).toHaveBeenLastCalledWith('web', 'op-1', 10_000);
+      await vi.advanceTimersByTimeAsync(10_000 + 30_000);
+      await vi.advanceTimersByTimeAsync(2 * (300_000 + 30_000));
+      await expect(update()).rejects.toThrow('Container update already in progress');
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+
+      dockerAvailable = true;
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      expectWentForward(daemon);
+      expect(schedule.mock.calls.slice(180)).toEqual(Array(3).fill(['web', 'op-1', 300_000]));
+      expect(
+        log.warn.mock.calls.filter(([message]) => message.includes('every 5 minutes')),
+      ).toHaveLength(1);
+      await expect(update()).resolves.toBe(true);
+      expect(mockInsertOperation).toHaveBeenCalledWith(
+        expect.objectContaining({ oldContainerId: 'new-id' }),
+      );
+    } finally {
+      mockMarkOperationTerminal.mockReset();
+      vi.useRealTimers();
+      process.argv = originalArgv;
+    }
+  });
+
   test('stays in progress without a deferred scheduler', async () => {
     const daemon = createDaemon(
       oldContainer(),
@@ -354,6 +444,50 @@ describe('recovery when Docker cannot be read', () => {
     expect(daemon.calls).toEqual([]);
   });
 });
+
+test.each([false, true])(
+  'an agent reaches Docker rename only if the prepare checkpoint exists (%s)',
+  async (recorded) => {
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--agent'];
+    const daemon = createDaemon(oldContainer({ name: 'web' }));
+    const source = daemon.getContainer('old-id');
+    const rename = vi.spyOn(source, 'rename').mockRejectedValue(new Error('rename was reached'));
+    const executor = createExecutor({ cloneContainer: vi.fn(() => ({ name: 'web' })) });
+    mockUpdateOperation.mockImplementation((_id, patch) =>
+      recorded && patch.phase === 'prepare' ? { id: 'op-new' } : undefined,
+    );
+
+    try {
+      const result = executor.execute(
+        {
+          dockerApi: daemon,
+          auth: {},
+          newImage: 'ghcr.io/acme/web:1.0.2',
+          currentContainer: source,
+          currentContainerSpec: {
+            Name: '/web',
+            Id: 'old-id',
+            Config: {},
+            HostConfig: {},
+            State: { Running: false },
+          },
+        },
+        container,
+        createLog(),
+      );
+      await expect(result).rejects.toThrow(
+        recorded ? 'rename was reached' : 'Could not record the update before renaming web',
+      );
+      expect(rename).toHaveBeenCalledTimes(recorded ? 1 : 0);
+      if (recorded) {
+        expect(mockUpdateOperation).toHaveBeenCalledBefore(rename);
+      }
+    } finally {
+      process.argv = originalArgv;
+    }
+  },
+);
 
 describe('recovery identity checks', () => {
   test.each([

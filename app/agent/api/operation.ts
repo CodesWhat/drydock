@@ -15,7 +15,13 @@ export function getOperation(req: Request, res: Response) {
     sendErrorResponse(res, 404, 'Operation not found');
     return;
   }
-  res.json({
+  res.json(toAgentOperationSummary(operation));
+}
+
+export function toAgentOperationSummary(
+  operation: NonNullable<ReturnType<typeof updateOperationStore.getOperationById>>,
+) {
+  return {
     operationId: operation.id,
     containerName: operation.containerName,
     ...(operation.triggerName ? { triggerName: operation.triggerName } : {}),
@@ -26,5 +32,5 @@ export function getOperation(req: Request, res: Response) {
     ...(operation.fromVersion ? { fromVersion: operation.fromVersion } : {}),
     ...(operation.toVersion ? { toVersion: operation.toVersion } : {}),
     ...(operation.lastError ? { lastError: operation.lastError } : {}),
-  });
+  };
 }

@@ -1,4 +1,5 @@
 import { watch } from 'node:fs';
+import path from 'node:path';
 import {
   emitContainerRollbackFailed,
   emitContainerRolledBack,
@@ -7,9 +8,14 @@ import {
 import log from '../../../log/index.js';
 import { isRollbackContainerName } from '../../../model/container.js';
 import { getState } from '../../../registry/index.js';
-import type { Database } from '../../../store/db/driver.js';
+import * as containerStore from '../../../store/container.js';
+import { type Database, openDatabase } from '../../../store/db/driver.js';
+import { migrate } from '../../../store/db/migrations.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
-import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
+import {
+  createMigratedMemoryDatabase,
+  createTemporaryStoreDirectory,
+} from '../../../test/sqlite-db.js';
 import { recoverInProgressOperationsOnStartup } from '../../../updates/recovery.js';
 import { sleep } from '../../../util/sleep.js';
 import Docker from '../docker/Docker.js';
@@ -571,6 +577,273 @@ async function expectEveryRestartToRecover(snapshots: Snapshot[], running: boole
   }
   return outcomes;
 }
+
+describe.each(['docker', 'dockercompose'] as const)('agent restart recovery for %s', (action) => {
+  const phases = [
+    'prepare',
+    'renamed',
+    'new-created',
+    'old-stopped',
+    'new-started',
+    'health-gate',
+    'health-gate-passed',
+    'rollback-started',
+    'rollback-deferred',
+  ] as const;
+
+  function seedJournal(phase: string, wasRunning: boolean) {
+    const filename = path.join(createTemporaryStoreDirectory(), 'agent-updates.sqlite');
+    const journal = openDatabase(filename);
+    migrate(journal);
+    updateOperationStore.createCollections(journal);
+    updateOperationStore.insertOperation({
+      id: 'agent-recovery',
+      status: phase === 'queued' ? 'queued' : 'in-progress',
+      phase,
+      containerName: 'nginx',
+      containerId: 'old-id',
+      triggerName: `${action}.test`,
+      container: composeContainer(),
+      oldContainerId: 'old-id',
+      oldName: 'nginx',
+      tempName: 'nginx-old-1760000000000',
+      oldContainerWasRunning: wasRunning,
+      oldContainerStopped: [
+        'old-stopped',
+        'new-started',
+        'health-gate',
+        'health-gate-passed',
+        'rollback-started',
+        'rollback-deferred',
+      ].includes(phase),
+      newContainerId: ['prepare', 'renamed', 'queued', 'pulling', 'scanning'].includes(phase)
+        ? undefined
+        : 'new-id',
+      targetImage: NEW_IMAGE,
+    } as never);
+    journal.close();
+    return filename;
+  }
+
+  function reopenJournal(filename: string) {
+    db?.close();
+    db = openDatabase(filename);
+    updateOperationStore.createCollections(db, { agent: true });
+  }
+
+  function startAgent(docker: ReturnType<typeof createFakeDocker>) {
+    const { trigger: compose } = createTrigger(docker.dockerApi);
+    const trigger = action === 'docker' ? new Docker() : compose;
+    trigger.type = action;
+    trigger.name = 'test';
+    trigger.configuration = { ...compose.configuration, rollbackwindow: 120_000 };
+    trigger.containerUpdateExecutor.scheduleDeferredReconciliation = vi.fn();
+    vi.mocked(getState).mockReturnValue({
+      watcher: { 'docker.local': { dockerApi: docker.dockerApi } },
+      trigger: { [`${action}.test`]: trigger },
+    } as never);
+    vi.mocked(containerStore.getContainer).mockReturnValue(undefined);
+    return trigger;
+  }
+
+  test.each(phases)('reconciles %s from a reopened journal with no inventory', async (phase) => {
+    const filename = seedJournal(phase, true);
+    const forward = ['new-started', 'health-gate', 'health-gate-passed'].includes(phase);
+    const old = {
+      ...oldContainer(['prepare', 'renamed', 'new-created'].includes(phase)),
+      name: phase === 'prepare' ? 'nginx' : 'nginx-old-1760000000000',
+    };
+    const replacement = {
+      id: 'new-id',
+      name: 'nginx',
+      image: NEW_IMAGE,
+      running: forward || phase === 'rollback-started',
+      started: forward || phase === 'rollback-started',
+      ...(phase.startsWith('health-gate')
+        ? { health: 'healthy' as const, healthcheck: ['CMD', 'true'] }
+        : {}),
+    };
+    const docker = createFakeDocker(
+      ['prepare', 'renamed'].includes(phase) ? [old] : [old, replacement],
+    );
+
+    reopenJournal(filename);
+    const trigger = startAgent(docker);
+    await recoverInProgressOperationsOnStartup({ agent: true });
+    if (phase === 'new-created') {
+      expect(trigger.containerUpdateExecutor.scheduleDeferredReconciliation).toHaveBeenCalledOnce();
+      await trigger.reconcileInProgressContainerUpdateOperation(
+        docker.dockerApi,
+        composeContainer(),
+        trigger.log,
+        'agent-recovery',
+      );
+    }
+
+    const terminal = updateOperationStore.getOperationById('agent-recovery');
+    expect(terminal?.status).toBe(
+      forward ? 'succeeded' : phase === 'prepare' ? 'failed' : 'rolled-back',
+    );
+    expect(docker.containers).toMatchObject([
+      { name: 'nginx', running: true, image: forward ? NEW_IMAGE : OLD_IMAGE },
+    ]);
+
+    const calls = [...docker.calls];
+    reopenJournal(filename);
+    startAgent(docker);
+    await recoverInProgressOperationsOnStartup({ agent: true });
+    expect(docker.calls).toEqual(calls);
+    expect(updateOperationStore.getOperationById('agent-recovery')).toEqual(terminal);
+  });
+
+  test.each(['missing trigger', 'missing watcher'])(
+    'does not substitute another action or Docker host for a %s',
+    async (missing) => {
+      const filename = seedJournal('renamed', true);
+      const docker = createFakeDocker([{ ...oldContainer(true), name: 'nginx-old-1760000000000' }]);
+      reopenJournal(filename);
+      const trigger = startAgent(docker);
+      const other = { ...composeContainer(), watcher: 'other' };
+      vi.mocked(containerStore.getContainer).mockReturnValue(other as never);
+      // Use the real watcher resolver for this fixture even for Compose.
+      vi.spyOn(trigger, 'getWatcher').mockImplementation(Docker.prototype.getWatcher);
+      vi.mocked(getState).mockReturnValue({
+        watcher: { 'docker.other': { dockerApi: docker.dockerApi } },
+        trigger: {
+          [missing === 'missing trigger' ? `${action}.other` : `${action}.test`]: trigger,
+        },
+      } as never);
+
+      await recoverInProgressOperationsOnStartup({ agent: true });
+
+      expect(updateOperationStore.getOperationById('agent-recovery')?.status).toBe(
+        missing === 'missing trigger' ? 'expired' : 'failed',
+      );
+      expect(docker.calls).toEqual([]);
+    },
+  );
+
+  test('restores an original renamed before the prepare checkpoint advanced', async () => {
+    const filename = seedJournal('prepare', true);
+    const docker = createFakeDocker([{ ...oldContainer(true), name: 'nginx-old-1760000000000' }]);
+    reopenJournal(filename);
+    startAgent(docker);
+
+    await recoverInProgressOperationsOnStartup({ agent: true });
+
+    expect(docker.containers).toMatchObject([{ name: 'nginx', running: true, image: OLD_IMAGE }]);
+    expect(updateOperationStore.getOperationById('agent-recovery')?.status).toBe('rolled-back');
+  });
+
+  test('restores an originally stopped container without starting it', async () => {
+    const filename = seedJournal('renamed', false);
+    const docker = createFakeDocker([{ ...oldContainer(false), name: 'nginx-old-1760000000000' }]);
+    reopenJournal(filename);
+    startAgent(docker);
+
+    await recoverInProgressOperationsOnStartup({ agent: true });
+
+    expect(docker.containers).toMatchObject([{ name: 'nginx', running: false, image: OLD_IMAGE }]);
+    expect(docker.calls).toEqual(['rename nginx-old-1760000000000 to nginx']);
+  });
+
+  test.each(['queued', 'pulling', 'scanning', 'sbom-generating'])(
+    'closes %s without calling Docker',
+    async (phase) => {
+      const filename = seedJournal(phase, true);
+      const docker = createFakeDocker([oldContainer(true)]);
+      reopenJournal(filename);
+      startAgent(docker);
+      const lookup = vi.spyOn(docker.dockerApi, 'getContainer');
+
+      await recoverInProgressOperationsOnStartup({ agent: true });
+
+      expect(lookup).not.toHaveBeenCalled();
+      expect(updateOperationStore.getOperationById('agent-recovery')).toMatchObject({
+        status: 'failed',
+        lastError: expect.stringContaining('No containers were changed'),
+      });
+    },
+  );
+
+  test('defers an unavailable Docker daemon and keeps the admission hold past the TTL', async () => {
+    const filename = seedJournal('renamed', true);
+    const docker = createFakeDocker([{ ...oldContainer(true), name: 'nginx-old-1760000000000' }]);
+    docker.failures.inspectRenamed = dockerError(500, 'Docker is unavailable');
+    reopenJournal(filename);
+    const trigger = startAgent(docker);
+
+    await recoverInProgressOperationsOnStartup({ agent: true });
+
+    expect(trigger.containerUpdateExecutor.scheduleDeferredReconciliation).toHaveBeenCalledWith(
+      'nginx',
+      'agent-recovery',
+      10_000,
+    );
+    expect(docker.calls).toEqual([]);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--agent'];
+    try {
+      expect(updateOperationStore.getActiveOperationByContainerId('old-id')?.id).toBe(
+        'agent-recovery',
+      );
+      expect(() =>
+        trigger.containerUpdateExecutor.assertNoPendingAgentUpdate(composeContainer()),
+      ).toThrow('Container update already in progress');
+      const recorded = updateOperationStore.getOperationById('agent-recovery')!;
+      expect(() =>
+        trigger.containerUpdateExecutor.assertNoPendingAgentUpdate({
+          ...composeContainer(),
+          id: 'rediscovered-id',
+          identityKey: recorded.containerIdentityKey,
+        }),
+      ).toThrow('Container update already in progress');
+      expect(() =>
+        trigger.containerUpdateExecutor.resolveOrCreateOperation('agent-recovery', {
+          containerId: 'different-id',
+        } as never),
+      ).toThrow('Update operation id already exists');
+    } finally {
+      process.argv = originalArgv;
+      now.mockRestore();
+    }
+  });
+});
+
+test.each([undefined, 'op-1'])(
+  'an agent Compose replacement has a recovery row before rename with supplied id %s',
+  async (operationId) => {
+    openStore();
+    if (operationId) {
+      queueOperation();
+    }
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--agent'];
+    const recorded = vi.fn();
+    const docker = createFakeDocker([oldContainer(true)], () => {
+      if (docker.calls.length === 0) {
+        recorded(updateOperationStore.getInProgressOperationByContainerId('old-id'));
+      }
+    });
+    const { trigger } = createTrigger(docker.dockerApi);
+    try {
+      await trigger.updateContainerWithCompose(COMPOSE_FILE, 'nginx', composeContainer(), {
+        runtimeContext: { dockerApi: docker.dockerApi, auth: {}, newImage: NEW_IMAGE, operationId },
+      });
+      expect(recorded).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: 'prepare',
+          oldContainerId: 'old-id',
+          triggerName: 'dockercompose.test',
+        }),
+      );
+      expect(docker.calls[0]).toMatch(/^rename nginx /);
+    } finally {
+      process.argv = originalArgv;
+    }
+  },
+);
 
 describe('Dockercompose compose refresh across a restart', () => {
   const phasesOf = (snapshots: Snapshot[]) => [

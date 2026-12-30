@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Drydock agents recover interrupted Docker and Docker Compose container updates after a restart.
 - Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.
 - Compose rollback restores a deleted `--rm` container from its original image if the tag moves during creation.
 - Recovery errors name containers still using the old network namespace when a failed replacement is left in place.

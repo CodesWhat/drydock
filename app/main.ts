@@ -86,7 +86,7 @@ if (commandExitCode !== null) {
   // operator problem with a stated fix: print it as one log line and exit
   // instead of letting a stack trace scroll past in a restart loop.
   try {
-    await store.init({ memory: isAgent });
+    await store.init(isAgent ? { memory: true, agentUpdates: true } : { memory: false });
   } catch (error: unknown) {
     if (error instanceof StoreSchemaTooNewError || error instanceof StoreSnapshotError) {
       log.error(error.message);
@@ -108,6 +108,8 @@ if (commandExitCode !== null) {
   await registry.init({ agent: isAgent });
 
   if (isAgent) {
+    await recoverInProgressOperationsOnStartup({ agent: true });
+
     // Start Agent Server
     await agentServer.init();
   } else {

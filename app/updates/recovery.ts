@@ -128,11 +128,92 @@ function resolvePersistedOperationContainer(
     : undefined;
 }
 
+function findAgentRecoveryTrigger(container: Container, triggerId: string | undefined) {
+  if (container.agent || !container.watcher || !triggerId) {
+    return undefined;
+  }
+  const trigger = getRecoveryTriggerRegistry()?.[triggerId];
+  if (!trigger || trigger.agent) {
+    return undefined;
+  }
+  return trigger.type === 'docker' || trigger.type === 'dockercompose' ? trigger : undefined;
+}
+
+async function reconcileStartupOperation(
+  operation: ReturnType<typeof updateOperationStore.listActiveOperations>[number],
+  recoveryLog: Parameters<RecoveryDockerTrigger['reconcileInProgressContainerUpdateOperation']>[2],
+  agent: boolean,
+): Promise<boolean> {
+  const container = agent ? operation.container : resolvePersistedOperationContainer(operation);
+  if (!container) {
+    throw new RecoveryUnresolvedOperationError(
+      `container ${operation.containerId || operation.containerName} not found in store or persisted operation`,
+    );
+  }
+  const trigger = agent
+    ? findAgentRecoveryTrigger(container, operation.triggerName)
+    : findRecoveryUpdateTrigger(container, operation.triggerName);
+  const isPortainer =
+    trigger?.type === 'portainer' ||
+    operation.triggerName?.split('.').at(-2)?.toLowerCase() === 'portainer';
+  if (isPortainer && container.agent) {
+    throw new RecoveryUnresolvedOperationError(
+      `Portainer update operation ${operation.id} is agent-owned and cannot be recovered`,
+    );
+  }
+  if (!isRecoveryDockerTrigger(trigger)) {
+    throw new RecoveryUnresolvedOperationError(
+      `no compatible recovery trigger for ${container.name}`,
+    );
+  }
+  if (isPortainer && !operation.portainerRecovery) {
+    throw new RecoveryUnresolvedOperationError(
+      `Portainer recovery descriptor is missing for operation ${operation.id}`,
+    );
+  }
+  const watcher = trigger.getWatcher(container);
+  if (!watcher?.dockerApi) {
+    throw new Error(`watcher for ${container.name} has no Docker API`);
+  }
+  // Watchers are already running, so an automatic update of this container
+  // can arrive while it is being recovered.
+  const outcome = await withContainerUpdateLocks(
+    trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
+    () =>
+      trigger.reconcileInProgressContainerUpdateOperation(
+        watcher.dockerApi,
+        container,
+        recoveryLog,
+        operation.id,
+      ),
+    // A self-update can hold the lifecycle gate until the API is up to end
+    // it, and the API only starts after this.
+    { skipLifecycleGate: true },
+  );
+  // Docker could not be read: the trigger scheduled another attempt and the row stays open.
+  if (outcome === 'deferred') {
+    return false;
+  }
+  const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
+  if (
+    operationAfterRecovery?.status === 'queued' ||
+    operationAfterRecovery?.status === 'in-progress'
+  ) {
+    throw new Error(`Docker reconciliation left operation ${operation.id} active`);
+  }
+  return true;
+}
+
 /** Reconcile Docker-mutating operations only after registry and watcher startup. */
-export async function recoverInProgressOperationsOnStartup(): Promise<InProgressRecoveryResult> {
+export async function recoverInProgressOperationsOnStartup({
+  agent = false,
+}: {
+  agent?: boolean;
+} = {}): Promise<InProgressRecoveryResult> {
   const inProgress = updateOperationStore.listActiveOperations().filter(
     (operation) =>
       operation.status === 'in-progress' &&
+      (!agent || operation.recoveredAt !== undefined) &&
       operation.kind !== 'self-update' &&
       // A rollback has no update to finish. One interrupted by a restart is
       // left to the active-operation TTL sweep, which expires it quietly.
@@ -147,62 +228,9 @@ export async function recoverInProgressOperationsOnStartup(): Promise<InProgress
   let abandoned = 0;
   for (const operation of inProgress) {
     try {
-      const container = resolvePersistedOperationContainer(operation);
-      if (!container) {
-        throw new RecoveryUnresolvedOperationError(
-          `container ${operation.containerId || operation.containerName} not found in store or persisted operation`,
-        );
+      if (await reconcileStartupOperation(operation, recoveryLog, agent)) {
+        reconciled++;
       }
-      const trigger = findRecoveryUpdateTrigger(container, operation.triggerName);
-      const isPortainer =
-        trigger?.type === 'portainer' ||
-        operation.triggerName?.split('.').at(-2)?.toLowerCase() === 'portainer';
-      if (isPortainer && container.agent) {
-        throw new RecoveryUnresolvedOperationError(
-          `Portainer update operation ${operation.id} is agent-owned and cannot be recovered`,
-        );
-      }
-      if (!isRecoveryDockerTrigger(trigger)) {
-        throw new RecoveryUnresolvedOperationError(
-          `no compatible recovery trigger for ${container.name}`,
-        );
-      }
-      if (isPortainer && !operation.portainerRecovery) {
-        throw new RecoveryUnresolvedOperationError(
-          `Portainer recovery descriptor is missing for operation ${operation.id}`,
-        );
-      }
-      const watcher = trigger.getWatcher(container);
-      if (!watcher?.dockerApi) {
-        throw new Error(`watcher for ${container.name} has no Docker API`);
-      }
-      // Watchers are already running, so an automatic update of this container
-      // can arrive while it is being recovered.
-      const outcome = await withContainerUpdateLocks(
-        trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
-        () =>
-          trigger.reconcileInProgressContainerUpdateOperation(
-            watcher.dockerApi,
-            container,
-            recoveryLog,
-            operation.id,
-          ),
-        // A self-update can hold the lifecycle gate until the API is up to end
-        // it, and the API only starts after this.
-        { skipLifecycleGate: true },
-      );
-      // Docker could not be read: the trigger scheduled another attempt and the row stays open.
-      if (outcome === 'deferred') {
-        continue;
-      }
-      const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
-      if (
-        operationAfterRecovery?.status === 'queued' ||
-        operationAfterRecovery?.status === 'in-progress'
-      ) {
-        throw new Error(`Docker reconciliation left operation ${operation.id} active`);
-      }
-      reconciled++;
     } catch (error: unknown) {
       const lastError = `Recovery abandoned: ${getErrorMessage(error)}`;
       if (

@@ -69,6 +69,65 @@ import {
 } from './recovery.js';
 import { withContainerUpdateLocks } from './update-locks.js';
 
+describe('agent recovery trigger selection', () => {
+  const container = { id: 'web-id', name: 'web', watcher: 'local' };
+  const trigger = {
+    type: 'docker',
+    getWatcher: vi.fn(),
+    reconcileInProgressContainerUpdateOperation: vi.fn(),
+  };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  test.each([
+    { container: { ...container, agent: 'another-host' }, trigger },
+    { container: { ...container, watcher: undefined }, trigger },
+    { container, trigger, triggerName: undefined },
+    { container, trigger: { ...trigger, agent: 'another-host' } },
+    { container, trigger: { ...trigger, type: 'portainer' } },
+  ])('does not recover with an unqualified local selection %#', async (entry) => {
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'interrupted',
+        status: 'in-progress',
+        phase: 'renamed',
+        recoveredAt: '2026-12-30T12:00:00Z',
+        triggerName: 'docker.local',
+        ...entry,
+      },
+    ]);
+    mockGetState.mockReturnValue({ trigger: { 'docker.local': entry.trigger } });
+
+    await expect(recoverInProgressOperationsOnStartup({ agent: true })).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 1,
+    });
+    expect(trigger.getWatcher).not.toHaveBeenCalled();
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'interrupted',
+      expect.objectContaining({ status: 'expired' }),
+    );
+  });
+
+  test('does not pick up an update that began during registry initialization', async () => {
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'just-started',
+        status: 'in-progress',
+        phase: 'prepare',
+        triggerName: 'docker.local',
+        container,
+      },
+    ]);
+    await expect(recoverInProgressOperationsOnStartup({ agent: true })).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 0,
+    });
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    expect(mockGetState).not.toHaveBeenCalled();
+  });
+});
+
 describe('recoverQueuedOperationsOnStartup', () => {
   beforeEach(() => {
     vi.clearAllMocks();

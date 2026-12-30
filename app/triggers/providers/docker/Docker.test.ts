@@ -2322,6 +2322,25 @@ test('triggerBatch should forward runtimeContext when provided', async () => {
   expect(triggerSpy).toHaveBeenCalledWith({ name: 'c2' }, runtimeContext);
 });
 
+test('triggerBatch can wait for siblings before reporting an update failure', async () => {
+  const sibling = Promise.withResolvers<void>();
+  vi.spyOn(docker, 'trigger')
+    .mockRejectedValueOnce(new Error('update failed'))
+    .mockReturnValueOnce(sibling.promise);
+  const batch = docker.triggerBatch([{ name: 'fails' }, { name: 'sibling' }], undefined, true);
+  const rejected = vi.fn();
+  const result = batch.catch(rejected);
+
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(rejected).not.toHaveBeenCalled();
+  } finally {
+    sibling.resolve();
+    await result;
+  }
+  expect(rejected).toHaveBeenCalledWith(new Error('update failed'));
+});
+
 test('trigger() bounds concurrency across independent calls, not just within one triggerBatch() call', async () => {
   // runAcceptedContainerUpdates() (manual bulk "Update All", dependency
   // chains, startup recovery) dispatches one docker.trigger() call per
@@ -4801,6 +4820,49 @@ describe('scheduleDeferredReconciliation', () => {
     );
     reconcileSpy.mockRestore();
   });
+
+  test.each([true, false])(
+    'uses only the recorded watcher and name on an agent retry with a snapshot (%s)',
+    async (hasSnapshot) => {
+      vi.useFakeTimers();
+      const originalArgv = process.argv;
+      process.argv = [...originalArgv, '--agent'];
+      const storeContainer = await import('../../../store/container.js');
+      const container = { id: 'old-id', name: 'web', watcher: 'test' };
+      vi.mocked(storeContainer.getContainer).mockReturnValue({
+        ...container,
+        watcher: 'other',
+      } as any);
+      mockGetOperationById.mockReturnValue(
+        hasSnapshot ? { containerId: 'old-id', container } : undefined,
+      );
+      const watcher = vi.spyOn(docker, 'getWatcher');
+      const reconcile = vi
+        .spyOn(docker.containerUpdateExecutor, 'reconcileInProgressContainerUpdateOperation')
+        .mockResolvedValue(undefined);
+      try {
+        docker.containerUpdateExecutor.scheduleDeferredReconciliation!('web', 'op-agent', 10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        if (hasSnapshot) {
+          expect(watcher).toHaveBeenCalledWith(container);
+          expect(reconcile).toHaveBeenCalledWith(
+            expect.anything(),
+            container,
+            expect.anything(),
+            'op-agent',
+          );
+        } else {
+          expect(watcher).not.toHaveBeenCalled();
+          expect(reconcile).not.toHaveBeenCalled();
+        }
+      } finally {
+        process.argv = originalArgv;
+        vi.useRealTimers();
+        watcher.mockRestore();
+        reconcile.mockRestore();
+      }
+    },
+  );
 
   test('should invoke reconciliation after delay for matching container', async () => {
     vi.useFakeTimers();

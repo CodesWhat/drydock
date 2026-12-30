@@ -734,7 +734,8 @@ const REQUIRED_CONTAINER_UPDATE_EXECUTOR_DEPENDENCY_KEYS = [
 ] as const;
 
 const DEFERRED_RECONCILIATION_DELAY_MS = 10_000;
-/** About 30 minutes of retries; after that the active-operation TTL closes the row. */
+const AGENT_DEFERRED_RECONCILIATION_DELAY_MS = 300_000;
+/** About 30 minutes of fast retries. The controller then relies on the active-operation TTL. */
 const MAX_DEFERRED_RECONCILIATION_ATTEMPTS = 180;
 const ROLLBACK_SETTLE_MS = 2_000;
 /** Docker's stop grace period when the container sets none. */
@@ -1143,14 +1144,22 @@ class ContainerUpdateExecutor {
       `Unable to settle update operation ${pending.id} yet; leaving it in progress (${reason})`,
     );
     const attempts = this.deferredReconciliationAttempts.get(pending.id) ?? 0;
+    let delayMs = DEFERRED_RECONCILIATION_DELAY_MS;
     if (attempts < MAX_DEFERRED_RECONCILIATION_ATTEMPTS) {
       this.deferredReconciliationAttempts.set(pending.id, attempts + 1);
-      this.scheduleDeferredReconciliation?.(
-        pending.oldName,
-        pending.id,
-        DEFERRED_RECONCILIATION_DELAY_MS + extraDelayMs,
-      );
+    } else {
+      if (!process.argv.includes('--agent')) {
+        return 'deferred';
+      }
+      if (attempts === MAX_DEFERRED_RECONCILIATION_ATTEMPTS) {
+        this.deferredReconciliationAttempts.set(pending.id, attempts + 1);
+        logContainer.warn(
+          `Update operation ${pending.id} is still in progress; retrying reconciliation every 5 minutes`,
+        );
+      }
+      delayMs = AGENT_DEFERRED_RECONCILIATION_DELAY_MS;
     }
+    this.scheduleDeferredReconciliation?.(pending.oldName, pending.id, delayMs + extraDelayMs);
     return 'deferred';
   }
 
@@ -2312,6 +2321,13 @@ class ContainerUpdateExecutor {
     }
 
     const existingOperation = updateOperationStore.getOperationById(requestedOperationId);
+    if (
+      process.argv.includes('--agent') &&
+      existingOperation?.containerId &&
+      existingOperation.containerId !== operationFields.containerId
+    ) {
+      throw new Error('Update operation id already exists');
+    }
     if (!existingOperation) {
       return updateOperationStore.insertOperation({
         id: requestedOperationId,
@@ -2344,6 +2360,16 @@ class ContainerUpdateExecutor {
     })!;
   }
 
+  assertNoPendingAgentUpdate(container: ContainerForUpdate): void {
+    if (
+      process.argv.includes('--agent') &&
+      (updateOperationStore.getInProgressOperationByContainerId(container.id) ||
+        updateOperationStore.getInProgressOperationByContainerIdentity(container.identityKey))
+    ) {
+      throw new Error('Container update already in progress');
+    }
+  }
+
   private async prepareContainerUpdateExecution(
     context: ContainerUpdateContext,
     container: ContainerForUpdate,
@@ -2356,6 +2382,7 @@ class ContainerUpdateExecutor {
     const configuration = this.getConfiguration();
     const requestedOperationId = getRequestedOperationId(container, runtimeContext);
 
+    this.assertNoPendingAgentUpdate(container);
     const recovery = await this.reconcileInProgressContainerUpdateOperation(
       dockerApi,
       container,
@@ -2560,7 +2587,10 @@ class ContainerUpdateExecutor {
         });
         return undefined;
       }
-      updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
+      const checkpoint = updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
+      if (process.argv.includes('--agent') && !checkpoint) {
+        throw new Error(`Could not record the update before renaming ${oldName}`);
+      }
 
       await this.renameForReplacement(
         { currentContainer, oldName, tempName, operationId: operation.id, sharerRecord },
