@@ -840,7 +840,7 @@ export const openApiSchemas = {
     additionalProperties: false,
   },
   ContainerUpdatePolicy: {
-    type: 'object',
+    type: ['object', 'null'],
     properties: {
       maturityMode: { type: 'string', enum: ['all', 'mature'] },
       maturityMinAgeDays: { type: 'integer', minimum: 1, maximum: 365 },
@@ -853,7 +853,7 @@ export const openApiSchemas = {
     additionalProperties: false,
   },
   ContainerUpdatePolicyDeclarative: {
-    type: 'object',
+    type: ['object', 'null'],
     properties: {
       env: { $ref: '#/components/schemas/ContainerDeclarativeUpdatePolicy' },
       label: { $ref: '#/components/schemas/ContainerDeclarativeUpdatePolicy' },
@@ -862,7 +862,7 @@ export const openApiSchemas = {
     additionalProperties: false,
   },
   ContainerUpdatePolicySources: {
-    type: 'object',
+    type: ['object', 'null'],
     properties: {
       maturityMode: { type: 'string', enum: ['env', 'group', 'label', 'override'] },
       maturityMinAgeDays: { type: 'string', enum: ['env', 'group', 'label', 'override'] },
@@ -1260,7 +1260,7 @@ export const openApiSchemas = {
       name: { type: 'string' },
       status: { type: 'string' },
       watcher: { type: 'string' },
-      agent: { type: 'string' },
+      agent: { type: ['string', 'null'] },
       identityKey: { type: 'string' },
       updateAvailable: { type: 'boolean' },
       tagPinGated: { type: 'boolean' },
@@ -1317,43 +1317,43 @@ export const openApiSchemas = {
       updatePolicySources: { $ref: '#/components/schemas/ContainerUpdatePolicySources' },
       groupPolicy: { $ref: '#/components/schemas/ContainerGroupPolicySnapshot' },
       actionTriggerInclude: {
-        type: 'string',
+        type: ['string', 'null'],
         example: 'dockercompose.local:minor',
         description:
           'Comma-separated action trigger ids or names, each with an optional :threshold, that may fire for this container. From the dd.action.include label. The legacy dd.trigger.include fallback was removed in v1.7.0. Applies only to action triggers (docker, dockercompose, portainer, command).',
       },
       actionTriggerExclude: {
-        type: 'string',
+        type: ['string', 'null'],
         example: 'docker.local',
         description:
           'Comma-separated action trigger ids or names that must not fire for this container. From the dd.action.exclude label. The legacy dd.trigger.exclude fallback was removed in v1.7.0. Applies only to action triggers.',
       },
       actionTriggerAuto: {
-        type: 'string',
+        type: ['string', 'null'],
         example: 'dockercompose.local:minor',
         description:
           "Comma-separated action trigger ids or names, each with an optional :threshold, that may fire AUTOMATICALLY for this container. From the dd.action.auto label. Only consulted by a trigger configured with AUTO=onauto: listing a trigger here grants both manual and automatic access for it (matching dd.action.include's grant of manual access), independent of and with an optionally different threshold than actionTriggerInclude. No effect under AUTO=all/oninclude/none.",
       },
       notificationTriggerInclude: {
-        type: 'string',
+        type: ['string', 'null'],
         example: 'smtp.gmail,slack.alerts:major',
         description:
           'Comma-separated notification trigger ids or names, each with an optional :threshold, that may fire for this container. From the dd.notification.include label. The legacy dd.trigger.include fallback was removed in v1.7.0. Applies only to notification triggers.',
       },
       notificationTriggerExclude: {
-        type: 'string',
+        type: ['string', 'null'],
         example: 'pushover.mobile',
         description:
           'Comma-separated notification trigger ids or names that must not fire for this container. From the dd.notification.exclude label. The legacy dd.trigger.exclude fallback was removed in v1.7.0. Applies only to notification triggers.',
       },
       triggerInclude: {
-        type: 'string',
+        type: ['string', 'null'],
         deprecated: true,
         description:
           'Deprecated compat mirror of actionTriggerInclude/notificationTriggerInclude, kept for old API/agent consumers. Matching code no longer reads this field — use actionTriggerInclude/notificationTriggerInclude.',
       },
       triggerExclude: {
-        type: 'string',
+        type: ['string', 'null'],
         deprecated: true,
         description:
           'Deprecated compat mirror of actionTriggerExclude/notificationTriggerExclude, kept for old API/agent consumers. Matching code no longer reads this field — use actionTriggerExclude/notificationTriggerExclude.',
@@ -1440,10 +1440,10 @@ export const openApiSchemas = {
   VulnerabilityScanResult: {
     type: 'object',
     properties: {
-      scanner: { type: 'string' },
+      scanner: { type: ['string', 'null'] },
       image: { type: 'string' },
       imageDigest: { type: 'string' },
-      scannedAt: { type: 'string', format: 'date-time' },
+      scannedAt: nullableTime,
       status: { type: 'string', enum: ['not-scanned', 'passed', 'blocked', 'error'] },
       blockSeverities: {
         type: 'array',
@@ -1746,7 +1746,7 @@ export const openApiSchemas = {
       name: { type: 'string' },
       displayName: { type: 'string' },
       watcher: { type: 'string' },
-      agent: { type: 'string' },
+      agent: { type: ['string', 'null'] },
     },
     required: ['id', 'name', 'displayName'],
     additionalProperties: false,
@@ -1930,7 +1930,7 @@ export const openApiSchemas = {
       type: { type: 'string' },
       name: { type: 'string' },
       configuration: { ...genericObjectSchema },
-      agent: { type: 'string' },
+      agent: { type: ['string', 'null'] },
     },
     required: ['id', 'type', 'name'],
     additionalProperties: true,
@@ -2032,7 +2032,7 @@ export const openApiSchemas = {
       id: { type: 'string' },
       type: { type: 'string' },
       name: { type: 'string' },
-      agent: { type: 'string' },
+      agent: { type: ['string', 'null'] },
       reason: {
         type: 'string',
         enum: ['agentOwnership', 'structuralIncompatibility', 'labelScope'],
@@ -2343,7 +2343,7 @@ export const openApiSchemas = {
       eventName: { type: 'string' },
       payload: { type: 'object', additionalProperties: true },
       triggerId: { type: 'string' },
-      containerId: { type: 'string' },
+      containerId: { type: ['string', 'null'] },
       attempts: { type: 'integer', minimum: 0 },
       maxAttempts: { type: 'integer', minimum: 0 },
       nextAttemptAt: { type: 'string', format: 'date-time' },
@@ -2351,10 +2351,10 @@ export const openApiSchemas = {
         type: 'string',
         enum: ['pending', 'delivered', 'dead-letter'],
       },
-      lastError: { type: 'string' },
+      lastError: { type: ['string', 'null'] },
       createdAt: { type: 'string', format: 'date-time' },
-      deliveredAt: { type: 'string', format: 'date-time' },
-      failedAt: { type: 'string', format: 'date-time' },
+      deliveredAt: nullableTime,
+      failedAt: nullableTime,
     },
     required: [
       'id',

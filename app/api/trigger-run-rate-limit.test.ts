@@ -28,6 +28,7 @@ describe('getTriggerRunRateLimitOptions', () => {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: expect.any(Function),
       message: 'Trigger run rate limit exceeded. Max 60 per minute.',
     });
     expect(TRIGGER_RUN_RATE_LIMIT_WINDOW_MS).toBe(60_000);

@@ -161,6 +161,7 @@ describe('Icons Router', () => {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: expect.any(Function),
     });
     expect(mockRouter.get).toHaveBeenCalledWith(
       '/:provider/:slug',

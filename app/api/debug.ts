@@ -5,7 +5,7 @@ import nocache from 'nocache';
 import { getServerConfiguration } from '../configuration/index.js';
 import { collectDebugDump, getDebugDumpFilename, serializeDebugDump } from '../debug/dump.js';
 import { recordAuditEvent } from './audit-events.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
@@ -71,6 +71,7 @@ export function init() {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: sendRateLimitResponse,
       message: 'Debug dump rate limit exceeded. Max 5 per 60 seconds.',
       ...identityAwareRateLimitOptions,
     }),

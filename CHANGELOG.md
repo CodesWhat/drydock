@@ -17,6 +17,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.
 - Compose rollback restores a deleted `--rm` container from its original image if the tag moves during creation.
 - Recovery errors name containers still using the old network namespace when a failed replacement is left in place.
+- The OpenAPI document allows nulls in container, component, vulnerability, dependency graph and notification outbox responses.
+- API rate limits return JSON errors with a `rate-limited` code.
+- Build requests return 403 before body validation when image builds are disabled.
+- Infrastructure updates explain when the controller image repository needs to be named `drydock`.
 
 ## [1.10.0-rc.2] - 2026-12-30
 

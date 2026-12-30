@@ -38,7 +38,7 @@ import { getErrorMessage } from '../util/error.js';
 import { recordAuditEvent } from './audit-events.js';
 import type { AuthRequest } from './auth-types.js';
 import { requireSameOriginForMutations } from './csrf.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import type { AuthenticatedPrincipal } from './principal.js';
 import { getAuthenticatedRouteRateLimitKey } from './rate-limit-key.js';
 import { SESSION_ONLY, scoped } from './route-scopes.js';
@@ -549,6 +549,7 @@ export function init(): express.Router {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     requestPropertyName: 'totpManagementRateLimit',
   });
   const gates = [

@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import type { Options } from 'express-rate-limit';
 import { getServerConfiguration } from '../configuration/index.js';
+import { sendRateLimitResponse } from './error-response.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
@@ -31,6 +32,7 @@ export function getTriggerRunRateLimitOptions(): Partial<Options> {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     message: `Trigger run rate limit exceeded. Max ${TRIGGER_RUN_RATE_LIMIT_MAX} per minute.`,
     ...(keyGenerator ? { keyGenerator } : {}),
   };

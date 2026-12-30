@@ -49,6 +49,7 @@ import { createTriggerHandlers } from './container/triggers.js';
 import { updatePolicyHandlers } from './container/update-policy-writer.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
 import { API_ERROR_CODES } from './error-codes.js';
+import { sendRateLimitResponse } from './error-response.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
@@ -335,6 +336,7 @@ export function init() {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: sendRateLimitResponse,
       message: 'Bulk scan rate limit exceeded. Max 1 per 60 seconds.',
       ...identityAwareRateLimitOptions,
     }),
@@ -386,6 +388,7 @@ export function init() {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: sendRateLimitResponse,
       ...identityAwareRateLimitOptions,
     }),
     scoped(SESSION_ONLY, crudHandlers.revealContainerEnv, { role: 'admin' }),
@@ -398,6 +401,7 @@ export function init() {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: sendRateLimitResponse,
       ...identityAwareRateLimitOptions,
     }),
     scoped('containers:watch', securityHandlers.scanContainer),

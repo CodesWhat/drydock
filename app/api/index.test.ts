@@ -213,6 +213,7 @@ function mockActualApiRouterStatsLifecycle() {
     requireSameOriginForMutations: vi.fn(),
   }));
   vi.doMock('./error-response.js', () => ({
+    sendRateLimitResponse: vi.fn(),
     sendErrorResponse: vi.fn(),
   }));
   vi.doMock('./json-content-type.js', () => ({

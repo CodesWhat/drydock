@@ -6,7 +6,7 @@ import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import * as settingsStore from '../store/settings.js';
 import { getErrorMessage } from '../util/error.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import { sanitizeApiError } from './helpers.js';
 import { fetchAndCacheIconOnce } from './icons/fetch.js';
 import { normalizeSlug, providers } from './icons/providers.js';
@@ -137,6 +137,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     ...(identityAwareRateLimitKeyGenerator
       ? { keyGenerator: identityAwareRateLimitKeyGenerator }
       : {}),

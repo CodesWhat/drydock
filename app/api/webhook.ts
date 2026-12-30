@@ -19,7 +19,7 @@ import {
   areContainerActionsEnabled,
   CONTAINER_ACTIONS_DISABLED_MESSAGE,
 } from './container-update-dispatch.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import { ROLE_FLOOR_EXEMPT, SESSION_ONLY, scoped } from './route-scopes.js';
 
 const log = logger.child({ component: 'webhook' });
@@ -435,6 +435,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
   });
   router.use(webhookLimiter);
   router.use(nocache());

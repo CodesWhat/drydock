@@ -416,6 +416,7 @@ describe('Container Router', () => {
         standardHeaders: true,
         legacyHeaders: false,
         validate: { xForwardedForHeader: false },
+        handler: expect.any(Function),
         ...limit,
       });
     });

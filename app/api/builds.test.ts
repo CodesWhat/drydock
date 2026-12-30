@@ -205,6 +205,41 @@ describe('routes', () => {
     expect(mocks.manager.recreate).not.toHaveBeenCalled();
   });
 
+  const buildsDisabled =
+    'Image builds are disabled. Set DD_SERVER_FEATURE_IMAGEBUILDS=true to enable them';
+
+  test.each([
+    ['start with an empty object', '/', {}, 'start'],
+    ['push with no body', '/b1/push', undefined, 'push'],
+    ['push with an invalid body', '/b1/push', { tag: 1 }, 'push'],
+    [
+      'push with a valid body',
+      '/b1/push',
+      { registryId: 'custom.main', repository: 'team/app', tag: '1' },
+      'push',
+    ],
+    ['tag with an invalid body', '/b1/tag', { replace: {} }, 'tag'],
+    ['rebuild with an invalid body', '/b1/rebuild', { pull: 'yes' }, 'rebuild'],
+    ['recreate with an empty object', '/b1/recreate', {}, 'recreate'],
+  ] as const)(
+    'answers 403 on %s when image builds are disabled',
+    async (_label, path, body, action) => {
+      mocks.configuration.mockReturnValue({
+        feature: { imagebuilds: false, containeractions: true },
+        imagebuilds: {},
+      });
+      mocks.manager[action].mockRejectedValue(new BuildError(403, 'forbidden', buildsDisabled));
+
+      const refused = await call('POST', path, body);
+
+      expect([refused.status, await refused.json()]).toEqual([
+        403,
+        { error: buildsDisabled, code: 'forbidden' },
+      ]);
+      expect(mocks.manager[action]).not.toHaveBeenCalled();
+    },
+  );
+
   test('recreates the confirmed containers as the signed-in user, one result each', async () => {
     const accepted = await call('POST', '/b1/recreate', recreateBody);
 

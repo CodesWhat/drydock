@@ -7,7 +7,7 @@ import express, { type Request, type Response } from 'express';
 import nocache from 'nocache';
 import { getServerConfiguration } from '../configuration/index.js';
 import * as event from '../event/index.js';
-import { BuildError } from '../image-builds/errors.js';
+import { BuildError, IMAGE_BUILDS_DISABLED_MESSAGE } from '../image-builds/errors.js';
 import { BuildManager, type BuildSettings } from '../image-builds/manager.js';
 import {
   BuildRequestError,
@@ -48,6 +48,13 @@ function getSettings(): BuildSettings {
     timeoutMinutes: configuration.imagebuilds.timeout ?? 60,
     history: configuration.imagebuilds.history ?? 100,
   };
+}
+
+function readEnabledBuildRequest<T>(body: unknown, read: (body: unknown) => T): T {
+  if (!getSettings().enabled) {
+    throw new BuildError(403, 'forbidden', IMAGE_BUILDS_DISABLED_MESSAGE);
+  }
+  return read(body);
 }
 
 let manager: BuildManager | undefined;
@@ -134,7 +141,10 @@ export function init(): express.Router {
   router.post(
     '/',
     sessionOnly('start the build', async (req, res) => {
-      const build = await getManager().start(readBuildRequest(req.body), actor(req));
+      const build = await getManager().start(
+        readEnabledBuildRequest(req.body, readBuildRequest),
+        actor(req),
+      );
       res.status(202).json({ data: await getManager().view(build.id) });
     }),
   );
@@ -176,21 +186,32 @@ export function init(): express.Router {
   router.post(
     '/:id/push',
     sessionOnly('push the image', async (req, res) => {
-      const push = await getManager().push(id(req), readPushRequest(req.body), actor(req));
+      const push = await getManager().push(
+        id(req),
+        readEnabledBuildRequest(req.body, readPushRequest),
+        actor(req),
+      );
       res.status(202).json({ data: push });
     }),
   );
   router.post(
     '/:id/tag',
     sessionOnly('tag the image', async (req, res) => {
-      await getManager().tag(id(req), readTagRequest(req.body).replaceImageId);
+      await getManager().tag(
+        id(req),
+        readEnabledBuildRequest(req.body, readTagRequest).replaceImageId,
+      );
       res.status(200).json({ data: await getManager().view(id(req)) });
     }),
   );
   router.post(
     '/:id/rebuild',
     sessionOnly('rebuild the image', async (req, res) => {
-      const build = await getManager().rebuild(id(req), readRebuildRequest(req.body), actor(req));
+      const build = await getManager().rebuild(
+        id(req),
+        readEnabledBuildRequest(req.body, readRebuildRequest),
+        actor(req),
+      );
       res.status(202).json({ data: await getManager().view(build.id) });
     }),
   );
@@ -203,7 +224,7 @@ export function init(): express.Router {
       }
       const outcomes = await getManager().recreate(
         id(req),
-        readRecreateRequest(req.body),
+        readEnabledBuildRequest(req.body, readRecreateRequest),
         actor(req),
       );
       // Nothing was accepted, so there is nothing to follow: answer with the first reason.

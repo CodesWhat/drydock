@@ -787,7 +787,7 @@ describe('Drydock self identity safety boundary', () => {
         renamed: { Id: 'renamed', Name: '/drydock', Config: { Hostname: selfHostname } },
       });
 
-      await expect(resolve()).rejects.toThrow(notFound);
+      await expect(resolve()).rejects.toThrow('Remove any custom hostname');
       expect(dockerApi.createContainer).not.toHaveBeenCalled();
     });
 
@@ -855,11 +855,25 @@ describe('Drydock self identity safety boundary', () => {
       await expect(resolve()).resolves.toMatchObject({ networkMode: `container:${selfId}` });
     });
 
+    test.each(['lscr.io/linuxserver/socket-proxy:latest', 'codeswhat/notdrydock:1.0.0'])(
+      'explains why the controller image %s is not recognized',
+      async (image) => {
+        const dockerApi = useProxyOnly({
+          [selfId]: { ...self, Config: { Image: image } },
+          [target.Id]: target,
+        });
+
+        await expect(resolve()).rejects.toThrow(
+          "could not recognize its own container because the image repository isn't named drydock",
+        );
+        expect(dockerApi.createContainer).not.toHaveBeenCalled();
+      },
+    );
+
     test.each([
-      ['the proxy itself', 'lscr.io/linuxserver/socket-proxy:latest'],
-      ['a look-alike name', 'codeswhat/notdrydock:1.0.0'],
       ['a bare image ID', `sha256:${'b'.repeat(64)}`],
       ['no image reference', undefined],
+      ['an invalid image reference', 'not an image reference'],
     ])('refuses when the probe finds %s', async (_description, image) => {
       const dockerApi = useProxyOnly({
         [selfId]: { ...self, Config: { Image: image } },

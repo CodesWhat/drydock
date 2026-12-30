@@ -1,3 +1,6 @@
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
+import type { Options } from 'express-rate-limit';
 import type { ConfigurationReloadResult } from '../configuration/file/reload.js';
 import type { ConfigWriteOutcome } from '../configuration/file/write.js';
 import type { ComponentReconcileResult } from '../registry/index.js';
@@ -665,6 +668,48 @@ describe('Config Router', () => {
       { rateLimiter: expect.objectContaining({ windowMs: 60_000, max: 5 }) },
       expect.any(Function),
     );
+  });
+
+  test.each([
+    ['read', 'get', '/:section'],
+    ['validate', 'post', '/validate'],
+    ['reload', 'post', '/reload'],
+    ['write', 'put', '/:section'],
+  ] as const)('returns a JSON 429 for the config %s limiter', async (operation, method, path) => {
+    configRouter.init();
+    const [, { rateLimiter: options }] = mockRouter[method].mock.calls.find(
+      ([route]) => route === path,
+    ) as [string, { rateLimiter: Partial<Options> }];
+    const { default: express } = await vi.importActual<typeof import('express')>('express');
+    const { default: rateLimit } =
+      await vi.importActual<typeof import('express-rate-limit')>('express-rate-limit');
+    const app = express();
+    app.get('/', rateLimit(options), (_req, res) => res.status(204).end());
+    function request() {
+      const socket = new Socket();
+      Object.defineProperty(socket, 'remoteAddress', { value: '127.0.0.1' });
+      const req = new IncomingMessage(socket);
+      req.method = 'GET';
+      req.url = '/';
+      const res = new ServerResponse(req);
+      return new Promise<{ status: number; contentType: unknown; body: string }>((resolve) => {
+        vi.spyOn(res, 'end').mockImplementation((body) => {
+          resolve({ status: res.statusCode, contentType: res.getHeader('content-type'), body });
+          return res;
+        });
+        app(req, res);
+      });
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect((await request()).status).toBe(204);
+    }
+    const limited = await request();
+    expect(limited.status).toBe(429);
+    expect(limited.contentType).toMatch(/^application\/json/);
+    expect(JSON.parse(limited.body)).toEqual({
+      error: `Config ${operation} rate limit exceeded. Max 5 per 60 seconds.`,
+      code: 'rate-limited',
+    });
   });
 
   test('POST /validate rejects an API key without admin scope', async () => {

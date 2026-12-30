@@ -2870,7 +2870,13 @@ class Docker<
       watcher.dockerApi as SelfUpdateDockerApi,
       probe.identity.id,
     ).catch(() => undefined);
-    if (!isDrydockImageReference(controller?.Config?.Image)) {
+    const image = controller?.Config?.Image;
+    if (!isDrydockImageReference(image)) {
+      if (typeof image === 'string' && !/^sha256:[0-9a-f]{64}$/i.test(image) && parse(image).path) {
+        throw new Error(
+          "Drydock could not recognize its own container because the image repository isn't named drydock. Use an image whose repository is named drydock, or update this container with Docker Compose",
+        );
+      }
       throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
     }
     return {

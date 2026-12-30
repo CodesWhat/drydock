@@ -35,7 +35,14 @@ import {
   tagImage,
 } from './docker-api.js';
 import { parseDockerfile } from './dockerfile.js';
-import { BuildError, badRequest, conflict, notFound, unsupported } from './errors.js';
+import {
+  BuildError,
+  badRequest,
+  conflict,
+  IMAGE_BUILDS_DISABLED_MESSAGE,
+  notFound,
+  unsupported,
+} from './errors.js';
 import { type BuildOutput, createBuildOutput } from './events.js';
 import {
   describeHost,
@@ -87,7 +94,7 @@ const SHUTDOWN_WAIT_MS = 5_000;
 const DAEMON_ID_MS = 3_000;
 
 export const MESSAGES = {
-  disabled: 'Image builds are disabled. Set DD_SERVER_FEATURE_IMAGEBUILDS=true to enable them',
+  disabled: IMAGE_BUILDS_DISABLED_MESSAGE,
   busy: 'A build or push is already running on this host, or two are running in all',
   cancelUnconfirmed: 'Docker did not confirm the cancel, so it may still be finishing on the host',
   tagMoved: 'The tag changed during the push, check the registry',

@@ -3234,9 +3234,11 @@ describe('a replacement Docker removed when it exited (AutoRemove)', () => {
     expect(operation()).toMatchObject({ phase: 'rollback-failed' });
   });
 
-  test('Docker creates a digest reference as it is, since it cannot move', async () => {
+  test.each([
+    ['a digest reference as it is', 'nginx@sha256:abc', 'nginx@sha256:abc'],
+    ['the captured image when the old tag has moved', OLD_IMAGE, 'sha256:captured'],
+  ])('Docker restores %s', async (_description, image, restoredImage) => {
     const { docker, trigger } = arrangeRemoval([], Docker);
-    const image = 'nginx@sha256:abc';
     const spec = {
       Id: 'old-id',
       Name: '/nginx',
@@ -3255,7 +3257,9 @@ describe('a replacement Docker removed when it exited (AutoRemove)', () => {
       {},
     );
 
-    expect(docker.containers).toMatchObject([{ name: 'nginx', image, running: true }]);
+    expect(docker.containers).toMatchObject([
+      { name: 'nginx', image: restoredImage, running: true },
+    ]);
   });
 
   test('Docker names what could not follow the container it created again', async () => {
