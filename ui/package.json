@@ -69,10 +69,10 @@
   },
   "overrides": {
     "glob": "15.0.3",
-    "brace-expansion": "5.1.4",
+    "brace-expansion": "5.1.6",
     "fast-uri": "4.2.4",
     "js-cookie": "3.0.8",
-    "minimatch": "11.0.13",
+    "minimatch": "11.0.25",
     "picomatch": "4.0.7",
     "postcss": "8.5.35",
     "qs": "6.17.2",

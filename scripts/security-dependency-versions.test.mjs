@@ -272,7 +272,7 @@ const septemberSecurityFloors = {
   // 2.x is the root lockfile's openapi-typescript -> @redocly/openapi-core ->
   // minimatch 5.1.9 chain (dev tooling for api:client:check). minimatch 5
   // calls brace-expansion as a function, which 5.x no longer exports.
-  'brace-expansion': { 2: '2.1.8', 5: '5.0.12' },
+  'brace-expansion': { 2: '2.1.8', 5: '5.1.6' },
   next: { 16: '16.3.8' },
   nodemailer: { 10: '10.1.4' },
   undici: { 7: '7.30.1', 8: '8.12.2' },
@@ -342,7 +342,7 @@ test('minimatch tooling resolutions include the wildcard and cache fixes', () =>
   for (const workspace of ['app', 'ui', 'e2e']) {
     const manifest = readJson(`${workspace}/package.json`);
     const minimum = manifest.overrides.minimatch.replace(/^\^/u, '');
-    assert.ok(compareSemver(minimum, '11.0.10') >= 0, `${workspace} override floor`);
+    assert.ok(compareSemver(minimum, '11.0.25') >= 0, `${workspace} override floor`);
     let resolutions = 0;
     for (const [path, entry] of Object.entries(
       readJson(`${workspace}/package-lock.json`).packages,
@@ -350,8 +350,8 @@ test('minimatch tooling resolutions include the wildcard and cache fixes', () =>
       if (!path.endsWith('node_modules/minimatch')) continue;
       resolutions += 1;
       assert.ok(
-        compareSemver(entry.version, '11.0.10') >= 0,
-        `${workspace}/${path} ${entry.version} predates GHSA-3924-r96c-gp9w fix`,
+        compareSemver(entry.version, '11.0.25') >= 0,
+        `${workspace}/${path} ${entry.version} predates GHSA-p9q2-3w37-w9wr fix`,
       );
     }
     assert.ok(resolutions > 0, `${workspace} expected minimatch tooling resolution`);
