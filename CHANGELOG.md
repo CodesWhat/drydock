@@ -220,6 +220,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Update Axios to 1.22.0 for CVE-2026-144616 (GHSA-26pv-57r2-4g6r), where a slash-only `baseURL` could let a request path redirect browser requests to another host.
 - Update cron-parser to 5.10.1 for CVE-2026-137058. The Axios update above also covers CVE-2026-139876. parse5 and domutils are updated in build and test tooling.
 - Update gRPC to 1.14.7 for CVE-2026-101915. It affects gRPC servers built with that library, and Drydock doesn't run one.
+- Update minimatch to 11.0.25 for CVE-2026-162207 and brace-expansion to 5.1.6 in build and test tooling.
+- Pin `musl-dev` to `1.2.6-r5` in the healthcheck build stage. Alpine 3.24 retired `1.2.6-r3`, so the image build failed at `apk add`.
 
 ### Performance
 
