@@ -27,6 +27,7 @@ const insertAudit = vi.hoisted(() => vi.fn());
 const mockRecentSuccess = vi.hoisted(() => vi.fn(() => undefined as unknown));
 vi.mock('../store/update-operation.js', () => ({
   getRecentTerminalSucceededOperationByContainerIdentity: mockRecentSuccess,
+  getOperationById: vi.fn(),
   hasOtherActiveOperationByContainerIdentity: vi.fn(() => false),
 }));
 vi.mock('../store/audit.js', () => ({ insertAudit }));

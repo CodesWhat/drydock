@@ -61,6 +61,8 @@ interface UpdateOperationBase {
   replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
+  /** Raw agent ID while awaiting an authoritative outcome, including after TTL expiry. */
+  agentOperationId?: string;
   watcher?: string;
   fromVersion?: string;
   toVersion?: string;
@@ -217,6 +219,7 @@ type MutableUpdateOperationFields = Pick<
   | 'replacementNeverStarted'
   | 'newContainerId'
   | 'agent'
+  | 'agentOperationId'
   | 'watcher'
   | 'fromVersion'
   | 'toVersion'
@@ -248,6 +251,7 @@ interface InsertUpdateOperationInput
   replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
+  agentOperationId?: string;
   watcher?: string;
   fromVersion?: string;
   toVersion?: string;
@@ -387,6 +391,7 @@ const UPDATE_OPERATION_COLUMNS = [
   'queue_total',
   'trigger_name',
   'agent',
+  'agent_operation_id',
   'watcher',
   'from_version',
   'to_version',
@@ -544,6 +549,7 @@ function operationToRow(op: UpdateOperation): UpdateOperationRow {
     queue_total: withBatch.queueTotal ?? null,
     trigger_name: op.triggerName ?? null,
     agent: op.agent ?? null,
+    agent_operation_id: op.agentOperationId ?? null,
     watcher: op.watcher ?? null,
     from_version: op.fromVersion ?? null,
     to_version: op.toVersion ?? null,
@@ -587,6 +593,7 @@ function rowToOperation(row: Row): UpdateOperation {
     queueTotal: optionalNumber(typedRow.queue_total),
     triggerName: optionalString(typedRow.trigger_name),
     agent: optionalString(typedRow.agent),
+    agentOperationId: optionalString(typedRow.agent_operation_id),
     watcher: optionalString(typedRow.watcher),
     fromVersion: optionalString(typedRow.from_version),
     toVersion: optionalString(typedRow.to_version),
@@ -969,6 +976,7 @@ function expireActiveOperationWithMessage(
 
   return markOperationTerminal(existing.id, {
     status: 'expired',
+    agentOperationId: existing.agentOperationId,
     lastError: existing.lastError ? `${existing.lastError}; ${message}` : message,
   });
 }
@@ -1169,6 +1177,9 @@ function reconcileStaleActiveOperationsOnStartup(): number {
   // ActiveUpdateOperation (queued or in-progress).
   for (const operationRow of operations) {
     const operation = operationRow as ActiveUpdateOperation;
+    if (operation.agentOperationId) {
+      continue;
+    }
     // A fresh self-update in-progress op (past the pull phase) is still being
     // finalized by the helper container; skip it so the new process does not
     // expire the operation before the helper POSTs to /internal/self-update/finalize.
@@ -1381,6 +1392,7 @@ export function getFreshSelfUpdateOperationById(id: string): UpdateOperation | u
 function persistOperationPatch(
   id: string,
   patch: PersistedUpdateOperationPatch = {},
+  preserveUpdatedAt = false,
 ): UpdateOperation | undefined {
   // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- callers only reach here after getOperationById confirmed db is set.
@@ -1398,7 +1410,7 @@ function persistOperationPatch(
     ...existing,
     ...patch,
     id: existing.id,
-    updatedAt: new Date().toISOString(),
+    updatedAt: preserveUpdatedAt ? existing.updatedAt : new Date().toISOString(),
   } as UpdateOperation;
   if (Object.hasOwn(patch, 'portainerRecovery') && patch.portainerRecovery === undefined) {
     delete (updated as unknown as Record<string, unknown>).portainerRecovery;
@@ -1591,12 +1603,18 @@ function emitBatchCompletion(
 export function markOperationTerminal(
   id: string,
   patch: TerminalUpdateOperationPatch,
+  confirmAgentResult = false,
 ): UpdateOperation | undefined {
   const existing = getOperationById(id);
   if (!existing) {
     return undefined;
   }
-  if (!isActiveOperationStatus(existing.status)) {
+  const correctingMirror =
+    confirmAgentResult &&
+    existing.status === 'expired' &&
+    Boolean(existing.agentOperationId) &&
+    !existing.cancelRequested;
+  if (!isActiveOperationStatus(existing.status) && !correctingMirror) {
     return existing;
   }
 
@@ -1609,11 +1627,18 @@ export function markOperationTerminal(
       : new Date().toISOString();
 
   const updated = persistOperationPatch(id, {
+    agentOperationId: undefined,
     ...patch,
     portainerRecovery: undefined,
     phase: resolveTerminalContainerUpdateOperationPhase(patch.status, patch.phase),
     completedAt,
   });
+
+  // A history correction publishes the row change only. Any notification or
+  // batch outcome sent at the earlier end belongs to that original transition.
+  if (correctingMirror) {
+    return updated;
+  }
 
   if (updated) {
     emitTerminalLifecycleEvent(updated, preBatchId);
@@ -1830,17 +1855,56 @@ export function getActiveOperationByContainerId(
   return operations.at(0);
 }
 
-export function listActiveOperations(): ActiveUpdateOperation[] {
+export function listActiveOperations({ startup = false } = {}): ActiveUpdateOperation[] {
   if (!db) {
     return [];
   }
   const database = db;
 
   const nowMs = Date.now();
-  return ACTIVE_STATUSES.flatMap((status) => selectOperationsByStatus(database, status))
-    .map((operation) => getFreshActiveOperation(operation, nowMs))
+  return ACTIVE_STATUSES.flatMap(
+    (status) => selectOperationsByStatus(database, status) as ActiveUpdateOperation[],
+  )
+    .map((operation) =>
+      startup && operation.agentOperationId ? operation : getFreshActiveOperation(operation, nowMs),
+    )
     .filter((item): item is ActiveUpdateOperation => Boolean(item))
     .sort((a, b) => getOperationTimestamp(b) - getOperationTimestamp(a));
+}
+
+/** Record uncertainty without postponing the operation's expiry or changing its outcome. */
+export function noteUnconfirmedAgentOperation(id: string, reason: string): void {
+  const operation = getOperationById(id);
+  if (!operation || operation.cancelRequested) {
+    return;
+  }
+  if (isActiveOperationStatus(operation.status)) {
+    if (operation.lastError !== reason) {
+      persistOperationPatch(id, { lastError: reason }, true);
+    }
+  } else if (
+    operation.status === 'expired' &&
+    operation.agentOperationId &&
+    !operation.lastError?.includes(reason)
+  ) {
+    const lastError = operation.lastError ? `${operation.lastError}; ${reason}` : reason;
+    persistOperationPatch(id, { lastError }, true);
+  }
+}
+
+/** List handed-off mirrors and legacy in-progress rows without sweeping their TTL. */
+export function listAgentOperations(agent: string): UpdateOperation[] {
+  if (!db) {
+    return [];
+  }
+  return db
+    .prepare(`SELECT ${UPDATE_OPERATION_COLUMNS.join(', ')} FROM update_operations
+      WHERE (agent = ? OR agent IS NULL)
+      AND (status = 'in-progress' OR (status IN ('queued', 'expired') AND agent_operation_id IS NOT NULL))
+      AND cancel_requested = 0`)
+    .all(agent)
+    .map(rowToOperation)
+    .filter((operation) => (operation.agent ?? operation.container?.agent) === agent);
 }
 
 /** Every operation for a container's durable identity key, newest first. */
@@ -2049,12 +2113,18 @@ export function isOperationCancelRequested(id: string | undefined): boolean {
  * used by the finalize endpoint and must never be exposed.
  */
 export function toApiUpdateOperation<
-  T extends { container?: unknown; finalizeSecretHash?: unknown; portainerRecovery?: unknown },
->(op: T): Omit<T, 'container' | 'finalizeSecretHash' | 'portainerRecovery'> {
+  T extends {
+    container?: unknown;
+    finalizeSecretHash?: unknown;
+    portainerRecovery?: unknown;
+    agentOperationId?: unknown;
+  },
+>(op: T): Omit<T, 'container' | 'finalizeSecretHash' | 'portainerRecovery' | 'agentOperationId'> {
   const {
     container: _container,
     finalizeSecretHash: _finalizeSecretHash,
     portainerRecovery: _portainerRecovery,
+    agentOperationId: _agentOperationId,
     ...rest
   } = op;
   return rest;

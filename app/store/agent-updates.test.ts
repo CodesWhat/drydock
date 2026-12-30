@@ -108,7 +108,7 @@ test.each([
         migrate(db);
       } else {
         migrate(db, MIGRATIONS.slice(0, -1));
-        db.exec('ALTER TABLE update_operations ADD COLUMN replacement_never_started INTEGER');
+        db.exec('ALTER TABLE update_operations ADD COLUMN agent_operation_id TEXT');
         db.pragma('journal_mode', 'DELETE');
       }
     } finally {

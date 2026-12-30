@@ -14,6 +14,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- The controller recovers Docker and Docker Compose update results when a Drydock agent reconnects after either side restarts.
 - Drydock agents recover interrupted Docker and Docker Compose container updates after a restart.
 - Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.
 - Compose rollback restores a deleted `--rm` container from its original image if the tag moves during creation.

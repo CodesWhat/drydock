@@ -94,14 +94,22 @@ export interface AcceptedContainerUpdateRequest {
   alwaysRecreate?: boolean;
 }
 
+type PendingAgentUpdate = Pick<AcceptedContainerUpdateRequest, 'container' | 'operationId'> & {
+  agentName: string;
+};
+
+type WaveEntry = AcceptedContainerUpdateRequest | PendingAgentUpdate;
+
 export interface AcceptedUpdateDispatchOptions {
   concurrency?: number;
   dependencyContext?: Container[];
+  pendingAgentUpdates?: PendingAgentUpdate[];
 }
 
 export interface AcceptedUpdateDispatchGroup {
   accepted: AcceptedContainerUpdateRequest[];
   dependencyContext: Container[];
+  pendingAgentUpdates?: PendingAgentUpdate[];
 }
 
 export interface RejectedContainerUpdateRequest {
@@ -866,7 +874,8 @@ export async function runAcceptedContainerUpdates(
     throw new Error(`Accepted update dispatch concurrency must be a positive integer`);
   }
 
-  const entryById = new Map(accepted.map((entry) => [entry.container.id, entry]));
+  const entries: WaveEntry[] = [...accepted, ...(options.pendingAgentUpdates ?? [])];
+  const entryById = new Map(entries.map((entry) => [entry.container.id, entry]));
   const dependencyContext = options.dependencyContext ?? accepted.map((entry) => entry.container);
   const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
     dependencyContext,
@@ -928,7 +937,7 @@ export async function runAcceptedContainerUpdates(
     );
 
   for (const wave of waves) {
-    const waveEntries: AcceptedContainerUpdateRequest[] = [];
+    const waveEntries: WaveEntry[] = [];
     for (const id of wave) {
       const entry = entryById.get(id);
       /* The dependency context can include entries rejected during admission,
@@ -937,7 +946,7 @@ export async function runAcceptedContainerUpdates(
         continue;
       }
       const skipInfo = toSkip.get(id);
-      if (skipInfo) {
+      if (skipInfo && 'trigger' in entry) {
         markEntrySkippedDependency(entry, skipInfo);
         continue;
       }
@@ -948,15 +957,12 @@ export async function runAcceptedContainerUpdates(
       continue;
     }
 
-    const failedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
-    const unconfirmedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
+    const failedEntriesThisWave: WaveEntry[] = [];
+    const unconfirmedEntriesThisWave: WaveEntry[] = [];
     const remoteOutcomeWaits: Promise<void>[] = [];
     let nextIndex = 0;
 
-    async function awaitRemoteOutcome(
-      entry: AcceptedContainerUpdateRequest,
-      agentName: string,
-    ): Promise<void> {
+    async function awaitRemoteOutcome(entry: WaveEntry, agentName: string): Promise<void> {
       // Registered for the whole wait so a reconnecting SSE agent can be asked
       // for this operation's state, and a disconnecting edge agent can fail it.
       const untrack = trackInFlightRemoteOperation(agentName, entry.operationId);
@@ -1014,6 +1020,12 @@ export async function runAcceptedContainerUpdates(
       while (nextIndex < waveEntries.length) {
         const entry = waveEntries[nextIndex];
         nextIndex++;
+        if ('agentName' in entry) {
+          if (hasAcceptedDependent(entry.container.id)) {
+            remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.agentName));
+          }
+          continue;
+        }
         const queuedOperation = updateOperationStore.getOperationById(entry.operationId);
         if (queuedOperation?.cancelRequested) {
           // Cancelled by the operator while queued: do not start it, and do
@@ -1111,6 +1123,7 @@ export function dispatchAcceptedGroups(
         await runAcceptedContainerUpdates(group.accepted, {
           ...options,
           dependencyContext: group.dependencyContext,
+          pendingAgentUpdates: group.pendingAgentUpdates,
         });
       } catch (error: unknown) {
         log.warn(

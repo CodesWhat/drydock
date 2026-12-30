@@ -75,8 +75,11 @@ vi.mock('../maturity/gate-watch.js', () => ({
   maybeEmitMaturityGateCleared: vi.fn().mockResolvedValue(false),
 }));
 vi.mock('../store/update-operation.js', () => ({
+  getUpdateOperationActiveTtlMs: () => 1_800_000,
   getOperationById: vi.fn(),
   getOperationsByContainerId: vi.fn(() => []),
+  listAgentOperations: vi.fn(() => []),
+  noteUnconfirmedAgentOperation: vi.fn(),
   insertOperation: vi.fn((operation) => ({
     ...operation,
     id: operation.id ?? 'inserted-op',

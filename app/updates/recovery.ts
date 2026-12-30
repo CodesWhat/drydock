@@ -5,13 +5,16 @@ import {
 import { getCrossHostOrderingEnabled } from '../configuration/index.js';
 import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
 import log from '../log/index.js';
-import type { Container } from '../model/container.js';
+import { type Container, deriveContainerIdentityKey } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as containerStore from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
-import type { AcceptedContainerUpdateRequest } from './request-update.js';
+import type {
+  AcceptedContainerUpdateRequest,
+  AcceptedUpdateDispatchGroup,
+} from './request-update.js';
 import { dispatchAcceptedGroups } from './request-update.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
 
@@ -210,9 +213,10 @@ export async function recoverInProgressOperationsOnStartup({
 }: {
   agent?: boolean;
 } = {}): Promise<InProgressRecoveryResult> {
-  const inProgress = updateOperationStore.listActiveOperations().filter(
+  const inProgress = updateOperationStore.listActiveOperations({ startup: true }).filter(
     (operation) =>
       operation.status === 'in-progress' &&
+      !operation.agentOperationId &&
       (!agent || operation.recoveredAt !== undefined) &&
       operation.kind !== 'self-update' &&
       // A rollback has no update to finish. One interrupted by a restart is
@@ -306,7 +310,9 @@ function findLostUpstreamOperation(
         .find(
           (operation) =>
             operation.batchId === batchId &&
-            (operation.status === 'expired' || operation.status === 'failed'),
+            (operation.status === 'expired' ||
+              operation.status === 'failed' ||
+              operation.status === 'rolled-back'),
         );
       if (lost) {
         return { containerId: edge.to, operation: lost };
@@ -329,9 +335,13 @@ function findLostUpstreamOperation(
  * touches operations currently in `status: queued`.
  */
 export function recoverQueuedOperationsOnStartup(): RecoveryResult {
-  const queued = updateOperationStore
-    .listActiveOperations()
-    .filter((operation) => operation.status === 'queued' && operation.kind !== 'self-update');
+  const active = updateOperationStore.listActiveOperations({ startup: true });
+  const queued = active.filter(
+    (operation) =>
+      operation.status === 'queued' &&
+      !operation.agentOperationId &&
+      operation.kind !== 'self-update',
+  );
 
   if (queued.length === 0) {
     return { resumed: 0, abandoned: 0 };
@@ -393,11 +403,37 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     });
   }
 
-  if (getCrossHostOrderingEnabled() && accepted.length > 0) {
+  const crossHostOrdering = getCrossHostOrderingEnabled();
+  const pendingByBatch = new Map<
+    string,
+    NonNullable<AcceptedUpdateDispatchGroup['pendingAgentUpdates']>
+  >();
+  const liveContainers = accepted.length > 0 ? (containerStore.getContainers() as Container[]) : [];
+  if (crossHostOrdering && accepted.length > 0) {
+    const containersByIdentity = new Map(
+      liveContainers.map((container) => [
+        container.identityKey ?? deriveContainerIdentityKey(container),
+        container,
+      ]),
+    );
+    for (const operation of active) {
+      const agentName = operation.agent ?? operation.container?.agent;
+      if (!operation.agentOperationId || !operation.batchId || !operation.container || !agentName) {
+        continue;
+      }
+      // A fresh inventory can already show the replacement under a new Docker ID.
+      const current = operation.containerIdentityKey
+        ? containersByIdentity.get(operation.containerIdentityKey)
+        : undefined;
+      const container = current ?? operation.container;
+      const pending = pendingByBatch.get(operation.batchId) ?? [];
+      pending.push({ operationId: operation.id, agentName, container });
+      pendingByBatch.set(operation.batchId, pending);
+    }
     // An upstream operation lost to the restart (expired, or failed) never
     // reports an outcome to a waiter, and recovery has no entry for it, so its
     // dependents would dispatch on an unknown result. Skip them instead.
-    const { edges } = buildDependencyGraph(containerStore.getContainers() as Container[], {
+    const { edges } = buildDependencyGraph(liveContainers, {
       crossHostOrdering: true,
     });
     for (let index = accepted.length - 1; index >= 0; index -= 1) {
@@ -429,7 +465,6 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     recoveryLog.info(
       `Recovering ${accepted.length} queued update operation${accepted.length === 1 ? '' : 's'} after restart`,
     );
-    const liveContainers = containerStore.getContainers() as Container[];
     const grouped = new Map<string, AcceptedContainerUpdateRequest[]>();
     for (const { request, batchId } of accepted) {
       const groupId = batchId || '__legacy_recovery_batch__';
@@ -438,10 +473,21 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
       grouped.set(groupId, requests);
     }
     dispatchAcceptedGroups(
-      Array.from(grouped.values(), (requests) => ({
-        accepted: requests,
-        dependencyContext: liveContainers,
-      })),
+      Array.from(grouped, ([batchId, requests]) => {
+        const pendingAgentUpdates = pendingByBatch.get(batchId);
+        if (!pendingAgentUpdates) {
+          return { accepted: requests, dependencyContext: liveContainers };
+        }
+        const contextById = new Map(liveContainers.map((container) => [container.id, container]));
+        for (const { container } of pendingAgentUpdates) {
+          contextById.set(container.id, container);
+        }
+        return {
+          accepted: requests,
+          dependencyContext: [...contextById.values()],
+          pendingAgentUpdates,
+        };
+      }),
       { concurrency: bootConcurrency },
     );
   }

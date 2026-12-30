@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
+import { isDeepStrictEqual } from 'node:util';
 import axios, { type AxiosRequestConfig } from 'axios';
 import type { Logger } from 'pino';
 import { deriveVersionIdentity } from '../configuration/version-identity.js';
@@ -210,6 +211,21 @@ export interface DockerApiProxyResponse {
 const MAX_DOCKER_PROXY_RESPONSE_BYTES = 100 * 1024 * 1024;
 const PORTWING_DOCKER_PROXY_INACTIVITY_TIMEOUT_MS = 30_000;
 const AGENT_REQUEST_TIMEOUT_MS = 30_000;
+const AGENT_OPERATION_POLL_INTERVAL_MS = 5_000;
+
+type StoredOperation = NonNullable<ReturnType<typeof updateOperationStore.getOperationById>>;
+
+class AgentOperationReads {
+  readonly abort = new AbortController();
+  readonly pending = new Map<string, { remoteId: string; polling?: boolean }>();
+  timer?: NodeJS.Timeout;
+  running = false;
+
+  stop(): void {
+    clearTimeout(this.timer);
+    this.abort.abort();
+  }
+}
 const SYNCHRONOUS_REMOTE_TRIGGER_TIMEOUT_MS = 65_000;
 const MAX_AGENT_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_SSE_EVENT_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -542,7 +558,8 @@ export class AgentClient {
   private readonly inventoryRefreshWatchers = new Set<string>();
   private readonly inventory: AgentInventoryRefresh;
   private statsChangedTimer: ReturnType<typeof setTimeout> | undefined;
-  private handshakeInProgress: Promise<void> | null = null;
+  private operationReads = new AgentOperationReads();
+  private handshakeInProgress?: { connection: AgentOperationReads; promise: Promise<void> };
   private portwingStateAlerts?: PortwingStateAlerts;
   /**
    * Set by portwing-ws.ts immediately after EdgeAgentAdapter.activate() for
@@ -1995,17 +2012,27 @@ export class AgentClient {
     }
   }
 
-  async handshake() {
+  async handshake(): Promise<void> {
+    const connection = this.operationReads;
     if (this.handshakeInProgress) {
-      return this.handshakeInProgress;
+      if (this.handshakeInProgress.connection === connection) {
+        return this.handshakeInProgress.promise;
+      }
+      // Let the old handshake finish touching registry state before the replacement starts.
+      await this.handshakeInProgress.promise.catch(() => undefined);
+      if (!connection.abort.signal.aborted) {
+        await this.handshake();
+      }
+      return;
     }
-    this.handshakeInProgress = this._doHandshake().finally(() => {
-      this.handshakeInProgress = null;
+    const promise = this._doHandshake(connection).finally(() => {
+      this.handshakeInProgress = undefined;
     });
-    return this.handshakeInProgress;
+    this.handshakeInProgress = { connection, promise };
+    return promise;
   }
 
-  private async _doHandshake() {
+  private async _doHandshake(connection: AgentOperationReads) {
     // A reconnect is a fresh capability negotiation. Do not let a failed or
     // removed watcher descriptor leave the previous connection's ownership
     // contract active while the new inventory/components are fetched.
@@ -2016,6 +2043,9 @@ export class AgentClient {
       `${this.baseUrl}/api/containers`,
       this.buildRequestConfig('GET', '/api/containers'),
     );
+    if (connection.abort.signal.aborted) {
+      return;
+    }
     const containers = response.data;
     if (!Array.isArray(containers)) {
       this.log.warn(
@@ -2093,6 +2123,9 @@ export class AgentClient {
       this.isRegisteringComponents = false;
     }
 
+    if (connection.abort.signal.aborted) {
+      return;
+    }
     this.isConnected = true;
     this.hasConnectedOnce = true;
     if (!wasConnected) {
@@ -2106,42 +2139,142 @@ export class AgentClient {
         checkAgentVersion(this.name, this.info.version);
       }
     }
-    void this.resyncInFlightOperations();
+    if (!wasConnected && !this.isPortwing) {
+      void this.resyncInFlightOperations();
+    }
   }
 
-  /**
-   * After a (re)connect, read the state of every operation the controller is
-   * still waiting on for this agent (COMM-219 cross-host ordering), so a
-   * terminal `dd:update-operation-changed` event lost during the disconnect gap
-   * is applied through the same path as a live event. Does nothing, and makes no
-   * request, when nothing is being waited on (always the case with the flag off).
-   * An operation the agent no longer knows stays waiting; the wait deadline
-   * bounds it and the outcome is then reported as unconfirmed.
-   */
+  /** Start one reconciliation pass after the traditional agent's handshake. */
   async resyncInFlightOperations(): Promise<void> {
-    for (const operationId of listInFlightRemoteOperationIds(this.name)) {
-      try {
-        const target = `/api/operations/${encodeURIComponent(operationId)}`;
-        const response = await axios.get<Record<string, unknown>>(
-          `${this.baseUrl}${target}`,
-          this.buildRequestConfig('GET', target),
-        );
-        const payload = this.parseAgentUpdateOperationChangedPayload(response.data);
-        if (payload && isTerminalContainerUpdateOperationStatus(payload.status)) {
-          this.markAgentOperationTerminal({ ...payload, status: payload.status });
-        }
-      } catch (error: unknown) {
-        if (getErrorStatusCode(error) === 404) {
-          this.log.warn(
-            `Agent ${sanitizeLogParam(this.name)} no longer knows operation ${sanitizeLogParam(operationId)}; its outcome stays unconfirmed`,
-          );
-        } else {
-          this.log.warn(
-            `Could not resync operation ${sanitizeLogParam(operationId)} from agent ${sanitizeLogParam(this.name)}: ${getErrorMessage(error)}`,
-          );
-        }
+    const reads = this.operationReads;
+    for (const id of listInFlightRemoteOperationIds(this.name)) {
+      reads.pending.set(id, { remoteId: id });
+    }
+    const prefix = `agent-${this.name}-`;
+    for (const operation of updateOperationStore.listAgentOperations(this.name)) {
+      if (this.isAgentOperationOwned(operation, operation.containerName)) {
+        const legacyId = operation.id.startsWith(prefix)
+          ? operation.id.slice(prefix.length)
+          : operation.id;
+        reads.pending.set(operation.id, { remoteId: operation.agentOperationId ?? legacyId });
       }
     }
+    await this.readAgentOperations(reads);
+  }
+
+  private async readAgentOperations(reads: AgentOperationReads): Promise<void> {
+    if (reads.running || reads.timer || reads.abort.signal.aborted) {
+      return;
+    }
+    reads.running = true;
+    // Snapshot the pass. Reads queued during it and still-active replies go into the next pass.
+    const entries = [...reads.pending];
+    reads.pending.clear();
+    try {
+      for (const [id, { remoteId, polling = false }] of entries) {
+        if (reads.abort.signal.aborted) {
+          break;
+        }
+        if (await this.readAgentOperation(id, remoteId, reads.abort.signal, polling)) {
+          reads.pending.set(id, { remoteId, polling: true });
+        }
+      }
+    } finally {
+      reads.running = false;
+      if (reads.pending.size > 0 && !reads.abort.signal.aborted) {
+        reads.timer = setTimeout(() => {
+          reads.timer = undefined;
+          void this.readAgentOperations(reads);
+        }, AGENT_OPERATION_POLL_INTERVAL_MS);
+        reads.timer.unref();
+      }
+    }
+  }
+
+  private async readAgentOperation(
+    id: string,
+    remoteId: string,
+    signal: AbortSignal,
+    polling: boolean,
+  ) {
+    const before = updateOperationStore.getOperationById(id);
+    if (
+      !before ||
+      before.cancelRequested ||
+      (!isActiveContainerUpdateOperationStatus(before.status) && !before.agentOperationId)
+    ) {
+      return false;
+    }
+    try {
+      const target = `/api/operations/${encodeURIComponent(remoteId)}`;
+      const response = await axios.get<unknown>(`${this.baseUrl}${target}`, {
+        ...this.buildRequestConfig('GET', target),
+        signal,
+      });
+      if (signal.aborted) {
+        return false;
+      }
+      return this.applyExpectedAgentOperation(response.data, before, remoteId);
+    } catch (error: unknown) {
+      if (signal.aborted) {
+        return false;
+      }
+      if (getErrorStatusCode(error) === 404) {
+        updateOperationStore.noteUnconfirmedAgentOperation(
+          id,
+          `Agent ${this.name} has no record of this operation`,
+        );
+        this.log.warn(
+          `Agent ${sanitizeLogParam(this.name)} no longer knows operation ${sanitizeLogParam(remoteId)}; its outcome stays unconfirmed`,
+        );
+        return false;
+      }
+      // Retried within the existing TTL, so only the first failure is worth a warning.
+      this.log[polling ? 'debug' : 'warn'](
+        `Could not resync operation ${sanitizeLogParam(remoteId)} from agent ${sanitizeLogParam(this.name)}: ${getErrorMessage(error)}`,
+      );
+      return (
+        Date.now() - Date.parse(before.updatedAt) <
+        updateOperationStore.getUpdateOperationActiveTtlMs()
+      );
+    }
+  }
+
+  private applyExpectedAgentOperation(
+    data: unknown,
+    before: StoredOperation,
+    remoteId: string,
+  ): boolean {
+    const payload = this.parseAgentUpdateOperationChangedPayload(data);
+    const existing = updateOperationStore.getOperationById(before.id);
+    if (
+      !payload ||
+      payload.operationId !== remoteId ||
+      !existing ||
+      existing.cancelRequested ||
+      !this.isAgentOperationOwned(existing, payload.containerName) ||
+      this.resolveAgentOperationId(remoteId, payload.containerName) !== before.id ||
+      (existing.triggerName &&
+        payload.triggerName &&
+        existing.triggerName !== payload.triggerName) ||
+      this.referencesForeignContainer('agent operation response', [
+        payload.containerId,
+        payload.newContainerId,
+        toOptionalString(payload.container?.id),
+      ])
+    ) {
+      return false;
+    }
+    const active = isActiveContainerUpdateOperationStatus(payload.status);
+    // A request can return an active snapshot taken before an SSE change.
+    if (!active || isDeepStrictEqual(existing, before)) {
+      this.applyAgentUpdateOperationChanged(payload);
+    }
+    return (
+      active &&
+      (isActiveContainerUpdateOperationStatus(existing.status) ||
+        Boolean(existing.agentOperationId))
+    );
   }
 
   async processContainer(container: Container): Promise<ContainerReport> {
@@ -2171,6 +2304,7 @@ export class AgentClient {
     this.inventory.invalidate();
     this.clearSseIdleTimer();
     this.stopped = true;
+    this.operationReads.stop();
     const activeSseStream = this.activeSseStream;
     this.activeSseStream = undefined;
     activeSseStream?.destroy?.();
@@ -2217,6 +2351,8 @@ export class AgentClient {
     if (this.stopped || this.reconnectTimer) {
       return;
     }
+    this.operationReads.stop();
+    this.operationReads = new AgentOperationReads();
     const reconnectDelay = delay ?? this.getNextReconnectDelayMs();
     this.inventory.invalidate();
     const wasConnected = this.isConnected;
@@ -3006,7 +3142,11 @@ export class AgentClient {
   }): string | undefined {
     const operationId = this.resolveAgentOperationId(payload.operationId, payload.containerName);
     const existing = updateOperationStore.getOperationById(operationId);
-    if (existing && !this.isAgentOperationOwned(existing, payload.containerName)) {
+    if (
+      existing &&
+      (!this.isAgentOperationOwned(existing, payload.containerName) ||
+        (existing.agentOperationId && existing.agentOperationId !== payload.operationId))
+    ) {
       this.warnForeignOperation(operationId);
       return undefined;
     }
@@ -3040,14 +3180,22 @@ export class AgentClient {
   private applyAgentUpdateOperationChanged(payload: AgentUpdateOperationChangedPayload): void {
     const operationId = this.resolveAgentOperationId(payload.operationId, payload.containerName);
     const existing = updateOperationStore.getOperationById(operationId);
-    if (existing && !this.isAgentOperationOwned(existing, payload.containerName)) {
+    if (
+      existing &&
+      (!this.isAgentOperationOwned(existing, payload.containerName) ||
+        (existing.agentOperationId && existing.agentOperationId !== payload.operationId))
+    ) {
       this.warnForeignOperation(operationId);
       return;
     }
 
     if (isActiveContainerUpdateOperationStatus(payload.status)) {
       if (existing) {
-        if (isActiveContainerUpdateOperationStatus(existing.status)) {
+        if (
+          isActiveContainerUpdateOperationStatus(existing.status) &&
+          !existing.cancelRequested &&
+          !(existing.status === 'in-progress' && payload.status === 'queued')
+        ) {
           if (
             payload.container &&
             !this.resolveReportedContainer('dd:update-operation-changed', payload.containerName, {
@@ -3059,7 +3207,7 @@ export class AgentClient {
             return;
           }
           const base = this.buildAgentOperationBase(payload);
-          updateOperationStore.updateOperation(operationId, {
+          const patch = {
             containerName: payload.containerName,
             ...(this.qualifyAgentTriggerName(payload.triggerName, existing.triggerName) !==
             undefined
@@ -3071,6 +3219,7 @@ export class AgentClient {
                 }
               : {}),
             agent: base.agent,
+            ...(!this.isPortwing ? { agentOperationId: payload.operationId } : {}),
             /* v8 ignore next -- watcher is optional when an agent event lacks container metadata. */
             ...(base.watcher !== undefined ? { watcher: base.watcher } : {}),
             ...(payload.containerId !== undefined ? { containerId: payload.containerId } : {}),
@@ -3082,10 +3231,21 @@ export class AgentClient {
               ? { container: base.container as never }
               : {}),
             status: payload.status as ActiveContainerUpdateOperationStatus,
-            ...(payload.phase ? { phase: payload.phase as never } : {}),
+            phase: (payload.phase ??
+              (payload.status === existing.status ? existing.phase : undefined)) as never,
             ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
             ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
-          });
+            ...(existing.agentOperationId || payload.lastError
+              ? { lastError: payload.lastError }
+              : {}),
+          };
+          if (
+            Object.entries(patch).some(
+              ([key, value]) => !Object.is(Reflect.get(existing, key), value),
+            )
+          ) {
+            updateOperationStore.updateOperation(operationId, patch);
+          }
         }
         return;
       }
@@ -3106,6 +3266,7 @@ export class AgentClient {
           container: container as unknown as Record<string, unknown>,
         }),
         status: payload.status,
+        ...(!this.isPortwing ? { agentOperationId: payload.operationId } : {}),
         ...(payload.phase ? { phase: payload.phase } : {}),
         ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
         ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
@@ -3139,10 +3300,18 @@ export class AgentClient {
       return;
     }
     const existing = updateOperationStore.getOperationById(operationId);
-    if (existing && isTerminalContainerUpdateOperationStatus(existing.status)) {
+    const correctingMirror =
+      existing?.status === 'expired' &&
+      existing.agentOperationId === payload.operationId &&
+      !existing.cancelRequested;
+    if (
+      existing &&
+      isTerminalContainerUpdateOperationStatus(existing.status) &&
+      !correctingMirror
+    ) {
       return;
     }
-    updateOperationStore.markOperationTerminal(operationId, {
+    const patch = {
       status: payload.status,
       containerName: payload.containerName,
       ...(this.qualifyAgentTriggerName(payload.triggerName, existing?.triggerName) !== undefined
@@ -3153,11 +3322,16 @@ export class AgentClient {
       ...(payload.containerId !== undefined ? { containerId: payload.containerId } : {}),
       ...(payload.newContainerId !== undefined ? { newContainerId: payload.newContainerId } : {}),
       ...(payload.phase ? { phase: payload.phase as never } : {}),
-      ...(payload.lastError ? { lastError: payload.lastError } : {}),
+      ...(payload.lastError || existing?.agentOperationId ? { lastError: payload.lastError } : {}),
       ...(payload.fromVersion !== undefined ? { fromVersion: payload.fromVersion } : {}),
       ...(payload.toVersion !== undefined ? { toVersion: payload.toVersion } : {}),
       ...(payload.container !== undefined ? { container: payload.container as never } : {}),
-    });
+    };
+    if (correctingMirror) {
+      updateOperationStore.markOperationTerminal(operationId, patch, true);
+    } else {
+      updateOperationStore.markOperationTerminal(operationId, patch);
+    }
     if (payload.status === 'succeeded' && payload.phase === 'staged') {
       this.auditAgentStagedOperation(payload);
     }
@@ -3240,7 +3414,10 @@ export class AgentClient {
     this.markAgentOperationTerminal({
       operationId: remoteOperationId,
       containerName: payload.containerName,
-      status: 'failed',
+      status:
+        payload.phase === 'rolled-back' || payload.phase === 'recovered-rollback'
+          ? 'rolled-back'
+          : 'failed',
       ...(payload.containerId !== undefined ? { containerId: payload.containerId } : {}),
       ...(isContainerUpdateOperationPhase(payload.phase) ? { phase: payload.phase } : {}),
       lastError: payload.error,
@@ -3626,6 +3803,87 @@ export class AgentClient {
     return reason ? `${errorMessage} (reason: ${reason})` : errorMessage;
   }
 
+  private async postRemoteTrigger(
+    target: string,
+    body: unknown,
+    triggerType: string,
+    containers: Container[],
+    runtimeContext: unknown,
+  ): Promise<void> {
+    const update = REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType);
+    const config = this.buildRequestConfig(
+      'POST',
+      target,
+      body,
+      update ? AGENT_REQUEST_TIMEOUT_MS : SYNCHRONOUS_REMOTE_TRIGGER_TIMEOUT_MS,
+    );
+    const handedOff = new Map<string, StoredOperation>();
+    if (!this.isPortwing && (triggerType === 'docker' || triggerType === 'dockercompose')) {
+      for (const container of containers) {
+        const id = getRequestedOperationId(container, runtimeContext);
+        const operation = id ? updateOperationStore.getOperationById(id) : undefined;
+        if (
+          !operation ||
+          !isActiveContainerUpdateOperationStatus(operation.status) ||
+          operation.cancelRequested ||
+          !this.isAgentOperationOwned(operation, container.name)
+        ) {
+          continue;
+        }
+        // Commit before sending. A crash after this point cannot safely distinguish
+        // a request that never left from an update already running on the agent.
+        const recorded = operation.agentOperationId
+          ? operation
+          : updateOperationStore.updateOperation(operation.id, {
+              agent: this.name,
+              agentOperationId: operation.id,
+            });
+        if (recorded) {
+          handedOff.set(operation.id, recorded);
+        }
+      }
+    }
+
+    const connection = { connected: false };
+    if (handedOff.size > 0) {
+      config.transport = createConnectTrackingTransport(connection, AGENT_REQUEST_TIMEOUT_MS);
+    }
+
+    let data: unknown;
+    try {
+      const response = await axios.post<unknown>(`${this.baseUrl}${target}`, body, config);
+      data = response?.data;
+    } catch (error: unknown) {
+      const status = getErrorStatusCode(error, true);
+      // A 500 or 503 is the agent's own answer. A gateway error says nothing about it.
+      const answerLost =
+        status === undefined ? connection.connected : status === 502 || status === 504;
+      if (handedOff.size === 0 || !answerLost) {
+        throw error;
+      }
+      for (const id of handedOff.keys()) {
+        updateOperationStore.noteUnconfirmedAgentOperation(
+          id,
+          'The agent did not confirm the update request',
+        );
+        if (this.isConnected && !this.stopped) {
+          this.operationReads.pending.set(id, { remoteId: id });
+        }
+      }
+      void this.readAgentOperations(this.operationReads);
+      return;
+    }
+
+    const summaries = toOptionalRecord(data)?.operations;
+    for (const summary of Array.isArray(summaries) ? summaries : [data]) {
+      const id = toNonEmptyString(toOptionalRecord(summary)?.operationId);
+      const before = id ? handedOff.get(id) : undefined;
+      if (before) {
+        this.applyExpectedAgentOperation(summary, before, before.id);
+      }
+    }
+  }
+
   async runRemoteTrigger(
     container: Container,
     triggerType: string,
@@ -3671,18 +3929,7 @@ export class AgentClient {
         `Running remote trigger ${sanitizeLogParam(triggerType)}.${sanitizeLogParam(triggerName)} (payload=${sanitizeLogParam(JSON.stringify(payload), 500)})`,
       );
       const target = `/api/triggers/${encodeURIComponent(triggerType)}/${encodeURIComponent(triggerName)}`;
-      await axios.post(
-        `${this.baseUrl}${target}`,
-        payload,
-        this.buildRequestConfig(
-          'POST',
-          target,
-          payload,
-          REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)
-            ? AGENT_REQUEST_TIMEOUT_MS
-            : SYNCHRONOUS_REMOTE_TRIGGER_TIMEOUT_MS,
-        ),
-      );
+      await this.postRemoteTrigger(target, payload, triggerType, [container], runtimeContext);
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         this.markPendingFreshState(container.id);
       }
@@ -3743,18 +3990,7 @@ export class AgentClient {
           : projected;
       }
       const target = `/api/triggers/${encodeURIComponent(triggerType)}/${encodeURIComponent(triggerName)}/batch`;
-      await axios.post(
-        `${this.baseUrl}${target}`,
-        body,
-        this.buildRequestConfig(
-          'POST',
-          target,
-          body,
-          REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)
-            ? AGENT_REQUEST_TIMEOUT_MS
-            : SYNCHRONOUS_REMOTE_TRIGGER_TIMEOUT_MS,
-        ),
-      );
+      await this.postRemoteTrigger(target, body, triggerType, containers, runtimeContext);
       if (REMOTE_UPDATE_TRIGGER_TYPES.has(triggerType)) {
         containers.forEach(({ id }) => this.markPendingFreshState(id));
       }

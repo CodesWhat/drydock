@@ -163,7 +163,7 @@ Drydock doesn't need its own Docker socket mount for this. Through a proxy, it s
 
 ## Restart recovery
 
-For ordinary container updates by the Docker or Docker Compose action, restart recovery depends on which phase was interrupted. This table describes controller startup:
+For ordinary container updates by the Docker or Docker Compose action, restart recovery depends on which phase was interrupted. This table describes controller startup for work it runs itself or has yet to send to an agent:
 
 | Phase at restart | Recovery action |
 | --- | --- |
@@ -173,6 +173,8 @@ For ordinary container updates by the Docker or Docker Compose action, restart r
 | `prepare`, `renamed`, `new-created`, `old-stopped`, `new-started`, `health-gate`, `health-gate-passed`, `rollback-*` | Checked against the containers Docker has, as described below |
 
 A Drydock agent keeps operation records in `agent-updates.sqlite` under `DD_STORE_PATH` (default `/store`). At startup it checks updates that reached `prepare` or a later Docker phase. It marks operations that were queued, pulling, scanning or generating an SBOM as failed because they left the containers unchanged. If the agent can't open the file, it warns and keeps accepting updates. Recovery across a restart requires the file to survive, so keep the entire store directory on a persistent volume if you recreate the agent.
+
+The controller keeps updates it has already sent to a Drydock agent open across its own restart. After the agent reconnects, the controller reads each outstanding result and checks again while the agent reports it is still active. If the agent has no record, the controller leaves the outcome unconfirmed until the active-operation timeout. A late result can still correct an expired operation in history. The controller recovers Docker updates it runs through Portwing itself.
 
 For updates that may have changed a container, Drydock looks at the container under the original name and at the renamed old container:
 
