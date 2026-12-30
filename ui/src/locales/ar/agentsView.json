@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "الموارد",
+        "hostMetricsUnavailable": "مقاييس المضيف غير متاحة على هذا المضيف.",
         "system": "النظام",
         "containers": "الحاويات",
         "containerTotal": "الإجمالي",

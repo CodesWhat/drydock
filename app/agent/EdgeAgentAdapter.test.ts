@@ -586,6 +586,34 @@ describe('EdgeAgentAdapter — frame dispatch', () => {
     ).toHaveBeenCalledWith('dd:container-removed', { id: 'c1', name: 'test' });
   });
 
+  test('marks unavailable host metrics until a metrics frame or a new connection', async () => {
+    const { adapter, ws, client } = createAdapter();
+    const other = createAdapter();
+    adapter.activate();
+    other.adapter.activate();
+
+    sendFrame(ws, 'error', { code: 'other-error' });
+    sendFrame(ws, 'error', { code: 'host-metrics-unavailable', requestId: 'other-request' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.info.hostMetricsUnavailable).toBeUndefined();
+
+    sendFrame(ws, 'error', { code: 'host-metrics-unavailable' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.info.hostMetricsUnavailable).toBe(true);
+    expect(client.scheduleStatsChangedPublic).toHaveBeenCalled();
+    expect(other.client.info.hostMetricsUnavailable).toBeUndefined();
+
+    sendFrame(ws, 'metrics', { uptime: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.info.hostMetricsUnavailable).toBeUndefined();
+
+    sendFrame(ws, 'error', { code: 'host-metrics-unavailable' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const reconnected = createAdapter(undefined, { reconnected: true });
+    reconnected.adapter.activate();
+    expect(reconnected.client.info.hostMetricsUnavailable).toBeUndefined();
+  });
+
   test('metrics frame updates client.info', async () => {
     const { adapter, ws, client } = createAdapter();
     adapter.activate();

@@ -333,15 +333,14 @@ describe('API Index', () => {
     } else {
       mockApp.listen.mockImplementationOnce((_port, cb) => cb(inUse));
     }
-    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+    const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
     vi.resetModules();
     const indexRouter = await import('./index.js');
 
-    await expect(indexRouter.init()).rejects.toThrow('process.exit');
+    // It never starts, so init() never settles.
+    void indexRouter.init();
 
-    expect(exit).toHaveBeenCalledWith(1);
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
     expect(mockLog.error).toHaveBeenCalledWith(
       `Server cannot listen on port 3000 (${protocol}): listen EADDRINUSE`,
     );

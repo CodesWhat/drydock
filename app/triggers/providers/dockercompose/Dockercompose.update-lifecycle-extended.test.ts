@@ -1893,6 +1893,34 @@ describe('Dockercompose Trigger', () => {
     expect(rollbackSpy).toHaveBeenCalled();
   });
 
+  test('a rollback refuses a replacement whose image identity cannot be verified', async () => {
+    trigger.configuration.dryrun = false;
+    const container = makeContainer({ name: 'nginx-a' });
+    const start = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'createContainer').mockResolvedValue({
+      stop: vi.fn().mockResolvedValue(undefined),
+      remove,
+      inspect: vi.fn().mockResolvedValue({ State: { Running: false } }),
+    } as any);
+    vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
+    vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
+
+    await expect(
+      trigger.updateContainerWithCompose('/opt/drydock/test/stack.yml', 'nginx', container, {
+        skipPull: true,
+        restoring: true,
+        runtimeContext: {
+          dockerApi: mockDockerApi,
+          newImage: 'nginx:0.9.0',
+          pulledImageId: 'sha256:previous',
+        },
+      }),
+    ).rejects.toThrow('Cannot verify the previous image');
+    expect(remove).toHaveBeenCalledWith({ force: true });
+    expect(start).not.toHaveBeenCalled();
+  });
+
   test('a moved tag should be refused, not thrown over, when the security gate exposes no configuration (DR-67)', async () => {
     trigger.configuration.dryrun = false;
     // A gate with no securityConfig at all. Reading through it unguarded would

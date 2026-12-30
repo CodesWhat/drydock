@@ -410,6 +410,23 @@ describe('image-comparison', () => {
       };
     }
 
+    test('a poll finishing its digest check keeps a newer manual suggestion', async () => {
+      const { scan, getTags, getImageManifestDigest } = setup();
+      mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
+      const listed = Promise.withResolvers<void>();
+      const digest = Promise.withResolvers<never>();
+      getTags.mockResolvedValueOnce(['1.3.0']).mockResolvedValueOnce(['1.9.0']);
+      getImageManifestDigest.mockImplementationOnce(() => {
+        listed.resolve();
+        return digest.promise;
+      });
+      const slow = scan();
+      await listed.promise;
+      expect((await scan({ useRegistryPollCache: false })).suggestedTag).toBe('1.9.0');
+      digest.reject(new Error('late digest failure'));
+      expect((await slow).suggestedTag).toBe('1.9.0');
+    });
+
     test('a lookup that finishes late leaves a newer check-all result cached', async () => {
       const { scan, getTags } = setup();
       mockSuggestTag.mockImplementation((_container, tags: string[]) => tags[0]);
@@ -476,7 +493,7 @@ describe('image-comparison', () => {
       },
     );
 
-    test('a late lookup gives its own suggestion once the newer one has expired', async () => {
+    test('a late lookup cannot replace a newer suggestion even after its cache lifetime', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
         const { scan, getTags } = setup();
@@ -487,7 +504,7 @@ describe('image-comparison', () => {
         await scan({ useRegistryPollCache: false });
         vi.advanceTimersByTime(25 * 60 * 60 * 1000);
         held.resolve(['1.3.0']);
-        expect((await slow).suggestedTag).toBe('1.3.0');
+        expect((await slow).suggestedTag).toBe('1.9.0');
       } finally {
         vi.useRealTimers();
       }

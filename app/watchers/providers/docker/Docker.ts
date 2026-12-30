@@ -1132,9 +1132,12 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         (c.name === containerName || `${c.watcher}_${c.name}` === containerName) &&
         normalizeAgentValue(c.agent) === currentWatcherAgent,
     );
-    if (!matched) {
-      return;
+    if (matched) {
+      await this.resyncRecreatedContainer(matched);
     }
+  }
+
+  async resyncRecreatedContainer(matched: Container): Promise<void> {
     // Gate the fast resync by the maintenance window — if the window is closed, skip
     // the resync scan just as watchFromCron does. Scan scope only: the install scope keeps
     // every detection path running so container state never goes stale.

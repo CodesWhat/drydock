@@ -17,6 +17,7 @@ import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-mon
 import {
   finishRollbackOperation,
   recordDependentFailures,
+  resyncAfterRollback,
   startRollbackOperation,
 } from '../triggers/providers/docker/rollback-operation.js';
 import {
@@ -162,14 +163,17 @@ function isImageIdReference(reference: string, imageId: string | undefined): boo
 function getUndoneVersion(
   container: StoredContainer,
   running: { Id?: string; Image?: string; Config?: { Image?: string } },
-): Parameters<typeof getRunningVersionTarget>[0] {
-  const reference = running.Config?.Image;
-  if (running.Id === container.id || !reference || isImageIdReference(reference, running.Image)) {
+): Parameters<typeof getRunningVersionTarget>[0] | undefined {
+  if (running.Id === container.id) {
     return container;
+  }
+  const reference = running.Config?.Image;
+  if (!reference || isImageIdReference(reference, running.Image)) {
+    return undefined;
   }
   const { path, tag, digest } = parseImageName(reference);
   if (!path) {
-    return container;
+    return undefined;
   }
   return {
     image: {
@@ -392,7 +396,7 @@ async function rollbackContainer(req: Request, res: Response) {
     // Same per-container lock updates take, so the rollback can't interleave
     // with an update.
     await inspectUnreplaced();
-    let undone: Parameters<typeof getRunningVersionTarget>[0] = container;
+    let undone: ReturnType<typeof getUndoneVersion>;
     const lockKeys = trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)];
     const restored = await withContainerUpdateLocks(
       lockKeys,
@@ -424,7 +428,7 @@ async function rollbackContainer(req: Request, res: Response) {
         // Recorded like an update so container state alerts hold off while the
         // container is stopped and recreated on purpose.
         operationId = startRollbackOperation(container, {
-          fromVersion: undone.image?.tag?.value,
+          fromVersion: undone?.image?.tag?.value,
           toVersion: latestBackup.imageTag,
           triggerName: trigger.getId?.(),
           reason: 'manual-rollback',
@@ -479,15 +483,18 @@ async function rollbackContainer(req: Request, res: Response) {
     // The gate blocks re-applying the version this rollback undid, the same as an
     // in-update rollback does. That is the version that was running, not a newer
     // one that may be pending.
-    recordUpdateRollback(container, {
-      ...getRunningVersionTarget(undone),
-      reason: 'manual-rollback',
-    });
+    if (undone) {
+      recordUpdateRollback(container, {
+        ...getRunningVersionTarget(undone),
+        reason: 'manual-rollback',
+      });
+    }
+    void resyncAfterRollback(trigger, container);
 
     recordAuditEvent({
       action: 'rollback',
       container,
-      fromVersion: undone.image?.tag?.value,
+      fromVersion: undone?.image?.tag?.value,
       toVersion: latestBackup.imageTag,
       status: 'success',
     });

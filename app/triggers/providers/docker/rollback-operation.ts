@@ -1,5 +1,6 @@
 import log from '../../../log/index.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
+import { getErrorMessage } from '../../../util/error.js';
 
 const rollbackOperationLog = log.child({ component: 'rollback-operation' });
 
@@ -9,6 +10,23 @@ interface RollbackOperationContainer {
   name: string;
   watcher: string;
   agent?: string;
+}
+
+/** Refresh the replacement through the same watcher path as a successful update. */
+export async function resyncAfterRollback<T extends RollbackOperationContainer>(
+  trigger: { getWatcher?: (container: T) => object },
+  container: T,
+): Promise<void> {
+  try {
+    const watcher = trigger.getWatcher?.(container) as
+      | { resyncRecreatedContainer?: (container: T) => Promise<void> }
+      | undefined;
+    await watcher?.resyncRecreatedContainer?.(container);
+  } catch (error: unknown) {
+    rollbackOperationLog.warn(
+      `Cannot refresh restored container ${container.name}: ${getErrorMessage(error)}`,
+    );
+  }
 }
 
 interface RollbackOperationDetails {

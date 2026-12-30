@@ -80,10 +80,11 @@ import { expect, test } from 'vitest';
 // diagnostics, and the incomplete mark in watch(). The label fallback lives in
 // swarm-service-labels.ts and the mark in watchers/watch-outcome.ts. Plus 10 for marking a
 // discovery-only scan as a subset and carrying the records a scan kept into the snapshot.
-test('Docker watcher implementation should stay under 1967 lines', () => {
+// Plus 3 for resyncRecreatedContainer, split out so a rollback refreshes the same way.
+test('Docker watcher implementation should stay under 1970 lines', () => {
   const currentFile = fileURLToPath(import.meta.url);
   const dockerPath = path.resolve(path.dirname(currentFile), 'Docker.ts');
   const lineCount = fs.readFileSync(dockerPath, 'utf8').split('\n').length;
 
-  expect(lineCount).toBeLessThanOrEqual(1967);
+  expect(lineCount).toBeLessThanOrEqual(1970);
 });

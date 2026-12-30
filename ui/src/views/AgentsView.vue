@@ -37,6 +37,7 @@ interface Agent {
   arch?: string;
   cpus?: number;
   memoryGb?: number;
+  hostMetricsUnavailable?: boolean;
   containers: { total: number; running: number; stopped: number };
   images?: number;
   lastSeen?: string;
@@ -159,6 +160,7 @@ async function fetchAgents() {
       arch: typeof a.arch === 'string' ? a.arch : undefined,
       cpus: Number.isFinite(a.cpus) ? Number(a.cpus) : undefined,
       memoryGb: Number.isFinite(a.memoryGb) ? Number(a.memoryGb) : undefined,
+      hostMetricsUnavailable: a.hostMetricsUnavailable,
       containers:
         a.containers &&
         Number.isFinite(a.containers.total) &&

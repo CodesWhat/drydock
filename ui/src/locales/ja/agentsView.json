@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "リソース",
+        "hostMetricsUnavailable": "このホストのメトリクスは取得できません。",
         "system": "システム",
         "containers": "コンテナ",
         "containerTotal": "合計",

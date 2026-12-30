@@ -10,6 +10,7 @@ import {
 } from '../../../model/container.js';
 import * as storeContainer from '../../../store/container.js';
 import { getErrorMessage } from '../../../util/error.js';
+import { refreshTagSuggestion } from '../../tag-suggestion-refresh.js';
 import { enrichContainerWithReleaseNotes } from './release-notes-enrichment.js';
 
 const UNKNOWN_CONTAINER_PROCESSING_ERROR = 'Unexpected container processing error';
@@ -318,8 +319,9 @@ async function runContainerWatch(
   delete containerWithResult.error;
   logContainer.debug('Start watching');
 
+  let comparison: ContainerResult | undefined;
   try {
-    const comparison = await findNewVersion(container, logContainer);
+    comparison = await findNewVersion(container, logContainer);
     containerWithResult.result = comparison;
     const lookupError = comparison?.lookupError;
     if (lookupError !== undefined) {
@@ -401,6 +403,7 @@ async function runContainerWatch(
     logContainer.warn(`Unable to record channel digest history (${getErrorMessage(error)})`);
   }
 
+  refreshTagSuggestion(containerWithResult.result, comparison);
   const containerReport = mapContainerToContainerReport(containerWithResult, watchStartedAtMs);
   await maybeEmitMaturityGateCleared(containerReport.container);
   await event.emitContainerReport(containerReport);

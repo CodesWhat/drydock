@@ -10,6 +10,7 @@ interface AgentDetailField {
 
 interface Agent {
   name: string;
+  hostMetricsUnavailable?: boolean;
   audiencePin?: { agentId: string; source: 'pin' | 'config' };
   authFailure?: { reason: string; message: string; at: string };
   containers: {
@@ -41,6 +42,10 @@ const { t } = useI18n();
       :auth-failure="props.agent.authFailure"
       @cleared="$emit('pin-cleared')"
     />
+
+    <p v-if="props.agent.hostMetricsUnavailable" class="text-2xs-plus dd-text-muted">
+      {{ t('agentsView.detail.overview.hostMetricsUnavailable') }}
+    </p>
 
     <div v-if="props.resourceFields.length > 0">
       <div class="text-2xs font-semibold uppercase tracking-wider mb-2 dd-text-muted">{{ t('agentsView.detail.overview.resources') }}</div>

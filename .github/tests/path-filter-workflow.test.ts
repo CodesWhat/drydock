@@ -54,7 +54,7 @@ test('runtime path filter covers both CI workflow entrypoints symmetrically', ()
   );
 });
 
-test.each(['.dockerignore', 'Dockerfile.dockerignore', 'docker/zlib-infback9.vex.json'])(
+test.each(['.dockerignore', 'Dockerfile.dockerignore', 'docker/busybox-httpd.vex.json'])(
   'a PR that only changes %s runs the runtime-gated image checks',
   (file) => {
     const filters = yaml.parse(readFileSync(runtimeFiltersPath, 'utf8')) as RuntimeFilterDefinition;

@@ -3,7 +3,12 @@ import * as auditStore from '../../../store/audit.js';
 import * as backupStore from '../../../store/backup.js';
 import { verifyContainerStillRunning } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
-import { type ContainerBackupScope, resolveRollbackImageReference } from '../../../util/backup.js';
+import {
+  buildRollbackImageReference,
+  type ContainerBackupScope,
+  requirePreviousRollbackImage,
+  resolveRollbackImageReference,
+} from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
 import type ContainerRuntimeConfigManager from './ContainerRuntimeConfigManager.js';
 import type { RuntimeConfigOptions } from './ContainerRuntimeConfigManager.js';
@@ -18,6 +23,7 @@ import { isContainerRecreating, onContainerRecreated } from './rollback-monitor-
 import {
   finishRollbackOperation,
   recordDependentFailures,
+  resyncAfterRollback,
   startRollbackOperation,
 } from './rollback-operation.js';
 import { getRollbackCandidateTarget, recordUpdateRollback } from './rollback-state.js';
@@ -57,6 +63,7 @@ interface TriggerInstanceLike {
   ): Promise<void>;
   /** Optional for the same reason as recreateSharedNamespaceDependents. */
   postStartLivenessGraceMs?: number;
+  getWatcher?(container: ContainerRef): object;
   getCurrentContainer(dockerApi: DockerApiLike, containerRef: ContainerRef): Promise<unknown>;
   inspectContainer(container: unknown, log: LoggerLike): Promise<unknown>;
   /**
@@ -72,6 +79,7 @@ interface TriggerInstanceLike {
     rollback: {
       dockerApi: DockerApiLike;
       image: string;
+      expectedImageId?: string;
       /** Called once nothing can refuse any more. Throwing leaves the container alone. */
       onStop?: () => void;
     },
@@ -162,7 +170,7 @@ interface MonitoredContainer {
   agent?: string;
   result?: { digest?: string; tag?: string };
   labels: Record<string, string>;
-  image: { registry: { name: string }; tag: { value: string } };
+  image: { id?: string; registry: { name: string }; tag: { value: string } };
   [field: string]: unknown;
 }
 
@@ -193,6 +201,7 @@ interface RollbackContext {
   backupImageDigest?: string;
   backupScope: ContainerBackupScope;
   mode: MonitorMode;
+  failedImageId: unknown;
   /** What the monitor saw that set the rollback off, for the notification. */
   failureReason: string;
   log: LoggerLike;
@@ -222,7 +231,7 @@ interface HealthPollContext {
   cleanup: () => void;
   /** Ends a monitor with nothing left to watch. */
   stop: () => void;
-  onUnhealthy: (failureReason: string) => Promise<void>;
+  onUnhealthy: (failureReason: string, inspection: unknown) => Promise<void>;
   mode: MonitorMode;
   baselineRestartCount: number;
   lastStartedAt?: number;
@@ -475,6 +484,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     backupImageDigest,
     backupScope,
     mode,
+    failedImageId,
     failureReason,
     log,
   } = context;
@@ -532,10 +542,18 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       backupImageDigest && !latestBackup.imageDigest
         ? { ...latestBackup, imageDigest: backupImageDigest }
         : latestBackup;
+    const expectedImageId = backupForResolution.imageDigest
+      ? undefined
+      : await requirePreviousRollbackImage(
+          dockerApi,
+          buildRollbackImageReference(backupForResolution),
+          monitoredContainer.image.id,
+          failedImageId,
+        );
     const backupImage = await resolveRollbackImageReference(
       triggerInstance,
       dockerApi,
-      containerRef,
+      { ...containerRef, image: { ...containerRef.image, id: failedImageId } },
       backupForResolution,
       log,
     );
@@ -554,6 +572,9 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     const putOffAfterPull = putOffForRecreate(context);
     if (putOffAfterPull) {
       return putOffAfterPull;
+    }
+    if (expectedImageId) {
+      await requirePreviousRollbackImage(dockerApi, backupImage, expectedImageId, failedImageId);
     }
 
     const currentContainer = await triggerInstance.getCurrentContainer(dockerApi, containerRef);
@@ -607,7 +628,12 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       currentContainerSpec,
       containerRef,
       log,
-      { dockerApi, image: backupImage, onStop },
+      {
+        dockerApi,
+        image: backupImage,
+        ...(expectedImageId === undefined ? {} : { expectedImageId }),
+        onStop,
+      },
     );
     // The container the monitor found is usually dead (liveness) and a spec
     // that says it isn't running makes both recreate paths leave the restored
@@ -661,6 +687,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       },
     );
     finishRollbackOperation(openOperation(), {});
+    void resyncAfterRollback(triggerInstance, containerRef);
     recordRollbackSuccess(containerName, backupImageTag, latestBackup.imageTag, mode);
     announce('rolled-back', failureReason);
     log.info(`Auto-rollback of container ${containerName} completed successfully`);
@@ -781,7 +808,7 @@ async function inspectLivenessAndHandle(context: HealthPollContext): Promise<voi
 
   log.warn(`Container ${containerName} ${failure} — initiating automatic rollback`);
   cleanup();
-  await onUnhealthy(`the container ${failure}`);
+  await onUnhealthy(`the container ${failure}`, inspection);
 }
 
 async function inspectHealthAndHandle(context: HealthPollContext): Promise<void> {
@@ -814,7 +841,7 @@ async function inspectHealthAndHandle(context: HealthPollContext): Promise<void>
 
   log.warn(`Container ${containerName} became unhealthy — initiating automatic rollback`);
   cleanup();
-  await onUnhealthy('the health check reported unhealthy');
+  await onUnhealthy('the health check reported unhealthy', inspection);
 }
 
 function createPollHandler(context: HealthPollContext): () => Promise<void> {
@@ -930,7 +957,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
     signal,
     cleanup,
     stop,
-    onUnhealthy: async (failureReason) => {
+    onUnhealthy: async (failureReason, inspection) => {
       let deferred: DeferredRollback | undefined;
       try {
         deferred = await performRollback({
@@ -948,6 +975,7 @@ export function startHealthMonitor(options: HealthMonitorOptions): AbortControll
           backupImageDigest,
           backupScope,
           mode,
+          failedImageId: asUnknownRecord(inspection)?.Image,
           failureReason,
           log,
         });

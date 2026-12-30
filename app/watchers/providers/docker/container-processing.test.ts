@@ -1,4 +1,5 @@
 import { validate } from '../../../model/container.js';
+import { suggest } from '../../../tag/suggest.js';
 import { createContainerFixture } from '../../../test/helpers.js';
 import { watchContainer } from './container-processing.js';
 import { findNewVersion } from './image-comparison.js';
@@ -351,6 +352,44 @@ describe('watchContainer digest lookup failure with unresolvable local anchors',
     expect(report.container.updateAvailable).toBe(false);
   });
 });
+
+test.each([['1.9.0'], [null]])(
+  'keeps the suggestion from a manual check (%j) when a poll writes later',
+  async (newer) => {
+    const pending = Promise.withResolvers<void>();
+    const comparing = Promise.withResolvers<void>();
+    channelObserverMocks.applyChannelMaturity.mockImplementationOnce(() => {
+      comparing.resolve();
+      return pending.promise;
+    });
+    registryMocks.getState.mockReturnValue({
+      registry: {
+        registry: {
+          getTags: vi.fn().mockResolvedValue(['1.3.0']),
+          match: () => true,
+          normalizeImage: (image) => image,
+        },
+      },
+    });
+    vi.mocked(suggest).mockReturnValueOnce('1.3.0').mockReturnValueOnce(newer);
+    const container = createValidatedContainer();
+    container.image.tag = { value: 'latest', semver: false };
+    const manual = createValidatedContainer({ image: structuredClone(container.image) });
+    const dependencies = createDependencies(findNewVersion);
+
+    const poll = watchContainer(container, dependencies);
+    await Promise.race([comparing.promise, poll]);
+    await watchContainer(manual, dependencies);
+    pending.resolve();
+
+    const report = await poll;
+    expect(report.container.result?.suggestedTag).toBe(newer ?? undefined);
+    expect(dependencies.mapContainerToContainerReport).toHaveBeenLastCalledWith(
+      report.container,
+      expect.any(Number),
+    );
+  },
+);
 
 describe('watchContainer stale scan gating (DR-72)', () => {
   test('skips the store write and report emission when isScanStale reports the scan is stale', async () => {

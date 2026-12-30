@@ -239,27 +239,35 @@ class BaseRegistry<
     image: ContainerImage,
     options?: RegistryLookupOptions,
   ): Promise<string[]> {
-    if (!this.digestCachePollCycleActive || options?.usePollCycleCache === false) {
+    if (!this.digestCachePollCycleActive) {
       return options ? super.getTags(image, options) : super.getTags(image);
     }
 
     const cacheKey = this.buildTagListCacheKey(image);
-    const cachedTags = this.tagListCache.get(cacheKey);
-    if (cachedTags) {
-      return [...cachedTags];
-    }
+    if (options?.usePollCycleCache === false) {
+      // The fresh read supersedes both completed and in-flight poll listings.
+      this.tagListCache.delete(cacheKey);
+    } else {
+      const cachedTags = this.tagListCache.get(cacheKey);
+      if (cachedTags) {
+        return [...cachedTags];
+      }
 
-    const inFlightLookup = this.tagListCacheInFlight.get(cacheKey);
-    if (inFlightLookup) {
-      return [...(await inFlightLookup)];
+      const inFlightLookup = this.tagListCacheInFlight.get(cacheKey);
+      if (inFlightLookup) {
+        return [...(await inFlightLookup)];
+      }
     }
 
     const pollCycleGeneration = this.digestCachePollCycleGeneration;
-    const tagLookup = super.getTags(image).then((tags) => {
+    const lookup =
+      options?.usePollCycleCache === false ? super.getTags(image, options) : super.getTags(image);
+    const tagLookup = lookup.then((tags) => {
       const cachedCopy = [...tags];
       if (
         this.digestCachePollCycleActive &&
-        this.digestCachePollCycleGeneration === pollCycleGeneration
+        this.digestCachePollCycleGeneration === pollCycleGeneration &&
+        Object.is(this.tagListCacheInFlight.get(cacheKey), tagLookup)
       ) {
         this.tagListCache.set(cacheKey, cachedCopy);
       }

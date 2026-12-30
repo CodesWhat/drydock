@@ -2258,6 +2258,7 @@ class Docker<
     rollback?: {
       dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
       image: string;
+      expectedImageId?: string;
       /** Called once the checks pass, before anything is stopped or removed. */
       onStop?: () => void;
     },
@@ -2265,7 +2266,8 @@ class Docker<
     // Resolve provenance before removing the only running copy, then reuse it for recreation.
     let rollbackRuntimeConfig: RuntimeConfigOptions | undefined;
     if (rollback) {
-      const pinRollbackImage = !rollback.image.includes('@');
+      const pinRollbackImage =
+        rollback.expectedImageId !== undefined || !rollback.image.includes('@');
       rollbackRuntimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
         rollback.dockerApi,
         currentContainerSpec,
@@ -2273,6 +2275,14 @@ class Docker<
         logContainer,
         { pinTargetImage: pinRollbackImage },
       );
+      if (
+        rollback.expectedImageId &&
+        rollbackRuntimeConfig.targetImageId !== rollback.expectedImageId
+      ) {
+        throw new Error(
+          `Cannot roll back ${rollback.image}: the tag no longer points to the previous image`,
+        );
+      }
       if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
         throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
       }

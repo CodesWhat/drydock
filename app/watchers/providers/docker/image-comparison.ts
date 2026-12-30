@@ -22,7 +22,7 @@ import { suggest as suggestTag } from '../../../tag/suggest.js';
 import { computeUpdateCandidates } from '../../../tag/update-candidates.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { LruCache } from '../../../util/lru-cache.js';
-import { getTagSuggestionGeneration } from '../../tag-suggestion-refresh.js';
+import { getTagSuggestionGeneration, trackTagSuggestion } from '../../tag-suggestion-refresh.js';
 import { getImageForRegistryLookup } from './docker-helpers.js';
 import { ddTagSuggest } from './label.js';
 import {
@@ -540,7 +540,7 @@ function writeSuggestion(
 ): string | null {
   const current = cache.get(key);
   if (current && current.sequence > entry.sequence) {
-    return current.expires > Date.now() ? current.value : entry.value;
+    return current.value;
   }
   // A later lookup that failed may have marked the entry with a newer generation.
   const generation = Math.max(entry.generation, current?.generation ?? entry.generation);
@@ -586,6 +586,16 @@ async function loadComparisonTags(
       generation,
       sequence,
     });
+  // A newer check can finish while the caller is still looking up digests or dates.
+  const comparisonTags = (tags: string[] | undefined, fallback: string | null) => ({
+    tags,
+    readSuggestion: () => {
+      const current = usesSuggestionCache ? getSuggestionCache(provider).get(key) : undefined;
+      return current && (current.sequence > sequence || current.expires > Date.now())
+        ? current.value
+        : fallback;
+    },
+  });
   const decisionNeedsTags =
     policy.collectMaturity ||
     Boolean(container.includeTags) ||
@@ -605,32 +615,32 @@ async function loadComparisonTags(
       const suggestion = usesSuggestionCache
         ? keepCachedSuggestion(getSuggestionCache(provider), key, generation)
         : null;
-      return { tags: undefined, suggestion };
+      return comparisonTags(undefined, suggestion);
     }
     const listed = suggestionDisabled ? null : suggestTag(container, tags, logger);
     const suggestion = usesSuggestionCache ? rememberSuggestion(listed) : listed;
-    return { tags, suggestion };
+    return comparisonTags(tags, suggestion);
   }
 
   // Only the badge needs a list on a digest-only latest watch. Never reuse it for update decisions.
   if (!usesSuggestionCache) {
-    return { tags: undefined, suggestion: null };
+    return comparisonTags(undefined, null);
   }
   const cache = getSuggestionCache(provider);
   const cached = cache.get(key);
   const unexpired = cached && cached.expires > Date.now() ? cached : undefined;
   if (unexpired?.generation === generation) {
-    return { tags: undefined, suggestion: unexpired.value };
+    return comparisonTags(undefined, unexpired.value);
   }
   let tags: string[];
   try {
     tags = await provider.getTags(image, options);
   } catch (error) {
     logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
-    return { tags: undefined, suggestion: keepCachedSuggestion(cache, key, generation) };
+    return comparisonTags(undefined, keepCachedSuggestion(cache, key, generation));
   }
   const suggestion = rememberSuggestion(suggestTag(container, tags, logger));
-  return { tags, suggestion };
+  return comparisonTags(tags, suggestion);
 }
 
 export async function findNewVersion(
@@ -734,7 +744,7 @@ export async function findNewVersion(
 
   const collectMaturity =
     options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container);
-  const { tags: availableTags, suggestion: suggestedTag } = await loadComparisonTags(
+  const comparisonTags = await loadComparisonTags(
     container,
     registryProvider,
     lookupOptions,
@@ -742,6 +752,7 @@ export async function findNewVersion(
     { pinInfoEnabled, collectMaturity },
   );
 
+  const { tags: availableTags } = comparisonTags;
   const tags = availableTags ?? [];
   const {
     tags: tagsCandidates,
@@ -759,10 +770,6 @@ export async function findNewVersion(
   // affect result.tag/updateAvailable/updateKind or trigger dispatch.
   if (insight) {
     result.updateInsight = insight;
-  }
-
-  if (suggestedTag !== null) {
-    result.suggestedTag = suggestedTag;
   }
 
   // The first one in the array is the highest. Record this before the digest
@@ -882,6 +889,8 @@ export async function findNewVersion(
       logContainer.warn(`Remote publish date lookup failed (${getErrorMessage(error)})`);
     }
   }
+
+  trackTagSuggestion(result, comparisonTags.readSuggestion);
 
   return result;
 }

@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Zasoby",
+        "hostMetricsUnavailable": "Metryki systemowe są niedostępne na tym hoście.",
         "system": "Systemu",
         "containers": "Kontenery",
         "containerTotal": "Razem",

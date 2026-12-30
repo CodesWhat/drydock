@@ -517,7 +517,6 @@ describe('OpenAPI document', () => {
     const collectionPaths = [
       '/api/v1/containers/{id}/backups',
       '/api/v1/containers/{id}/update-operations',
-      '/api/v1/agents',
       '/api/v1/notifications',
     ] as const;
 
@@ -526,6 +525,18 @@ describe('OpenAPI document', () => {
         openApiDocument.paths[path]?.get?.responses?.['200']?.content?.['application/json']?.schema;
       expect(schema).toEqual({ $ref: '#/components/schemas/CollectionResult' });
     }
+  });
+
+  test('documents the optional host metrics flag on listed agents', () => {
+    const schema =
+      openApiDocument.paths['/api/v1/agents']?.get?.responses?.['200']?.content?.[
+        'application/json'
+      ]?.schema;
+    expect(schema).toMatchObject({
+      properties: {
+        data: { items: { properties: { hostMetricsUnavailable: { type: 'boolean' } } } },
+      },
+    });
   });
 
   // GET /containers/{id}/triggers uses a dedicated { data, total } envelope (same shape as

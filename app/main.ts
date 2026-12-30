@@ -28,6 +28,7 @@ import {
   recoverQueuedOperationsOnStartup,
 } from './updates/recovery.js';
 import { getErrorMessage } from './util/error.js';
+import { exitAfterLog } from './util/exit-after-log.js';
 
 // Configure DNS result ordering (DD_DNS_MODE, default: ipv4first).
 // Defaults to IPv4-first to work around musl libc (Alpine) resolver issues
@@ -68,7 +69,7 @@ if (commandExitCode !== null) {
     for (const error of configurationValidation.errors) {
       log.error(`Invalid configuration at ${error.path} (${error.envKey}): ${error.message}`);
     }
-    process.exit(1);
+    await exitAfterLog(1);
   }
 
   // Auto-reload on file change, opt-in behind DD_CONFIG_WATCH (default
@@ -90,7 +91,7 @@ if (commandExitCode !== null) {
   } catch (error: unknown) {
     if (error instanceof StoreSchemaTooNewError || error instanceof StoreSnapshotError) {
       log.error(error.message);
-      process.exit(1);
+      await exitAfterLog(1);
     }
     throw error;
   }
@@ -126,7 +127,7 @@ if (commandExitCode !== null) {
       initGpuMonitoring();
     } catch (error: unknown) {
       log.error(getErrorMessage(error));
-      process.exit(1);
+      await exitAfterLog(1);
     }
 
     // Init api
