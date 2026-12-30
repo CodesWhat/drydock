@@ -25,7 +25,7 @@ Grype is the recommended scanner. The image ships no scanner binaries, so with t
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -96,7 +96,7 @@ Each worker runs with a read-only root filesystem, all Linux capabilities droppe
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_AVAILABILITY_POLICY=block
@@ -131,7 +131,7 @@ If Docker refuses to create or attach the worker (for example a socket proxy tha
 2. `DD_SECURITY_BACKEND=remote` with `DD_SECURITY_TRIVY_SERVER`.
 3. A Trivy binary you mount yourself, set with `DD_SECURITY_TRIVY_COMMAND`.
 
-A proxy in front of the Docker API must also allow long-lived attach connections. The worker stays attached for the whole scan, which can run several minutes with no traffic, and a proxy idle timeout (HAProxy `timeout client` and `timeout server`, for example) can cut it. Drydock reads the worker's output from the container logs after it exits, so a cut connection is normally harmless, but the proxy must also allow the logs endpoint. Raise the proxy timeouts if scans report incomplete scanner output or a closed attach stream.
+A proxy in front of the Docker API must also allow long-lived attach connections. The worker stays attached for the whole scan, which can run several minutes with no traffic, and a proxy idle timeout (HAProxy `timeout client` and `timeout server`, for example) can cut it. Drydock reads the worker's output from the container logs after it exits, so a cut connection is normally harmless, but the proxy must also allow the logs endpoint. If the Docker log driver splits long lines, as on Synology DSM, Drydock uses the attached output instead. Raise the proxy timeouts if scans report incomplete scanner output or a closed attach stream.
 
 ### Mounted binary (local CLI)
 
@@ -142,7 +142,7 @@ Use this when you supply a `trivy` binary inside the Drydock container.
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=trivy
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -167,7 +167,7 @@ services:
     command: server --listen 0.0.0.0:4954
 
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     depends_on:
       - trivy
     environment:
@@ -193,7 +193,7 @@ Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blockin
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=NONE
@@ -318,7 +318,7 @@ Docker copies an image's `LABEL` instructions into every container created from 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -352,7 +352,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -367,7 +367,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -394,7 +394,7 @@ When enabled, Trivy or Syft generates Software Bill of Materials (SBOM) document
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SBOM_ENABLED=true
@@ -430,7 +430,7 @@ Transient scanner failures (daemon timeout, registry outage) no longer overwrite
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SCAN_CRON=0 3 * * *   # every day at 3 AM
@@ -573,7 +573,7 @@ Digest templates use the same safe `${…}` interpolation as every other trigger
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.1
+    image: codeswhat/drydock:1.10.0-rc.2
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH

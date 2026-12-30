@@ -401,7 +401,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.10.0-rc.1",
+    version: "v1.10.0-rc.2",
     title: "Workload tools (RC, testing only)",
     status: "next",
     dotColor:

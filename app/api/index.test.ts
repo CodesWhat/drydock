@@ -706,13 +706,9 @@ describe('API Index', () => {
     ]);
   });
 
-  test('should track unversioned /api/* alias usage keyed by the bounded route pattern, not the raw path', async () => {
-    // recordLegacyInput('api', <key>) MUST use a bounded route *template*
-    // (e.g. '/api/containers/:id/stats'), never the raw request path — every
-    // dynamic route beneath the alias embeds a live identifier (container
-    // id, operation id, agent name...), so keying by req.path would grow the
-    // legacy-input map/Prometheus series unboundedly, one entry per distinct
-    // id ever seen through the deprecated alias.
+  test('should record a removed-path hit under a bounded resource key, not the raw path', async () => {
+    // Removed paths embed live ids, so keying by req.path would grow the
+    // legacy-input map and its Prometheus series without bound.
     mockGetServerConfiguration.mockReturnValue({
       enabled: true,
       port: 3000,
@@ -733,20 +729,14 @@ describe('API Index', () => {
     expect(aliasTrackingCall).toBeDefined();
     const trackLegacyApiAliasUsage = aliasTrackingCall[1];
 
-    // Express sets req.route/req.baseUrl synchronously the instant a route
-    // matches, before the handler runs, and they persist for the life of the
-    // response — simulate that plus the 'finish' event the fix listens for.
     const finishHandlers = [];
     const res = {
+      statusCode: 410,
       on: vi.fn((event, cb) => {
         if (event === 'finish') finishHandlers.push(cb);
       }),
     };
-    const req = {
-      path: '/containers/abc123/stats',
-      baseUrl: '/api/containers',
-      route: { path: '/:id/stats' },
-    };
+    const req = { path: '/containers/abc123/stats', baseUrl: '/api' };
     const next = vi.fn();
     trackLegacyApiAliasUsage(req, res, next);
     expect(next).toHaveBeenCalled();
@@ -759,15 +749,11 @@ describe('API Index', () => {
     finishHandlers.forEach((cb) => cb());
 
     const summary = compatibility.getLegacyInputSummary();
-    expect(summary.api.keys).toContain('/api/containers/:id/stats via none');
-    expect(summary.api.keys).not.toContain('/containers/abc123/stats');
-    expect(summary.api.total).toBeGreaterThanOrEqual(1);
+    expect(summary.api.keys).toContain('/api/containers/* via none');
+    expect(summary.api.total).toBe(1);
   });
 
-  test('should record a bounded "unmatched" key when the response finishes without ever reaching a matched route', async () => {
-    // e.g. blocked by auth/rate-limit/CSRF middleware before any Route layer
-    // matched — req.route is never set in that case. Must still fall back to
-    // a fixed, bounded key rather than the raw (unbounded) path.
+  test('should record a bounded "unmatched" key when a removed path is answered with 410', async () => {
     mockGetServerConfiguration.mockReturnValue({
       enabled: true,
       port: 3000,
@@ -788,6 +774,7 @@ describe('API Index', () => {
 
     const finishHandlers = [];
     const res = {
+      statusCode: 410,
       on: vi.fn((event, cb) => {
         if (event === 'finish') finishHandlers.push(cb);
       }),
@@ -804,7 +791,7 @@ describe('API Index', () => {
     expect(summary.api.lastSeen?.['/api/containers/* via none']).toEqual(expect.any(String));
   });
 
-  test('should log the caller once per resource and client for unmatched removed-alias hits', async () => {
+  test('should log the caller once per resource and client for removed-alias hits', async () => {
     mockGetServerConfiguration.mockReturnValue({
       enabled: true,
       port: 3000,
@@ -823,6 +810,7 @@ describe('API Index', () => {
 
     const finishHandlers = [];
     const res = {
+      statusCode: 410,
       on: vi.fn((event, cb) => {
         if (event === 'finish') finishHandlers.push(cb);
       }),
@@ -952,13 +940,7 @@ describe('API Index', () => {
     expect(wudCardCompatRouter.init).toHaveBeenCalledWith(versionedApiRouter);
   });
 
-  test('should still record legacy-alias usage for whitelisted wud-card requests when DD_COMPAT_WUDCARD is enabled', async () => {
-    // Requirement: the tracking middleware, mounted before the compat
-    // router, must still fire for requests the compat router will go on to
-    // answer itself (it registers its res.on('finish') listener and calls
-    // next() unconditionally, before the compat router ever sees the
-    // request) — those requests must not silently escape the legacy-input
-    // counter just because they're wud-card-whitelisted.
+  test('real Express: with DD_COMPAT_WUDCARD on, only requests answered with 410 count as legacy-alias usage', async () => {
     mockGetServerConfiguration.mockReturnValue({
       enabled: true,
       port: 3000,
@@ -972,29 +954,70 @@ describe('API Index', () => {
     const compatibility = await import('../prometheus/compatibility.js');
     await indexRouter.init();
 
-    const apiCallsInOrder = mockApp.use.mock.calls.filter((call) => call[0] === '/api');
-    const trackLegacyApiAliasUsage = apiCallsInOrder[0][1];
-    expect(typeof trackLegacyApiAliasUsage).toBe('function');
+    const apiFunctionCalls = mockApp.use.mock.calls.filter(
+      (call) => call[0] === '/api' && typeof call[1] === 'function',
+    );
+    const tracking = apiFunctionCalls[0][1];
+    const tombstone = apiFunctionCalls[apiFunctionCalls.length - 1][1];
 
-    const finishHandlers = [];
-    const res = {
-      on: vi.fn((event, cb) => {
-        if (event === 'finish') finishHandlers.push(cb);
-      }),
+    const realExpress = (await vi.importActual('express')) as typeof import('express');
+    const { createWudCardCompatMiddleware } = (await vi.importActual(
+      './compat/wudcard.js',
+    )) as typeof import('./compat/wudcard.js');
+    const v1Router = realExpress.Router();
+    v1Router.use((req, res, next) => {
+      if (req.headers.authorization !== 'Basic ok') {
+        res.status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+      next();
+    });
+    v1Router.get('/containers', (_req, res) => {
+      res.json({ data: [{ id: 'c1' }], total: 1 });
+    });
+
+    // Registered before the tracker, so its 'finish' listener has run too by
+    // the time the awaiting test resumes.
+    const finished: Promise<void>[] = [];
+    const app = realExpress.default();
+    app.use((_req, res, next) => {
+      finished.push(new Promise((resolve) => res.on('finish', () => resolve())));
+      next();
+    });
+    app.use('/api', tracking);
+    app.use('/api', createWudCardCompatMiddleware(v1Router));
+    app.use('/api', tombstone);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const address = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const request = async (path: string, headers: Record<string, string> = {}) => {
+      const res = await fetch(`${baseUrl}${path}`, { headers });
+      const body = await res.json();
+      await Promise.all(finished);
+      return { status: res.status, body };
     };
-    const req = {
-      path: '/containers',
-      baseUrl: '/api/containers',
-      route: { path: '/' },
-    };
-    const next = vi.fn();
-    trackLegacyApiAliasUsage(req, res, next);
-    expect(next).toHaveBeenCalled();
 
-    finishHandlers.forEach((cb) => cb());
+    try {
+      const served = await request('/api/containers', { authorization: 'Basic ok' });
+      expect(served).toEqual({ status: 200, body: [{ id: 'c1' }] });
+      expect(compatibility.getLegacyInputSummary().api.total).toBe(0);
 
-    const summary = compatibility.getLegacyInputSummary();
-    expect(summary.api.keys).toContain('/api/containers/ via none');
+      const refused = await request('/api/containers');
+      expect(refused.status).toBe(401);
+      expect(compatibility.getLegacyInputSummary().api.total).toBe(0);
+
+      const removed = await request('/api/settings', { authorization: 'Basic ok' });
+      expect(removed.status).toBe(410);
+      expect(compatibility.getLegacyInputSummary().api.total).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
   });
 
   test('real Express /api/v1 isolation: a fully-handled /api/v1 request never reaches a router mounted at /api afterward', async () => {

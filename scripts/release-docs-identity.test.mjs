@@ -3,12 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 
-const RC_VERSION = '1.10.0-rc.1';
-const BUILD_CANDIDATE = '1.10.0-rc.1';
+const RC_VERSION = '1.10.0-rc.2';
+const BUILD_CANDIDATE = '1.10.0-rc.2';
 const STABLE_VERSION = '1.9.0';
-const PREV_RC_VERSION = '1.9.0';
-const RC_DATE = '2026-12-29';
-const RC_DISPLAY_DATE = 'December 29, 2026';
+const PREV_RC_VERSION = '1.10.0-rc.1';
+const RC_DATE = '2026-12-30';
+const RC_DISPLAY_DATE = 'December 30, 2026';
 const DOC_ROOTS = [
   'content/docs/current',
   'content/docs/v1.7',
@@ -25,7 +25,7 @@ test('the current self-tracking example stays on the v1.10 release-candidate tra
   const includePattern = selfTracking.match(/dd\.tag\.include=([^'\n]+)/u)?.[1];
   assert.ok(includePattern, 'self-tracking must declare its candidate filter');
   const filter = new RegExp(includePattern.replaceAll('$$', '$'), 'u');
-  for (const candidate of [RC_VERSION, '1.10.0-rc.2', '1.10.0-rc.10']) {
+  for (const candidate of [RC_VERSION, '1.10.0-rc.3', '1.10.0-rc.10']) {
     assert.ok(filter.test(candidate), `self-tracking must accept ${candidate}`);
   }
   for (const candidate of ['latest', '1.6.1', '1.7.0-rc.24', '1.8.0-rc.15', '1.9.0', '1.10.0']) {
@@ -495,7 +495,7 @@ test('current and archived registry and trigger examples remain operational', ()
     assert.doesNotMatch(logApi, /"component": "(?:registry:hub|api:websocket)"/u);
     assert.match(
       triggers,
-      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.10\.0-rc\.1|:v1\.5\.2)?$/mu,
+      /^ {2}-e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=[^'\n]+' \\\n {2}codeswhat\/drydock(?::1\.10\.0-rc\.2|:v1\.5\.2)?$/mu,
     );
     assert.doesNotMatch(triggers, /^ {2}\.\.\.$/mu);
   }
