@@ -151,9 +151,13 @@ services:
       - "3000:3000"            # must be reachable from the controller
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - drydock-agent-store:/store
     environment:
       - DD_AGENT_SECRET=pick-a-long-random-string
       - DD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
+
+volumes:
+  drydock-agent-store:
 ```
 
 **Controller**: point at the agent's host with the **same** secret:
@@ -178,6 +182,8 @@ This example talks to the agent over plain HTTP, so it sets `DD_AGENT_ALLOW_INSE
 ## Agent Configuration
 
 To run drydock in Agent mode, start the application with the `--agent` command line flag.
+
+The agent keeps its update records in `/store` so it can finish or undo an update interrupted by a restart. Restarting the same container keeps those records even without a volume. If you recreate the container without reattaching its volume, the records are lost and the agent can't recover the interrupted update. Give each agent its own volume and never share the controller's volume with an agent. The user running the agent must be able to write to `/store`.
 
 <Callout type="info">An agent reads its own [config file](/docs/configuration/config-file) from its own `/config/drydock.yml`, using the same shape and the same sections (`watcher.*`, `action.*`, `notification.*`, `registry.*`, `server.*`) it already accepts as environment variables. `DD_AGENT_SECRET` is not one of them: the file loader rejects it, so each agent still needs its secret from the environment (or `DD_AGENT_SECRET_FILE`). The controller does not push configuration to an agent in v1.8, so each side's file (or environment) is its own.</Callout>
 
@@ -236,6 +242,8 @@ services:
         condition: service_healthy
     ports:
       - "3000:3000"
+    volumes:
+      - drydock-proxy-agent-store:/store
     environment:
       # Shared secret (must match controller's DD_AGENT_{name}_SECRET)
       - DD_AGENT_SECRET=mysecretkey
@@ -244,6 +252,9 @@ services:
       - DD_WATCHER_LOCAL_PORT=2375
       # Docker trigger: allows updating containers from UI/API
       - DD_ACTION_DOCKER_LOCAL_PRUNE=true
+
+volumes:
+  drydock-proxy-agent-store:
 ```
 
 ## Controller Configuration
@@ -464,6 +475,8 @@ services:
         condition: service_healthy
     ports:
       - "3000:3000"
+    volumes:
+      - drydock-remote-agent-store:/store
     environment:
       # Must match controller's DD_AGENT_REMOTE1_SECRET
       - DD_AGENT_SECRET=mysecretkey
@@ -472,6 +485,9 @@ services:
       - DD_WATCHER_LOCAL_PORT=2375
       # Docker trigger: required to update containers via UI/API
       - DD_ACTION_DOCKER_LOCAL_PRUNE=true
+
+volumes:
+  drydock-remote-agent-store:
 ```
 
 <Callout type="warn">**Do not configure notification triggers (Slack, SMTP, etc.) or Portainer triggers on agents.** Only `docker` and `dockercompose` triggers are supported in traditional agent mode. Portainer requires the controller's local Docker watcher and a local Compose identity. Notification triggers must be configured on the controller.</Callout>
@@ -499,6 +515,7 @@ services:
       - "3000:3000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - drydock-tls-agent-store:/store
       # Must be signed by the agent-ca.pem the controller mounts below, and valid for 192.168.1.50 (the host the controller dials)
       - ./certs/agent.pem:/certs/agent.pem:ro
       - ./certs/agent-key.pem:/certs/agent-key.pem:ro
@@ -511,6 +528,9 @@ services:
       - DD_REGISTRY_GITEA_PRIVATE_URL=https://git.example.com
       - DD_REGISTRY_GITEA_PRIVATE_LOGIN=john
       - DD_REGISTRY_GITEA_PRIVATE_PASSWORD=doe
+
+volumes:
+  drydock-tls-agent-store:
 ```
 
 **Controller**: needs the same registry so the container's registry link resolves:
