@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { ContainerInfo, ImageInfo } from 'dockerode';
+import { getAgent } from '../../../agent/manager.js';
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
@@ -79,6 +80,7 @@ import ContainerUpdateExecutor, {
 } from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
 import {
+  captureInlineConfigsFromLabels,
   type InlineConfigSnapshot,
   mayHaveInlineConfigs,
   restoreInlineConfigs,
@@ -90,6 +92,7 @@ import {
 } from './created-container-candidate.js';
 import { assertDispatchedDigest } from './dispatched-digest.js';
 import {
+  DOCKER_CLEANUP_TIMEOUT_MS,
   HealthGateUnansweredError,
   isDockerReadTimeout,
   readWithDeadline,
@@ -119,6 +122,12 @@ import {
   markContainerRecreating,
   notifyContainerRecreated,
 } from './rollback-monitor-registry.js';
+import {
+  finishRollbackOperation,
+  NativeRollbackRecoveryDeferredError,
+  resyncAfterRollback,
+  startRollbackOperation,
+} from './rollback-operation.js';
 import {
   clearUpdateRollback,
   getRollbackCandidateTarget,
@@ -200,6 +209,19 @@ export interface DockerTriggerConfiguration extends TriggerConfiguration {
 }
 
 export type DockerContainerHandle = Awaited<ReturnType<ContainerUpdateExecutor['createContainer']>>;
+
+export interface NativeRollbackOptions {
+  dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
+  image: string;
+  expectedImageId?: string;
+  shouldRun: boolean;
+  fromVersion?: string;
+  toVersion?: string;
+  reason: string;
+  gate?: ReturnType<typeof getRollbackCandidateTarget>;
+  sharerRecord?: SharerRecord;
+  onStop: () => void;
+}
 
 type ContainerFullNameReference = {
   name: string;
@@ -879,6 +901,7 @@ class Docker<
     this.containerUpdateExecutor = new ContainerUpdateExecutor({
       getConfiguration: () => this.configuration,
       getTriggerId: () => this.getId(),
+      resyncRecoveredRollback: (container) => resyncAfterRollback(this, container),
       ...pickOrchestratorCallbacks(this, CONTAINER_UPDATE_ORCHESTRATOR_METHODS),
       getCloneRuntimeConfigOptions,
       buildRuntimeConfigCompatibilityError,
@@ -915,6 +938,13 @@ class Docker<
         setTimeout(async () => {
           try {
             const persistedOperation = updateOperationStore.getOperationById(operationId);
+            if (
+              persistedOperation?.rollbackRecovery &&
+              persistedOperation.agent &&
+              !getAgent(persistedOperation.agent)?.isConnected
+            ) {
+              return; // The agent handshake retries the rollback when the proxy is ready.
+            }
             const operationContainerId = persistedOperation?.containerId;
             // An agent retries against its saved watcher and original name, even if
             // the watcher has since populated the inventory with a replacement.
@@ -2263,29 +2293,13 @@ class Docker<
       onStop?: () => void;
     },
   ): Promise<RuntimeConfigOptions | undefined> {
-    // Resolve provenance before removing the only running copy, then reuse it for recreation.
     let rollbackRuntimeConfig: RuntimeConfigOptions | undefined;
     if (rollback) {
-      const pinRollbackImage =
-        rollback.expectedImageId !== undefined || !rollback.image.includes('@');
-      rollbackRuntimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
-        rollback.dockerApi,
+      rollbackRuntimeConfig = await this.getRollbackRuntimeConfig(
         currentContainerSpec,
-        rollback.image,
+        rollback,
         logContainer,
-        { pinTargetImage: pinRollbackImage },
       );
-      if (
-        rollback.expectedImageId &&
-        rollbackRuntimeConfig.targetImageId !== rollback.expectedImageId
-      ) {
-        throw new Error(
-          `Cannot roll back ${rollback.image}: the tag no longer points to the previous image`,
-        );
-      }
-      if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
-        throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
-      }
       // The container is removed before the create, so check what will be created now.
       assertVisibleCreateConfig(
         this.cloneContainer(
@@ -2313,6 +2327,143 @@ class Docker<
       await this.waitContainerRemoved(currentContainer, container.name, container.id, logContainer);
     }
     return rollbackRuntimeConfig;
+  }
+
+  private async getRollbackRuntimeConfig(
+    spec,
+    {
+      dockerApi,
+      image,
+      expectedImageId,
+    }: Pick<NativeRollbackOptions, 'dockerApi' | 'image' | 'expectedImageId'>,
+    logContainer,
+    pinTargetImage = expectedImageId !== undefined || !image.includes('@'),
+  ): Promise<RuntimeConfigOptions> {
+    const config = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+      dockerApi,
+      spec,
+      image,
+      logContainer,
+      { pinTargetImage },
+    );
+    if (expectedImageId && config.targetImageId !== expectedImageId) {
+      throw new Error(`Cannot roll back ${image}: the tag no longer points to the previous image`);
+    }
+    if (pinTargetImage && !config.targetImageId) {
+      throw new Error(`Cannot resolve a local image ID for rollback image ${image}`);
+    }
+    return config;
+  }
+
+  async rollbackNativeContainer(
+    currentContainer,
+    currentContainerSpec,
+    container,
+    logContainer,
+    options: NativeRollbackOptions,
+  ): Promise<string> {
+    const { dockerApi, image, shouldRun, onStop, gate, fromVersion, toVersion, reason } = options;
+    const oldName = container.name;
+    const runtime = await this.getRollbackRuntimeConfig(
+      currentContainerSpec,
+      options,
+      logContainer,
+      true,
+    );
+    const targetImage = runtime.targetImageId!;
+    const createSpec = this.cloneRollbackContainer(
+      currentContainerSpec,
+      image,
+      runtime,
+      image.includes('@') ? undefined : targetImage,
+    );
+    assertVisibleCreateConfig(createSpec, oldName);
+    const labels = currentContainerSpec.Config?.Labels;
+    const imageLabels =
+      !container.agent && mayHaveInlineConfigs(labels)
+        ? await this.inspectImageLabels(dockerApi, currentContainerSpec.Image, logContainer, true)
+        : undefined;
+    const inlineConfigs = container.agent
+      ? undefined
+      : await captureInlineConfigsFromLabels({
+          oldContainer: currentContainer,
+          labels,
+          imageLabels,
+          dockerApi: dockerApi as unknown as Parameters<
+            typeof captureInlineConfigsFromLabels
+          >[0]['dockerApi'],
+          log: logContainer,
+        });
+
+    const wasRunning = currentContainerSpec.State.Running;
+    const tempName = `${oldName}-old-${Date.now()}`;
+    const operationId = startRollbackOperation(
+      container,
+      { fromVersion, toVersion, reason, triggerName: this.getId() },
+      {
+        oldContainerId: currentContainerSpec.Id,
+        oldName,
+        tempName,
+        oldContainerWasRunning: wasRunning,
+        oldContainerStopped: false,
+        targetImage,
+        container,
+        rollbackRecovery: { shouldRun, gate },
+      },
+    );
+    if (!operationId || !updateOperationStore.getOperationById(operationId)) {
+      throw new Error(`Cannot record rollback recovery for ${oldName}`);
+    }
+    try {
+      onStop();
+      this.containerUpdateExecutor.postStartLivenessGraceMs = this.postStartLivenessGraceMs;
+      await this.containerUpdateExecutor.executeNativeRollback(
+        {
+          dockerApi: dockerApi as Parameters<
+            ContainerUpdateExecutor['executeNativeRollback']
+          >[0]['dockerApi'],
+          currentContainer,
+          currentContainerSpec,
+          oldName,
+          tempName,
+          wasRunning,
+          operationId,
+          createSpec,
+          targetImage,
+          shouldRun,
+          container,
+          sharerRecord: options.sharerRecord,
+          inlineConfigs,
+        },
+        logContainer,
+      );
+    } catch (error: unknown) {
+      if (error instanceof NativeRollbackRecoveryDeferredError) {
+        throw error;
+      }
+      if (updateOperationStore.getOperationById(operationId)?.phase === 'rollback-deferred') {
+        throw new NativeRollbackRecoveryDeferredError(oldName, error);
+      }
+      finishRollbackOperation(operationId, { error: getErrorMessage(error) });
+      throw error;
+    }
+    return operationId;
+  }
+
+  private cloneRollbackContainer(
+    spec,
+    image: string,
+    config: RuntimeConfigOptions,
+    imageId?: string,
+  ) {
+    const clone = this.cloneContainer(spec, imageId ?? image, config);
+    if (imageId) {
+      clone.Labels = {
+        ...(clone.Labels as Record<string, string> | undefined),
+        [ddRuntimeRollbackImage]: `${imageId} ${image}`,
+      };
+    }
+    return clone;
   }
 
   /**
@@ -2351,19 +2502,14 @@ class Docker<
         { tolerateReadTimeout: true },
       ));
     const rollbackImageId = rollbackRuntimeConfig?.targetImageId;
-    const containerToCreateInspect = this.cloneContainer(
+    const containerToCreateInspect = this.cloneRollbackContainer(
       currentContainerSpec,
-      rollbackImageId ?? newImage,
+      newImage,
       explicitEndpointMacAddresses
         ? { ...cloneRuntimeConfigOptions, explicitEndpointMacAddresses }
         : cloneRuntimeConfigOptions,
+      rollbackImageId,
     );
-    if (rollbackImageId) {
-      containerToCreateInspect.Labels = {
-        ...(containerToCreateInspect.Labels as Record<string, string> | undefined),
-        [ddRuntimeRollbackImage]: `${rollbackImageId} ${newImage}`,
-      };
-    }
 
     const newContainer = await this.createContainer(
       dockerApi,
@@ -2433,7 +2579,7 @@ class Docker<
   /**
    * Remove old images after a container update when pruning is enabled.
    */
-  async cleanupOldImages(dockerApi, registry, container, logContainer) {
+  async cleanupOldImages(dockerApi, registry, container, logContainer, operationId?: string) {
     if (!this.configuration.prune) return;
 
     // Don't prune images that are retained as backups — they're needed for rollback,
@@ -2459,9 +2605,14 @@ class Docker<
       }
       try {
         const oldImage = registry.getImageFullName(container.image, container.image.tag.value);
-        await this.removeImage(dockerApi, oldImage, logContainer);
+        await readWithDeadline(
+          this.removeImage(dockerApi, oldImage, logContainer),
+          `Removal of image ${oldImage}`,
+          DOCKER_CLEANUP_TIMEOUT_MS,
+        );
       } catch (e: unknown) {
         logContainer.warn(`Unable to remove previous tag image (${getErrorMessage(e)})`);
+        this.recordImageCleanupTimeout(operationId, e, logContainer);
       }
     } else if (container.updateKind.kind === 'digest' && container.image.digest.repo) {
       if (retainedDigests.has(container.image.digest.repo)) {
@@ -2472,9 +2623,26 @@ class Docker<
       }
       try {
         const oldImage = registry.getImageFullName(container.image, container.image.digest.repo);
-        await this.removeImage(dockerApi, oldImage, logContainer);
+        await readWithDeadline(
+          this.removeImage(dockerApi, oldImage, logContainer),
+          `Removal of image ${oldImage}`,
+          DOCKER_CLEANUP_TIMEOUT_MS,
+        );
       } catch (e: unknown) {
         logContainer.warn(`Unable to remove previous digest image (${getErrorMessage(e)})`);
+        this.recordImageCleanupTimeout(operationId, e, logContainer);
+      }
+    }
+  }
+
+  private recordImageCleanupTimeout(operationId: string | undefined, error: unknown, logContainer) {
+    if (operationId && isDockerReadTimeout(error)) {
+      try {
+        updateOperationStore.noteCommittedImageCleanupFailure(operationId, getErrorMessage(error));
+      } catch (error: unknown) {
+        logContainer.warn(
+          `Unable to record image cleanup on operation ${operationId} (${getErrorMessage(error)})`,
+        );
       }
     }
   }

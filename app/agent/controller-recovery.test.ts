@@ -19,6 +19,7 @@ import {
 import { runAcceptedContainerUpdates } from '../updates/request-update.js';
 import { AgentClient } from './AgentClient.js';
 import { toAgentOperationSummary } from './api/operation.js';
+import AgentTrigger from './components/AgentTrigger.js';
 
 vi.mock('axios');
 
@@ -703,6 +704,135 @@ describe('traditional agent operation recovery', () => {
     });
     expect(reconcile).toHaveBeenCalledTimes(1);
   });
+
+  test.each(['standard', 'edge'])(
+    'recovers a controller-proxied native rollback after the %s agent registers',
+    async (transport) => {
+      const nativeRollback = {
+        id: operationId,
+        kind: 'rollback',
+        status: 'in-progress',
+        phase: 'renamed',
+        container: web,
+        containerId: web.id,
+        containerName: web.name,
+        watcher: web.watcher,
+        agent: web.agent,
+        triggerName: 'remote.docker.update',
+        oldName: web.name,
+        tempName: 'web-old-1',
+        oldContainerId: web.id,
+        oldContainerWasRunning: false,
+        targetImage: 'sha256:backup',
+        rollbackRecovery: { shouldRun: false },
+      } as const;
+      operations.insertOperation(nativeRollback);
+      reopenController();
+
+      await expect(recoverInProgressOperationsOnStartup()).resolves.toEqual({
+        reconciled: 0,
+        abandoned: 0,
+      });
+      await vi.advanceTimersByTimeAsync(operations.getUpdateOperationActiveTtlMs() + 1);
+      expect(operations.listActiveOperations()).toEqual([
+        expect.objectContaining({ id: operationId }),
+      ]);
+      expect(row()).toMatchObject({ status: 'in-progress', phase: 'renamed' });
+
+      const unrelated = [
+        { ...nativeRollback, id: 'legacy', rollbackRecovery: undefined },
+        { ...nativeRollback, id: 'missing-watcher', watcher: undefined },
+        { ...nativeRollback, id: 'other-watcher', watcher: 'other' },
+        { ...nativeRollback, id: 'other-agent', agent: 'other' },
+      ];
+      for (const operation of unrelated) operations.insertOperation(operation);
+
+      let name: string = nativeRollback.tempName;
+      const rename = vi.fn(async ({ name: restoredName }: { name: string }) => {
+        name = restoredName;
+      });
+      const dockerApi = {
+        getContainer: vi.fn((id: string) => ({
+          inspect: async () => {
+            if (id !== name && id !== web.id) {
+              throw Object.assign(new Error('container not found'), { statusCode: 404 });
+            }
+            return { Id: web.id, Name: `/${name}`, State: { Running: false } };
+          },
+          rename,
+        })),
+      };
+      const watcher = {
+        type: 'docker',
+        name: web.watcher,
+        configuration: { transport: 'docker-api', execution: 'controller', events: 'portwing' },
+      };
+      const trigger = new AgentTrigger();
+      vi.spyOn(client, 'isPortwing', 'get').mockReturnValue(true);
+      vi.spyOn(registry, 'registerComponent').mockImplementation(async ({ kind }) => {
+        if (kind === 'trigger') {
+          await trigger.register('trigger', 'docker', 'update', watcher.configuration, web.agent);
+          vi.mocked(registry.getState).mockReturnValue({
+            trigger: { 'remote.docker.update': trigger },
+            watcher: { 'remote.docker.local': { dockerApi } },
+          } as never);
+        }
+        return trigger;
+      });
+      try {
+        if (transport === 'standard') {
+          get.mockImplementation(async (url) => ({
+            data: url.endsWith('/api/watchers') ? [watcher] : [],
+          }));
+          await client.handshake();
+        } else {
+          await client.handleComponentSync([watcher], [], () => true);
+        }
+
+        expect(rename).toHaveBeenCalledExactlyOnceWith({ name: web.name });
+        expect(row()).toMatchObject({
+          status: 'failed',
+          phase: 'rollback-failed',
+          lastError: 'Rollback interrupted; the prior container web was restored',
+        });
+        expect(read).not.toHaveBeenCalled();
+        for (const operation of unrelated) {
+          expect(operations.getOperationById(operation.id)?.status).toBe('in-progress');
+        }
+      } finally {
+        await trigger.deregister();
+      }
+    },
+  );
+
+  test.each([false, true])(
+    'leaves recovery to the next connection if edge registration loses ownership (throws: %s)',
+    async (registrationThrows) => {
+      const list = vi.spyOn(operations, 'listAgentOperations');
+      let ownsConnection = true;
+      const watcher = {
+        type: 'docker',
+        name: web.watcher,
+        configuration: { transport: 'docker-api', execution: 'controller', events: 'portwing' },
+      };
+      vi.spyOn(registry, 'registerComponent').mockImplementation(async ({ name }) => {
+        if (name === 'disconnect') {
+          ownsConnection = false;
+          if (registrationThrows) throw new Error('connection closed');
+        }
+        return {} as never;
+      });
+
+      await client.handleComponentSync(
+        [watcher],
+        [{ type: 'docker', name: 'disconnect', configuration: {} }],
+        () => ownsConnection,
+      );
+
+      expect(ownsConnection).toBe(false);
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
 
   test('continues queued work when an outstanding remote update has no dependent', async () => {
     ddEnvVars.DD_UPDATE_CROSS_HOST_ORDERING = 'true';

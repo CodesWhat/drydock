@@ -43,6 +43,7 @@ type RecoveryDockerTrigger = AcceptedContainerUpdateRequest['trigger'] & {
 };
 
 type RecoveryTriggerRegistry = Parameters<typeof findDockerTriggerForContainer>[0];
+type RecoveryOperation = ReturnType<typeof updateOperationStore.listAgentOperations>[number];
 
 /**
  * Thrown when a persisted in-progress operation can't be resolved before any
@@ -114,9 +115,7 @@ function isRecoveryDockerTrigger(
   );
 }
 
-function resolvePersistedOperationContainer(
-  operation: ReturnType<typeof updateOperationStore.listActiveOperations>[number],
-): Container | undefined {
+function resolvePersistedOperationContainer(operation: RecoveryOperation): Container | undefined {
   const originalContainer = operation.containerId
     ? (containerStore.getContainer(operation.containerId) as Container | undefined)
     : undefined;
@@ -143,11 +142,14 @@ function findAgentRecoveryTrigger(container: Container, triggerId: string | unde
 }
 
 async function reconcileStartupOperation(
-  operation: ReturnType<typeof updateOperationStore.listActiveOperations>[number],
+  operation: RecoveryOperation,
   recoveryLog: Parameters<RecoveryDockerTrigger['reconcileInProgressContainerUpdateOperation']>[2],
   agent: boolean,
 ): Promise<boolean> {
-  const container = agent ? operation.container : resolvePersistedOperationContainer(operation);
+  const container =
+    agent || operation.rollbackRecovery
+      ? operation.container
+      : resolvePersistedOperationContainer(operation);
   if (!container) {
     throw new RecoveryUnresolvedOperationError(
       `container ${operation.containerId || operation.containerName} not found in store or persisted operation`,
@@ -219,18 +221,42 @@ export async function recoverInProgressOperationsOnStartup({
       !operation.agentOperationId &&
       (!agent || operation.recoveredAt !== undefined) &&
       operation.kind !== 'self-update' &&
-      // A rollback has no update to finish. One interrupted by a restart is
-      // left to the active-operation TTL sweep, which expires it quietly.
-      operation.kind !== 'rollback',
+      // Controller-proxied rollbacks wait for their agent's components to register.
+      (operation.kind !== 'rollback' ||
+        (operation.rollbackRecovery !== undefined && operation.agent === undefined)),
   );
-  if (inProgress.length === 0) {
+  return recoverInProgressOperations(inProgress, agent);
+}
+
+export async function recoverAgentNativeRollbacks(
+  agentName: string,
+  dockerWatchers: ReadonlySet<string>,
+): Promise<void> {
+  const operations = updateOperationStore
+    .listAgentOperations(agentName)
+    .filter(
+      (operation) =>
+        operation.kind === 'rollback' &&
+        operation.rollbackRecovery !== undefined &&
+        operation.status === 'in-progress' &&
+        operation.watcher !== undefined &&
+        dockerWatchers.has(operation.watcher),
+    );
+  await recoverInProgressOperations(operations, false);
+}
+
+async function recoverInProgressOperations(
+  operations: RecoveryOperation[],
+  agent: boolean,
+): Promise<InProgressRecoveryResult> {
+  if (operations.length === 0) {
     return { reconciled: 0, abandoned: 0 };
   }
 
   const recoveryLog = log.child({ component: 'updates.recovery' });
   let reconciled = 0;
   let abandoned = 0;
-  for (const operation of inProgress) {
+  for (const operation of operations) {
     try {
       if (await reconcileStartupOperation(operation, recoveryLog, agent)) {
         reconciled++;

@@ -17,6 +17,7 @@ import {
   getCreatedContainerCandidate,
   isComposeRollbackFailed,
 } from './created-container-candidate.js';
+import type { NativeRollbackOptions } from './Docker.js';
 import { readWithDeadline } from './docker-read-deadline.js';
 import { announceRollbackOutcome } from './rollback-events.js';
 import { isContainerRecreating, onContainerRecreated } from './rollback-monitor-registry.js';
@@ -55,6 +56,14 @@ interface DockerApiLike
 }
 
 interface TriggerInstanceLike {
+  type?: string;
+  rollbackNativeContainer?(
+    container: unknown,
+    spec: unknown,
+    containerRef: ContainerRef,
+    log: LoggerLike,
+    options: NativeRollbackOptions,
+  ): Promise<string>;
   pullRollbackImage(
     dockerApi: DockerApiLike,
     rollbackImage: string,
@@ -607,14 +616,16 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       return deferred;
     }
     const rollbackReason = mode === 'liveness' ? 'liveness-failure' : 'health-check-failure';
-    openOperation = () => {
-      operationId ??= startRollbackOperation(containerRef, {
-        fromVersion: backupImageTag,
-        toVersion: latestBackup.imageTag,
-        reason: rollbackReason,
-      });
-      return operationId;
+    const operation = {
+      fromVersion: backupImageTag,
+      toVersion: latestBackup.imageTag,
+      reason: rollbackReason,
     };
+    const gate = getRollbackCandidateTarget(
+      monitoredContainer,
+      backupImageTag,
+      (currentContainerSpec as { Config?: { Image?: string } }).Config?.Image,
+    );
     // The trigger still reads what it recreates from, and a recreate can begin
     // meanwhile. Opened just before the container is stopped: state alerts hold off
     // while an operation covers the container, so Drydock's own stop isn't reported.
@@ -623,43 +634,64 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       openOperation?.();
       stopStarted = true;
     };
-    const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
-      currentContainer,
-      currentContainerSpec,
-      containerRef,
-      log,
-      {
+    if (
+      triggerInstance.type === 'docker' &&
+      triggerInstance.rollbackNativeContainer &&
+      (currentContainerSpec as { HostConfig?: { AutoRemove?: boolean } }).HostConfig?.AutoRemove !==
+        true
+    ) {
+      operationId = await triggerInstance.rollbackNativeContainer(
+        currentContainer,
+        currentContainerSpec,
+        containerRef,
+        log,
+        {
+          ...operation,
+          dockerApi,
+          image: backupImage,
+          expectedImageId,
+          shouldRun: wasRunning,
+          gate,
+          sharerRecord,
+          onStop,
+        },
+      );
+    } else {
+      openOperation = () => {
+        operationId ??= startRollbackOperation(containerRef, operation);
+        return operationId;
+      };
+      const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
+        currentContainer,
+        currentContainerSpec,
+        containerRef,
+        log,
+        { dockerApi, image: backupImage, expectedImageId, onStop },
+      );
+      // A liveness failure can leave the target dead. The backup should still start.
+      const specToRestore = (
+        wasRunning
+          ? {
+              ...(currentContainerSpec as UnknownRecord),
+              State: {
+                ...asUnknownRecord((currentContainerSpec as UnknownRecord).State),
+                Running: true,
+              },
+            }
+          : currentContainerSpec
+      ) as UnknownRecord;
+      await triggerInstance.recreateContainer(
         dockerApi,
-        image: backupImage,
-        ...(expectedImageId === undefined ? {} : { expectedImageId }),
-        onStop,
-      },
-    );
-    // The container the monitor found is usually dead (liveness) and a spec
-    // that says it isn't running makes both recreate paths leave the restored
-    // container stopped. Restore the state it had before the update.
-    const specToRestore = (
-      wasRunning
-        ? {
-            ...(currentContainerSpec as UnknownRecord),
-            State: {
-              ...asUnknownRecord((currentContainerSpec as UnknownRecord).State),
-              Running: true,
-            },
-          }
-        : currentContainerSpec
-    ) as UnknownRecord;
-    await triggerInstance.recreateContainer(
-      dockerApi,
-      specToRestore,
-      backupImage,
-      containerRef,
-      log,
-      undefined,
-      rollbackRuntimeConfig,
-    );
-    if (wasRunning) {
-      await assertRestoredContainerRunning(context, containerName);
+        specToRestore,
+        backupImage,
+        containerRef,
+        log,
+        undefined,
+        rollbackRuntimeConfig,
+      );
+      if (wasRunning) {
+        await assertRestoredContainerRunning(context, containerName);
+      }
     }
     const sharerFailures = await triggerInstance.recreateSharedNamespaceDependents?.(
       dockerApi,
@@ -668,7 +700,8 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       log,
       { container: containerRef, record: sharerRecord, restored: true },
     );
-    recordDependentFailures(openOperation(), sharerFailures);
+    operationId ??= openOperation?.();
+    recordDependentFailures(operationId, sharerFailures);
 
     recordUpdateRollback(
       {
@@ -678,15 +711,11 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
         agent: monitoredContainer.agent,
       },
       {
-        ...getRollbackCandidateTarget(
-          monitoredContainer,
-          backupImageTag,
-          (currentContainerSpec as { Config?: { Image?: string } }).Config?.Image,
-        ),
+        ...gate,
         reason: rollbackReason,
       },
     );
-    finishRollbackOperation(openOperation(), {});
+    finishRollbackOperation(operationId, {});
     void resyncAfterRollback(triggerInstance, containerRef);
     recordRollbackSuccess(containerName, backupImageTag, latestBackup.imageTag, mode);
     announce('rolled-back', failureReason);

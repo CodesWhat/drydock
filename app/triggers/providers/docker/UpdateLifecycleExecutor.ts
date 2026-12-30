@@ -185,6 +185,7 @@ type UpdateLifecycleExecutorCallbacks = {
     registry: unknown,
     container: UpdateLifecycleContainer,
     logger: UpdateLifecycleOperationLogger,
+    operationId?: string,
   ) => Promise<void>;
   getRollbackConfig: (container: UpdateLifecycleContainer) => Record<string, unknown>;
   maybeStartAutoRollbackMonitor: (
@@ -471,12 +472,14 @@ class UpdateLifecycleExecutor {
       }
 
       let postPullHookInvoked = false;
+      let cleanupOperationId = requestedOperationId;
       const postPullHook = async (
         operationId: string,
         imageIdentity?: string,
         options?: PostPullHookOptions,
       ) => {
         postPullHookInvoked = true;
+        cleanupOperationId = operationId;
         if (options?.skipSecurityGate !== true) {
           const gateContext = imageIdentity ? { ...context, newImage: imageIdentity } : context;
           // A deferred verification must still run when the caller could not
@@ -541,6 +544,7 @@ class UpdateLifecycleExecutor {
         context.registry,
         container,
         containerLogger,
+        ...(cleanupOperationId ? [cleanupOperationId] : []),
       );
       const rollbackConfig = this.postUpdate.getRollbackConfig(container);
       // The replacement is running, so failing to watch it does not fail the update.

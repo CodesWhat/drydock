@@ -16,6 +16,7 @@ const controllerMocks = vi.hoisted(() => {
     inspectContainer: vi.fn(),
     stopAndRemoveContainer: vi.fn(),
     recreateContainer: vi.fn(),
+    rollbackNativeContainer: vi.fn().mockResolvedValue('rollback-op'),
     recreateSharedNamespaceDependents: vi.fn(),
     reconcileInProgressContainerUpdateOperation: vi.fn(),
     deregister: vi.fn().mockResolvedValue(undefined),
@@ -328,6 +329,23 @@ describe('AgentTrigger', () => {
       'nginx:1.26',
       container,
       log,
+    );
+    const rollback = {
+      image: 'nginx:1.26',
+      dockerApi,
+      reason: 'manual-rollback',
+      shouldRun: true,
+      onStop: vi.fn(),
+    };
+    await expect(
+      trigger.rollbackNativeContainer(runtimeContainer, inspected, container, log, rollback),
+    ).resolves.toBe('rollback-op');
+    expect(controllerMocks.delegate.rollbackNativeContainer).toHaveBeenCalledWith(
+      runtimeContainer,
+      inspected,
+      container,
+      log,
+      rollback,
     );
     controllerMocks.delegate.recreateSharedNamespaceDependents.mockResolvedValue(['vpn failed']);
     const followUp = { container, restored: true };

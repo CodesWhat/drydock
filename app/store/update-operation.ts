@@ -37,6 +37,11 @@ import { getErrorMessage } from '../util/error.js';
 import { toPositiveInteger } from '../util/parse.js';
 import type { Database, Row } from './db/driver.js';
 
+interface RollbackRecovery {
+  shouldRun: boolean;
+  gate?: { targetDigest: string; targetTag?: string };
+}
+
 interface UpdateOperationBase {
   id: string;
   kind?: ContainerUpdateOperationKind;
@@ -68,6 +73,7 @@ interface UpdateOperationBase {
   toVersion?: string;
   targetImage?: string;
   rollbackReason?: string;
+  rollbackRecovery?: RollbackRecovery;
   lastError?: string;
   recoveredAt?: string;
   completedAt?: string;
@@ -225,6 +231,7 @@ type MutableUpdateOperationFields = Pick<
   | 'toVersion'
   | 'targetImage'
   | 'rollbackReason'
+  | 'rollbackRecovery'
   | 'lastError'
   | 'recoveredAt'
   | 'cancelRequested'
@@ -257,6 +264,7 @@ interface InsertUpdateOperationInput
   toVersion?: string;
   targetImage?: string;
   rollbackReason?: string;
+  rollbackRecovery?: RollbackRecovery;
   lastError?: string;
   recoveredAt?: string;
   completedAt?: string;
@@ -413,6 +421,7 @@ const UPDATE_OPERATION_COLUMNS = [
   'recovered_at',
   'container_snapshot',
   'portainer_recovery',
+  'rollback_recovery',
 ] as const;
 
 type UpdateOperationColumn = (typeof UPDATE_OPERATION_COLUMNS)[number];
@@ -571,6 +580,7 @@ function operationToRow(op: UpdateOperation): UpdateOperationRow {
     recovered_at: op.recoveredAt ?? null,
     container_snapshot: toStoredContainerSnapshot(op.container),
     portainer_recovery: toStoredJson(op.portainerRecovery),
+    rollback_recovery: toStoredJson(op.rollbackRecovery),
   };
 }
 
@@ -616,6 +626,7 @@ function rowToOperation(row: Row): UpdateOperation {
     recoveredAt: optionalString(typedRow.recovered_at),
     container: fromStoredJson<Container>(typedRow.container_snapshot),
     portainerRecovery: fromStoredJson<unknown>(typedRow.portainer_recovery),
+    rollbackRecovery: fromStoredJson<RollbackRecovery>(typedRow.rollback_recovery),
   };
   return raw as unknown as UpdateOperation;
 }
@@ -797,6 +808,10 @@ export function releaseRecreation(operationId: string): void {
 }
 
 function isStaleActiveOperation(operation: UpdateOperation, nowMs = Date.now()): boolean {
+  // A controller can only settle a native rollback after its agent reconnects.
+  if (operation.agent && operation.rollbackRecovery) {
+    return false;
+  }
   // Expiring a queued row the dispatcher holds would record a result, and the dispatcher
   // would then run it anyway.
   if (operation.status === 'queued' && heldRecreations.has(operation.id)) {
@@ -1086,7 +1101,7 @@ function maybePruneOperationsForRetention(): void {
 function isAgentDockerRecoveryCandidate(operation: ActiveUpdateOperation): boolean {
   return (
     operation.kind !== 'self-update' &&
-    operation.kind !== 'rollback' &&
+    (operation.kind !== 'rollback' || operation.rollbackRecovery !== undefined) &&
     operation.status === 'in-progress' &&
     operation.phase !== 'pulling' &&
     operation.phase !== 'scanning' &&
@@ -1892,6 +1907,16 @@ export function noteUnconfirmedAgentOperation(id: string, reason: string): void 
   }
 }
 
+/** Add a cleanup warning without changing the result or emitting another terminal event. */
+export function noteCommittedImageCleanupFailure(id: string, reason: string): void {
+  const operation = getOperationById(id);
+  if (operation?.status === 'succeeded') {
+    const warning = `cleanup_image_failed: ${reason}`;
+    const lastError = [operation.lastError, warning].filter(Boolean).join('; ');
+    persistOperationPatch(id, { lastError }, true);
+  }
+}
+
 /** List handed-off mirrors and legacy in-progress rows without sweeping their TTL. */
 export function listAgentOperations(agent: string): UpdateOperation[] {
   if (!db) {
@@ -2117,13 +2142,20 @@ export function toApiUpdateOperation<
     container?: unknown;
     finalizeSecretHash?: unknown;
     portainerRecovery?: unknown;
+    rollbackRecovery?: unknown;
     agentOperationId?: unknown;
   },
->(op: T): Omit<T, 'container' | 'finalizeSecretHash' | 'portainerRecovery' | 'agentOperationId'> {
+>(
+  op: T,
+): Omit<
+  T,
+  'container' | 'finalizeSecretHash' | 'portainerRecovery' | 'agentOperationId' | 'rollbackRecovery'
+> {
   const {
     container: _container,
     finalizeSecretHash: _finalizeSecretHash,
     portainerRecovery: _portainerRecovery,
+    rollbackRecovery: _rollbackRecovery,
     agentOperationId: _agentOperationId,
     ...rest
   } = op;

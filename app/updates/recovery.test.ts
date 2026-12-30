@@ -175,7 +175,7 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(mockFindDockerTriggerForContainer).not.toHaveBeenCalled();
   });
 
-  test('leaves an interrupted rollback operation to the TTL sweep', async () => {
+  test('leaves a legacy rollback with no recovery fields to the TTL sweep', async () => {
     mockListActiveOperations.mockReturnValue([
       {
         id: 'op-rollback',
@@ -192,6 +192,48 @@ describe('recoverQueuedOperationsOnStartup', () => {
     });
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
+
+  test.each([false, true])(
+    'dispatches a native rollback for recovery (agent: %s)',
+    async (agent) => {
+      const container = { id: 'old', name: 'web', watcher: 'local' };
+      const dockerApi = {};
+      const reconcile = vi.fn().mockResolvedValue(undefined);
+      mockGetContainer.mockReturnValue(container);
+      mockGetState.mockReturnValue({
+        trigger: {
+          'docker.local': {
+            type: 'docker',
+            getWatcher: () => ({ dockerApi }),
+            reconcileInProgressContainerUpdateOperation: reconcile,
+          },
+        },
+      });
+      mockListActiveOperations.mockReturnValue([
+        {
+          id: 'op-rollback',
+          kind: 'rollback',
+          status: 'in-progress',
+          phase: 'renamed',
+          triggerName: 'docker.local',
+          containerId: 'old',
+          container,
+          rollbackRecovery: { shouldRun: true },
+          recoveredAt: '2026-12-30T00:00:00Z',
+        },
+      ]);
+      await expect(recoverInProgressOperationsOnStartup({ agent })).resolves.toEqual({
+        reconciled: 1,
+        abandoned: 0,
+      });
+      expect(reconcile).toHaveBeenCalledWith(
+        dockerApi,
+        container,
+        expect.anything(),
+        'op-rollback',
+      );
+    },
+  );
 
   test('skips self-update operations entirely', () => {
     mockListActiveOperations.mockReturnValue([

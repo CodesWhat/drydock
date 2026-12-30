@@ -3185,6 +3185,68 @@ describe('ContainerUpdateExecutor', () => {
     );
   });
 
+  test.each([true, false])('bounds unanswered committed removal (running: %s)', async (running) => {
+    vi.useFakeTimers();
+    try {
+      const context = createContext({
+        currentContainerSpec: createCurrentContainerSpec({
+          State: { Running: running },
+          HostConfig: { AutoRemove: false },
+        }),
+      });
+      let completeRemoval!: () => void;
+      const executor = createExecutor({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        removeContainer: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              completeRemoval = resolve;
+            }),
+        ),
+      });
+      const log = createLog();
+      const finished = vi.fn();
+      const update = executor.execute(context, createContainer(), log).then(finished);
+
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(executor.removeContainer).toHaveBeenCalledOnce();
+      expect(finished).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finished).toHaveBeenCalledWith(true);
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Unable to remove previous container web-old-'),
+      );
+      expect(mockUpdateOperation).toHaveBeenCalledWith('op-1', {
+        lastError: expect.stringContaining('cleanup_old_failed:'),
+      });
+      completeRemoval();
+      await update;
+      expect(executor.removeContainer).toHaveBeenCalledOnce();
+      expect(executor.recordRollbackTelemetry).not.toHaveBeenCalled();
+      expect(context.newContainer.remove).not.toHaveBeenCalled();
+      expect(mockMarkOperationTerminal).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('keeps a verified replacement if writing the committed result fails', async () => {
+    const context = createContext();
+    const executor = createExecutor({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      removeContainer: vi.fn().mockRejectedValue(new Error('old container removal refused')),
+    });
+    mockMarkOperationTerminal.mockImplementationOnce(() => {
+      throw new Error('operation store unavailable');
+    });
+    await expect(executor.execute(context, createContainer(), createLog())).rejects.toThrow(
+      'operation store unavailable',
+    );
+    expect(context.newContainer.remove).not.toHaveBeenCalled();
+    expect(context.currentContainer.rename).not.toHaveBeenCalledWith({ name: 'web' });
+    expect(executor.recordRollbackTelemetry).not.toHaveBeenCalled();
+  });
+
   test('execute keeps the health-verified container when recording the cleanup failure is rejected', async () => {
     const context = createContext({
       currentContainerSpec: createCurrentContainerSpec({

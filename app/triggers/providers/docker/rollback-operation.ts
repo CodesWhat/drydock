@@ -4,6 +4,15 @@ import { getErrorMessage } from '../../../util/error.js';
 
 const rollbackOperationLog = log.child({ component: 'rollback-operation' });
 
+export class NativeRollbackRecoveryDeferredError extends Error {
+  constructor(containerName: string, cause: unknown) {
+    super(
+      `${getErrorMessage(cause)}; Docker did not confirm restoration of ${containerName}. Rollback recovery is pending.`,
+      { cause },
+    );
+  }
+}
+
 interface RollbackOperationContainer {
   /** Id of the container the rollback is about to stop, which state alerts see. */
   id?: string;
@@ -36,22 +45,35 @@ interface RollbackOperationDetails {
   reason: string;
 }
 
+type RollbackCheckpoint = Pick<
+  Parameters<typeof updateOperationStore.insertOperation>[0],
+  | 'oldContainerId'
+  | 'oldName'
+  | 'tempName'
+  | 'oldContainerWasRunning'
+  | 'oldContainerStopped'
+  | 'targetImage'
+  | 'container'
+  | 'rollbackRecovery'
+>;
+
 /**
  * Record a rollback as an operation, the same way an update is. Container
  * state alerts suppress stops and exits only while an operation covers the
  * container, so a rollback that left no record raised a "container stopped"
- * alert for Drydock's own action. Bookkeeping must not break the rollback, so
- * a store failure is logged and the rollback goes ahead without a record.
+ * alert for Drydock's own action. A store failure is logged. Native rollback
+ * requires the checkpoint before writing to Docker.
  */
 export function startRollbackOperation(
   container: RollbackOperationContainer,
   details: RollbackOperationDetails,
+  checkpoint?: RollbackCheckpoint,
 ): string | undefined {
   try {
     return updateOperationStore.insertOperation({
       kind: 'rollback',
       status: 'in-progress',
-      phase: 'rollback-started',
+      phase: checkpoint ? 'prepare' : 'rollback-started',
       containerName: container.name,
       containerId: container.id,
       watcher: container.watcher,
@@ -60,6 +82,7 @@ export function startRollbackOperation(
       toVersion: details.toVersion,
       triggerName: details.triggerName,
       rollbackReason: details.reason,
+      ...checkpoint,
     }).id;
   } catch (error: unknown) {
     rollbackOperationLog.warn(

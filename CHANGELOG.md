@@ -14,6 +14,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Docker rollbacks keep the current container until the backup container is verified. Drydock can recover an interrupted rollback on restart.
+- After a verified update, Drydock waits up to five minutes each for old-container removal and optional image cleanup. Unfinished cleanup is reported without failing the update.
 - Manual rollbacks through a compatible agent recreate namespace and volume sharers and report follow-up failures. Rollback errors name agents that lack the required transport.
 - Manual, dependency and auto-heal restarts follow a stale container ID to a replacement recorded by Drydock on the same watcher.
 - Compose pre-update hooks receive the current container ID after Drydock recreates a sharer.

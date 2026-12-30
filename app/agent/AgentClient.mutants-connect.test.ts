@@ -36,6 +36,7 @@ vi.mock('../store/container.js', () => ({
 vi.mock('../store/update-operation.js', () => ({
   getOperationById: vi.fn(),
   insertOperation: vi.fn(),
+  listAgentOperations: vi.fn(() => []),
   markOperationTerminal: vi.fn(),
   updateOperation: vi.fn(),
 }));

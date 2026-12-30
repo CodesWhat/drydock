@@ -1,4 +1,5 @@
 export const DOCKER_READ_TIMEOUT_MS = 30_000;
+export const DOCKER_CLEANUP_TIMEOUT_MS = 300_000;
 const MIN_RETRY_TIMEOUT_MS = 1_000;
 
 export class DockerReadTimeoutError extends Error {

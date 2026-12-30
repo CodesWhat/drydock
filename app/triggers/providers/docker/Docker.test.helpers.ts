@@ -148,11 +148,13 @@ const mockGetInProgressOperationByContainerId = vi.hoisted(() => vi.fn());
 const mockGetActiveOperationByContainerIdentity = vi.hoisted(() => vi.fn());
 const mockGetActiveOperationByContainerId = vi.hoisted(() => vi.fn());
 const mockIsOperationCancelRequested = vi.hoisted(() => vi.fn(() => false));
+const mockNoteCommittedImageCleanupFailure = vi.hoisted(() => vi.fn());
 vi.mock('../../../store/update-operation.js', () => ({
   insertOperation: (...args: any[]) => mockInsertOperation(...args),
   updateOperation: (...args: any[]) => mockUpdateOperation(...args),
   getOperationById: (...args: any[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: any[]) => mockMarkOperationTerminal(...args),
+  noteCommittedImageCleanupFailure: mockNoteCommittedImageCleanupFailure,
   emitSelfUpdateTerminalLifecycleEvent: vi.fn(),
   getUpdateOperationActiveTtlMs: () => 1_800_000,
   getInProgressOperationByContainerIdentity: (...args: any[]) =>
@@ -545,6 +547,7 @@ export function getDockerTestMocks() {
     mockUpdateOperation,
     mockGetOperationById,
     mockMarkOperationTerminal,
+    mockNoteCommittedImageCleanupFailure,
     mockGetInProgressOperationByContainerIdentity,
     mockGetInProgressOperationByContainerId,
     mockGetActiveOperationByContainerIdentity,

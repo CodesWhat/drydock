@@ -5389,7 +5389,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       }
       throw error;
     }
-    await executor.cleanupRenamedContainer(replacement, logContainer);
+    await executor.cleanupRenamedContainer(replacement, logContainer, !replacement.restoring);
     return keptMovedTagAudit;
   }
 

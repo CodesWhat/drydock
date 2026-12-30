@@ -204,6 +204,7 @@ describe('update-operation stored column mapping', () => {
       'recovered_at',
       'container_snapshot',
       'portainer_recovery',
+      'rollback_recovery',
     ]);
 
     const stored = asRecord(updateOperation.getOperationById(inserted.id));

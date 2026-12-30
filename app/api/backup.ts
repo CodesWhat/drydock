@@ -16,6 +16,7 @@ import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
+  NativeRollbackRecoveryDeferredError,
   recordDependentFailures,
   resyncAfterRollback,
   startRollbackOperation,
@@ -425,15 +426,6 @@ async function rollbackContainer(req: Request, res: Response) {
           throw new NamespaceOwnerDownError(outage);
         }
 
-        // Recorded like an update so container state alerts hold off while the
-        // container is stopped and recreated on purpose.
-        operationId = startRollbackOperation(container, {
-          fromVersion: undone?.image?.tag?.value,
-          toVersion: latestBackup.imageTag,
-          triggerName: trigger.getId?.(),
-          reason: 'manual-rollback',
-        });
-
         // A health or liveness monitor still watching would roll back again once
         // the lock is released, so it is cancelled. Not before the trigger's own
         // checks: a refusal leaves it watching.
@@ -441,25 +433,53 @@ async function rollbackContainer(req: Request, res: Response) {
           cancelRollbackMonitor(container);
         };
 
-        // Stop and remove current container
-        const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
-          currentContainer,
-          currentContainerSpec,
-          target,
-          log,
-          { dockerApi, image: backupImage, onStop: cancelMonitor },
-        );
-
-        // Recreate with backup image
-        await trigger.recreateContainer(
-          dockerApi,
-          currentContainerSpec,
-          backupImage,
-          target,
-          log,
-          undefined,
-          rollbackRuntimeConfig,
-        );
+        const operation = {
+          fromVersion: undone?.image?.tag?.value,
+          toVersion: latestBackup.imageTag,
+          reason: 'manual-rollback',
+        };
+        if (
+          trigger.type === 'docker' &&
+          typeof trigger.rollbackNativeContainer === 'function' &&
+          currentContainerSpec.HostConfig?.AutoRemove !== true
+        ) {
+          operationId = await trigger.rollbackNativeContainer(
+            currentContainer,
+            currentContainerSpec,
+            target,
+            log,
+            {
+              ...operation,
+              dockerApi,
+              image: backupImage,
+              shouldRun: currentContainerSpec.State.Running,
+              gate: undone && getRunningVersionTarget(undone),
+              sharerRecord,
+              onStop: cancelMonitor,
+            },
+          );
+        } else {
+          operationId = startRollbackOperation(container, {
+            ...operation,
+            triggerName: trigger.getId?.(),
+          });
+          const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
+            currentContainer,
+            currentContainerSpec,
+            target,
+            log,
+            { dockerApi, image: backupImage, onStop: cancelMonitor },
+          );
+          await trigger.recreateContainer(
+            dockerApi,
+            currentContainerSpec,
+            backupImage,
+            target,
+            log,
+            undefined,
+            rollbackRuntimeConfig,
+          );
+        }
         // Whatever the trigger did, what the monitor watched has been replaced.
         cancelMonitor();
         sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
@@ -506,6 +526,18 @@ async function rollbackContainer(req: Request, res: Response) {
       backup: latestBackup,
     });
   } catch (e: unknown) {
+    if (e instanceof NativeRollbackRecoveryDeferredError) {
+      log.warn(
+        `Rollback recovery pending for container ${sanitizeLogParam(id)} (${sanitizeLogParam(e.message)})`,
+      );
+      recordAuditEvent({ action: 'rollback', container, status: 'error', details: e.message });
+      sendErrorResponse(res, 504, {
+        message:
+          'Docker did not confirm restoration of the previous container. Rollback recovery is pending.',
+        details: { reason: 'rollback-recovery-pending' },
+      });
+      return;
+    }
     finishRollbackOperation(operationId, { error: getErrorMessage(e) });
     const refused =
       e instanceof RollbackDigestRequiredError ||

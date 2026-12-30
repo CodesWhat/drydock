@@ -108,7 +108,7 @@ test.each([
         migrate(db);
       } else {
         migrate(db, MIGRATIONS.slice(0, -1));
-        db.exec('ALTER TABLE update_operations ADD COLUMN agent_operation_id TEXT');
+        db.exec('ALTER TABLE update_operations ADD COLUMN rollback_recovery TEXT');
         db.pragma('journal_mode', 'DELETE');
       }
     } finally {

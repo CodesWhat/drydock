@@ -3,6 +3,7 @@ import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import { attachCreatedContainerCandidate } from '../triggers/providers/docker/created-container-candidate.js';
 import Docker from '../triggers/providers/docker/Docker.js';
 import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted-create-config.js';
+import { NativeRollbackRecoveryDeferredError } from '../triggers/providers/docker/rollback-operation.js';
 import Dockercompose from '../triggers/providers/dockercompose/Dockercompose.js';
 
 const {
@@ -1074,6 +1075,58 @@ describe('Backup Router', () => {
         await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
         return res;
       }
+
+      test('passes the inspected id and stopped state to native rollback, then follows sharers', async () => {
+        const nativeRollback = vi.fn().mockResolvedValue('native-op');
+        const trigger = setup({
+          rollbackNativeContainer: nativeRollback,
+          inspectContainer: vi.fn().mockResolvedValue({ Id: 'c1', State: { Running: false } }),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(nativeRollback).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ Id: 'c1' }),
+          expect.objectContaining({ id: 'c1' }),
+          expect.anything(),
+          expect.objectContaining({ shouldRun: false, reason: 'manual-rollback' }),
+        );
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        expect(trigger.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
+          expect.anything(),
+          'c1',
+          'nginx-safety',
+          expect.anything(),
+          expect.objectContaining({ restored: true }),
+        );
+      });
+
+      test('reports deferred native rollback recovery without closing the operation', async () => {
+        setup({
+          rollbackNativeContainer: vi
+            .fn()
+            .mockRejectedValue(
+              new NativeRollbackRecoveryDeferredError(
+                'nginx-safety',
+                new Error('internal Docker error'),
+              ),
+            ),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(504);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error:
+              'Docker did not confirm restoration of the previous container. Rollback recovery is pending.',
+            details: { reason: 'rollback-recovery-pending' },
+          }),
+        );
+        expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+      });
 
       test.each([
         [
@@ -3330,6 +3383,9 @@ describe('rollback through a dry-run update action', () => {
       pullImage: vi.spyOn(action, 'pullImage').mockResolvedValue(),
       stopAndRemove: vi.spyOn(action, 'stopAndRemoveContainer').mockResolvedValue(undefined as any),
       recreate: vi.spyOn(action, 'recreateContainer').mockResolvedValue(undefined as any),
+      nativeRollback: vi
+        .spyOn(action, 'rollbackNativeContainer')
+        .mockResolvedValue('rollback-op-1'),
     };
   }
 
@@ -3371,6 +3427,7 @@ describe('rollback through a dry-run update action', () => {
       expect(preview.pullImage).not.toHaveBeenCalled();
       expect(preview.stopAndRemove).not.toHaveBeenCalled();
       expect(preview.recreate).not.toHaveBeenCalled();
+      expect(preview.nativeRollback).not.toHaveBeenCalled();
       expect(mockInsertOperation).not.toHaveBeenCalled();
       expect(mockUpdateContainer).not.toHaveBeenCalled();
       expect(recordAuditEvent).not.toHaveBeenCalled();
@@ -3385,7 +3442,7 @@ describe('rollback through a dry-run update action', () => {
     const res = await rollback(preview, live);
 
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(live.recreate).toHaveBeenCalledTimes(1);
+    expect(live.nativeRollback).toHaveBeenCalledTimes(1);
     expect(preview.pullImage).not.toHaveBeenCalled();
     expect(preview.recreate).not.toHaveBeenCalled();
   });

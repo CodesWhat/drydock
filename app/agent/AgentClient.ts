@@ -67,6 +67,7 @@ import * as updateOperationStore from '../store/update-operation.js';
 import { resolveDispatchedDigest } from '../triggers/providers/docker/dispatched-digest.js';
 import { resolveMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
 import { getRequestedOperationId } from '../triggers/providers/docker/update-runtime-context.js';
+import { recoverAgentNativeRollbacks } from '../updates/recovery.js';
 import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
 import { uuidv7 } from '../util/uuid.js';
 import { findControllerLocalWatcherClaimingContainerId } from '../watchers/controller-local-container-ids.js';
@@ -2142,6 +2143,13 @@ export class AgentClient {
     }
     if (!wasConnected && !this.isPortwing) {
       void this.resyncInFlightOperations();
+    }
+    await this.recoverControllerRollbacks();
+  }
+
+  private async recoverControllerRollbacks(): Promise<void> {
+    if (this.controllerDockerTransportWatchers.size > 0) {
+      await recoverAgentNativeRollbacks(this.name, this.controllerDockerTransportWatchers);
     }
   }
 
@@ -4280,12 +4288,15 @@ export class AgentClient {
       this.setControllerDockerTransportWatchers(watchers);
       this.seedWatcherSnapshotCacheFromHandshake(watchers);
       await this.registerAgentComponents('trigger', triggers, isOwnerValid);
+      if (isOwnerValid && !isOwnerValid()) return;
     } catch (error: unknown) {
       if (!isOwnerValid || isOwnerValid()) throw error;
       this.log.warn(`Retired edge component sync stopped (${getErrorMessage(error)})`);
+      return;
     } finally {
       this.isRegisteringComponents = false;
     }
+    await this.recoverControllerRollbacks();
   }
 
   /**

@@ -109,6 +109,8 @@ export const REPLACEMENT_NEVER_STARTED_MIGRATION_VERSION = 28;
 
 export const AGENT_OPERATION_ID_MIGRATION_VERSION = 29;
 
+export const ROLLBACK_RECOVERY_MIGRATION_VERSION = 30;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -373,6 +375,11 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     version: AGENT_OPERATION_ID_MIGRATION_VERSION,
     note: 'add update_operations.agent_operation_id for remote handoff recovery',
     sql: 'ALTER TABLE update_operations ADD COLUMN agent_operation_id TEXT;',
+  },
+  {
+    version: ROLLBACK_RECOVERY_MIGRATION_VERSION,
+    note: 'add update_operations.rollback_recovery for native rollback restart recovery',
+    sql: 'ALTER TABLE update_operations ADD COLUMN rollback_recovery TEXT;',
   },
 ];
 

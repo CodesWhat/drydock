@@ -1144,6 +1144,69 @@ describe('Update Operation Store', () => {
     },
   );
 
+  test.each([false, true])(
+    'rehydrates native rollback recovery on startup (agent: %s)',
+    (agent) => {
+      const database = createDb();
+      updateOperation.createCollections(database);
+      const rollbackRecovery = { shouldRun: true, gate: { targetDigest: 'sha256:bad' } };
+      const native = insertOp(updateOperation, {
+        kind: 'rollback',
+        containerName: 'web',
+        containerId: 'old-id',
+        oldContainerId: 'old-id',
+        oldName: 'web',
+        tempName: 'web-old-1',
+        targetImage: 'sha256:backup',
+        rollbackReason: 'liveness-failure',
+        oldContainerWasRunning: false,
+        rollbackRecovery,
+      });
+      const legacy = insertOp(updateOperation, {
+        kind: 'rollback',
+        phase: 'rollback-started',
+        containerName: 'legacy',
+      });
+
+      updateOperation.createCollections(database, { agent });
+
+      const rehydrated = updateOperation.getOperationById(native.id)!;
+      expect(rehydrated).toMatchObject({
+        status: 'in-progress',
+        phase: 'prepare',
+        recoveredAt: expect.any(String),
+        rollbackReason: 'liveness-failure',
+        rollbackRecovery,
+        oldContainerWasRunning: false,
+        oldName: 'web',
+        tempName: 'web-old-1',
+        oldContainerId: 'old-id',
+        targetImage: 'sha256:backup',
+      });
+      expect(updateOperation.toApiUpdateOperation(rehydrated)).not.toHaveProperty(
+        'rollbackRecovery',
+      );
+      expect(updateOperation.getOperationById(legacy.id)?.status).toBe(
+        agent ? 'failed' : 'in-progress',
+      );
+    },
+  );
+
+  test('records an image cleanup timeout on a succeeded operation without changing its outcome', () => {
+    const operation = insertOp(updateOperation, { containerName: 'web' });
+    updateOperation.noteCommittedImageCleanupFailure(operation.id, 'before commit');
+    expect(updateOperation.getOperationById(operation.id)?.lastError).toBeUndefined();
+    updateOperation.markOperationTerminal(operation.id, {
+      status: 'succeeded',
+      lastError: 'cleanup_old_failed: timeout',
+    });
+    updateOperation.noteCommittedImageCleanupFailure(operation.id, 'old image timed out');
+    expect(updateOperation.getOperationById(operation.id)).toMatchObject({
+      status: 'succeeded',
+      lastError: 'cleanup_old_failed: timeout; cleanup_image_failed: old image timed out',
+    });
+  });
+
   test('markOperationTerminal emits update-failed with stored container snapshot (issue #385)', async () => {
     const containerSnapshot = {
       id: 'ctr-2',
