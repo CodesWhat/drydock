@@ -79,6 +79,8 @@ export interface SecurityFastLane {
   fixedCount: number;
   fixedCritical: number;
   fixedHigh: number;
+  /** CISA KEV findings of other severities the candidate fixes, counted in `fixedCount`. */
+  fixedKev?: number;
 }
 
 export interface UpdateEligibilitySecurityFastLane extends SecurityFastLane {
@@ -139,6 +141,10 @@ export interface ContainerDetails {
   env: { key: string; value: string; sensitive?: boolean }[];
   labels: string[];
   startedAt?: string;
+  networks?: string[];
+  gpuVendors?: string[];
+  /** Id or name of the container whose network this one uses. */
+  networkParent?: string;
 }
 
 export interface ContainerSecuritySummary {
@@ -167,6 +173,13 @@ export interface ContainerReleaseNotes {
   provider: string;
 }
 
+/** Rendered `dd.link.*` label links; the server only sends http(s) urls. */
+export interface ContainerLinks {
+  doc?: string;
+  changelog?: string;
+  upstream?: string;
+}
+
 export interface ContainerUpdateOperation {
   id: string;
   kind?: ContainerUpdateOperationKind;
@@ -185,6 +198,8 @@ export interface Container {
   id: string;
   identityKey: string;
   name: string;
+  /** The name Docker knows it by; `name` may be a display name. */
+  dockerName?: string;
   image: string;
   icon: string;
   currentTag: string;
@@ -212,6 +227,8 @@ export interface Container {
    */
   isDigestPinned: boolean;
   releaseLink?: string;
+  /** Links from the `dd.link.doc`, `dd.link.changelog` and `dd.link.upstream` labels. */
+  links?: ContainerLinks;
   suggestedTag?: string;
   sourceRepo?: string;
   releaseNotes?: ContainerReleaseNotes | null;
@@ -238,6 +255,8 @@ export interface Container {
   registryError?: string;
   registryErrorKind?: 'rate-limited' | 'auth' | 'not-found' | 'transient' | 'unknown';
   noUpdateReason?: string;
+  /** Locally built image whose base image has an update: rebuild it, pulling won't help. */
+  baseImageUpdate?: boolean;
   /**
    * Pure information (#498): the best newer same-family tag for a container
    * caught by the pin gate. Additive only — never implies an actionable
@@ -253,6 +272,7 @@ export interface Container {
   /** `scanning` is transient server state: a scan of this container is running right now. */
   securityScanState?: 'scanned' | 'not-scanned' | 'scanning';
   securitySummary?: ContainerSecuritySummary;
+  securityScanLastFailureAt?: string;
   updateBouncer?: 'safe' | 'unsafe' | 'blocked';
   updateSecurityScanState?: 'scanned' | 'not-scanned';
   updateSecuritySummary?: ContainerSecuritySummary;
@@ -260,6 +280,10 @@ export interface Container {
   softwareVersion?: string;
   imageCreated?: string;
   server: string;
+  /** Healthcheck state; absent without a healthcheck. */
+  health?: 'starting' | 'healthy' | 'unhealthy';
+  /** The Docker watcher's own name, as the API sends it; `server` is its display form. */
+  watcher?: string;
   agent?: string;
   labels?: Record<string, unknown>;
   portLabel?: string;
@@ -290,11 +314,21 @@ export interface DependencyGraphEdge {
   to: string;
   action: 'update' | 'restart';
   source: 'label' | 'compose' | 'override';
+  /** Agent on each end; sent only with cross-host ordering on, omitted for the controller. */
+  fromAgent?: string;
+  toAgent?: string;
+  crossHost?: boolean;
 }
 
 export interface DependencyGraphUnresolvedEdge {
   nodeId: string;
   missingTarget: string;
+}
+
+export interface DependencyGraphAmbiguousEdge {
+  nodeId: string;
+  target: string;
+  candidateIds: string[];
 }
 
 export interface DependencyGraphCrossHostIgnoredEdge {
@@ -307,6 +341,7 @@ export interface DependencyGraph {
   edges: DependencyGraphEdge[];
   cycles: string[][];
   unresolved: DependencyGraphUnresolvedEdge[];
+  ambiguous?: DependencyGraphAmbiguousEdge[];
   crossHostIgnored: DependencyGraphCrossHostIgnoredEdge[];
 }
 
@@ -314,6 +349,8 @@ export interface UpdateChainPreviewWaveContainer {
   id: string;
   name: string;
   actionKind: 'update' | 'restart';
+  /** Sent only with cross-host ordering on, omitted for a controller-local container. */
+  agent?: string;
 }
 
 export interface UpdateChainPreviewWave {
@@ -323,8 +360,11 @@ export interface UpdateChainPreviewWave {
 
 export interface UpdateChainPreview {
   waves: UpdateChainPreviewWave[];
+  /** Resolved edges with agents; sent only with cross-host ordering on. */
+  edges?: DependencyGraphEdge[];
   warnings: {
     cycles: string[][];
     unresolved: DependencyGraphUnresolvedEdge[];
+    ambiguous?: DependencyGraphAmbiguousEdge[];
   };
 }

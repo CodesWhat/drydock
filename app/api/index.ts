@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import logger from '../log/index.js';
 import { resolveConfiguredPath } from '../runtime/paths.js';
 import { getErrorMessage } from '../util/error.js';
+import { listenOrExit, listenWithErrors } from '../util/listen.js';
 
 const log = logger.child({ component: 'api' });
 
@@ -89,8 +90,22 @@ function configureSecurityHeaders(app) {
 
   const tlsEnabled = configuration.tls.enabled === true;
 
+  // Opt-in iframe embedding (DD_SERVER_FRAMEANCESTORS). Unset keeps helmet's
+  // defaults: CSP frame-ancestors 'self' plus X-Frame-Options: SAMEORIGIN.
+  const frameAncestors: string[] = Array.isArray(configuration.frameancestors)
+    ? configuration.frameancestors
+    : [];
+  const embeddingEnabled = frameAncestors.length > 0;
+  if (embeddingEnabled) {
+    log.info(`Embedding in iframes is allowed from: ${frameAncestors.join(', ')}`);
+  }
+
   app.use(
     helmet({
+      // X-Frame-Options can't express an allowlist (ALLOW-FROM is obsolete), and
+      // browsers that support CSP frame-ancestors prefer it when both are sent,
+      // so XFO is dropped rather than left to contradict the allowlist.
+      ...(embeddingEnabled ? { xFrameOptions: false as const } : {}),
       // Disable HSTS when not serving over TLS — browsers would otherwise
       // try to upgrade all future requests to HTTPS, breaking plain-HTTP
       // deployments (see #105).
@@ -107,6 +122,7 @@ function configureSecurityHeaders(app) {
           'img-src': ["'self'", 'data:'],
           'font-src': ["'self'", 'data:'],
           'connect-src': connectSources,
+          ...(embeddingEnabled ? { 'frame-ancestors': ["'self'", ...frameAncestors] } : {}),
           // Prevent browsers from upgrading HTTP sub-resource requests to
           // HTTPS when TLS is not configured (#105).
           // [] = include directive with no value; null = omit directive.
@@ -317,16 +333,18 @@ function startHttpsServer(app) {
   const serverCert = readTlsFile(certPath, 'cert');
 
   const server = https.createServer({ key: serverKey, cert: serverCert }, app);
-  server.listen(configuration.port, () => {
-    log.info(`Server listening on port ${configuration.port} (HTTPS)`);
-  });
-  return server;
+  return listenOrExit(
+    { log, label: 'Server', port: configuration.port, protocol: 'HTTPS' },
+    (done) => listenWithErrors(server, configuration.port, done),
+  );
 }
 
 function startHttpServer(app) {
-  return app.listen(configuration.port, () => {
-    log.info(`Server listening on port ${configuration.port} (HTTP)`);
-  });
+  // Express hands a listen failure to the listen callback.
+  return listenOrExit(
+    { log, label: 'Server', port: configuration.port, protocol: 'HTTP' },
+    (done) => app.listen(configuration.port, done),
+  );
 }
 
 function startServer(app) {
@@ -438,7 +456,7 @@ export async function init() {
 
   log.debug(`API/UI enabled => Start Http listener on port ${configuration.port}`);
   const app = createApp();
-  const server = startServer(app);
+  const { server, listening } = startServer(app);
   if (configuration.basepath) {
     // WebSocket upgrades bypass Express, so strip the prefix before the gateways match on the URL.
     server.prependListener('upgrade', (request) => {
@@ -482,4 +500,6 @@ export async function init() {
   } else {
     log.info('portwing/1.0 edge endpoint disabled by DD_EXPERIMENTAL_PORTWING=false');
   }
+  // Awaited so startup goes no further (queued updates included) until the port is bound.
+  await listening;
 }

@@ -443,19 +443,20 @@ describe('useDashboardComputed update summary', () => {
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBe('1 new · 1 mature');
+    expect(updateStat?.detail).toBe('New in 7 days: 1 · Other: 1');
   });
 
-  it('omits detail on updates stat when no fresh updates exist', () => {
+  it('counts older and undated updates together regardless of policy', () => {
     const tenDaysAgo = new Date(Date.now() - daysToMs(10)).toISOString();
     const state = createState({
       containers: [
         makeBaseContainer({ id: 'settled-1', updateKind: 'minor', updateDetectedAt: tenDaysAgo }),
+        makeBaseContainer({ id: 'undated', updateKind: 'patch', updateDetectedAt: undefined }),
       ],
     });
     const updateStat = state.stats.value.find((card) => card.id === 'stat-updates');
 
-    expect(updateStat?.detail).toBeUndefined();
+    expect(updateStat?.detail).toBe('New in 7 days: 0 · Other: 2');
   });
 
   it('counts distinct images and the ones with updates for the Images card', () => {
@@ -472,7 +473,7 @@ describe('useDashboardComputed update summary', () => {
     expect(stat).toMatchObject({
       value: '2',
       icon: 'images',
-      route: '/containers',
+      route: '/images',
       detail: expect.stringContaining('2'),
     });
   });
@@ -540,6 +541,21 @@ describe('useDashboardComputed update summary', () => {
     const none = createState().stats.value.find((card) => card.id === 'stat-watchers');
     expect(none).toMatchObject({ value: '0', color: 'var(--dd-neutral)' });
     expect(none?.detail).toBeUndefined();
+  });
+
+  it('groups registry providers and preserves individual names for expanded cards', () => {
+    const state = createState({
+      registries: [
+        { type: 'ghcr', name: 'Team A' },
+        { type: 'ghcr', name: 'Team B' },
+        null,
+        { type: 'hub', name: 'Public' },
+      ],
+    });
+    expect(state.stats.value.find((card) => card.id === 'stat-registries')).toMatchObject({
+      detail: 'ghcr · hub',
+      expanded: ['Team A', 'Team B', 'Public'],
+    });
   });
 
   it('reports registry totals from loaded registries in the stat cards', () => {
@@ -1701,6 +1717,42 @@ describe('useDashboardComputed recent updates', () => {
     ]);
   });
 
+  it.each([
+    ['its own target', 'sha256:bbbbbbbbbbbb', 'sha256:bbbbbbbbbbbb'],
+    ['the new tag when it names no target', undefined, '2.0.0'],
+  ])('pairs an operation from version with %s', (_label, toVersion, newVer) => {
+    seedOperation(
+      pinia,
+      { id: 'recreated', name: 'recreated' },
+      {
+        operationId: 'op-recreated',
+        status: 'in-progress',
+        fromVersion: 'sha256:aaaaaaaaaaaa',
+        toVersion,
+      },
+    );
+    const state = createState({
+      containers: [makeBaseContainer({ id: 'recreated', name: 'recreated', newTag: '2.0.0' })],
+    });
+
+    expect(state.recentUpdates.value).toEqual([
+      expect.objectContaining({ oldVer: 'sha256:aaaaaaaaaaaa', newVer }),
+    ]);
+  });
+
+  it('uses an operation target that has no from version when the row has no new tag', () => {
+    seedOperation(
+      pinia,
+      { id: 'targeted', name: 'targeted' },
+      { operationId: 'op-targeted', status: 'in-progress', toVersion: '3.1.0' },
+    );
+    const state = createState({
+      containers: [makeBaseContainer({ id: 'targeted', name: 'targeted', newTag: null })],
+    });
+
+    expect(state.recentUpdates.value).toEqual([expect.objectContaining({ newVer: '3.1.0' })]);
+  });
+
   it('maps mature-only suppressed updates to maturity-blocked status', () => {
     const state = createState({
       containers: [
@@ -1845,11 +1897,11 @@ describe('useDashboardComputed recent updates', () => {
     expect(secondRows.every((r) => r.name === 'api')).toBe(true);
   });
 
-  it('returns zero arc lengths when there are no security entries', () => {
+  it('returns zero percentages when there are no security entries', () => {
     const state = createState({ containers: [] });
 
-    expect(state.securityIssueArcLength.value).toBe(0);
-    expect(state.securityNotScannedArcLength.value).toBe(0);
+    expect(state.securityIssuePercent.value).toBe(0);
+    expect(state.securityNotScannedPercent.value).toBe(0);
   });
 });
 

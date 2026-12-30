@@ -6,10 +6,13 @@ import {
 } from '../../../api/internal-self-update.js';
 import { ddEnvVars } from '../../../configuration/index.js';
 import log from '../../../log/index.js';
+import Custom from '../../../registries/providers/custom/Custom.js';
 import Hub from '../../../registries/providers/hub/Hub.js';
 import * as registryStore from '../../../registry';
 import * as backupStore from '../../../store/backup';
 import { createMockRequest, createMockResponse } from '../../../test/helpers.js';
+import { createPullStream, openPullStream } from '../../../test/pull-stream.js';
+import { withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import Docker from './Docker.js';
 
@@ -85,7 +88,9 @@ vi.mock('../../../security/scheduler.js', () => ({
 
 vi.mock('../../../store/container.js', () => ({
   getContainer: vi.fn(),
-  getContainers: vi.fn().mockReturnValue([]),
+  getContainers: vi.fn(() => []),
+  discardUpdateRollback: vi.fn(),
+  retainUpdateRollback: vi.fn(),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
 }));
@@ -154,6 +159,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   getOperationById: (...args: any[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: any[]) => mockMarkOperationTerminal(...args),
   emitSelfUpdateTerminalLifecycleEvent: vi.fn(),
+  getUpdateOperationActiveTtlMs: () => 1_800_000,
   getInProgressOperationByContainerIdentity: (...args: any[]) =>
     mockGetInProgressOperationByContainerIdentity(...args),
   getInProgressOperationByContainerId: (...args: any[]) =>
@@ -223,7 +229,7 @@ vi.mock('../../../registry', () => ({
         },
         pull: (image) => {
           if (image === 'test/test:1.2.3' || image === 'my-registry/test/test:4.5.6') {
-            return Promise.resolve();
+            return Promise.resolve(createPullStream());
           }
           return Promise.reject(new Error('Error when pulling image'));
         },
@@ -246,9 +252,6 @@ vi.mock('../../../registry', () => ({
               ],
             }),
         }),
-        modem: {
-          followProgress: (pullStream, res) => res(),
-        },
       },
     };
     return {
@@ -280,25 +283,25 @@ vi.mock('../../../registry', () => ({
 function createPruneDockerApi(images, removeSpy = vi.fn().mockResolvedValue(undefined)) {
   return {
     listImages: vi.fn().mockResolvedValue(images),
-    getImage: vi.fn().mockReturnValue({ name: 'image-to-remove', remove: removeSpy }),
+    listContainers: vi.fn().mockResolvedValue([]),
+    getImage: vi.fn().mockReturnValue({ remove: removeSpy }),
   };
 }
 
-/** Standard normalizeImage mock that echoes registry name, image name, and tag */
-function createEchoNormalizeRegistry(registryName = 'ecr') {
-  return {
-    normalizeImage: (img) => ({
-      registry: { name: registryName },
-      name: img.name,
-      tag: { value: img.tag.value },
-    }),
-  };
+function createPruneRegistry() {
+  const registry = new Custom();
+  registry.configuration = { url: 'https://ecr.example.com' };
+  return registry;
 }
 
 /** Default container fixture for pruneImages tests */
 function createPruneContainer(overrides = {}) {
   return {
-    image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: '1.0.0' } },
+    image: {
+      registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+      name: 'repo',
+      tag: { value: '1.0.0' },
+    },
     updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
     ...overrides,
   };
@@ -502,6 +505,15 @@ beforeEach(async () => {
   }));
   mockUpdateOperation.mockImplementation((id, patch = {}) => ({ id, ...patch }));
   mockGetInProgressOperationByContainerIdentity.mockReturnValue(undefined);
+});
+
+test('the update gate reads the scanner database fresh, not from the last few minutes', async () => {
+  mockGetTrivyDatabaseStatus.mockResolvedValue({ updatedAt: '2026-07-12T01:00:00.000Z' });
+
+  await expect(docker.getSecurityGate().scanCache.getTrivyDbUpdatedAt?.()).resolves.toBe(
+    '2026-07-12T01:00:00.000Z',
+  );
+  expect(mockGetTrivyDatabaseStatus).toHaveBeenCalledWith({ fresh: true });
 });
 
 test('getSelfUpdateFinalizeUrl should keep loopback finalize callbacks on plain HTTP even when public TLS is enabled', () => {
@@ -844,19 +856,14 @@ test('pull should throw error when error occurs', async () => {
   ).rejects.toThrowError('Error when pulling image');
 });
 
-test('pull should emit progress logs from followProgress events', async () => {
+test('pull should emit progress logs from pull progress events', async () => {
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((pullStream, done, onProgress) => {
-        onProgress({
-          id: 'layer-1',
-          status: 'Downloading',
-          progressDetail: { current: 50, total: 100 },
-        });
-        done(null, [{ id: 'layer-1', status: 'Download complete' }]);
-      }),
-    },
+    pull: vi.fn(async () =>
+      createPullStream(
+        { id: 'layer-1', status: 'Downloading', progressDetail: { current: 50, total: 100 } },
+        { id: 'layer-1', status: 'Download complete' },
+      ),
+    ),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
@@ -868,14 +875,13 @@ test('pull should emit progress logs from followProgress events', async () => {
   expect(logContainer.info).toHaveBeenCalledWith('Image test/test:1.2.3 pulled with success');
 });
 
-test('pull should throw error when followProgress reports an error', async () => {
+test('pull should throw error when the pull stream fails', async () => {
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((pullStream, done) => {
-        done(new Error('Pull progress failed'));
-      }),
-    },
+    pull: vi.fn(async () => {
+      const stream = openPullStream();
+      setImmediate(() => stream.destroy(new Error('Pull progress failed')));
+      return stream;
+    }),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
@@ -2351,7 +2357,11 @@ describe('pruneImages exclusion filters', () => {
         { Id: 'image-other', RepoTags: ['ecr.example.com/repo:other-tag'] },
       ],
       container: createPruneContainer({
-        image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: 'nginx-prod' } },
+        image: {
+          registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+          name: 'repo',
+          tag: { value: 'nginx-prod' },
+        },
         updateKind: {
           kind: 'digest',
           localValue: 'sha256:olddigest',
@@ -2359,22 +2369,22 @@ describe('pruneImages exclusion filters', () => {
         },
       }),
       expectedGetImageCalls: 1,
-      expectedGetImageArgs: ['image-other'],
+      expectedGetImageArgs: ['ecr.example.com/repo:other-tag'],
     },
     {
-      scenario: 'should not exclude current tag when updateKind is tag',
+      scenario: 'should exclude the current tag when updateKind is tag',
       images: [
         { Id: 'image-current', RepoTags: ['ecr.example.com/repo:1.0.0'] },
         { Id: 'image-other', RepoTags: ['ecr.example.com/repo:0.9.0'] },
       ],
       container: createPruneContainer(),
       expectedGetImageCalls: 1,
-      expectedGetImageArgs: ['image-other'],
+      expectedGetImageArgs: ['ecr.example.com/repo:0.9.0'],
     },
   ])('$scenario', async ({ images, container, expectedGetImageCalls, expectedGetImageArgs }) => {
     const mockDockerApi = createPruneDockerApi(images);
 
-    await docker.pruneImages(mockDockerApi, createEchoNormalizeRegistry(), container, log);
+    await docker.pruneImages(mockDockerApi, createPruneRegistry(), container, log);
 
     expect(mockDockerApi.getImage).toHaveBeenCalledTimes(expectedGetImageCalls);
     for (const arg of expectedGetImageArgs) {
@@ -2387,28 +2397,20 @@ describe('pruneImages should not prune excluded images', () => {
   test.each([
     {
       scenario: 'images from different registries',
-      images: [{ Id: 'image-diff-registry', RepoTags: ['other-registry.com/repo:1.0.0'] }],
-      registryName: 'other-reg',
+      images: [{ Id: 'image-diff-registry', RepoTags: ['other-registry.com/repo:0.9.0'] }],
     },
     {
       scenario: 'images with different names',
       images: [{ Id: 'image-diff-name', RepoTags: ['ecr.example.com/other-repo:0.9.0'] }],
-      registryName: 'ecr',
     },
     {
       scenario: 'images matching remoteValue',
       images: [{ Id: 'image-remote', RepoTags: ['ecr.example.com/repo:2.0.0'] }],
-      registryName: 'ecr',
     },
-  ])('$scenario', async ({ images, registryName }) => {
+  ])('$scenario', async ({ images }) => {
     const mockDockerApi = createPruneDockerApi(images);
 
-    await docker.pruneImages(
-      mockDockerApi,
-      createEchoNormalizeRegistry(registryName),
-      createPruneContainer(),
-      log,
-    );
+    await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
     expect(mockDockerApi.getImage).not.toHaveBeenCalled();
   });
@@ -2434,12 +2436,7 @@ describe('pruneImages edge cases', () => {
   ])('$scenario', async ({ images }) => {
     const mockDockerApi = createPruneDockerApi(images);
 
-    await docker.pruneImages(
-      mockDockerApi,
-      { normalizeImage: vi.fn() },
-      createPruneContainer(),
-      log,
-    );
+    await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
     expect(mockDockerApi.getImage).not.toHaveBeenCalled();
   });
@@ -2455,29 +2452,21 @@ describe('pruneImages edge cases', () => {
     expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('list failed'));
   });
 
-  test('should normalize listed images when parser returns no domain', async () => {
+  test('prunes a short Hub tag when the deployment image has a domain', async () => {
     const mockDockerApi = createPruneDockerApi([
       { Id: 'image-no-domain', RepoTags: ['repo:0.9.0'] },
     ]);
-    const normalizeImage = vi.fn((img) => ({
-      ...img,
-      registry: { name: 'ecr', url: img.registry.url || '' },
-      name: img.name,
-      tag: { value: img.tag.value },
-    }));
+    const container = createPruneContainer({
+      image: {
+        registry: { name: 'hub.public', url: 'docker.io' },
+        name: 'library/repo',
+        tag: { value: '1.0.0' },
+      },
+    });
 
-    await docker.pruneImages(
-      mockDockerApi,
-      { normalizeImage },
-      createPruneContainer(),
-      createMockLog('info', 'warn'),
-    );
+    await docker.pruneImages(mockDockerApi, new Hub(), container, log);
 
-    expect(normalizeImage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        registry: expect.objectContaining({ url: '' }),
-      }),
-    );
+    expect(mockDockerApi.getImage).toHaveBeenCalledExactlyOnceWith('repo:0.9.0');
   });
 });
 
@@ -2489,7 +2478,7 @@ test('pruneImages should exclude images with different names', async () => {
   ]);
   const containerTagUpdate = createPruneContainer();
 
-  await docker.pruneImages(mockDockerApi, createEchoNormalizeRegistry(), containerTagUpdate, log);
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), containerTagUpdate, log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -2500,7 +2489,7 @@ test('pruneImages should exclude candidate image (remoteValue)', async () => {
   ]);
   const containerTagUpdate = createPruneContainer();
 
-  await docker.pruneImages(mockDockerApi, createEchoNormalizeRegistry(), containerTagUpdate, log);
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), containerTagUpdate, log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -2511,7 +2500,7 @@ test('pruneImages should exclude images without RepoTags', async () => {
     { Id: 'image-null-tags' },
   ]);
 
-  await docker.pruneImages(mockDockerApi, { normalizeImage: vi.fn() }, createPruneContainer(), log);
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -2521,12 +2510,7 @@ test('pruneImages should exclude images with different registry', async () => {
     { Id: 'image-diff-registry', RepoTags: ['other-registry.io/repo:0.8.0'] },
   ]);
 
-  await docker.pruneImages(
-    mockDockerApi,
-    createEchoNormalizeRegistry('other-registry'),
-    createPruneContainer(),
-    log,
-  );
+  await docker.pruneImages(mockDockerApi, createPruneRegistry(), createPruneContainer(), log);
 
   expect(mockDockerApi.getImage).not.toHaveBeenCalled();
 });
@@ -3319,7 +3303,6 @@ describe('additional docker trigger coverage', () => {
       containerName: 'container-name',
       containerIdentityKey: '::local::container-name',
     });
-    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
     expect(removeImageSpy).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of 1.0.0'),
@@ -3625,6 +3608,11 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       wait: vi.fn().mockResolvedValue(undefined),
       start: vi.fn().mockResolvedValue(undefined),
+      // Stopped when the rollback looks, running once it has been started again.
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce({ State: { Running: false } })
+        .mockResolvedValue({ State: { Running: true } }),
     };
     const currentContainerSpec = {
       Id: 'old-container-id',
@@ -4193,8 +4181,8 @@ describe('executeContainerUpdate', () => {
     };
     const dockerApi = {
       getContainer: vi.fn((id) => {
-        if (id === 'container-name') return activeContainer;
-        if (id === 'container-name-old-stale') return staleTempContainer;
+        if (id === 'container-name' || id === 'active-id') return activeContainer;
+        if (id === 'container-name-old-stale' || id === 'temp-id') return staleTempContainer;
         return { inspect: vi.fn().mockRejectedValue(new Error('not found')) };
       }),
     };
@@ -4205,6 +4193,8 @@ describe('executeContainerUpdate', () => {
       containerName: 'container-name',
       oldName: 'container-name',
       tempName: 'container-name-old-stale',
+      phase: 'health-gate-passed',
+      newContainerId: 'active-id',
       oldContainerWasRunning: true,
       oldContainerStopped: true,
       fromVersion: '1.0.0',
@@ -4779,6 +4769,39 @@ describe('selfUpdateOrchestrator touchOperation wiring', () => {
 });
 
 describe('scheduleDeferredReconciliation', () => {
+  test('reconciles the scheduled operation only once the container update lock is free', async () => {
+    const storeContainer = await import('../../../store/container.js');
+    const container = { name: 'web', watcher: 'test', image: { name: 'nginx', tag: {} } };
+    (storeContainer.getContainers as any).mockReturnValue([container]);
+    const reconcileSpy = vi
+      .spyOn(docker.containerUpdateExecutor, 'reconcileInProgressContainerUpdateOperation')
+      .mockResolvedValue(undefined);
+    let release!: () => void;
+    const held = withContainerUpdateLocks(
+      docker.getUpdateLockKeys(container),
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    (docker as any).containerUpdateExecutor.scheduleDeferredReconciliation('web', 'op-locked', 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reconcileSpy).not.toHaveBeenCalled();
+
+    release();
+    await held;
+    await vi.waitFor(() =>
+      expect(reconcileSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        container,
+        expect.anything(),
+        'op-locked',
+      ),
+    );
+    reconcileSpy.mockRestore();
+  });
+
   test('should invoke reconciliation after delay for matching container', async () => {
     vi.useFakeTimers();
     const storeContainer = await import('../../../store/container.js');
@@ -4956,6 +4979,7 @@ describe('scheduleDeferredReconciliation', () => {
       expect.anything(),
       resolvedByIdContainer,
       expect.anything(),
+      'op-by-id',
     );
 
     docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
@@ -4994,11 +5018,17 @@ describe('scheduleDeferredReconciliation', () => {
     await vi.advanceTimersByTimeAsync(1_000);
 
     // Must pick the local container, not the cross-agent one
-    expect(reconcileSpy).toHaveBeenCalledWith(expect.anything(), localContainer, expect.anything());
+    expect(reconcileSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      localContainer,
+      expect.anything(),
+      'op-missing',
+    );
     expect(reconcileSpy).not.toHaveBeenCalledWith(
       expect.anything(),
       crossAgentContainer,
       expect.anything(),
+      'op-missing',
     );
 
     docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
@@ -5162,6 +5192,40 @@ describe('scheduleDeferredReconciliation', () => {
     vi.useRealTimers();
   });
 
+  test('falls back to the container persisted on the operation when the store has none', async () => {
+    vi.useFakeTimers();
+    const storeContainer = await import('../../../store/container.js');
+    const persisted = {
+      name: 'web',
+      watcher: 'test',
+      image: { name: 'nginx', tag: { value: '1.0.0' } },
+    };
+    mockGetOperationById.mockReturnValue({ containerId: 'ctr-gone', container: persisted });
+    (storeContainer.getContainer as any).mockReturnValue(undefined);
+    (storeContainer.getContainers as any).mockReturnValue([]);
+
+    const originalReconcile =
+      docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation;
+    const reconcileSpy = vi.fn().mockResolvedValue('deferred');
+    docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = reconcileSpy;
+
+    const callback = (docker as any).containerUpdateExecutor.scheduleDeferredReconciliation;
+    callback('web', 'op-persisted', 1_000);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(reconcileSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      persisted,
+      expect.anything(),
+      'op-persisted',
+    );
+
+    docker.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation = originalReconcile;
+    mockGetOperationById.mockReset();
+    vi.useRealTimers();
+  });
+
   test('deferred reconciliation throws → does NOT call markOperationTerminal when operation not found', async () => {
     vi.useFakeTimers();
     const storeContainer = await import('../../../store/container.js');
@@ -5249,8 +5313,7 @@ describe('executeSelfUpdate', () => {
     const dockerApi = {
       createContainer: vi.fn().mockResolvedValue(mockHelperContainer),
       getContainer: vi.fn(),
-      pull: vi.fn().mockResolvedValue(undefined),
-      modem: { followProgress: (_s, res) => res() },
+      pull: vi.fn(async () => createPullStream()),
     };
 
     const currentContainer = {
@@ -5328,7 +5391,11 @@ describe('executeSelfUpdate', () => {
     expect(helperCall[0].Labels).toMatchObject({
       'dd.self-update.helper': 'true',
     });
-    expect(helperCall[0].HostConfig.AutoRemove).toBe(true);
+    expect(helperCall[0].HostConfig.AutoRemove).toBeUndefined();
+    expect(helperCall[0].HostConfig.RestartPolicy).toEqual({
+      Name: 'on-failure',
+      MaximumRetryCount: 3,
+    });
     expect(context._mockHelperContainer.start).toHaveBeenCalled();
   });
 
@@ -5956,6 +6023,7 @@ describe('extracted lifecycle delegation', () => {
             phase: 'rolled-back',
             rollbackReason: 'compose_runtime_refresh_failed',
             lastError: 'compose refresh failed after replacement start',
+            attemptedImage: 'library/nginx:2.0.0@sha256:beef',
           },
         },
       );
@@ -5997,7 +6065,7 @@ describe('extracted lifecycle delegation', () => {
         expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
         const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
         expect(saved.updateRollback).toMatchObject({
-          targetDigest: 'sha256:bad-target',
+          targetDigest: 'sha256:beef',
           reason: 'compose_runtime_refresh_failed',
           lastError: 'compose refresh failed after replacement start',
         });
@@ -6238,6 +6306,45 @@ describe('extracted lifecycle delegation', () => {
         expect(storeContainer.updateContainer).not.toHaveBeenCalled();
       } finally {
         docker.containerUpdateExecutor.persistRollbackState = originalPersistRollbackState;
+        docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
+      }
+    });
+
+    test('does not hold back the version of a cancelled compose update', async () => {
+      const originalUpdateLifecycleExecutor = docker.updateLifecycleExecutor;
+      const composeRollbackError = Object.assign(new Error('Cancelled by operator'), {
+        composeRollbackOutcome: {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+        },
+      });
+      docker.updateLifecycleExecutor = { run: vi.fn().mockRejectedValue(composeRollbackError) };
+      const container = createTriggerContainer({ id: 'compose-container-id', name: 'web' });
+      const persist = vi.spyOn(docker.containerUpdateExecutor, 'persistRollbackState');
+      mockGetOperationById.mockReturnValue({
+        id: 'op-compose-cancelled',
+        containerId: 'compose-container-id',
+        containerName: 'web',
+        status: 'in-progress',
+        phase: 'rollback-started',
+        cancelRequested: true,
+      });
+
+      try {
+        await expect(
+          docker.runContainerUpdateLifecycle(container, { operationId: 'op-compose-cancelled' }),
+        ).rejects.toThrow('Cancelled by operator');
+
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-compose-cancelled', {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+          rollbackReason: 'compose_runtime_refresh_failed',
+          lastError: 'Cancelled by operator',
+        });
+        expect(persist).not.toHaveBeenCalled();
+      } finally {
+        persist.mockRestore();
         docker.updateLifecycleExecutor = originalUpdateLifecycleExecutor;
       }
     });
@@ -6774,7 +6881,7 @@ describe('additional direct wrapper coverage', () => {
         'old-owner',
         'vpn',
         logContainer,
-        container,
+        { container },
       );
 
       expect(recreateSpy).toHaveBeenCalledWith(
@@ -7101,6 +7208,62 @@ describe('additional direct wrapper coverage', () => {
     );
 
     expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  test('recreateContainer writes the captured Compose inline config files after create and before start', async () => {
+    const order: string[] = [];
+    vi.spyOn(docker, 'cloneContainer').mockReturnValue({} as any);
+    const createdContainer = {
+      putArchive: vi.fn(async () => {
+        order.push('putArchive');
+      }),
+    };
+    vi.spyOn(docker, 'createContainer').mockImplementation(async () => {
+      order.push('create');
+      return createdContainer as any;
+    });
+    vi.spyOn(docker, 'startContainer').mockImplementation(async () => {
+      order.push('start');
+    });
+    const archive = Buffer.from('tar');
+
+    await docker.recreateContainer(
+      {} as any,
+      { State: { Running: true } } as any,
+      'repo/image:new',
+      { name: 'c1' } as any,
+      createMockLog('info', 'warn', 'debug'),
+      undefined,
+      undefined,
+      { entries: [{ target: '/etc/app/inline.txt', archive }] },
+    );
+
+    expect(createdContainer.putArchive).toHaveBeenCalledWith(archive, { path: '/' });
+    expect(order).toEqual(['create', 'putArchive', 'start']);
+  });
+
+  test('recreateContainer still starts the container when writing a captured inline config fails', async () => {
+    vi.spyOn(docker, 'cloneContainer').mockReturnValue({} as any);
+    const createdContainer = { putArchive: vi.fn().mockRejectedValue(new Error('read-only')) };
+    vi.spyOn(docker, 'createContainer').mockResolvedValue(createdContainer as any);
+    const startSpy = vi.spyOn(docker, 'startContainer').mockResolvedValue();
+    const log = createMockLog('info', 'warn', 'debug');
+
+    await docker.recreateContainer(
+      {} as any,
+      { State: { Running: true } } as any,
+      'repo/image:new',
+      { name: 'c1' } as any,
+      log,
+      undefined,
+      undefined,
+      { entries: [{ target: '/etc/app/inline.txt', archive: Buffer.from('tar') }] },
+    );
+
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith(
+      'Unable to restore inline config /etc/app/inline.txt (read-only)',
+    );
   });
 
   test('recreateContainer attaches the created container to the error when start fails after a successful create', async () => {
@@ -7838,7 +8001,7 @@ describe('additional direct wrapper coverage', () => {
       const rejection = expect(waitPromise).rejects.toThrow('Health gate timed out');
       await vi.advanceTimersByTimeAsync(5_000);
       await rejection;
-      expect(containerToCheck.inspect).toHaveBeenCalledTimes(1);
+      expect(containerToCheck.inspect).toHaveBeenCalledTimes(2);
     } finally {
       dateNowSpy.mockRestore();
       vi.useRealTimers();
@@ -7893,11 +8056,12 @@ describe('additional direct wrapper coverage', () => {
 });
 
 describe('persistRollbackState callback', () => {
-  test('success outcome clears updateRollback from container', async () => {
+  test('success outcome clears updateRollback from the replacement the watcher stored', async () => {
     const storeContainer = await import('../../../store/container.js');
     const containerWithRollback = {
-      id: 'abc123',
+      id: 'new-id',
       name: 'my-container',
+      watcher: 'local',
       result: { digest: 'sha256:aabbcc' },
       updateRollback: {
         recordedAt: '2026-01-01T00:00:00.000Z',
@@ -7906,17 +8070,21 @@ describe('persistRollbackState callback', () => {
         lastError: 'container unhealthy',
       },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+    // The old id is gone from the store by now.
+    (storeContainer.getContainers as ReturnType<typeof vi.fn>).mockReturnValueOnce([
       containerWithRollback,
-    );
+    ]);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+    const updated = { id: 'abc123', name: 'my-container', watcher: 'local' };
 
-    docker.containerUpdateExecutor.persistRollbackState?.('abc123', 'succeeded');
+    docker.containerUpdateExecutor.persistRollbackState?.(updated, 'succeeded');
+
+    expect(storeContainer.discardUpdateRollback).toHaveBeenCalledWith(updated);
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(saved.updateRollback).toBeUndefined();
-    expect(saved.id).toBe('abc123');
+    expect(saved.id).toBe('new-id');
   });
 
   test('rolled-back outcome writes updateRollback to container', async () => {
@@ -7926,15 +8094,19 @@ describe('persistRollbackState callback', () => {
       name: 'other-container',
       result: { digest: 'sha256:ddeeff' },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollback,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollback)
+      .mockReturnValueOnce(containerNoRollback);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('def456', 'rolled-back', {
-      reason: 'pull-failed',
-      lastError: 'network timeout',
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'def456', name: 'other-container', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'pull-failed',
+        lastError: 'network timeout',
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -7953,15 +8125,19 @@ describe('persistRollbackState callback', () => {
       name: 'tag-only-container',
       result: { tag: '3.13.7-alpine' },
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollback,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollback)
+      .mockReturnValueOnce(containerNoRollback);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('tag123', 'rolled-back', {
-      reason: 'start_new_failed',
-      lastError: 'container exited',
-    });
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'tag123', name: 'tag-only-container', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'start_new_failed',
+        lastError: 'container exited',
+      },
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -7978,12 +8154,15 @@ describe('persistRollbackState callback', () => {
       id: 'ghi789',
       name: 'container-without-details',
     };
-    (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      containerNoRollbackDetails,
-    );
+    (storeContainer.getContainer as ReturnType<typeof vi.fn>)
+      .mockReturnValueOnce(containerNoRollbackDetails)
+      .mockReturnValueOnce(containerNoRollbackDetails);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('ghi789', 'rolled-back');
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'ghi789', name: 'container-without-details', watcher: 'local' },
+      'rolled-back',
+    );
 
     expect(storeContainer.updateContainer).toHaveBeenCalledTimes(1);
     const saved = (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -7994,12 +8173,93 @@ describe('persistRollbackState callback', () => {
     });
   });
 
+  test.each([
+    ['the attempted candidate, not a newer one the store picked up', { tag: '2' }, '2', 1],
+    ['the stored candidate when the attempted container names none', {}, '3', 2],
+    ['the stored candidate when the attempted container was never checked', undefined, '3', 2],
+  ])('rolled-back outcome records %s', async (_name, result, targetDigest, reads) => {
+    const storeContainer = await import('../../../store/container.js');
+    const stored = { id: 'jkl012', name: 'web', result: { tag: '3' } };
+    for (let read = 0; read < reads; read += 1) {
+      (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    }
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'jkl012', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result },
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...stored,
+      updateRollback: expect.objectContaining({ targetDigest }),
+    });
+  });
+
+  test.each([
+    ['the pulled digest over the discovered one', { digest: 'sha256:aa', tag: '1' }, 'sha256:bb'],
+    ['the stored candidate as it is when the attempt names none', undefined, 'sha256:cc'],
+  ])('rolled-back outcome with a pulled image records %s', async (_name, result, targetDigest) => {
+    const storeContainer = await import('../../../store/container.js');
+    const stored = { id: 'mno345', name: 'web', result: { tag: '1', digest: 'sha256:cc' } };
+    for (let read = 0; read < (result ? 1 : 2); read += 1) {
+      (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(stored);
+    }
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'mno345', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'health_gate_failed',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result },
+        pulledImage: 'repo:1@sha256:bb',
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...stored,
+      updateRollback: expect.objectContaining({ targetDigest }),
+    });
+  });
+
+  test('rolled-back outcome reaches the row that already has the restored container', async () => {
+    const storeContainer = await import('../../../store/container.js');
+    const restored = { id: 'restored-id', name: 'web', watcher: 'local', result: { tag: '2' } };
+    (storeContainer.getContainers as ReturnType<typeof vi.fn>).mockReturnValueOnce([restored]);
+    (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
+
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'attempted-id', name: 'web', watcher: 'local' },
+      'rolled-back',
+      {
+        reason: 'compose',
+        lastError: 'unhealthy',
+        attempted: { image: { tag: { value: '1' } }, result: { tag: '2' } },
+      },
+    );
+
+    expect(storeContainer.updateContainer).toHaveBeenCalledWith({
+      ...restored,
+      updateRollback: expect.objectContaining({ targetDigest: '2', reason: 'compose' }),
+    });
+  });
+
   test('no-op when container is not found in store', async () => {
     const storeContainer = await import('../../../store/container.js');
     (storeContainer.getContainer as ReturnType<typeof vi.fn>).mockReturnValueOnce(undefined);
     (storeContainer.updateContainer as ReturnType<typeof vi.fn>).mockClear();
 
-    docker.containerUpdateExecutor.persistRollbackState?.('missing-id', 'succeeded');
+    docker.containerUpdateExecutor.persistRollbackState?.(
+      { id: 'missing-id', name: 'gone', watcher: 'local' },
+      'rolled-back',
+    );
 
     expect(storeContainer.updateContainer).not.toHaveBeenCalled();
   });

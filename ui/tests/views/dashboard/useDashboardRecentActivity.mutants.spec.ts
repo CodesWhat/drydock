@@ -1,5 +1,7 @@
 import { flushPromises } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { effectScope, ref } from 'vue';
+import { useEventStreamStore } from '@/stores/eventStream';
 import { useDashboardRecentActivity } from '@/views/dashboard/useDashboardRecentActivity';
 
 const mocks = vi.hoisted(() => ({ getAuditLog: vi.fn() }));
@@ -35,6 +37,7 @@ function setup(enabled = true) {
 
 describe('useDashboardRecentActivity (mutation pins)', () => {
   beforeEach(() => {
+    setActivePinia(createPinia());
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-22T10:00:00.000Z'));
     vi.resetAllMocks();
@@ -68,11 +71,33 @@ describe('useDashboardRecentActivity (mutation pins)', () => {
     flag.value = false;
     await flushPromises();
     const afterDisable = remove.mock.calls.filter(([name]) => String(name).startsWith('dd:sse-'));
-    expect(afterDisable).toHaveLength(7);
+    expect(afterDisable).toHaveLength(4);
 
     scope.stop();
     const afterDispose = remove.mock.calls.filter(([name]) => String(name).startsWith('dd:sse-'));
-    expect(afterDispose).toHaveLength(7);
+    expect(afterDispose).toHaveLength(4);
+  });
+
+  it('drops its event stream subscriptions once, when disabled', async () => {
+    const stream = useEventStreamStore();
+    const unsubscribed: string[] = [];
+    const subscribe = stream.subscribe;
+    vi.spyOn(stream, 'subscribe').mockImplementation((event, subscriber, options) => {
+      const unsubscribe = subscribe(event, subscriber, options);
+      return () => {
+        unsubscribed.push(event);
+        unsubscribe();
+      };
+    });
+    const { flag, scope } = setup(true);
+    await flushPromises();
+
+    flag.value = false;
+    await flushPromises();
+    expect(unsubscribed).toEqual(['update-applied', 'update-failed', 'batch-update-completed']);
+
+    scope.stop();
+    expect(unsubscribed).toHaveLength(3);
   });
 
   it('shows loading only while there is nothing to show yet', async () => {

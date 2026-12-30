@@ -25,7 +25,10 @@ import * as backup from './backup.js';
 import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
 import * as credentialFingerprint from './credential-fingerprint.js';
+import * as gpuAlertState from './gpu-alert-state.js';
+import * as gpuHistory from './gpu-history.js';
 import * as groupPolicy from './group-policy.js';
+import * as imageBuild from './image-build.js';
 import * as labelOverride from './label-override.js';
 import * as mqttHass from './mqtt-hass.js';
 import * as nameBindings from './name-bindings.js';
@@ -33,6 +36,7 @@ import * as notification from './notification.js';
 import * as notificationHistory from './notification-history.js';
 import * as notificationOutbox from './notification-outbox.js';
 import * as notificationSilence from './notification-silence.js';
+import * as oidcIdentity from './oidc-identity.js';
 import * as secrets from './secrets.js';
 import * as sessionStore from './session.js';
 import * as settings from './settings.js';
@@ -251,6 +255,8 @@ function createCollections(): void {
   channelDigestHistory.createCollections(sqliteDb as Database);
   // Spec 7.3: every container write reads the group policy cache, so it is loaded before
   // anything below (startup repairs included) can write a container.
+  gpuAlertState.createCollections(sqliteDb as Database);
+  gpuHistory.createCollections(sqliteDb as Database);
   groupPolicy.createCollections(sqliteDb as Database);
   // Spec 7.5: likewise, every container write looks its label override scope up.
   labelOverride.createCollections(sqliteDb as Database);
@@ -269,6 +275,7 @@ function createCollections(): void {
   notificationHistory.createCollections(sqliteDb as Database);
   notificationOutbox.createCollections(sqliteDb as Database);
   notificationSilence.createCollections(sqliteDb as Database);
+  oidcIdentity.createCollections(sqliteDb as Database);
   secrets.createCollections(sqliteDb as Database);
   sessionStore.createCollections(sqliteDb as Database);
   totp.createCollections(sqliteDb as Database);
@@ -278,6 +285,7 @@ function createCollections(): void {
   // roadmap 7-STORE slice 10 — MQTT identity cut one-shot marker.
   mqttHass.createCollections(sqliteDb as Database);
   credentialFingerprint.createCollections(sqliteDb as Database);
+  imageBuild.createCollections(sqliteDb as Database);
   app.completeStartupInitialization();
   // Spec 7.3: after every collection and any first-start import, heal group-policy
   // snapshots a crash or a downgrade left stale. A no-op with zero policies.

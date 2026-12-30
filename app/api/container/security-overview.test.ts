@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
+import { setKevCatalog } from '../../security/kev-catalog.js';
 import { buildSecurityVulnerabilityOverviewResponse } from './security-overview.js';
 
 function createContainer(overrides: Record<string, unknown> = {}) {
@@ -83,6 +84,9 @@ describe('api/container/security-overview', () => {
       images: [
         {
           image: 'nginx',
+          containerName: 'nginx',
+          imageName: 'library/nginx:1.0.0',
+          imageKey: 'library/nginx:1.0.0',
           containerIds: ['c1'],
           vulnerabilities: [
             {
@@ -133,6 +137,9 @@ describe('api/container/security-overview', () => {
     expect(response.images).toEqual([
       {
         image: 'fallback-name',
+        containerName: 'fallback-name',
+        imageName: 'library/nginx:1.0.0',
+        imageKey: 'library/nginx:1.0.0',
         containerIds: ['name-fallback'],
         updateSummary: {
           critical: 0,
@@ -345,6 +352,74 @@ describe('api/container/security-overview', () => {
     ]);
   });
 
+  const failedCandidate = (status: string) => ({
+    status,
+    summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+    error: 'Grype: database download failed',
+  });
+
+  test.each(['error', 'blocked'])(
+    'leaves out the update summary of a candidate scan that is %s with a scanner error',
+    (status) => {
+      const response = buildSecurityVulnerabilityOverviewResponse(
+        [
+          createContainer({
+            security: {
+              scan: {
+                status: 'blocked',
+                scannedAt: '2026-02-01T12:00:00.000Z',
+                vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH' }],
+              },
+              updateScan: failedCandidate(status),
+            },
+          }),
+        ] as any[],
+        {} as any,
+      );
+
+      expect(response.images).toHaveLength(1);
+      expect(response.images[0]).not.toHaveProperty('updateSummary');
+    },
+  );
+
+  test('counts only completed scans as scanned', () => {
+    const at = '2026-02-01T12:00:00.000Z';
+    const response = buildSecurityVulnerabilityOverviewResponse(
+      [
+        createContainer({
+          id: 'c1',
+          security: { scan: { status: 'error', scannedAt: at, vulnerabilities: [] } },
+        }),
+        createContainer({ id: 'c2', security: { scan: { status: 'error', scannedAt: at } } }),
+        createContainer({
+          id: 'c3',
+          security: {
+            scan: {
+              status: 'passed',
+              scannedAt: at,
+              vulnerabilities: [],
+              lastFailure: { failedAt: at, error: 'timeout' },
+            },
+          },
+        }),
+        createContainer({
+          id: 'c4',
+          security: {
+            scan: {
+              status: 'error',
+              scannedAt: at,
+              vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH' }],
+            },
+          },
+        }),
+      ] as any[],
+      {} as any,
+    );
+
+    // c3 kept a good result and c4 has partial findings; c1 and c2 have only an error.
+    expect(response.scannedContainers).toBe(2);
+  });
+
   test('reports the error record when it is newer than a stale lastFailure', () => {
     const response = buildSecurityVulnerabilityOverviewResponse(
       [
@@ -378,5 +453,181 @@ describe('api/container/security-overview', () => {
         failedAt: '2026-02-01T12:00:00.000Z',
       },
     ]);
+  });
+
+  describe('image identity fields', () => {
+    function scanned(overrides: Record<string, unknown>) {
+      return createContainer({
+        security: { scan: { scannedAt: '2026-02-01T10:00:00.000Z', vulnerabilities: [] } },
+        ...overrides,
+      });
+    }
+
+    function firstGroup(container: Record<string, unknown>) {
+      return buildSecurityVulnerabilityOverviewResponse([container] as any[], {} as any).images[0];
+    }
+
+    test('keeps the container label in image and adds the repo:tag image reference', () => {
+      const group = firstGroup(
+        scanned({
+          id: 'authentik-server-id',
+          name: 'authentik-server',
+          displayName: 'Authentik Server',
+          image: {
+            id: 'sha256:img1',
+            registry: { name: 'ghcr', url: 'ghcr.io' },
+            name: 'goauthentik/server',
+            tag: { value: '2024.8.1' },
+            digest: { value: 'sha256:digest1' },
+          },
+        }),
+      );
+      expect(group).toMatchObject({
+        image: 'Authentik Server',
+        containerName: 'Authentik Server',
+        imageName: 'goauthentik/server:2024.8.1',
+        imageKey: 'sha256:digest1',
+      });
+    });
+
+    test('keys the image by its id when there is no digest', () => {
+      const group = firstGroup(
+        scanned({
+          image: {
+            id: 'sha256:img1',
+            registry: { name: 'hub', url: 'docker.io' },
+            name: 'library/nginx',
+            tag: { value: '1.0.0' },
+            digest: { watch: false },
+          },
+        }),
+      );
+      expect(group.imageKey).toBe('sha256:img1');
+    });
+
+    test('gives containers on one image the same imageKey and different containers', () => {
+      const image = {
+        id: 'sha256:img1',
+        registry: { name: 'ghcr', url: 'ghcr.io' },
+        name: 'goauthentik/server',
+        tag: { value: '2024.8.1' },
+        digest: { value: 'sha256:digest1' },
+      };
+      const response = buildSecurityVulnerabilityOverviewResponse(
+        [
+          scanned({ id: 'a', name: 'authentik-server', displayName: 'authentik-server', image }),
+          scanned({ id: 'b', name: 'authentik-worker', displayName: 'authentik-worker', image }),
+        ] as any[],
+        {} as any,
+      );
+      expect(response.images.map((group) => group.image)).toEqual([
+        'authentik-server',
+        'authentik-worker',
+      ]);
+      expect(new Set(response.images.map((group) => group.imageKey)).size).toBe(1);
+    });
+
+    test('carries the identity fields through pagination', () => {
+      const response = buildSecurityVulnerabilityOverviewResponse(
+        [
+          scanned({
+            security: {
+              scan: {
+                scannedAt: '2026-02-01T10:00:00.000Z',
+                vulnerabilities: [{ id: 'CVE-1', severity: 'HIGH' }],
+              },
+            },
+          }),
+        ] as any[],
+        { limit: '1' } as any,
+      );
+      expect(response.images[0]).toMatchObject({
+        containerName: 'nginx',
+        imageName: 'library/nginx:1.0.0',
+        imageKey: 'library/nginx:1.0.0',
+      });
+    });
+
+    test('falls back sensibly for untagged, pinned and nameless images', () => {
+      const registry = { name: 'local', url: '' };
+      expect(
+        firstGroup(scanned({ image: { registry, name: 'myapp', tag: { value: '' } } })).imageName,
+      ).toBe('myapp');
+      expect(firstGroup(scanned({ image: { registry, name: 'myapp' } })).imageName).toBe('myapp');
+      expect(
+        firstGroup(scanned({ image: { registry, name: 'myapp', tag: { value: 'sha256:abc' } } }))
+          .imageName,
+      ).toBe('myapp@sha256:abc');
+      expect(
+        firstGroup(scanned({ image: { registry, name: '', tag: { value: 'latest' } } })).imageName,
+      ).toBe('latest');
+      expect(
+        firstGroup(scanned({ image: { id: 'sha256:local', registry, name: '' } })).imageName,
+      ).toBe('sha256:local');
+      expect(firstGroup(scanned({ image: undefined })).imageName).toBe('unknown');
+    });
+  });
+
+  describe('CISA KEV flags', () => {
+    const containerWithFindings = () =>
+      createContainer({
+        id: 'c1',
+        name: 'nginx',
+        displayName: 'nginx',
+        security: {
+          scan: {
+            scannedAt: '2026-02-01T10:00:00.000Z',
+            vulnerabilities: [
+              { id: 'CVE-2021-44228', severity: 'MEDIUM', packageName: 'log4j' },
+              { id: 'CVE-2026-0002', severity: 'HIGH', packageName: 'zlib' },
+              { id: 'CVE-2021-44228', severity: 'MEDIUM', packageName: 'log4j-core' },
+            ],
+          },
+        },
+      });
+
+    afterEach(() => {
+      setKevCatalog(undefined);
+    });
+
+    test('adds nothing to the response while the catalog is not loaded', () => {
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {});
+
+      expect(response.images[0]).not.toHaveProperty('kevCount');
+      expect(response.images[0].vulnerabilities.every((vuln) => !('kev' in vuln))).toBe(true);
+    });
+
+    test('flags the findings in the catalog and counts them per container', () => {
+      setKevCatalog(['CVE-2021-44228']);
+
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {});
+
+      expect(response.images[0].kevCount).toBe(2);
+      expect(response.images[0].vulnerabilities.map((vuln) => vuln.kev)).toEqual([
+        true,
+        undefined,
+        true,
+      ]);
+    });
+
+    test('reports kevCount 0 once the catalog is loaded and nothing matches', () => {
+      setKevCatalog(['CVE-2020-0001']);
+
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {});
+
+      expect(response.images[0].kevCount).toBe(0);
+    });
+
+    test('a page of the findings still carries the count of the whole container', () => {
+      setKevCatalog(['CVE-2021-44228']);
+
+      const response = buildSecurityVulnerabilityOverviewResponse([containerWithFindings()], {
+        limit: '1',
+        offset: '1',
+      });
+
+      expect(response.images[0].vulnerabilities).toHaveLength(1);
+      expect(response.images[0].kevCount).toBe(2);
+    });
   });
 });

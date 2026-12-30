@@ -192,6 +192,13 @@ describe('totp-identity', () => {
       );
     });
 
+    test('a typed local session stays valid once OIDC maps roles', () => {
+      mockIsOidcRoleMappingActive.mockReturnValue(true);
+
+      expect(checkSessionIdentity({ username: 'alice', identity: localIdentity() })).toBe('valid');
+      mockIsOidcRoleMappingActive.mockReturnValue(false);
+    });
+
     test('a local session whose version differs is stale', () => {
       mockGetSubjectVersion.mockReturnValue(1);
 

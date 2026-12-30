@@ -6,6 +6,12 @@ import { DocsSearchDialog } from "@/components/docs-search-dialog";
 
 type FumadocsRootProviderProps = ComponentProps<typeof FumadocsRootProvider>;
 
+const SEARCH_FAILED = "Search failed. Try again.";
+const translations = {
+  "Search failed(search dialog)": SEARCH_FAILED,
+  "Search failed, showing results for {query}(search dialog)": SEARCH_FAILED,
+};
+
 /**
  * Thin wrapper around fumadocs-ui's RootProvider that always scopes the
  * site's single search dialog (opened by the header's search button and by
@@ -17,7 +23,11 @@ type FumadocsRootProviderProps = ComponentProps<typeof FumadocsRootProvider>;
  */
 export function RootProvider({ children, ...props }: FumadocsRootProviderProps) {
   return (
-    <FumadocsRootProvider {...props} search={{ SearchDialog: DocsSearchDialog }}>
+    <FumadocsRootProvider
+      {...props}
+      i18n={{ translations }}
+      search={{ SearchDialog: DocsSearchDialog }}
+    >
       {children}
     </FumadocsRootProvider>
   );

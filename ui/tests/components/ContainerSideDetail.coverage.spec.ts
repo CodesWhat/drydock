@@ -214,7 +214,7 @@ describe('ContainerSideDetail coverage', () => {
     selectedContainer.value = { ...baseContainer(), newTag: '2.0.0', bouncer: 'blocked' };
     const wrapper = mountDetail();
 
-    await button(wrapper, 'Blocked — Force Update').trigger('click');
+    await button(wrapper, 'Blocked: force update').trigger('click');
     expect(confirmForceUpdate).toHaveBeenCalledWith(selectedContainer.value);
     expect(wrapper.find('button[aria-label="Update"]').exists()).toBe(false);
   });

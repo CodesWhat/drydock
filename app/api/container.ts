@@ -11,13 +11,16 @@ import { fullName } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import { createConfiguredSbomStorage } from '../security/configured-sbom-storage.js';
 import { createLocalImageSourceResolver } from '../security/local-image.js';
+import { getTrivyDatabaseStatus } from '../security/runtime.js';
 import {
   generateImageSbom,
   SECURITY_SBOM_FORMATS,
   scanImageForVulnerabilities,
+  scanImageWithDedup,
   updateDigestScanCache,
   verifyImageSignature,
 } from '../security/scan.js';
+import { getSchedulerScanIntervalMs } from '../security/scheduler.js';
 import { createContainerStatsCollector } from '../stats/collector.js';
 import * as auditStore from '../store/audit.js';
 import * as storeContainer from '../store/container.js';
@@ -45,6 +48,7 @@ import { createStatsHandlers } from './container/stats.js';
 import { createTriggerHandlers } from './container/triggers.js';
 import { updatePolicyHandlers } from './container/update-policy-writer.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
+import { API_ERROR_CODES } from './error-codes.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
@@ -72,6 +76,15 @@ function mapAuditActionToRecentStatus(action: unknown): RecentContainerStatus | 
   return null;
 }
 
+function recordRecentStatus(
+  index: Record<string, RecentContainerStatus>,
+  raw: unknown,
+  status: RecentContainerStatus,
+) {
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  if (key && !index[key]) index[key] = status;
+}
+
 function buildRecentStatusResponse(entries: unknown): RecentContainerStatusResponse {
   if (!Array.isArray(entries)) {
     return {
@@ -83,23 +96,13 @@ function buildRecentStatusResponse(entries: unknown): RecentContainerStatusRespo
   const statusByContainer: Record<string, RecentContainerStatus> = {};
   const statusByIdentity: Record<string, RecentContainerStatus> = {};
   for (const entry of entries) {
-    if (!entry || typeof entry !== 'object') continue;
+    if (!entry) continue;
     const mappedStatus = mapAuditActionToRecentStatus((entry as { action?: unknown }).action);
     if (!mappedStatus) continue;
 
-    const containerNameRaw = (entry as { containerName?: unknown }).containerName;
-    const containerName = typeof containerNameRaw === 'string' ? containerNameRaw.trim() : '';
-    if (containerName && !statusByContainer[containerName]) {
-      statusByContainer[containerName] = mappedStatus;
-    }
-
-    const containerIdentityKeyRaw = (entry as { containerIdentityKey?: unknown })
-      .containerIdentityKey;
-    const containerIdentityKey =
-      typeof containerIdentityKeyRaw === 'string' ? containerIdentityKeyRaw.trim() : '';
-    if (containerIdentityKey && !statusByIdentity[containerIdentityKey]) {
-      statusByIdentity[containerIdentityKey] = mappedStatus;
-    }
+    const { containerName, containerIdentityKey } = entry as Record<string, unknown>;
+    recordRecentStatus(statusByContainer, containerName, mappedStatus);
+    recordRecentStatus(statusByIdentity, containerIdentityKey, mappedStatus);
   }
   return {
     statuses: statusByContainer,
@@ -245,6 +248,7 @@ const securityHandlers = createSecurityHandlers({
   getContainerImageFullName,
   getContainerRegistryAuth,
   updateDigestScanCache,
+  scanImageWithDedup,
   sbomStorage,
   log,
 });
@@ -268,6 +272,9 @@ const bulkSecurityHandlers = createBulkSecurityHandlers({
   getContainerRegistryAuth,
   getErrorMessage,
   updateDigestScanCache,
+  getTrivyDatabaseStatus,
+  scanImageWithDedup,
+  getScanIntervalMs: getSchedulerScanIntervalMs,
   log,
 });
 
@@ -287,6 +294,7 @@ function getLegacyAggregateStats(_req: Request, res: Response) {
   res.status(410).json({
     error:
       'GET /api/v1/containers/stats has been removed. Use GET /api/v1/stats/summary for aggregate stats or GET /api/v1/containers/:id/stats for per-container stats.',
+    code: API_ERROR_CODES.GONE,
     migration: {
       aggregate: '/api/v1/stats/summary',
       container: '/api/v1/containers/:id/stats',

@@ -16,6 +16,8 @@ const {
   };
   const mockHttpsServer = {
     on: vi.fn(),
+    once: vi.fn(),
+    off: vi.fn(),
     listen: vi.fn((port, cb) => cb()),
   };
   const mockRouter = {
@@ -107,6 +109,12 @@ vi.mock('../log', () => ({
 vi.mock('./auth', () => ({
   init: vi.fn(),
   getSessionMiddleware: mockGetSessionMiddleware,
+}));
+
+// Real `./api` imports below would otherwise pull the exporter client, whose proxy
+// agent extends the `node:https` this file mocks.
+vi.mock('./gpu', () => ({
+  init: vi.fn(() => ({})),
 }));
 
 vi.mock('./api', () => ({
@@ -224,6 +232,7 @@ function mockActualApiRouterStatsLifecycle() {
     './audit.js',
     './authentication.js',
     './backup.js',
+    './builds.js',
     './cleanup.js',
     './config.js',
     './container.js',
@@ -255,6 +264,7 @@ function mockActualApiRouterStatsLifecycle() {
     './trigger.js',
     './update-operations.js',
     './users.js',
+    './volumes.js',
     './watcher.js',
     './webhook.js',
     './webhooks.js',
@@ -307,6 +317,35 @@ describe('API Index', () => {
     mockGetExperimentalPortwingEnabled.mockReturnValue(false);
     mockGetWudCardCompatEnabled.mockReturnValue(false);
     Object.keys(mockDdEnvVars).forEach((key) => delete mockDdEnvVars[key]);
+  });
+
+  test.each([
+    ['HTTP', {}],
+    ['HTTPS', { enabled: true, key: '/key.pem', cert: '/cert.pem' }],
+  ])('should log the port and exit when the %s port is in use', async (protocol, tls) => {
+    mockGetServerConfiguration.mockReturnValue({ enabled: true, port: 3000, cors: {}, tls });
+    const inUse = new Error('listen EADDRINUSE');
+    if (protocol === 'HTTPS') {
+      mockHttpsServer.listen.mockImplementationOnce(() =>
+        mockHttpsServer.once.mock.lastCall?.[1](inUse),
+      );
+    } else {
+      mockApp.listen.mockImplementationOnce((_port, cb) => cb(inUse));
+    }
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+    vi.resetModules();
+    const indexRouter = await import('./index.js');
+
+    await expect(indexRouter.init()).rejects.toThrow('process.exit');
+
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(mockLog.error).toHaveBeenCalledWith(
+      `Server cannot listen on port 3000 (${protocol}): listen EADDRINUSE`,
+    );
+    expect(mockLog.info).not.toHaveBeenCalledWith(expect.stringContaining('listening on port'));
+    exit.mockRestore();
   });
 
   test('should not start server when disabled', async () => {
@@ -1047,6 +1086,7 @@ describe('API Index', () => {
     const baseUrl = `http://127.0.0.1:${address.port}`;
     const expectedBody = {
       error: 'The unversioned /api/* path was removed in v1.6.0. Use /api/v1/* instead.',
+      code: 'gone',
       details: {
         canonicalBasePath: '/api/v1',
         compat:
@@ -1405,6 +1445,7 @@ describe('API Index', () => {
     const expectedBody = {
       error:
         'The web UI is disabled (DD_SERVER_UI_ENABLED=false); the API remains available under /api/v1',
+      code: 'not-found',
     };
 
     try {
@@ -1552,6 +1593,71 @@ describe('API Index', () => {
       },
     });
     expect(mockApp.use).toHaveBeenCalledWith('helmet-middleware');
+  });
+
+  async function renderHelmetHeaders(frameancestors?: string[]) {
+    mockGetServerConfiguration.mockReturnValue({
+      enabled: true,
+      port: 3000,
+      cors: {},
+      tls: {},
+      ...(frameancestors ? { frameancestors } : {}),
+    });
+    vi.resetModules();
+    const indexRouter = await import('./index.js');
+    await indexRouter.init();
+
+    const helmetOptions = mockHelmet.mock.calls.at(-1)?.[0];
+    const actualHelmet = (await vi.importActual<{ default: (options: unknown) => any }>('helmet'))
+      .default;
+    const headers: Record<string, string> = {};
+    const res = {
+      setHeader: (name: string, value: string) => {
+        headers[name.toLowerCase()] = value;
+      },
+      removeHeader: (name: string) => {
+        delete headers[name.toLowerCase()];
+      },
+    };
+    actualHelmet(helmetOptions)({}, res, () => undefined);
+    return { helmetOptions, headers };
+  }
+
+  test('should keep frame-ancestors self and X-Frame-Options SAMEORIGIN when no frame ancestors are configured', async () => {
+    const { helmetOptions, headers } = await renderHelmetHeaders();
+
+    expect(helmetOptions).not.toHaveProperty('xFrameOptions');
+    expect(helmetOptions.contentSecurityPolicy.directives).not.toHaveProperty('frame-ancestors');
+    expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'self'");
+    expect(headers['content-security-policy']).not.toContain("frame-ancestors 'self' ");
+    expect(mockLog.info).not.toHaveBeenCalledWith(expect.stringContaining('Embedding in iframes'));
+  });
+
+  test('should keep default framing headers when the frame ancestors list is empty', async () => {
+    const { headers } = await renderHelmetHeaders([]);
+
+    expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'self'");
+  });
+
+  test('should allow configured frame ancestors in CSP and drop X-Frame-Options', async () => {
+    const { headers } = await renderHelmetHeaders([
+      'https://ha.example.com',
+      'https://*.example.org:8443',
+    ]);
+
+    expect(headers['x-frame-options']).toBeUndefined();
+    expect(headers['content-security-policy']).toContain(
+      "frame-ancestors 'self' https://ha.example.com https://*.example.org:8443",
+    );
+    // Everything else in the policy is unchanged.
+    expect(headers['content-security-policy']).toContain("default-src 'self'");
+    expect(headers['content-security-policy']).toContain("script-src 'self'");
+    expect(headers['cross-origin-embedder-policy']).toBe('require-corp');
+    expect(mockLog.info).toHaveBeenCalledWith(
+      'Embedding in iframes is allowed from: https://ha.example.com, https://*.example.org:8443',
+    );
   });
 
   test('should not allow Iconify CDN in CSP connect-src when internetless mode is enabled', async () => {
@@ -2190,7 +2296,10 @@ describe('API Index', () => {
     errorHandler(err, {}, res, vi.fn());
 
     expect(res.status).toHaveBeenCalledWith(422);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'unprocessable',
+    });
   });
 
   test('global error handler should default to 500 and generic message', async () => {
@@ -2213,7 +2322,10 @@ describe('API Index', () => {
     errorHandler({}, {}, res, vi.fn());
 
     expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'internal-error',
+    });
   });
 
   test('global error handler logs an unexplained error, and only repeats an already explained one at debug', async () => {
@@ -2244,7 +2356,10 @@ describe('API Index', () => {
     expect(mockLog.error).not.toHaveBeenCalled();
     expect(mockLog.debug).toHaveBeenCalledWith('Refused request: Local sign-in is refused');
     expect(res.status).toHaveBeenCalledWith(503);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Internal server error' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Internal server error',
+      code: 'service-unavailable',
+    });
 
     errorHandler({ status: 503, message: 'something nobody explained' }, {}, res, vi.fn());
 

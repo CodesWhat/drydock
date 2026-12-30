@@ -17,6 +17,7 @@ import type { AgentClient, AgentClientConfig } from './AgentClient.js';
 import {
   AGENT_REQUEST_CANCELLED_CODE,
   AGENT_REQUEST_TIMEOUT_CODE,
+  AGENT_STREAM_ERROR_REASON,
   AgentConnectionLostError,
   AgentRequestCancelledError,
   AgentRequestTimeoutError,
@@ -28,6 +29,8 @@ import {
 } from './AgentResponseTooLargeError.js';
 import { EdgeKeyRotationController } from './edge-key-rotation.js';
 import { addAgent, getAgent, removeAgent } from './index.js';
+import { failInFlightRemoteOperations } from './inflight-operations.js';
+import { CAPABILITY_EVENT_REPLAY } from './portwing-container-events.js';
 import {
   CAPABILITY_CANCEL,
   CAPABILITY_REQUEST_TIMEOUT,
@@ -217,6 +220,19 @@ export interface EdgeAgentAdapterOptions {
 
 const log = logger.child({ component: 'edge-agent-adapter' });
 
+/** Both streams are the agent's default, so the frame only names a stream left out. */
+function withOnlyExcludedStreams<T extends { stdout?: boolean; stderr?: boolean }>({
+  stdout,
+  stderr,
+  ...options
+}: T) {
+  return {
+    ...options,
+    ...(stdout === false && { stdout }),
+    ...(stderr === false && { stderr }),
+  };
+}
+
 /**
  * Sentinel config used to construct AgentClient for edge agents.
  * host must be an http:// URL so parseBaseUrl() succeeds.
@@ -236,6 +252,7 @@ export class EdgeAgentAdapter {
   readonly supportsRequestTimeout: boolean;
   readonly supportsCancel: boolean;
   readonly supportsUpdateDigest: boolean;
+  readonly supportsEventReplay: boolean;
   private uploadingBytes = 0;
   private readonly client: AgentClient;
   private readonly ws: WebSocketLike;
@@ -288,6 +305,7 @@ export class EdgeAgentAdapter {
       options.capabilities?.includes(CAPABILITY_REQUEST_TIMEOUT) ?? false;
     this.supportsCancel = options.capabilities?.includes(CAPABILITY_CANCEL) ?? false;
     this.supportsUpdateDigest = options.capabilities?.includes(CAPABILITY_UPDATE_DIGEST) ?? false;
+    this.supportsEventReplay = options.capabilities?.includes(CAPABILITY_EVENT_REPLAY) ?? false;
     this.client = client;
     this.ws = ws;
     this.agentName = client.name;
@@ -345,9 +363,7 @@ export class EdgeAgentAdapter {
     // Warn if container_sync does not arrive within 30 seconds
     this.containerSyncWarnTimer = setTimeout(() => {
       this.containerSyncWarnTimer = undefined;
-      if (!this.connected) {
-        log.warn(`Edge agent ${this.agentName} did not send dd:container_sync within 30s`);
-      }
+      log.warn(`Edge agent ${this.agentName} did not send dd:container_sync within 30s`);
     }, CONTAINER_SYNC_WARN_MS);
 
     this.ws.on('message', this.messageListener);
@@ -574,10 +590,7 @@ export class EdgeAgentAdapter {
     while (globalPendingStateBytes + bytes > this.stateFrameBudget.maxGlobalBytes) {
       let heaviest: EdgeAgentAdapter | undefined;
       for (const holder of pendingStateHolders) {
-        if (
-          holder !== this &&
-          (!heaviest || holder.pendingStateBytes > heaviest.pendingStateBytes)
-        ) {
+        if (!heaviest || holder.pendingStateBytes > heaviest.pendingStateBytes) {
           heaviest = holder;
         }
       }
@@ -746,17 +759,21 @@ export class EdgeAgentAdapter {
     const memoryTotal = typeof data.memoryTotal === 'number' ? data.memoryTotal : 0;
     const uptime = typeof data.uptime === 'number' ? data.uptime : 0;
 
-    const cpuUsage = typeof data.cpuUsage === 'number' ? data.cpuUsage : undefined;
-    const cpuCores = typeof data.cpuCores === 'number' ? data.cpuCores : undefined;
-    const memoryUsed = typeof data.memoryUsed === 'number' ? data.memoryUsed : undefined;
-    const memoryFree = typeof data.memoryFree === 'number' ? data.memoryFree : undefined;
-    const diskTotal = typeof data.diskTotal === 'number' ? data.diskTotal : undefined;
-    const diskUsed = typeof data.diskUsed === 'number' ? data.diskUsed : undefined;
-    const diskFree = typeof data.diskFree === 'number' ? data.diskFree : undefined;
-    const networkRxBytes =
-      typeof data.networkRxBytes === 'number' ? data.networkRxBytes : undefined;
-    const networkTxBytes =
-      typeof data.networkTxBytes === 'number' ? data.networkTxBytes : undefined;
+    const metrics: Record<string, number> = {};
+    for (const key of [
+      'cpuUsage',
+      'cpuCores',
+      'memoryUsed',
+      'memoryFree',
+      'diskTotal',
+      'diskUsed',
+      'diskFree',
+      'networkRxBytes',
+      'networkTxBytes',
+    ]) {
+      const value = data[key];
+      if (typeof value === 'number') metrics[key] = value;
+    }
 
     this.client.info = {
       ...this.client.info,
@@ -765,15 +782,7 @@ export class EdgeAgentAdapter {
       memoryGb: memoryTotal > 0 ? memoryTotal / 1024 ** 3 : this.client.info.memoryGb,
       uptimeSeconds: uptime > 0 ? uptime : this.client.info.uptimeSeconds,
       lastSeen: new Date().toISOString(),
-      ...(cpuUsage !== undefined ? { cpuUsage } : {}),
-      ...(cpuCores !== undefined ? { cpuCores } : {}),
-      ...(memoryUsed !== undefined ? { memoryUsed } : {}),
-      ...(memoryFree !== undefined ? { memoryFree } : {}),
-      ...(diskTotal !== undefined ? { diskTotal } : {}),
-      ...(diskUsed !== undefined ? { diskUsed } : {}),
-      ...(diskFree !== undefined ? { diskFree } : {}),
-      ...(networkRxBytes !== undefined ? { networkRxBytes } : {}),
-      ...(networkTxBytes !== undefined ? { networkTxBytes } : {}),
+      ...metrics,
     };
     this.client.scheduleStatsChangedPublic();
   }
@@ -812,7 +821,7 @@ export class EdgeAgentAdapter {
    */
   private dequeueOldestContainerRequest(queueKey: string): string | undefined {
     const queue = this.containerRequestQueues.get(queueKey);
-    if (!queue || queue.length === 0) {
+    if (!queue) {
       return undefined;
     }
     const pendingKey = queue.shift();
@@ -890,10 +899,8 @@ export class EdgeAgentAdapter {
       pendingKey = this.dequeueOldestContainerRequest(queueKey);
     }
 
-    if (!pendingKey) {
-      return undefined;
-    }
-    const pending = this.pendingRequests.get(pendingKey);
+    // A miss leaves pendingKey undefined, and Map.get(undefined) is undefined too.
+    const pending = this.pendingRequests.get(pendingKey as string);
     if (!pending) {
       return undefined;
     }
@@ -1126,12 +1133,13 @@ export class EdgeAgentAdapter {
         pending.reject(new AgentRequestCancelledError());
         return;
       }
+      if (data.reason === AGENT_STREAM_ERROR_REASON) {
+        pending.reject(new Error('The agent lost the Docker response before it finished'));
+        return;
+      }
       // O10: assemble accumulated chunks into a single body Buffer (O9 stashed
       // statusCode/headers on the pending entry from the initial response frame).
-      const body =
-        pending.chunks && pending.chunks.length > 0
-          ? Buffer.concat(pending.chunks)
-          : Buffer.alloc(0);
+      const body = pending.chunks ? Buffer.concat(pending.chunks) : Buffer.alloc(0);
       pending.resolve({
         complete: true,
         reason: data.reason,
@@ -1247,6 +1255,8 @@ export class EdgeAgentAdapter {
       until?: string;
       follow?: boolean;
       timestamps?: boolean;
+      stdout?: boolean;
+      stderr?: boolean;
     } = {},
   ): Promise<string> {
     if (this.disconnected) return Promise.reject(new Error('connection closed'));
@@ -1280,7 +1290,7 @@ export class EdgeAgentAdapter {
         this.ws.send(
           JSON.stringify({
             type: 'dd:container_log_request',
-            data: { containerId, requestId, ...options },
+            data: { containerId, requestId, ...withOnlyExcludedStreams(options) },
           }),
         );
       } catch (err: unknown) {
@@ -1305,6 +1315,8 @@ export class EdgeAgentAdapter {
       since?: string | number;
       follow?: boolean;
       timestamps?: boolean;
+      stdout?: boolean;
+      stderr?: boolean;
     },
     handlers: ContainerLogStreamHandlers,
   ): ContainerLogStreamHandle {
@@ -1326,7 +1338,7 @@ export class EdgeAgentAdapter {
           data: {
             containerId,
             requestId,
-            ...options,
+            ...withOnlyExcludedStreams(options),
             follow: options.follow ?? true,
             stream: true,
           },
@@ -1425,7 +1437,7 @@ export class EdgeAgentAdapter {
   }
 
   private timerMs(hintMs: number | undefined): number {
-    return hintMs === undefined ? REQUEST_TIMEOUT_MS : controllerTimeoutForHint(hintMs);
+    return controllerTimeoutForHint(hintMs);
   }
 
   private static abortError(signal: AbortSignal): Error {
@@ -1605,7 +1617,7 @@ export class EdgeAgentAdapter {
               path,
               headers,
               body,
-              ...(hintMs === undefined ? {} : { timeoutMs: hintMs }),
+              timeoutMs: hintMs,
             },
           }),
         );
@@ -1754,7 +1766,7 @@ export class EdgeAgentAdapter {
           path,
           headers,
           bodyStream: true,
-          ...(hintMs === undefined ? {} : { timeoutMs: hintMs }),
+          timeoutMs: hintMs,
         },
       });
     });
@@ -1885,14 +1897,10 @@ export class EdgeAgentAdapter {
       this.releaseStateFrame(pending);
     }
 
-    if (this.pingInterval !== undefined) {
-      clearInterval(this.pingInterval);
-      this.pingInterval = undefined;
-    }
-    if (this.containerSyncWarnTimer !== undefined) {
-      clearTimeout(this.containerSyncWarnTimer);
-      this.containerSyncWarnTimer = undefined;
-    }
+    clearInterval(this.pingInterval);
+    this.pingInterval = undefined;
+    clearTimeout(this.containerSyncWarnTimer);
+    this.containerSyncWarnTimer = undefined;
 
     // Reject all pending requests. Every entry is registered immediately before
     // its request frame is written (a failed write removes it again), so the
@@ -1932,6 +1940,15 @@ export class EdgeAgentAdapter {
 
     if (this.shuttingDown) {
       return;
+    }
+
+    // A cross-host wave may be waiting on an update this agent was running. The
+    // connection is gone, so no terminal event can arrive: fail it now. A late
+    // disconnect from an old adapter must not fail operations running over a
+    // newer session registered under the same name.
+    const current = getAgent(this.agentName);
+    if (!current || current === this.client) {
+      failInFlightRemoteOperations(this.agentName);
     }
 
     // Bug 3, leg 3: instance-checked removal. manager.removeAgent() matches

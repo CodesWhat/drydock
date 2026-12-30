@@ -1,6 +1,7 @@
 import { findCosignTrustLabel, isCosignLabelKey } from '../../../security/cosign-policy.js';
 import { isHookLabelKey } from '../../hooks/hook-labels.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
+import { isDockerReadTimeout, readWithDeadline } from './docker-read-deadline.js';
 import { isGateOffLabel, parseGateMode } from './security-gate-label.js';
 
 const RUNTIME_PROCESS_FIELDS = ['Entrypoint', 'Cmd'] as const;
@@ -808,14 +809,17 @@ class ContainerRuntimeConfigManager {
     dockerApi: ImageInspectApi | undefined,
     imageRef: string | undefined,
     logContainer: RuntimeConfigLogger | undefined,
+    tolerateReadTimeout = false,
   ) {
-    return (await this.inspectImage(dockerApi, imageRef, logContainer))?.Config;
+    return (await this.inspectImage(dockerApi, imageRef, logContainer, tolerateReadTimeout))
+      ?.Config;
   }
 
   private async inspectImage(
     dockerApi: ImageInspectApi | undefined,
     imageRef: string | undefined,
     logContainer: RuntimeConfigLogger | undefined,
+    tolerateReadTimeout = false,
   ) {
     if (!dockerApi?.getImage || !imageRef) {
       return undefined;
@@ -826,8 +830,11 @@ class ContainerRuntimeConfigManager {
       if (!image?.inspect) {
         return undefined;
       }
-      return await image.inspect();
+      return await readWithDeadline(image.inspect(), `Inspect of image ${imageRef}`);
     } catch (e: unknown) {
+      if (!tolerateReadTimeout && isDockerReadTimeout(e)) {
+        throw e;
+      }
       logContainer?.debug?.(
         `Unable to inspect image ${imageRef} for runtime defaults (${String(
           (e as Error)?.message ?? e,
@@ -846,7 +853,7 @@ class ContainerRuntimeConfigManager {
     }
 
     try {
-      const info = await dockerApi.info();
+      const info = await readWithDeadline(dockerApi.info(), 'Daemon info');
       if (!isRecord(info)) {
         return undefined;
       }
@@ -855,6 +862,9 @@ class ContainerRuntimeConfigManager {
         ? defaultRuntime
         : undefined;
     } catch (e: unknown) {
+      if (isDockerReadTimeout(e)) {
+        logContainer?.warn?.(e.message);
+      }
       logContainer?.debug?.(
         `Unable to read daemon DefaultRuntime for runtime normalization (${String(
           (e as Error)?.message ?? e,
@@ -869,7 +879,11 @@ class ContainerRuntimeConfigManager {
     currentContainerSpec: HookLabelProvenanceContainerSpec | undefined,
     newImage: string,
     logContainer: RuntimeConfigLogger | undefined,
-    pinTargetImage = false,
+    {
+      pinTargetImage = false,
+      /** Set once the old container is gone: a stalled read then counts like any failed one. */
+      tolerateReadTimeout = false,
+    } = {},
   ): Promise<RuntimeConfigOptions> {
     // The image ID names the image the container was created from. Config.Image
     // is a tag that a same-tag pull has already moved to the new image, or a
@@ -882,9 +896,14 @@ class ContainerRuntimeConfigManager {
         dockerApi,
         sourceImageId ?? currentContainerSpec?.Config?.Image,
         logContainer,
+        tolerateReadTimeout,
       ),
-      pinTargetImage ? undefined : this.inspectImageConfig(dockerApi, newImage, logContainer),
-      pinTargetImage ? this.inspectImage(dockerApi, newImage, logContainer) : undefined,
+      pinTargetImage
+        ? undefined
+        : this.inspectImageConfig(dockerApi, newImage, logContainer, tolerateReadTimeout),
+      pinTargetImage
+        ? this.inspectImage(dockerApi, newImage, logContainer, tolerateReadTimeout)
+        : undefined,
       this.getDefaultRuntime(dockerApi, logContainer),
     ]);
 

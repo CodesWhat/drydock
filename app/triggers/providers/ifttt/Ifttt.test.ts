@@ -1,6 +1,7 @@
 import axios from 'axios';
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios');
 
@@ -87,6 +88,7 @@ test('trigger should send http request to IFTTT', async () => {
     method: 'POST',
 
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'https://maker.ifttt.com/trigger/event/with/key/key',
   });
 });
@@ -114,6 +116,7 @@ test('trigger should not throw when container result is missing', async () => {
     },
     method: 'POST',
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'https://maker.ifttt.com/trigger/event/with/key/key',
   });
 });
@@ -135,6 +138,7 @@ test('triggerBatch should send http request with containers json', async () => {
     },
     method: 'POST',
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'https://maker.ifttt.com/trigger/event/with/key/key',
   });
 });
@@ -161,6 +165,7 @@ test('triggerBatch should use runtimeContext.title as value1 and empty value2 wh
     },
     method: 'POST',
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'https://maker.ifttt.com/trigger/event/with/key/key',
   });
 });
@@ -184,6 +189,7 @@ test('triggerBatch should use runtimeContext.body as value2 and empty value1 whe
     },
     method: 'POST',
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'https://maker.ifttt.com/trigger/event/with/key/key',
   });
 });
@@ -211,6 +217,7 @@ test('triggerBatch should use both runtimeContext title and body when both are s
     },
     method: 'POST',
     timeout: 30000,
+    beforeRedirect: rejectBodyDroppingRedirect,
     url: 'https://maker.ifttt.com/trigger/event/with/key/key',
   });
 });

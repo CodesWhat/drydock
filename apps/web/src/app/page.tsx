@@ -25,15 +25,13 @@ export default function Home() {
       <JsonLd data={buildHomeJsonLd()} />
       <MarketingShell>
         <Hero />
+        <Demo />
         <div className="reveal" suppressHydrationWarning>
           <Features />
         </div>
         <div className="reveal" suppressHydrationWarning>
           <GetStarted />
         </div>
-        {/* Demo is left unwrapped: its fullscreen expand uses position:fixed,
-            which a transformed `.reveal` ancestor would re-anchor and break. */}
-        <Demo />
         <div className="reveal" suppressHydrationWarning>
           <Roadmap />
         </div>

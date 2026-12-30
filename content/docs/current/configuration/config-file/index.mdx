@@ -28,11 +28,11 @@ DD_REGISTRY_GHCR_PRIVATE_USERNAME=scott
 DD_REGISTRY_GHCR_PRIVATE_TOKEN=mytoken
 ```
 
-Keys are matched case-insensitively and normalized to lowercase before flattening, so `maintenanceWindowTz` and `maintenance_window_tz` both produce the same variable. Every key segment must match `^[A-Za-z0-9_]+$` after that normalization — no punctuation, since no `DD_*` variable contains any — and `__proto__`, `constructor` and `prototype` are rejected outright. A sequence (YAML list) value is always an error: no `DD_*` variable is a list, and the settings that look like one (`DD_SECURITY_BLOCK_SEVERITY`, `DD_HOOKS_ALLOWED_COMMANDS`, ...) are comma-delimited strings owned by their existing parsers, unchanged by this file. A `null` value means "leave this to the environment or the default," not "set it to empty" — the key is simply omitted from the file layer.
+Keys are matched case-insensitively and normalized to lowercase before flattening, so `maintenanceWindowTz` and `maintenance_window_tz` both produce the same variable. Every key segment must match `^[A-Za-z0-9_]+$` after that normalization. Punctuation isn't allowed, since no `DD_*` variable contains any. `__proto__`, `constructor` and `prototype` are rejected outright. A sequence (YAML list) value is always an error: no `DD_*` variable is a list, and the settings that look like one (`DD_SECURITY_BLOCK_SEVERITY`, `DD_HOOKS_ALLOWED_COMMANDS`, ...) are comma-delimited strings owned by their existing parsers, unchanged by this file. A `null` value means "leave this to the environment or the default," not "set it to empty", so the key is omitted from the file layer.
 
 ### The underscore/nesting ambiguity
 
-Because flattening joins every segment with `_`, a YAML key that already contains an underscore is indistinguishable from one more level of nesting. `watcher.local.maintenance_window_scope` and `watcher.local.maintenance.window.scope` both flatten to `DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_SCOPE`. This is useful for the alias-style variable names already in use elsewhere in the docs, and it reproduces an ambiguity environment variables already have — a trigger instance named `my_slack` is indistinguishable from an instance `my` with a field starting `slack`, exactly as it already is with env vars. The file does not fix that ambiguity; fixing it would need a hand-designed schema instead of a mechanical mirror of the env tree, which is out of scope for v1.8.
+Because flattening joins every segment with `_`, a YAML key that already contains an underscore is indistinguishable from one more level of nesting. `watcher.local.maintenance_window_scope` and `watcher.local.maintenance.window.scope` both flatten to `DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_SCOPE`. This is useful for the alias-style variable names already in use elsewhere in the docs, and it reproduces an ambiguity environment variables already have. A trigger instance named `my_slack` is indistinguishable from an instance `my` with a field starting `slack`, exactly as it already is with env vars. The file does not fix that ambiguity; fixing it would need a hand-designed schema instead of a mechanical mirror of the env tree, which is out of scope for v1.8.
 
 ## Secrets: a `_file` node
 
@@ -48,11 +48,11 @@ registry:
 
 This flattens to `DD_REGISTRY_GHCR_PRIVATE_TOKEN__FILE=/run/secrets/ghcr`, which resolves through the same reader every `DD_*__FILE` env var already uses: a 1 MiB size cap, a chunked bounded read, a regular-file check, a group/other-readable warning, and `trimEnd()` on the loaded value. No secret-file reader is written twice.
 
-`_file` is a marker, not a suffix, specifically so it can never collide with a real field. `cafile`, `certfile` and `keyfile` are real agent and watcher fields, and `DD_STORE_FILE` is a real variable — a `_file`-as-suffix convention would silently misread `cafile` as `ca` plus a secret-file reference. Rules the loader enforces:
+`_file` is a marker, not a suffix, specifically so it can never collide with a real field. `cafile`, `certfile` and `keyfile` are real agent and watcher fields, and `DD_STORE_FILE` is a real variable, so a `_file`-as-suffix convention would silently misread `cafile` as `ca` plus a secret-file reference. Rules the loader enforces:
 
 - A mapping whose keys include `_file` must contain `_file` and nothing else. `{ _file: x, value: y }` is a validation error naming the offending YAML path.
 - `_file` may only appear at a leaf, and its value must be a non-empty string.
-- Setting both a `_file` node and its own base key in the same file is an error — a value can't be both a literal and a reference to one. Setting the same key through the *environment* is not an error, whichever form either side uses: that's ordinary precedence, and the environment wins. See [a value and its secret file are one key](#a-value-and-its-secret-file-are-one-key).
+- Setting both a `_file` node and its own base key in the same file is an error, because a value can't be both a literal and a reference to one. Setting the same key through the *environment* is not an error, whichever form either side uses: that's ordinary precedence, and the environment wins. See [a value and its secret file are one key](#a-value-and-its-secret-file-are-one-key).
 
 ## Interpolating an environment variable
 
@@ -70,11 +70,11 @@ notification:
       channel: ${SLACK_CHANNEL}
 ```
 
-Only a scalar whose **whole value** matches the pattern is substituted — `prefix-${NAME}` is left exactly as written, and a resolved value is never re-scanned, so a default or environment value that itself looks like `${OTHER}` is not substituted again. `${NAME}` with the variable unset and no `:-default` fails startup, naming the YAML path and the missing variable; `${NAME:-}` with an empty default resolves to an empty string. A key resolved this way attributes as source `env`, not `file` — the value came from the environment even though it physically arrived through the file.
+Only a scalar whose **whole value** matches the pattern is substituted. `prefix-${NAME}` is left exactly as written, and a resolved value is never re-scanned, so a default or environment value that itself looks like `${OTHER}` is not substituted again. `${NAME}` with the variable unset and no `:-default` fails startup, naming the YAML path and the missing variable; `${NAME:-}` with an empty default resolves to an empty string. A key resolved this way attributes as source `env`, not `file`, because the value came from the environment even though it physically arrived through the file.
 
 ## Precedence, and why the environment wins
 
-**Environment > file > Joi schema default.** The file is the deployment's committed baseline; the environment is the per-instance override an operator reaches for when something is on fire. Compose sets environment variables from `.env` files and from the shell at `docker compose up` time, so an operator who exports `DD_LOG_LEVEL=debug` to chase a bug expects it to win over a file they didn't touch — the reverse ordering would make that export a silent no-op, the worst possible failure mode for a debugging aid. It also means every existing environment-only deployment upgrades to v1.8 unchanged: with no file mounted, nothing about behavior differs from v1.7.
+**Environment > file > Joi schema default.** The file is the deployment's committed baseline; the environment is the per-instance override an operator reaches for when something is on fire. Compose sets environment variables from `.env` files and from the shell at `docker compose up` time, so an operator who exports `DD_LOG_LEVEL=debug` to chase a bug expects it to win over a file they didn't touch. The reverse ordering would make that export a silent no-op, the worst possible failure mode for a debugging aid. It also means every existing environment-only deployment upgrades to v1.8 unchanged: with no file mounted, nothing about behavior differs from v1.7.
 
 ### A value and its secret file are one key
 
@@ -95,21 +95,23 @@ With no file, drydock keeps its historical tolerance: a component whose variable
 
 The v1.8 digest-watch default can be set as `defaults.watch.digest: false`, equivalent to `DD_DEFAULTS_WATCH_DIGEST=false`. Labels and matching image sets override it, and the environment overrides the file. This setting requires a restart and applies to watchers owned by the configured process; configure remote agents separately. See [Digest-watch default](/docs/configuration/watchers#digest-watch-default).
 
+The auto-rollback defaults can be set as `rollback.auto`, `rollback.window` and `rollback.interval`, equivalent to `DD_ROLLBACK_AUTO`, `DD_ROLLBACK_WINDOW` and `DD_ROLLBACK_INTERVAL`. Container labels override them one setting at a time. See [Environment defaults](/docs/configuration/rollback#environment-defaults).
+
 ## Discovery and `DD_CONFIG_FILE`
 
 | Setting | Value |
 | --- | --- |
 | Default path | `/config/drydock.yml`, then `/config/drydock.yaml` |
 | Override | `DD_CONFIG_FILE` (absolute, or relative to the working directory) |
-| Default path, file absent | Silent — no file mounted is a normal environment-only deployment |
-| `DD_CONFIG_FILE` set, file absent | **Fatal** — startup throws, naming the path |
-| Both `.yml` and `.yaml` present at the default path | **Fatal** — which one wins would be ambiguous, so neither is picked silently |
+| Default path, file absent | Silent, because no file mounted is a normal environment-only deployment |
+| `DD_CONFIG_FILE` set, file absent | **Fatal**. Startup throws, naming the path |
+| Both `.yml` and `.yaml` present at the default path | **Fatal**. Which one wins would be ambiguous, so neither is picked silently |
 
 The default location is `/config`, not `/store`: `/store` is drydock's own mutable state (the SQLite database, its WAL sidecars, the pre-upgrade backup file), while configuration is operator-owned input, usually a read-only bind mount. Mixing the two means a `docker volume rm` of the data volume takes the configuration with it.
 
 ### File permissions
 
-The same permission check `_FILE`-referenced secrets already get, plus one addition. World-writable (`mode & 0o002`) is a **fatal error**, not a warning — any local process could rewrite drydock's registry credentials or watcher sockets between two starts, which is a privilege-escalation path into the Docker socket. Group-or-other-readable is a warning, the same as for a secret file.
+The same permission check `_FILE`-referenced secrets already get, plus one addition. World-writable (`mode & 0o002`) is a **fatal error**, not a warning, because any local process could rewrite drydock's registry credentials or watcher sockets between two starts, which is a privilege-escalation path into the Docker socket. Group-or-other-readable is a warning, the same as for a secret file.
 
 ## Settings read at startup
 
@@ -130,7 +132,7 @@ This sets `DD_STATS_INTERVAL=30`, `DD_AUDIT_RETENTION_DAYS=90` and `DD_ICON_CACH
 
 ## What the file does not cover
 
-32 `DD_*` variables are read directly from `process.env` by code that never goes through the merged configuration map the file populates, so the file layer can never reach them — `UNSUPPORTED_FILE_KEYS` in `app/configuration/file/flatten.ts` names them. Setting one of these in `drydock.yml` is **not** a silent no-op: the loader rejects the file at load time, naming the YAML path and the variable, and startup fails before anything else runs:
+34 `DD_*` variables are read directly from `process.env` by code that never goes through the merged configuration map the file populates, so the file layer can never reach them. `UNSUPPORTED_FILE_KEYS` in `app/configuration/file/flatten.ts` names them. Setting one of these in `drydock.yml` is **not** a silent no-op: the loader rejects the file at load time, naming the YAML path and the variable, and startup fails before anything else runs:
 
 ```text
 Config file "/config/drydock.yml": agent.secret: DD_AGENT_SECRET is only read from the environment in this release, not from a config file; set it as an environment variable instead
@@ -138,23 +140,24 @@ Config file "/config/drydock.yml": agent.secret: DD_AGENT_SECRET is only read fr
 
 The rejected keys, grouped by what they configure:
 
-- **Config file bootstrap** — `DD_CONFIG_WATCH` (the flag that decides whether the file is watched cannot live in the file it watches; `DD_CONFIG_FILE` is env-only for the same reason, it is read before any file exists)
-- **Agent secret handling** — `DD_AGENT_SECRET`, `DD_AGENT_SECRET_FILE`, `DD_AGENT_ALLOW_INSECURE_SECRET`
-- **Privilege guards** — `DD_ALLOW_INSECURE_ROOT`, `DD_RUN_AS_ROOT`
-- **Anonymous-auth confirmation** — `DD_ANONYMOUS_AUTH_CONFIRM`, `DD_AUTH_ANONYMOUS_CONFIRM`
-- **Hooks** — `DD_HOOKS_ENABLED`, `DD_HOOKS_ALLOWED_COMMANDS`, `DD_HOOKS_ALLOW_IMAGE_LABELS`
-- **SSE debug logging** — `DD_SSE_DEBUG_LOG_IP`
-- **UI maturity threshold** — `DD_UI_MATURITY_THRESHOLD_DAYS`
-- **Update-operation bookkeeping and concurrency** — `DD_UPDATE_MAX_CONCURRENT`, `DD_UPDATE_OPERATION_MAX_ENTRIES`, `DD_UPDATE_OPERATION_RETENTION_DAYS`, `DD_UPDATE_RECOVERY_BOOT_CONCURRENCY`
-- **Cache sizes, TTLs, timeouts and rate limits** — `DD_CONTAINERS_QUERY_CACHE_MAX_ENTRIES`, `DD_DEFAULT_CACHE_MAX_ENTRIES`, `DD_EVENT_HANDLER_TIMEOUT_MS`, `DD_OUTBOUND_HTTP_TIMEOUT_MS`, `DD_SECURITY_SCAN_DIGEST_CACHE_MAX_ENTRIES`, `DD_SECURITY_STATE_CACHE_MAX_ENTRIES`, `DD_SECURITY_STATE_CACHE_TTL_MS`, `DD_SSE_MAX_CLIENTS`, `DD_UPDATE_HEALTH_GATE_HEARTBEAT_MS`, `DD_UPDATE_LIFECYCLE_CACHE_MAX_ENTRIES`, `DD_UPDATE_LIFECYCLE_CACHE_TTL_MS`, `DD_UPDATE_OPERATION_ACTIVE_TTL_MS`, `DD_UPDATE_POLICY_RETENTION_CACHE_MAX_ENTRIES`, `DD_UPDATE_POLICY_RETENTION_CACHE_TTL_MS`, `DD_UPDATE_POST_START_LIVENESS_GRACE_MS`
+- **Config file bootstrap:** `DD_CONFIG_WATCH` (the flag that decides whether the file is watched cannot live in the file it watches; `DD_CONFIG_FILE` is env-only for the same reason, it is read before any file exists)
+- **Agent secret handling:** `DD_AGENT_SECRET`, `DD_AGENT_SECRET_FILE`, `DD_AGENT_ALLOW_INSECURE_SECRET`
+- **Privilege guards:** `DD_ALLOW_INSECURE_ROOT`, `DD_RUN_AS_ROOT`
+- **Anonymous-auth confirmation:** `DD_ANONYMOUS_AUTH_CONFIRM`, `DD_AUTH_ANONYMOUS_CONFIRM`
+- **Hooks:** `DD_HOOKS_ENABLED`, `DD_HOOKS_ALLOWED_COMMANDS`, `DD_HOOKS_ALLOW_IMAGE_LABELS`
+- **SSE debug logging:** `DD_SSE_DEBUG_LOG_IP`
+- **UI maturity threshold:** `DD_UI_MATURITY_THRESHOLD_DAYS`
+- **Volume browser limits:** `DD_VOLUME_BROWSER_MAX_DOWNLOAD_BYTES`, `DD_VOLUME_BROWSER_MAX_UPLOAD_BYTES`
+- **Update-operation bookkeeping and concurrency:** `DD_UPDATE_MAX_CONCURRENT`, `DD_UPDATE_OPERATION_MAX_ENTRIES`, `DD_UPDATE_OPERATION_RETENTION_DAYS`, `DD_UPDATE_RECOVERY_BOOT_CONCURRENCY`
+- **Cache sizes, TTLs, timeouts and rate limits:** `DD_CONTAINERS_QUERY_CACHE_MAX_ENTRIES`, `DD_DEFAULT_CACHE_MAX_ENTRIES`, `DD_EVENT_HANDLER_TIMEOUT_MS`, `DD_OUTBOUND_HTTP_TIMEOUT_MS`, `DD_SECURITY_SCAN_DIGEST_CACHE_MAX_ENTRIES`, `DD_SECURITY_STATE_CACHE_MAX_ENTRIES`, `DD_SECURITY_STATE_CACHE_TTL_MS`, `DD_SSE_MAX_CLIENTS`, `DD_UPDATE_HEALTH_GATE_HEARTBEAT_MS`, `DD_UPDATE_LIFECYCLE_CACHE_MAX_ENTRIES`, `DD_UPDATE_LIFECYCLE_CACHE_TTL_MS`, `DD_UPDATE_OPERATION_ACTIVE_TTL_MS`, `DD_UPDATE_POLICY_RETENTION_CACHE_MAX_ENTRIES`, `DD_UPDATE_POLICY_RETENTION_CACHE_TTL_MS`, `DD_UPDATE_POST_START_LIVENESS_GRACE_MS`
 
-`DD_SELF_UPDATE_*` is deliberately not on this list, even though the code that reads it has the same direct-`process.env` shape: those variables are handoff state drydock writes itself for a helper container it spawns during a self-update, never something an operator sets, so a `self.update.*` key in `drydock.yml` doesn't get rejected — it's just inert, since nothing operator-facing reads it back.
+`DD_SELF_UPDATE_*` is deliberately not on this list, even though the code that reads it has the same direct-`process.env` shape: those variables are handoff state drydock writes itself for a helper container it spawns during a self-update, never something an operator sets, so a `self.update.*` key in `drydock.yml` doesn't get rejected. It's just inert, since nothing operator-facing reads it back.
 
 A test recomputes the rejected-key list from every direct `process.env.DD_*` reader in the codebase and fails if the two drift, so a new direct reader shows up as a failing assertion rather than a silent gap. Migrating the rest onto the merged configuration map is a later release's follow-up.
 
 ## Reload and what needs a restart
 
-`POST /api/v1/config/reload` re-reads the file and reconciles running components by difference — an unchanged component is left running, a changed or removed one is torn down, and an added or changed one is (re)constructed and registered — rather than tearing everything down and starting over. A section either reloads live or needs a restart to take effect:
+`POST /api/v1/config/reload` re-reads the file and reconciles running components by difference. An unchanged component is left running, a changed or removed one is torn down, and an added or changed one is (re)constructed and registered. It doesn't tear everything down and start over. A section either reloads live or needs a restart to take effect:
 
 | Section | Takes effect | Why |
 | --- | --- | --- |
@@ -178,15 +181,15 @@ environment:
   - DD_CONFIG_WATCH=true
 ```
 
-With `DD_CONFIG_WATCH=true` (default `false`), drydock watches the file it loaded at boot and calls the same reload path whenever it changes, debounced so an editor's write-then-truncate save produces one reload instead of several. `POST /api/v1/config/reload` stays available either way — leaving the flag off just means a change to the file waits for that manual call. A reload is always validate-before-apply: a broken edit is refused and logged, never partially applied.
+With `DD_CONFIG_WATCH=true` (default `false`), drydock watches the file it loaded at boot and calls the same reload path whenever it changes, debounced so an editor's write-then-truncate save produces one reload instead of several. `POST /api/v1/config/reload` stays available either way. Leaving the flag off means a change to the file waits for that manual call. A reload is always validate-before-apply: a broken edit is refused and logged, never partially applied.
 
 ## CLI
 
-`node dist/index.js config validate [--file <path>]` loads and validates a file against every real component schema, without starting anything — no Docker socket, store, or network required, so it works as a CI check on a committed `drydock.yml`. Each failure prints as `<yaml.path>: <message>`; a clean file prints a single OK line. Exit code is `0` on success, `1` on a validation failure.
+`node dist/index.js config validate [--file <path>]` loads and validates a file against every real component schema, without starting anything. No Docker socket, store, or network is required, so it works as a CI check on a committed `drydock.yml`. Each failure prints as `<yaml.path>: <message>`; a clean file prints a single OK line. Exit code is `0` on success, `1` on a validation failure.
 
 `node dist/index.js config export [--out <path>]` writes the environment's current `DD_*` values as a `drydock.yml`, printed to stdout unless `--out` is given. A secret value is never inlined: it's replaced by a `_file` node pointing at a placeholder path with a `# TODO` comment, so the output is safe to inspect or commit before filling the stubs in with real secret file paths. A value that already arrived through a `_file`/`__FILE` convention round-trips as that same node.
 
-`node dist/index.js config migrate` is unrelated to the file — it rewrites legacy env var and label prefixes in local config files — and is unaffected by everything on this page.
+`node dist/index.js config migrate` is unrelated to the file. It rewrites legacy env var and label prefixes in local config files and is unaffected by everything on this page.
 
 ## API
 
@@ -198,6 +201,8 @@ Every route below is under `/api/v1/config`, mounted after authentication.
 | `GET /api/v1/config/:section` | `SESSION_ONLY` | One section of the same response |
 | `GET /api/v1/config/editor/watchers` | `SESSION_ONLY` | Source-aware snapshot for the [watcher schedule editor](/docs/configuration/watchers#edit-a-watcher-schedule-in-the-ui) |
 | `PATCH /api/v1/config/editor/watchers` | `admin` | Revision-checked changes to the four editable watcher fields |
+| `GET /api/v1/config/editor/watchers/:name/images` | `SESSION_ONLY` | Snapshot of the YAML list behind a [`file` watcher](/docs/configuration/watchers/file#editing-the-list-from-the-ui) |
+| `PATCH /api/v1/config/editor/watchers/:name/images` | `admin` | Revision-checked `add`, `set` and `remove` changes to that list |
 | `GET /api/v1/config/editor/triggers` | `SESSION_ONLY` | Snapshot for [notification policy and security digest templates](/docs/configuration/triggers#edit-notification-delivery-policy-in-the-ui) |
 | `PATCH /api/v1/config/editor/triggers` | `admin` | Revision-checked notification policy and supported template changes |
 | `GET /api/v1/config/editor/actions` | `SESSION_ONLY` | Snapshot for the [three-field action policy editor](/docs/configuration/triggers#edit-action-policy-in-the-ui) |
@@ -208,7 +213,7 @@ Every route below is under `/api/v1/config`, mounted after authentication.
 
 All `GET` routes are `SESSION_ONLY`, unreachable with an API key, even one holding `admin`. The diagnostic debug dump and container env-reveal endpoint carry the same restriction because these routes expose configuration rather than ordinary inventory. Every route in this table is rate-limited to 5 requests per 60 seconds.
 
-The editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0 builds. They edit existing, local file-owned fields only; they do not create providers, override environment or reference ownership, edit container labels, or change database-owned settings. A save reports file persistence separately from live reload and does not execute an action or send a notification.
+The editors were introduced in v1.8.0-rc.1 and remain available in v1.10.0-rc.1 test builds. They edit existing, local file-owned fields only; they do not create providers, override environment or reference ownership, edit container labels, or change database-owned settings. A save reports file persistence separately from live reload and does not execute an action or send a notification.
 
 `GET /api/v1/config` returns:
 
@@ -229,14 +234,14 @@ The editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0 builds
 
 `sources` is built at merge time, so it's observed rather than inferred: a key present in a section but absent from `sources` came from a Joi schema default, not from either layer. A secret-file setting is keyed by its base name, `DD_REGISTRY_GHCR_PRIVATE_TOKEN` above, whether it was set as `x: { _file: path }`, `DD_X__FILE`, or a literal, and whether it came from startup or a reload.
 
-`POST /api/v1/config/validate` accepts either `{ "yaml": "<document text>" }` or the configuration tree itself as JSON, and returns `{ valid, errors, diff }` — `diff` names which keys would change, and which of the affected sections would reload live versus need a restart, without writing or applying anything.
+`POST /api/v1/config/validate` accepts either `{ "yaml": "<document text>" }` or the configuration tree itself as JSON, and returns `{ valid, errors, diff }`. `diff` names which keys would change, and which of the affected sections would reload live versus need a restart, without writing or applying anything.
 
-`POST /api/v1/config/reload` returns `{ applied, errors, diff, reconcile, orphanedRules }`. `reconcile` counts how many components were added, changed, removed, or left unchanged. `orphanedRules` — present only when `applied` is true — lists every DB notification rule whose trigger reference no longer resolves once a renamed or removed trigger has been reconciled away. The rule itself is never deleted or rewritten, only reported; an operator's routing choice is not this endpoint's to erase.
+`POST /api/v1/config/reload` returns `{ applied, errors, diff, reconcile, orphanedRules }`. `reconcile` counts how many components were added, changed, removed, or left unchanged. `orphanedRules`, present only when `applied` is true, lists every DB notification rule whose trigger reference no longer resolves once a renamed or removed trigger has been reconciled away. The rule itself is never deleted or rewritten, only reported; an operator's routing choice is not this endpoint's to erase.
 
 `PUT /api/v1/config/:section` writes the given section's tree back into `drydock.yml`, preserving every other key's comments and formatting, then reloads. It refuses with **409** in three cases:
 
-- **A key in the write is actually sourced from the environment.** Writing it to the file would be a silent no-op, since the environment still wins — the response names the offending keys. Both forms count: a body that sets `x: { _file: path }` is refused when the environment sets `DD_X` or `DD_X__FILE`, the same as a body that sets `x` directly, and the response names `DD_X`.
-- **The section is owned by the database, not the file** (settings, notification rules, API keys, approvals, containers) — the response points at `PATCH /api/v1/settings`.
+- **A key in the write is actually sourced from the environment.** Writing it to the file would be a silent no-op, since the environment still wins. The response names the offending keys. Both forms count: a body that sets `x: { _file: path }` is refused when the environment sets `DD_X` or `DD_X__FILE`, the same as a body that sets `x` directly, and the response names `DD_X`.
+- **The section is owned by the database, not the file** (settings, notification rules, API keys, approvals, containers). The response points at `PATCH /api/v1/settings`.
 - **No configuration file exists to write to.** This endpoint never creates `drydock.yml`; mount one first.
 
 `:section` is one top-level key of the file, such as `server`, `watcher` or `notification`: letters and digits only, matched case-insensitively. Any other name gets a `400` and nothing is written. That includes a name with an underscore in it, such as `auth_basic_eve` or `server_webhook`. An underscore is the same as one more level of nesting, so that name would land inside `auth` or `server` without being checked as part of it. Write the parent section instead, with the value nested inside it. The response's `section` field and the audit entry carry the name in lowercase.
@@ -253,7 +258,7 @@ The file and the SQLite `settings` table are disjoint by design: no `DD_*` varia
 
 ## Agents
 
-An agent (`--agent`) reads its own `drydock.yml` from its own `/config`, exactly the same shape and sections a standalone instance uses for `watcher.*`, `action.*`, `notification.*`, `registry.*` and `server.*`. The agent secret is the exception: `DD_AGENT_SECRET` (or `DD_AGENT_SECRET_FILE`) is one of the rejected keys above, so every agent still takes it from the environment. The controller does not push configuration to an agent in v1.8 — see [Agents](/docs/configuration/agents) for the controller/agent split.
+An agent (`--agent`) reads its own `drydock.yml` from its own `/config`, exactly the same shape and sections a standalone instance uses for `watcher.*`, `action.*`, `notification.*`, `registry.*` and `server.*`. The agent secret is the exception: `DD_AGENT_SECRET` (or `DD_AGENT_SECRET_FILE`) is one of the rejected keys above, so every agent still takes it from the environment. The controller does not push configuration to an agent in v1.8. See [Agents](/docs/configuration/agents) for the controller/agent split.
 
 ## Complete example
 
@@ -283,6 +288,12 @@ server:
     cert: /certs/drydock.crt
     key:
       _file: /run/secrets/drydock-tls-key
+
+gpu:
+  nas:
+    url: http://gpu-exporter:9835/metrics
+    alert:
+      utilization: 95
 
 watcher:
   local:

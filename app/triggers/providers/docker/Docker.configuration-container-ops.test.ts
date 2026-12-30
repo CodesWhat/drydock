@@ -1,5 +1,7 @@
+import { PassThrough } from 'node:stream';
 import joi from 'joi';
 import log from '../../../log/index.js';
+import { createPullStream, openPullStream } from '../../../test/pull-stream.js';
 import { getUpdateLockSnapshot, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import {
@@ -486,19 +488,14 @@ test('pull should throw error when error occurs', async () => {
   ).rejects.toThrowError('Error when pulling image');
 });
 
-test('pull should emit progress logs from followProgress events', async () => {
+test('pull should emit progress logs from pull progress events', async () => {
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((pullStream, done, onProgress) => {
-        onProgress({
-          id: 'layer-1',
-          status: 'Downloading',
-          progressDetail: { current: 50, total: 100 },
-        });
-        done(null, [{ id: 'layer-1', status: 'Download complete' }]);
-      }),
-    },
+    pull: vi.fn(async () =>
+      createPullStream(
+        { id: 'layer-1', status: 'Downloading', progressDetail: { current: 50, total: 100 } },
+        { id: 'layer-1', status: 'Download complete' },
+      ),
+    ),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
@@ -510,14 +507,13 @@ test('pull should emit progress logs from followProgress events', async () => {
   expect(logContainer.info).toHaveBeenCalledWith('Image test/test:1.2.3 pulled with success');
 });
 
-test('pull should throw error when followProgress reports an error', async () => {
+test('pull should throw error when the pull stream fails', async () => {
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn((pullStream, done) => {
-        done(new Error('Pull progress failed'));
-      }),
-    },
+    pull: vi.fn(async () => {
+      const stream = openPullStream();
+      setImmediate(() => stream.destroy(new Error('Pull progress failed')));
+      return stream;
+    }),
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
 
@@ -529,19 +525,10 @@ test('pull should throw error when followProgress reports an error', async () =>
 test('timed-out pull aborts and destroys the stream, then releases lifecycle access', async () => {
   vi.useFakeTimers();
   const originalConfiguration = docker.configuration;
-  let finishProgress: ((error?: Error | null, output?: unknown[]) => void) | undefined;
-  let reportProgress: ((progress: unknown) => void) | undefined;
-  const pullStream = {
-    destroy: vi.fn(() => finishProgress?.(new Error('stream destroyed'))),
-  };
+  const pullStream = openPullStream();
+  const destroy = vi.spyOn(pullStream, 'destroy').mockReturnValue(pullStream);
   const dockerApi = {
     pull: vi.fn().mockResolvedValue(pullStream),
-    modem: {
-      followProgress: vi.fn((_stream, done, onProgress) => {
-        finishProgress = done;
-        reportProgress = onProgress;
-      }),
-    },
   };
   const logContainer = createMockLog('info', 'warn', 'debug');
   let pullError: unknown;
@@ -564,17 +551,18 @@ test('timed-out pull aborts and destroys the stream, then releases lifecycle acc
     await vi.advanceTimersByTimeAsync(25);
 
     expect(pullError).toEqual(new Error('Pull image test/test:never-ending timed out after 25ms'));
-    expect(pullStream.destroy).toHaveBeenCalledOnce();
+    expect(destroy).toHaveBeenCalledOnce();
     const pullOptions = dockerApi.pull.mock.calls[0]?.[1];
     expect(pullOptions.abortSignal).toBeInstanceOf(AbortSignal);
     expect(pullOptions.abortSignal.aborted).toBe(true);
-    reportProgress?.({ status: 'late progress' });
+    pullStream.write('{"status":"late progress"}\n');
+    await vi.advanceTimersByTimeAsync(0);
     expect(logContainer.debug).not.toHaveBeenCalled();
     await exclusiveLifecycle;
     expect(exclusiveStarted).toBe(true);
     expect(getUpdateLockSnapshot().lifecycle).toBeUndefined();
   } finally {
-    finishProgress?.(null, []);
+    pullStream.end();
     await Promise.allSettled([pullLifecycle, exclusiveLifecycle]);
     docker.configuration = originalConfiguration;
     vi.useRealTimers();
@@ -582,14 +570,14 @@ test('timed-out pull aborts and destroys the stream, then releases lifecycle acc
 });
 
 test.each([
-  ['without destroy support', {}, false],
+  ['without destroy support', Object.assign(openPullStream(), { destroy: undefined }), false],
   [
     'when destroy throws',
-    {
+    Object.assign(openPullStream(), {
       destroy: vi.fn(() => {
         throw new Error('destroy failed');
       }),
-    },
+    }),
     true,
   ],
 ])('pull deadline remains authoritative %s', async (_name, pullStream, expectDestroy) => {
@@ -597,7 +585,6 @@ test.each([
   const originalConfiguration = docker.configuration;
   const dockerApi = {
     pull: vi.fn().mockResolvedValue(pullStream),
-    modem: { followProgress: vi.fn() },
   };
   docker.configuration = { ...configurationValid, pulltimeout: 25 };
   const pull = docker.pullImage(dockerApi, undefined, 'test/test:cleanup-edge', log);
@@ -621,16 +608,16 @@ test.each([
 test('destroys a pull stream that resolves after the deadline', async () => {
   vi.useFakeTimers();
   const originalConfiguration = docker.configuration;
-  let resolvePull: ((stream: { destroy: ReturnType<typeof vi.fn> }) => void) | undefined;
-  const lateStream = { destroy: vi.fn() };
+  let resolvePull: ((stream: ReturnType<typeof openPullStream>) => void) | undefined;
+  const lateStream = openPullStream();
+  const destroy = vi.spyOn(lateStream, 'destroy');
   const dockerApi = {
     pull: vi.fn(
       () =>
-        new Promise<{ destroy: ReturnType<typeof vi.fn> }>((resolve) => {
+        new Promise<ReturnType<typeof openPullStream>>((resolve) => {
           resolvePull = resolve;
         }),
     ),
-    modem: { followProgress: vi.fn() },
   };
   docker.configuration = { ...configurationValid, pulltimeout: 25 };
   const pull = docker.pullImage(dockerApi, undefined, 'test/test:late-stream', log);
@@ -645,8 +632,8 @@ test('destroys a pull stream that resolves after the deadline', async () => {
     resolvePull?.(lateStream);
     await Promise.resolve();
     await Promise.resolve();
-    expect(lateStream.destroy).toHaveBeenCalledOnce();
-    expect(dockerApi.modem.followProgress).not.toHaveBeenCalled();
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(lateStream.listenerCount('data')).toBe(0);
   } finally {
     resolvePull?.(lateStream);
     await pull.catch(() => undefined);
@@ -666,7 +653,6 @@ test('keeps the deadline error when abort also rejects the pending Docker reques
         });
       });
     }),
-    modem: { followProgress: vi.fn() },
   };
   docker.configuration = { ...configurationValid, pulltimeout: 25 };
   const pull = docker.pullImage(dockerApi, undefined, 'test/test:abort-race', log);
@@ -677,7 +663,6 @@ test('keeps the deadline error when abort also rejects the pending Docker reques
     );
     await vi.advanceTimersByTimeAsync(25);
     await rejection;
-    expect(dockerApi.modem.followProgress).not.toHaveBeenCalled();
   } finally {
     await pull.catch(() => undefined);
     docker.configuration = originalConfiguration;
@@ -685,15 +670,14 @@ test('keeps the deadline error when abort also rejects the pending Docker reques
   }
 });
 
-test('pull rejects when followProgress throws before registering callbacks', async () => {
-  const failure = new Error('followProgress setup failed');
+test('pull rejects when the progress stream cannot be read', async () => {
+  const failure = new Error('progress stream setup failed');
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: {
-      followProgress: vi.fn(() => {
+    pull: vi.fn().mockResolvedValue({
+      on: () => {
         throw failure;
-      }),
-    },
+      },
+    }),
   };
 
   await expect(docker.pullImage(dockerApi, undefined, 'test/test:setup-failure', log)).rejects.toBe(
@@ -705,8 +689,7 @@ test('pull falls back to the ten-minute deadline for directly assigned legacy co
   vi.useFakeTimers();
   const originalConfiguration = docker.configuration;
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
-    modem: { followProgress: vi.fn((_stream, done) => done(null, [])) },
+    pull: vi.fn(async () => createPullStream()),
   };
   docker.configuration = { ...configurationValid, pulltimeout: undefined } as never;
 
@@ -724,12 +707,12 @@ test('pull falls back to the ten-minute deadline for directly assigned legacy co
 test('successful pull clears its deadline without aborting or destroying the stream', async () => {
   vi.useFakeTimers();
   const originalConfiguration = docker.configuration;
-  const pullStream = { destroy: vi.fn() };
+  // Without autoDestroy the only destroy calls are the trigger's own.
+  const pullStream = new PassThrough({ autoDestroy: false });
+  pullStream.end();
+  const destroy = vi.spyOn(pullStream, 'destroy');
   const dockerApi = {
     pull: vi.fn().mockResolvedValue(pullStream),
-    modem: {
-      followProgress: vi.fn((_stream, done) => done(null, [])),
-    },
   };
   docker.configuration = { ...configurationValid, pulltimeout: 25 };
 
@@ -739,7 +722,7 @@ test('successful pull clears its deadline without aborting or destroying the str
     ).resolves.toBeUndefined();
     await vi.advanceTimersByTimeAsync(25);
 
-    expect(pullStream.destroy).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
     const pullOptions = dockerApi.pull.mock.calls[0]?.[1];
     expect(pullOptions.abortSignal.aborted).toBe(false);
   } finally {
@@ -1189,4 +1172,20 @@ describe('stop timeout from the inspected spec', () => {
     );
     expect(stop).toHaveBeenCalledWith({ t: 45 });
   });
+});
+
+test('getSecurityGate should keep a waiting update operation alive through the store', async () => {
+  // Imported here, after the helpers have registered their store mock.
+  const updateOperationStore = await import('../../../store/update-operation.js');
+  (docker as any).securityGate = undefined;
+
+  docker.getSecurityGate().touchOperation('op-1');
+
+  expect(updateOperationStore.refreshActiveOperation).toHaveBeenCalledWith('op-1');
+});
+
+test('describeComposeFileLeftover should have nothing to report without a compose file', async () => {
+  await expect(
+    docker.describeComposeFileLeftover({ name: 'nginx' }, 'nginx:2', 'nginx:1'),
+  ).resolves.toBeUndefined();
 });

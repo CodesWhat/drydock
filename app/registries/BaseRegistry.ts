@@ -39,6 +39,8 @@ type DigestCacheEntry = {
   softwareVersion?: string;
   version?: number;
   indexDigest?: string;
+  indexUnverified?: true;
+  platformBindingMismatch?: true;
   fetchedAt: number;
 };
 type BearerChallengeAuthOptions = {
@@ -525,6 +527,8 @@ class BaseRegistry<
         ...(cachedEntry.softwareVersion ? { softwareVersion: cachedEntry.softwareVersion } : {}),
         version: cachedEntry.version,
         ...(cachedEntry.indexDigest ? { indexDigest: cachedEntry.indexDigest } : {}),
+        ...(cachedEntry.indexUnverified ? { indexUnverified: true as const } : {}),
+        ...(cachedEntry.platformBindingMismatch ? { platformBindingMismatch: true as const } : {}),
       };
     }
 
@@ -550,6 +554,8 @@ class BaseRegistry<
           softwareVersion: manifest.softwareVersion,
           version: manifest.version,
           indexDigest: manifest.indexDigest,
+          indexUnverified: manifest.indexUnverified,
+          platformBindingMismatch: manifest.platformBindingMismatch,
           fetchedAt: Date.now(),
         });
       }

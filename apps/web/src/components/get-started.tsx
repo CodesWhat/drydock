@@ -3,6 +3,7 @@
 import { ShieldCheck, Terminal, TriangleAlert, Zap } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
+import { ScrollRegion } from "@/components/scroll-region";
 import { SectionHeading } from "@/components/section-heading";
 import { TrackedLink } from "@/components/tracked-link";
 import { captureCta } from "@/lib/analytics";
@@ -25,7 +26,13 @@ function CodeCard({ label, children }: { label: string; children: React.ReactNod
           <Terminal className="h-4 w-4" />
           <span className="font-mono text-xs font-medium uppercase tracking-wider">{label}</span>
         </div>
-        <pre className="overflow-x-auto pb-6 text-sm leading-relaxed">{children}</pre>
+        <ScrollRegion
+          as="pre"
+          className="overflow-x-auto pb-6 text-sm leading-relaxed"
+          label={label}
+        >
+          {children}
+        </ScrollRegion>
       </div>
     </div>
   );
@@ -159,7 +166,6 @@ export function GetStarted() {
     <section id="get-started" className="website-section website-section--compact">
       <div className="website-wrap">
         <SectionHeading
-          eyebrow="Get running"
           title="Try it in one command"
           subtitle="The quick start turns auth off for a local look (DD_ANONYMOUS_AUTH_CONFIRM=true). With no auth setting at all, Drydock refuses requests on purpose. The hardened compose file is the one to run."
           align="right"

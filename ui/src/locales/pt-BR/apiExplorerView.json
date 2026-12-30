@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "Explorador de API",
+    "count": "{shown} de {total} operações",
+    "refresh": "Atualizar",
+    "intro": "{title} {version}. Navegue pelas operações que o Drydock oferece, leia seus esquemas e teste requisições somente leitura.",
+    "loading": "Carregando o documento da API…",
+    "selectPrompt": "Selecione uma operação para ver seus parâmetros, esquemas e respostas.",
+    "untagged": "Outras",
+    "search": {
+      "placeholder": "Filtrar por caminho, resumo ou ID da operação",
+      "empty": "Nenhuma operação corresponde."
+    },
+    "errors": {
+      "load": "Falha ao carregar o documento da API (HTTP {status})",
+      "invalid": "O servidor retornou algo que não é um documento OpenAPI",
+      "fallback": "Falha ao carregar o documento da API",
+      "sameOriginOnly": "As requisições só podem ir para este servidor"
+    },
+    "schema": {
+      "required": "obrigatório",
+      "circular": "referência recursiva",
+      "unresolved": "referência não resolvida",
+      "values": "Valores:"
+    },
+    "detail": {
+      "deprecated": "Obsoleto",
+      "scope": "Escopo: {scope}",
+      "minRole": "Função mínima: {role}",
+      "parameters": "Parâmetros",
+      "columns": {
+        "name": "Nome",
+        "in": "Em",
+        "type": "Tipo",
+        "required": "Obrigatório",
+        "description": "Descrição"
+      },
+      "yes": "Sim",
+      "no": "Não",
+      "requestBody": "Corpo da requisição",
+      "responses": "Respostas",
+      "curl": "Exemplo de curl",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "copyFailed": "Falha ao copiar"
+    },
+    "tryIt": {
+      "heading": "Experimentar",
+      "hint": "Envia um GET somente leitura com a sua sessão atual.",
+      "send": "Enviar requisição",
+      "sending": "Enviando…",
+      "failed": "A requisição falhou",
+      "truncated": "Resposta cortada para exibição."
+    }
+  }
+}

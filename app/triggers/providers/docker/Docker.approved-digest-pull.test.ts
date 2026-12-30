@@ -1,3 +1,4 @@
+import { createPullStream } from '../../../test/pull-stream.js';
 import {
   configurationValid,
   createMockLog,
@@ -13,11 +14,8 @@ const APPROVED = `sha256:${'a'.repeat(64)}`;
 function dockerApiWithTag() {
   const tag = vi.fn().mockResolvedValue(undefined);
   const dockerApi = {
-    pull: vi.fn().mockResolvedValue({}),
+    pull: vi.fn(async () => createPullStream()),
     getImage: vi.fn().mockReturnValue({ tag }),
-    modem: {
-      followProgress: vi.fn((_stream, done) => done(null, [])),
-    },
   };
   return { dockerApi, tag };
 }

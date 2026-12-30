@@ -24,6 +24,17 @@ function dispatchPointer(target: EventTarget, type: string, init: Record<string,
   target.dispatchEvent(event);
 }
 
+// These pointers don't exist for the document, so the real calls would throw NotFoundError.
+beforeEach(() => {
+  vi.spyOn(Element.prototype, 'setPointerCapture').mockImplementation(() => {});
+  vi.spyOn(Element.prototype, 'releasePointerCapture').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.mocked(Element.prototype.setPointerCapture).mockRestore();
+  vi.mocked(Element.prototype.releasePointerCapture).mockRestore();
+});
+
 function factory(props: Record<string, any> = {}, slots: Record<string, any> = {}) {
   return mount(DataTable, {
     props: { columns, rows, rowKey: 'id', ...props },
@@ -1566,12 +1577,14 @@ describe('DataTable', () => {
 
       it('stays in table mode when viewport width is >= 640', async () => {
         const w = await mountAtWidth(800);
+        expect(w.classes()).toContain('dd-border');
         expect(w.find('table').exists()).toBe(true);
         expect(w.find('ul[role="list"]').exists()).toBe(false);
       });
 
       it('forces card rendering at wide widths when preferCards is true', async () => {
         const w = await mountAtWidth(800, { preferCards: true });
+        expect(w.classes()).not.toContain('dd-border');
         expect(w.find('table').exists()).toBe(false);
         expect(w.find('ul[role="list"]').exists()).toBe(true);
       });
@@ -2024,7 +2037,7 @@ describe('DataTable', () => {
         expect(list.classes()).toContain('grid');
         expect(list.classes()).not.toContain('flex');
         expect(list.attributes('style')).toContain('grid-template-columns');
-        expect(list.attributes('style')).toContain('minmax(18rem, 1fr)');
+        expect(list.attributes('style')).toContain('minmax(min(100%, 18rem), 1fr)');
         expect(list.attributes('style')).toContain('grid-auto-rows: 1fr');
         expect(w.findAll('[data-test="dd-card"]')[0].classes()).toContain('h-full');
       });
@@ -2554,6 +2567,76 @@ describe('DataTable', () => {
         expect(w.findAll('thead th')).toHaveLength(3);
         expect(w.find('colgroup col[data-col-key="status"]').exists()).toBe(true);
       }
+    });
+  });
+
+  describe('cardsWhenOverflowing', () => {
+    // 100 + 200 + an 80px actions column: the table needs 380px at its narrowest, so
+    // use minimums that sit above the 640px card floor to isolate the new switch.
+    const wide = [
+      { key: 'name', label: 'Name', size: 500, minSize: 400 },
+      { key: 'status', label: 'Status', size: 500, minSize: 400 },
+    ];
+    const widths: Array<{ mockRestore: () => void }> = [];
+
+    async function mountAt(width: number, props: Record<string, any> = {}, slots = {}) {
+      widths.push(vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width));
+      const wrapper = factory({ columns: wide, ...props }, slots);
+      await nextTick();
+      return wrapper;
+    }
+
+    afterEach(() => {
+      for (const spy of widths.splice(0)) spy.mockRestore();
+    });
+
+    it('shows cards once the columns cannot shrink to fit', async () => {
+      const wrapper = await mountAt(799, { cardsWhenOverflowing: true });
+      expect(wrapper.find('table').exists()).toBe(false);
+      expect(wrapper.findAll('[data-test="dd-card"]')).toHaveLength(3);
+      expect(wrapper.emitted('update:cardReflowForced')?.at(-1)).toEqual([true]);
+    });
+
+    it('keeps the table while the columns fit at their minimum widths', async () => {
+      const wrapper = await mountAt(800, { cardsWhenOverflowing: true });
+      expect(wrapper.find('table').exists()).toBe(true);
+      expect(wrapper.emitted('update:cardReflowForced')?.at(-1)).toEqual([false]);
+    });
+
+    it('counts the actions column', async () => {
+      const wrapper = await mountAt(899, {
+        cardsWhenOverflowing: true,
+        showActions: true,
+        actionsWidth: '100px',
+      });
+      expect(wrapper.find('table').exists()).toBe(false);
+    });
+
+    it('leaves other tables scrolling', async () => {
+      const wrapper = await mountAt(700);
+      expect(wrapper.find('table').exists()).toBe(true);
+    });
+
+    it('keeps the measured width the same in both modes so the switch cannot flap', async () => {
+      const cards = await mountAt(700, { cardsWhenOverflowing: true });
+      expect(cards.classes()).toEqual(expect.arrayContaining(['border', 'border-transparent']));
+    });
+
+    it('fills the gap a detail row leaves beside its card, but keeps group headings in order', async () => {
+      const cards = await mountAt(700, { cardsWhenOverflowing: true });
+      expect(cards.get('ul').attributes('style')).toContain('grid-auto-flow: dense');
+      const preferred = await mountAt(900, { preferCards: true });
+      expect(preferred.get('ul').attributes('style')).not.toContain('grid-auto-flow');
+    });
+
+    it('renders the card toolbar only above cards', async () => {
+      const slots = { 'card-toolbar': '<span data-test="toolbar">all</span>' };
+      const cards = await mountAt(700, { cardsWhenOverflowing: true }, slots);
+      expect(cards.find('[data-test="toolbar"]').exists()).toBe(true);
+      await cards.setProps({ rows: [] });
+      expect(cards.find('[data-test="toolbar"]').exists()).toBe(false);
+      const table = await mountAt(900, { cardsWhenOverflowing: true }, slots);
+      expect(table.find('[data-test="toolbar"]').exists()).toBe(false);
     });
   });
 });

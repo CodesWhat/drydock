@@ -1,5 +1,6 @@
 import { releaseFinalizedHelperLifecycle } from '../../../api/internal-self-update.js';
 import * as registryStore from '../../../registry';
+import { createPullStream } from '../../../test/pull-stream.js';
 import { releaseRetainedSelfUpdateLifecycle } from '../../../updates/update-locks.js';
 import {
   configurationValid,
@@ -114,8 +115,7 @@ describe('executeSelfUpdate', () => {
     const dockerApi = {
       createContainer: vi.fn().mockResolvedValue(mockHelperContainer),
       getContainer: vi.fn(),
-      pull: vi.fn().mockResolvedValue(undefined),
-      modem: { followProgress: (_s, res) => res() },
+      pull: vi.fn(async () => createPullStream()),
     };
 
     const currentContainer = {
@@ -193,7 +193,12 @@ describe('executeSelfUpdate', () => {
     expect(helperCall[0].Labels).toMatchObject({
       'dd.self-update.helper': 'true',
     });
-    expect(helperCall[0].HostConfig.AutoRemove).toBe(true);
+    // A bounded restart policy replaces AutoRemove so a killed helper is resumed by Docker.
+    expect(helperCall[0].HostConfig.AutoRemove).toBeUndefined();
+    expect(helperCall[0].HostConfig.RestartPolicy).toEqual({
+      Name: 'on-failure',
+      MaximumRetryCount: 3,
+    });
     expect(context._mockHelperContainer.start).toHaveBeenCalled();
   });
 

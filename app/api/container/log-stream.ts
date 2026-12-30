@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { type WebSocket, WebSocketServer } from 'ws';
 import type {
   ContainerLogStreamChunk,
@@ -26,7 +27,13 @@ import {
   type UpgradeRequest,
   writeUpgradeError,
 } from '../ws-upgrade-utils.js';
-import { isLocalDockerWatcherApi } from './logs.js';
+import {
+  asksForNoLogStream,
+  detectDockerLogFormat,
+  isLocalDockerWatcherApi,
+  NO_LOG_STREAM_MESSAGE,
+  parseSinceQueryParam,
+} from './logs.js';
 
 const STREAM_ROUTE_PATTERN = /^\/api(?:\/v1)?\/containers\/([^/]+)\/logs\/stream$/;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -87,6 +94,8 @@ interface ContainerLogStreamGatewayDependencies {
               since?: string | number;
               follow?: boolean;
               timestamps?: boolean;
+              stdout?: boolean;
+              stderr?: boolean;
             },
             handlers: ContainerLogStreamHandlers,
           ) => ContainerLogStreamHandle;
@@ -125,27 +134,6 @@ function parseIntegerParam(rawValue: string | null, fallback: number): number {
   return parsedValue;
 }
 
-function parseSinceParam(rawValue: string | null, fallback: number): number {
-  if (rawValue === null) {
-    return fallback;
-  }
-
-  const trimmedValue = rawValue.trim();
-  if (/^[0-9]+$/.test(trimmedValue)) {
-    const parsedNumericValue = parseIntegerParam(trimmedValue, Number.NaN);
-    if (Number.isFinite(parsedNumericValue)) {
-      return parsedNumericValue;
-    }
-  }
-
-  const parsedTimestamp = Date.parse(trimmedValue);
-  if (!Number.isNaN(parsedTimestamp) && parsedTimestamp >= 0) {
-    return Math.floor(parsedTimestamp / 1000);
-  }
-
-  return fallback;
-}
-
 export function parseContainerLogStreamQuery(
   query: URLSearchParams,
 ): ParsedContainerLogStreamQuery {
@@ -154,7 +142,7 @@ export function parseContainerLogStreamQuery(
     stdout: parseBooleanParam(query.get('stdout'), true),
     stderr: parseBooleanParam(query.get('stderr'), true),
     tail: Math.min(MAX_CONTAINER_LOG_STREAM_TAIL, requestedTail),
-    since: parseSinceParam(query.get('since'), 0),
+    since: parseSinceQueryParam(query.get('since'), 0),
     follow: parseBooleanParam(query.get('follow'), true),
   };
 }
@@ -203,33 +191,66 @@ function isReadableStream(value: unknown): value is Readable {
   );
 }
 
+function toStdoutFrames(text: string): DockerLogFrame[] {
+  return text ? [{ type: 'stdout', payload: text }] : [];
+}
+
+/** Take every whole frame off the front of the buffered bytes. */
+function takeDockerLogFrames(buffered: Buffer): { frames: DockerLogFrame[]; rest: Buffer } {
+  const frames: DockerLogFrame[] = [];
+  let rest = buffered;
+  while (rest.length >= 8) {
+    const streamType = rest[0];
+    const payloadSize = rest.readUInt32BE(4);
+    if (rest.length < 8 + payloadSize) {
+      break;
+    }
+
+    const payload = rest.subarray(8, 8 + payloadSize).toString('utf8');
+    rest = rest.subarray(8 + payloadSize);
+
+    if (streamType === 1) {
+      frames.push({ type: 'stdout', payload });
+    } else if (streamType === 2) {
+      frames.push({ type: 'stderr', payload });
+    }
+  }
+  return { frames, rest };
+}
+
+/**
+ * Turns a Docker log stream into typed frames. The format is decided once, from
+ * the first bytes: output without frame headers (a TTY container) is passed on
+ * as stdout text.
+ */
 export function createDockerLogFrameDemuxer() {
-  let bufferedChunk = Buffer.alloc(0);
+  let bufferedChunk: Buffer = Buffer.alloc(0);
+  let format: ReturnType<typeof detectDockerLogFormat> = 'undecided';
+  // Holds the tail of a character that a chunk boundary split.
+  const rawText = new StringDecoder('utf8');
 
   return {
     push(chunk: Buffer | string | Uint8Array): DockerLogFrame[] {
       const chunkBuffer = Buffer.from(chunk);
+      if (format === 'raw') {
+        return toStdoutFrames(rawText.write(chunkBuffer));
+      }
       bufferedChunk =
         bufferedChunk.length > 0 ? Buffer.concat([bufferedChunk, chunkBuffer]) : chunkBuffer;
-
-      const frames: DockerLogFrame[] = [];
-      while (bufferedChunk.length >= 8) {
-        const streamType = bufferedChunk[0];
-        const payloadSize = bufferedChunk.readUInt32BE(4);
-        if (bufferedChunk.length < 8 + payloadSize) {
-          break;
-        }
-
-        const payload = bufferedChunk.subarray(8, 8 + payloadSize).toString('utf8');
-        bufferedChunk = bufferedChunk.subarray(8 + payloadSize);
-
-        if (streamType === 1) {
-          frames.push({ type: 'stdout', payload });
-        } else if (streamType === 2) {
-          frames.push({ type: 'stderr', payload });
+      if (format === 'undecided') {
+        format = detectDockerLogFormat(bufferedChunk);
+        if (format === 'raw') {
+          return toStdoutFrames(rawText.write(bufferedChunk));
         }
       }
+
+      const { frames, rest } = takeDockerLogFrames(bufferedChunk);
+      bufferedChunk = rest;
       return frames;
+    },
+    /** What is still held once the stream has ended. */
+    flush(): DockerLogFrame[] {
+      return toStdoutFrames(rawText.end());
     },
   };
 }
@@ -386,6 +407,8 @@ function streamEdgeAgentLogsToWebSocket({
     handle = agent.edgeAdapter.streamContainerLogs(
       container.id,
       {
+        stdout: query.stdout,
+        stderr: query.stderr,
         tail: query.tail,
         since: query.since,
         follow: query.follow,
@@ -413,6 +436,31 @@ function truncateWebSocketCloseReason(reason: string): string {
     truncated += character;
   }
   return truncated;
+}
+
+/**
+ * Listens for the viewer leaving from before Docker has answered, so a stream that
+ * opens for a viewer who is already gone is still released.
+ */
+function watchViewer(webSocket: WebSocketLike) {
+  let gone = false;
+  let release: (() => void) | undefined;
+  const handleGone = () => {
+    gone = true;
+    release?.();
+  };
+  webSocket.on('close', handleGone);
+  webSocket.on('error', handleGone);
+  return {
+    isGone: () => gone,
+    onGone: (listener: () => void) => {
+      release = listener;
+    },
+    stop: () => {
+      webSocket.off?.('close', handleGone);
+      webSocket.off?.('error', handleGone);
+    },
+  };
 }
 
 async function streamContainerLogsToWebSocket({
@@ -457,6 +505,7 @@ async function streamContainerLogsToWebSocket({
     return;
   }
 
+  const viewer = watchViewer(webSocket);
   let dockerStream: Buffer | string | Uint8Array | Readable;
   try {
     dockerStream = await watcher.dockerApi.getContainer(container.name).logs({
@@ -468,6 +517,10 @@ async function streamContainerLogsToWebSocket({
       timestamps: true,
     });
   } catch (error: unknown) {
+    viewer.stop();
+    if (viewer.isGone()) {
+      return;
+    }
     try {
       webSocket.close(
         1011,
@@ -475,6 +528,14 @@ async function streamContainerLogsToWebSocket({
       );
     } catch {
       /* socket already closed */
+    }
+    return;
+  }
+
+  if (viewer.isGone()) {
+    viewer.stop();
+    if (isReadableStream(dockerStream)) {
+      dockerStream.destroy();
     }
     return;
   }
@@ -514,8 +575,13 @@ async function streamContainerLogsToWebSocket({
     return true;
   };
 
+  const emitRemaining = (): boolean =>
+    demuxer.flush().every((frame) => emitMessages(decoder.push(frame))) &&
+    emitMessages(decoder.flush());
+
   if (!isReadableStream(dockerStream)) {
-    if (emitChunk(dockerStream) && emitMessages(decoder.flush())) {
+    viewer.stop();
+    if (emitChunk(dockerStream) && emitRemaining()) {
       webSocket.close(1000, 'Stream complete');
     }
     return;
@@ -530,8 +596,7 @@ async function streamContainerLogsToWebSocket({
     dockerStream.off('data', handleData);
     dockerStream.off('end', handleEnd);
     dockerStream.off('error', handleError);
-    webSocket.off?.('close', handleWebSocketClose);
-    webSocket.off?.('error', handleWebSocketError);
+    viewer.stop();
     dockerStream.destroy();
   };
 
@@ -541,7 +606,7 @@ async function streamContainerLogsToWebSocket({
     }
   };
   const handleEnd = () => {
-    emitMessages(decoder.flush());
+    emitRemaining();
     try {
       webSocket.close(1000, 'Stream ended');
     } catch {
@@ -560,18 +625,29 @@ async function streamContainerLogsToWebSocket({
     }
     cleanup();
   };
-  const handleWebSocketClose = () => {
-    cleanup();
-  };
-  const handleWebSocketError = () => {
-    cleanup();
-  };
 
   dockerStream.on('data', handleData);
   dockerStream.on('end', handleEnd);
   dockerStream.on('error', handleError);
-  webSocket.on('close', handleWebSocketClose);
-  webSocket.on('error', handleWebSocketError);
+  viewer.onGone(cleanup);
+}
+
+/** Why an upgrade with an allowed origin and a readable session is still refused. */
+function getAdmissionRejection(
+  rateLimited: boolean,
+  authenticated: boolean,
+  query: ParsedContainerLogStreamQuery,
+): [statusCode: number, message: string] | undefined {
+  if (rateLimited) {
+    return [429, 'Too Many Requests'];
+  }
+  if (!authenticated) {
+    return [401, 'Unauthorized'];
+  }
+  if (asksForNoLogStream(query)) {
+    return [400, NO_LOG_STREAM_MESSAGE];
+  }
+  return undefined;
 }
 
 export function createContainerLogStreamGateway(
@@ -628,12 +704,13 @@ export function createContainerLogStreamGateway(
         anonymousAuthActive: registry.isAnonymousAuthenticationActive(),
       });
       const rateLimitKey = getRateLimitKey(upgradeRequest, identityAuthenticated);
-      if (isRateLimited(rateLimitKey)) {
-        writeUpgradeError(socket, 429, 'Too Many Requests');
-        return;
-      }
-      if (!gateAuthenticated) {
-        writeUpgradeError(socket, 401, 'Unauthorized');
+      const rejection = getAdmissionRejection(
+        isRateLimited(rateLimitKey),
+        gateAuthenticated,
+        parsedRequest.query,
+      );
+      if (rejection) {
+        writeUpgradeError(socket, ...rejection);
         return;
       }
 

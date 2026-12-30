@@ -1337,6 +1337,27 @@ describe('Update Operation Store', () => {
     }
   });
 
+  test('getUpdateOperationActiveTtlMs returns the 30 minute default and honors DD_UPDATE_OPERATION_ACTIVE_TTL_MS', async () => {
+    vi.resetModules();
+    const previousActiveTtlMs = process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS;
+    try {
+      delete process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS;
+      const defaults = await import('./update-operation.js');
+      expect(defaults.getUpdateOperationActiveTtlMs()).toBe(30 * 60 * 1000);
+
+      vi.resetModules();
+      process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS = '60000';
+      const overridden = await import('./update-operation.js');
+      expect(overridden.getUpdateOperationActiveTtlMs()).toBe(60000);
+    } finally {
+      if (previousActiveTtlMs === undefined) {
+        delete process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS;
+      } else {
+        process.env.DD_UPDATE_OPERATION_ACTIVE_TTL_MS = previousActiveTtlMs;
+      }
+    }
+  });
+
   test('getInProgressOperationByContainerId should match replacement container IDs stored in newContainerId', () => {
     const operation = insertOp(updateOperation, {
       containerName: 'web',
@@ -3692,5 +3713,63 @@ describe('container snapshot env redaction (#1523)', () => {
     );
     expect(snapshots).not.toContain('super-secret-password');
     expect(clean.id).toBeDefined();
+  });
+});
+
+describe('refreshActiveOperation', () => {
+  beforeEach(() => {
+    updateOperation.createCollections(createDb());
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-29T00:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function insert(status: 'queued' | 'in-progress') {
+    return updateOperation.insertOperation({ containerName: 'web', status });
+  }
+
+  const later = () => vi.setSystemTime(new Date('2026-12-29T00:20:00.000Z'));
+
+  test.each(['queued', 'in-progress'] as const)('moves the clock of a %s operation', (status) => {
+    const { id, phase } = insert(status);
+    later();
+
+    updateOperation.refreshActiveOperation(id);
+
+    expect(updateOperation.getOperationById(id)).toMatchObject({
+      status,
+      phase,
+      updatedAt: '2026-12-29T00:20:00.000Z',
+    });
+  });
+
+  test('leaves a finished operation as it is', () => {
+    const { id } = insert('in-progress');
+    updateOperation.markOperationTerminal(id, { status: 'failed' });
+    const finished = updateOperation.getOperationById(id);
+    later();
+
+    updateOperation.refreshActiveOperation(id);
+
+    expect(updateOperation.getOperationById(id)).toEqual(finished);
+  });
+
+  test('leaves an operation that was asked to cancel as it is', () => {
+    const { id } = insert('in-progress');
+    updateOperation.requestOperationCancellation(id);
+    const cancelling = updateOperation.getOperationById(id);
+    later();
+
+    updateOperation.refreshActiveOperation(id);
+
+    expect(updateOperation.getOperationById(id)).toEqual(cancelling);
+  });
+
+  test('ignores an operation it does not know', () => {
+    expect(() => updateOperation.refreshActiveOperation('missing')).not.toThrow();
+    expect(updateOperation.getOperationById('missing')).toBeUndefined();
   });
 });

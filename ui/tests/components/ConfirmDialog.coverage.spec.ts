@@ -97,7 +97,7 @@ describe('ConfirmDialog coverage', () => {
     wrapper.unmount();
   });
 
-  it('accepts on Enter from a checkbox, a div and the window', async () => {
+  it('accepts on Enter from a div and the window, not from a checkbox', async () => {
     const wrapper = mount(ConfirmDialog);
     showDialog();
     await nextTick();
@@ -107,7 +107,7 @@ describe('ConfirmDialog coverage', () => {
     pressEnterOn(checkbox);
     pressEnterOn(div);
     globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    expect(accept).toHaveBeenCalledTimes(3);
+    expect(accept).toHaveBeenCalledTimes(2);
     checkbox.remove();
     div.remove();
     wrapper.unmount();

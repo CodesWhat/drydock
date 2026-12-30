@@ -1,5 +1,6 @@
 import axios from 'axios';
 import joi from 'joi';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Bark from './Bark.js';
 
 vi.mock('axios');
@@ -59,7 +60,11 @@ test('trigger should post a minimal payload', async () => {
       group: 'drydock',
       title: 'New tag found for container container1',
     },
-    { headers: { 'Content-Type': 'application/json' }, timeout: 30000 },
+    {
+      headers: { 'Content-Type': 'application/json' },
+      timeout: 30000,
+      beforeRedirect: rejectCredentialRedirect,
+    },
   );
 });
 

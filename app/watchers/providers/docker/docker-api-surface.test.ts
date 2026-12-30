@@ -1,7 +1,8 @@
 // Pins the Docker Engine API calls Drydock makes against the sockguard preset
 // documented in content/docs/current/guides/socket-proxy/index.mdx. A new
 // Dockerode call anywhere in app/ fails the first test until it is added to
-// DOCKER_API_OPERATIONS, and every operation's endpoint must then be allowed
+// DOCKER_API_OPERATIONS (app/docker/api-surface.ts, which is also the
+// PortwingDockerBridge route allowlist), and every operation's endpoint must then be allowed
 // by the documented preset and listed on the docs page. The scan is textual
 // (receiver name plus method), so a call through an unusual receiver name can
 // slip past it; it exists to make an ordinary new call loud, not to prove the
@@ -11,56 +12,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-type Tier = 'read' | 'update' | 'cleanup' | 'scanner' | 'exec';
-
-interface Endpoint {
-  method: string;
-  path: string;
-}
-
-interface Operation {
-  tier: Tier;
-  endpoints: Endpoint[];
-}
+import {
+  DOCKER_API_OPERATIONS,
+  DOCKER_BUILD_OPERATIONS,
+  type DockerApiEndpoint as Endpoint,
+  type DockerApiTier as Tier,
+} from '../../../docker/api-surface.js';
 
 const ep = (method: string, endpointPath: string): Endpoint => ({ method, path: endpointPath });
-
-// Operation keys are `<kind>.<method>` for Dockerode handles (container, image,
-// network, exec) and `api.<method>` for calls on the client itself.
-const DOCKER_API_OPERATIONS: Record<string, Operation> = {
-  'api.listContainers': { tier: 'read', endpoints: [ep('GET', '/containers/json')] },
-  'api.listImages': { tier: 'read', endpoints: [ep('GET', '/images/json')] },
-  'api.info': { tier: 'read', endpoints: [ep('GET', '/info')] },
-  'api.version': { tier: 'read', endpoints: [ep('GET', '/version')] },
-  'api.getEvents': { tier: 'read', endpoints: [ep('GET', '/events')] },
-  'api.getService': { tier: 'read', endpoints: [ep('GET', '/services/{id}')] },
-  'api.listNetworks': { tier: 'read', endpoints: [ep('GET', '/networks')] },
-  'api.df': { tier: 'cleanup', endpoints: [ep('GET', '/system/df')] },
-  'api.pruneNetworks': { tier: 'cleanup', endpoints: [ep('POST', '/networks/prune')] },
-  'api.pruneBuilder': { tier: 'cleanup', endpoints: [ep('POST', '/build/prune')] },
-  'api.pruneImages': { tier: 'cleanup', endpoints: [ep('POST', '/images/prune')] },
-  'api.pull': { tier: 'update', endpoints: [ep('POST', '/images/create')] },
-  'api.createContainer': { tier: 'update', endpoints: [ep('POST', '/containers/create')] },
-  'container.inspect': { tier: 'read', endpoints: [ep('GET', '/containers/{id}/json')] },
-  'container.stats': { tier: 'read', endpoints: [ep('GET', '/containers/{id}/stats')] },
-  'container.logs': { tier: 'scanner', endpoints: [ep('GET', '/containers/{id}/logs')] },
-  'container.attach': { tier: 'scanner', endpoints: [ep('POST', '/containers/{id}/attach')] },
-  'container.putArchive': { tier: 'scanner', endpoints: [ep('PUT', '/containers/{id}/archive')] },
-  'container.start': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/start')] },
-  'container.stop': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/stop')] },
-  'container.restart': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/restart')] },
-  'container.kill': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/kill')] },
-  'container.rename': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/rename')] },
-  'container.wait': { tier: 'update', endpoints: [ep('POST', '/containers/{id}/wait')] },
-  'container.remove': { tier: 'update', endpoints: [ep('DELETE', '/containers/{id}')] },
-  'container.exec': { tier: 'exec', endpoints: [ep('POST', '/containers/{id}/exec')] },
-  'exec.start': { tier: 'exec', endpoints: [ep('POST', '/exec/{id}/start')] },
-  'exec.inspect': { tier: 'exec', endpoints: [ep('GET', '/exec/{id}/json')] },
-  'image.inspect': { tier: 'read', endpoints: [ep('GET', '/images/{name}/json')] },
-  'image.remove': { tier: 'update', endpoints: [ep('DELETE', '/images/{name}')] },
-  'volume.remove': { tier: 'cleanup', endpoints: [ep('DELETE', '/volumes/{id}')] },
-  'network.connect': { tier: 'update', endpoints: [ep('POST', '/networks/{id}/connect')] },
-};
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const REPO_ROOT = path.resolve(APP_ROOT, '..');
@@ -91,13 +50,13 @@ function stripComments(source: string): string {
 }
 
 const CLIENT_METHODS =
-  'listContainers|listImages|listNetworks|info|version|df|getEvents|getService|pull|createContainer|pruneImages|pruneNetworks|pruneBuilder';
+  'listContainers|listImages|listNetworks|listVolumes|info|version|df|getEvents|getService|pull|createContainer|createVolume|pruneImages|pruneNetworks|pruneBuilder';
 const CLIENT_CALL = new RegExp(
   `\\b(?:dockerApi|helperDockerApi|client|docker|api)[?!]*\\s*\\.(${CLIENT_METHODS})\\(`,
   'g',
 );
 const HANDLE_VERBS =
-  'inspect|stats|logs|attach|putArchive|start|stop|restart|kill|rename|wait|remove|exec|connect';
+  'inspect|stats|logs|attach|putArchive|getArchive|start|stop|restart|kill|rename|wait|remove|exec|connect|tag';
 // A verb called on a named handle: `container.stop(`, `oldContainer.rename(`.
 const HANDLE_CALL = new RegExp(`\\b([A-Za-z_]\\w*)[?!]*\\s*\\.(${HANDLE_VERBS})\\(`, 'g');
 // A verb chained straight off a getter: `api.getImage(id).remove(`.
@@ -105,6 +64,24 @@ const CHAINED_CALL = new RegExp(
   `\\.get(Container|Image|Network|Volume|Exec)\\((?:[^()]|\\([^()]*\\))*\\)[?!]*\\s*\\.(${HANDLE_VERBS})\\(`,
   'g',
 );
+
+// Image builds call some endpoints through `modem.dial`, by path.
+const DIAL_PATH = /\bpath: ['`](\/[^'`?]*)\??['`]/g;
+const DIAL_OPERATIONS: Record<string, string> = {
+  '/_ping': 'api.ping',
+  '/info': 'api.info',
+  '/containers/json': 'api.listContainers',
+  '/containers/${encodeURIComponent(containerId)}/json': 'container.inspect',
+  '/images/${encodeURI(name)}/json': 'image.inspect',
+  '/images/${encodeURI(name)}': 'image.remove',
+  '/images/${encodeURI(imageId)}/tag': 'image.tag',
+  '/build': 'api.build',
+  '/build/cancel': 'api.cancelBuild',
+  '/session': 'api.session',
+  '/images/${repository}/push': 'image.push',
+  '/containers/${encodeURIComponent(containerId)}/logs': 'container.logs',
+};
+const ALL_OPERATIONS = { ...DOCKER_API_OPERATIONS, ...DOCKER_BUILD_OPERATIONS };
 
 function handleKind(receiver: string): string | undefined {
   if (NON_DOCKER_RECEIVER.test(receiver)) {
@@ -149,6 +126,11 @@ function scanOperations(): Map<string, Set<string>> {
     }
     for (const match of source.matchAll(CHAINED_CALL)) {
       record(`${match[1].toLowerCase()}.${match[2]}`, file);
+    }
+    if (source.includes('modem.dial') || source.includes('.dial(')) {
+      for (const match of source.matchAll(DIAL_PATH)) {
+        record(DIAL_OPERATIONS[match[1]] ?? `dial.${match[1]}`, file);
+      }
     }
   }
   return found;
@@ -205,7 +187,7 @@ describe('Docker API surface', () => {
   const found = scanOperations();
 
   test('every Docker API call in app/ is mapped to an endpoint', () => {
-    const unmapped = [...found.keys()].filter((operation) => !(operation in DOCKER_API_OPERATIONS));
+    const unmapped = [...found.keys()].filter((operation) => !(operation in ALL_OPERATIONS));
     expect(
       unmapped,
       `New Docker API call(s) without a mapped endpoint: ${unmapped
@@ -217,7 +199,7 @@ describe('Docker API surface', () => {
   });
 
   test('every mapped operation is still called somewhere', () => {
-    const stale = Object.keys(DOCKER_API_OPERATIONS).filter((operation) => !found.has(operation));
+    const stale = Object.keys(ALL_OPERATIONS).filter((operation) => !found.has(operation));
     expect(stale, `Remove from DOCKER_API_OPERATIONS and the docs: ${stale.join(', ')}`).toEqual(
       [],
     );
@@ -245,6 +227,38 @@ describe('Docker API surface', () => {
         expect(decide(rules, endpoint)).toBe('deny');
       },
     );
+
+    const buildEndpoints = Object.entries(DOCKER_BUILD_OPERATIONS).flatMap(
+      ([operationName, operation]) =>
+        operation.endpoints.map((endpoint) => ({ operationName, endpoint })),
+    );
+    // `/_ping` is health metadata the base preset already allows.
+    const buildOnly = buildEndpoints.filter(({ endpoint }) => endpoint.path !== '/_ping');
+
+    test.each(buildOnly)(
+      'keeps $endpoint.method $endpoint.path ($operationName) denied in the base preset',
+      ({ endpoint }) => {
+        expect(decide(rules, endpoint)).toBe('deny');
+      },
+    );
+
+    describe('image build add-on', () => {
+      const withBuild = [...loadPresetRules('sockguard-build.yaml'), ...rules];
+
+      test.each(buildEndpoints)(
+        'allows $endpoint.method $endpoint.path ($operationName)',
+        ({ endpoint }) => {
+          expect(decide(withBuild, endpoint)).toBe('allow');
+        },
+      );
+
+      test.each(endpointsFor('cleanup', 'exec', 'scanner'))(
+        'still denies $endpoint.method $endpoint.path ($operationName)',
+        ({ endpoint }) => {
+          expect(decide(withBuild, endpoint)).toBe('deny');
+        },
+      );
+    });
 
     describe('cleanup add-on', () => {
       // The add-on rules go above the base preset, ahead of its final deny.
@@ -286,7 +300,7 @@ describe('Docker API surface', () => {
   describe('docs page', () => {
     const page = fs.readFileSync(DOCS_PAGE, 'utf8');
 
-    test.each(Object.entries(DOCKER_API_OPERATIONS))('lists the endpoint for %s', (_name, op) => {
+    test.each(Object.entries(ALL_OPERATIONS))('lists the endpoint for %s', (_name, op) => {
       for (const endpoint of op.endpoints) {
         expect(page).toContain(`${endpoint.method} ${endpoint.path}`);
       }

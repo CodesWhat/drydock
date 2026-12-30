@@ -78,7 +78,7 @@ describe('deriveUpdateStatus state presentation', () => {
       state: 'insight',
       tone: 'info',
       icon: 'pin',
-      summary: 'Newer version available — this tag is pinned.',
+      summary: 'Newer version available. This tag is pinned.',
     });
   });
 
@@ -133,7 +133,7 @@ describe('deriveUpdateStatus state presentation', () => {
       state: 'notify',
       tone: 'neutral',
       icon: 'notifications',
-      summary: "Notifications only — Drydock won't apply updates.",
+      summary: "Notifications only. Drydock won't apply updates.",
       detailsCollapsed: true,
       manualUpdateDisabled: true,
     });
@@ -148,15 +148,15 @@ describe('deriveUpdateStatus state presentation', () => {
       state: 'hard-blocked',
       tone: 'danger',
       icon: 'lock',
-      summary: 'Update blocked — fix required.',
+      summary: 'Update blocked. Fix required.',
       detailsCollapsed: false,
       manualUpdateDisabled: true,
     });
   });
 
   it.each([
-    ['manual', 'Update available — a policy condition will require confirmation.'],
-    ['auto', 'Update available — auto-dispatch is filtered (manual works).'],
+    ['manual', 'Update available. A policy condition will require confirmation.'],
+    ['auto', 'Update available. Auto-dispatch is filtered (manual works).'],
   ] as const)('reports a soft blocker in %s mode with the warning icon', (mode, summary) => {
     const status = deriveUpdateStatus(
       input(eligibility([blocker({ reason: 'snoozed', severity: 'soft' })]), { mode }),
@@ -173,8 +173,8 @@ describe('deriveUpdateStatus state presentation', () => {
   });
 
   it.each([
-    ['manual', 'Update available — ready to apply manually.'],
-    ['auto', 'Update available — eligible for automatic dispatch.'],
+    ['manual', 'Update available, ready to apply manually.'],
+    ['auto', 'Update available, eligible for automatic dispatch.'],
   ] as const)('reports a clear candidate in %s mode with the download icon', (mode, summary) => {
     const status = deriveUpdateStatus(input(eligibility(), { mode }));
 
@@ -434,7 +434,7 @@ describe('useUpdateStatus', () => {
     const wrapper = mount(Host, { global: { plugins: [i18n] } });
 
     expect(model.value.state).toBe('ready');
-    expect(model.value.summary).toBe('Update available — ready to apply manually.');
+    expect(model.value.summary).toBe('Update available, ready to apply manually.');
 
     newTag.value = null;
     await nextTick();
@@ -471,7 +471,7 @@ describe('deriveUpdateStatus group manual ceiling', () => {
 
   it('downgrades auto to manual wording but keeps notify as notify', () => {
     const auto = deriveUpdateStatus(input(ceiling('manual'), { mode: 'auto' }));
-    expect(auto.summary).toBe('Update available — ready to apply manually.');
+    expect(auto.summary).toBe('Update available, ready to apply manually.');
 
     const notify = deriveUpdateStatus(input(ceiling('manual'), { mode: 'notify' }));
     expect(notify.state).toBe('notify');
@@ -486,6 +486,6 @@ describe('deriveUpdateStatus group manual ceiling', () => {
     const status = deriveUpdateStatus(input(updateEligibility, { mode: 'auto' }));
 
     expect(status.conditions).toEqual([]);
-    expect(status.summary).toBe('Update available — eligible for automatic dispatch.');
+    expect(status.summary).toBe('Update available, eligible for automatic dispatch.');
   });
 });

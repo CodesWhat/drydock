@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Dirección de orden: descendente"
     },
     "detailPanel": {
+      "width": "Ancho",
       "openFullPage": "Abrir vista de página completa",
       "closePanel": "Cerrar panel de detalles",
       "ariaLabel": "Panel de detalles",

@@ -3,11 +3,12 @@ import { useI18n } from 'vue-i18n';
 import AppBadge from '../AppBadge.vue';
 import AppButton from '../AppButton.vue';
 import AppIcon from '../AppIcon.vue';
+import { isFromControl } from '../../utils/interactive-target';
 import type { ContainersViewRenderGroup } from './containersViewTemplateContext';
 
 const { t } = useI18n();
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     group: ContainersViewRenderGroup;
     isFirst?: boolean;
@@ -28,6 +29,14 @@ const emit = defineEmits<{
   toggle: [groupKey: string];
   updateAll: [group: ContainersViewRenderGroup];
 }>();
+
+function onToggleKeydown(event: KeyboardEvent) {
+  if (isFromControl(event.target, event.currentTarget)) {
+    return;
+  }
+  event.preventDefault();
+  emit('toggle', props.group.key);
+}
 </script>
 
 <template>
@@ -37,7 +46,7 @@ const emit = defineEmits<{
     :class="isFirst ? 'mt-2' : 'mt-9'"
     role="button"
     tabindex="0"
-    @keydown.enter.space.prevent="emit('toggle', group.key)"
+    @keydown.enter.space="onToggleKeydown"
     @click="emit('toggle', group.key)"
   >
     <AppIcon

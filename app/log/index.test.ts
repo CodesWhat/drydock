@@ -1,3 +1,5 @@
+import pino from 'pino';
+import { serializeError } from './error-serializer.js';
 import log from './index.js';
 
 // Mock the configuration module
@@ -22,5 +24,10 @@ describe('Logger', () => {
 
   test('should have correct log level', async () => {
     expect(log.level).toBe('info');
+  });
+
+  test('should serialize errors with only the allowed fields', () => {
+    const serializers = log[pino.symbols.serializersSym as never] as Record<string, unknown>;
+    expect(serializers.err).toBe(serializeError);
   });
 });

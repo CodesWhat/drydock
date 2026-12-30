@@ -5,6 +5,7 @@
     "filterPlaceholder": "Lọc theo tên...",
     "clearFilter": "Xóa",
     "emptyFiltered": "Không có nhà cung cấp nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có nhà cung cấp xác thực nào được cấu hình",
     "detailRefreshing": "Đang làm mới thông tin xác thực...",
     "detailLoadError": "Không thể tải thông tin xác thực mới nhất",
     "noConfig": "Không có thuộc tính cấu hình",

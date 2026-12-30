@@ -75,6 +75,27 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       });
     });
 
+    const MIRRORS_IN_USE =
+      "Using the daemon's registry mirrors for Docker Hub lookups (https://mirror.example.com)";
+
+    test.each([
+      ['reports the daemon registry mirrors it will use', {}, true],
+      [
+        'ignores the daemon mirrors when registrymirrors is false',
+        { registrymirrors: false },
+        false,
+      ],
+    ])('%s at startup', async (_name, configuration, used) => {
+      await prepareForInit(configuration);
+      mockDockerApi.info = vi
+        .fn()
+        .mockResolvedValue({ RegistryConfig: { Mirrors: ['https://mirror.example.com'] } });
+
+      await docker.init();
+
+      expect(vi.mocked(docker.log.info).mock.calls.some(([m]) => m === MIRRORS_IN_USE)).toBe(used);
+    });
+
     test('warns once that a direct socket watcher is not behind a proxy', async () => {
       await prepareForInit({ socket: '/var/run/docker.sock' });
 
@@ -294,6 +315,26 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       expect(docker.dockerEventsStream).toBeUndefined();
     });
 
+    test('does not clear timers that were never armed', async () => {
+      await docker.register('watcher', 'docker', 'test', {});
+      docker.watchCronTimeout = undefined;
+      docker.listenDockerEventsTimeout = undefined;
+      docker.dockerEventsReconnectTimeout = undefined;
+      const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+
+      await docker.deregisterComponent();
+
+      expect(clearSpy).not.toHaveBeenCalledWith(undefined);
+      clearSpy.mockRestore();
+    });
+
+    test('ignores a docker event that cannot be summarised', () => {
+      docker.recentDockerEvents = [];
+      docker.recordRecentDockerEvent(undefined);
+      docker.recordRecentDockerEvent('not an event');
+      expect(docker.recentDockerEvents).toEqual([]);
+    });
+
     test('cleanupDockerEventsStream keeps the stream alive unless asked to destroy it', async () => {
       await docker.register('watcher', 'docker', 'test', {});
       const stream = { on: vi.fn(), removeAllListeners: vi.fn(), destroy: vi.fn() };
@@ -468,6 +509,16 @@ describe('Docker watcher mutation follow-ups: lifecycle', () => {
       event.getContainerUpdateAppliedEventContainerName.mockReturnValue(undefined);
 
       await docker.maybeFastResyncAfterUpdate({});
+
+      expect(storeContainer.getContainers).not.toHaveBeenCalled();
+      expect(storeContainer.markPendingFreshStateAfterManualUpdate).not.toHaveBeenCalled();
+      expect(docker.watchContainer).not.toHaveBeenCalled();
+    });
+
+    test('leaves the pending update alone after a dry run', async () => {
+      event.getContainerUpdateAppliedEventContainerName.mockReturnValue('dashy');
+
+      await docker.maybeFastResyncAfterUpdate({ containerName: 'dashy', phase: 'dryrun' });
 
       expect(storeContainer.getContainers).not.toHaveBeenCalled();
       expect(storeContainer.markPendingFreshStateAfterManualUpdate).not.toHaveBeenCalled();

@@ -591,7 +591,7 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Agent not found' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Agent not found', code: 'not-found' });
   });
 
   test('should return 501 for Portwing agents, which have no Drydock log route', async () => {
@@ -605,6 +605,7 @@ describe('Agent Log Entries Route', () => {
     expect(res.status).toHaveBeenCalledWith(501);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Agent log entries are not supported for Portwing agents',
+      code: 'not-implemented',
     });
   });
 
@@ -617,7 +618,10 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(503);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Agent is not connected' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Agent is not connected',
+      code: 'service-unavailable',
+    });
   });
 
   test('should proxy log entries from connected agent', async () => {
@@ -832,7 +836,10 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid level query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid level query parameter',
+      code: 'bad-request',
+    });
     expect(getLogEntries).not.toHaveBeenCalled();
   });
 
@@ -859,7 +866,7 @@ describe('Agent Log Entries Route', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+      expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
       expect(getLogEntries).not.toHaveBeenCalled();
     },
   );
@@ -890,7 +897,7 @@ describe('Agent Log Entries Route', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+      expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
       expect(getLogEntries).not.toHaveBeenCalled();
     },
   );
@@ -912,7 +919,10 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid tail query parameter',
+      code: 'bad-request',
+    });
     expect(getLogEntries).not.toHaveBeenCalled();
   });
 
@@ -933,7 +943,10 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid since query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid since query parameter',
+      code: 'bad-request',
+    });
     expect(getLogEntries).not.toHaveBeenCalled();
   });
 
@@ -955,7 +968,10 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid tail query parameter',
+      code: 'bad-request',
+    });
     expect(getLogEntries).not.toHaveBeenCalled();
   });
 
@@ -986,7 +1002,7 @@ describe('Agent Log Entries Route', () => {
       await handler(req, res);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+      expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
       expect(getLogEntries).not.toHaveBeenCalled();
     },
   );
@@ -1007,7 +1023,10 @@ describe('Agent Log Entries Route', () => {
     await handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid component query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid component query parameter',
+      code: 'bad-request',
+    });
     expect(getLogEntries).not.toHaveBeenCalled();
   });
 
@@ -1028,6 +1047,7 @@ describe('Agent Log Entries Route', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
+      code: 'bad-gateway',
     });
   });
 
@@ -1048,6 +1068,7 @@ describe('Agent Log Entries Route', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
+      code: 'bad-gateway',
     });
   });
 
@@ -1068,6 +1089,7 @@ describe('Agent Log Entries Route', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
+      code: 'bad-gateway',
     });
   });
 
@@ -1088,6 +1110,7 @@ describe('Agent Log Entries Route', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
+      code: 'bad-gateway',
     });
   });
 
@@ -1108,6 +1131,7 @@ describe('Agent Log Entries Route', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Failed to fetch logs from agent',
+      code: 'bad-gateway',
     });
   });
 });

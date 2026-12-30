@@ -382,7 +382,7 @@ describe('load-test-dev.yml', () => {
     const job = workflow.jobs?.resolve;
     const steps = job?.steps ?? [];
 
-    expect(steps[0]).toMatchObject({ uses: hardenRunner, with: { 'egress-policy': 'audit' } });
+    expect(steps[0]).toMatchObject({ uses: hardenRunner, with: { 'egress-policy': 'block' } });
 
     const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@'));
     expect(checkout?.uses).toBe(expectedActionUse('actions/checkout'));
@@ -426,13 +426,14 @@ describe('load-test-dev.yml', () => {
 
     expect(job?.needs).toStrictEqual(['resolve']);
     expect(job?.if).toBeUndefined();
-    expect(steps[0]).toMatchObject({ uses: hardenRunner, with: { 'egress-policy': 'audit' } });
+    expect(steps[0]).toMatchObject({ uses: hardenRunner, with: { 'egress-policy': 'block' } });
     expect(steps.some((step) => step.uses?.startsWith('actions/checkout@'))).toBe(false);
 
     const dispatch = steps.find((step) => step.run?.includes('gh workflow run'));
     expect(dispatch?.env).toStrictEqual({
       GH_TOKEN: '${{ github.token }}',
       REF: '${{ needs.resolve.outputs.ref }}',
+      GH_TELEMETRY: 'false',
     });
     expect(dispatch?.run).not.toContain('${{');
   });

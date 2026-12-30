@@ -21,6 +21,7 @@
  */
 
 import Agent from '../../agent/components/Agent.js';
+import { getGpuConfiguration } from '../../gpu/config.js';
 import type Component from '../../registry/Component.js';
 import {
   constructComponent,
@@ -244,6 +245,7 @@ const SECTION_SCHEMAS: SectionSchema[] = [
   { path: 'security', getter: getSecurityConfiguration },
   { path: 'maturity.sweep', getter: getMaturitySweepConfiguration },
   { path: 'auth.totp', getter: getTotpConfiguration },
+  { path: 'gpu', getter: getGpuConfiguration },
 ];
 
 interface JoiLikeDetail {

@@ -92,9 +92,52 @@ describe('AppButton', () => {
     expect(button.classes()).toContain('inline-flex');
     expect(button.classes()).toContain('items-center');
     expect(button.classes()).toContain('justify-center');
-    expect(button.classes()).toContain('w-9');
-    expect(button.classes()).toContain('h-9');
+    expect(button.classes()).toContain('w-11');
+    expect(button.classes()).toContain('h-11');
+    expect(button.classes()).toContain('md:w-9');
+    expect(button.classes()).toContain('md:h-9');
     expect(button.classes()).not.toContain('dd-text-muted');
+  });
+
+  it.each([
+    ['xs', ['px-2', 'py-1']],
+    ['compact', ['px-2', 'py-1.5']],
+    ['sm', ['px-2.5', 'py-1.5']],
+  ] as const)('gives text size %s a 44 px touch height below md', (size, padding) => {
+    const button = mount(AppButton, { props: { size }, slots: { default: 'Go' } }).get('button');
+
+    expect(button.classes()).toContain('min-h-11');
+    expect(button.classes()).toContain('md:min-h-0');
+    expect(button.classes()).toContain('dd-text-button-sm');
+    for (const cls of padding) {
+      expect(button.classes()).toContain(cls);
+    }
+  });
+
+  it('leaves text size md without a touch minimum', () => {
+    const button = mount(AppButton, { slots: { default: 'Go' } }).get('button');
+
+    expect(button.classes()).not.toContain('min-h-11');
+    expect(button.classes()).not.toContain('md:min-h-0');
+  });
+
+  it.each([
+    ['icon-xs', 'md:w-9', 'md:h-9'],
+    ['icon-sm', 'md:w-10', 'md:h-10'],
+  ] as const)('sizes %s at 44 px below md and compact from md', (size, mdW, mdH) => {
+    const button = mount(AppButton, { props: { size }, slots: { default: 'x' } }).get('button');
+
+    expect(button.classes()).toEqual(expect.arrayContaining(['w-11', 'h-11', mdW, mdH]));
+  });
+
+  it.each([
+    ['icon-md', 'w-11', 'h-11'],
+    ['icon-lg', 'w-12', 'h-12'],
+  ] as const)('keeps %s at its fixed size at every width', (size, w, h) => {
+    const button = mount(AppButton, { props: { size }, slots: { default: 'x' } }).get('button');
+
+    expect(button.classes()).toEqual(expect.arrayContaining([w, h]));
+    expect(button.classes().some((cls) => cls.startsWith('md:w-'))).toBe(false);
   });
 
   it('supports text-style muted actions with no padding size', () => {
@@ -188,7 +231,6 @@ describe('AppButton', () => {
       expect(button.classes()).toContain(bgClass);
       expect(button.classes()).toContain(textClass);
       expect(button.classes()).not.toContain('border');
-      expect(button.classes()).toContain('hover:opacity-90');
       expect(button.attributes('style')).toBeUndefined();
     }
   });
@@ -215,9 +257,40 @@ describe('AppButton', () => {
       const button = wrapper.get('button');
 
       expect(button.classes()).toContain(textClass);
-      expect(button.classes()).toContain('hover:opacity-85');
       expect(button.attributes('style')).toBeUndefined();
     }
+  });
+
+  // Hover must not fade or recolour a button's text or fill: a fade takes text under 4.5:1.
+  const ringed = [
+    'outlined',
+    'elevated',
+    'danger',
+    'success',
+    'warning',
+    'muted-subtle',
+    'danger-subtle',
+    'success-subtle',
+    'warning-subtle',
+    'info-subtle',
+  ] as const;
+  const underlined = ['text-danger', 'text-success', 'text-warning', 'text-info'] as const;
+  const hoverClasses = (variant: string, attrs: Record<string, unknown> = {}) =>
+    mount(AppButton, { props: { variant } as any, attrs, slots: { default: 'Go' } })
+      .get('button')
+      .classes()
+      .filter((name) => name.startsWith('hover:'));
+
+  it.each(ringed)('marks %s hover with an inset ring and nothing else', (variant) => {
+    expect(hoverClasses(variant)).toEqual(['hover:inset-ring', 'hover:inset-ring-current/40']);
+  });
+
+  it.each(underlined)('marks %s hover with an underline, nested labels included', (variant) => {
+    expect(hoverClasses(variant)).toEqual(['hover:underline', 'hover:*:underline']);
+  });
+
+  it.each([...ringed, ...underlined])('gives a disabled %s button no hover feedback', (variant) => {
+    expect(hoverClasses(variant, { disabled: true })).toEqual([]);
   });
 
   it('supports weight none for passthrough button styling', () => {

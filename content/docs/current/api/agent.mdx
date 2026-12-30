@@ -23,8 +23,8 @@ curl http://drydock:3000/api/v1/agents
       "host": "192.168.1.50",
       "port": 3000,
       "connected": true,
-      "version": "1.9.0",
-      "build": "1.9.0-rc.15",
+      "version": "1.10.0",
+      "build": "1.10.0-rc.1",
       "os": "linux",
       "arch": "amd64",
       "cpus": 4,
@@ -59,6 +59,7 @@ curl http://drydock:3000/api/v1/agents
 | `data[].lastSeen` | string | ISO 8601 timestamp of last heartbeat |
 | `data[].logLevel` | string | Agent's configured log level |
 | `data[].pollInterval` | string | Agent's watcher cron schedule |
+| `data[].portwing` | boolean | Whether the agent is a Portwing agent |
 | `data[].warnings` | string[] | Present on agents with a known issue. `hook-labels-trusted` means the agent is older than 1.7.0 and still trusts image-baked lifecycle hook labels. Upgrade it to 1.7.0 or later |
 | `data[].audiencePin` | object | Present on a Portwing agent that signs version 3: `agentId` is the ID Drydock signs for, `source` is `pin` (saved by Drydock) or `config` (set with `DD_AGENT_{name}_AUDIENCE`) |
 | `data[].authFailure` | object | Present while a Portwing agent refuses the controller: `reason` is the `X-Portwing-Reason` it sent, `message` explains it and what to do, `at` is when Drydock last saw it. Gone once the agent accepts a request again: the event stream, an info read or a proxied Docker request. A proxied request that gets a 401 without a reason, a 403, a 429 or a 5xx doesn't clear it. See [when an agent refuses a request](/docs/configuration/agents#signature-version-3-audience-bound) |
@@ -78,7 +79,7 @@ curl http://drydock:3000/api/v1/agents/roster
 ### Rotate a Portwing signing key (Drydock v1.8) {#rotate-a-portwing-signing-key-development}
 
 Controller-assisted Ed25519 rotation first shipped in Drydock v1.8.0-rc.1
-and remains available in v1.9.0. The [published Portwing v1.2.0
+and remains available in v1.10.0-rc.1. The [published Portwing v1.2.0
 compatibility guide](https://github.com/CodesWhat/portwing/blob/v1.2.0/COMPATIBILITY.md#controller-assisted-rotation) lists stable Portwing v1.x, from v1.0, with
 Drydock v1.8.0-rc.1+ on the v1.8 line. Managed storage and the mode-specific
 configuration/capabilities are required.
@@ -92,11 +93,11 @@ is writable but its parent directory isn't. See the
 
 `GET /api/v1/agents/:name/key-rotation` returns public credential status for a
 known agent, or `{ "enabled": false }` when rotation is unavailable. Status is
-the controller's current view, not an independent remote proof.
+the controller's current view, not an independent remote proof. Both rotation routes need the admin role, which anonymous access holds unless you set `DD_ANONYMOUS_AUTH_ROLE`.
 
 `POST /api/v1/agents/:name/key-rotation` accepts exactly one property:
-`{ "action": "rotate" }` or `{ "action": "abort" }`. Existing session access
-policy applies; API keys are rejected. Recovery-assurance sessions cannot
+`{ "action": "rotate" }` or `{ "action": "abort" }`. API keys are
+rejected. Recovery-assurance sessions cannot
 perform these writes. A completed Standard rotation returns `200` with the new
 `current_key_id`. Edge activation returns `202`, `phase: "awaiting-reconnect"`
 and the `pending_key_id`. Read status after reconnection to confirm the new
@@ -129,7 +130,7 @@ Returns application log entries from a connected agent, proxied through the cont
 curl "http://drydock:3000/api/v1/agents/agent1/log/entries?level=warn&tail=50"
 ```
 
-Returns 404 if the agent is not found, or 503 if the agent is not connected.
+Returns 400 for an invalid query parameter, 404 if the agent is not found, 501 for a Portwing agent, 502 if the fetch from the agent fails, or 503 if the agent is not connected.
 
 ---
 
@@ -139,7 +140,7 @@ The Agent exposes specific endpoints for the Controller to synchronize state and
 
 All endpoints require the `X-Dd-Agent-Secret` header, except the unauthenticated `GET /health` check.
 
-### Get State
+### Get state
 
 Returns a snapshot of the Agent's current state (containers, watchers, triggers).
 
@@ -154,7 +155,7 @@ curl -H "X-Dd-Agent-Secret: <SECRET>" http://agent:3000/api/watchers
 curl -H "X-Dd-Agent-Secret: <SECRET>" http://agent:3000/api/triggers
 ```
 
-### Watch Resources
+### Watch resources
 
 Trigger a manual watch on a specific watcher or container hosted by the Agent.
 
@@ -170,7 +171,7 @@ curl -X POST \
   http://agent:3000/api/watchers/:type/:name/container/:id
 ```
 
-### Get Watcher
+### Get watcher
 
 Returns a single watcher hosted by the Agent.
 
@@ -178,7 +179,7 @@ Returns a single watcher hosted by the Agent.
 curl -H "X-Dd-Agent-Secret: <SECRET>" http://agent:3000/api/watchers/:type/:name
 ```
 
-### Refresh Watcher Inventory
+### Refresh watcher inventory
 
 Refresh the image inventory for a specific watcher hosted by the Agent.
 
@@ -188,7 +189,7 @@ curl -X POST \
   http://agent:3000/api/watchers/:type/:name/inventory
 ```
 
-### Delete a Container
+### Delete a container
 
 Delete a container from the Agent's state.
 > **Note**: This operation requires `DD_SERVER_FEATURE_DELETE` to be enabled on the Agent.
@@ -199,7 +200,7 @@ curl -X DELETE \
   http://agent:3000/api/containers/:id
 ```
 
-### Real-time Events (SSE)
+### Real-time events (SSE)
 
 Subscribes to real-time updates from the Agent using Server-Sent Events (SSE).
 
@@ -222,7 +223,7 @@ data: {
 }
 ```
 
-#### Supported Events
+#### Supported events
 
 ##### `dd:ack`
 
@@ -232,8 +233,8 @@ Sent immediately upon connection to confirm the handshake.
 {
   "type": "dd:ack",
   "data": {
-    "version": "1.9.0",
-    "build": "1.9.0-rc.15",
+    "version": "1.10.0",
+    "build": "1.10.0-rc.1",
     "os": "linux",
     "arch": "amd64",
     "cpus": 4,
@@ -285,7 +286,9 @@ Sent when a container is removed (e.g. stopped and pruned).
 }
 ```
 
-### Container Logs
+The agent also sends `dd:watcher-snapshot`, `dd:update-applied`, `dd:update-failed`, `dd:update-operation-changed`, `dd:batch-update-completed`, `dd:security-alert`, `dd:container-state-alert`, `dd:security-scan-cycle-complete` and the `dd:inventory-*` events.
+
+### Container logs
 
 Returns stdout/stderr output from a container running on the Agent.
 
@@ -296,7 +299,7 @@ curl -H "X-Dd-Agent-Secret: <SECRET>" \
 
 Query parameters are the same as the [controller container logs endpoint](/docs/api/container#download-container-logs).
 
-### Application Log Entries
+### Application log entries
 
 Returns application log entries from the Agent's in-memory ring buffer.
 
@@ -312,9 +315,9 @@ curl -H "X-Dd-Agent-Secret: <SECRET>" \
 | `level` | string | Filter by minimum log level |
 | `component` | string | Filter by component name |
 | `tail` | integer | Number of entries to return from the end |
-| `since` | integer | Unix timestamp (milliseconds) -- only entries after this time |
+| `since` | integer | Unix timestamp (milliseconds). Only entries after this time are returned |
 
-### Execute Remote Trigger
+### Execute remote trigger
 
 Executes a specific trigger on the Agent (e.g., to update a container).
 
@@ -338,7 +341,7 @@ curl -X POST \
   http://agent:3000/api/triggers/:type/:name/batch
 ```
 
-### Health Check
+### Health check
 
 Returns the Agent's uptime once at least one watcher is registered. This endpoint is unauthenticated and intended for Docker `HEALTHCHECK` directives.
 

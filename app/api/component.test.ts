@@ -383,7 +383,7 @@ describe('Component Router', () => {
       component.getById(req, res, 'watcher');
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Component not found' });
+      expect(res.json).toHaveBeenCalledWith({ error: 'Component not found', code: 'not-found' });
     });
   });
 

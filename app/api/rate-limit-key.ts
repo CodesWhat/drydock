@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { ipKeyGenerator, type ValueDeterminingMiddleware } from 'express-rate-limit';
+import { oidcSubjectKey } from '../store/oidc-subject-key.js';
 import {
   type AuthenticatedPrincipal,
   getIdentityUsername,
@@ -70,6 +71,14 @@ function getAuthenticatedIdentityRateLimitKey(
     request.principal?.kind === 'session' ? getTrimmedString(request.sessionID) : undefined;
   if (sessionId) {
     return `session:${sessionId}`;
+  }
+
+  // A bearer OIDC request is charged to its linked identity: a rename at the
+  // IdP keeps the budget, and a reused name doesn't share it.
+  const identityId =
+    request.principal?.kind === 'oidc' ? getTrimmedString(request.principal.identityId) : undefined;
+  if (identityId) {
+    return `user:${oidcSubjectKey(identityId)}`;
   }
 
   const username = getTrimmedString(getIdentityUsername(request));

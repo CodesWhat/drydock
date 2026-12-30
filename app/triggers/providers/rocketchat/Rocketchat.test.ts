@@ -1,4 +1,5 @@
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Rocketchat from './Rocketchat.js';
 
 // Mock axios
@@ -30,7 +31,7 @@ describe('Rocketchat Trigger', () => {
     const config = {
       url: 'https://open.rocket.chat',
       user: { id: 'jDdn8oh9BfJKnWdDY' },
-      auth: { token: 'Rbqz90hnkRyVwRfcmE5PzkP5Pqwml_fo7ZUXzxv2_zx' },
+      auth: { token: 'fake-rocketchat-auth' },
       channel: '#general',
     };
 
@@ -95,7 +96,7 @@ describe('Rocketchat Trigger', () => {
     rocketchat.configuration = {
       url: 'https://open.rocket.chat',
       user: { id: 'jDdn8oh9BfJKnWdDY' },
-      auth: { token: 'Rbqz90hnkRyVwRfcmE5PzkP5Pqwml_fo7ZUXzxv2_zx' },
+      auth: { token: 'fake-rocketchat-auth' },
       channel: '#general',
     };
     rocketchat.renderSimpleTitle = vi.fn().mockReturnValue('Title');
@@ -111,7 +112,7 @@ describe('Rocketchat Trigger', () => {
     rocketchat.configuration = {
       url: 'https://open.rocket.chat',
       user: { id: 'jDdn8oh9BfJKnWdDY' },
-      auth: { token: 'Rbqz90hnkRyVwRfcmE5PzkP5Pqwml_fo7ZUXzxv2_zx' },
+      auth: { token: 'fake-rocketchat-auth' },
       channel: '#general',
     };
     rocketchat.renderBatchTitle = vi.fn().mockReturnValue('Batch Title');
@@ -128,7 +129,7 @@ describe('Rocketchat Trigger', () => {
     rocketchat.configuration = {
       url: 'https://open.rocket.chat',
       user: { id: 'jDdn8oh9BfJKnWdDY' },
-      auth: { token: 'Rbqz90hnkRyVwRfcmE5PzkP5Pqwml_fo7ZUXzxv2_zx' },
+      auth: { token: 'fake-rocketchat-auth' },
       channel: '#general',
     };
 
@@ -141,12 +142,13 @@ describe('Rocketchat Trigger', () => {
       },
       {
         headers: {
-          'X-Auth-Token': 'Rbqz90hnkRyVwRfcmE5PzkP5Pqwml_fo7ZUXzxv2_zx',
+          'X-Auth-Token': 'fake-rocketchat-auth',
           'X-User-Id': 'jDdn8oh9BfJKnWdDY',
           'content-type': 'application/json',
           accept: 'application/json',
         },
         timeout: 30000,
+        beforeRedirect: rejectCredentialRedirect,
       },
     );
   });
@@ -227,7 +229,7 @@ describe('Rocketchat Trigger', () => {
     rocketchat.configuration = {
       url: 'https://open.rocket.chat',
       user: { id: 'jDdn8oh9BfJKnWdDY' },
-      auth: { token: 'Rbqz90hnkRyVwRfcmE5PzkP5Pqwml_fo7ZUXzxv2_zx' },
+      auth: { token: 'fake-rocketchat-auth' },
       channel: '#general',
     };
 

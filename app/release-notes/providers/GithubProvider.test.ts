@@ -666,6 +666,45 @@ describe('release-notes/providers/GithubProvider', () => {
     vi.useRealTimers();
   });
 
+  test.each([
+    ['retry-after', () => ({ 'retry-after': ' 3600 ' })],
+    [
+      'x-ratelimit-reset',
+      () => ({
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': ` ${Math.floor((Date.now() + 3600_000) / 1000)} `,
+      }),
+    ],
+  ])(
+    'fetchByTag keeps the full %s cooldown when the header has spaces around it',
+    async (_name, buildHeaders) => {
+      vi.useFakeTimers();
+      try {
+        _resetGithubProviderCooldownForTests();
+        const provider = new GithubProvider();
+        mockAxiosGet.mockRejectedValue({ response: { status: 403, headers: buildHeaders() } });
+
+        const firstPromise = provider.fetchByTag('github.com/acme/service', '1.0.0');
+        await vi.runAllTimersAsync();
+        await firstPromise;
+
+        // Past the 60 s default, well inside the hour GitHub asked for.
+        mockAxiosGet.mockReset();
+        mockAxiosGet.mockResolvedValue({
+          data: { body: '', name: 'v1.0.0', html_url: '', published_at: '' },
+        });
+        vi.advanceTimersByTime(120_000);
+
+        await expect(
+          provider.fetchByTag('github.com/acme/service', '1.0.0'),
+        ).resolves.toBeUndefined();
+        expect(mockAxiosGet).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test('fetchByTag cooldown falls back to default when x-ratelimit-reset is in the past', async () => {
     vi.useFakeTimers();
     const provider = new GithubProvider();

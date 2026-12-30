@@ -29,7 +29,7 @@ function GitLogRow({ milestone }: { milestone: Milestone }) {
   const refLine = (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
       {isHead ? (
-        <span className="rounded bg-[color-mix(in_srgb,var(--dd-primary)_18%,transparent)] px-1.5 py-0.5 font-mono text-xs font-bold text-[var(--tx-primary)]">
+        <span className="rounded bg-[color-mix(in_srgb,var(--dd-primary)_10%,transparent)] px-1.5 py-0.5 font-mono text-xs font-bold text-[var(--tx-primary)]">
           HEAD -&gt; {milestone.version}
         </span>
       ) : (
@@ -50,11 +50,6 @@ function GitLogRow({ milestone }: { milestone: Milestone }) {
             : "text-[var(--tx-sec)] dark:text-[var(--tx-sec)]"
         }`}
       >
-        {milestone.emoji ? (
-          <span aria-hidden="true" className="mr-1.5">
-            {milestone.emoji}
-          </span>
-        ) : null}
         {milestone.title}
       </span>
     </div>
@@ -120,7 +115,6 @@ export function Roadmap() {
     <section id="roadmap" className="website-section website-section--split">
       <div className="website-wrap website-section-grid">
         <SectionHeading
-          eyebrow="On the horizon"
           title="Roadmap"
           subtitle="Where we've been and where we're headed."
           align="right"

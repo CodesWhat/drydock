@@ -1,0 +1,50 @@
+{
+  "watcherImages": {
+    "title": "Images",
+    "boundary": "The image list this file watcher reads. Each save writes the list file and the watcher re-reads it straight away. Comments and untouched entries stay as they are.",
+    "open": "Manage images",
+    "path": "List file: {path}",
+    "empty": "The list has no images.",
+    "listLabel": "Images in the list",
+    "edit": "Edit",
+    "remove": "Remove",
+    "confirmRemove": "Remove {name} from the list?",
+    "add": "Add image",
+    "reload": "Discard changes and reload",
+    "conflict": "The image list changed since you loaded it, so nothing was saved. Reload to see the current list before editing again.",
+    "saved": "Saved. The watcher reloaded the list.",
+    "notApplied": "Saved, but the watcher did not reload the list cleanly. Check the file and the watcher logs.",
+    "entryProblem": "Entry {entry}: {message}",
+    "fields": {
+      "image": "Image reference",
+      "name": "Name (optional)",
+      "nameHelp": "Names the container for this image. Leave it empty to derive one from the image.",
+      "labels": "Labels (optional)",
+      "labelsHelp": "One key=value per line, for example dd.watch=true."
+    },
+    "formErrors": {
+      "imageRequired": "Enter an image reference.",
+      "imageSpaces": "An image reference cannot contain spaces.",
+      "labelFormat": "Write each label as key=value, one per line."
+    },
+    "readOnly": {
+      "readOnlyFilesystem": "The list file is on a read-only filesystem, so it cannot be edited here.",
+      "fileNotWritable": "The list file is not writable by Drydock, so it cannot be edited here.",
+      "directoryNotWritable": "Drydock cannot create files in the list file's directory, so it cannot be edited here.",
+      "fileNotReplaceable": "The list file is in use and cannot be replaced, so it cannot be edited here.",
+      "fileMissing": "The list file does not exist yet. Create it outside Drydock before editing.",
+      "fileTooLarge": "The list file is too large to edit here.",
+      "fileInvalid": "The list file is not valid, so it cannot be edited here. Fix the problems below in the file.",
+      "other": "The list file cannot be edited here."
+    },
+    "errors": {
+      "notFound": "No file watcher has this name.",
+      "accessDenied": "Your session is not authorized to edit this list.",
+      "recoveryAssurance": "You signed in with a recovery code, so you can't change configuration. Sign in with a code from your authenticator app.",
+      "apiUnavailable": "This server does not provide the image list editor.",
+      "rateLimited": "Too many editor requests. Wait a minute before loading again.",
+      "loadFailed": "Could not load the image list. No changes were sent.",
+      "saveUncertain": "The save outcome could not be confirmed. Reload before making another change."
+    }
+  }
+}

@@ -139,7 +139,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid level query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid level query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -160,7 +163,7 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+    expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -176,7 +179,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid component query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid component query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -244,7 +250,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid tail query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -261,7 +270,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid since query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid since query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -276,7 +288,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid tail query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -291,7 +306,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid since query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid since query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -307,7 +325,10 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Invalid tail query parameter' });
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'Invalid tail query parameter',
+      code: 'bad-request',
+    });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 
@@ -330,7 +351,7 @@ describe('Log Entries Route', () => {
     handler(req, res);
 
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(res.json).toHaveBeenCalledWith({ error: expectedError });
+    expect(res.json).toHaveBeenCalledWith({ error: expectedError, code: 'bad-request' });
     expect(mockGetEntries).not.toHaveBeenCalled();
   });
 

@@ -40,9 +40,9 @@ export function auditDateBound(date: string, bound: 'from' | 'to'): string | und
 }
 
 export function statusColor(status: string): string {
-  if (status === 'success') return 'var(--dd-success)';
-  if (status === 'error') return 'var(--dd-danger)';
-  return 'var(--dd-info)';
+  if (status === 'success') return 'var(--dd-success-text)';
+  if (status === 'error') return 'var(--dd-danger-text)';
+  return 'var(--dd-info-text)';
 }
 
 export function statusBg(status: string): string {
@@ -76,14 +76,22 @@ export function actionLabel(
     .join(' ');
 }
 
+const EXACT_ACTION_ICONS = new Map<string, string>([
+  ['gpu-threshold', 'gpu'],
+  ['container-exited', 'xmark'],
+  ['container-oom-killed', 'xmark'],
+  ['preview', 'search'],
+]);
+
 export function actionIcon(action: string): string {
+  const exactIcon = EXACT_ACTION_ICONS.get(action);
+  if (exactIcon) return exactIcon;
   if (action.includes('update-available')) return 'updates';
   if (action.includes('update-applied')) return 'check';
   if (action.includes('update-failed')) return 'xmark';
   if (action.includes('notification-delivery-failed')) return 'xmark';
   if (action.includes('security-alert')) return 'security';
   if (action.includes('agent-disconnect')) return 'network';
-  if (action === 'container-exited' || action === 'container-oom-killed') return 'xmark';
   if (action.includes('rollback') || action === 'auto-rollback') return 'restart';
   if (action.includes('restart')) return 'restart';
   if (action.includes('start')) return 'play';
@@ -92,7 +100,6 @@ export function actionIcon(action: string): string {
   if (action.includes('removed')) return 'trash';
   if (action.includes('webhook')) return 'bolt';
   if (action.includes('hook')) return 'triggers';
-  if (action === 'preview') return 'search';
   return 'info';
 }
 
@@ -100,6 +107,7 @@ export function targetLabel(
   action: string,
   i18n?: { t: (key: string) => string; te: (key: string) => boolean },
 ): string {
+  if (action === 'gpu-threshold') return i18n?.t('gpuView.title') ?? 'GPU';
   const kind = action.includes('agent-disconnect')
     ? 'agent'
     : action.startsWith('group-policy-')

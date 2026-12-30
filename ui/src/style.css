@@ -177,13 +177,20 @@ html.dd-font-comic-mono {
   --color-drydock-secondary: var(--dd-primary);
   --color-drydock-accent: var(--dd-success);
   --font-mono: var(--drydock-font, "IBM Plex Mono", monospace);
-  --text-5xs: 0.4375rem; /* 7px */
-  --text-4xs: 0.5rem; /* 8px */
-  --text-3xs: 0.5625rem; /* 9px */
-  --text-2xs: 0.625rem; /* 10px */
-  --text-2xs-plus: 0.6875rem; /* 11px */
-  --text-xs-plus: 0.8125rem; /* 13px */
-  --text-sm-plus: 0.9375rem; /* 15px */
+  /* 12px floor at --dd-font-size 1: every step below xs resolves to 12px, and
+     the larger steps move up 1px so they stay visibly above the floor. The
+     scale factor (80-130%) still multiplies through the root font size. */
+  --text-5xs: 0.75rem; /* 12px (was 7px) */
+  --text-4xs: 0.75rem; /* 12px (was 8px) */
+  --text-3xs: 0.75rem; /* 12px (was 9px) */
+  --text-2xs: 0.75rem; /* 12px (was 10px) */
+  --text-2xs-plus: 0.75rem; /* 12px (was 11px) */
+  --text-xs: 0.8125rem; /* 13px (was 12px) */
+  --text-xs-plus: 0.875rem; /* 14px (was 13px) */
+  --text-sm: 0.9375rem; /* 15px (was 14px) */
+  --text-sm-plus: 1rem; /* 16px (was 15px) */
+  --text-base: 1.0625rem; /* 17px (was 16px) */
+  --text-lg: 1.1875rem; /* 19px (was 18px) */
   --z-popover: 60;
   --z-overlay: 100;
   --z-modal: 200;
@@ -489,28 +496,28 @@ tr.dd-row-scanning > td.dd-data-table-row-overlay-host > .dd-row-overlay {
 
 /* Semantic text */
 .dd-text-success {
-  color: var(--dd-success);
+  color: var(--dd-success-text);
 }
 .dd-text-danger {
-  color: var(--dd-danger);
+  color: var(--dd-danger-text);
 }
 .dd-text-warning {
-  color: var(--dd-warning);
+  color: var(--dd-warning-text);
 }
 .dd-text-caution {
-  color: var(--dd-caution);
+  color: var(--dd-caution-text);
 }
 .dd-text-info {
-  color: var(--dd-info);
+  color: var(--dd-info-text);
 }
 .dd-text-primary {
-  color: var(--dd-primary);
+  color: var(--dd-primary-text);
 }
 .dd-text-alt {
-  color: var(--dd-alt);
+  color: var(--dd-alt-text);
 }
 .dd-text-neutral {
-  color: var(--dd-neutral);
+  color: var(--dd-neutral-text);
 }
 
 /* Status text on its own tint uses the AA-checked badge colour (darker in light themes). */
@@ -537,6 +544,31 @@ tr.dd-row-scanning > td.dd-data-table-row-overlay-host > .dd-row-overlay {
 }
 .dd-bg-neutral-muted.dd-text-neutral {
   color: var(--dd-neutral-badge);
+}
+
+/* Tailwind's accent utility shares its variable with fills, so text takes the text variant here. */
+@layer utilities {
+  .text-drydock-secondary {
+    color: var(--dd-primary-text);
+  }
+}
+
+/* Labels on a button fill. */
+.dd-bg-button.dd-text,
+.dd-bg-button.dd-text-muted {
+  color: var(--dd-button-text);
+}
+
+/* Icons keep the base colour: the text variants exist for text only. */
+iconify-icon {
+  --dd-success-text: var(--dd-success);
+  --dd-danger-text: var(--dd-danger);
+  --dd-warning-text: var(--dd-warning);
+  --dd-caution-text: var(--dd-caution);
+  --dd-info-text: var(--dd-info);
+  --dd-primary-text: var(--dd-primary);
+  --dd-alt-text: var(--dd-alt);
+  --dd-neutral-text: var(--dd-neutral);
 }
 
 /* Semantic borders */
@@ -585,22 +617,22 @@ tr.dd-row-scanning > td.dd-data-table-row-overlay-host > .dd-row-overlay {
   color: var(--dd-text);
 }
 .hover\:dd-text-danger:hover {
-  color: var(--dd-danger);
+  color: var(--dd-danger-text);
 }
 .hover\:dd-text-success:hover {
-  color: var(--dd-success);
+  color: var(--dd-success-text);
 }
 .hover\:dd-text-warning:hover {
-  color: var(--dd-warning);
+  color: var(--dd-warning-text);
 }
 .hover\:dd-text-primary:hover {
-  color: var(--dd-primary);
+  color: var(--dd-primary-text);
 }
 .hover\:dd-text-caution:hover {
-  color: var(--dd-caution);
+  color: var(--dd-caution-text);
 }
 .hover\:dd-text-info:hover {
-  color: var(--dd-info);
+  color: var(--dd-info-text);
 }
 .dd-placeholder::placeholder {
   color: var(--dd-text-muted);
@@ -743,11 +775,6 @@ body.dd-col-resizing {
   animation: spin var(--dd-duration-spinner-fast) linear infinite;
 }
 
-/* Donut chart */
-.donut-ring {
-  transition: stroke-dasharray var(--dd-duration-slow) ease;
-}
-
 /* Badge pulse */
 @keyframes pulse-badge {
   0%,
@@ -758,8 +785,10 @@ body.dd-col-resizing {
     transform: scale(1.15);
   }
 }
-.badge-pulse {
-  animation: pulse-badge var(--dd-duration-pulse) ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .badge-pulse {
+    animation: pulse-badge var(--dd-duration-pulse) ease-in-out 1;
+  }
 }
 
 /* Tooltip for collapsed sidebar */

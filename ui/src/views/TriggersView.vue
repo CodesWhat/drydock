@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ROUTES } from '@/router/routes';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppBadge from '@/components/AppBadge.vue';
@@ -224,7 +225,9 @@ function refreshSavedTrigger(identity: NotificationIdentity) {
   void openDetail(current, true);
 }
 
-onMounted(async () => {
+async function loadRules() {
+  loading.value = true;
+  error.value = '';
   try {
     const data = await getAllTriggers();
     triggersData.value = data.map((trigger) => mapTrigger(trigger));
@@ -233,15 +236,18 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-});
+}
+
+onMounted(loadRules);
 </script>
 
 <template>
   <DataViewLayout>
-    <div v-if="error"
-         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded"
+    <div v-if="error" role="alert"
+         class="mb-3 px-3 py-2 text-2xs-plus dd-rounded flex items-center justify-between gap-2"
          :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-      {{ error }}
+      <span>{{ error }}</span>
+      <AppButton size="sm" variant="plain" :disabled="loading" @click="loadRules">{{ t('common.retry') }}</AppButton>
     </div>
 
     <div v-if="loading" class="text-2xs-plus dd-text-muted py-3 px-1">{{ t('triggersView.loadingTriggers') }}</div>
@@ -266,11 +272,14 @@ onMounted(async () => {
           {{ t('triggersView.clear') }}
         </AppButton>
       </template>
+      <template #extra-buttons>
+        <RouterLink class="text-xs font-medium text-drydock-secondary hover:underline" :to="{ path: ROUTES.NOTIFICATION_OUTBOX, query: { status: 'dead-letter' } }">{{ t('appShell.layout.nav.failedDeliveries') }}</RouterLink>
+      </template>
     </DataFilterBar>
 
     <!-- Table view -->
     <DataTable
-      v-if="!loading"
+      v-if="!loading && !error"
       :columns="tableColumns"
       storage-key="triggers"
       :rows="filteredTriggers"
@@ -330,7 +339,7 @@ onMounted(async () => {
             </div>
             <span
               class="inline-flex items-center gap-1.5 shrink-0 text-2xs-plus font-semibold"
-              :style="{ color: row.status === 'active' ? 'var(--dd-success)' : 'var(--dd-danger)' }"
+              :style="{ color: row.status === 'active' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)' }"
             >
               <span class="h-2 w-2 shrink-0 rounded-full"
                     :style="{ backgroundColor: row.status === 'active' ? 'var(--dd-success)' : 'var(--dd-danger)' }"></span>
@@ -371,7 +380,10 @@ onMounted(async () => {
         </div>
       </template>
       <template #empty>
-        <EmptyState icon="triggers" :message="t('triggersView.emptyFiltered')" show-clear @clear="clearFilters" />
+        <EmptyState icon="triggers"
+                    :message="activeFilterCount > 0 ? t('triggersView.emptyFiltered') : t('triggersView.emptyUnfiltered')"
+                    :show-clear="activeFilterCount > 0"
+                    @clear="clearFilters" />
       </template>
     </DataTable>
 
@@ -441,7 +453,7 @@ onMounted(async () => {
               </AppButton>
               <p v-if="testError?.id === selectedTrigger.id"
                  class="mt-2 text-2xs break-words"
-                 style="color: var(--dd-danger);">
+                 style="color: var(--dd-danger-text);">
                 {{ testError.message }}
               </p>
             </div>

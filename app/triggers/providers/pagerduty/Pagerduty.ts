@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 const PAGERDUTY_EVENTS_API = 'https://events.pagerduty.com/v2/enqueue';
@@ -73,6 +74,7 @@ class Pagerduty extends Trigger<PagerdutyConfiguration> {
       {
         headers: { 'Content-Type': 'application/json' },
         timeout: getOutboundHttpTimeoutMs(),
+        beforeRedirect: rejectCredentialRedirect,
       },
     );
     return response.data;

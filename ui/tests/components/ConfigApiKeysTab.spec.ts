@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent } from 'vue';
 import ConfigApiKeysTab from '@/components/config/ConfigApiKeysTab.vue';
 import { useApiKeyReview } from '@/composables/useApiKeyReview';
+import { setCurrentAuthority } from '@/composables/useCan';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { createApiKey, listApiKeys, revokeApiKey } from '@/services/api-key';
 import { acknowledgeApiKeyReview } from '@/services/auth';
@@ -69,7 +70,7 @@ function rowAt(wrapper: Awaited<ReturnType<typeof mountTab>>, index = 0) {
 }
 
 /**
- * Matched on exact text: "Create" and "Create Key" are different buttons, and a
+ * Matched on exact text: "Create" and "Create key" are different buttons, and a
  * substring match silently clicks the header one.
  */
 function buttonByText(wrapper: Awaited<ReturnType<typeof mountTab>>, text: string) {
@@ -177,25 +178,43 @@ describe('ConfigApiKeysTab listing', () => {
 describe('ConfigApiKeysTab creation', () => {
   async function openForm() {
     const wrapper = await mountTab();
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
     return wrapper;
   }
 
-  it('offers every scope the API enforces', async () => {
-    const wrapper = await openForm();
+  describe('scope options', () => {
+    afterEach(() => setCurrentAuthority(undefined));
 
-    const values = wrapper
-      .findAll('input[type="checkbox"]')
-      .map((input) => input.attributes('value'));
-    expect(values).toStrictEqual([
+    const operatorScopes = [
       'read',
       'containers:watch',
       'containers:update',
       'containers:control',
       'triggers:test',
-      'admin',
-      'api-keys:manage',
-    ]);
+    ];
+    const adminScopes = [...operatorScopes, 'admin', 'api-keys:manage'];
+    const scopeValues = (wrapper: Awaited<ReturnType<typeof mountTab>>) =>
+      wrapper.findAll('input[type="checkbox"]').map((input) => input.attributes('value'));
+
+    it.each([
+      { role: 'operator', scopes: operatorScopes },
+      { role: 'admin', scopes: adminScopes },
+    ])('offers the exact scopes held by an $role', async ({ role, scopes }) => {
+      setCurrentAuthority({ role, scopes });
+      const wrapper = await openForm();
+
+      expect(scopeValues(wrapper)).toStrictEqual(scopes);
+    });
+
+    it('updates the open picker when the signed-in scopes become available', async () => {
+      const wrapper = await openForm();
+      expect(scopeValues(wrapper)).toStrictEqual(adminScopes);
+
+      setCurrentAuthority({ role: 'operator', scopes: operatorScopes });
+      await flushPromises();
+
+      expect(scopeValues(wrapper)).toStrictEqual(operatorScopes);
+    });
   });
 
   it('refuses to submit without a name', async () => {
@@ -304,7 +323,7 @@ describe('ConfigApiKeysTab creation', () => {
     await buttonByText(wrapper, 'Create').trigger('click');
     await flushPromises();
 
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
 
     expect(wrapper.find('[data-testid="revealed-key"]').exists()).toBe(false);
   });
@@ -372,7 +391,7 @@ describe('ConfigApiKeysTab creation', () => {
     await wrapper.get('input[type="text"]').setValue('ci');
 
     await buttonByText(wrapper, 'Cancel').trigger('click');
-    await buttonByText(wrapper, 'Create Key').trigger('click');
+    await buttonByText(wrapper, 'Create key').trigger('click');
 
     expect((wrapper.get('input[type="text"]').element as HTMLInputElement).value).toBe('');
   });
@@ -602,6 +621,44 @@ describe('ConfigApiKeysTab review mode', () => {
     const row = rowAt(wrapper).text();
     expect(row).toContain('user:mallory');
     expect(row).toContain('ci');
+  });
+
+  it('shows the creator name instead of the raw owner id for an OIDC-owned key', async () => {
+    useApiKeyReview().setApiKeyReviewPending(true);
+    vi.mocked(listApiKeys).mockResolvedValue(
+      page([
+        record({
+          createdBy: 'user:oidc:0b6f6c52-4d51-4c62-9a43-2f1d9a3f7e11',
+          createdByName: 'Ada Lovelace',
+        }),
+      ]),
+    );
+
+    const wrapper = await mountTab();
+
+    const row = rowAt(wrapper).text();
+    expect(row).toContain('Ada Lovelace');
+    expect(row).not.toContain('0b6f6c52');
+  });
+
+  it('renders a local key creator unchanged when no name is present', async () => {
+    useApiKeyReview().setApiKeyReviewPending(true);
+    vi.mocked(listApiKeys).mockResolvedValue(page([record({ createdBy: 'user:scott' })]));
+
+    const wrapper = await mountTab();
+
+    expect(rowAt(wrapper).text()).toContain('user:scott');
+  });
+
+  it('falls back to the raw owner id when the name is missing or empty', async () => {
+    useApiKeyReview().setApiKeyReviewPending(true);
+    vi.mocked(listApiKeys).mockResolvedValue(
+      page([record({ createdBy: 'user:oidc:abc', createdByName: '' })]),
+    );
+
+    const wrapper = await mountTab();
+
+    expect(rowAt(wrapper).text()).toContain('user:oidc:abc');
   });
 
   it('still offers revoke per key, and revoking does not release the review', async () => {

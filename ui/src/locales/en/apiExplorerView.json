@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API explorer",
+    "count": "{shown} of {total} operations",
+    "refresh": "Refresh",
+    "intro": "{title} {version}. Browse the operations Drydock serves, read their schemas, and try read-only requests.",
+    "loading": "Loading the API document…",
+    "selectPrompt": "Select an operation to see its parameters, schemas and responses.",
+    "untagged": "Other",
+    "search": {
+      "placeholder": "Filter by path, summary or operation ID",
+      "empty": "No operations match."
+    },
+    "errors": {
+      "load": "Failed to load the API document (HTTP {status})",
+      "invalid": "The server returned something that is not an OpenAPI document",
+      "fallback": "Failed to load the API document",
+      "sameOriginOnly": "Requests can only go to this server"
+    },
+    "schema": {
+      "required": "required",
+      "circular": "recursive reference",
+      "unresolved": "unresolved reference",
+      "values": "Values:"
+    },
+    "detail": {
+      "deprecated": "Deprecated",
+      "scope": "Scope: {scope}",
+      "minRole": "Minimum role: {role}",
+      "parameters": "Parameters",
+      "columns": {
+        "name": "Name",
+        "in": "In",
+        "type": "Type",
+        "required": "Required",
+        "description": "Description"
+      },
+      "yes": "Yes",
+      "no": "No",
+      "requestBody": "Request body",
+      "responses": "Responses",
+      "curl": "curl example",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyFailed": "Copy failed"
+    },
+    "tryIt": {
+      "heading": "Try it",
+      "hint": "Sends a read-only GET with your current session.",
+      "send": "Send request",
+      "sending": "Sending…",
+      "failed": "The request failed",
+      "truncated": "Response cut for display."
+    }
+  }
+}

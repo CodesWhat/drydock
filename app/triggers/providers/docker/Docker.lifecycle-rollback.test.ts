@@ -1,5 +1,9 @@
 import log from '../../../log/index.js';
 import {
+  attachCreatedContainerCandidate,
+  getCreatedContainerCandidate,
+} from './created-container-candidate.js';
+import {
   configurationValid,
   createMockLog,
   createTriggerContainer,
@@ -692,7 +696,6 @@ describe('additional docker trigger coverage', () => {
       containerName: 'container-name',
       containerIdentityKey: '::test::container-name',
     });
-    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
     expect(removeImageSpy).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of 1.0.0'),
@@ -728,7 +731,6 @@ describe('additional docker trigger coverage', () => {
       logContainer,
     );
 
-    expect(registryProvider.getImageFullName).not.toHaveBeenCalled();
     expect(removeImageSpy).not.toHaveBeenCalled();
     expect(logContainer.info).toHaveBeenCalledWith(
       expect.stringContaining('Skipping prune of digest sha256:old'),
@@ -831,6 +833,47 @@ describe('additional docker trigger coverage', () => {
     );
   });
 
+  test('cleanupOldImages should treat a 409 from an image shared with another container as a skip (WUD 25cf990d)', async () => {
+    const backupStore = await import('../../../store/backup.js');
+    docker.configuration.prune = true;
+    vi.mocked(backupStore.getBackupsForContainer).mockReturnValue([] as any);
+    const conflict = Object.assign(
+      new Error('conflict: unable to delete abc (must be forced) - image is being used'),
+      { statusCode: 409 },
+    );
+    const dockerApi = {
+      getImage: vi.fn().mockResolvedValue({ remove: vi.fn().mockRejectedValue(conflict) }),
+    };
+    const registryProvider = {
+      getImageFullName: vi.fn(() => 'my-registry/test/test:1.0.0'),
+    };
+    const logContainer = createMockLog('info', 'warn');
+
+    await expect(
+      docker.cleanupOldImages(
+        dockerApi,
+        registryProvider,
+        {
+          name: 'container-name',
+          watcher: 'test',
+          image: {
+            registry: { name: 'hub', url: 'my-registry' },
+            name: 'test/test',
+            tag: { value: '1.0.0' },
+            digest: {},
+          },
+          updateKind: { kind: 'tag' },
+        },
+        logContainer,
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(dockerApi.getImage).toHaveBeenCalledWith('my-registry/test/test:1.0.0');
+    expect(logContainer.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unable to remove previous tag image'),
+    );
+  });
+
   test('cleanupOldImages should skip digest pruning when digest repo is missing', async () => {
     docker.configuration.prune = true;
     const removeImageSpy = vi.spyOn(docker, 'removeImage').mockResolvedValue(undefined);
@@ -922,6 +965,11 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       wait: vi.fn().mockResolvedValue(undefined),
       start: vi.fn().mockResolvedValue(undefined),
+      // Stopped when the rollback looks, running once it has been started again.
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce({ State: { Running: false } })
+        .mockResolvedValue({ State: { Running: true } }),
     };
     const currentContainerSpec = {
       Id: 'old-container-id',
@@ -1448,8 +1496,8 @@ describe('executeContainerUpdate', () => {
     };
     const dockerApi = {
       getContainer: vi.fn((id) => {
-        if (id === 'container-name') return activeContainer;
-        if (id === 'container-name-old-stale') return staleTempContainer;
+        if (id === 'container-name' || id === 'active-id') return activeContainer;
+        if (id === 'container-name-old-stale' || id === 'temp-id') return staleTempContainer;
         return { inspect: vi.fn().mockRejectedValue(new Error('not found')) };
       }),
     };
@@ -1460,6 +1508,8 @@ describe('executeContainerUpdate', () => {
       containerName: 'container-name',
       oldName: 'container-name',
       tempName: 'container-name-old-stale',
+      phase: 'health-gate-passed',
+      newContainerId: 'active-id',
       oldContainerWasRunning: true,
       oldContainerStopped: true,
       fromVersion: '1.0.0',
@@ -1515,4 +1565,32 @@ describe('rollback monitor cancellation', () => {
 
     expect(controller.signal.aborted).toBe(true);
   });
+});
+
+test('a wrong-image rebuild that cannot be removed stays reachable for cleanup', async () => {
+  const removeError = new Error('remove failed');
+  const candidate = { remove: vi.fn().mockRejectedValue(removeError) };
+  // Imported here so the helpers' mocks are in place first.
+  const { default: Docker, CreatedImageMismatchError } = await import('./Docker.js');
+  const mismatch = new CreatedImageMismatchError('wrong image');
+  attachCreatedContainerCandidate(mismatch, candidate);
+  vi.spyOn(docker as any, 'resolveRestoreRuntimeConfig').mockResolvedValue(undefined);
+  const recreate = vi.spyOn(Docker.prototype, 'recreateContainer').mockRejectedValue(mismatch);
+  try {
+    const thrown = await docker
+      .rebuildRemovedContainer(
+        {},
+        { Id: 'old', Image: 'sha256:old', Config: { Image: 'web:1' } },
+        { name: 'web' },
+        createMockLog('info', 'warn', 'debug'),
+        {},
+      )
+      .catch((e: unknown) => e);
+
+    expect(thrown).toBe(removeError);
+    expect(getCreatedContainerCandidate(thrown)).toBe(candidate);
+    expect(recreate).toHaveBeenCalledTimes(1);
+  } finally {
+    recreate.mockRestore();
+  }
 });

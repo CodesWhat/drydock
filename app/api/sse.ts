@@ -28,6 +28,7 @@ import {
   registerContainerUpdateApplied,
   registerContainerUpdated,
   registerContainerUpdateFailed,
+  registerGpuThreshold,
   registerSelfUpdateStarting,
   registerUpdateOperationChanged,
 } from '../event/index.js';
@@ -83,6 +84,7 @@ const ALLOWED_CONTAINER_EVENT_NAMES = new Set<string>([
   'dd:agent-connected',
   'dd:agent-disconnected',
   'dd:agent-stats-changed',
+  'dd:gpu-alert',
   'dd:container-added',
   'dd:container-unhealthy',
   'dd:container-state-alert',
@@ -845,6 +847,7 @@ function buildUpdateAppliedSsePayload(
     newDigest: null,
     batchId: (payload as ContainerUpdateAppliedEventPayload).batchId ?? null,
     ...(typeof newContainerId === 'string' && newContainerId.length > 0 ? { newContainerId } : {}),
+    ...(payload.phase === 'dryrun' ? { phase: 'dryrun' } : {}),
     timestamp: new Date().toISOString(),
   };
 }
@@ -1095,6 +1098,11 @@ export function init(): express.Router {
   trackEventListenerDeregistration(
     registerAgentDisconnected((payload: unknown) => {
       broadcastContainerEvent('dd:agent-disconnected', payload);
+    }),
+  );
+  trackEventListenerDeregistration(
+    registerGpuThreshold((payload: unknown) => {
+      broadcastContainerEvent('dd:gpu-alert', payload);
     }),
   );
   trackEventListenerDeregistration(

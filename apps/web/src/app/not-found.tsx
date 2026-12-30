@@ -39,7 +39,7 @@ export default function NotFound() {
           loading="lazy"
         />
         <p className="website-eyebrow">Error 404 · Drydock</p>
-        <h1>Page not found</h1>
+        <h1 className="website-page-heading">Page not found</h1>
         <p>
           The link is stale or the page moved. Nothing is tracked at this address, so there’s no
           update to roll out.

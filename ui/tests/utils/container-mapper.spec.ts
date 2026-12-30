@@ -5,6 +5,11 @@ vi.mock('@/services/image-icon', () => ({
 import { computeSecurityDelta, mapApiContainer, mapApiContainers } from '@/utils/container-mapper';
 import { daysToMs } from '@/utils/maturity-policy';
 
+it('carries the watcher through so the volume browser can address its host', () => {
+  expect(mapApiContainer(makeApiContainer({ watcher: 'local' })).watcher).toBe('local');
+  expect(mapApiContainer(makeApiContainer({ watcher: '' })).watcher).toBeUndefined();
+});
+
 it('retains release maturity blockers when mapping API containers', () => {
   const c = mapApiContainer(
     makeApiContainer({
@@ -417,6 +422,11 @@ describe('container-mapper', () => {
       expect(c.status).toBe('running');
     });
 
+    it('keeps the Docker name beside a display name', () => {
+      const c = mapApiContainer(makeApiContainer({ name: 'nginx', displayName: 'My Nginx' }));
+      expect(c.dockerName).toBe('nginx');
+    });
+
     it('uses displayName over name when set', () => {
       const c = mapApiContainer(makeApiContainer({ displayName: 'My Nginx' }));
       expect(c.name).toBe('My Nginx');
@@ -492,6 +502,48 @@ describe('container-mapper', () => {
       expect(c.portLabel).toBeUndefined();
     });
 
+    it('maps the doc, changelog and upstream links', () => {
+      const c = mapApiContainer(
+        makeApiContainer({
+          links: {
+            doc: ' https://docs.example.com ',
+            changelog: 'https://example.com/changes',
+            upstream: 'http://example.com/repo',
+          },
+        }),
+      );
+      expect(c.links).toEqual({
+        doc: 'https://docs.example.com',
+        changelog: 'https://example.com/changes',
+        upstream: 'http://example.com/repo',
+      });
+    });
+
+    it('drops link values that are not http(s) urls and leaves links undefined when none remain', () => {
+      const mixed = mapApiContainer(
+        makeApiContainer({
+          links: {
+            doc: 'javascript:alert(1)',
+            changelog: 42,
+            upstream: 'https://example.com/repo',
+          },
+        }),
+      );
+      expect(mixed.links).toEqual({ upstream: 'https://example.com/repo' });
+
+      const none = mapApiContainer(
+        makeApiContainer({ links: { doc: 'data:text/html,hi', changelog: '', upstream: null } }),
+      );
+      expect(none.links).toBeUndefined();
+    });
+
+    it('leaves links undefined when the payload has none or a non-object', () => {
+      expect(mapApiContainer(makeApiContainer()).links).toBeUndefined();
+      expect(mapApiContainer(makeApiContainer({ links: 'https://example.com' })).links).toBe(
+        undefined,
+      );
+    });
+
     it('maps stopped status', () => {
       const c = mapApiContainer(makeApiContainer({ status: 'exited' }));
       expect(c.status).toBe('stopped');
@@ -509,6 +561,32 @@ describe('container-mapper', () => {
         }),
       );
       expect((c as any).registryError).toBe('Registry request failed');
+    });
+
+    it('carries updateKind.baseImage through as baseImageUpdate', () => {
+      const flagged = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor', baseImage: true },
+        }),
+      );
+      expect(flagged.baseImageUpdate).toBe(true);
+
+      const off = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor', baseImage: false },
+        }),
+      );
+      expect(off.baseImageUpdate).toBeUndefined();
+
+      const absent = mapApiContainer(
+        makeApiContainer({
+          updateAvailable: true,
+          updateKind: { kind: 'tag', semverDiff: 'minor' },
+        }),
+      );
+      expect(absent.baseImageUpdate).toBeUndefined();
     });
 
     it('maps no-update reason from result.noUpdateReason', () => {
@@ -1594,6 +1672,75 @@ describe('container-mapper', () => {
     });
   });
 
+  describe('failed security scans', () => {
+    const zero = { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 };
+    const failed = { status: 'error', summary: zero, error: 'database download failed' };
+
+    it('reads a failed scan as not scanned, with no summary', () => {
+      const c = mapApiContainer(makeApiContainer({ security: { scan: failed } }));
+
+      expect(c.securityScanState).toBe('not-scanned');
+      expect(c.securitySummary).toBeUndefined();
+      expect(c.securityScanLastFailureAt).toBeUndefined();
+    });
+
+    it('keeps the scanning state, without the empty summary, during a rescan', () => {
+      const c = mapApiContainer(
+        makeApiContainer({ securityScanState: 'scanning', security: { scan: failed } }),
+      );
+
+      expect(c.securityScanState).toBe('scanning');
+      expect(c.securitySummary).toBeUndefined();
+    });
+
+    it('reads a failed update scan as not scanned and computes no delta', () => {
+      const c = mapApiContainer(
+        makeApiContainer({
+          security: { scan: { status: 'passed', summary: zero }, updateScan: failed },
+        }),
+      );
+
+      expect(c.securityScanState).toBe('scanned');
+      expect(c.updateSecurityScanState).toBe('not-scanned');
+      expect(c.updateSecuritySummary).toBeUndefined();
+      expect(c.securityDelta).toBeUndefined();
+    });
+
+    it('keeps the findings of a partly failed update scan but computes no delta', () => {
+      const summary = { ...zero, critical: 1 };
+      const c = mapApiContainer(
+        makeApiContainer({
+          security: {
+            scan: { status: 'blocked', summary: { ...zero, critical: 3 } },
+            updateScan: { status: 'blocked', summary, error: 'Grype: timeout' },
+          },
+        }),
+      );
+
+      expect(c.updateSecuritySummary).toEqual(summary);
+      expect(c.securityDelta).toBeUndefined();
+    });
+
+    it('keeps a retained scan as scanned and carries when the later scan failed', () => {
+      const summary = { ...zero, critical: 1 };
+      const c = mapApiContainer(
+        makeApiContainer({
+          security: {
+            scan: {
+              status: 'blocked',
+              summary,
+              lastFailure: { failedAt: '2026-04-01T12:00:00.000Z', error: 'timeout' },
+            },
+          },
+        }),
+      );
+
+      expect(c.securityScanState).toBe('scanned');
+      expect(c.securitySummary).toEqual(summary);
+      expect(c.securityScanLastFailureAt).toBe('2026-04-01T12:00:00.000Z');
+    });
+  });
+
   describe('computeSecurityDelta', () => {
     it('returns undefined when current summary is missing', () => {
       expect(
@@ -2548,4 +2695,51 @@ describe('container-mapper', () => {
       expect(c.softwareVersion).toBeUndefined();
     });
   });
+});
+
+it('maps GPU vendors from runtime details without deriving device counts', () => {
+  const mapped = mapApiContainer(
+    makeApiContainer({
+      details: {
+        gpuVendors: [' NVIDIA ', 'AMD', 'NVIDIA', '', null, 2],
+      },
+    }),
+  );
+  expect(mapped.details.gpuVendors).toEqual(['NVIDIA', 'AMD']);
+});
+
+it.each([undefined, null, 'NVIDIA', 2])('ignores malformed GPU vendor lists: %s', (gpuVendors) => {
+  expect(mapApiContainer(makeApiContainer({ details: { gpuVendors } })).details.gpuVendors).toEqual(
+    [],
+  );
+});
+
+it('maps GPU vendors from the legacy flat detail payload', () => {
+  expect(mapApiContainer(makeApiContainer({ gpuVendors: ['AMD'] })).details.gpuVendors).toEqual([
+    'AMD',
+  ]);
+});
+
+it('maps network names and preserves an explicit disconnect', () => {
+  for (const networks of [['front', 'back'], []]) {
+    expect(mapApiContainer(makeApiContainer({ details: { networks } })).details.networks).toEqual(
+      networks,
+    );
+  }
+});
+
+it('maps the container whose network is used', () => {
+  expect(
+    mapApiContainer(makeApiContainer({ details: { networkParent: 'abc123' } })).details
+      .networkParent,
+  ).toBe('abc123');
+  expect(mapApiContainer(makeApiContainer({ details: {} })).details.networkParent).toBeUndefined();
+});
+
+it('maps the healthcheck state and drops anything else', () => {
+  for (const health of ['starting', 'healthy', 'unhealthy']) {
+    expect(mapApiContainer(makeApiContainer({ health })).health).toBe(health);
+  }
+  expect(mapApiContainer(makeApiContainer({ health: 'sideways' })).health).toBeUndefined();
+  expect(mapApiContainer(makeApiContainer()).health).toBeUndefined();
 });

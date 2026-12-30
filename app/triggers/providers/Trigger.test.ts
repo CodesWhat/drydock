@@ -2283,6 +2283,34 @@ test('container unhealthy uses dedicated simple templates with and without previ
   expect(trigger.renderSimpleBody(base)).toBe('Container web has entered the unhealthy state');
 });
 
+test('getNotificationEvent preserves auto-heal gave-up metadata and defaults bad values', () => {
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'autoheal-gave-up', attempts: 3, lastStatus: 'unhealthy' },
+    } as any),
+  ).toEqual({ kind: 'autoheal-gave-up', attempts: 3, lastStatus: 'unhealthy' });
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'autoheal-gave-up', attempts: Number.NaN, lastStatus: '' },
+    } as any),
+  ).toEqual({ kind: 'autoheal-gave-up', attempts: 0, lastStatus: undefined });
+});
+
+test('auto-heal gave up uses dedicated simple and batch templates', () => {
+  trigger.configuration.simpletitle = 'custom title';
+  trigger.configuration.simplebody = 'custom body';
+  const gaveUp = {
+    name: 'web',
+    watcher: 'local',
+    notificationEvent: { kind: 'autoheal-gave-up', attempts: 3, lastStatus: 'unhealthy' },
+  };
+  expect(trigger.renderSimpleTitle(gaveUp)).toBe('Auto-heal gave up on web');
+  expect(trigger.renderSimpleBody(gaveUp)).toBe('web is still unhealthy after 3 restarts');
+  expect(trigger.renderBatchTitle([gaveUp, { ...gaveUp, name: 'api' }])).toBe(
+    'Auto-heal gave up on 2 containers',
+  );
+});
+
 test('container unhealthy batch title uses its dedicated template', () => {
   expect(
     trigger.renderBatchTitle([
@@ -2448,6 +2476,242 @@ describe('container state alerts', () => {
     expect(handle).toHaveBeenCalledWith(payload);
     await trigger.deregisterComponent();
     expect(unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('container rollback notifications', () => {
+  const rolledBackContainer = {
+    id: 'rb-1',
+    watcher: 'local',
+    name: 'web',
+    labels: {},
+    updateAvailable: false,
+    updateKind: { kind: 'unknown' },
+  };
+  const rolledBackPayload = {
+    containerId: 'rb-1',
+    containerName: 'web',
+    watcher: 'local',
+    fromVersion: '1.0.0',
+    toVersion: '1.1.0',
+    trigger: 'health-window' as const,
+    reason: 'the health check reported unhealthy',
+    timestamp: '2026-01-01T00:00:00.000Z',
+  };
+
+  beforeEach(() => {
+    storeContainer.getContainers.mockReturnValue([rolledBackContainer]);
+  });
+
+  test('a completed rollback dispatches, bypasses the threshold and renders its templates', async () => {
+    trigger.configuration.threshold = 'major';
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRolledBackEvent(rolledBackPayload);
+
+    expect(provider).toHaveBeenCalledTimes(1);
+    const dispatched = provider.mock.calls[0][0] as any;
+    expect(dispatched.notificationEvent).toEqual({
+      kind: 'container-rolled-back',
+      failed: false,
+      trigger: 'health-window',
+      reason: 'the health check reported unhealthy',
+      fromVersion: '1.0.0',
+      toVersion: '1.1.0',
+    });
+    expect(notificationStore.isTriggerEnabledForRule).toHaveBeenCalledWith(
+      'container-rolled-back',
+      trigger.getId(),
+      expect.objectContaining({
+        allowAllWhenNoTriggers: true,
+        defaultWhenRuleMissing: true,
+        skipThreshold: true,
+        notificationTriggersOnly: true,
+      }),
+    );
+    expect(trigger.renderSimpleTitle(dispatched)).toBe('Rolled back web to 1.0.0');
+    expect(trigger.renderSimpleBody(dispatched)).toBe(
+      'web failed its health check after updating to 1.1.0 and was rolled back to 1.0.0',
+    );
+  });
+
+  test('a failed rollback dispatches the failure wording with the reason', async () => {
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRollbackFailedEvent({
+      ...rolledBackPayload,
+      trigger: 'health-gate',
+      reason: 'the previous container could not be restored',
+    });
+
+    expect(provider).toHaveBeenCalledTimes(1);
+    const dispatched = provider.mock.calls[0][0] as any;
+    expect(dispatched.notificationEvent).toMatchObject({
+      kind: 'container-rolled-back',
+      failed: true,
+      trigger: 'health-gate',
+    });
+    expect(trigger.renderSimpleTitle(dispatched)).toBe('Rollback failed for web');
+    expect(trigger.renderSimpleBody(dispatched)).toBe(
+      'web failed its health check after updating to 1.1.0 and the rollback did not complete: the previous container could not be restored',
+    );
+  });
+
+  test('prefixes the agent name on an agent container', async () => {
+    storeContainer.getContainers.mockReturnValue([{ ...rolledBackContainer, agent: 'edge-1' }]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRolledBackEvent({ ...rolledBackPayload, agent: 'edge-1' });
+
+    const dispatched = provider.mock.calls[0][0] as any;
+    expect(trigger.renderSimpleTitle(dispatched)).toBe('[edge-1] Rolled back web to 1.0.0');
+  });
+
+  test('finds the container by watcher and name when the id has changed', async () => {
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRolledBackEvent({
+      ...rolledBackPayload,
+      containerId: 'replaced-id',
+    });
+
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((provider.mock.calls[0][0] as any).id).toBe('rb-1');
+  });
+
+  test('a container missing from the store does not dispatch', async () => {
+    storeContainer.getContainers.mockReturnValue([]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRolledBackEvent(rolledBackPayload);
+    await trigger.handleContainerRollbackFailedEvent(rolledBackPayload);
+
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test.each(['command', 'docker', 'dockercompose', 'portainer'])(
+    'a %s action trigger never dispatches a rollback notification',
+    async (type) => {
+      trigger.type = type;
+      const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+      await trigger.handleContainerRolledBackEvent(rolledBackPayload);
+      await trigger.handleContainerRollbackFailedEvent(rolledBackPayload);
+
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
+
+  test('a disabled rule does not dispatch', async () => {
+    notificationStore.isTriggerEnabledForRule.mockReturnValue(false);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRolledBackEvent(rolledBackPayload);
+
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test('the per-container notification exclude opt-out prevents dispatch', async () => {
+    trigger.type = 'slack';
+    trigger.name = 'ops';
+    storeContainer.getContainers.mockReturnValue([
+      { ...rolledBackContainer, notificationTriggerExclude: trigger.getId() },
+    ]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerRolledBackEvent(rolledBackPayload);
+
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test('getNotificationEvent keeps the rollback fields and normalizes the rest', () => {
+    expect(
+      getNotificationEvent({
+        notificationEvent: {
+          kind: 'container-rolled-back',
+          failed: true,
+          trigger: 'health-gate',
+          reason: 'boom',
+          fromVersion: '1.0.0',
+          toVersion: '1.1.0',
+          ignored: true,
+        },
+      } as any),
+    ).toEqual({
+      kind: 'container-rolled-back',
+      failed: true,
+      trigger: 'health-gate',
+      reason: 'boom',
+      fromVersion: '1.0.0',
+      toVersion: '1.1.0',
+    });
+    expect(
+      getNotificationEvent({
+        notificationEvent: { kind: 'container-rolled-back', failed: 'yes', trigger: 'other' },
+      } as any),
+    ).toEqual({
+      kind: 'container-rolled-back',
+      failed: false,
+      trigger: 'health-window',
+      reason: undefined,
+      fromVersion: undefined,
+      toVersion: undefined,
+    });
+  });
+
+  test('the batch title counts the containers', () => {
+    expect(
+      trigger.renderBatchTitle([
+        { name: 'web', notificationEvent: { kind: 'container-rolled-back' } },
+        { name: 'api', notificationEvent: { kind: 'container-rolled-back' } },
+      ] as any),
+    ).toBe('2 containers hit a health-check rollback');
+  });
+
+  test('the preview renders the default success wording', () => {
+    trigger.configuration.simpletitle = undefined;
+    trigger.configuration.simplebody = undefined;
+    trigger.configuration.batchtitle = undefined;
+
+    expect(trigger.previewNotificationTemplates('container-rolled-back')).toEqual({
+      simpleTitle: 'Rolled back drydock-preview to 1.0.0',
+      simpleBody:
+        'drydock-preview failed its health check after updating to 1.1.0 and was rolled back to 1.0.0',
+      batchTitle: '2 containers hit a health-check rollback',
+    });
+  });
+
+  test('component lifecycle registers and unregisters both rollback handlers', async () => {
+    const unregisterRolledBack = vi.fn();
+    const unregisterFailed = vi.fn();
+    let rolledBackCallback: any;
+    let failedCallback: any;
+    vi.spyOn(event, 'registerContainerRolledBack').mockImplementation((handler) => {
+      rolledBackCallback = handler;
+      return unregisterRolledBack;
+    });
+    vi.spyOn(event, 'registerContainerRollbackFailed').mockImplementation((handler) => {
+      failedCallback = handler;
+      return unregisterFailed;
+    });
+    const handleRolledBack = vi
+      .spyOn(trigger, 'handleContainerRolledBackEvent')
+      .mockResolvedValue(undefined);
+    const handleFailed = vi
+      .spyOn(trigger, 'handleContainerRollbackFailedEvent')
+      .mockResolvedValue(undefined);
+    trigger.configuration.auto = true;
+    trigger.configuration.mode = 'simple';
+    await trigger.init();
+
+    await rolledBackCallback(rolledBackPayload);
+    await failedCallback(rolledBackPayload);
+
+    expect(handleRolledBack).toHaveBeenCalledWith(rolledBackPayload);
+    expect(handleFailed).toHaveBeenCalledWith(rolledBackPayload);
+    await trigger.deregisterComponent();
+    expect(unregisterRolledBack).toHaveBeenCalledTimes(1);
+    expect(unregisterFailed).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -3142,6 +3406,8 @@ test('previewNotificationTemplates supports every notification rule and rejects 
     'agent-version-mismatch',
     'maturity-cleared',
     'update-pending-approval',
+    'autoheal-gave-up',
+    'container-rolled-back',
   ];
 
   for (const ruleId of ruleIds) {
@@ -5753,6 +6019,96 @@ test('handleContainerUpdateFailedEvent flags self-update notifications (#1501)',
   );
 });
 
+test.each([
+  ['rolled-back', 'rolled-back', 'rolled back to the previous version'],
+  ['recovered-rollback', 'rolled-back', 'rolled back to the previous version'],
+  ['rollback-deferred', 'pending', 'restoring the previous version is pending'],
+  ['rollback-failed', 'failed', 'restoring the previous version failed'],
+  ['recovery-failed', 'failed', 'restoring the previous version failed'],
+  ['recovery-missing-containers', 'failed', 'restoring the previous version failed'],
+])(
+  'handleContainerUpdateFailedEvent reports the %s health-gate rollback phase as %s',
+  async (phase, rollbackOutcome, note) => {
+    const container = { watcher: 'local', name: 'web', updateAvailable: false };
+    storeContainer.getContainers.mockReturnValue([container]);
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerUpdateFailedEvent({
+      containerName: 'local_web',
+      error: 'Health gate failed: container web reported unhealthy',
+      phase,
+      rollbackReason: 'health_gate_failed',
+    });
+
+    const sent = triggerSpy.mock.calls[0][0] as any;
+    expect(sent.notificationEvent).toEqual({
+      kind: 'update-failed',
+      error: 'Health gate failed: container web reported unhealthy',
+      rollbackOutcome,
+      rollbackNote: note,
+    });
+    expect(trigger.renderSimpleBody(sent)).toBe(
+      `Container web update failed: Health gate failed: container web reported unhealthy (${note})`,
+    );
+  },
+);
+
+test.each([
+  ['a failure that is not a health gate', { phase: 'rolled-back', rollbackReason: 'pull_failed' }],
+  [
+    'a health gate failure with no rollback phase',
+    { phase: 'failed', rollbackReason: 'health_gate_failed' },
+  ],
+  ['a failure with no phase', {}],
+  [
+    'a recovery-failed operation whose original container is intact',
+    { phase: 'recovery-failed', rollbackReason: 'original_container_intact' },
+  ],
+])(
+  'handleContainerUpdateFailedEvent leaves the update-failed text alone for %s',
+  async (_name, extra) => {
+    const container = { watcher: 'local', name: 'web', updateAvailable: false };
+    storeContainer.getContainers.mockReturnValue([container]);
+    const triggerSpy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+
+    await trigger.handleContainerUpdateFailedEvent({
+      containerName: 'local_web',
+      error: 'pull access denied',
+      ...extra,
+    });
+
+    const sent = triggerSpy.mock.calls[0][0] as any;
+    expect(sent.notificationEvent).toEqual({ kind: 'update-failed', error: 'pull access denied' });
+    expect(trigger.renderSimpleBody(sent)).toBe('Container web update failed: pull access denied');
+  },
+);
+
+test('getNotificationEvent ignores an unknown update-failed rollback outcome', () => {
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'update-failed', error: 'x', rollbackOutcome: 'bogus' },
+    } as any),
+  ).toEqual({ kind: 'update-failed', error: 'x' });
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'update-failed', error: 'x', rollbackOutcome: 42 },
+    } as any),
+  ).toEqual({ kind: 'update-failed', error: 'x' });
+});
+
+test('getNotificationEvent derives the rollback note from a known update-failed rollback outcome', () => {
+  expect(
+    getNotificationEvent({
+      notificationEvent: { kind: 'update-failed', error: 'x', rollbackOutcome: 'pending' },
+    } as any),
+  ).toEqual({
+    kind: 'update-failed',
+    error: 'x',
+    rollbackOutcome: 'pending',
+    rollbackNote: 'restoring the previous version is pending',
+  });
+});
+
 test('getNotificationEvent preserves the selfUpdate flag on lifecycle events (#1501)', () => {
   expect(
     getNotificationEvent({
@@ -6800,6 +7156,101 @@ test('component lifecycle registers and unregisters container health transition 
   await trigger.init();
   await callback({ containerName: 'web', health: 'unhealthy' });
   expect(handler).toHaveBeenCalledWith({ containerName: 'web', health: 'unhealthy' });
+
+  await trigger.deregisterComponent();
+  expect(unregister).toHaveBeenCalledTimes(1);
+});
+
+describe('handleAutohealGaveUpEvent', () => {
+  const gaveUpContainer = {
+    id: 'heal-1',
+    watcher: 'local',
+    name: 'web',
+    labels: {},
+    updateAvailable: false,
+    updateKind: { kind: 'unknown' },
+  };
+  const payload = {
+    containerId: 'heal-1',
+    containerName: 'web',
+    watcher: 'local',
+    attempts: 3,
+    lastStatus: 'unhealthy' as const,
+    timestamp: '2026-12-14T00:00:00.000Z',
+  };
+
+  test('dispatches by container id, bypasses the threshold and reaches notification triggers only', async () => {
+    trigger.configuration.threshold = 'major';
+    storeContainer.getContainers.mockReturnValue([
+      { ...gaveUpContainer, id: 'other', name: 'other' },
+      gaveUpContainer,
+    ]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((provider.mock.calls[0][0] as any).notificationEvent).toEqual({
+      kind: 'autoheal-gave-up',
+      attempts: 3,
+      lastStatus: 'unhealthy',
+    });
+    expect((provider.mock.calls[0][0] as any).id).toBe('heal-1');
+    expect(notificationStore.isTriggerEnabledForRule).toHaveBeenCalledWith(
+      'autoheal-gave-up',
+      trigger.getId(),
+      expect.objectContaining({ allowAllWhenNoTriggers: true, defaultWhenRuleMissing: true }),
+    );
+  });
+
+  test('falls back to the container name when the id is no longer stored', async () => {
+    storeContainer.getContainers.mockReturnValue([{ ...gaveUpContainer, id: 'renamed' }]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent({ ...payload, containerName: 'local_web' });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect((provider.mock.calls[0][0] as any).id).toBe('renamed');
+  });
+
+  test('does not dispatch for a missing container', async () => {
+    storeContainer.getContainers.mockReturnValue([]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test('does not dispatch when the rule is disabled', async () => {
+    storeContainer.getContainers.mockReturnValue([gaveUpContainer]);
+    notificationStore.getTriggerDispatchDecisionForRule.mockReturnValue({
+      enabled: false,
+      reason: 'rule-disabled',
+    } as any);
+    notificationStore.isTriggerEnabledForRule.mockReturnValue(false);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  test('an action trigger never runs for a give-up', async () => {
+    trigger.type = 'command';
+    storeContainer.getContainers.mockReturnValue([gaveUpContainer]);
+    const provider = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleAutohealGaveUpEvent(payload);
+    expect(provider).not.toHaveBeenCalled();
+  });
+});
+
+test('component lifecycle registers and unregisters auto-heal gave-up handling', async () => {
+  const unregister = vi.fn();
+  let callback: any;
+  vi.spyOn(event, 'registerAutohealGaveUp').mockImplementation((handler) => {
+    callback = handler;
+    return unregister;
+  });
+  const handler = vi.spyOn(trigger, 'handleAutohealGaveUpEvent').mockResolvedValue(undefined);
+  trigger.configuration.auto = true;
+  trigger.configuration.mode = 'simple';
+
+  await trigger.init();
+  await callback({ containerId: 'c1' });
+  expect(handler).toHaveBeenCalledWith({ containerId: 'c1' });
 
   await trigger.deregisterComponent();
   expect(unregister).toHaveBeenCalledTimes(1);
@@ -10878,6 +11329,52 @@ describe('notification history (once=true dedup)', () => {
       ),
     ).toBeUndefined();
   });
+
+  test.each(['docker', 'dockercompose', 'portainer'])(
+    'init does not seed notification history for %s action triggers with once=true (#1987)',
+    async (type) => {
+      const preExisting = {
+        id: 'c1',
+        name: 'app',
+        watcher: 'test',
+        updateAvailable: true,
+        updateDetectedAt: '2026-04-15T10:00:00Z',
+        updateKind: { kind: 'tag', localValue: '1.0', remoteValue: '2.0' },
+        result: { tag: '2.0' },
+      };
+      storeContainer.getContainers.mockReturnValue([preExisting]);
+
+      await trigger.register('trigger', type, 'test', { ...configurationValid, once: true });
+      trigger.init();
+
+      expect(
+        notificationHistoryStore.getLastNotifiedHash(trigger.getId(), 'c1', 'update-available'),
+      ).toBeUndefined();
+    },
+  );
+
+  test.each(['slack', 'command'])(
+    '%s still seeds update-available history with once=true',
+    async (type) => {
+      const preExisting = {
+        id: 'c1',
+        name: 'app',
+        watcher: 'test',
+        updateAvailable: true,
+        updateDetectedAt: '2026-04-15T10:00:00Z',
+        updateKind: { kind: 'tag', localValue: '1.0', remoteValue: '2.0' },
+        result: { tag: '2.0' },
+      };
+      storeContainer.getContainers.mockReturnValue([preExisting]);
+
+      await trigger.register('trigger', type, 'test', configurationValid);
+      trigger.init();
+
+      expect(
+        notificationHistoryStore.getLastNotifiedHash(trigger.getId(), 'c1', 'update-available'),
+      ).toBe(notificationHistoryStore.computeResultHash(preExisting));
+    },
+  );
 });
 
 describe('security digest mode (SECURITYMODE=digest)', () => {
@@ -12108,6 +12605,8 @@ describe('security digest templates (6.7)', () => {
         { name: 'redis', critical: 0, high: 1, medium: 0, low: 0, unknown: 0 },
       ],
       scannedCount: 5,
+      failedCount: 0,
+      partialAlertCount: 0,
       alertCount: 2,
       criticalCount: 1,
       highCount: 1,
@@ -12150,6 +12649,134 @@ describe('security digest templates (6.7)', () => {
 
     const body = (trigger as any).formatDigestBody('security-alert-digest', ctx);
     expect(body).toBe('Containers scanned: 7');
+  });
+
+  test.each([
+    [0, false],
+    [9, true],
+  ])(
+    'default digest body with %s failed scans mentions them: %s',
+    async (failedCount, mentioned) => {
+      await trigger.register('trigger', 'test', 'smtp', {
+        ...configurationValid,
+        mode: 'simple',
+        securitymode: 'digest',
+      });
+      trigger.init();
+      const notify = vi.spyOn(trigger, 'triggerBatch').mockResolvedValue(undefined);
+      await trigger.handleSecurityAlertEvent({
+        containerName: 'app',
+        details: 'high=1',
+        summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+        container: { id: 'c1', name: 'app', watcher: 'test' } as any,
+        cycleId: 'cycle-failed',
+      });
+
+      await trigger.handleSecurityScanCycleCompleteEvent({
+        cycleId: 'cycle-failed',
+        scannedCount: 1,
+        failedCount,
+      });
+
+      const { body } = notify.mock.calls[0][1] as { body: string };
+      expect(body).toContain('1 of 1 containers have findings.');
+      expect(body.includes('Failed scans: 9. Those containers were not fully checked.')).toBe(
+        mentioned,
+      );
+      expect(body.includes('Failed scans')).toBe(mentioned);
+    },
+  );
+
+  test.each([
+    [
+      'some scans finished',
+      { scannedCount: 1, failedCount: 1 },
+      ['ok', 'partial'],
+      '1 of 1 containers have findings.',
+      true,
+    ],
+    [
+      'no scan finished',
+      { scannedCount: 0, failedCount: 1 },
+      ['partial'],
+      'Security scan complete: no scan finished.',
+      true,
+    ],
+    [
+      'an older agent counts failed scans as scanned',
+      { scannedCount: 1 },
+      ['partial'],
+      '1 of 1 containers have findings.',
+      false,
+    ],
+  ])(
+    'default digest body keeps findings of failed scans out of the ratio when %s',
+    async (_label, counts, alerts, headline, partialLine) => {
+      await trigger.register('trigger', 'test', 'smtp', {
+        ...configurationValid,
+        mode: 'simple',
+        securitymode: 'digest',
+      });
+      trigger.init();
+      const notify = vi.spyOn(trigger, 'triggerBatch').mockResolvedValue(undefined);
+      for (const alert of alerts) {
+        await trigger.handleSecurityAlertEvent({
+          containerName: alert,
+          details: 'high=1',
+          status: alert === 'partial' ? 'error' : 'blocked',
+          summary: { unknown: 0, low: 0, medium: 0, high: 1, critical: 0 },
+          container: { id: alert, name: alert, watcher: 'test' } as any,
+          cycleId: 'cycle-partial',
+        });
+      }
+
+      await trigger.handleSecurityScanCycleCompleteEvent({ cycleId: 'cycle-partial', ...counts });
+
+      const { body } = notify.mock.calls[0][1] as { body: string };
+      expect(body).toContain(headline);
+      expect(body).toContain('partial');
+      expect(
+        body.includes(
+          'Findings from failed scans: 1. Those containers are listed below but not counted above.',
+        ),
+      ).toBe(partialLine);
+    },
+  );
+
+  test('custom securitydigestbody can use scan.partialAlertCount', async () => {
+    await trigger.register('trigger', 'test', 'smtp', {
+      ...configurationValid,
+      mode: 'simple',
+      securitymode: 'digest',
+      securitydigestbody: 'Partial: ${scan.partialAlertCount}',
+    });
+    trigger.init();
+
+    const body = (trigger as any).formatDigestBody('security-alert-digest', {
+      kind: 'security',
+      containers: [],
+      partialAlertCount: 2,
+    });
+
+    expect(body).toBe('Partial: 2');
+  });
+
+  test('custom securitydigestbody can use scan.failedCount', async () => {
+    await trigger.register('trigger', 'test', 'smtp', {
+      ...configurationValid,
+      mode: 'simple',
+      securitymode: 'digest',
+      securitydigestbody: 'Failed: ${scan.failedCount}',
+    });
+    trigger.init();
+
+    const body = (trigger as any).formatDigestBody('security-alert-digest', {
+      kind: 'security',
+      containers: [],
+      failedCount: 4,
+    });
+
+    expect(body).toBe('Failed: 4');
   });
 
   test('formatDigestTitle for update-available-digest uses batch title', async () => {
@@ -16553,6 +17180,24 @@ describe('action-policy dispatch winner gate (spec-6.0.1 slice 4)', () => {
 
   beforeEach(() => {
     storeContainer.getContainersRaw.mockReturnValue([container]);
+  });
+
+  test('a persisted startup hash cannot suppress an authorized update after upgrade (#1987)', async () => {
+    const authorized = makeActionTrigger('authorized', { auto: 'all', once: true });
+    registerTriggers(authorized);
+    notificationHistoryStore.recordNotification(
+      authorized.getId(),
+      container.id,
+      'update-available',
+      notificationHistoryStore.computeResultHash(container),
+      new Date().toISOString(),
+    );
+    const requestUpdateModule = await import('../../updates/request-update.js');
+    const enqueueSpy = vi
+      .spyOn(requestUpdateModule, 'enqueueContainerUpdate')
+      .mockResolvedValue({ container, operationId: 'op-1', trigger: authorized } as any);
+    await authorized.handleContainerReport({ container, changed: false });
+    expect(enqueueSpy).toHaveBeenCalledTimes(1);
   });
 
   test('case 5: one authorized of two compatible triggers — the authorized one wins', async () => {

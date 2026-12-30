@@ -114,6 +114,51 @@ describe('usage', () => {
     }
   });
 
+  test('the help names every command and option', () => {
+    const { out } = run('--help');
+    const names = out
+      .split('\n')
+      .map((line) => /^ {2}(\S+)/.exec(line)?.[1])
+      .filter(Boolean);
+
+    expect(names).toEqual([
+      'status',
+      'rewrap',
+      'remove',
+      'rebind',
+      '--subject',
+      '--provider',
+      '--username',
+      '--to-provider',
+      '--db',
+      '--confirm',
+      '--help',
+    ]);
+  });
+
+  test('a provider alone is enough of a selector to look for a factor', () => {
+    seed(() => {
+      enrollFactor('basic.eve', 'eve', oldRing);
+    });
+
+    const result = run('remove', '--provider', 'basic.eve');
+
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Would remove the two-factor factor of basic.eve / "eve"');
+  });
+
+  test.each([
+    ['--db', ['status', '--db', ' '], {}, '--db path cannot be empty'],
+    ['DD_STORE_PATH', ['status'], { DD_STORE_PATH: ' ' }, 'DD_STORE_PATH cannot be empty'],
+  ])('a blank %s is named in the refusal', (_label, argv, settings, reason) => {
+    configure(settings as Record<string, string>);
+
+    const result = run(...argv);
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(`Error: ${reason}`);
+  });
+
   test.each([
     [[], 'Name a command'],
     [['enroll'], 'Unknown command: enroll'],
@@ -442,6 +487,78 @@ describe('status', () => {
   });
 });
 
+describe('status warnings', () => {
+  const ALL_CLEAR = 'Everything is under the active key';
+  const WARNINGS = [
+    'Still needed in the key ring',
+    'Not in the key ring, so',
+    'cannot be read with this key ring',
+    'Orphaned factors',
+    'Offline operations',
+  ];
+
+  test('a healthy store gets the all-clear and no warning', () => {
+    seed(() => {
+      enrollFactor('basic.eve', 'eve', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+    configureAccount('eve', 'eve');
+
+    const { out } = run('status');
+
+    expect(out).toContain(ALL_CLEAR);
+    for (const warning of WARNINGS) {
+      expect(out).not.toContain(warning);
+    }
+  });
+
+  test('a retired key still in use is the only warning, with no all-clear', () => {
+    seed(() => {
+      enrollFactor('basic.eve', 'eve', oldRing);
+    });
+    configureKeyring({ k1: OLD_KEY, k2: NEW_KEY }, 'k2');
+    configureAccount('eve', 'eve');
+
+    const { out } = run('status');
+
+    expect(out).toContain(WARNINGS[0]);
+    expect(out).not.toContain(ALL_CLEAR);
+    expect(out).not.toContain(WARNINGS[1]);
+    expect(out).not.toContain(WARNINGS[2]);
+  });
+
+  test('a missing key that only a pending enrollment uses still withholds the all-clear', () => {
+    seed(() => {
+      startPendingEnrollment('basic.lee', 'lee', keyringOf({ k0: OLD_KEY }, 'k0'));
+    });
+    configureKeyring({ k1: OLD_KEY }, 'k1');
+
+    const { out } = run('status');
+
+    expect(out).toContain('Not in the key ring, so what they protect cannot be read: k0');
+    expect(out).not.toContain(ALL_CLEAR);
+    expect(out).not.toContain(WARNINGS[0]);
+    expect(out).not.toContain(WARNINGS[2]);
+  });
+
+  test('several key ids are listed apart, and loaded keys in order', () => {
+    seed(() => {
+      enrollFactor('basic.eve', 'eve', keyringOf({ k1: OLD_KEY }, 'k1'));
+      enrollFactor('basic.bob', 'bob', keyringOf({ k2: OLD_KEY }, 'k2'));
+      enrollFactor('basic.kim', 'kim', keyringOf({ m1: OLD_KEY }, 'm1'));
+      enrollFactor('basic.lee', 'lee', keyringOf({ m2: OLD_KEY }, 'm2'));
+    });
+    configureKeyring({ k9: NEW_KEY, k2: OLD_KEY, k1: OLD_KEY }, 'k9');
+
+    const { out } = run('status');
+
+    expect(out).toContain('keys loaded: k1, k2, k9');
+    expect(out).toContain('\nKeys:\n');
+    expect(out).toContain('until "rewrap" moves what they protect: k1, k2');
+    expect(out).toContain('cannot be read: m1, m2');
+  });
+});
+
 describe('rewrap', () => {
   beforeEach(() => {
     seed(() => {
@@ -642,7 +759,9 @@ describe('remove', () => {
     const result = run('remove', '--username', 'nobody', '--confirm');
 
     expect(result.code).toBe(1);
-    expect(result.err).toContain('No factor matches');
+    expect(result.err).toContain('No factor matches.\nEnrolled factors:\n');
+    expect(result.err).not.toContain('No factors are enrolled');
+    expect(result.err).not.toContain('The command failed');
     expect(result.err).toContain('basic.bob / "bob"');
     expect(inspect(() => totpStore.listFactors())).toHaveLength(3);
   });
@@ -820,6 +939,14 @@ describe('rebind', () => {
     expect(result.err).toContain(reason);
     expect(result.err).toContain('Remove it with "remove" and enroll again');
     expect(inspect(() => totpStore.getFactorBySubject(orphan.subjectId))).toBeDefined();
+  });
+
+  test('a selector that matches nothing is the whole answer', () => {
+    const result = run('rebind', '--username', 'nobody', '--to-provider', 'basic.evelyn');
+
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('No factor matches.');
+    expect(result.err).not.toContain('The command failed');
   });
 
   test('refuses an ambiguous source the same way remove does', () => {

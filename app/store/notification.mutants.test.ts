@@ -84,6 +84,13 @@ const EXPECTED_DEFAULTS: [string, string, boolean, boolean, string][] = [
     'When failed logins lock out an account or a source address',
   ],
   [
+    'gpu-threshold',
+    'GPU Threshold',
+    false,
+    false,
+    'When a GPU stays over a limit or stops being monitored, and when it recovers',
+  ],
+  [
     'agent-version-mismatch',
     'Agent Version Mismatch',
     false,
@@ -103,6 +110,20 @@ const EXPECTED_DEFAULTS: [string, string, boolean, boolean, string][] = [
     false,
     false,
     'When a manual-mode update enters the approval queue',
+  ],
+  [
+    'autoheal-gave-up',
+    'Auto-heal Gave Up',
+    true,
+    false,
+    'When auto-heal stops restarting a container that is still unhealthy',
+  ],
+  [
+    'container-rolled-back',
+    'Container Rolled Back',
+    true,
+    false,
+    'When a failed health check rolls a container back to its previous version',
   ],
 ];
 

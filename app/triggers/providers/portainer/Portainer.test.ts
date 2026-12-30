@@ -68,6 +68,7 @@ function makeTrigger(options: { skipEndpointVerification?: boolean } = {}) {
   // reports policy `disabled` and leaves the rest of these tests untouched.
   mockGetSecurityConfiguration.mockReset();
   const trigger = new Portainer();
+  trigger.postStartLivenessGraceMs = 0;
   trigger.configuration = {
     url: 'http://portainer.lan',
     apikey: 'secret',
@@ -3424,6 +3425,117 @@ test('performContainerUpdate refuses an env-mode pin the version variable cannot
   expect(dockerApi.listContainers).not.toHaveBeenCalled();
 });
 
+// The stack holds the pinned value from the moment it is redeployed, so the
+// saved recovery record has to name that value. With the plain tag, recovery
+// after a restart refused the env-mode stack Drydock had just written, and a
+// reissued redeploy lost the pin.
+describe('recovery of a pinned update after a restart', () => {
+  const pinnedTag = `2026.07.2@${IMAGE_A_DIGEST}`;
+  const targetReplica = makeRunningReplica({
+    ImageID: 'sha256:new',
+    Image: `pihole/pihole:${pinnedTag}`,
+  });
+
+  // Runs a pinned update and returns what it sent to Portainer and the record it saved.
+  async function runPinnedUpdate(resolved: ReturnType<typeof makeResolvedEnvUpdate>) {
+    const trigger = makeTrigger({ skipEndpointVerification: true });
+    trigger.configuration.digestPinning = true;
+    mockGetSecurityConfiguration.mockReturnValue(createSecurityConfiguration());
+    vi.spyOn(trigger, 'resolvePortainerUpdate').mockResolvedValue(resolved);
+    vi.spyOn(trigger, 'pullImage').mockResolvedValue(undefined);
+    vi.spyOn(trigger, 'waitForPortainerRedeploy').mockResolvedValue(undefined);
+    const redeploy = vi.spyOn(trigger, 'redeployPortainerStack').mockResolvedValue(undefined);
+    const save = vi
+      .spyOn(updateOperationStore, 'updateOperation')
+      .mockReturnValue(undefined as never);
+    const dockerApi = {
+      getImage: vi.fn().mockReturnValue({
+        inspect: vi.fn().mockResolvedValue({
+          Id: 'sha256:new',
+          RepoDigests: [`pihole/pihole@${IMAGE_A_DIGEST}`],
+        }),
+      }),
+      listContainers: vi.fn().mockResolvedValue([makeRunningReplica()]),
+    };
+    await trigger.performContainerUpdate(
+      { dockerApi, auth: undefined, newImage: resolved.targetImage },
+      makeContainer(),
+      trigger.log,
+      { operationId: 'portainer-operation' },
+      vi.fn().mockResolvedValue(undefined),
+    );
+    const [, stackFile, env] = redeploy.mock.calls[0];
+    const portainerRecovery = save.mock.calls
+      .map(([, patch]) => (patch as { portainerRecovery?: unknown }).portainerRecovery)
+      .find(Boolean);
+    redeploy.mockClear();
+    return { trigger, redeploy, stackFile, env, portainerRecovery };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    ['env', () => makeResolvedEnvUpdate()],
+    ['compose', () => makeResolvedUpdate()],
+  ])('finishes a landed %s-mode update without another redeploy', async (_mode, resolve) => {
+    const { trigger, redeploy, stackFile, env, portainerRecovery } = await runPinnedUpdate(
+      resolve() as never,
+    );
+    const container = makeContainer();
+    mockPendingRecoveryOperation(container, { portainerRecovery });
+    vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+      ...BOUND_RECOVERY_STACK,
+      Env: env,
+    } as never);
+    vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(stackFile);
+    const markTerminal = vi
+      .spyOn(updateOperationStore, 'markOperationTerminal')
+      .mockReturnValue(undefined as never);
+
+    await trigger.reconcileInProgressContainerUpdateOperation(
+      { listContainers: vi.fn().mockResolvedValue([targetReplica]) },
+      container,
+      trigger.log,
+    );
+
+    expect(redeploy).not.toHaveBeenCalled();
+    expect(markTerminal).toHaveBeenCalledWith('portainer-operation', {
+      status: 'succeeded',
+      phase: 'succeeded',
+    });
+  });
+
+  test.each([
+    ['env', () => makeResolvedEnvUpdate()],
+    ['compose', () => makeResolvedUpdate()],
+  ])('keeps the pin when it reissues a %s-mode redeploy', async (_mode, resolve) => {
+    const resolved = resolve();
+    const { trigger, redeploy, stackFile, env, portainerRecovery } = await runPinnedUpdate(
+      resolved as never,
+    );
+    const container = makeContainer();
+    mockPendingRecoveryOperation(container, { portainerRecovery });
+    vi.spyOn(trigger, 'getPortainerStack').mockResolvedValue({
+      ...BOUND_RECOVERY_STACK,
+      Env: resolved.stack.Env,
+    } as never);
+    vi.spyOn(trigger, 'getPortainerStackFile').mockResolvedValue(resolved.stackFileContent);
+    vi.spyOn(updateOperationStore, 'markOperationTerminal').mockReturnValue(undefined as never);
+
+    await trigger.reconcileInProgressContainerUpdateOperation(
+      { listContainers: vi.fn().mockResolvedValue([makeRunningReplica()]) },
+      container,
+      trigger.log,
+    );
+
+    expect(redeploy).toHaveBeenCalledTimes(1);
+    expect(redeploy).toHaveBeenCalledWith(expect.anything(), stackFile, env);
+    expect(JSON.stringify([stackFile, env])).toContain(pinnedTag);
+  });
+});
+
 test('performContainerUpdate warns and redeploys unpinned when an env-mode pin cannot be expressed under an optional policy', async () => {
   const trigger = makeTrigger({ skipEndpointVerification: true });
   trigger.configuration.digestPinning = true;
@@ -4001,11 +4113,13 @@ test('preview handles absent and errored base previews and enriches a valid prev
 test('runPreRuntimeUpdateLifecycle skips dry-run preparation and delegates otherwise', async () => {
   const trigger = makeTrigger();
   const baseLifecycle = vi.spyOn(DockerBase.prototype, 'runPreRuntimeUpdateLifecycle');
+  const insertBackup = vi.spyOn(trigger, 'insertContainerImageBackup');
   trigger.configuration.dryrun = true;
   await expect(
     trigger.runPreRuntimeUpdateLifecycle({}, makeContainer(), trigger.log),
   ).resolves.toBeUndefined();
-  expect(baseLifecycle).not.toHaveBeenCalled();
+  expect(insertBackup).not.toHaveBeenCalled();
+  baseLifecycle.mockClear();
   trigger.configuration.dryrun = false;
   baseLifecycle.mockResolvedValueOnce(undefined);
   await trigger.runPreRuntimeUpdateLifecycle({}, makeContainer(), trigger.log, {
@@ -4257,4 +4371,323 @@ test('verifyPortainerEndpoint fails closed when identity inputs are invalid', as
       State: { Running: true, Status: 'running' },
     }),
   ).rejects.toThrow('watched Docker container');
+});
+
+describe('Portainer redeploy stays up past the first running sighting', () => {
+  const replica = (overrides: Record<string, unknown> = {}) => ({
+    Id: 'new-id',
+    State: 'running',
+    ImageID: 'sha256:target',
+    Image: 'pihole/pihole:2026.07.2',
+    Labels: {
+      'com.docker.compose.project': 'pihole',
+      'com.docker.compose.service': 'pihole',
+    },
+    ...overrides,
+  });
+  const up = (restartCount = 0) => ({
+    RestartCount: restartCount,
+    State: { Running: true, Restarting: false, ExitCode: 0 },
+  });
+  const resolved = () => ({ ...makeResolvedUpdate(), targetImageId: 'sha256:target' });
+  const timedOut =
+    'Timed out waiting for Portainer stack pihole service pihole to use pihole/pihole:2026.07.2';
+
+  function setup({ listings = [[replica()]], inspections = [up()] as unknown[] } = {}) {
+    const listContainers = vi.fn();
+    for (const listing of listings) {
+      listContainers.mockResolvedValueOnce(listing);
+    }
+    listContainers.mockResolvedValue(listings.at(-1));
+    let inspected = 0;
+    const inspect = vi.fn(async () => {
+      const inspection = inspections[Math.min(inspected++, inspections.length - 1)];
+      if (inspection instanceof Error) {
+        throw inspection;
+      }
+      return inspection;
+    });
+    const getContainer = vi.fn(() => ({ inspect }));
+    const trigger = makeTrigger();
+    trigger.postStartLivenessGraceMs = 2000;
+    trigger.configuration.redeployTimeout = 20000;
+    return { trigger, inspect, dockerApi: { listContainers, getContainer } };
+  }
+
+  async function waitFor(trigger, dockerApi) {
+    const outcome = trigger
+      .waitForPortainerRedeploy(dockerApi, makeContainer(), resolved(), trigger.log)
+      .then(
+        () => 'verified',
+        (error: Error) => error.message,
+      );
+    await vi.runAllTimersAsync();
+    return outcome;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('lists again after the grace period before reporting success', async () => {
+    const { trigger, dockerApi } = setup();
+    let done = false;
+    const wait = trigger
+      .waitForPortainerRedeploy(dockerApi, makeContainer(), resolved(), trigger.log)
+      .then(() => {
+        done = true;
+      });
+
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await wait;
+
+    expect(dockerApi.listContainers).toHaveBeenCalledTimes(2);
+    expect(dockerApi.getContainer).toHaveBeenCalledWith('new-id');
+  });
+
+  test('a grace period of 0 accepts the first running sighting', async () => {
+    const { trigger, dockerApi } = setup();
+    trigger.postStartLivenessGraceMs = 0;
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe('verified');
+
+    expect(dockerApi.listContainers).toHaveBeenCalledTimes(1);
+    expect(dockerApi.getContainer).not.toHaveBeenCalled();
+  });
+
+  test('times out a service whose restart count keeps rising', async () => {
+    let restarts = 0;
+    const { trigger, dockerApi } = setup();
+    dockerApi.getContainer.mockImplementation(() => ({
+      inspect: vi.fn(async () => up(restarts++)),
+    }));
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe(
+      `${timedOut}: the container is restarting repeatedly after start`,
+    );
+  });
+
+  test('reports the exit code of a replica the listing shows restarting', async () => {
+    const { trigger, dockerApi } = setup({
+      listings: [[replica({ State: 'restarting' })]],
+      inspections: [{ RestartCount: 6, State: { Running: true, Restarting: true, ExitCode: 2 } }],
+    });
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe(
+      `${timedOut}: the container is restarting repeatedly after start with exit code 2`,
+    );
+  });
+
+  test('accepts a single restart that has settled, after a longer window', async () => {
+    const { trigger, dockerApi } = setup({ inspections: [up(1)] });
+    let done = false;
+    const wait = trigger
+      .waitForPortainerRedeploy(dockerApi, makeContainer(), resolved(), trigger.log)
+      .then(() => {
+        done = true;
+      });
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await wait;
+  });
+
+  test('observes again when the first restart happens during the window', async () => {
+    const { trigger, dockerApi } = setup({ inspections: [up(0), up(1)] });
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe('verified');
+
+    expect(dockerApi.listContainers).toHaveBeenCalledTimes(4);
+  });
+
+  test('keeps polling while replicas are still being replaced', async () => {
+    const { trigger, dockerApi } = setup({
+      listings: [[replica({ Id: 'first-id' })], [replica()]],
+    });
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe('verified');
+
+    expect(dockerApi.listContainers).toHaveBeenCalledTimes(4);
+  });
+
+  test('compares replicas by id, not by listing order', async () => {
+    const a = replica({ Id: 'a' });
+    const b = replica({ Id: 'b' });
+    const { trigger, dockerApi } = setup({
+      listings: [
+        [a, b],
+        [b, a],
+      ],
+    });
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe('verified');
+
+    expect(dockerApi.listContainers).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not report success for a replica that exits during the window', async () => {
+    const { trigger, dockerApi } = setup({
+      listings: [[replica()], [replica({ State: 'exited' })]],
+    });
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe(timedOut);
+  });
+
+  test.each([
+    ['is down', { State: { Running: false, ExitCode: 1 } }],
+    ['is restarting', { State: { Running: true, Restarting: true, ExitCode: 1 } }],
+  ])('observes again when inspect says the replica %s', async (_label, inspection) => {
+    const { trigger, dockerApi } = setup({ inspections: [up(), inspection, up()] });
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe('verified');
+
+    expect(dockerApi.listContainers).toHaveBeenCalledTimes(4);
+  });
+
+  test.each([
+    ['a failing inspect', { inspections: [new Error('proxy denied')] }],
+    ['an inspection without fields', { inspections: [{}] }],
+    ['a replica without an id', { listings: [[replica({ Id: undefined })]] }],
+  ])('treats %s as no evidence', async (_label, options) => {
+    const { trigger, dockerApi } = setup(options);
+
+    await expect(waitFor(trigger, dockerApi)).resolves.toBe('verified');
+  });
+
+  test('relies on the listing when the client cannot inspect', async () => {
+    const { trigger, dockerApi } = setup();
+
+    await expect(waitFor(trigger, { listContainers: dockerApi.listContainers })).resolves.toBe(
+      'verified',
+    );
+  });
+});
+
+describe('Portainer redeploy verification keeps to one deadline', () => {
+  const replica = (overrides: Record<string, unknown> = {}) => ({
+    Id: 'new-id',
+    State: 'running',
+    ImageID: 'sha256:target',
+    Image: 'pihole/pihole:2026.07.2',
+    Labels: {
+      'com.docker.compose.project': 'pihole',
+      'com.docker.compose.service': 'pihole',
+    },
+    ...overrides,
+  });
+  const up = (restartCount = 0) => ({ RestartCount: restartCount, State: { Running: true } });
+  const timedOut =
+    'Timed out waiting for Portainer stack pihole service pihole to use pihole/pihole:2026.07.2';
+
+  function setup({ timeoutMs = 3000, graceMs = 2000 } = {}) {
+    const listContainers = vi.fn().mockResolvedValue([replica()]);
+    const inspect = vi.fn().mockResolvedValue(up());
+    const getContainer = vi.fn(() => ({ inspect }));
+    const trigger = makeTrigger();
+    trigger.postStartLivenessGraceMs = graceMs;
+    trigger.configuration.redeployTimeout = timeoutMs;
+    return { trigger, listContainers, inspect, getContainer };
+  }
+
+  async function waitFor({ trigger, listContainers, getContainer }) {
+    const startedAt = Date.now();
+    let elapsedMs = 0;
+    const outcome = trigger
+      .waitForPortainerRedeploy(
+        { listContainers, getContainer },
+        makeContainer(),
+        { ...makeResolvedUpdate(), targetImageId: 'sha256:target' },
+        trigger.log,
+      )
+      .then(
+        () => 'verified',
+        (error: Error) => error.message,
+      )
+      .finally(() => {
+        elapsedMs = Date.now() - startedAt;
+      });
+    await vi.runAllTimersAsync();
+    const result = await outcome;
+    return { result, elapsedMs };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('shortens the window of a late first match so it ends at the deadline', async () => {
+    const run = setup();
+    run.listContainers.mockResolvedValueOnce([]);
+
+    await expect(waitFor(run)).resolves.toEqual({ result: 'verified', elapsedMs: 3000 });
+  });
+
+  test('never accepts a shortened window once a replica has looked unstable', async () => {
+    const run = setup({ timeoutMs: 5000 });
+    run.listContainers
+      .mockResolvedValueOnce([replica()])
+      .mockResolvedValueOnce([replica({ State: 'exited' })])
+      .mockResolvedValue([replica()]);
+
+    await expect(waitFor(run)).resolves.toEqual({ result: timedOut, elapsedMs: 5000 });
+  });
+
+  test('does not shorten the window for a replica that has already restarted', async () => {
+    const run = setup({ timeoutMs: 3000 });
+    run.inspect.mockResolvedValue(up(1));
+
+    await expect(waitFor(run)).resolves.toEqual({ result: timedOut, elapsedMs: 3000 });
+  });
+
+  test('gives up on an inspect that never answers', async () => {
+    const run = setup({ timeoutMs: 10_000 });
+    run.inspect.mockReturnValueOnce(new Promise(() => undefined));
+
+    const { result, elapsedMs } = await waitFor(run);
+
+    expect(result).toBe('verified');
+    expect(elapsedMs).toBeLessThanOrEqual(12_000);
+    expect(run.trigger.log.debug).toHaveBeenCalledWith(
+      'Unable to inspect replica new-id (Docker did not answer within 10000ms)',
+    );
+  });
+
+  test('gives up on a listing that never answers', async () => {
+    const run = setup();
+    run.listContainers.mockReturnValue(new Promise(() => undefined));
+
+    await expect(waitFor(run)).resolves.toEqual({
+      result: `${timedOut}: unable to list containers (Docker did not answer within 3000ms)`,
+      elapsedMs: 3000,
+    });
+  });
+
+  test('asks again when the second listing fails', async () => {
+    const run = setup({ timeoutMs: 20_000 });
+    run.listContainers
+      .mockResolvedValueOnce([replica()])
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockResolvedValue([replica()]);
+
+    await expect(waitFor(run)).resolves.toMatchObject({ result: 'verified' });
+  });
+
+  test('a grace period of 0 never inspects, even for a restarting replica', async () => {
+    const run = setup({ graceMs: 0 });
+    run.listContainers.mockResolvedValue([replica({ State: 'restarting' })]);
+
+    await expect(waitFor(run)).resolves.toMatchObject({ result: timedOut });
+    expect(run.getContainer).not.toHaveBeenCalled();
+  });
 });

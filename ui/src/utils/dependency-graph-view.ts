@@ -18,6 +18,8 @@ export interface DependencyAdjacency {
   cycleMemberIds: Set<string>;
   /** node id -> dependency targets the API could not resolve to a container. */
   unresolvedTargetsByNodeId: Map<string, string[]>;
+  /** node id -> references that matched more than one container (cross-host ordering). */
+  ambiguousTargetsByNodeId: Map<string, string[]>;
 }
 
 /** A null/undefined graph (not yet loaded) yields empty, safely-traversable maps. */
@@ -29,6 +31,7 @@ export function buildDependencyAdjacency(
   const nodeById = new Map<string, DependencyGraphNode>();
   const cycleMemberIds = new Set<string>();
   const unresolvedTargetsByNodeId = new Map<string, string[]>();
+  const ambiguousTargetsByNodeId = new Map<string, string[]>();
 
   if (!graph) {
     return {
@@ -37,6 +40,7 @@ export function buildDependencyAdjacency(
       nodeById,
       cycleMemberIds,
       unresolvedTargetsByNodeId,
+      ambiguousTargetsByNodeId,
     };
   }
 
@@ -66,12 +70,19 @@ export function buildDependencyAdjacency(
     unresolvedTargetsByNodeId.set(unresolved.nodeId, targets);
   }
 
+  for (const entry of graph.ambiguous ?? []) {
+    const targets = ambiguousTargetsByNodeId.get(entry.nodeId) ?? [];
+    targets.push(entry.target);
+    ambiguousTargetsByNodeId.set(entry.nodeId, targets);
+  }
+
   return {
     parentIdsByChild,
     childIdsByParent,
     nodeById,
     cycleMemberIds,
     unresolvedTargetsByNodeId,
+    ambiguousTargetsByNodeId,
   };
 }
 

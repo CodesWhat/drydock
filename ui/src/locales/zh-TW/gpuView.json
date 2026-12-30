@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU",
+    "utilization": "使用率",
+    "memory": "視訊記憶體",
+    "temperature": "溫度",
+    "junction": "接面溫度",
+    "edge": "邊緣溫度",
+    "power": "功率",
+    "encoder": "編碼器",
+    "decoder": "解碼器",
+    "notReported": "未回報",
+    "overLimit": "超出限制",
+    "overCount": "{total} 個中有 {count} 個超出限制",
+    "withinLimits": "均在限制內",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "與其他 {count} 個容器共用",
+    "holding": "佔用 {memory} GPU 記憶體",
+    "restartFreesMemory": "重新啟動或更新將釋放這些記憶體。",
+    "peak": "24 小時峰值 {value}，{time}",
+    "lastReading": "上次讀數 {time}",
+    "missing": "匯出程式未回報此 GPU",
+    "historyRange": "GPU 歷史記錄範圍",
+    "thisContainer": "此容器",
+    "other": "其他",
+    "free": "可用",
+    "setupGuide": "GPU 設定指南",
+    "loadFailed": "無法載入 GPU 讀數",
+    "sources": "GPU 指標匯出程式",
+    "sourceError": "無法連線至匯出程式",
+    "checkSource": "檢查來源",
+    "sourceHelp": "檢查匯出程式及其與 Drydock 的連線。",
+    "noDevices": "匯出程式輸出中找不到 GPU",
+    "found": "找到 {count} 個 GPU",
+    "matched": "配對 {count} 個容器",
+    "notMatched": "{count} 個未配對",
+    "updated": "更新時間 {time}",
+    "unmatched": {
+      "no-source": "此主機未設定 GPU 指標匯出程式",
+      "unidentified": "GPU 指派資訊未指定裝置",
+      "not-reported": "匯出程式未回報指派的 GPU"
+    },
+    "range": {
+      "1h": "1 小時",
+      "24h": "24 小時"
+    }
+  }
+}

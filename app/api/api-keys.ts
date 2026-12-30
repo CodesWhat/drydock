@@ -2,8 +2,19 @@
  * API key management.
  *
  * Mounted at `/api/v1/api-keys` and declared `api-keys:manage`, which `admin`
- * never implies. A session reaches it because scopes constrain key holders
- * only; an ordinary `admin` key gets 403.
+ * never implies. An ordinary `admin` key gets 403. A session reaches it by
+ * role rather than by scope: the routes carry an `operator` role floor, so an
+ * operator manages keys too, within two limits that mirror the key rules
+ * below, and a viewer does not (a viewer observes, and a long-lived credential
+ * is more than that).
+ *
+ *   - **Role ceiling.** A session can mint only scopes its own role holds,
+ *     checked with the same `hasRoleScope` the role system uses. Admin holds
+ *     every scope, so it is never refused. This is the session spelling of
+ *     subset-only minting.
+ *   - **Ownership.** A session whose role does not hold `api-keys:manage` sees
+ *     and revokes only the keys it minted and the keys those keys minted. A key
+ *     outside that is answered as unknown, so it cannot be probed for.
  *
  * Three guarantees go beyond what the tools Drydock is at parity with
  * document, and all three exist to stop a key from becoming a ladder:
@@ -20,6 +31,12 @@
  *     recoverable in one call. A key may not revoke itself or anything in its
  *     own ancestry, because either would let a compromised key cut the branch
  *     it is being hunted from.
+ *
+ *   - **Non-widening restrictions.** A key can carry agent, watcher and group
+ *     allowlists. A key that has them can only mint keys that have them too:
+ *     every dimension it restricts must be present on the child, listing only
+ *     values the parent lists. Dropping a dimension or widening a list is the
+ *     same ladder as minting a broader scope, so it is refused the same way.
  *
  * There is no rotate verb. Rotation is create-new-then-revoke-old, which the
  * store already supports by letting two keys be valid at once, so a third
@@ -38,23 +55,42 @@ import {
   API_KEY_PREFIX,
   type ApiKeyCreator,
   type ApiKeyRecord,
+  type ApiKeyRestrictions,
   ApiKeyValidationError,
   createApiKey,
   findApiKeyById,
   isApiKeyExpired,
   listApiKeys,
+  normalizeApiKeyRestrictions,
 } from '../store/api-key.js';
 import { refuseAnonymousEnrollment } from './anonymous-enrollment.js';
 import { recordApiKeyCreatedAuditEvent } from './api-key-audit.js';
-import { revokeApiKeyCascade } from './api-key-revocation.js';
+import { exceedsRestrictionCeiling } from './api-key-restrictions.js';
+import {
+  indexKeys,
+  isOwnedByUser,
+  type KeyOwner,
+  keyOwnerOf,
+  revokeApiKeyCascade,
+  userRevoker,
+} from './api-key-revocation.js';
 import type { AuthRequest } from './auth-types.js';
+import { recordAuthzDenial } from './authz-denial.js';
 import { getPathParamValue } from './container/request-helpers.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
 import { sendErrorResponse } from './error-response.js';
 import type { PaginationLinks } from './pagination-links.js';
 import type { AuthenticatedPrincipal } from './principal.js';
+import { type HumanPrincipal, resolveHumanRole } from './principal-role.js';
 import { refuseRecoveryAssuranceSession } from './recovery-assurance.js';
-import { API_KEYS_MANAGE_SCOPE, API_SCOPES, hasApiKeyScope, scoped } from './route-scopes.js';
+import { hasRoleScope, type Role } from './roles.js';
+import {
+  API_KEYS_MANAGE_SCOPE,
+  API_SCOPES,
+  type ApiScope,
+  hasApiKeyScope,
+  scoped,
+} from './route-scopes.js';
 
 const router = express.Router();
 
@@ -72,6 +108,9 @@ export const SELF_REVOKE_MESSAGE = 'An API key cannot revoke itself';
 export const ANCESTOR_REVOKE_MESSAGE =
   'An API key cannot revoke the key that minted it, or any key further up that chain';
 export const SCOPE_CEILING_MESSAGE = 'An API key cannot grant scopes it does not hold itself';
+export const ROLE_CEILING_MESSAGE = 'A user cannot grant scopes their role does not hold';
+export const RESTRICTION_CEILING_MESSAGE =
+  'An API key cannot mint a key with wider restrictions than its own';
 export const EXPIRY_CEILING_MESSAGE = 'An API key cannot mint a key that outlives it';
 export const INVALID_CURSOR_MESSAGE =
   'Invalid cursor. Use the nextCursor value from a previous response.';
@@ -85,9 +124,11 @@ interface ApiKeyView {
   /** `ddk_<keyId>…`, safe to show and to log. Never the credential. */
   displayPrefix: string;
   scopes: string[];
+  restrictions?: ApiKeyRestrictions;
   status: ApiKeyStatus;
   createdAt: string;
   createdBy: string;
+  createdByName?: string;
   parentKeyId: string | null;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -132,6 +173,14 @@ function toView(record: ApiKeyRecord, now: Date): ApiKeyView {
     lastUsedAt: record.lastUsedAt,
     revokedAt: record.revokedAt,
   };
+  if (record.createdByName !== undefined) {
+    view.createdByName = record.createdByName;
+  }
+  if (record.restrictions !== undefined) {
+    view.restrictions = Object.fromEntries(
+      Object.entries(record.restrictions).map(([field, values]) => [field, [...values]]),
+    );
+  }
   if (record.revokedBy !== undefined) {
     view.revokedBy = record.revokedBy;
   }
@@ -156,14 +205,12 @@ function getCreator(req: Request): ApiKeyCreator {
   }
   // A key minted from a human session has no parent and never cascades. That
   // is the documented escape hatch from parent-cascade revocation.
-  return { kind: 'user', username: (req as AuthRequest).principal?.username ?? 'unknown' };
+  return { kind: 'user', ...keyOwnerOf((req as AuthRequest).principal) };
 }
 
 function getRevoker(req: Request): string {
   const callingKey = getCallingKey(req);
-  return callingKey
-    ? `api-key:${callingKey.keyId}`
-    : `user:${(req as AuthRequest).principal?.username ?? 'unknown'}`;
+  return callingKey ? `api-key:${callingKey.keyId}` : userRevoker((req as AuthRequest).principal);
 }
 
 function getRequestBody(req: Request): Record<string, unknown> {
@@ -206,6 +253,37 @@ function validateScopeNames(scopes: unknown): string[] {
  */
 function checkScopeCeiling(callingKey: ApiKeyPrincipal, requestedScopes: string[]): string[] {
   return requestedScopes.filter((scope) => !hasApiKeyScope(callingKey.scopes, scope as never));
+}
+
+/**
+ * The session spelling of {@link checkScopeCeiling}: the scopes the person's
+ * current role does not hold. Resolved per request, so a demotion applies at
+ * once. Admin holds every scope, so this is always empty for it.
+ */
+function checkRoleCeiling(role: Role, requestedScopes: string[]): string[] {
+  return requestedScopes.filter((scope) => !hasRoleScope(role, scope as ApiScope));
+}
+
+/** The role a human caller holds on this request, or undefined for a key. */
+function getSessionRole(req: Request): Role | undefined {
+  const principal = (req as AuthRequest).principal;
+  return principal === undefined || principal.kind === 'api-key'
+    ? undefined
+    : resolveHumanRole(principal as HumanPrincipal);
+}
+
+/**
+ * The keys a caller may see and revoke: all of them, except for a person whose
+ * role does not hold `api-keys:manage`, who gets the keys they minted and the
+ * keys those minted. A key caller sees everything, as it always has.
+ * @returns undefined for no restriction, otherwise who the person is
+ */
+function getOwnerRestriction(req: Request): KeyOwner | undefined {
+  const role = getSessionRole(req);
+  if (role === undefined || hasRoleScope(role, API_KEYS_MANAGE_SCOPE)) {
+    return undefined;
+  }
+  return keyOwnerOf((req as AuthRequest).principal);
 }
 
 /**
@@ -348,7 +426,14 @@ function listKeys(req: Request, res: Response): void {
     }
   }
 
-  const all = listApiKeys().sort(compareNewestFirst);
+  const owner = getOwnerRestriction(req);
+  const everyKey = listApiKeys();
+  const byId = owner === undefined ? undefined : indexKeys(everyKey);
+  const all = (
+    owner === undefined || byId === undefined
+      ? everyKey
+      : everyKey.filter((record) => isOwnedByUser(record, byId, owner))
+  ).sort(compareNewestFirst);
   const remaining =
     cursor === null ? all : all.filter((record) => sortsAfterCursor(record, cursor));
   const page = remaining.slice(0, limit);
@@ -378,11 +463,28 @@ function createKey(req: Request, res: Response): void {
   const callingKey = getCallingKey(req);
 
   let scopes: string[];
+  let restrictions: ApiKeyRestrictions | undefined;
   try {
     scopes = validateScopeNames(body.scopes);
+    restrictions = normalizeApiKeyRestrictions(
+      (body.restrictions ?? undefined) as ApiKeyRestrictions | undefined,
+    );
   } catch (error: unknown) {
     sendErrorResponse(res, 400, (error as Error).message);
     return;
+  }
+
+  const sessionRole = getSessionRole(req);
+  if (sessionRole !== undefined) {
+    const exceeded = checkRoleCeiling(sessionRole, scopes);
+    if (exceeded.length > 0) {
+      recordAuthzDenial(req as AuthRequest, { scope: API_KEYS_MANAGE_SCOPE });
+      sendErrorResponse(res, 403, {
+        message: ROLE_CEILING_MESSAGE,
+        details: { scopes: exceeded },
+      });
+      return;
+    }
   }
 
   if (callingKey) {
@@ -398,6 +500,14 @@ function createKey(req: Request, res: Response): void {
       sendErrorResponse(res, 403, EXPIRY_CEILING_MESSAGE);
       return;
     }
+    const widened = exceedsRestrictionCeiling(callingKey.restrictions, restrictions);
+    if (widened.length > 0) {
+      sendErrorResponse(res, 403, {
+        message: RESTRICTION_CEILING_MESSAGE,
+        details: { restrictions: widened },
+      });
+      return;
+    }
   }
 
   let created: ReturnType<typeof createApiKey>;
@@ -405,6 +515,7 @@ function createKey(req: Request, res: Response): void {
     created = createApiKey({
       name: typeof body.name === 'string' ? body.name : '',
       scopes,
+      ...(restrictions !== undefined ? { restrictions } : {}),
       createdBy: getCreator(req),
       expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : null,
       ...(body.rateLimitMax !== undefined ? { rateLimitMax: body.rateLimitMax as number } : {}),
@@ -421,6 +532,7 @@ function createKey(req: Request, res: Response): void {
     created.record.keyId,
     created.record.createdBy,
     created.record.scopes,
+    ...(created.record.restrictions !== undefined ? [created.record.restrictions] : []),
   );
 
   // The only time the credential is ever returned. It is not stored and no
@@ -474,6 +586,18 @@ function revokeKey(req: Request, res: Response): void {
     }
   }
 
+  // A key outside the caller's own is answered exactly like one that does not
+  // exist, so a restricted caller cannot use this route to find out which ids
+  // are live.
+  const owner = getOwnerRestriction(req);
+  if (owner !== undefined) {
+    const target = findApiKeyById(keyId);
+    if (target === null || !isOwnedByUser(target, indexKeys(listApiKeys()), owner)) {
+      sendErrorResponse(res, 404, UNKNOWN_KEY_MESSAGE);
+      return;
+    }
+  }
+
   // The cascade, the audit row and the stream closing live in one place so the
   // user-change revocations cannot drift from this one.
   const result = revokeApiKeyCascade(keyId, getRevoker(req));
@@ -497,12 +621,15 @@ function revokeKey(req: Request, res: Response): void {
  */
 export function init() {
   router.use(nocache());
-  router.get('/', scoped(API_KEYS_MANAGE_SCOPE, listKeys));
-  router.post('/', scoped(API_KEYS_MANAGE_SCOPE, createKey));
+  // The `operator` floor is what lets a session in below `admin`. A key is
+  // still held to `api-keys:manage` outright, and the handlers narrow what a
+  // person below `admin` can do with it.
+  router.get('/', scoped(API_KEYS_MANAGE_SCOPE, listKeys, { role: 'operator' }));
+  router.post('/', scoped(API_KEYS_MANAGE_SCOPE, createKey, { role: 'operator' }));
   router.delete(
     '/:keyId',
     requireDestructiveActionConfirmation('api-key-revoke'),
-    scoped(API_KEYS_MANAGE_SCOPE, revokeKey),
+    scoped(API_KEYS_MANAGE_SCOPE, revokeKey, { role: 'operator' }),
   );
   return router;
 }

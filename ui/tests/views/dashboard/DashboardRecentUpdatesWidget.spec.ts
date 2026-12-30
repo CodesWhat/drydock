@@ -7,35 +7,7 @@ import type {
 } from '@/views/dashboard/dashboardTypes';
 import { mountWithPlugins } from '../../helpers/mount';
 
-const { mockIsMobile } = vi.hoisted(() => ({
-  mockIsMobile: { value: false },
-}));
-
-vi.mock('@/composables/useBreakpoints', () => ({
-  useBreakpoints: () => ({ isMobile: mockIsMobile }),
-}));
-
-let resizeObserverCallback: ResizeObserverCallback | undefined;
-const originalResizeObserver = globalThis.ResizeObserver;
 const mountedWrappers: VueWrapper[] = [];
-
-class ResizeObserverTestMock {
-  constructor(callback: ResizeObserverCallback) {
-    resizeObserverCallback = callback;
-  }
-
-  observe() {
-    // No-op for tests.
-  }
-
-  unobserve() {
-    // No-op for tests.
-  }
-
-  disconnect() {
-    // No-op for tests.
-  }
-}
 
 function makeRecentUpdate<T extends Record<string, unknown> = Record<string, never>>(
   overrides: Partial<RecentUpdateRow> & T = {} as Partial<RecentUpdateRow> & T,
@@ -54,31 +26,6 @@ function makeRecentUpdate<T extends Record<string, unknown> = Record<string, nev
     blocked: false,
     ...overrides,
   } as RecentUpdateRow & T;
-}
-
-function triggerResize(height: number) {
-  if (!resizeObserverCallback) {
-    throw new Error('ResizeObserver callback was not registered');
-  }
-
-  resizeObserverCallback(
-    [
-      {
-        contentRect: {
-          x: 0,
-          y: 0,
-          width: 320,
-          height,
-          top: 0,
-          right: 320,
-          bottom: height,
-          left: 0,
-          toJSON: () => ({}),
-        },
-      } as ResizeObserverEntry,
-    ],
-    {} as ResizeObserver,
-  );
 }
 
 const containerLinkActionsStub = defineComponent({
@@ -126,9 +73,6 @@ function mountWidget(
       dashboardUpdatingById: new Map<string, true>(),
       dashboardUpdateSequence: new Map(),
       editMode: false,
-      getUpdateKindColor: vi.fn(() => 'var(--dd-warning)'),
-      getUpdateKindIcon: vi.fn(() => 'updates'),
-      getUpdateKindMutedColor: vi.fn(() => 'var(--dd-warning-muted)'),
       pendingUpdatesCount: 1,
       recentUpdates: [makeRecentUpdate()],
       updatesAllowed: true,
@@ -136,34 +80,6 @@ function mountWidget(
     },
     global: {
       stubs: {
-        DataTable: defineComponent({
-          emits: ['row-click'],
-          props: ['rows', 'rowClass'],
-          template: `
-            <div data-test="data-table-stub">
-              <div
-                v-for="row in rows"
-                :key="row.id"
-                class="dashboard-row-stub"
-                :class="typeof rowClass === 'function' ? rowClass(row) : ''"
-                @click="$emit('row-click', row)">
-                <div data-slot="icon"><slot name="cell-icon" :row="row" /></div>
-                <div data-slot="container"><slot name="cell-container" :row="row" /></div>
-                <div data-slot="version"><slot name="cell-version" :row="row" /></div>
-                <div data-slot="type"><slot name="cell-type" :row="row" /></div>
-                <div data-slot="actions"><slot name="cell-actions" :row="row" /></div>
-              </div>
-            </div>
-          `,
-        }),
-        ReleaseNotesLink: defineComponent({
-          props: ['releaseNotes', 'currentReleaseNotes', 'releaseLink', 'iconOnly'],
-          template: '<span data-test="release-notes-link-stub" />',
-        }),
-        ProjectLink: defineComponent({
-          props: ['sourceRepo', 'iconOnly'],
-          template: '<span data-test="project-link-stub" />',
-        }),
         ContainerLinkActions: containerLinkActionsStub,
       },
     },
@@ -173,71 +89,25 @@ function mountWidget(
 }
 
 describe('DashboardRecentUpdatesWidget', () => {
-  beforeEach(() => {
-    resizeObserverCallback = undefined;
-    Object.defineProperty(globalThis, 'ResizeObserver', {
-      value: ResizeObserverTestMock,
-      configurable: true,
-      writable: true,
-    });
-  });
-
   afterEach(() => {
-    for (const wrapper of mountedWrappers.splice(0)) {
-      wrapper.unmount();
-    }
-    Object.defineProperty(globalThis, 'ResizeObserver', {
-      value: originalResizeObserver,
-      configurable: true,
-      writable: true,
-    });
-    mockIsMobile.value = false;
+    for (const wrapper of mountedWrappers.splice(0)) wrapper.unmount();
   });
 
-  it('uses the i18n type/actions labels for mobile columns instead of empty strings', () => {
-    mockIsMobile.value = true;
+  it('keeps the name, version change, update kind and action in one row', () => {
     const wrapper = mountWidget();
-    const vm = wrapper.vm as any;
-    const typeCol = vm.tableColumns.find((c: any) => c.key === 'type');
-    const actionsCol = vm.tableColumns.find((c: any) => c.key === 'actions');
-    expect(typeCol.label).toBe('Type');
-    expect(actionsCol.label).toBe('Actions');
+    const row = wrapper.get('[data-test="dashboard-update-row"]');
+    expect(row.get('[data-test="dashboard-update-name"]').text()).toBe('nginx');
+    expect(row.get('[data-test="dashboard-update-version"]').text()).toMatch(/1\.0\.0.*2\.0\.0/);
+    expect(row.get('[data-test="dashboard-update-kind"]').text()).toBe('Major');
+    expect(row.get('[data-test="dashboard-update-btn"]').attributes('aria-label')).toContain(
+      'nginx',
+    );
   });
 
-  it("resolves the icon column's content box wide enough for its 28px icon (not just overflow-hidden)", () => {
-    // DataTable hardcodes `pl-5` (20px) left padding on icon cells and clips overflow via
-    // `overflow-hidden` (see DataTable.vue) — that only stops clipped content from spilling into
-    // the neighboring column, it says nothing about whether the icon itself still fits. This
-    // asserts the actual geometry: the icon column's fixed width minus that 20px padding must be
-    // >= the 28px ContainerIcon this widget renders in its `cell-icon` slot. Mirrors the
-    // Containers icon-column regression test in DataTable.spec.ts, adapted to this widget's own
-    // column definition.
-    const wrapper = mountWidget();
-    const vm = wrapper.vm as any;
-    const iconCol = vm.tableColumns.find((c: any) => c.key === 'icon');
-    expect(iconCol).toBeDefined();
-
-    const ICON_CELL_LEFT_PADDING_PX = 20; // pl-5, hardcoded by DataTable for icon columns
-    const WIDGET_ICON_SIZE_PX = 28; // <ContainerIcon :icon="row.icon" :size="28" /> in cell-icon slot
-    expect(iconCol.size - ICON_CELL_LEFT_PADDING_PX).toBeGreaterThanOrEqual(WIDGET_ICON_SIZE_PX);
-    expect(iconCol.minSize - ICON_CELL_LEFT_PADDING_PX).toBeGreaterThanOrEqual(WIDGET_ICON_SIZE_PX);
-    expect(iconCol.maxSize - ICON_CELL_LEFT_PADDING_PX).toBeGreaterThanOrEqual(WIDGET_ICON_SIZE_PX);
-  });
-
-  it('shows the compact edit-mode layout when resized below 200px', async () => {
-    const wrapper = mountWidget({
-      editMode: true,
-      pendingUpdatesCount: 2,
-    });
-
-    triggerResize(180);
-    await nextTick();
-
-    expect(wrapper.find('h2').exists()).toBe(false);
-    expect(wrapper.find('[data-test="dashboard-update-all-btn"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain('2 updates available');
-    expect(wrapper.find('.drag-handle').exists()).toBe(true);
-    expect(wrapper.find('.app-icon-stub[data-icon="ph:dots-six"]').exists()).toBe(true);
+  it('keeps the widget title and reorder handle together while editing', () => {
+    const wrapper = mountWidget({ editMode: true });
+    expect(wrapper.get('[data-test="widget-header"]').find('.drag-handle').exists()).toBe(true);
+    expect(wrapper.get('h2').text()).toBe('Updates available');
   });
 
   it('shows an updating state via dashboardUpdatingById before dashboardUpdateInProgress is set', () => {
@@ -247,7 +117,7 @@ describe('DashboardRecentUpdatesWidget', () => {
       dashboardUpdatingById: new Map<string, true>([['c1', true]]),
     });
 
-    const row = wrapper.find('.dashboard-row-stub');
+    const row = wrapper.find('[data-test="dashboard-update-row"]');
     expect(row.classes()).toContain('dd-row-updating');
     expect(wrapper.text()).toContain('Updating');
   });
@@ -257,7 +127,7 @@ describe('DashboardRecentUpdatesWidget', () => {
       dashboardUpdateInProgress: 'c1',
     });
 
-    const row = wrapper.find('.dashboard-row-stub');
+    const row = wrapper.find('[data-test="dashboard-update-row"]');
     expect(row.classes()).toContain('dd-row-updating');
     expect(wrapper.text()).toContain('Updating');
   });
@@ -267,7 +137,7 @@ describe('DashboardRecentUpdatesWidget', () => {
       recentUpdates: [makeRecentUpdate({ status: 'updating' as RecentUpdateRow['status'] })],
     });
 
-    const row = wrapper.find('.dashboard-row-stub');
+    const row = wrapper.find('[data-test="dashboard-update-row"]');
     expect(row.classes()).toContain('dd-row-updating');
     expect(wrapper.text()).toContain('Updating');
   });
@@ -285,7 +155,7 @@ describe('DashboardRecentUpdatesWidget', () => {
       ]),
     });
 
-    const rows = wrapper.findAll('.dashboard-row-stub');
+    const rows = wrapper.findAll('[data-test="dashboard-update-row"]');
     expect(rows).toHaveLength(2);
     expect(rows[0]?.classes()).toContain('dd-row-updating');
     expect(rows[1]?.classes()).toContain('dd-row-updating');
@@ -311,7 +181,7 @@ describe('DashboardRecentUpdatesWidget', () => {
       ]),
     });
 
-    const rows = wrapper.findAll('.dashboard-row-stub');
+    const rows = wrapper.findAll('[data-test="dashboard-update-row"]');
     expect(rows).toHaveLength(2);
     expect(wrapper.text()).toContain('Updating');
     expect(wrapper.text()).toContain('Queued');
@@ -416,21 +286,25 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(wrapper.emitted('confirmUpdate')?.[0]?.[0]).toEqual(row);
   });
 
-  it('emits openContainer with the row payload when a data table row is clicked', async () => {
+  it('emits openContainer with the row payload when a row is clicked', async () => {
     const row = makeRecentUpdate({ id: 'c1', name: 'nginx' });
     const wrapper = mountWidget({ recentUpdates: [row] });
 
-    await wrapper.find('.dashboard-row-stub').trigger('click');
+    await wrapper.find('[data-test="dashboard-update-row"]').trigger('click');
 
     const emitted = wrapper.emitted('openContainer');
     expect(emitted).toHaveLength(1);
     expect(emitted?.[0]?.[0]).toEqual(row);
+
+    await wrapper.get('[data-test="dashboard-update-name"]').trigger('click');
+    expect(wrapper.emitted('openContainer')).toEqual([[row], [row]]);
   });
 
-  it('renders a resource-link cluster when a row has a releaseLink and omits it when it does not', () => {
+  it('offers a menu for a release link and omits it when resources are absent', async () => {
     const withLink = mountWidget({
       recentUpdates: [makeRecentUpdate({ releaseLink: 'https://example.com/releases' })],
     });
+    await withLink.get('[data-test="dashboard-row-menu"]').trigger('click');
     expect(withLink.find('[data-test="container-link-actions-stub"]').exists()).toBe(true);
 
     const withoutLink = mountWidget({
@@ -439,7 +313,7 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(withoutLink.find('[data-test="container-link-actions-stub"]').exists()).toBe(false);
   });
 
-  it('renders a resource-link cluster when a row has structured releaseNotes', () => {
+  it('renders a resource-link cluster when a row has structured releaseNotes', async () => {
     const notes = {
       title: 'v2.0.0',
       body: 'changes',
@@ -450,13 +324,15 @@ describe('DashboardRecentUpdatesWidget', () => {
     const wrapper = mountWidget({
       recentUpdates: [makeRecentUpdate({ releaseNotes: notes })],
     });
+    await wrapper.get('[data-test="dashboard-row-menu"]').trigger('click');
     expect(wrapper.find('[data-test="container-link-actions-stub"]').exists()).toBe(true);
   });
 
-  it('renders a resource-link cluster when a row has a sourceRepo and omits it when resources are absent', () => {
+  it('renders a resource-link cluster when a row has a sourceRepo and omits it when resources are absent', async () => {
     const withRepo = mountWidget({
       recentUpdates: [makeRecentUpdate({ sourceRepo: 'github.com/example/app' })],
     });
+    await withRepo.get('[data-test="dashboard-row-menu"]').trigger('click');
     expect(withRepo.find('[data-test="container-link-actions-stub"]').exists()).toBe(true);
 
     const withoutRepo = mountWidget({
@@ -465,7 +341,7 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(withoutRepo.find('[data-test="container-link-actions-stub"]').exists()).toBe(false);
   });
 
-  it('renders a resource-link cluster when a row has only currentReleaseNotes', () => {
+  it('renders a resource-link cluster when a row has only currentReleaseNotes', async () => {
     const currentNotes = {
       title: 'v1.0.0',
       body: 'Current release notes',
@@ -476,7 +352,31 @@ describe('DashboardRecentUpdatesWidget', () => {
     const wrapper = mountWidget({
       recentUpdates: [makeRecentUpdate({ currentReleaseNotes: currentNotes })],
     });
+    await wrapper.get('[data-test="dashboard-row-menu"]').trigger('click');
     expect(wrapper.find('[data-test="container-link-actions-stub"]').exists()).toBe(true);
+  });
+
+  it('shows resource actions only when registry metadata resolves to a registry link', async () => {
+    const wrapper = mountWidget({ recentUpdates: [makeRecentUpdate({ registry: 'custom' })] });
+    expect(wrapper.find('[data-test="dashboard-row-menu"]').exists()).toBe(false);
+
+    await wrapper.setProps({
+      recentUpdates: [
+        makeRecentUpdate({
+          registry: 'custom',
+          registryName: 'custom',
+          registryUrl: 'https://registry.example/v2',
+        }),
+      ],
+    });
+    await wrapper.get('[data-test="dashboard-row-menu"]').trigger('click');
+    expect(wrapper.find('[data-test="dashboard-resource-actions"]').exists()).toBe(true);
+
+    await wrapper.setProps({ recentUpdates: [makeRecentUpdate({ registry: 'ghcr' })] });
+    expect(wrapper.find('[data-test="dashboard-row-menu"]').exists()).toBe(true);
+    expect(
+      wrapper.get('[data-test="container-link-actions-stub"]').attributes('data-registry'),
+    ).toBe('ghcr');
   });
 
   it('forwards resource metadata to one 44px cluster in the actions cell', async () => {
@@ -492,6 +392,12 @@ describe('DashboardRecentUpdatesWidget', () => {
       ],
     });
 
+    const menu = wrapper.get('[data-test="dashboard-row-menu"]');
+    expect(menu.attributes('aria-expanded')).toBe('false');
+    expect(menu.classes()).toContain('min-h-11');
+    expect(wrapper.find('[data-test="dashboard-resource-actions"]').exists()).toBe(false);
+    await menu.trigger('click');
+    expect(menu.attributes('aria-expanded')).toBe('true');
     const cluster = wrapper.get('[data-test="container-link-actions-stub"]');
     expect(wrapper.findAll('[data-test="container-link-actions-stub"]')).toHaveLength(1);
     expect(cluster.attributes('data-source-repo')).toBe('github.com/example/app');
@@ -502,18 +408,11 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(cluster.attributes('data-registry-name')).toBe('GitHub Container Registry');
     expect(cluster.attributes('data-registry-url')).toBe('https://ghcr.io/v2');
     expect(cluster.attributes('data-icon-size')).toBe('sm');
-    expect(
-      wrapper.find('[data-slot="actions"] [data-test="container-link-actions-stub"]').exists(),
-    ).toBe(true);
-    expect(
-      wrapper.find('[data-slot="container"] [data-test="container-link-actions-stub"]').exists(),
-    ).toBe(false);
-
-    const actionLayout = wrapper.get('[data-slot="actions"] > div');
-    expect(actionLayout.classes()).toContain('flex-wrap');
-
     await cluster.get('[data-link-action="registry"]').trigger('click');
     expect(wrapper.emitted('openContainer')).toBeUndefined();
+    await menu.trigger('click');
+    expect(menu.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('[data-test="dashboard-resource-actions"]').exists()).toBe(false);
   });
 
   it('renders persisted backend queue rows with phase-only labels', () => {
@@ -545,5 +444,15 @@ describe('DashboardRecentUpdatesWidget', () => {
     expect(
       wrapper.find('[data-test="dashboard-update-all-btn"]').attributes('disabled'),
     ).toBeDefined();
+  });
+
+  it.each([
+    ['major', 'Major'],
+    ['minor', 'Minor'],
+    ['patch', 'Patch'],
+    ['digest', 'Image update'],
+  ] as const)('spells out the %s update kind', (kind, label) => {
+    const wrapper = mountWidget({ recentUpdates: [makeRecentUpdate({ updateKind: kind })] });
+    expect(wrapper.get('[data-test="dashboard-update-kind"]').text()).toBe(label);
   });
 });

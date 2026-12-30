@@ -85,6 +85,7 @@ const DEFAULT_HANDLER_TIMEOUT_MS = 30_000;
 let handlerTimeoutMs = parseHandlerTimeoutMs(process.env.DD_EVENT_HANDLER_TIMEOUT_MS);
 
 export function parseHandlerTimeoutMs(raw: string | undefined): number {
+  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral,BlockStatement: an undefined or blank raw value converts to NaN or 0 on the next line and is rejected by the `!Number.isFinite(parsed) || parsed <= 0` check, which returns the same default.
   if (typeof raw !== 'string' || raw.trim() === '') {
     return DEFAULT_HANDLER_TIMEOUT_MS;
   }
@@ -190,14 +191,20 @@ export type ContainerUpdateAppliedEvent = string | ContainerUpdateAppliedEventPa
 export interface BatchUpdateCompletedEventPayload {
   batchId: string;
   total: number;
+  /** Includes the `staged` and `dryRun` operations, which replaced no container. */
   succeeded: number;
   failed: number;
+  /** Absent when none were staged, and from agents that don't report it. */
+  staged?: number;
+  /** Absent when none were dry runs, and from agents that don't report it. */
+  dryRun?: number;
   durationMs: number;
   items: Array<{
     operationId: string;
     containerId: string;
     containerName: string;
     status: 'succeeded' | 'failed';
+    phase?: 'staged' | 'dryrun';
   }>;
   timestamp: string;
 }
@@ -227,7 +234,10 @@ export interface SecurityAlertEventPayload {
 }
 
 export interface SecurityScanCycleCompleteEventPayload {
+  /** Containers whose scan produced a result. Failed scans are counted in `failedCount`. */
   scannedCount: number;
+  /** Containers whose scan failed. Absent from agents that don't report it. */
+  failedCount?: number;
   alertCount?: number;
   /** Correlation id shared with each `emitSecurityAlert` emitted during this cycle. */
   cycleId: string;
@@ -242,6 +252,87 @@ export interface ContainerHealthTransitionEventPayload {
   previousHealth?: string;
   health: 'unhealthy';
 }
+
+export type ContainerHealthStatus = 'healthy' | 'unhealthy' | 'starting' | 'none';
+
+/**
+ * Every real health-status change of a container, from any watcher or agent.
+ * Unlike ContainerHealthTransition (the narrower "entered unhealthy"
+ * notification edge), `none` means no healthcheck or none observed yet, and a
+ * repeat of the same status never emits.
+ */
+export interface ContainerHealthStatusChangeEventPayload {
+  containerId: string;
+  containerName: string;
+  container?: Container;
+  watcher: string;
+  /** Set when the container is owned by a remote agent. */
+  agent?: string;
+  previousHealth: ContainerHealthStatus;
+  health: ContainerHealthStatus;
+  /** Docker's consecutive failed check count, when the observation carried it. */
+  failingStreak?: number;
+  timestamp: string;
+}
+
+/**
+ * Auto-heal restarted an unhealthy container, or tried to. One event per
+ * restart attempt, successful or not.
+ */
+export interface AutohealRestartedEventPayload {
+  containerId: string;
+  containerName: string;
+  watcher: string;
+  agent?: string;
+  /** 1-based restart attempt within the current unhealthy episode. */
+  attempt: number;
+  success: boolean;
+  /** Set when the restart failed. */
+  error?: string;
+}
+
+/**
+ * Auto-heal stopped restarting a container: it was still unhealthy after the
+ * episode's restart budget. Emitted once per episode.
+ */
+export interface AutohealGaveUpEventPayload {
+  containerId: string;
+  containerName: string;
+  watcher: string;
+  agent?: string;
+  /** Restarts run in the episode (the retry cap, or 0 when the cap is 0). */
+  attempts: number;
+  lastStatus: ContainerHealthStatus;
+  timestamp: string;
+}
+
+/** What forced the rollback: the post-update window monitor or the update-time health gate. */
+export type ContainerRollbackTrigger = 'health-window' | 'health-gate';
+
+/**
+ * Shared shape of the two rollback outcomes. `fromVersion` is the version the
+ * container was on before the update (the one a rollback restores) and
+ * `toVersion` is the version the update moved it to, matching the update
+ * events rather than the rollback audit rows.
+ */
+export interface ContainerRollbackEventPayload {
+  containerId: string;
+  containerName: string;
+  watcher: string;
+  agent?: string;
+  fromVersion: string;
+  toVersion: string;
+  trigger: ContainerRollbackTrigger;
+  /** Why the rollback ran, or why it failed. */
+  reason: string;
+  timestamp: string;
+}
+
+/** A health check forced a rollback and the previous version is running again. */
+export type ContainerRolledBackEventPayload = ContainerRollbackEventPayload;
+
+/** A health-check rollback did not complete; the container may still run the new version. */
+export type ContainerRollbackFailedEventPayload = ContainerRollbackEventPayload;
 
 export type ContainerStateAlertKind =
   | 'container-stopped'
@@ -261,6 +352,8 @@ export interface ContainerStateAlertEventPayload {
   restartCount?: number;
   /** Restart loop only: window length in seconds. */
   windowSeconds?: number;
+  /** An agent replayed the underlying event after a reconnect; `reason` says so. */
+  replayed?: boolean;
 }
 
 export interface AuthAbuseEventPayload {
@@ -273,6 +366,32 @@ export interface AuthAbuseEventPayload {
   failedAttempts: number;
   windowSeconds: number;
   lockoutSeconds: number;
+}
+
+export interface GpuThresholdEventPayload {
+  /** `firing` when a value has stayed over its limit, `recovered` once it has stayed below. */
+  state: 'firing' | 'recovered';
+  /** `<source>:<uuid or index>`, or `<source>:` for the source itself. */
+  gpuId: string;
+  /** `GPU 0`, numbered as the exporter numbers it, or `GPU source nas`. */
+  gpuName: string;
+  model?: string;
+  host: string;
+  /** Name of the configured GPU source. */
+  source: string;
+  /** `source`: the exporter is not answering. `missing`: it answers without this GPU. */
+  metric: 'utilization' | 'memory' | 'temperature' | 'source' | 'missing';
+  /**
+   * Percent for utilization and memory, Celsius for temperature, and minutes for
+   * `source` and `missing`.
+   */
+  value: number;
+  limit: number;
+  forSeconds: number;
+  /** Why the source is not answering. */
+  reason?: string;
+  /** Names of the containers given this GPU. */
+  containers: string[];
 }
 
 export interface AgentVersionMismatchEventPayload {
@@ -388,11 +507,29 @@ const containerHealthTransitionHandlers = new Map<
   number,
   OrderedEventHandler<ContainerHealthTransitionEventPayload>
 >();
+const containerHealthStatusChangeHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerHealthStatusChangeEventPayload>
+>();
+const autohealRestartedHandlers = new Map<
+  number,
+  OrderedEventHandler<AutohealRestartedEventPayload>
+>();
+const autohealGaveUpHandlers = new Map<number, OrderedEventHandler<AutohealGaveUpEventPayload>>();
+const containerRolledBackHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerRolledBackEventPayload>
+>();
+const containerRollbackFailedHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerRollbackFailedEventPayload>
+>();
 const containerStateAlertHandlers = new Map<
   number,
   OrderedEventHandler<ContainerStateAlertEventPayload>
 >();
 const authAbuseHandlers = new Map<number, OrderedEventHandler<AuthAbuseEventPayload>>();
+const gpuThresholdHandlers = new Map<number, OrderedEventHandler<GpuThresholdEventPayload>>();
 const agentVersionMismatchHandlers = new Map<
   number,
   OrderedEventHandler<AgentVersionMismatchEventPayload>
@@ -458,9 +595,11 @@ function compareOrderedHandlers<TPayload>(
   if (handlerA.order !== handlerB.order) {
     return handlerA.order - handlerB.order;
   }
+  // Stryker disable next-line ConditionalExpression: for equal ids localeCompare returns 0 instead of falling through to the sequence tie-break, and Array.prototype.sort is stable over a list that emitOrderedHandlers builds in registration order from the Map, so the order is the same.
   if (handlerA.id !== handlerB.id) {
     return handlerA.id.localeCompare(handlerB.id);
   }
+  // Stryker disable next-line ArithmeticOperator: the input list is already in registration (sequence) order and V8's stable sort compares (later, earlier), so a constant positive result for equal order and id leaves that order untouched, the same as the real difference.
   return handlerA.sequence - handlerB.sequence;
 }
 
@@ -650,6 +789,48 @@ export function registerSecurityAlert(
 }
 
 /**
+ * Emit ContainerRolledBack event (a health check rolled a container back to its previous version).
+ * @param payload
+ */
+export async function emitContainerRolledBack(
+  payload: ContainerRolledBackEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerRolledBackHandlers, payload);
+}
+
+/**
+ * Register to ContainerRolledBack event.
+ * @param handler
+ */
+export function registerContainerRolledBack(
+  handler: OrderedEventHandlerFn<ContainerRolledBackEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerRolledBackHandlers, handler, options);
+}
+
+/**
+ * Emit ContainerRollbackFailed event (a health-check rollback did not complete).
+ * @param payload
+ */
+export async function emitContainerRollbackFailed(
+  payload: ContainerRollbackFailedEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerRollbackFailedHandlers, payload);
+}
+
+/**
+ * Register to ContainerRollbackFailed event.
+ * @param handler
+ */
+export function registerContainerRollbackFailed(
+  handler: OrderedEventHandlerFn<ContainerRollbackFailedEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerRollbackFailedHandlers, handler, options);
+}
+
+/**
  * Emit ContainerStateAlert event (stopped, exited non-zero, OOM-killed, restart loop).
  * @param payload
  */
@@ -687,6 +868,25 @@ export function registerAuthAbuse(
   options: EventHandlerRegistrationOptions = {},
 ): () => void {
   return registerOrderedEventHandler(authAbuseHandlers, handler, options);
+}
+
+/**
+ * Emit GpuThreshold event (a GPU value stayed over its limit, or came back).
+ * @param payload
+ */
+export async function emitGpuThreshold(payload: GpuThresholdEventPayload): Promise<void> {
+  await emitOrderedHandlers(gpuThresholdHandlers, payload);
+}
+
+/**
+ * Register to GpuThreshold event.
+ * @param handler
+ */
+export function registerGpuThreshold(
+  handler: OrderedEventHandlerFn<GpuThresholdEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(gpuThresholdHandlers, handler, options);
 }
 
 /**
@@ -729,6 +929,65 @@ export function registerContainerHealthTransition(
   options: EventHandlerRegistrationOptions = {},
 ): () => void {
   return registerOrderedEventHandler(containerHealthTransitionHandlers, handler, options);
+}
+
+/**
+ * Emit ContainerHealthStatusChange event.
+ * @param payload
+ */
+export async function emitContainerHealthStatusChange(
+  payload: ContainerHealthStatusChangeEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerHealthStatusChangeHandlers, payload);
+}
+
+/**
+ * Register to ContainerHealthStatusChange event.
+ * @param handler
+ */
+export function registerContainerHealthStatusChange(
+  handler: OrderedEventHandlerFn<ContainerHealthStatusChangeEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerHealthStatusChangeHandlers, handler, options);
+}
+
+/**
+ * Emit AutohealRestarted event.
+ * @param payload
+ */
+export async function emitAutohealRestarted(payload: AutohealRestartedEventPayload): Promise<void> {
+  await emitOrderedHandlers(autohealRestartedHandlers, payload);
+}
+
+/**
+ * Register to AutohealRestarted event.
+ * @param handler
+ */
+export function registerAutohealRestarted(
+  handler: OrderedEventHandlerFn<AutohealRestartedEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(autohealRestartedHandlers, handler, options);
+}
+
+/**
+ * Emit AutohealGaveUp event.
+ * @param payload
+ */
+export async function emitAutohealGaveUp(payload: AutohealGaveUpEventPayload): Promise<void> {
+  await emitOrderedHandlers(autohealGaveUpHandlers, payload);
+}
+
+/**
+ * Register to AutohealGaveUp event.
+ * @param handler
+ */
+export function registerAutohealGaveUp(
+  handler: OrderedEventHandlerFn<AutohealGaveUpEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(autohealGaveUpHandlers, handler, options);
 }
 
 /**
@@ -1038,6 +1297,7 @@ registerAuditLogSubscriptions({
   registerMaturityGateCleared,
   registerContainerStateAlert,
   registerAgentDisconnected,
+  registerGpuThreshold,
   registerContainerAdded,
   registerContainerUpdated,
   registerContainerRemoved,
@@ -1064,8 +1324,14 @@ export function clearAllListenersForTests(): void {
   updateOperationChangedHandlers.clear();
   securityAlertHandlers.clear();
   containerHealthTransitionHandlers.clear();
+  containerHealthStatusChangeHandlers.clear();
+  autohealRestartedHandlers.clear();
+  autohealGaveUpHandlers.clear();
+  containerRolledBackHandlers.clear();
+  containerRollbackFailedHandlers.clear();
   containerStateAlertHandlers.clear();
   authAbuseHandlers.clear();
+  gpuThresholdHandlers.clear();
   agentVersionMismatchHandlers.clear();
   maturityGateClearedHandlers.clear();
   approvalPendingNotificationHandlers.clear();

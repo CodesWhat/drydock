@@ -20,6 +20,7 @@
       "nextPage": "Volgende pagina"
     },
     "emptyFiltered": "Er zijn geen auditgegevens die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen auditgegevens",
     "systemActor": "Systeem",
     "exportError": "Auditlog exporteren mislukt",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "gpu-threshold": "GPU-drempel",
       "webhook-watch": "Controle via webhook",
       "webhook-watch-container": "Containercontrole via webhook",
       "webhook-update": "Update via webhook",
@@ -70,6 +72,8 @@
       "container-exited": "Container beëindigd",
       "container-oom-killed": "Container door geheugentekort beëindigd",
       "container-restart-loop": "Container in herstartlus",
+      "autoheal-restart": "Herstart door automatisch herstel",
+      "autoheal-gave-up": "Automatisch herstel opgegeven",
       "env-reveal": "Omgevingsvariabelen getoond",
       "debug-dump": "Debuggegevens gedownload",
       "config-read": "Configuratie gelezen",
@@ -113,6 +117,7 @@
       "update-available": "Update beschikbaar",
       "update-applied": "Update toegepast",
       "update-applied-dryrun": "Update in voorbeeld getoond (dry run)",
+      "update-staged": "Update klaargezet",
       "update-failed": "Update mislukt",
       "auto-update-blocked": "Automatische update geblokkeerd",
       "security-fast-lane": "Beveiligings-fastlane",
@@ -130,6 +135,9 @@
       "security-alert": "Beveiligingswaarschuwing",
       "maturity-cleared": "Wachttijd verstreken",
       "image-prune": "Image-opruiming",
+      "image-build": "Image-build",
+      "image-build-cancel": "Image-build geannuleerd",
+      "image-push": "Image-push",
       "cleanup": "Opruiming",
       "notification-silence-set": "Meldingen gedempt",
       "notification-silence-cleared": "Demping van meldingen opgeheven",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Agent-registratiecode aangemaakt",
       "agent-enroll-code-revoked": "Agent-registratiecode ingetrokken",
@@ -204,6 +215,10 @@
         "name": "Container in herstartlus",
         "description": "Wanneer een bewaakte container steeds crasht en opnieuw start"
       },
+      "gpu-threshold": {
+        "name": "GPU-drempel",
+        "description": "Wanneer een GPU langere tijd boven een limiet zit, de bewaking stopt of alles weer normaal is"
+      },
       "auth-abuse": {
         "name": "Herhaalde mislukte aanmeldingen",
         "description": "Wanneer mislukte aanmeldingen een account of bronadres blokkeren"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "Update wacht op goedkeuring",
         "description": "Wanneer een update in handmatige modus de goedkeuringswachtrij binnenkomt"
+      },
+      "autoheal-gave-up": {
+        "name": "Automatisch herstel opgegeven",
+        "description": "Wanneer automatisch herstel stopt met het herstarten van een container die nog steeds ongezond is"
+      },
+      "container-rolled-back": {
+        "name": "Container teruggedraaid",
+        "description": "Wanneer een mislukte gezondheidscontrole een container terugdraait naar de vorige versie"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "Schakel de meldingsregel in",
     "emptyFiltered": "Er zijn geen meldingsregels die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen meldingsregels geconfigureerd",
     "detail": {
       "ruleStatusLabel": "Regelstatus",
       "ruleStatusAriaLabel": "Regelstatus",
@@ -321,6 +345,11 @@
       "new": "{count} nieuw",
       "both": "{fixed} verholpen, {new} nieuw"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "Update verhelpt {count} kwetsbaarheid",
       "fixedMultiple": "Update verhelpt {count} kwetsbaarheden",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "Filter op naam of type...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen registers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen registers geconfigureerd",
     "columns": {
       "registry": "Register",
       "type": "Typ",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "Filter op naam of adres...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen hosts die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen hosts geconfigureerd",
     "justNow": "Zojuist",
     "never": "Nooit",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "Filter op naam...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen triggers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen triggers geconfigureerd",
     "testContainerName": "Testcontainer",
     "columns": {
       "trigger": "Trigger",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "Filter op naam...",
     "clear": "Wissen",
     "emptyFiltered": "Er zijn geen kijkers die overeenkomen met uw filters",
+    "emptyUnfiltered": "Nog geen kijkers geconfigureerd",
     "columns": {
       "watcher": "Waarnemer",
       "status": "Status",

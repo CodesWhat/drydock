@@ -37,6 +37,7 @@ const DEFAULT_CONTROLLER_ENV = {
   DD_SELF_UPDATE_HEALTH_TIMEOUT_MS: '1000',
   DD_SELF_UPDATE_POLL_INTERVAL_MS: '1',
   DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '1000',
+  DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: '0',
 } as const;
 
 type ControllerEnvName = keyof typeof DEFAULT_CONTROLLER_ENV;
@@ -1012,5 +1013,187 @@ describe('self-update-controller orchestration', () => {
     });
 
     delete process.env.DD_SELF_UPDATE_DOCKER_HOST;
+  });
+});
+
+describe('self-update helper post-start liveness', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockDockerodeCtor.mockReset();
+    mockFinalizeSelfUpdateOperation.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    setControllerEnv({
+      DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: undefined,
+      DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '600000',
+    });
+  });
+
+  afterEach(() => {
+    clearControllerEnv();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const up = { State: { Running: true } };
+  const crashLooping = { RestartCount: 2, State: { Running: true, Restarting: true, ExitCode: 1 } };
+
+  // The first two inspects are the running wait and the healthcheck detection.
+  function createNewContainerSeeing(...liveness: unknown[]) {
+    const inspect = vi.fn().mockResolvedValueOnce(up).mockResolvedValueOnce(up);
+    for (const inspection of liveness) {
+      if (inspection instanceof Error) {
+        inspect.mockRejectedValueOnce(inspection);
+      } else {
+        inspect.mockResolvedValueOnce(inspection);
+      }
+    }
+    return createNewContainer({ inspect });
+  }
+
+  async function runToEnd() {
+    const run = runSelfUpdateController().then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    await vi.runAllTimersAsync();
+    return run;
+  }
+
+  test('waits the default grace period before removing the old container', async () => {
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainerSeeing(up);
+    mockDocker(oldContainer, newContainer);
+
+    const run = runSelfUpdateController();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await run;
+
+    expect(oldContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(newContainer.inspect).toHaveBeenCalledTimes(3);
+  });
+
+  test('rolls back a crash-looping container that has no healthcheck', async () => {
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainerSeeing(crashLooping, crashLooping);
+    mockDocker(oldContainer, newContainer);
+
+    const failure = await runToEnd();
+
+    expect(failure?.message).toBe(
+      'Container drydock is restarting repeatedly after start (restart count 2) with exit code 1',
+    );
+    expect(newContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(oldContainer.start).toHaveBeenCalled();
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+  });
+
+  test('rolls back when the container can never be inspected after start', async () => {
+    const oldContainer = createOldContainer();
+    const down = new Error('socket proxy down');
+    mockDocker(oldContainer, createNewContainerSeeing(down, down, down));
+
+    const failure = await runToEnd();
+
+    expect(failure?.message).toBe(
+      'Unable to verify post-start liveness for container drydock (socket proxy down)',
+    );
+    expect(oldContainer.start).toHaveBeenCalled();
+    expect(oldContainer.remove).not.toHaveBeenCalled();
+  });
+
+  test('commits once a retried inspect answers, and logs the retry-free pass', async () => {
+    const oldContainer = createOldContainer();
+    mockDocker(oldContainer, createNewContainerSeeing(new Error('busy'), up));
+
+    await expect(runToEnd()).resolves.toBeUndefined();
+
+    expect(oldContainer.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('logs a restart and commits when the container settles', async () => {
+    const oldContainer = createOldContainer();
+    const once = { RestartCount: 1, State: { Running: true } };
+    mockDocker(oldContainer, createNewContainerSeeing(once, once));
+
+    await expect(runToEnd()).resolves.toBeUndefined();
+
+    expect(getLoggedStates()).toContain(
+      '[self-update:op-123] LIVENESS - Container drydock restarted after start, checking again in 5000ms',
+    );
+    expect(oldContainer.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('a grace period of 0 commits without the liveness inspect', async () => {
+    setControllerEnv({
+      DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: '0',
+      DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '600000',
+    });
+    const oldContainer = createOldContainer();
+    const newContainer = createNewContainerSeeing();
+    mockDocker(oldContainer, newContainer);
+
+    await expect(runToEnd()).resolves.toBeUndefined();
+
+    expect(newContainer.inspect).toHaveBeenCalledTimes(2);
+    expect(oldContainer.remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  test('caps a long grace period at a quarter of the helper deadline', async () => {
+    setControllerEnv({
+      DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: '900000',
+      DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '40000',
+    });
+    const oldContainer = createOldContainer();
+    mockDocker(oldContainer, createNewContainerSeeing(up));
+
+    const run = runSelfUpdateController();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await run;
+
+    expect(oldContainer.remove).toHaveBeenCalledWith({ force: true });
+  });
+});
+
+describe('self-update helper liveness inside a short deadline', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mockDockerodeCtor.mockReset();
+    mockFinalizeSelfUpdateOperation.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    setControllerEnv({
+      DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: undefined,
+      DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '6000',
+    });
+  });
+
+  afterEach(() => {
+    clearControllerEnv();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  test('rolls back a crash loop with half of the deadline still left', async () => {
+    const oldContainer = createOldContainer();
+    const inspect = vi.fn().mockResolvedValue({
+      RestartCount: 2,
+      State: { Running: true, Restarting: true, ExitCode: 1 },
+    });
+    mockDocker(oldContainer, createNewContainer({ inspect }));
+    const startedAt = Date.now();
+    let restoredAfterMs: number | undefined;
+    oldContainer.start.mockImplementation(async () => {
+      restoredAfterMs = Date.now() - startedAt;
+    });
+
+    const run = runSelfUpdateController().catch((error: Error) => error);
+    await vi.runAllTimersAsync();
+
+    await expect(run).resolves.toMatchObject({
+      message: expect.stringContaining('restarting repeatedly'),
+    });
+    expect(restoredAfterMs).toBe(3000);
+    expect(oldContainer.remove).not.toHaveBeenCalled();
   });
 });

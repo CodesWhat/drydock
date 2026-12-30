@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { preferences } from '@/preferences/store';
+import { layoutsOverlap } from '@/views/dashboard/dashboardGridLayout';
 import { DASHBOARD_WIDGET_IDS, type DashboardWidgetId } from '@/views/dashboard/dashboardTypes';
 import {
   _rebuildLayoutsForOrderForTests,
@@ -23,7 +24,7 @@ function findItem(
 }
 
 // The canonical lg position of host-status in the default layout.
-const HOST_STATUS_LG_DEFAULT = { x: 8, y: 6, w: 4, h: 6 };
+const HOST_STATUS_LG_DEFAULT = { x: 8, y: 13, w: 4, h: 9 };
 
 beforeEach(() => {
   preferences.dashboard.widgetOrder = [...DASHBOARD_WIDGET_IDS];
@@ -120,7 +121,7 @@ describe('createResponsiveLayoutsMemo change detection', () => {
 });
 
 describe('persisted responsive layouts', () => {
-  it('loads a saved layout for every breakpoint and clamps single-column ones', () => {
+  it('loads a saved layout for every breakpoint and clamps widths on mobile', () => {
     const saved = (index: number) => [{ i: 'host-status', x: 2, y: 100 + index, w: 5, h: 7 }];
     preferences.dashboard.gridLayouts = {
       xxs: saved(0),
@@ -144,9 +145,85 @@ describe('persisted responsive layouts', () => {
     for (const singleColumn of ['xxs', 'xs', 'sm'] as const) {
       expect(findItem(responsiveLayouts.value[singleColumn], 'host-status')).toMatchObject({
         x: 0,
-        w: 1,
+        w: 2,
       });
     }
+  });
+
+  it.each([42, {}])('uses default visibility for a malformed hidden list %j', (hidden) => {
+    Reflect.set(preferences.dashboard, 'hiddenWidgets', hidden);
+    preferences.dashboard.gridLayouts = {
+      xs: [
+        { i: 'stat-updates', x: 0, y: 0, w: 1, h: 3 },
+        { i: 'stat-triggers', x: 0, y: 3, w: 1, h: 3 },
+        { i: 'stat-containers', x: 0, y: 6, w: 1, h: 3 },
+      ],
+    };
+    const { responsiveLayouts } = createState();
+    expect(findItem(responsiveLayouts.value.xs, 'stat-containers')).toMatchObject({ x: 1, y: 0 });
+  });
+
+  it('preserves free space around a widened tablet card in a legacy profile', () => {
+    Reflect.deleteProperty(preferences.dashboard, 'hiddenWidgets');
+    preferences.dashboard.gridLayouts = {
+      md: [{ i: 'stat-updates', x: 1, y: 80, w: 2, h: 3 }],
+    };
+
+    const { responsiveLayouts } = createState();
+    expect(findItem(responsiveLayouts.value.md, 'stat-updates')).toMatchObject({
+      x: 1,
+      y: 80,
+      w: 3,
+    });
+  });
+
+  it('repositions overlapping cards when migrating narrower medium layouts', () => {
+    preferences.dashboard.gridLayouts = {
+      md: [
+        { i: 'stat-approvals', x: 0, y: 0, w: 2, h: 3 },
+        { i: 'stat-updates', x: 2, y: 0, w: 2, h: 3 },
+      ],
+    };
+
+    const { responsiveLayouts } = createState();
+    const cards = responsiveLayouts.value.md!.filter(({ i }) =>
+      ['stat-approvals', 'stat-updates'].includes(i),
+    );
+    expect(cards.map(({ w }) => w)).toEqual([3, 3]);
+    expect(layoutsOverlap(cards)).toBe(false);
+  });
+
+  it('keeps the saved host card in place when adding GPU to a legacy layout', () => {
+    preferences.dashboard.gridLayouts = {
+      lg: [{ i: 'host-status', x: 0, y: 33, w: 4, h: 9 }],
+    };
+    const desktop = createState().responsiveLayouts.value.lg;
+    expect(findItem(desktop, 'host-status')).toMatchObject({ x: 0, y: 33 });
+    expect(findItem(desktop, 'gpu').y).toBeGreaterThanOrEqual(42);
+  });
+
+  it('moves only widened cards past collisions and preserves unrelated tablet gaps', () => {
+    preferences.dashboard.hiddenWidgets = ['stat-watchers', 'unknown-widget'];
+    preferences.dashboard.gridLayouts = {
+      md: [
+        { i: 'stat-approvals', x: 1, y: 40, w: 2, h: 4 },
+        { i: 'stat-updates', x: 1, y: 52, w: 2, h: 3 },
+        { i: 'stat-watchers', x: 1, y: 48, w: 2, h: 5 },
+        { i: 'host-status', x: 3, y: 40, w: 4, h: 8 },
+        { i: 'resource-usage', x: 2, y: 70, w: 4, h: 7 },
+        { i: 'recent-activity', x: 8, y: 95, w: 4, h: 6 },
+      ],
+    };
+
+    const { responsiveLayouts } = createState();
+    const tablet = responsiveLayouts.value.md;
+    expect(findItem(tablet, 'stat-approvals')).toMatchObject({ x: 1, y: 48, w: 3, h: 4 });
+    expect(findItem(tablet, 'stat-updates')).toMatchObject({ x: 1, y: 52, w: 3, h: 3 });
+    expect(findItem(tablet, 'stat-watchers')).toMatchObject({ x: 1, y: 48, w: 3, h: 5 });
+    expect(findItem(tablet, 'host-status')).toMatchObject({ x: 3, y: 40, w: 4, h: 8 });
+    expect(findItem(tablet, 'resource-usage')).toMatchObject({ x: 2, y: 70, w: 4, h: 7 });
+    expect(findItem(tablet, 'recent-activity')).toMatchObject({ x: 8, y: 95, w: 4, h: 6 });
+    expect(layoutsOverlap(tablet!.filter(({ i }) => i !== 'stat-watchers'))).toBe(false);
   });
 
   it('shows the saved lg layout through the active layout', () => {
@@ -189,7 +266,7 @@ describe('persisted responsive layouts', () => {
 
   it('ignores the legacy gridLayout once responsive layouts exist', () => {
     preferences.dashboard.gridLayouts = {
-      sm: [{ i: 'host-status', x: 0, y: 30, w: 1, h: 6 }],
+      sm: [{ i: 'host-status', x: 0, y: 30, w: 2, h: 6 }],
     };
     preferences.dashboard.gridLayout = [{ i: 'host-status', x: 1, y: 50, w: 6, h: 6 }];
 
@@ -235,12 +312,60 @@ describe('legacy gridLayout migration', () => {
 
     expect(findItem(responsiveLayouts.value.sm, 'host-status')).toMatchObject({
       x: 0,
-      y: DASHBOARD_WIDGET_IDS.indexOf('host-status') * 4,
+      w: 2,
+      h: 4,
+    });
+    expect(findItem(responsiveLayouts.value.sm, 'stat-containers')).toMatchObject({
+      x: 0,
+      y: 0,
+      w: 1,
+    });
+    expect(findItem(responsiveLayouts.value.sm, 'stat-updates')).toMatchObject({
+      x: 1,
+      y: 0,
       w: 1,
     });
     expect(findItem(responsiveLayouts.value.lg, 'host-status')).toMatchObject(
       HOST_STATUS_LG_DEFAULT,
     );
+  });
+
+  it('pairs visible summary cards around hidden widgets while preserving the hidden widget sizes', () => {
+    preferences.dashboard.hiddenWidgets = ['stat-triggers', 'recent-activity'];
+    preferences.dashboard.gridLayouts = {
+      xs: [
+        { i: 'stat-containers', x: 0, y: 0, w: 1, h: 3 },
+        { i: 'stat-triggers', x: 0, y: 3, w: 1, h: 6 },
+        { i: 'recent-activity', x: 0, y: 9, w: 1, h: 10 },
+        { i: 'stat-updates', x: 0, y: 19, w: 1, h: 4 },
+        { i: 'recent-updates', x: 0, y: 23, w: 1, h: 8 },
+      ],
+    };
+
+    const { responsiveLayouts } = createState();
+    const mobile = responsiveLayouts.value.xs;
+    expect(findItem(mobile, 'stat-containers')).toMatchObject({ x: 0, y: 0, w: 1, h: 3 });
+    expect(findItem(mobile, 'stat-updates')).toMatchObject({ x: 1, y: 0, w: 1, h: 4 });
+    expect(findItem(mobile, 'recent-updates')).toMatchObject({ x: 0, y: 4, w: 2, h: 8 });
+    expect(findItem(mobile, 'stat-triggers')).toMatchObject({ y: 3, h: 6 });
+    expect(findItem(mobile, 'recent-activity')).toMatchObject({ y: 9, w: 2, h: 10 });
+    expect(mobile?.map(({ i }) => i)).toEqual([
+      'stat-containers',
+      'stat-triggers',
+      'recent-activity',
+      'stat-updates',
+      'recent-updates',
+      ...DASHBOARD_WIDGET_IDS.filter(
+        (id) =>
+          ![
+            'stat-containers',
+            'stat-triggers',
+            'recent-activity',
+            'stat-updates',
+            'recent-updates',
+          ].includes(id),
+      ),
+    ]);
   });
 
   it('keeps a legacy layout on lg when only some entries are single-column', () => {
@@ -417,7 +542,7 @@ describe('rebuilding layouts for a new order', () => {
   it('keeps an existing lg layout instead of resetting it', () => {
     const rebuilt = _rebuildLayoutsForOrderForTests(DASHBOARD_WIDGET_IDS, {
       lg: [{ i: 'host-status', x: 1, y: 2, w: 4, h: 6 }],
-      sm: [{ i: 'host-status', x: 0, y: 9, w: 1, h: 6 }],
+      sm: [{ i: 'host-status', x: 0, y: 9, w: 2, h: 6 }],
     });
 
     expect(findItem(rebuilt.lg, 'host-status')).toMatchObject({ x: 1, y: 2 });

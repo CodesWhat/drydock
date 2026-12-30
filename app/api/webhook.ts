@@ -12,6 +12,7 @@ import { requestContainerUpdate, UpdateRequestError } from '../updates/request-u
 import { getErrorMessage } from '../util/error.js';
 import { triggerManualWatch } from '../watchers/manual-watch.js';
 import { ddWebhookEnabled } from '../watchers/providers/docker/label.js';
+import { getWatchReportError } from '../watchers/watch-outcome.js';
 import { recordAuditEvent } from './audit-events.js';
 import { resolveWatcherIdForContainer } from './container/handlers/common.js';
 import {
@@ -247,18 +248,31 @@ async function watchAll(req: Request, res: Response) {
       watcherEntries.map(([, watcher]) => triggerManualWatch(watcher, 'webhook')),
     );
     const coalesced = results.some((result) => result.coalesced);
+    const incomplete = watcherEntries
+      .filter((_entry, index) => results[index].incomplete)
+      .map(([watcherId]) => watcherId);
 
     recordAuditEvent({
       action: 'webhook-watch',
       containerName: '*',
-      status: 'success',
-      details: `Triggered ${watcherEntries.length} watcher(s)`,
+      ...(incomplete.length > 0
+        ? {
+            status: 'error' as const,
+            details: `Scan incomplete for watcher(s): ${incomplete.join(', ')}`,
+          }
+        : { status: 'success' as const, details: `Triggered ${watcherEntries.length} watcher(s)` }),
     });
     getWebhookCounter()?.inc({ action: 'watch-all' });
 
+    // Still 200: one container that could not be inspected also makes a scan incomplete,
+    // and CI callers would break on an error status.
     res.status(200).json({
       message: 'Watch cycle triggered',
-      result: { watchers: watcherEntries.length, coalesced },
+      result: {
+        watchers: watcherEntries.length,
+        coalesced,
+        ...(incomplete.length > 0 ? { incomplete } : {}),
+      },
     });
   } catch (e: unknown) {
     handleWatchAllError(e, res);
@@ -315,18 +329,24 @@ async function watchContainer(req: Request, res: Response) {
   }
 
   try {
-    await watcher.watchContainer(container);
+    const checkError = getWatchReportError(await watcher.watchContainer(container));
 
     recordAuditEvent({
       action: 'webhook-watch-container',
       container,
-      status: 'success',
+      ...(checkError === undefined
+        ? { status: 'success' as const }
+        : { status: 'error' as const, details: sanitizeLogParam(checkError) }),
     });
     getWebhookCounter()?.inc({ action: 'watch-container' });
 
+    // Still 200, the check ran. The registry's message stays out of the response.
     res.status(200).json({
       message: `Watch triggered for container ${safeContainerName}`,
-      result: { container: safeContainerName },
+      result: {
+        container: safeContainerName,
+        ...(checkError === undefined ? {} : { error: 'Registry check failed' }),
+      },
     });
   } catch (e: unknown) {
     handleContainerActionError(e, container, containerName, res, {

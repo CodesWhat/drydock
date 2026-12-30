@@ -1,4 +1,5 @@
 import joi from 'joi';
+import Push from 'pushover-notifications';
 
 vi.mock('pushover-notifications', () => ({
   default: class Push {
@@ -360,4 +361,26 @@ test('sendMessage should fallback to unknown error when callback error cannot be
   const po = new PushoverFresh();
   po.configuration = { ...configurationValid };
   await expect(po.sendMessage({ title: 'Test', message: 'test' })).rejects.toThrow('Unknown error');
+});
+
+test.each([301, 307, 500])('sendMessage should reject on HTTP %d', async (statusCode) => {
+  vi.spyOn(Push.prototype, 'send').mockImplementation((_message, cb) => {
+    cb(undefined, '{}', { statusCode });
+  });
+  const po = new Pushover();
+  po.configuration = { ...configurationValid };
+
+  await expect(po.sendMessage({ title: 'Test', message: 'test' })).rejects.toThrow(
+    `Pushover returned HTTP ${statusCode}`,
+  );
+});
+
+test('sendMessage should resolve with the body of a 200 response', async () => {
+  vi.spyOn(Push.prototype, 'send').mockImplementation((_message, cb) => {
+    cb(undefined, '{"status":1}', { statusCode: 200 });
+  });
+  const po = new Pushover();
+  po.configuration = { ...configurationValid };
+
+  await expect(po.sendMessage({ title: 'Test', message: 'test' })).resolves.toBe('{"status":1}');
 });

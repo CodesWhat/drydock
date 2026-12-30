@@ -1,6 +1,12 @@
 import { Heart } from "lucide-react";
 import { fetchLiveStats, formatCount } from "@/lib/live-stats";
-import { DOCKER_HUB_URL, GITHUB_URL, REPO_SLUG, SITE_CONFIG } from "@/lib/site-config";
+import {
+  DOCKER_HUB_URL,
+  GITHUB_URL,
+  REPO_SLUG,
+  SITE_CONFIG,
+  STABLE_CAPABILITIES,
+} from "@/lib/site-config";
 
 type Badge = { href: string; src: string; alt: string };
 
@@ -64,10 +70,10 @@ export async function GitHubBadges() {
     <div className="website-proof">
       <ul className="website-proof-stats" aria-label="Product facts">
         <li>
-          <b>27</b> registries
+          <b>{STABLE_CAPABILITIES.registries}</b> registries
         </li>
         <li>
-          <b>34</b> triggers
+          <b>{STABLE_CAPABILITIES.triggers}</b> triggers
         </li>
         <li>
           <b>100%</b> TS coverage

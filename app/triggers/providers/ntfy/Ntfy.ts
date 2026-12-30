@@ -1,6 +1,7 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, {
   type BatchRuntimeContext,
   getNotificationEvent,
@@ -13,7 +14,7 @@ import { renderSimple } from '../trigger-expression-parser.js';
  * Derived from the notification rule ids the base `Trigger` class dispatches
  * (`update-available`, `update-applied`, `update-failed`, `security-alert`,
  * `container-unhealthy`, `maturity-cleared`, `agent-disconnect`,
- * `agent-reconnect`), stripped of hyphens so each is a single flat env-var
+ * `agent-reconnect`, `gpu-threshold`), stripped of hyphens so each is a single flat env-var
  * segment (`DD_..._TOPICS_UPDATEAVAILABLE` unambiguously maps to
  * `topics.updateavailable`; a hyphen would collide with the underscore used
  * to flatten nested configuration).
@@ -27,6 +28,7 @@ const NTFY_EVENT_KEYS = [
   'maturitycleared',
   'agentdisconnect',
   'agentreconnect',
+  'gputhreshold',
 ] as const;
 type NtfyEventKey = (typeof NTFY_EVENT_KEYS)[number];
 
@@ -42,6 +44,37 @@ function toNtfyEventKey(ruleId: string): NtfyEventKey {
  */
 function toRuleIdFromEventKind(eventKind: string): string {
   return eventKind.replace(/-digest$/, '');
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) as number;
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Split a comma-separated tag list into trimmed tags. Empty items and items
+ * with control characters are rejected (`undefined` means invalid).
+ */
+function parseNtfyTags(value: string): string[] | undefined {
+  const tags = value.split(',').map((tag) => tag.trim());
+  if (tags.some((tag) => tag === '' || hasControlCharacter(tag))) {
+    return undefined;
+  }
+  return tags;
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 interface NtfyAction {
@@ -60,6 +93,10 @@ interface NtfyConfiguration extends TriggerConfiguration {
   topics?: Partial<Record<NtfyEventKey, string>>;
   priorities?: Partial<Record<NtfyEventKey, number>>;
   actions?: NtfyAction[];
+  markdown?: boolean;
+  tags?: string[];
+  icon?: string;
+  click?: string;
   auth?: {
     user?: string;
     password?: string;
@@ -85,26 +122,16 @@ class Ntfy extends Trigger<NtfyConfiguration> {
         .default('https://ntfy.sh'),
       topic: this.joi.string(),
       priority: this.joi.number().integer().min(0).max(5),
-      topics: this.joi.object().keys({
-        updateavailable: this.joi.string(),
-        updateapplied: this.joi.string(),
-        updatefailed: this.joi.string(),
-        securityalert: this.joi.string(),
-        containerunhealthy: this.joi.string(),
-        maturitycleared: this.joi.string(),
-        agentdisconnect: this.joi.string(),
-        agentreconnect: this.joi.string(),
-      }),
-      priorities: this.joi.object().keys({
-        updateavailable: this.joi.number().integer().min(0).max(5),
-        updateapplied: this.joi.number().integer().min(0).max(5),
-        updatefailed: this.joi.number().integer().min(0).max(5),
-        securityalert: this.joi.number().integer().min(0).max(5),
-        containerunhealthy: this.joi.number().integer().min(0).max(5),
-        maturitycleared: this.joi.number().integer().min(0).max(5),
-        agentdisconnect: this.joi.number().integer().min(0).max(5),
-        agentreconnect: this.joi.number().integer().min(0).max(5),
-      }),
+      topics: this.joi
+        .object()
+        .keys(Object.fromEntries(NTFY_EVENT_KEYS.map((key) => [key, this.joi.string()]))),
+      priorities: this.joi
+        .object()
+        .keys(
+          Object.fromEntries(
+            NTFY_EVENT_KEYS.map((key) => [key, this.joi.number().integer().min(0).max(5)]),
+          ),
+        ),
       actions: this.joi
         .array()
         .max(3)
@@ -118,6 +145,14 @@ class Ntfy extends Trigger<NtfyConfiguration> {
             clear: this.joi.boolean(),
           }),
         ),
+      markdown: this.joi.boolean(),
+      tags: this.joi
+        .string()
+        .custom((value, helpers) => parseNtfyTags(value) ?? helpers.error('any.invalid')),
+      // Templates may contain `$`-variables, so only the rendered result is
+      // checked as an http(s) URL (at send time).
+      icon: this.joi.string(),
+      click: this.joi.string(),
       auth: this.joi.object({
         user: this.joi.string(),
         password: this.joi.string(),
@@ -184,6 +219,44 @@ class Ntfy extends Trigger<NtfyConfiguration> {
   }
 
   /**
+   * Render a templated URL field (`icon`/`click`) against a container with the
+   * same `$`-variable rendering the actions use. A rendered value that isn't an
+   * http(s) URL is dropped with a warning so the notification still goes out.
+   * @param field the configuration field name
+   * @param container the container providing template variables
+   * @returns {string|undefined}
+   */
+  renderUrlField(field: 'icon' | 'click', container: Container): string | undefined {
+    const template = this.configuration[field];
+    if (!template) {
+      return undefined;
+    }
+    const rendered = renderSimple(template, this.getTemplateContainer(container));
+    if (!isHttpUrl(rendered)) {
+      this.log.warn(`Ntfy ${field} "${rendered}" is not a valid http(s) URL; omitting it`);
+      return undefined;
+    }
+    return rendered;
+  }
+
+  /**
+   * Build the optional rich-notification fields. Unset fields are left out so
+   * the payload is unchanged when none are configured.
+   * @param container the container providing template variables
+   * @returns {*}
+   */
+  renderRichFields(container: Container | undefined) {
+    const icon = container ? this.renderUrlField('icon', container) : undefined;
+    const click = container ? this.renderUrlField('click', container) : undefined;
+    return {
+      ...(this.configuration.markdown ? { markdown: true } : {}),
+      ...(this.configuration.tags ? { tags: this.configuration.tags } : {}),
+      ...(icon ? { icon } : {}),
+      ...(click ? { click } : {}),
+    };
+  }
+
+  /**
    * Send an HTTP Request to Ntfy.
    * @param container the container
    * @returns {Promise<void>}
@@ -196,6 +269,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       message: this.renderSimpleBody(container),
       priority: this.resolvePriority(ruleId),
       actions: this.renderActions(container),
+      ...this.renderRichFields(container),
     });
   }
 
@@ -207,15 +281,14 @@ class Ntfy extends Trigger<NtfyConfiguration> {
   async triggerBatch(containers: Container[], runtimeContext?: BatchRuntimeContext) {
     const ruleId = runtimeContext?.eventKind
       ? toRuleIdFromEventKind(runtimeContext.eventKind)
-      : containers.length > 0
-        ? (getNotificationEvent(containers[0])?.kind ?? 'update-available')
-        : 'update-available';
+      : (getNotificationEvent(containers[0])?.kind ?? 'update-available');
     return this.sendHttpRequest({
       topic: this.resolveTopic(ruleId),
       title: this.renderBatchTitle(containers, runtimeContext),
       message: this.renderBatchBody(containers, runtimeContext),
       priority: this.resolvePriority(ruleId),
       actions: containers.length > 0 ? this.renderActions(containers[0]) : undefined,
+      ...this.renderRichFields(containers[0]),
     });
   }
 
@@ -234,6 +307,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       },
       data: body,
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectBodyDroppingRedirect,
     };
     if (auth?.user && auth.password) {
       options.auth = {
@@ -245,6 +319,10 @@ class Ntfy extends Trigger<NtfyConfiguration> {
       options.headers.Authorization = `Bearer ${auth.token}`;
     }
     const response = await axios(options);
+    // A published message comes back with its id; a web page or proxy does not.
+    if (typeof response.data?.id !== 'string' || !response.data.id) {
+      throw new Error('Ntfy did not confirm the message; check that URL is the ntfy server root');
+    }
     return response.data;
   }
 }

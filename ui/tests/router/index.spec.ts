@@ -82,6 +82,19 @@ describe('router auth guard', () => {
     expect(mocks.clearStaleChunkReloadGuard).not.toHaveBeenCalled();
   });
 
+  it.each(['builds', 'build-new', 'build-detail'])('requires an admin for %s', async (name) => {
+    mocks.getUser.mockResolvedValue({
+      username: 'viewer',
+      role: 'viewer',
+      scopes: ['container:read'],
+    });
+    const route = { name, path: '/images/builds', query: {} };
+    expect(await mocks.getGuard()?.(route)).toEqual({ path: '/images' });
+
+    mocks.getUser.mockResolvedValue({ username: 'admin', role: 'admin', scopes: ['admin'] });
+    expect(await mocks.getGuard()?.(route)).toBe(true);
+  });
+
   it('registers a beforeEach guard', () => {
     expect(router).toBeDefined();
     expect(mocks.createRouter).toHaveBeenCalledTimes(1);
@@ -100,7 +113,7 @@ describe('router auth guard', () => {
       .map((route) => route.component as () => Promise<unknown>);
     const loaders = [...topLevelLoaders, ...childLoaders];
 
-    expect(loaders).toHaveLength(19);
+    expect(loaders).toHaveLength(23);
     await Promise.all(loaders.map((loader) => loader()));
   });
 
@@ -127,6 +140,7 @@ describe('router auth guard', () => {
       name: 'containers',
       query: {},
       path: '/containers',
+      fullPath: '/containers',
     });
 
     expect(mocks.getUser).toHaveBeenCalledTimes(1);
@@ -135,6 +149,24 @@ describe('router auth guard', () => {
       query: { next: '/containers' },
     });
     expect(mocks.hydrateFromServer).not.toHaveBeenCalled();
+  });
+
+  it('keeps the query string and hash in the login next path', async () => {
+    const guard = mocks.getGuard();
+    if (!guard) throw new Error('Missing route guard');
+    mocks.getUser.mockResolvedValue(undefined);
+
+    const result = await guard({
+      name: 'config',
+      query: { tab: 'groupPolicies', group: 'web' },
+      path: '/config',
+      fullPath: '/config?tab=groupPolicies&group=web#editor',
+    });
+
+    expect(result).toEqual({
+      name: 'login',
+      query: { next: '/config?tab=groupPolicies&group=web#editor' },
+    });
   });
 
   it('skips preference sync for a user record without a username', async () => {
@@ -307,9 +339,24 @@ describe('router auth guard', () => {
       for (const role of [viewer, { username: 'o', role: 'operator', scopes: ['read'] }]) {
         mocks.getUser.mockResolvedValue({ ...role, apiKeyReviewPending: true });
         await expect(guard?.({ name: 'dashboard', query: {}, path: '/' })).resolves.toBe(true);
-        await expect(guard?.(config({ tab: 'apiKeys' }))).resolves.toEqual({ path: '/' });
         expect(useApiKeyReview().pending.value).toBe(false);
       }
+    });
+
+    it('lets an operator open their API keys but nothing else in settings, and still refuses a viewer', async () => {
+      const guard = mocks.getGuard();
+      mocks.getUser.mockResolvedValue({
+        username: 'o',
+        role: 'operator',
+        scopes: ['read', 'containers:update'],
+      });
+      expect(await guard?.(config({ tab: 'apiKeys' }))).not.toEqual({ path: '/' });
+      expect(await guard?.(config({ tab: ['apiKeys'] }))).not.toEqual({ path: '/' });
+      expect(await guard?.(config({ tab: 'groupPolicies' }))).toEqual({ path: '/' });
+      expect(await guard?.(config())).toEqual({ path: '/' });
+
+      mocks.getUser.mockResolvedValue(viewer);
+      expect(await guard?.(config({ tab: 'apiKeys' }))).toEqual({ path: '/' });
     });
 
     it('still holds an admin who can manage keys on the review', async () => {

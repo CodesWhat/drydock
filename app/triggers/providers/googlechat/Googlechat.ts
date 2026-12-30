@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '../Trigger.js';
 
 type GoogleChatMessageBody = {
@@ -78,6 +79,7 @@ class Googlechat extends Trigger<GooglechatConfiguration> {
         'content-type': 'application/json',
       },
       timeout: getOutboundHttpTimeoutMs(),
+      beforeRedirect: rejectBodyDroppingRedirect,
     });
   }
 }

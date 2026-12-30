@@ -25,7 +25,8 @@
     "hostError": "{host} のイメージを一覧表示できませんでした: {message}",
     "empty": {
       "title": "イメージがありません",
-      "description": "現在のフィルターに一致するイメージがありません。"
+      "description": "現在のフィルターに一致するイメージがありません。",
+      "none": "イメージはまだありません"
     },
     "prune": {
       "previewLoadFailed": "クリーンアップのプレビューを読み込めませんでした",

@@ -25,7 +25,8 @@
     "hostError": "Não foi possível listar as imagens em {host}: {message}",
     "empty": {
       "title": "Nenhuma imagem",
-      "description": "Nenhuma imagem corresponde aos filtros atuais."
+      "description": "Nenhuma imagem corresponde aos filtros atuais.",
+      "none": "Nenhuma imagem ainda"
     },
     "prune": {
       "previewLoadFailed": "Falha ao carregar a prévia da limpeza",

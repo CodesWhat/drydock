@@ -5,6 +5,7 @@
       "recheckFailed": "Kapsayıcılar yeniden kontrol edilemedi"
     },
     "toast": {
+      "recheckIncomplete": "Yeniden denetim şunlar için eksik kaldı: {watchers}",
       "updated": "Güncellendi: {name}",
       "updateFailed": "Güncelleme başarısız oldu: {name}",
       "updateFailedWithReason": "Güncelleme başarısız oldu: {name} — {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "{count} kapsayıcıları güncellendi",
       "batchPartialNoGroup": "{succeeded} / {total} kapsayıcı güncellendi; {failed} başarısız oldu",
       "batchFailedNoGroup": "{count} kapsayıcıları güncellenemedi",
+      "dryRunFinished": "Deneme çalıştırması tamamlandı: {name} değiştirilmedi",
+      "batchStagedNoGroup": "{count} hazırlandı ancak henüz uygulanmadı. Uygulamak için docker compose up çalıştırın",
+      "batchDryRunNoGroup": "Deneme çalıştırması tamamlandı: {count} değiştirilmedi",
       "unknownGroup": "bilinmeyen grup",
       "updateStarted": "Güncelleme başlatıldı: {name}",
       "forceUpdateStarted": "Zorla güncelleme başlatıldı: {name}",

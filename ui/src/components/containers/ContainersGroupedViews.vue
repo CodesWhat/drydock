@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useEventStreamStore } from '@/stores/eventStream';
 import { useOperationStore } from '@/stores/operations';
 import AppBadge from '../AppBadge.vue';
 import AppIconButton from '../AppIconButton.vue';
@@ -17,9 +18,10 @@ import {
   getUpdateInProgressPhaseLabelKey,
   UPDATE_IN_PROGRESS_PHASE_I18N,
 } from '../../utils/container-update';
-import { formatShortDigest } from '../../utils/digest-format';
+import { formatShortDigest, getDigestDelta } from '../../utils/digest-format';
 import { formatUptimeFromIso } from '../../utils/uptime';
 import { updateInsightColor } from '../../utils/display';
+import { toneFillColor } from '../../utils/tone-fill';
 import { useNow } from '../../composables/useNow';
 import { formatLiftCountdown } from '../../composables/useUpdateStatus';
 import { useColumnVisibility } from '../../composables/useColumnVisibility';
@@ -37,6 +39,7 @@ import ContainerDependencyRow from './ContainerDependencyRow.vue';
 import ContainerLinkActions from './ContainerLinkActions.vue';
 import ContainerPortEntry from './ContainerPortEntry.vue';
 import ContainersGroupHeader from './ContainersGroupHeader.vue';
+import BaseImageUpdateBadge from './BaseImageUpdateBadge.vue';
 import NoUpdateReasonBadge from './NoUpdateReasonBadge.vue';
 import { registryLookup } from './registry-link';
 import { enrichContainerPorts } from '../../utils/ports';
@@ -96,6 +99,9 @@ const {
   activeFilterCount,
   filterSearch,
   clearFilters,
+  error,
+  containers,
+  loading,
   updateMode: configuredUpdateMode,
 } = useContainersViewTemplateContext();
 const updateMode = computed(() => configuredUpdateMode?.value ?? 'manual');
@@ -103,13 +109,16 @@ const { adjacency, isExpanded, toggleExpanded } = useDependencyGraph();
 const { isSelected, toggle, selectAllVisible, clearVisible, selectAllState, pruneTo } =
   useContainerSelection();
 const { visibleColumns } = useColumnVisibility();
-const nowMs = useNow(
-  30_000,
-  () =>
+// useNow watches its switch synchronously. Batch the fleet scan so a burst
+// of patches only checks countdown eligibility once before the next render.
+const needsClock = ref(false);
+watchEffect(() => {
+  needsClock.value =
     visibleColumns.value.has('uptime') ||
     containerViewMode.value === 'cards' ||
-    displayContainers.value.some((c) => Boolean(getContainerListPolicyState(c).liftableAt)),
-);
+    displayContainers.value.some((c) => Boolean(getContainerListPolicyState(c).liftableAt));
+});
+const nowMs = useNow(30_000, needsClock);
 const { t, te, locale } = useI18n();
 const operationStore = useOperationStore();
 const { resolveHost } = useAgentHosts();
@@ -121,12 +130,14 @@ function getMaturityCountdownLabel(c: Container): string | undefined {
 
 function getEnrichedPorts(c: Container) {
   return enrichContainerPorts(
-    c.details?.ports ?? [],
+    // Only called once the templates have seen a non-empty `c.details.ports`.
+    c.details.ports,
     c.portLabel,
     resolveHost(c.agent, window.location.hostname),
   );
 }
 const { batches, clearBatch, getBatch, incrementSucceeded, incrementFailed } = useUpdateBatches();
+const eventStream = useEventStreamStore();
 
 const openActionsContainer = computed(() =>
   openActionsMenu.value
@@ -147,6 +158,7 @@ const openActionsContainerHasResources = computed(() => {
       container.releaseNotes ||
       container.currentReleaseNotes ||
       container.releaseLink?.trim() ||
+      container.links ||
       registryLookup(container.registry, container.registryName, container.registryUrl),
   );
 });
@@ -348,22 +360,6 @@ function getUpdateHardBlockerMessage(container: Pick<Container, 'updateEligibili
   );
 }
 
-const RECENT_FAILURE_DISPLAY_MS = 10 * 60 * 1000;
-
-function isContainerRecentlyFailed(c: {
-  lastUpdateFailureAt?: number;
-  lastUpdateFailureReason?: string;
-}): boolean {
-  if (!c.lastUpdateFailureAt || !c.lastUpdateFailureReason) {
-    return false;
-  }
-  return Date.now() - c.lastUpdateFailureAt < RECENT_FAILURE_DISPLAY_MS;
-}
-
-function recentFailureReasonText(c: { lastUpdateFailureReason?: string }): string {
-  return c.lastUpdateFailureReason ?? '';
-}
-
 function blockedUpdateTooltip(container: {
   newTag?: string | null;
   updateBouncer?: string;
@@ -481,13 +477,13 @@ function getContainerStatusIconStyle(container: DisplayContainer) {
     return { color: 'var(--dd-text-muted)' };
   }
   if (isContainerUpdating(container)) {
-    return { color: 'var(--dd-warning)' };
+    return { color: 'var(--dd-warning-text)' };
   }
   if (isContainerQueued(container)) {
     return { color: 'var(--dd-text-muted)' };
   }
   return {
-    color: container.status === 'running' ? 'var(--dd-success)' : 'var(--dd-danger)',
+    color: container.status === 'running' ? 'var(--dd-success-text)' : 'var(--dd-danger-text)',
   };
 }
 
@@ -522,12 +518,12 @@ function getContainerUpdateStateColor(container: DisplayContainer) {
     return updateKindColor(container.updateKind).text;
   }
   if (getContainerListPolicyState(container).skipped) {
-    return 'var(--dd-warning)';
+    return 'var(--dd-warning-text)';
   }
   if (container.updateInsight) {
     return updateInsightColor().text;
   }
-  return 'var(--dd-success)';
+  return 'var(--dd-success-text)';
 }
 
 function getContainerUpdateStateTooltip(container: DisplayContainer) {
@@ -614,37 +610,42 @@ function resolveGroupKeyForContainer(containerId: string): string | undefined {
 }
 
 // Subscribe to per-container terminal events to tick the live counter.
-function onUpdateApplied(event: Event) {
-  const payload = (event as CustomEvent).detail as Record<string, unknown> | undefined;
-  if (!payload) return;
-  const containerId = typeof payload.containerId === 'string' ? payload.containerId : undefined;
-  if (!containerId) return;
+// Only per-container terminal events tick the counter. batch-update-completed
+// is deliberately not subscribed: the operations store records it as a batch
+// summary and never touches these display batches, so ticking on it as well
+// would count every container twice.
+function onUpdateApplied(payload: unknown) {
+  if (!payload || typeof payload !== 'object') return;
+  const containerId = (payload as Record<string, unknown>).containerId;
+  if (typeof containerId !== 'string' || !containerId) return;
   const groupKey = resolveGroupKeyForContainer(containerId);
   if (!groupKey || !getBatch(groupKey)) return;
   incrementSucceeded(groupKey);
 }
 
-function onUpdateFailed(event: Event) {
-  const payload = (event as CustomEvent).detail as Record<string, unknown> | undefined;
-  if (!payload) return;
-  const containerId = typeof payload.containerId === 'string' ? payload.containerId : undefined;
-  if (!containerId) return;
+function onUpdateFailed(payload: unknown) {
+  if (!payload || typeof payload !== 'object') return;
+  const containerId = (payload as Record<string, unknown>).containerId;
+  if (typeof containerId !== 'string' || !containerId) return;
   const groupKey = resolveGroupKeyForContainer(containerId);
   if (!groupKey || !getBatch(groupKey)) return;
   incrementFailed(groupKey);
 }
 
-globalThis.addEventListener('dd:sse-update-applied', onUpdateApplied);
-globalThis.addEventListener('dd:sse-update-failed', onUpdateFailed);
+const unsubscribeEventStream = [
+  eventStream.subscribe('update-applied', onUpdateApplied),
+  eventStream.subscribe('update-failed', onUpdateFailed),
+];
 
-// Clean up timers and event listeners when the component is torn down.
+// Clean up timers and event subscriptions when the component is torn down.
 onScopeDispose(() => {
   for (const timer of batchClearTimers.values()) {
     clearTimeout(timer);
   }
   batchClearTimers.clear();
-  globalThis.removeEventListener('dd:sse-update-applied', onUpdateApplied);
-  globalThis.removeEventListener('dd:sse-update-failed', onUpdateFailed);
+  for (const unsubscribe of unsubscribeEventStream) {
+    unsubscribe();
+  }
 });
 </script>
 
@@ -654,6 +655,7 @@ onScopeDispose(() => {
     <template v-if="filteredContainers.length > 0">
       <!-- @vue-generic {GroupedTableRow} -->
       <DataTable
+        class="inventory-list"
         :columns="tableColumns"
         :hidden-column-keys="hiddenColumnKeys"
         storage-key="containers"
@@ -704,15 +706,17 @@ onScopeDispose(() => {
           />
         </template>
         <template v-if="containerActionsEnabled" #header-icon>
-          <input
-            ref="selectAllIconRef"
-            type="checkbox"
-            :checked="selectAllState(visibleIds) === 'all'"
-            :aria-label="t('containerComponents.selection.selectAll')"
-            data-test="container-select-all"
-            class="absolute left-1 top-1/2 -translate-y-1/2 accent-[var(--dd-secondary)]"
-            @click.stop="toggleSelectAllVisible"
-          />
+          <div class="inventory-icon">
+            <input
+              ref="selectAllIconRef"
+              type="checkbox"
+              :checked="selectAllState(visibleIds) === 'all'"
+              :aria-label="t('containerComponents.selection.selectAll')"
+              data-test="container-select-all"
+              class="size-[16px] accent-[var(--dd-secondary)]"
+              @click.stop="toggleSelectAllVisible"
+            />
+          </div>
         </template>
         <!-- Container icon (own column) -->
         <template #cell-icon="{ row: c }">
@@ -737,17 +741,20 @@ onScopeDispose(() => {
               <span>{{ isContainerQueued(c) && !isContainerUpdating(c) && !isContainerScanning(c) ? t('containerComponents.groupedViews.statusQueued') : isContainerScanning(c) && !isContainerUpdating(c) ? t('containerComponents.groupedViews.statusScanning') : getInProgressBadgeLabel(c) }}</span>
             </div>
           </div>
-          <input
-            v-if="containerActionsEnabled"
-            type="checkbox"
-            :checked="isSelected(c.id)"
-            :aria-label="t('containerComponents.selection.selectRow', { name: c.name })"
-            data-test="container-select"
-            class="absolute left-1 top-1/2 -translate-y-1/2 z-20 accent-[var(--dd-secondary)]"
-            @click.stop="toggle(c.id)"
-            @keydown.stop
-          />
-          <ContainerIcon :icon="c.icon" :size="32" />
+          <div :class="containerActionsEnabled ? 'inventory-icon' : 'flex justify-center'">
+            <input
+              v-if="containerActionsEnabled"
+              type="checkbox"
+              :checked="isSelected(c.id)"
+              :aria-label="t('containerComponents.selection.selectRow', { name: c.name })"
+              data-test="container-select"
+              class="size-[16px] z-20 accent-[var(--dd-secondary)]"
+              @click.stop="toggle(c.id)"
+              @keydown.enter.stop
+              @keydown.space.stop
+            />
+            <ContainerIcon :icon="c.icon" :size="32" />
+          </div>
           </template>
         </template>
 
@@ -808,6 +815,19 @@ onScopeDispose(() => {
                     })
                   }}
                 </AppBadge>
+                <AppBadge
+                  v-if="adjacency.ambiguousTargetsByNodeId.has(c.id)"
+                  tone="warning"
+                  size="xs"
+                  class="shrink-0"
+                  data-test="container-ambiguous-badge"
+                >
+                  {{
+                    t('containerComponents.dependencyGraph.ambiguous', {
+                      targets: adjacency.ambiguousTargetsByNodeId.get(c.id)?.join(', '),
+                    })
+                  }}
+                </AppBadge>
               </div>
               <div class="text-2xs mt-0.5 truncate dd-text-muted">{{ c.image }}</div>
           </div>
@@ -832,7 +852,7 @@ onScopeDispose(() => {
                 <span class="container-version-tag text-2xs-plus dd-text-secondary" v-tooltip.top="c.currentDigest">{{ formatShortDigest(c.currentDigest) }}</span>
               </span>
               <AppIcon name="arrow-right" :size="8" class="container-version-arrow dd-text-muted shrink-0" />
-              <CopyableTag :tag="c.newDigest" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary);" @click.stop>{{ formatShortDigest(c.newDigest) }}</CopyableTag>
+              <CopyableTag :tag="c.newDigest" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary-text);" @click.stop>{{ formatShortDigest(c.newDigest) }}</CopyableTag>
             </div>
           </div>
           <!-- #356 / #370 regression guard: non-digest-pinned containers (floating or
@@ -884,7 +904,7 @@ onScopeDispose(() => {
                 <CopyableTag
                   :tag="c.currentTag"
                   class="container-version-tag container-version-tag-target text-2xs-plus font-semibold"
-                  style="color: var(--dd-primary);"
+                  style="color: var(--dd-primary-text);"
                   :idle-tooltip="tt(`${c.currentTag} — ${formatShortDigest(c.currentDigest)} → ${formatShortDigest(c.newDigest)}`)"
                   @click.stop
                 >{{ c.currentTag }}</CopyableTag>
@@ -906,7 +926,8 @@ onScopeDispose(() => {
                 <span class="container-version-tag text-2xs-plus dd-text-secondary" v-tooltip.top="c.currentTag">{{ c.currentTag }}</span>
               </span>
               <AppIcon name="arrow-right" :size="8" class="container-version-arrow dd-text-muted shrink-0" />
-              <CopyableTag :tag="c.newTag" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary);" @click.stop>{{ c.newTag }}</CopyableTag>
+              <CopyableTag :tag="c.newTag" class="container-version-tag container-version-tag-target text-2xs-plus font-semibold" style="color: var(--dd-primary-text);" @click.stop>{{ c.newTag }}</CopyableTag>
+              <BaseImageUpdateBadge v-if="c.baseImageUpdate" />
             </div>
           </div>
           <div v-else-if="c.updateInsight" class="container-version-query">
@@ -1005,8 +1026,18 @@ onScopeDispose(() => {
               :style="{ color: getContainerUpdateStateColor(c) }"
               v-tooltip.top="tt(getContainerUpdateStateTooltip(c))"
             >
-              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerUpdateStateColor(c) }"></span>
+              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerUpdateStateColor(c)) }"></span>
               <span class="truncate">{{ getContainerUpdateStateLabel(c) }}</span>
+            </span>
+            <span
+              v-if="getDigestDelta(c)"
+              data-test="container-update-digest-delta"
+              class="inline-flex min-w-0 items-center gap-1 font-mono text-2xs dd-text-secondary"
+              v-tooltip.top="tt(`${getDigestDelta(c)!.fromFull} → ${getDigestDelta(c)!.toFull}`)"
+            >
+              <span class="truncate">{{ getDigestDelta(c)!.from }}</span>
+              <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
+              <span class="truncate">{{ getDigestDelta(c)!.to }}</span>
             </span>
             <span
               v-if="c.newTag && c.bouncer === 'blocked'"
@@ -1036,7 +1067,7 @@ onScopeDispose(() => {
                 :size="12"
                 :class="isContainerUpdating(c) || isContainerScanning(c) ? 'dd-spin' : ''"
               />
-              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerStatusColor(c) }"></span>
+              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerStatusColor(c)) }"></span>
               <span class="dd-cell-show-80">{{ getContainerStatusLabel(c) }}</span>
             </span>
           </div>
@@ -1087,6 +1118,7 @@ onScopeDispose(() => {
               :release-notes="c.releaseNotes"
               :current-release-notes="c.currentReleaseNotes"
               :release-link="c.releaseLink"
+              :links="c.links"
               :container-id="c.id"
               :from-tag="c.currentTag"
               :to-tag="c.newTag"
@@ -1126,7 +1158,7 @@ onScopeDispose(() => {
           </template>
         </template>
         <!-- Actions -->
-        <template #actions="{ row: c, cardMode }">
+        <template #actions="{ row: c }">
           <template v-if="isContainerTableRow(c)">
           <template v-if="!containerActionsEnabled">
             <div class="flex items-center justify-end gap-2">
@@ -1141,38 +1173,38 @@ onScopeDispose(() => {
           <!-- Icon-style actions (compact). In table mode each AppIconButton is `toolbar`
                size (w-8=32px) so all icons share the same fixed width and
                justify-end pins them to consistent X positions across rows,
-               while still fitting the 180px actions column. In card mode (cardMode=true)
-               they size up to `sm` (44px) touch targets — same buttons, same handlers. -->
+               while still fitting the 180px actions column. Card mode never reaches this slot:
+               the #card template below owns its own action row at the 44px `sm` target size. -->
           <template v-else-if="tableActionStyle === 'icons'">
             <div class="flex items-center justify-end gap-0.5">
-              <AppIconButton v-if="updateBtnState(c) === 'hard'" icon="lock" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-if="updateBtnState(c) === 'hard'" icon="lock" size="toolbar" variant="muted"
                       class="cursor-not-allowed opacity-50"
                       :disabled="true"
                       :tooltip="tt(updateBtnTooltip(c))" @click.stop />
-              <AppIconButton v-else-if="updateBtnState(c) === 'soft'" icon="cloud-download" :size="cardMode ? 'sm' : 'toolbar'" variant="warning"
+              <AppIconButton v-else-if="updateBtnState(c) === 'soft'" icon="cloud-download" size="toolbar" variant="warning"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(updateBtnTooltip(c))" @click.stop="confirmUpdate(c)" />
-              <AppIconButton v-else-if="updateBtnState(c) === 'ready'" icon="cloud-download" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-else-if="updateBtnState(c) === 'ready'" icon="cloud-download" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text-success hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(updateBtnTooltip(c))" @click.stop="confirmUpdate(c)" />
-              <AppIconButton v-else-if="c.status === 'running'" icon="stop" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-else-if="c.status === 'running'" icon="stop" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text-danger hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(t('containerComponents.groupedViews.stopAction'))" @click.stop="confirmStop(c)" />
-              <AppIconButton v-else icon="play" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton v-else icon="play" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text-success hover:dd-bg-hover hover:scale-110 active:scale-95'"
                       :disabled="isRowLocked(c)"
                       :tooltip="tt(t('containerComponents.groupedViews.startAction'))" @click.stop="startContainer(c)" />
-              <AppIconButton v-if="canCancelUpdate(c)" icon="x" :size="cardMode ? 'sm' : 'toolbar'" variant="danger"
+              <AppIconButton v-if="canCancelUpdate(c)" icon="x" size="toolbar" variant="danger"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow] hover:dd-bg-hover hover:scale-110 active:scale-95"
                       :tooltip="tt(t('containerComponents.groupedViews.cancelUpdateTooltip'))" @click.stop="cancelUpdate(c)" />
-              <AppIconButton icon="more" :size="cardMode ? 'sm' : 'toolbar'" variant="muted"
+              <AppIconButton icon="more" size="toolbar" variant="muted"
                       class="transition-[color,background-color,border-color,opacity,transform,box-shadow]"
                       :class="[
                         isRowLocked(c) ? 'opacity-50 cursor-not-allowed' : 'hover:dd-text hover:dd-bg-hover hover:scale-110 active:scale-95',
@@ -1256,16 +1288,22 @@ onScopeDispose(() => {
           <!-- Card header -->
           <div class="px-4 pt-4 pb-2 flex items-start justify-between">
             <div class="flex items-center gap-3 min-w-0">
-              <input
+              <label
                 v-if="containerActionsEnabled"
-                type="checkbox"
-                :checked="isSelected(c.id)"
-                :aria-label="t('containerComponents.selection.selectRow', { name: c.name })"
-                data-test="container-select"
-                class="shrink-0 accent-[var(--dd-secondary)]"
-                @click.stop="toggle(c.id)"
-                @keydown.stop
-              />
+                class="flex size-11 shrink-0 items-center justify-center -ms-4 -me-3 cursor-pointer"
+                @click.stop
+              >
+                <input
+                  type="checkbox"
+                  :checked="isSelected(c.id)"
+                  :aria-label="t('containerComponents.selection.selectRow', { name: c.name })"
+                  data-test="container-select"
+                  class="shrink-0 accent-[var(--dd-secondary)]"
+                  @click.stop="toggle(c.id)"
+                  @keydown.enter.stop
+                  @keydown.space.stop
+                />
+              </label>
               <ContainerIcon :icon="c.icon" :size="44" class="shrink-0" />
               <div class="min-w-0">
                 <div class="text-sm-plus font-semibold truncate dd-text">
@@ -1291,7 +1329,7 @@ onScopeDispose(() => {
                 :style="{ color: getContainerUpdateStateColor(c) }"
                 v-tooltip.top="tt(getContainerUpdateStateTooltip(c))"
               >
-                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerUpdateStateColor(c) }"></span>
+                <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerUpdateStateColor(c)) }"></span>
                 {{ getContainerUpdateStateLabel(c) }}
               </span>
               <span v-if="hasRegistryError(c)"
@@ -1393,6 +1431,7 @@ onScopeDispose(() => {
                       :style="{ color: updateKindColor(c.updateKind).text }" @click.stop>
                   {{ c.newTag }}
                 </CopyableTag>
+                <BaseImageUpdateBadge v-if="c.baseImageUpdate" class="ml-1" />
               </template>
               <template v-else-if="c.updateInsight">
                 <CopyableTag :tag="c.currentTag" class="text-xs font-bold dd-text truncate max-w-[120px]" @click.stop>
@@ -1417,6 +1456,16 @@ onScopeDispose(() => {
                 <!-- Registry errors surface via the card's warning glyph, not a tag-line pill. -->
                 <NoUpdateReasonBadge v-if="c.noUpdateReason" :reason="c.noUpdateReason" class="ml-1" />
               </template>
+            </div>
+            <div
+              v-if="getDigestDelta(c)"
+              data-test="container-update-digest-delta"
+              class="mt-1.5 flex min-w-0 items-center gap-1 font-mono text-2xs-plus dd-text-secondary"
+              v-tooltip.top="tt(`${getDigestDelta(c)!.fromFull} → ${getDigestDelta(c)!.toFull}`)"
+            >
+              <span class="truncate">{{ getDigestDelta(c)!.from }}</span>
+              <AppIcon name="arrow-right" :size="8" class="dd-text-muted shrink-0" />
+              <span class="truncate">{{ getDigestDelta(c)!.to }}</span>
             </div>
             <!-- Resource links live in the footer's shared icon group. Keeping release notes in
                  popover mode prevents the intermediate-release tree from inflating card height. -->
@@ -1449,6 +1498,7 @@ onScopeDispose(() => {
               :release-notes="c.releaseNotes"
               :current-release-notes="c.currentReleaseNotes"
               :release-link="c.releaseLink"
+              :links="c.links"
               :container-id="c.id"
               :from-tag="c.currentTag"
               :to-tag="c.newTag"
@@ -1460,7 +1510,7 @@ onScopeDispose(() => {
           </div>
 
           <!-- Card footer -->
-          <div class="px-4 pb-2.5 pt-1 flex items-center justify-between gap-2"
+          <div class="px-4 pb-2.5 pt-1 flex flex-wrap items-center justify-between gap-2"
                :style="{
                  backgroundColor: 'var(--dd-bg-elevated)',
                }">
@@ -1476,7 +1526,7 @@ onScopeDispose(() => {
                 :size="12"
                 :class="isContainerUpdating(c) || isContainerScanning(c) ? 'dd-spin' : ''"
               />
-              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: getContainerStatusColor(c) }"></span>
+              <span v-else class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: toneFillColor(getContainerStatusColor(c)) }"></span>
               {{ getContainerStatusLabel(c) }}
             </span>
             <span
@@ -1595,6 +1645,7 @@ onScopeDispose(() => {
               :release-notes="openActionsContainer.releaseNotes"
               :current-release-notes="openActionsContainer.currentReleaseNotes"
               :release-link="openActionsContainer.releaseLink"
+              :links="openActionsContainer.links"
               :container-id="openActionsContainer.id"
               :from-tag="openActionsContainer.currentTag"
               :to-tag="openActionsContainer.newTag"
@@ -1686,15 +1737,28 @@ onScopeDispose(() => {
       </Teleport>
 
       <!-- EMPTY STATE -->
-      <EmptyState v-if="filteredContainers.length === 0"
-                  icon="filter"
-                  :message="t('containerComponents.groupedViews.emptyState')"
+      <EmptyState v-if="filteredContainers.length === 0 && !loading && !(error && containers.length === 0)"
+                  :icon="containers.length === 0 && activeFilterCount === 0 && !filterSearch ? 'containers' : 'filter'"
+                  :message="containers.length === 0 && activeFilterCount === 0 && !filterSearch
+                    ? t('containerComponents.groupedViews.emptyStateUnfiltered')
+                    : t('containerComponents.groupedViews.emptyState')"
                   :show-clear="activeFilterCount > 0 || !!filterSearch"
                   @clear="clearFilters" />
   </div>
 </template>
 
 <style scoped>
+.inventory-list :deep([data-col-key="icon"]) {
+  padding-inline: 4px 0;
+}
+
+.inventory-icon {
+  display: grid;
+  grid-template-columns: 16px 32px;
+  align-items: center;
+  gap: 4px;
+}
+
 .container-version-query {
   container-type: inline-size;
   min-width: 0;

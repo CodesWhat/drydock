@@ -19,6 +19,7 @@ import type { ApiContainerUpdateOperation } from '../types/api';
 import type {
   ActionPolicy,
   Container,
+  ContainerLinks,
   ContainerReleaseNotes,
   ContainerSecurityDelta,
   ContainerSecuritySummary,
@@ -97,6 +98,8 @@ interface ApiContainerUpdateKind {
   semverDiff?: unknown;
   remoteValue?: unknown;
   localValue?: unknown;
+  /** Set for locally built images whose base image has an update: rebuild, don't pull. */
+  baseImage?: unknown;
 }
 
 interface ApiContainerUpdatePolicy {
@@ -112,6 +115,9 @@ interface ApiContainerDetails {
   volumes?: unknown;
   env?: unknown;
   startedAt?: unknown;
+  networks?: unknown;
+  gpuVendors?: unknown;
+  networkParent?: unknown;
 }
 
 interface ApiContainerSecuritySummary {
@@ -125,6 +131,8 @@ interface ApiContainerSecuritySummary {
 interface ApiContainerSecurityScan {
   status?: unknown;
   summary?: ApiContainerSecuritySummary | null;
+  error?: unknown;
+  lastFailure?: { failedAt?: unknown } | null;
 }
 
 interface ApiContainerUpdateBlocker {
@@ -165,6 +173,7 @@ export interface ApiContainerInput {
   watcher?: unknown;
   agent?: unknown;
   portLabel?: unknown;
+  links?: unknown;
   image?: ApiContainerImage | null;
   result?: ApiContainerResult | null;
   updateAvailable?: unknown;
@@ -199,6 +208,10 @@ export interface ApiContainerInput {
   volumes?: unknown;
   env?: unknown;
   startedAt?: unknown;
+  networks?: unknown;
+  gpuVendors?: unknown;
+  networkParent?: unknown;
+  health?: unknown;
   dependencyCount?: unknown;
   dependentCount?: unknown;
 }
@@ -271,7 +284,7 @@ function deriveLabelOwnedSources(
 }
 
 /** Derive a human-readable server/host name from watcher + agent fields. */
-function deriveServer(apiContainer: ApiContainerInput): string {
+export function deriveServer(apiContainer: ApiContainerInput): string {
   const agent = asNonEmptyString(apiContainer.agent);
   if (agent) {
     return agent;
@@ -349,7 +362,7 @@ function deriveBouncerFromScan(scan: ApiContainerSecurityScan | undefined): Boun
 function deriveSecurityScanStateFromScan(
   scan: ApiContainerSecurityScan | undefined,
 ): 'scanned' | 'not-scanned' {
-  if (!scan || scan.status === 'not-scanned') return 'not-scanned';
+  if (!scan || scan.status === 'not-scanned' || scan.status === 'error') return 'not-scanned';
   return 'scanned';
 }
 
@@ -371,6 +384,8 @@ function normalizeSecuritySummary(
 function deriveSecuritySummaryFromScan(
   scan: ApiContainerSecurityScan | undefined,
 ): ContainerSecuritySummary | undefined {
+  // A failed scan carries a zero summary, which would read as a clean image.
+  if (scan?.status === 'error') return undefined;
   return normalizeSecuritySummary(scan?.summary);
 }
 
@@ -395,6 +410,11 @@ function deriveSecuritySummary(
   apiContainer: ApiContainerInput,
 ): ContainerSecuritySummary | undefined {
   return deriveSecuritySummaryFromScan(getSecurityScan(apiContainer, 'scan'));
+}
+
+/** When a later scan failed and the earlier result was kept. */
+function deriveSecurityScanLastFailureAt(apiContainer: ApiContainerInput): string | undefined {
+  return asNonEmptyString(getSecurityScan(apiContainer, 'scan')?.lastFailure?.failedAt);
 }
 
 /** Derive `updateBouncer` (security gate verdict) from candidate-update scan data. */
@@ -515,6 +535,25 @@ function deriveReleaseLink(apiContainer: ApiContainerInput): string | undefined 
   if (!trimmed) return undefined;
   if (!/^https?:\/\//i.test(trimmed)) return undefined;
   return trimmed;
+}
+
+const CONTAINER_LINK_KEYS = ['doc', 'changelog', 'upstream'] as const;
+
+/**
+ * The doc, changelog and upstream links from the `dd.link.*` labels. The server
+ * only sends http(s) urls; each one is checked again here before it can reach an href.
+ */
+function deriveContainerLinks(apiContainer: ApiContainerInput): ContainerLinks | undefined {
+  const source = apiContainer.links;
+  if (!source || typeof source !== 'object') return undefined;
+  const links: ContainerLinks = {};
+  for (const key of CONTAINER_LINK_KEYS) {
+    const value = asNonEmptyString((source as Record<string, unknown>)[key]);
+    if (isHttpUrl(value)) {
+      links[key] = value;
+    }
+  }
+  return Object.keys(links).length > 0 ? links : undefined;
 }
 
 function deriveImageCreated(apiContainer: ApiContainerInput): string | undefined {
@@ -692,6 +731,11 @@ function deriveNoUpdateReason(apiContainer: ApiContainerInput): string | undefin
   return asNonEmptyString(apiContainer.result?.noUpdateReason);
 }
 
+/** True when a locally built image's base image has an update, so it needs a rebuild. */
+function deriveBaseImageUpdate(apiContainer: ApiContainerInput): true | undefined {
+  return apiContainer.updateKind?.baseImage === true ? true : undefined;
+}
+
 const VALID_UPDATE_INSIGHT_KINDS = new Set(['major', 'minor', 'patch']);
 
 /**
@@ -802,6 +846,10 @@ function normalizeStartedAt(value: unknown): string | undefined {
   return str;
 }
 
+function deriveHealth(value: unknown): Container['health'] {
+  return value === 'starting' || value === 'healthy' || value === 'unhealthy' ? value : undefined;
+}
+
 function deriveRuntimeDetails(
   apiContainer: ApiContainerInput,
 ): Omit<Container['details'], 'labels'> {
@@ -814,6 +862,11 @@ function deriveRuntimeDetails(
     volumes: normalizeStringArray(detailsSource.volumes),
     env: normalizeEnv(detailsSource.env),
     startedAt: normalizeStartedAt(detailsSource.startedAt),
+    networks: Array.isArray(detailsSource.networks)
+      ? normalizeStringArray(detailsSource.networks)
+      : undefined,
+    gpuVendors: [...new Set(normalizeStringArray(detailsSource.gpuVendors))],
+    networkParent: asNonEmptyString(detailsSource.networkParent),
   };
 }
 
@@ -961,6 +1014,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     id,
     identityKey: buildContainerIdentityKey(apiContainer) || id || name,
     name: displayName ?? name,
+    dockerName: name,
     image: imageName,
     icon: getEffectiveDisplayIcon(displayIcon, imageName),
     currentTag,
@@ -977,6 +1031,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     releaseNotes: deriveReleaseNotes(apiContainer),
     currentReleaseNotes: deriveCurrentReleaseNotes(apiContainer),
     releaseLink: deriveReleaseLink(apiContainer),
+    links: deriveContainerLinks(apiContainer),
     updateDetectedAt: detectedAt,
     updateMaturityTooltip: formatUpdateAge(updateAgeMs, !!apiContainer.updateAvailable, t),
     updateEligibility: deriveUpdateEligibility(apiContainer),
@@ -984,6 +1039,7 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     updatePolicyState,
     suppressedUpdateTag: deriveSuppressedUpdateTag(apiContainer, updatePolicyState),
     status: apiContainer.status === 'running' ? 'running' : 'stopped',
+    health: deriveHealth(apiContainer.health),
     registry: deriveRegistry(apiContainer),
     registryName: deriveRegistryName(apiContainer),
     registryUrl: deriveRegistryUrl(apiContainer),
@@ -991,18 +1047,24 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
     registryError: deriveRegistryError(apiContainer),
     registryErrorKind: deriveRegistryErrorKind(apiContainer),
     noUpdateReason: deriveNoUpdateReason(apiContainer),
+    baseImageUpdate: deriveBaseImageUpdate(apiContainer),
     updateInsight: deriveUpdateInsight(apiContainer),
     updateCandidates: deriveUpdateCandidates(apiContainer),
     bouncer: deriveBouncer(apiContainer),
     securityScanState: deriveSecurityScanState(apiContainer),
     securitySummary: currentSummary,
+    securityScanLastFailureAt: deriveSecurityScanLastFailureAt(apiContainer),
     updateBouncer: deriveUpdateBouncer(apiContainer),
     updateSecurityScanState: deriveUpdateSecurityScanState(apiContainer),
     updateSecuritySummary: updateSummary,
-    securityDelta: computeSecurityDelta(currentSummary, updateSummary),
+    // A partly failed update scan undercounts, so it can't show that anything was fixed.
+    securityDelta: getSecurityScan(apiContainer, 'updateScan')?.error
+      ? undefined
+      : computeSecurityDelta(currentSummary, updateSummary),
     softwareVersion: asNonEmptyString(apiContainer.image?.softwareVersion),
     imageCreated: deriveImageCreated(apiContainer),
     server: deriveServer(apiContainer),
+    watcher: asNonEmptyString(apiContainer.watcher),
     agent: asNonEmptyString(apiContainer.agent),
     labels: { ...apiContainer.labels },
     portLabel: asNonEmptyString(apiContainer.portLabel),
@@ -1022,6 +1084,9 @@ export function mapApiContainer(apiContainer: ApiContainerInput, t?: TranslateFn
       env: runtimeDetails.env,
       labels: deriveLabels(apiContainer),
       startedAt: runtimeDetails.startedAt,
+      networks: runtimeDetails.networks,
+      gpuVendors: runtimeDetails.gpuVendors,
+      networkParent: runtimeDetails.networkParent,
     },
   };
 }

@@ -18,6 +18,7 @@ const detailPanelStub = defineComponent({
 
 const selectedImage = {
   image: 'ghcr.io/acme/web:1.0.0',
+  label: 'ghcr.io/acme/web:1.0.0',
   critical: 1,
   high: 2,
   medium: 3,
@@ -140,6 +141,15 @@ describe('SecurityDetailPanel', () => {
     expect(wrapper.find('pre').text()).toContain('"bomFormat": "CycloneDX"');
   });
 
+  it('renders the package and version without an empty details section for a sparse row', () => {
+    const row = { ...vulnerabilities[1], title: '', target: '', safePrimaryUrl: null };
+    const wrapper = factory({ selectedImageVulns: [row], selectedImageVulnsWithSafeUrl: [row] });
+    expect(wrapper.text()).toContain(row.package);
+    expect(wrapper.text()).toContain(row.version);
+    expect(wrapper.text()).not.toContain('zlib issue');
+    expect(wrapper.text()).not.toContain('usr/lib/libz.so');
+  });
+
   it('renders CVE rows with fix state, target, and only safe reference links', () => {
     const wrapper = factory();
 
@@ -162,11 +172,31 @@ describe('SecurityDetailPanel', () => {
     expect(wrapper.find('a[href="javascript:alert(1)"]').exists()).toBe(false);
   });
 
+  it('shows a KEV badge on flagged findings only, and the KEV count in the header', () => {
+    const wrapper = factory({
+      selectedImage: { ...selectedImage, kev: 1 },
+      selectedImageVulnsWithSafeUrl: [{ ...vulnerabilities[0], kev: true }, vulnerabilities[1]],
+    });
+
+    const badges = wrapper.findAll('[data-test="security-vuln-kev-badge"]');
+    expect(badges).toHaveLength(1);
+    expect(badges[0].text()).toBe('KEV');
+    expect(badges[0].element.closest('div.px-4')?.textContent).toContain('CVE-2026-1111');
+    expect(wrapper.get('[data-test="security-detail-kev-count"]').text()).toBe('1 KEV');
+  });
+
+  it('shows no KEV badge or count when nothing is flagged', () => {
+    const wrapper = factory();
+
+    expect(wrapper.find('[data-test="security-vuln-kev-badge"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="security-detail-kev-count"]').exists()).toBe(false);
+  });
+
   it('emits SBOM and vulnerability export actions from the detail controls', async () => {
     const wrapper = factory();
     const buttons = wrapper.findAll('button');
 
-    await buttons.find((button) => button.text().trim() === 'Download Report')?.trigger('click');
+    await buttons.find((button) => button.text().trim() === 'Download report')?.trigger('click');
     await buttons.find((button) => button.text().trim() === 'Download')?.trigger('click');
 
     expect(wrapper.emitted('downloadVulnReport')).toHaveLength(1);

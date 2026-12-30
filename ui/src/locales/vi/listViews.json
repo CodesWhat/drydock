@@ -20,6 +20,7 @@
       "nextPage": "Trang tiếp"
     },
     "emptyFiltered": "Không có mục kiểm tra nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có mục kiểm tra nào",
     "systemActor": "Hệ thống",
     "exportError": "Không thể xuất nhật ký kiểm tra",
     "export": {
@@ -54,6 +55,7 @@
       "info": "Thông tin"
     },
     "actions": {
+      "gpu-threshold": "Ngưỡng GPU",
       "webhook-watch": "Kiểm tra qua webhook",
       "webhook-watch-container": "Kiểm tra container qua webhook",
       "webhook-update": "Cập nhật qua webhook",
@@ -70,6 +72,8 @@
       "container-exited": "Container đã thoát",
       "container-oom-killed": "Container bị hủy do hết bộ nhớ",
       "container-restart-loop": "Container lặp khởi động lại",
+      "autoheal-restart": "Khởi động lại tự phục hồi",
+      "autoheal-gave-up": "Tự phục hồi đã bỏ cuộc",
       "env-reveal": "Đã hiển thị biến môi trường",
       "debug-dump": "Đã tải dữ liệu gỡ lỗi",
       "config-read": "Đã đọc cấu hình",
@@ -113,6 +117,7 @@
       "update-available": "Có bản cập nhật",
       "update-applied": "Đã áp dụng cập nhật",
       "update-applied-dryrun": "Đã xem trước cập nhật (Dry Run)",
+      "update-staged": "Đã chuẩn bị cập nhật",
       "update-failed": "Cập nhật thất bại",
       "auto-update-blocked": "Tự động cập nhật bị chặn",
       "security-fast-lane": "Làn nhanh bảo mật",
@@ -130,6 +135,9 @@
       "security-alert": "Cảnh báo bảo mật",
       "maturity-cleared": "Đã hết thời gian chờ",
       "image-prune": "Dọn dẹp Image",
+      "image-build": "Build Image",
+      "image-build-cancel": "Hủy Build Image",
+      "image-push": "Đẩy Image",
       "cleanup": "Dọn dẹp",
       "notification-silence-set": "Đã tắt tiếng thông báo",
       "notification-silence-cleared": "Đã bật lại tiếng thông báo",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "Đã tạo mã đăng ký agent",
       "agent-enroll-code-revoked": "Đã thu hồi mã đăng ký agent",
@@ -204,6 +215,10 @@
         "name": "Container lặp khởi động lại",
         "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
       },
+      "gpu-threshold": {
+        "name": "Ngưỡng GPU",
+        "description": "Khi GPU vượt giới hạn trong một thời gian, quá trình giám sát dừng hoặc khi trạng thái trở lại bình thường"
+      },
       "auth-abuse": {
         "name": "Đăng nhập thất bại lặp lại",
         "description": "Khi các lần đăng nhập thất bại khóa một tài khoản hoặc một địa chỉ nguồn"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "Cập nhật đang chờ phê duyệt",
         "description": "Khi một bản cập nhật ở chế độ thủ công vào hàng đợi phê duyệt"
+      },
+      "autoheal-gave-up": {
+        "name": "Tự phục hồi đã bỏ cuộc",
+        "description": "Khi tính năng tự phục hồi ngừng khởi động lại một container vẫn không khỏe"
+      },
+      "container-rolled-back": {
+        "name": "Container đã khôi phục",
+        "description": "Khi kiểm tra sức khỏe thất bại và container được khôi phục về phiên bản trước đó"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "Bật/tắt quy tắc thông báo",
     "emptyFiltered": "Không có quy tắc thông báo nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có quy tắc thông báo nào được cấu hình",
     "detail": {
       "ruleStatusLabel": "Trạng thái quy tắc",
       "ruleStatusAriaLabel": "Trạng thái quy tắc",
@@ -321,6 +345,11 @@
       "new": "{count} mới",
       "both": "{fixed} đã vá, {new} mới"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "Cập nhật vá {count} lỗ hổng",
       "fixedMultiple": "Cập nhật vá {count} lỗ hổng",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "Lọc theo tên hoặc loại...",
     "clear": "Xóa",
     "emptyFiltered": "Không có registry nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có registry nào được cấu hình",
     "columns": {
       "registry": "Registry",
       "type": "Loại",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "Lọc theo tên hoặc địa chỉ...",
     "clear": "Xóa",
     "emptyFiltered": "Không có máy chủ nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có máy chủ nào được cấu hình",
     "justNow": "Vừa xong",
     "never": "Chưa bao giờ",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "Lọc theo tên...",
     "clear": "Xóa",
     "emptyFiltered": "Không có trigger nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có trigger nào được cấu hình",
     "testContainerName": "Container thử nghiệm",
     "columns": {
       "trigger": "Trigger",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "Lọc theo tên...",
     "clear": "Xóa",
     "emptyFiltered": "Không có watcher nào khớp với bộ lọc của bạn",
+    "emptyUnfiltered": "Chưa có watcher nào được cấu hình",
     "columns": {
       "watcher": "Watcher",
       "status": "Trạng thái",

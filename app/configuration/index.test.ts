@@ -593,7 +593,10 @@ test('getServerConfiguration should return configured api (new vars)', async () 
     feature: {
       delete: true,
       containeractions: true,
+      imagebuilds: false,
     },
+    frameancestors: [],
+    imagebuilds: { timeout: 60, history: 100 },
     metrics: {},
     port: 4000,
     session: {},
@@ -615,7 +618,10 @@ test('getServerConfiguration should allow disabling metrics auth', async () => {
     feature: {
       delete: true,
       containeractions: true,
+      imagebuilds: false,
     },
+    frameancestors: [],
+    imagebuilds: { timeout: 60, history: 100 },
     metrics: {
       auth: false,
       token: '',
@@ -1446,6 +1452,9 @@ describe('getSecurityConfiguration', () => {
     ['a non-string entry', '[42]', 'DD_SECURITY_GRYPE_ARGS'],
     ['an empty entry', '["  "]', 'DD_SECURITY_SYFT_ARGS'],
     ['a NUL byte', '["bad\\u0000arg"]', 'DD_SECURITY_SYFT_ARGS'],
+    ['one non-string entry after a valid one', '["--ok", 42]', 'DD_SECURITY_TRIVY_ARGS'],
+    ['one empty entry after a valid one', '["--ok", " "]', 'DD_SECURITY_GRYPE_ARGS'],
+    ['one NUL byte entry after a valid one', '["--ok", "bad\\u0000arg"]', 'DD_SECURITY_SYFT_ARGS'],
   ])('should reject %s in provider extra arguments', (_label, value, key) => {
     configuration.ddEnvVars[key] = value;
 
@@ -1970,6 +1979,15 @@ describe('getAuthenticationConfigurations TOTP key ring vars', () => {
     delete configuration.ddEnvVars.DD_AUTH_TOTP_KEYRING;
     delete configuration.ddEnvVars.DD_AUTH_TOTP_ACTIVE_KEY_ID;
     delete configuration.ddEnvVars.DD_AUTH_BASIC_JOHN_USER;
+  });
+
+  test('does not discover a provider from the anonymous access alias', () => {
+    configuration.ddEnvVars.DD_AUTH_ANONYMOUS_CONFIRM = 'true';
+    try {
+      expect(configuration.getAuthenticationConfigurations()).toStrictEqual({});
+    } finally {
+      delete configuration.ddEnvVars.DD_AUTH_ANONYMOUS_CONFIRM;
+    }
   });
 
   test('does not discover a totp provider from the key ring variables', () => {
@@ -2522,6 +2540,20 @@ describe('getServerConfiguration – schema boundary values', () => {
     expect(config.feature.delete).toBe(true);
   });
 
+  test('should read the image build settings', () => {
+    configuration.ddEnvVars.DD_SERVER_FEATURE_IMAGEBUILDS = 'true';
+    configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_TIMEOUT = '5';
+    configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_HISTORY = '7';
+
+    const config = configuration.getServerConfiguration();
+
+    expect(config.feature.imagebuilds).toBe(true);
+    expect(config.imagebuilds).toStrictEqual({ timeout: 5, history: 7 });
+    delete configuration.ddEnvVars.DD_SERVER_FEATURE_IMAGEBUILDS;
+    delete configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_TIMEOUT;
+    delete configuration.ddEnvVars.DD_SERVER_IMAGEBUILDS_HISTORY;
+  });
+
   test('should default feature.containeractions to true', () => {
     // Kills 408:49 [BooleanLiteral]
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_CONTAINERACTIONS;
@@ -2538,6 +2570,73 @@ describe('getServerConfiguration – schema boundary values', () => {
     const config2 = configuration.getServerConfiguration();
     expect((config2.cookie as { samesite: string }).samesite).toBe('lax');
     delete configuration.ddEnvVars.DD_SERVER_COOKIE_SAMESITE;
+  });
+
+  describe('DD_SERVER_FRAMEANCESTORS', () => {
+    afterEach(() => {
+      delete configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS;
+    });
+
+    test('defaults to an empty list when unset or blank', () => {
+      delete configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS;
+      expect(configuration.getServerConfiguration().frameancestors).toEqual([]);
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = '  ';
+      expect(configuration.getServerConfiguration().frameancestors).toEqual([]);
+    });
+
+    test.each([
+      ['https://ha.example.com', ['https://ha.example.com']],
+      ['http://homeassistant.local:8123', ['http://homeassistant.local:8123']],
+      ['https://*.example.com', ['https://*.example.com']],
+      ['https://*.example.com:8443', ['https://*.example.com:8443']],
+      ['http://192.168.1.10:3000', ['http://192.168.1.10:3000']],
+      ['http://[::1]:8123', ['http://[::1]:8123']],
+      [
+        ' https://a.example.com , HTTPS://B.example.com ',
+        ['https://a.example.com', 'https://b.example.com'],
+      ],
+      ['https://a.example.com,https://a.example.com', ['https://a.example.com']],
+    ])('accepts %j', (value, expected) => {
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = value;
+      expect(configuration.getServerConfiguration().frameancestors).toEqual(expected);
+    });
+
+    test.each([
+      ['*', '"*"'],
+      ["'none'", '"\'none\'"'],
+      ["'self'", '"\'self\'"'],
+      ['ftp://example.com', '"ftp://example.com"'],
+      ['example.com', '"example.com"'],
+      ['https://', '"https://"'],
+      ['https://example.com/path', '"https://example.com/path"'],
+      ['https://example.com/', '"https://example.com/"'],
+      ['https://example.com?x=1', '"https://example.com?x=1"'],
+      ['https://example.com#frag', '"https://example.com#frag"'],
+      ['https://*', '"https://*"'],
+      ['https://*.', '"https://*."'],
+      ['https://exa*mple.com', '"https://exa*mple.com"'],
+      ['https://example.com:', '"https://example.com:"'],
+      ['https://user@example.com', '"https://user@example.com"'],
+      ['https://ok.example.com, *', '"*"'],
+    ])('rejects %j naming the bad entry', (value, named) => {
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = value;
+      expect(() => configuration.getServerConfiguration()).toThrow(
+        new RegExp(
+          `DD_SERVER_FRAMEANCESTORS entry ${named.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')}`,
+        ),
+      );
+    });
+
+    test.each([
+      'https://a.example.com,',
+      ',https://a.example.com',
+      'https://a.example.com,,https://b.example.com',
+    ])('rejects an empty entry in %j', (value) => {
+      configuration.ddEnvVars.DD_SERVER_FRAMEANCESTORS = value;
+      expect(() => configuration.getServerConfiguration()).toThrow(
+        'DD_SERVER_FRAMEANCESTORS contains an empty entry',
+      );
+    });
   });
 
   test('cookie samesite value is trimmed before validation', () => {
@@ -2642,7 +2741,11 @@ describe('getServerConfiguration – schema boundary values', () => {
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_DELETE;
     delete configuration.ddEnvVars.DD_SERVER_FEATURE_CONTAINERACTIONS;
     const config = configuration.getServerConfiguration();
-    expect(config.feature).toStrictEqual({ delete: true, containeractions: true });
+    expect(config.feature).toStrictEqual({
+      delete: true,
+      containeractions: true,
+      imagebuilds: false,
+    });
   });
 });
 
@@ -4032,7 +4135,7 @@ describe('drydock.yml loading', () => {
   });
 });
 
-// The file layer only reaches ddEnvVars/get() consumers. These 19 files read
+// The file layer only reaches ddEnvVars/get() consumers. These 20 files read
 // process.env.DD_* directly and are not covered by drydock.yml in v1.8.
 // Shared between the enumeration test below and the UNSUPPORTED_FILE_KEYS
 // recompute test after it, so the two can't drift into disagreement about
@@ -4057,6 +4160,7 @@ const DIRECT_ENV_READER_FILES = [
   'updates/post-start-liveness.ts',
   'updates/recovery.ts',
   'updates/update-locks.ts',
+  'volumes/browser.ts',
 ].sort();
 
 // ── Slice 1b: ${NAME} interpolation (spec-7.1-config-file.md, decision D1) ──
@@ -4377,7 +4481,7 @@ describe('applyConfigurationReload', () => {
 });
 
 describe('direct process.env.DD_ readers (spec-7.1-config-file.md section 1.2)', () => {
-  // This test enumerates the 19 files so a new direct reader shows up as a
+  // This test enumerates the 20 files so a new direct reader shows up as a
   // failing assertion instead of a silent coverage gap.
   const DIRECT_ENV_PATTERN = /process\.env(?:\.DD_|\[['"]DD_)/;
   const SKIPPED_DIRECTORY_NAMES = new Set(['node_modules', 'dist', 'coverage']);
@@ -4398,7 +4502,7 @@ describe('direct process.env.DD_ readers (spec-7.1-config-file.md section 1.2)',
     return results;
   }
 
-  test('is exactly these 19 files, verified against the tree rather than trusted', () => {
+  test('is exactly these 20 files, verified against the tree rather than trusted', () => {
     const appRoot = path.resolve(TEST_DIRECTORY, '..');
     const actual = listProductionTsFiles(appRoot)
       .filter((filePath) => DIRECT_ENV_PATTERN.test(fs.readFileSync(filePath, 'utf-8')))
@@ -4411,7 +4515,7 @@ describe('direct process.env.DD_ readers (spec-7.1-config-file.md section 1.2)',
 
 describe('UNSUPPORTED_FILE_KEYS (spec-7.1-config-file.md section 1.2)', () => {
   // Every DD_* variable actually read via process.env(.DD_ / ['DD_...']) in
-  // the 19 direct-reader files above, minus DD_SELF_UPDATE_*: every one of
+  // the 20 direct-reader files above, minus DD_SELF_UPDATE_*: every one of
   // those is a handoff value the app writes itself as environment for a
   // helper container it spawns (SelfUpdateTransitionShared.ts and
   // self-update-controller.ts's own `-e` argument lists), never something an
@@ -4480,6 +4584,17 @@ describe('getRegistryWebhookAuthConfiguration', () => {
     expect(auth.harbor).toStrictEqual({
       modes: ['bearer', 'hmac'],
       staticSecret: 'harbor-only-secret-1',
+    });
+  });
+
+  test('the distribution provider takes its own modes and secret', () => {
+    configuration.ddEnvVars.DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_MODES = 'bearer';
+    configuration.ddEnvVars.DD_SERVER_WEBHOOK_REGISTRIES_DISTRIBUTION_SECRET =
+      'dist-only-secret-01';
+    const auth = configuration.getRegistryWebhookAuthConfiguration();
+    expect(auth.distribution).toStrictEqual({
+      modes: ['bearer'],
+      staticSecret: 'dist-only-secret-01',
     });
   });
 

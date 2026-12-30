@@ -5,6 +5,7 @@
       "recheckFailed": "Не удалось повторно проверить контейнеры"
     },
     "toast": {
+      "recheckIncomplete": "Повторная проверка выполнена не полностью: {watchers}",
       "updated": "Обновлено: {name}",
       "updateFailed": "Ошибка обновления: {name}",
       "updateFailedWithReason": "Ошибка обновления: {name} — {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "Обновлено контейнеров: {count}",
       "batchPartialNoGroup": "Обновлено {succeeded} из {total} контейнеров; ошибок: {failed}",
       "batchFailedNoGroup": "Не удалось обновить {count} контейнеров",
+      "dryRunFinished": "Пробный запуск завершён: {name} не заменён",
+      "batchStagedNoGroup": "Подготовлено, но ещё не применено: {count}. Выполните docker compose up, чтобы применить",
+      "batchDryRunNoGroup": "Пробный запуск завершён, не заменено: {count}",
       "unknownGroup": "неизвестная группа",
       "updateStarted": "Обновление запущено: {name}",
       "forceUpdateStarted": "Принудительное обновление запущено: {name}",

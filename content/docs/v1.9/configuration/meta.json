@@ -1,0 +1,27 @@
+{
+  "title": "Configuration",
+  "pages": [
+    "index",
+    "actions",
+    "agents",
+    "dashboard",
+    "authentications",
+    "cleanup",
+    "config-file",
+    "dns",
+    "groups",
+    "hooks",
+    "logs",
+    "registries",
+    "rollback",
+    "security",
+    "self-update",
+    "server",
+    "storage",
+    "timezone",
+    "triggers",
+    "ui",
+    "watchers",
+    "webhooks"
+  ]
+}

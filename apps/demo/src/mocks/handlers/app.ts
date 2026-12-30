@@ -1,10 +1,12 @@
 import { HttpResponse, http } from 'msw';
+import { demoApi } from '../data/openapi';
 
 export const appHandlers = [
+  http.get('/api/v1/openapi.json', () => HttpResponse.json(demoApi)),
   http.get('/api/v1/app', () =>
     HttpResponse.json({
       name: 'Drydock',
-      version: '1.9.0-rc.15',
+      version: '1.10.0-rc.1',
       description: 'Docker container update manager',
       repository: 'https://github.com/CodesWhat/drydock',
       documentation: 'https://getdrydock.com/docs',
@@ -16,7 +18,7 @@ export const appHandlers = [
     return HttpResponse.json(
       {
         generatedAt: new Date().toISOString(),
-        server: { version: '1.9.0-rc.15', mode: 'demo' },
+        server: { version: '1.10.0-rc.1', mode: 'demo' },
         summary: {
           containers: 25,
           watchers: 2,

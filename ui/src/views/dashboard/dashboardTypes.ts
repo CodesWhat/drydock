@@ -8,6 +8,7 @@ export const DASHBOARD_WIDGET_IDS = [
   'stat-registries',
   'stat-approvals',
   'recent-updates',
+  'gpu',
   'security-overview',
   'resource-usage',
   'host-status',
@@ -16,6 +17,7 @@ export const DASHBOARD_WIDGET_IDS = [
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
+  'operations-history',
 ] as const;
 
 export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
@@ -25,7 +27,6 @@ export type DashboardWidgetId = (typeof DASHBOARD_WIDGET_IDS)[number];
  * so users with a saved layout see no change until they tick them.
  */
 export const DASHBOARD_DEFAULT_HIDDEN_WIDGET_IDS = [
-  'stat-images',
   'stat-triggers',
   'stat-watchers',
   'recent-activity',
@@ -78,6 +79,13 @@ export const DASHBOARD_WIDGET_META: DashboardWidgetMeta[] = [
   {
     id: 'recent-updates',
     labelKey: 'dashboardView.recentUpdates.title',
+    category: 'widget',
+    canStretch: true,
+    defaultSpan: 2,
+  },
+  {
+    id: 'gpu',
+    labelKey: 'gpuView.title',
     category: 'widget',
     canStretch: true,
     defaultSpan: 2,
@@ -138,6 +146,13 @@ export const DASHBOARD_WIDGET_META: DashboardWidgetMeta[] = [
     canStretch: true,
     defaultSpan: 2,
   },
+  {
+    id: 'operations-history',
+    labelKey: 'dashboardView.operationsHistory.title',
+    category: 'widget',
+    canStretch: true,
+    defaultSpan: 2,
+  },
 ];
 
 export interface WidgetOrderItem {
@@ -181,6 +196,9 @@ export interface DashboardStatCard {
   colorMuted: string;
   route?: RouteLocationRaw;
   detail?: string;
+  /** Wording for cards too narrow for the full label. */
+  shortLabel?: string;
+  expanded?: string[];
 }
 
 export interface DashboardVulnerabilityRow {
@@ -240,11 +258,20 @@ export interface DashboardServerRow {
 
 export type UpdateKind = NonNullable<Container['updateKind']>;
 
+/** Badge tones for the update size labels. */
+export const UPDATE_KIND_TEXT_COLORS: Record<UpdateKind, string> = {
+  major: 'var(--dd-danger-badge)',
+  minor: 'var(--dd-warning-badge)',
+  patch: 'var(--dd-primary-badge)',
+  digest: 'var(--dd-neutral-badge)',
+};
+
 export interface UpdateBreakdownBucket {
   kind: UpdateKind;
   label: string;
   color: string;
   colorMuted: string;
   icon: string;
+  names?: string[];
   count: number;
 }

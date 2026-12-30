@@ -958,12 +958,11 @@ describe('aggregate sensors', () => {
 
   test('update status sensors report true while updates are pending', async () => {
     const { hass, client } = makeHass();
-    vi.spyOn(containerStore, 'getContainerCount').mockImplementation(((query: any) => {
-      if (query?.watcher) {
-        return query.updateAvailable ? 1 : 3;
-      }
-      return query?.updateAvailable ? 2 : 5;
-    }) as any);
+    const row = (updateAvailable: boolean) => ({ id: 'x', watcher: 'local', updateAvailable });
+    vi.spyOn(containerStore, 'getContainersRaw').mockImplementation(((query: any) =>
+      query?.watcher
+        ? [row(true), row(false), row(false)]
+        : [row(true), row(true), row(false), row(false), row(false)]) as any);
 
     await hass.updateContainerSensors(container);
 

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { createPullStream } from '../../../test/pull-stream.js';
 import { getRequestedOperationId } from '../docker/update-runtime-context.js';
 // ---------------------------------------------------------------------------
 // Factory helpers to eliminate repeated object literals
@@ -133,6 +134,8 @@ export function makeDockerContainerHandle({
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
     wait: vi.fn().mockResolvedValue(undefined),
+    rename: vi.fn().mockResolvedValue(undefined),
+    start: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -231,6 +234,9 @@ export function setupDockercomposeTestContext({
   };
 
   const trigger = new DockercomposeCtor();
+  trigger.postStartLivenessGraceMs = 0;
+  // A restore waits for the old container to settle before judging it.
+  trigger.containerUpdateExecutor.sleep = vi.fn().mockResolvedValue(undefined);
   trigger.log = mockLog;
   trigger.resetHostToContainerBindMountCache();
   trigger.configuration = {
@@ -242,21 +248,19 @@ export function setupDockercomposeTestContext({
   const mockDockerApi = {
     modem: {
       socketPath: '/var/run/docker.sock',
-      followProgress: vi.fn((_stream, onDone, onProgress) => {
-        onProgress?.({
-          status: 'Pulling fs layer',
-          id: 'layer-1',
-          progressDetail: { current: 1, total: 1 },
-        });
-        onDone?.(null, [{ status: 'Pull complete', id: 'layer-1' }]);
-      }),
     },
-    pull: vi.fn().mockResolvedValue({}),
+    pull: vi.fn(async () =>
+      createPullStream(
+        { status: 'Pulling fs layer', id: 'layer-1', progressDetail: { current: 1, total: 1 } },
+        { status: 'Pull complete', id: 'layer-1' },
+      ),
+    ),
     createContainer: vi.fn().mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
       inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
     }),
     getContainer: vi.fn().mockReturnValue(makeDockerContainerHandle()),
+    listContainers: vi.fn().mockResolvedValue([]),
     getNetwork: vi.fn().mockReturnValue({
       connect: vi.fn().mockResolvedValue(undefined),
     }),

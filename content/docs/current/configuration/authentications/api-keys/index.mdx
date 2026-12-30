@@ -9,7 +9,7 @@ A scoped API key authenticates a single request. It carries only the permissions
 
 Use one wherever you'd otherwise put a password in a script: a CI job that watches for updates, a status card that reads container state, a webhook receiver that triggers an update.
 
-<Callout type="info">Keys are managed from **Settings → API Keys** in the dashboard, or through the [API Keys API](/docs/api/api-keys). There is no environment variable that creates a key — the first one is minted by a logged-in human.</Callout>
+<Callout type="info">Keys are managed from **Settings → API keys** in the dashboard, or through the [API Keys API](/docs/api/api-keys). There is no environment variable that creates a key, so the first one is minted by a logged-in human.</Callout>
 
 ## Using a key
 
@@ -35,7 +35,7 @@ wud_api:
   auth: "Bearer ddk_a1b2c3d4e5f6_<secret>"
 ```
 
-A key travels in a header rather than a cookie, so it completes cross-origin where a session cookie never could. Scope it to `read` and `containers:watch` — enough to list containers and refresh them, and nothing else.
+A key travels in a header rather than a cookie, so it completes cross-origin where a session cookie never could. Scope it to `read` and `containers:watch`. That's enough to list containers and refresh them, and nothing else.
 
 ### Homepage
 
@@ -61,7 +61,7 @@ The `customapi` widget works on any version and sends the header itself:
       headers:
         Authorization: Bearer ddk_a1b2c3d4e5f6_<secret>
       mappings:
-        - field: updateAvailable
+        - field: containers.updatesAvailable
           label: Updates
 ```
 
@@ -71,7 +71,7 @@ A key holds one or more scopes. Every route is reachable at exactly one declared
 
 | Scope | Grants |
 | --- | --- |
-| `read` | Read every GET route — containers, logs, registries, stats, audit. A stored SBOM is readable; generating a missing one needs `containers:watch` |
+| `read` | Read every GET route, including containers, logs, registries, stats and audit. A stored SBOM is readable; generating a missing one needs `containers:watch` |
 | `containers:watch` | Trigger a watch or a scan, preview an update, and generate an SBOM that isn't stored yet |
 | `containers:update` | Update, roll back, cancel operations, and approve, reject or defer a queued update |
 | `containers:control` | Start, stop and restart a container |
@@ -97,6 +97,34 @@ The check runs before the container and agent lookups, so an unauthorized caller
 
 `/metrics` sits outside `/api/v1`, but a key still needs `read` to scrape it. It exposes the same container and image inventory `GET /api/v1/containers` does, so a key that can't read the API can't read it out of Prometheus either. Setting `DD_SERVER_METRICS_TOKEN` keeps its own bearer as the only way in and API keys don't apply; leave it unset and the endpoint accepts a session or a `read` key.
 
+## Restricting a key to agents, watchers or groups
+
+A scope says what a key can do. A restriction says which containers it can do it to. Add `restrictions` when you create a key and it's limited to the containers that match, enforced on the server:
+
+```bash
+curl -X POST http://drydock:3000/api/v1/api-keys \
+  -H "Content-Type: application/json" \
+  -d '{"name":"edge-a deploys","scopes":["read","containers:update"],"restrictions":{"agents":["edge-a"],"groups":["media","infra"]}}'
+```
+
+| Restriction | Matches |
+| --- | --- |
+| `agents` | The agent that owns the container. The controller's own containers, the ones no agent owns, are the reserved name `@controller`. An agent named `local` is just an agent, and isn't the controller. Drydock skips a configured agent named `@controller` at startup |
+| `watchers` | The container's watcher name |
+| `groups` | The container's group: `dd.group`, then the compose project, then the swarm stack namespace, the same value the groups view uses |
+
+A container is in scope when it matches every restriction the key has (AND), and within one list any value will do (OR). Matching is exact, with no case folding. A key with no `restrictions` is unrestricted, and so is every key created before this existed. A restriction that's present has to list at least one value, up to 64 values of up to 128 characters each, so a typo can't leave a key that quietly matches nothing.
+
+A restricted key sees and acts on in-scope containers only:
+
+- `GET /api/v1/containers` returns just those, and `total` and the paging describe the filtered list, so they don't reveal how many containers exist.
+- Every route that takes a container id, such as detail, logs, stats, vulnerabilities, SBOM, triggers, update policy, scan, start, stop, restart and update, answers `404 Container not found` for a container outside the restrictions. That's the same answer an id that doesn't exist gets, so a key can't probe for containers it can't see.
+- `POST /api/v1/containers/update` takes a list of ids. Each id outside the restrictions comes back in `rejected` as `Container not found`, exactly like an unknown id, and the rest are updated.
+
+Every other route is denied. A restricted key gets `403` (counted and audited as an authorization denial) on the event stream, fleet summaries and stats, the container security overview, bulk watch and scan, backups, label overrides, previews, groups, agents, watchers, registries, triggers, notifications, approvals, settings, audit, the config file, and listing or revoking API keys. The scopes still apply inside the restrictions, so a restricted key without `containers:control` can't restart even its own containers.
+
+A restricted key can create keys, but only ones at least as restricted as itself. Each restriction it has must be on the new key, listing only values it lists. A new key that drops one, adds a value or has no restrictions at all is refused with `403`. It can add restrictions it doesn't have, which only narrows the child.
+
 ## Expiry
 
 A key can carry an expiry. After it passes, the key stops authenticating; it isn't deleted, and it shows in the list as **Expired** so you can see what broke.
@@ -109,14 +137,14 @@ Revoking a key also revokes every key it created, and every key those created, a
 
 Authentication checks the whole chain too, not just the key presented. A key stops working the moment anything above it is revoked or expired, so a cascade that was interrupted part-way through can't leave a live key under a dead one.
 
-That's what makes a leaked automation key recoverable in one call. It also means a key minted by a human session — which has no parent — is never taken out by someone else's revocation.
+That's what makes a leaked automation key recoverable in one call. It also means a key minted by a human session, which has no parent, is never taken out by someone else's revocation.
 
 Open streams go with it. A `/api/v1/events/ui` connection or a container or fleet stats stream (`/api/v1/containers/{id}/stats/stream`, `/api/v1/stats/summary/stream`) authenticates once and then stays open, so revoking a key closes every stream it or any of its children had running. An expired key's event stream is closed at the next send rather than delivered to, and a stats stream is closed within about 15 seconds of the key expiring. A stream can't outlive the credential that opened it.
 
 Two refusals go with it:
 
 - A key can't revoke **itself**.
-- A key can't revoke **anything in its own ancestry** — the key that minted it, the key that minted that one, and so on to the root.
+- A key can't revoke **anything in its own ancestry**, meaning the key that minted it, the key that minted that one, and so on to the root.
 
 Either would let a compromised key cut the branch it's being hunted from. The
 second covers the whole chain rather than just the immediate parent, because
@@ -125,7 +153,11 @@ too, along with every sibling branch under it.
 
 ## Minting from another key
 
-A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human isn't subject to either ceiling.
+A key that holds `api-keys:manage` can create more keys, but only within its own limits: it can't grant a scope it doesn't hold, and it can't grant `api-keys:manage` off the back of `admin`. A logged-in human has no expiry ceiling, and their scope ceiling is their role. An admin can grant any scope. An operator can grant only the scopes the operator role holds, so never `admin` or `api-keys:manage`, and sees and revokes only their own keys. A viewer can't manage keys. See [API keys](/docs/configuration/authentications/roles#api-keys) under roles for what happens to a person's keys when their role is lowered.
+
+### Keys minted by an OIDC user
+
+A key an OIDC user mints is owned by their identity at the identity provider, which is the issuer plus the `sub` claim, not by their username. The list shows it as `user:oidc:<identityId>`, with the username they had when they minted it in `createdByName`. If the username changes at the IdP, the person keeps listing and revoking their keys. If the IdP later hands the old username to a different subject, that person gets none of them. Keys a local user minted are still owned by the username. Keys minted under an OIDC username before this existed move to the identity the first time that user signs in with OIDC, unless a local user has the same name.
 
 ## After a recovery-code sign-in
 
@@ -143,7 +175,7 @@ With [anonymous access](/docs/configuration/authentications#anonymous-access) en
 
 Each key gets its own rate-limit bucket, keyed on the key rather than the client IP. Several integrations behind one reverse proxy therefore don't share a budget. The bucket is earned by the whole credential, not the id in it, so a request presenting an id Drydock never issued and a request presenting a real id with the wrong secret are charged the same address budget and read back identical `RateLimit` headers.
 
-That holds for the pre-authentication IP limit too. It runs before anything has verified the credential, so it splits its bucket on the key id in the header alone — but only when the id is one this instance issued. A made-up id falls back to the address bucket, so a spray is charged as one caller rather than handed a fresh budget per request.
+That holds for the pre-authentication IP limit too. It runs before anything has verified the credential, so it splits its bucket on the key id in the header alone, but only when the id is one this instance issued. A made-up id falls back to the address bucket, so a spray is charged as one caller rather than handed a fresh budget per request.
 
 Failed key authentications are capped separately, at 30 a minute per client address, answered with `429`. Successful requests are never charged, and once an address has spent its budget only credentials that fail to verify are refused. A working integration sharing an address with a misconfigured client keeps working, no matter how often it polls.
 
@@ -151,7 +183,7 @@ Set a per-key ceiling when you create the key to give a chatty integration less 
 
 ## What's stored
 
-Only a digest. Drydock keeps `base64(sha256(secret))` and compares in constant time; the credential itself exists exactly once, in the response to the create call. If you lose it, mint another key — there's no way to read it back.
+Only a digest. Drydock keeps `base64(sha256(secret))` and compares in constant time; the credential itself exists exactly once, in the response to the create call. If you lose it, mint another key. There's no way to read it back.
 
 The list view shows a truncated `ddk_<keyId>…` prefix, which is safe to display and to paste into a support thread.
 

@@ -1,5 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { triggerManualWatch } from './manual-watch.js';
+import { getTagSuggestionGeneration } from './tag-suggestion-refresh.js';
+import { markScanIncomplete } from './watch-outcome.js';
 
 describe('triggerManualWatch', () => {
   test('calls watch() directly and reports coalesced=false for a watcher with no cron orchestration', async () => {
@@ -42,5 +44,35 @@ describe('triggerManualWatch', () => {
     const result = await triggerManualWatch(watcher, 'agent-poll');
 
     expect(result).toStrictEqual({ reports, coalesced: true });
+  });
+});
+
+describe('triggerManualWatch tag suggestions', () => {
+  test('asks for fresh tag suggestions before the scan starts', async () => {
+    const before = getTagSuggestionGeneration();
+    const watch = vi.fn(async () => getTagSuggestionGeneration());
+
+    const result = await triggerManualWatch({ watch }, 'api');
+
+    expect(result.reports).toBe(before + 1);
+  });
+});
+
+describe('triggerManualWatch completeness', () => {
+  test('reports a scan whose reports were marked incomplete', async () => {
+    const reports = markScanIncomplete([]);
+
+    const result = await triggerManualWatch({ watch: vi.fn().mockResolvedValue(reports) }, 'api');
+
+    expect(result).toStrictEqual({ reports, coalesced: false, incomplete: true });
+  });
+
+  test('carries the mark through the cron orchestration', async () => {
+    const reports = markScanIncomplete([]);
+    const watcher = { watch: vi.fn(), watchFromCron: vi.fn().mockResolvedValue(reports) };
+
+    const result = await triggerManualWatch(watcher, 'api');
+
+    expect(result).toStrictEqual({ reports, coalesced: false, incomplete: true });
   });
 });

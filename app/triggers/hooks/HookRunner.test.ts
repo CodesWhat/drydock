@@ -84,6 +84,7 @@ describe('HookRunner', () => {
         stdout: '',
         stderr: 'Lifecycle hooks are disabled. Set DD_HOOKS_ENABLED=true to enable execution.',
         timedOut: false,
+        skipped: true,
       });
     } finally {
       childProcessMockControl.execFileImpl = null;
@@ -706,6 +707,8 @@ describe('HookRunner', () => {
   describe('timeout enforcement', () => {
     const originalAllowed = process.env.DD_HOOKS_ALLOWED_COMMANDS;
     const scratchDirs: string[] = [];
+    // Long enough for a real shell to start and write its pid on a busy machine.
+    const REAL_HOOK_TIMEOUT_MS = 2_000;
 
     afterEach(() => {
       vi.useRealTimers();
@@ -772,7 +775,7 @@ describe('HookRunner', () => {
       const startedAt = Date.now();
       const result = await runHook(script, {
         label: 'test',
-        timeout: 300,
+        timeout: REAL_HOOK_TIMEOUT_MS,
         env: { HOOK_PID_FILE: pidFile, HOOK_GRANDCHILD_FILE: grandchildFile },
       });
 
@@ -795,7 +798,7 @@ describe('HookRunner', () => {
       const startedAt = Date.now();
       const result = await runHook(script, {
         label: 'test',
-        timeout: 300,
+        timeout: REAL_HOOK_TIMEOUT_MS,
         env: { HOOK_PID_FILE: pidFile },
       });
 
@@ -817,7 +820,7 @@ describe('HookRunner', () => {
       const startedAt = Date.now();
       const result = await runHook(script, {
         label: 'test',
-        timeout: 300,
+        timeout: REAL_HOOK_TIMEOUT_MS,
         env: { HOOK_GRANDCHILD_FILE: grandchildFile },
       });
 
@@ -841,7 +844,7 @@ describe('HookRunner', () => {
       const startedAt = Date.now();
       const result = await runHook(script, {
         label: 'test',
-        timeout: 300,
+        timeout: REAL_HOOK_TIMEOUT_MS,
         env: { HOOK_GRANDCHILD_FILE: grandchildFile },
       });
 

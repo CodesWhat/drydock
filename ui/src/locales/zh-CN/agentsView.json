@@ -10,6 +10,7 @@
       "filterPlaceholder": "按名称筛选...",
       "clearFilter": "清除",
       "emptyFiltered": "没有代理匹配您的筛选条件",
+      "emptyUnfiltered": "尚未配置任何代理",
       "loadError": "无法加载代理",
       "status": {
         "connected": "已连接",
@@ -65,8 +66,7 @@
         "refresh": "刷新",
         "emptyMessage": "当前筛选条件下没有日志条目。",
         "lastFetched": "最后获取时间：{time}",
-        "entries": "{count} 条记录",
-        "statusLive": "在线",
+        "entries": "{count} 条日志",
         "statusOffline": "离线",
         "loadError": "加载代理日志失败"
       },

@@ -10,6 +10,7 @@
       "filterPlaceholder": "Filtrar por nome...",
       "clearFilter": "Limpar",
       "emptyFiltered": "Nenhum agente corresponde aos filtros",
+      "emptyUnfiltered": "Nenhum agente configurado ainda",
       "loadError": "Falha ao carregar agentes",
       "status": {
         "connected": "Conectado",
@@ -66,7 +67,6 @@
         "emptyMessage": "Nenhuma entrada de log encontrada para os filtros atuais.",
         "lastFetched": "Última busca: {time}",
         "entries": "{count} entradas",
-        "statusLive": "Ao vivo",
         "statusOffline": "Offline",
         "loadError": "Falha ao carregar logs do agente"
       },

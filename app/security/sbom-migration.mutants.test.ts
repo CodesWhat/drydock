@@ -54,6 +54,17 @@ describe('inline document detection', () => {
   });
 });
 
+describe('image reference during migration', () => {
+  test('counts a record whose image is not a string as a failure and writes nothing', async () => {
+    const { storage, persist, report } = await migrate({
+      security: { sbom: inlineRecord({ image: 5 }) },
+    });
+    expect(report).toEqual({ migratedRecords: 0, migratedDocuments: 0, failures: 1 });
+    expect(storage.writeDocument).not.toHaveBeenCalled();
+    expect(persist).not.toHaveBeenCalled();
+  });
+});
+
 describe('subject digest resolution during migration', () => {
   test('falls back to the container digest when the record digest is empty', async () => {
     const { storage } = await migrate({

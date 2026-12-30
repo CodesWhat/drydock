@@ -84,7 +84,8 @@ vi.mock('@/services/container-actions', () => ({
   updateContainers: mocks.updateContainers,
 }));
 
-vi.mock('@/services/preview', () => ({
+vi.mock('@/services/preview', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/preview')>()),
   previewContainer: mocks.previewContainer,
 }));
 
@@ -1038,7 +1039,7 @@ describe('useContainerActions', () => {
     composable.confirmDelete('web');
     expect(mocks.confirmRequire).toHaveBeenCalledWith(
       expect.objectContaining({
-        header: 'Delete Container',
+        header: 'Delete container',
         acceptLabel: 'Delete',
       }),
     );
@@ -1806,6 +1807,44 @@ describe('useContainerActions', () => {
     expect(composable.isContainerUpdateInProgress('web')).toBe(true);
   });
 
+  it('does not traverse the whole inventory per idle row when checking in-progress and queued', async () => {
+    const readCounts = { value: 0 };
+    const makeCountedRows = (count: number) =>
+      Array.from({ length: count }, (_, index) => {
+        const row = makeContainer({ id: `idle-${index}`, name: `idle-${index}` });
+        for (const key of ['id', 'name', 'identityKey', 'status'] as const) {
+          const value = row[key];
+          Object.defineProperty(row, key, {
+            configurable: true,
+            enumerable: true,
+            get() {
+              readCounts.value += 1;
+              return value;
+            },
+          });
+        }
+        return row;
+      });
+
+    async function readsPerRow(count: number) {
+      const rows = makeCountedRows(count);
+      const { composable } = await mountActionsHarness({ containers: rows });
+      readCounts.value = 0;
+      for (const row of rows) {
+        expect(composable.isContainerUpdateInProgress(row)).toBe(false);
+        expect(composable.isContainerUpdateQueued(row)).toBe(false);
+      }
+      return readCounts.value / count;
+    }
+
+    const small = await readsPerRow(20);
+    const large = await readsPerRow(80);
+
+    // Per-row work must not grow with inventory size. A per-row projection or
+    // scan of every container would make the large run ~4x the small run.
+    expect(large).toBeLessThanOrEqual(small * 1.5);
+  });
+
   it('keeps update rows pending across a stale first refresh until the container is running again', async () => {
     vi.useFakeTimers();
     const web = makeContainer({ id: 'container-1', name: 'web', status: 'running' });
@@ -2326,9 +2365,9 @@ describe('useContainerActions', () => {
       (call) => call[0] as { header: string; accept?: () => Promise<unknown> },
     );
 
-    expect(stopCall.header).toBe('Stop Container');
-    expect(restartCall.header).toBe('Restart Container');
-    expect(forceCall.header).toBe('Force Update');
+    expect(stopCall.header).toBe('Stop container');
+    expect(restartCall.header).toBe('Restart container');
+    expect(forceCall.header).toBe('Force update');
 
     await stopCall.accept?.();
     await restartCall.accept?.();
@@ -2364,10 +2403,10 @@ describe('useContainerActions', () => {
       (call) => call[0] as { header: string; accept?: () => Promise<unknown> },
     );
 
-    expect(stopCall.header).toBe('Stop Container');
-    expect(restartCall.header).toBe('Restart Container');
-    expect(updateCall.header).toBe('Update Container');
-    expect(deleteCall.header).toBe('Delete Container');
+    expect(stopCall.header).toBe('Stop container');
+    expect(restartCall.header).toBe('Restart container');
+    expect(updateCall.header).toBe('Update container');
+    expect(deleteCall.header).toBe('Delete container');
 
     await stopCall.accept?.();
     await restartCall.accept?.();
@@ -2401,7 +2440,7 @@ describe('useContainerActions', () => {
       link?: { href: string; label: string };
       accept?: () => Promise<unknown>;
     };
-    expect(confirmCall.header).toBe('Update Container');
+    expect(confirmCall.header).toBe('Update container');
     expect(confirmCall.acceptLabel).toBe('Update');
     expect(confirmCall.link).toBeUndefined();
 
@@ -2453,7 +2492,7 @@ describe('useContainerActions', () => {
 
     expect(mocks.confirmRequire).not.toHaveBeenCalled();
     expect(mocks.toastWarning).toHaveBeenCalledWith(
-      "Notifications only — Drydock won't apply updates.",
+      "Notifications only. Drydock won't apply updates.",
     );
   });
 
@@ -2471,7 +2510,7 @@ describe('useContainerActions', () => {
     expect(mocks.confirmRequire).not.toHaveBeenCalled();
     expect(mocks.updateContainerPolicy).not.toHaveBeenCalled();
     expect(mocks.toastWarning).toHaveBeenCalledWith(
-      "Notifications only — Drydock won't apply updates.",
+      "Notifications only. Drydock won't apply updates.",
     );
   });
 
@@ -2858,7 +2897,7 @@ describe('useContainerActions', () => {
       header: string;
       accept?: () => Promise<unknown>;
     };
-    expect(confirmCall.header).toBe('Rollback Container');
+    expect(confirmCall.header).toBe('Rollback container');
 
     await confirmCall.accept?.();
     expect(mocks.rollback).toHaveBeenCalledWith('container-1', 'backup-1');
@@ -2886,9 +2925,9 @@ describe('useContainerActions', () => {
       acceptLabel: string;
       accept?: () => Promise<unknown>;
     };
-    expect(confirmCall.header).toBe('Clear Update Policy');
+    expect(confirmCall.header).toBe('Clear update policy');
     expect(confirmCall.message).toContain('Clear all update policy for web?');
-    expect(confirmCall.acceptLabel).toBe('Clear Policy');
+    expect(confirmCall.acceptLabel).toBe('Clear policy');
 
     await confirmCall.accept?.();
     expect(mocks.updateContainerPolicy).toHaveBeenCalledWith('container-1', 'clear', {});
@@ -5735,7 +5774,7 @@ describe('useContainerActions', () => {
         severity: string;
         accept?: () => Promise<unknown>;
       };
-      expect(confirmCall.header).toBe('Update Dependency Chain');
+      expect(confirmCall.header).toBe('Update dependency chain');
       expect(confirmCall.message).toContain('db and its dependency chain');
       // Singular plural form (vue-i18n `count` pluralization, PR #681 review #6):
       // 2 total containers in the chain means 1 OTHER container besides the root.

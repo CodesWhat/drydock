@@ -322,6 +322,23 @@ describe('agent API event mutation hardening', () => {
       expect(sentData()).toEqual(['A', 'B', 'C', 'D', 'E']);
     });
 
+    test('a client that closes in the middle of a backlog flush is sent nothing more', () => {
+      const client = connect();
+      client.res.write.mockClear();
+      client.res.write.mockReturnValueOnce(false);
+      const send = handlerFor(event.registerUpdateOperationChanged);
+      send('A');
+      send('B');
+      send('C');
+
+      client.res.write.mockImplementationOnce(() => {
+        client.reqListeners.close();
+        return true;
+      });
+      client.resListeners.drain();
+      expect(client.res.write).toHaveBeenCalledTimes(2);
+    });
+
     test('heartbeats are not queued behind a backpressured client', () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
       const client = connect();

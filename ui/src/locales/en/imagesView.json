@@ -21,11 +21,12 @@
     },
     "dangling": "dangling",
     "untagged": "untagged",
-    "hostUnsupported": "This host's agent does not expose the Docker API to the controller, so images cannot be listed or pruned here.",
+    "hostUnsupported": "Images can't be listed or pruned on these hosts, because their agents don't expose the Docker API to the controller:",
     "hostError": "Could not list images on {host}: {message}",
     "empty": {
       "title": "No images",
-      "description": "No images match the current filters."
+      "description": "No images match the current filters.",
+      "none": "No images yet"
     },
     "prune": {
       "previewLoadFailed": "Failed to load prune preview",

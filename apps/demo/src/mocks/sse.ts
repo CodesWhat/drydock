@@ -3,6 +3,9 @@
  * gets the events it expects without a real backend.
  */
 
+import { buildGpuView } from './data/gpus';
+import { subscribeDemoEvents } from './events';
+
 type EventSourceListener = (event: MessageEvent) => void;
 
 export class FakeEventSource {
@@ -24,6 +27,7 @@ export class FakeEventSource {
 
   private listeners = new Map<string, Set<EventSourceListener>>();
   private timer: ReturnType<typeof setInterval> | undefined;
+  private unsubscribe: (() => void) | undefined;
 
   constructor(url: string, _init?: EventSourceInit) {
     this.url = url;
@@ -34,11 +38,34 @@ export class FakeEventSource {
       this.readyState = FakeEventSource.OPEN;
       this.onopen?.(new Event('open'));
 
+      if (this.url.includes('/builds/') && this.url.includes('/log/stream')) {
+        this.unsubscribe = subscribeDemoEvents((type, id) => {
+          if (type === 'build-ended' && this.url.includes(`/builds/${id}/`))
+            this.dispatch('end', '{}');
+        });
+        this.timer = setTimeout(() => this.dispatch('end', '{}'), 5000);
+        return;
+      }
+
       // Fire dd:connected immediately with a client ID
       this.dispatch(
         'dd:connected',
         JSON.stringify({ clientId: 'demo-client', clientToken: 'demo-token' }),
       );
+
+      if (this.url.endsWith('/gpus/stream')) {
+        const publish = () => this.dispatch('dd:gpus', JSON.stringify(buildGpuView()));
+        publish();
+        this.timer = setInterval(publish, 15_000);
+        return;
+      }
+
+      // Forward what the mock state publishes (update progress and results)
+      if (this.url.includes('/events/ui')) {
+        this.unsubscribe = subscribeDemoEvents((type, payload) => {
+          this.dispatch(`dd:${type}`, JSON.stringify(payload));
+        });
+      }
 
       // Fire dd:container-updated every 30 s to keep the UI refreshing
       this.timer = setInterval(() => {
@@ -67,6 +94,7 @@ export class FakeEventSource {
 
   close(): void {
     this.readyState = FakeEventSource.CLOSED;
+    this.unsubscribe?.();
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;

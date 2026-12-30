@@ -25,7 +25,8 @@
     "hostError": "{host}의 이미지를 나열할 수 없습니다: {message}",
     "empty": {
       "title": "이미지 없음",
-      "description": "현재 필터와 일치하는 이미지가 없습니다."
+      "description": "현재 필터와 일치하는 이미지가 없습니다.",
+      "none": "아직 이미지가 없습니다"
     },
     "prune": {
       "previewLoadFailed": "정리 미리보기를 불러오지 못했습니다",

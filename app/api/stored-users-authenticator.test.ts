@@ -211,3 +211,81 @@ describe('stored users authenticator', () => {
     ]);
   });
 });
+
+describe('whether a stored admin can actually sign in', () => {
+  test('counts an enabled, unshadowed admin among other accounts', async () => {
+    await seed('vera', 'a-long-password-1', 'viewer');
+    await seed('root', 'a-long-password-1', 'admin');
+
+    expect(authenticator.grantsAdminRole?.()).toBe(true);
+  });
+
+  test('does not count an admin the environment shadows, whoever else is enabled', async () => {
+    await seed('Root', 'a-long-password-1', 'admin');
+    await seed('vera', 'a-long-password-1', 'viewer');
+    await seed('olly', 'a-long-password-1', 'operator');
+    envBasic('root');
+
+    expect(authenticator.grantsAdminRole?.()).toBe(false);
+  });
+
+  test('does not count a disabled admin beside a shadowed one', async () => {
+    const off = await seed('off', 'a-long-password-1', 'admin');
+    usersStore.updateUser(off.id, { disabled: true });
+    await seed('root', 'a-long-password-1', 'admin');
+    envBasic('root');
+
+    expect(authenticator.grantsAdminRole?.()).toBe(false);
+  });
+});
+
+describe('what counts as an env Basic user', () => {
+  test('ignores other strategies, components that describe none, and an empty name', () => {
+    mockRegistryState.authentication['oidc.sso'] = {
+      getStrategyDescription: () => ({ type: 'oidc', name: 'SSO' }),
+      configuration: { user: 'sso-user' },
+    };
+    mockRegistryState.authentication.bare = { configuration: { user: 'bare-user' } };
+    mockRegistryState.authentication['basic.blank'] = {
+      getStrategyDescription: () => ({ type: 'basic', name: 'Login' }),
+      configuration: { user: '' },
+    };
+
+    expect(listEnvBasicUsers()).toStrictEqual([]);
+  });
+
+  test('reports whether the role was set in configuration', () => {
+    envBasic('root');
+    envBasic('vera', 'viewer');
+
+    expect(listEnvBasicUsers()).toStrictEqual([
+      { providerId: 'basic.root', username: 'root', role: 'admin', explicitRole: false },
+      { providerId: 'basic.vera', username: 'vera', role: 'viewer', explicitRole: true },
+    ]);
+  });
+});
+
+describe('requests and passwords of the wrong shape', () => {
+  test('a request with no headers is declined without a failure status', async () => {
+    await seed('alice', 'a-long-password-1');
+    const headerless = {} as AuthRequest;
+
+    await expect(authenticator.authenticate(headerless)).resolves.toBeUndefined();
+    expect(authenticator.getFailureStatus?.(headerless)).toBeUndefined();
+  });
+
+  test('a broken Basic header names a 400 once a user can sign in', async () => {
+    await seed('alice', 'a-long-password-1');
+    const garbled = { headers: { authorization: 'Basic' } } as unknown as AuthRequest;
+
+    expect(authenticator.getFailureStatus?.(garbled)).toBe(400);
+  });
+
+  test('only a string is accepted as a password, even with the right bytes', async () => {
+    await seed('alice', 'a-long-password-1');
+
+    await expect(
+      authenticator.verifyPasswordForUser?.('alice', Buffer.from('a-long-password-1') as never),
+    ).resolves.toBe(false);
+  });
+});

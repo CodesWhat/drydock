@@ -1,15 +1,19 @@
 import crypto from 'node:crypto';
+import { trackInFlightRemoteOperation } from '../agent/inflight-operations.js';
+import { getAgent } from '../agent/manager.js';
 import {
   AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
   isAgentLifecycleUnsupported,
   isTriggerCompatibleWithContainer,
   NO_DOCKER_TRIGGER_FOUND_ERROR,
 } from '../api/docker-trigger.js';
+import { getCrossHostOrderingEnabled, getCrossHostWaitTimeoutMs } from '../configuration/index.js';
 import {
   buildDependencyGraph,
   buildDependentsByDependency,
   collectContainerIdsWithResolvedDependsOn,
   collectTransitiveDependents,
+  type DependencyEdge,
   resolveDependencyActionKind,
   topologicalSort,
 } from '../dependencies/dependency-graph.js';
@@ -54,6 +58,7 @@ import {
   classifyDuplicateOpTerminalStatus,
   isDuplicateStyleError,
 } from './duplicate-op-classification.js';
+import { awaitOperationTerminal } from './operation-terminal-wait.js';
 import { hasUpdateConcurrencyCap } from './update-locks.js';
 
 interface UpdateQueueBatchMetadata {
@@ -69,7 +74,7 @@ type UpdateTriggerLike = {
   trigger: (container: Container, runtimeContext?: unknown) => Promise<unknown>;
 };
 
-type ResolvedUpdateTrigger = UpdateTriggerLike & {
+export type ResolvedUpdateTrigger = UpdateTriggerLike & {
   agent?: string;
   configuration?: object;
   getId: () => string;
@@ -85,6 +90,8 @@ export interface AcceptedContainerUpdateRequest {
   container: Container;
   operationId: string;
   trigger: UpdateTriggerLike;
+  /** Dispatch through `trigger` even for a `dd.depends_on.action=restart` dependent. */
+  alwaysRecreate?: boolean;
 }
 
 export interface AcceptedUpdateDispatchOptions {
@@ -177,7 +184,7 @@ function isResolvedUpdateTrigger(trigger: unknown): trigger is ResolvedUpdateTri
   );
 }
 
-function resolveUpdateTrigger(
+export function resolveUpdateTrigger(
   container: Container,
   options: EnqueueContainerUpdateOptions,
 ): ResolvedUpdateTrigger {
@@ -341,16 +348,17 @@ function formatAcceptedDispatchContext(accepted: AcceptedContainerUpdateRequest[
   return `${accepted.length} accepted updates${operationIds ? ` (operations ${operationIds})` : ''}`;
 }
 
-function prepareContainerUpdateRequest(
+/**
+ * The gates every admission shares, whatever it installs: the current group policy, no
+ * active operation, and an update mode that permits this source. Returns the container
+ * with its current group policy.
+ */
+export function admitContainerForSource(
   requested: Container,
-  options: EnqueueContainerUpdateOptions = {},
-  allowDependencyRestart = false,
-): PreparedContainerUpdateRequest {
-  // The lower-level enqueue path is used by watcher-driven action triggers.
-  // Manual/API callers go through requestContainerUpdate(s), which explicitly
-  // override this to manual. Defaulting to automatic keeps future internal
-  // callers fail-closed when the global mode is manual.
-  const source = options.source ?? 'automatic';
+  source: 'automatic' | 'manual',
+  /** The caller's own operation, when it rechecks an admission it already holds. */
+  ownOperationId?: string,
+): Container {
   // Every source reads the group rule live, as the global mode is. A container handed in
   // (a scan's, or a stored member) carries a group snapshot that lags whenever a policy
   // was saved since, or a member projection write failed after the policy committed, and a
@@ -359,7 +367,7 @@ function prepareContainerUpdateRequest(
   // Active-operation gate first — preserves the original error wording for callers that
   // distinguish "queued" vs "in progress" by message text.
   const activeOperation = getActiveUpdateOperationForContainer(container);
-  if (activeOperation) {
+  if (activeOperation && (!ownOperationId || activeOperation.id !== ownOperationId)) {
     throw new UpdateRequestError(
       409,
       `Container update already ${activeOperation.status === 'queued' ? 'queued' : 'in progress'}`,
@@ -387,6 +395,35 @@ function prepareContainerUpdateRequest(
         : groupUpdateModeRejectionMessage(groupCeiling, 'manual'),
     );
   }
+
+  return container;
+}
+
+/** Refuse a container that any hard eligibility blocker holds. */
+export function assertNoHardUpdateBlocker(container: Container): UpdateEligibility {
+  const eligibility = computeUpdateEligibility(container, {
+    triggers: registry.getState().trigger,
+    getActiveOperation: () => undefined,
+    isSelfUpdateAvailable: isSelfUpdateAvailable(container),
+  });
+  const hardBlocker = getPrimaryHardBlocker(eligibility);
+  if (hardBlocker && hardBlocker.reason !== 'no-update-available') {
+    throw new UpdateRequestError(statusCodeForHardBlocker(hardBlocker), hardBlocker.message);
+  }
+  return eligibility;
+}
+
+function prepareContainerUpdateRequest(
+  requested: Container,
+  options: EnqueueContainerUpdateOptions = {},
+  allowDependencyRestart = false,
+): PreparedContainerUpdateRequest {
+  // The lower-level enqueue path is used by watcher-driven action triggers.
+  // Manual/API callers go through requestContainerUpdate(s), which explicitly
+  // override this to manual. Defaulting to automatic keeps future internal
+  // callers fail-closed when the global mode is manual.
+  const source = options.source ?? 'automatic';
+  const container = admitContainerForSource(requested, source);
 
   // A locally built image has no registry copy to pull. Its candidate is the declared
   // upstream base (dd.registry.lookup.image), so an update action would replace the user's
@@ -435,15 +472,7 @@ function prepareContainerUpdateRequest(
   // stays hard/fail-closed so a hard agent-mismatch can never be bypassed to enqueue
   // an update through a wrong-agent trigger during the component re-registration
   // window. See issue #605.
-  const eligibility = computeUpdateEligibility(container, {
-    triggers: registry.getState().trigger,
-    getActiveOperation: () => undefined,
-    isSelfUpdateAvailable: isSelfUpdateAvailable(container),
-  });
-  const hardBlocker = getPrimaryHardBlocker(eligibility);
-  if (hardBlocker && hardBlocker.reason !== 'no-update-available') {
-    throw new UpdateRequestError(statusCodeForHardBlocker(hardBlocker), hardBlocker.message);
-  }
+  const eligibility = assertNoHardUpdateBlocker(container);
 
   const trigger = resolveUpdateTrigger(container, options);
 
@@ -505,11 +534,11 @@ function recordSecurityFastLaneAudit(
     semverDiff: container.updateKind?.semverDiff,
     triggerName: trigger.getId(),
     status: 'info',
-    details: `Security fast lane: fixes ${fastLane.fixedCritical} critical and ${fastLane.fixedHigh} high (${fastLane.fixedIds.join(', ')}${more > 0 ? `, +${more} more` : ''}); lifted ${bypassed.join(', ')}`,
+    details: `Security fast lane: fixes ${fastLane.fixedCritical} critical and ${fastLane.fixedHigh} high${fastLane.fixedKev ? ` and ${fastLane.fixedKev} other KEV` : ''} (${fastLane.fixedIds.join(', ')}${more > 0 ? `, +${more} more` : ''}); lifted ${bypassed.join(', ')}`,
   });
 }
 
-function createAcceptedContainerUpdateRequest(
+export function createAcceptedContainerUpdateRequest(
   prepared: PreparedContainerUpdateRequest,
   batchMetadata?: UpdateQueueBatchMetadata,
   providedOperationId?: string,
@@ -579,6 +608,41 @@ export async function enqueueContainerUpdate(
   );
 }
 
+/**
+ * Reject everything downstream of a rejected container, directly or through others: it must
+ * not be updated without the upstream it depends on.
+ */
+export function rejectDependentsOfRejected<T extends { container: Container }>(
+  prepared: T[],
+  rejected: readonly Container[],
+  edges: DependencyEdge[],
+  nameUpstream: (upstream: Container) => string = (upstream) => upstream.id,
+): { admitted: T[]; blocked: RejectedContainerUpdateRequest[] } {
+  const dependentsByDependency = buildDependentsByDependency(edges);
+  const upstreamByContainerId = new Map<string, Container>();
+  for (const upstream of rejected) {
+    for (const dependentId of collectTransitiveDependents(upstream.id, dependentsByDependency)) {
+      upstreamByContainerId.set(dependentId, upstream);
+    }
+  }
+
+  const admitted: T[] = [];
+  const blocked: RejectedContainerUpdateRequest[] = [];
+  for (const entry of prepared) {
+    const upstream = upstreamByContainerId.get(entry.container.id);
+    if (!upstream) {
+      admitted.push(entry);
+      continue;
+    }
+    blocked.push({
+      container: entry.container,
+      message: `Required upstream dependency ${nameUpstream(upstream)} was not admitted`,
+      statusCode: 409,
+    });
+  }
+  return { admitted, blocked };
+}
+
 export async function enqueueContainerUpdates(
   containers: Container[],
   options: EnqueueContainerUpdateOptions = {},
@@ -588,7 +652,9 @@ export async function enqueueContainerUpdates(
   // Rejections that only mean "nothing to apply" must not block dependents.
   const noWorkRejections = new Set<RejectedContainerUpdateRequest>();
 
-  const { edges } = buildDependencyGraph(containers);
+  const { edges } = buildDependencyGraph(containers, {
+    crossHostOrdering: getCrossHostOrderingEnabled(),
+  });
   const containerIdsWithResolvedDependsOn = collectContainerIdsWithResolvedDependsOn(edges);
 
   for (const container of containers) {
@@ -631,37 +697,36 @@ export async function enqueueContainerUpdates(
   }
   preparedAccepted = lifecycleSupported;
 
-  if (rejected.length > 0 && preparedAccepted.length > 0) {
-    const dependentsByDependency = buildDependentsByDependency(edges);
-    const blockingRejectionByContainerId = new Map<string, RejectedContainerUpdateRequest>();
-
-    for (const blockingRejection of rejected) {
-      if (noWorkRejections.has(blockingRejection)) {
-        continue;
-      }
-      for (const dependentId of collectTransitiveDependents(
-        blockingRejection.container.id,
-        dependentsByDependency,
-      )) {
-        blockingRejectionByContainerId.set(dependentId, blockingRejection);
-      }
-    }
-
-    const stillAccepted: PreparedContainerUpdateRequest[] = [];
+  // With cross-host ordering on, an entry on an agent that is offline or unknown
+  // is rejected before anything starts (COMM-219 S3). Its dependents are then
+  // rejected through the rejected-upstream path below. Flag off keeps today's
+  // behavior: the dispatch itself fails against the unreachable agent.
+  if (getCrossHostOrderingEnabled()) {
+    const reachable: PreparedContainerUpdateRequest[] = [];
     for (const prepared of preparedAccepted) {
-      const blockingRejection = blockingRejectionByContainerId.get(prepared.container.id);
-      if (!blockingRejection) {
-        stillAccepted.push(prepared);
+      const agentName = prepared.container.agent;
+      if (agentName && !getAgent(agentName)?.isConnected) {
+        rejected.push({
+          container: prepared.container,
+          message: `Agent ${agentName} is offline or unknown; the update was not started`,
+          statusCode: 503,
+        });
         continue;
       }
-      rejected.push({
-        container: prepared.container,
-        message: `Required upstream dependency ${blockingRejection.container.id} was not admitted`,
-        statusCode: 409,
-      });
+      reachable.push(prepared);
     }
-    preparedAccepted = stillAccepted;
+    preparedAccepted = reachable;
   }
+
+  const dependencyAdmission = rejectDependentsOfRejected(
+    preparedAccepted,
+    rejected
+      .filter((rejection) => !noWorkRejections.has(rejection))
+      .map((rejection) => rejection.container),
+    edges,
+  );
+  preparedAccepted = dependencyAdmission.admitted;
+  rejected.push(...dependencyAdmission.blocked);
 
   // A restart-only dependent has no work of its own: keep it only when an
   // upstream in this batch will actually run (an update, or a restart that is
@@ -727,10 +792,26 @@ export async function enqueueContainerUpdates(
   };
 }
 
-interface SkipDependencyInfo {
-  reason: 'upstream-failed';
-  blockingContainerId: string;
-  blockingOperationId: string;
+type SkipDependencyInfo =
+  | {
+      reason: 'upstream-failed';
+      blockingContainerId: string;
+      blockingOperationId: string;
+    }
+  | {
+      reason: 'upstream-unconfirmed';
+      blockingContainerId: string;
+      blockingOperationId: string;
+      timeoutMs: number;
+    };
+
+function describeSkipDependency(skipInfo: SkipDependencyInfo): string {
+  const upstream = `upstream dependency ${sanitizeLogParam(skipInfo.blockingContainerId)}`;
+  const operation = `operation ${sanitizeLogParam(skipInfo.blockingOperationId)}`;
+  if (skipInfo.reason === 'upstream-unconfirmed') {
+    return `Skipped: ${upstream} did not report an outcome within ${skipInfo.timeoutMs}ms (${operation})`;
+  }
+  return `Skipped: ${upstream} failed (${operation})`;
 }
 
 function markEntrySkippedDependency(
@@ -743,7 +824,7 @@ function markEntrySkippedDependency(
     skippedDependencyReason: skipInfo.reason,
     blockingContainerId: skipInfo.blockingContainerId,
     blockingOperationId: skipInfo.blockingOperationId,
-    lastError: `Skipped: upstream dependency ${sanitizeLogParam(skipInfo.blockingContainerId)} failed (operation ${sanitizeLogParam(skipInfo.blockingOperationId)})`,
+    lastError: describeSkipDependency(skipInfo),
   });
 }
 
@@ -768,6 +849,9 @@ function markEntrySkippedDependency(
  * recording which upstream container/operation blocked them. Entries outside
  * the failed chain are unaffected: they occupy their own wave slot and run
  * exactly as they would have without this feature.
+ *
+ * A restart-only entry whose upstreams all replaced nothing (dry run or staged)
+ * is not restarted; its operation closes in the upstream's phase.
  */
 export async function runAcceptedContainerUpdates(
   accepted: AcceptedContainerUpdateRequest[],
@@ -784,7 +868,10 @@ export async function runAcceptedContainerUpdates(
 
   const entryById = new Map(accepted.map((entry) => [entry.container.id, entry]));
   const dependencyContext = options.dependencyContext ?? accepted.map((entry) => entry.container);
-  const { nodes, edges, unresolved, crossHostIgnored } = buildDependencyGraph(dependencyContext);
+  const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
+    dependencyContext,
+    { crossHostOrdering: getCrossHostOrderingEnabled() },
+  );
   const { waves } = topologicalSort(nodes, edges);
   const dependentsByDependency = buildDependentsByDependency(edges);
   const containerIdsWithResolvedDependsOn = collectContainerIdsWithResolvedDependsOn(edges);
@@ -794,9 +881,51 @@ export async function runAcceptedContainerUpdates(
       `Dependency graph for this update batch has ${unresolved.length} unresolved target(s) and ${crossHostIgnored.length} cross-host edge(s) ignored; affected containers dispatch unordered relative to those targets`,
     );
   }
+  if (ambiguous.length > 0) {
+    log.warn(
+      `Dependency graph for this update batch has ${ambiguous.length} ambiguous qualified reference(s), each matching more than one container (${ambiguous
+        .map((entry) => `${entry.target}: ${entry.candidateIds.join(', ')}`)
+        .join(
+          '; ',
+        )}); those edges were dropped and the dependents dispatch unordered relative to them`,
+    );
+  }
 
   let firstError: unknown;
   const toSkip = new Map<string, SkipDependencyInfo>();
+
+  // Containers whose operation succeeded without replacing or restarting anything.
+  const unreplaced = new Map<string, 'dryrun' | 'staged'>();
+  const recordUnreplaced = (containerId: string, operation: { phase?: string } | undefined) => {
+    if (operation?.phase === 'dryrun' || operation?.phase === 'staged') {
+      unreplaced.set(containerId, operation.phase);
+    }
+  };
+  // The phase to close a restart-only entry in, when none of its upstreams here changed.
+  const getUnreplacedUpstreamPhase = (containerId: string) => {
+    const upstreamIds = edges
+      .filter((edge) => edge.from === containerId && entryById.has(edge.to))
+      .map((edge) => edge.to);
+    return upstreamIds.every((id) => unreplaced.has(id))
+      ? unreplaced.get(upstreamIds[0])
+      : undefined;
+  };
+
+  // With DD_UPDATE_CROSS_HOST_ORDERING on, a remote entry's dispatch only
+  // returns the agent's 202 (acceptance), so an agent-hosted entry that has a
+  // dependent waits for its operation row to go terminal before the next wave
+  // starts. A non-succeeded outcome skips its dependents; no outcome by the
+  // deadline skips them as upstream-unconfirmed. An edge agent disconnect fails
+  // the waited operation (agent-disconnected), and an SSE agent's reconnect
+  // resyncs it; see agent/inflight-operations.ts.
+  const crossHostOrdering = getCrossHostOrderingEnabled();
+  const crossHostWaitTimeoutMs = crossHostOrdering
+    ? getCrossHostWaitTimeoutMs(updateOperationStore.getUpdateOperationActiveTtlMs())
+    : 0;
+  const hasAcceptedDependent = (containerId: string): boolean =>
+    [...collectTransitiveDependents(containerId, dependentsByDependency)].some((dependentId) =>
+      entryById.has(dependentId),
+    );
 
   for (const wave of waves) {
     const waveEntries: AcceptedContainerUpdateRequest[] = [];
@@ -820,7 +949,66 @@ export async function runAcceptedContainerUpdates(
     }
 
     const failedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
+    const unconfirmedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
+    const remoteOutcomeWaits: Promise<void>[] = [];
     let nextIndex = 0;
+
+    async function awaitRemoteOutcome(
+      entry: AcceptedContainerUpdateRequest,
+      agentName: string,
+    ): Promise<void> {
+      // Registered for the whole wait so a reconnecting SSE agent can be asked
+      // for this operation's state, and a disconnecting edge agent can fail it.
+      const untrack = trackInFlightRemoteOperation(agentName, entry.operationId);
+      let outcome: Awaited<ReturnType<typeof awaitOperationTerminal>>;
+      try {
+        outcome = await awaitOperationTerminal(entry.operationId, {
+          timeoutMs: crossHostWaitTimeoutMs,
+        });
+      } finally {
+        untrack();
+      }
+      if (!('operation' in outcome)) {
+        log.warn(
+          `Remote update ${sanitizeLogParam(entry.operationId)} for ${sanitizeLogParam(entry.container.id)} reported no terminal outcome within ${crossHostWaitTimeoutMs}ms; skipping its dependents`,
+        );
+        unconfirmedEntriesThisWave.push(entry);
+      } else if (outcome.operation.status !== 'succeeded') {
+        failedEntriesThisWave.push(entry);
+      } else {
+        recordUnreplaced(entry.container.id, outcome.operation);
+      }
+    }
+
+    async function runRestartEntry(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      const upstreamPhase = getUnreplacedUpstreamPhase(entry.container.id);
+      if (upstreamPhase) {
+        log.info(
+          `Not restarting ${sanitizeLogParam(entry.container.id)}: its upstream dependencies replaced no container (${upstreamPhase})`,
+        );
+      } else {
+        await restartDependentContainer(entry.container);
+      }
+      const phase = upstreamPhase ?? 'succeeded';
+      updateOperationStore.markOperationTerminal(entry.operationId, {
+        status: 'succeeded',
+        phase,
+      });
+      recordUnreplaced(entry.container.id, { phase });
+    }
+
+    async function runUpdateEntry(entry: AcceptedContainerUpdateRequest): Promise<void> {
+      await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
+      recordUnreplaced(
+        entry.container.id,
+        updateOperationStore.getOperationById(entry.operationId),
+      );
+      if (crossHostOrdering && entry.container.agent && hasAcceptedDependent(entry.container.id)) {
+        // Don't hold a worker slot while the agent works; the wave as a
+        // whole still waits below.
+        remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.container.agent));
+      }
+    }
 
     async function runNextWaveEntry(): Promise<void> {
       while (nextIndex < waveEntries.length) {
@@ -832,19 +1020,14 @@ export async function runAcceptedContainerUpdates(
           // not treat it as an upstream failure for dependents.
           continue;
         }
-        const actionKind = resolveDependencyActionKind(
-          entry.container,
-          containerIdsWithResolvedDependsOn,
-        );
+        const actionKind = entry.alwaysRecreate
+          ? 'update'
+          : resolveDependencyActionKind(entry.container, containerIdsWithResolvedDependsOn);
         try {
           if (actionKind === 'restart') {
-            await restartDependentContainer(entry.container);
-            updateOperationStore.markOperationTerminal(entry.operationId, {
-              status: 'succeeded',
-              phase: 'succeeded',
-            });
+            await runRestartEntry(entry);
           } else {
-            await entry.trigger.trigger(entry.container, { operationId: entry.operationId });
+            await runUpdateEntry(entry);
           }
         } catch (error: unknown) {
           markAcceptedQueuedOperationFailed(entry.operationId, error);
@@ -860,19 +1043,32 @@ export async function runAcceptedContainerUpdates(
         await runNextWaveEntry();
       }),
     );
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: Promise.all([]) resolves with nothing to wait on, so the guard only skips one empty microtask tick
+    if (remoteOutcomeWaits.length > 0) {
+      await Promise.all(remoteOutcomeWaits);
+    }
 
-    for (const failedEntry of failedEntriesThisWave) {
+    const skipsThisWave = [
+      ...failedEntriesThisWave.map((entry) => ({ entry, unconfirmed: false })),
+      ...unconfirmedEntriesThisWave.map((entry) => ({ entry, unconfirmed: true })),
+    ];
+    for (const { entry: blockingEntry, unconfirmed } of skipsThisWave) {
       const descendants = collectTransitiveDependents(
-        failedEntry.container.id,
+        blockingEntry.container.id,
         dependentsByDependency,
       );
       for (const descendantId of descendants) {
         if (!toSkip.has(descendantId)) {
-          toSkip.set(descendantId, {
-            reason: 'upstream-failed',
-            blockingContainerId: failedEntry.container.id,
-            blockingOperationId: failedEntry.operationId,
-          });
+          const blocking = {
+            blockingContainerId: blockingEntry.container.id,
+            blockingOperationId: blockingEntry.operationId,
+          };
+          toSkip.set(
+            descendantId,
+            unconfirmed
+              ? { reason: 'upstream-unconfirmed', timeoutMs: crossHostWaitTimeoutMs, ...blocking }
+              : { reason: 'upstream-failed', ...blocking },
+          );
         }
       }
     }

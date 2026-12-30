@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { STABLE_CAPABILITIES } from "../src/lib/site-config.ts";
 import * as marketing from "../src/lib/site-content.ts";
 
 const proofSource = readFileSync(
@@ -22,16 +23,20 @@ test("the coverage claim stays scoped and the long scope note is not on the home
 });
 
 test("hero proof counts match the feature card counts", () => {
-  const registries = siteContent.match(/title: "(\d+) Registries"/)?.[1];
-  const triggers = siteContent.match(/title: "(\d+) Triggers"/)?.[1];
-  assert.ok(registries && triggers);
-  assert.match(proofSource, new RegExp(`<b>${registries}</b> registries`));
-  assert.match(proofSource, new RegExp(`<b>${triggers}</b> triggers`));
+  const titles = marketing.features.map((feature) => feature.title);
+  assert.ok(titles.includes(`${STABLE_CAPABILITIES.registries} Registries`));
+  assert.ok(titles.includes(`${STABLE_CAPABILITIES.triggers} Triggers`));
+  assert.ok(proofSource.includes("<b>{STABLE_CAPABILITIES.registries}</b> registries"));
+  assert.ok(proofSource.includes("<b>{STABLE_CAPABILITIES.triggers}</b> triggers"));
 });
 
 test("hero H1 states the monitor-first stance and keeps a space between its lines", () => {
   const hero = readFileSync(new URL("../src/components/hero.tsx", import.meta.url), "utf8");
-  assert.match(hero, /Know what changed <span>before anything updates<\/span>/);
+  assert.match(hero, /Review Docker updates <span>before they run\.<\/span>/);
+  assert.doesNotMatch(hero, /GitHubBadges/);
+  assert.match(hero, /STABLE_DOCS_ROOT.*quickstart/);
+  assert.match(hero, /Test v\{SITE_CONFIG.version\}/);
+  assert.match(siteContent, /Available since v1\.8\.0/);
   assert.doesNotMatch(hero, /Container Update\s*<span>/);
 });
 
@@ -66,16 +71,26 @@ test("v1.9 roadmap identifies the promoted release", () => {
   const milestone = siteContent.match(/version: "v1\.9\.0",([\s\S]*?)(?=\n {2}\},)/)?.[1];
   assert.ok(milestone, "v1.9 must have a roadmap entry");
   assert.match(milestone, /title: "[^"]*GA 2026-12-27/i);
-  assert.match(milestone, /Landed:.*ceilings/);
-  assert.match(milestone, /Landed:.*file watcher/);
-  assert.match(milestone, /Landed:.*admin user management and role-aware controls/);
-  assert.match(milestone, /Landed:.*WUD and Watchtower migration/);
+  assert.doesNotMatch(milestone, /Landed/);
+  assert.match(milestone, /ceilings/);
+  assert.match(milestone, /file watcher/);
+  assert.match(milestone, /admin user management and role-aware controls/i);
+  assert.match(milestone, /WUD and Watchtower migration/);
   assert.match(milestone, /status: "released"/);
 });
 
-test("roadmap HEAD follows GA while retaining older releases", () => {
+test("v1.10 roadmap identifies an opt-in candidate without claiming GA", () => {
+  const milestone = siteContent.match(/version: "v1\.10\.0-rc\.1",([\s\S]*?)(?=\n {2}\},)/)?.[1];
+  assert.ok(milestone, "v1.10 must have a roadmap entry");
+  assert.match(milestone, /title: "[^"]*RC[^"]*testing only/i);
+  assert.match(milestone, /Landed:.*image builds/);
+  assert.match(milestone, /Landed:.*network graph/);
+  assert.doesNotMatch(milestone, /status: "released"/);
+});
+
+test("roadmap HEAD follows the active RC while retaining older releases", () => {
   assert.equal(typeof marketing.getRoadmapHead, "function");
-  assert.equal(marketing.getRoadmapHead().version, "v1.9.0");
+  assert.equal(marketing.getRoadmapHead().version, "v1.10.0-rc.1");
   assert.equal(marketing.roadmap.find((item) => item.version === "v1.7.0").status, "released");
   assert.equal(
     marketing.getRoadmapHead(marketing.roadmap.filter((item) => item.status === "released"))
@@ -145,5 +160,30 @@ test("Arcane comparison lists all seven API key scopes", () => {
     "admin",
   ]) {
     assert.ok(arcane.includes(scope), `arcane.tsx must name the ${scope} scope`);
+  }
+});
+
+test("roadmap lists v1.8.2 and matches the README rows for v1.10 and v2.0+", () => {
+  const titled = Object.fromEntries(marketing.roadmap.map((item) => [item.version, item]));
+  assert.match(titled["v1.8.2"].title, /GA 2026-12-27/);
+  const next = titled["v1.10.0-rc.1"].items.join("\n");
+  for (const phrase of [
+    /image builds/i,
+    /volume browser/i,
+    /network graph/i,
+    /cross-host dependency/i,
+    /Compose image tags in an env file/i,
+    /search/i,
+  ]) {
+    assert.match(next, phrase);
+  }
+  assert.deepEqual(titled["v2.0+"].items, [
+    "Swarm and Kubernetes watchers",
+    "Web terminal",
+    "LDAP/AD",
+  ]);
+  for (const item of marketing.roadmap) {
+    assert.doesNotMatch(item.title, /\p{Extended_Pictographic}/u, item.version);
+    assert.equal("emoji" in item, false, item.version);
   }
 });

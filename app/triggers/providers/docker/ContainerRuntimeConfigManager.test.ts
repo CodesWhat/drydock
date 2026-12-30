@@ -791,12 +791,14 @@ describe('ContainerRuntimeConfigManager', () => {
       { marker: true },
       'registry/source:1.0.0',
       log,
+      false,
     );
     expect(inspectImageConfig).toHaveBeenNthCalledWith(
       2,
       { marker: true },
       'registry/target:2.0.0',
       log,
+      false,
     );
 
     expect(options).toEqual({
@@ -829,6 +831,7 @@ describe('ContainerRuntimeConfigManager', () => {
       { marker: true },
       'registry/source-fallback:1.0.0',
       log,
+      false,
     );
   });
 

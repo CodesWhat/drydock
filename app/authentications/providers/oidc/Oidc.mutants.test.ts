@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ClientSecretPost, Configuration } from 'openid-client';
+import { hashIdpValue } from './backchannel-logout.js';
 import { OIDC_DEFAULT_ROLE_VALUES } from './role-mapping.js';
 
 const { mockRateLimit, mockUndiciFetch, mockEnforceSessionLimit } = vi.hoisted(() => ({
@@ -299,29 +300,43 @@ describe('configuration', () => {
 
   test('registers a rate limited redirect and callback route pair', () => {
     oidc.name = 'main';
-    const app = { use: vi.fn(), get: vi.fn() };
+    const app = { use: vi.fn(), get: vi.fn(), post: vi.fn() };
     oidc.registerAuthenticationRoutes(app);
 
-    expect(mockRateLimit).toHaveBeenCalledTimes(1);
-    expect(mockRateLimit).toHaveBeenCalledWith({
+    expect(mockRateLimit).toHaveBeenCalledTimes(2);
+    expect(mockRateLimit).toHaveBeenNthCalledWith(1, {
       windowMs: 15 * 60 * 1000,
       max: 50,
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
     });
-    expect(app.use).toHaveBeenCalledWith('/auth/oidc/main', 'rate-limit-middleware');
-    expect(app.get.mock.calls.map(([route]: [string]) => route)).toEqual([
-      '/auth/oidc/main/redirect',
-      '/auth/oidc/main/cb',
+    // The identity provider's calls have a bucket of their own.
+    expect(mockRateLimit).toHaveBeenNthCalledWith(2, {
+      windowMs: 15 * 60 * 1000,
+      max: 300,
+      standardHeaders: true,
+      legacyHeaders: false,
+      validate: { xForwardedForHeader: false },
+    });
+    // The limiter is on the routes, not on a path prefix.
+    expect(app.use).not.toHaveBeenCalled();
+    expect(
+      app.get.mock.calls.map(([route, middleware]: [string, unknown]) => [route, middleware]),
+    ).toEqual([
+      ['/auth/oidc/main/redirect', 'rate-limit-middleware'],
+      ['/auth/oidc/main/cb', 'rate-limit-middleware'],
+    ]);
+    expect(app.post.mock.calls.map(([route]: [string]) => route)).toEqual([
+      '/auth/oidc/:provider/backchannel-logout',
     ]);
 
     oidc.redirect = vi.fn();
     oidc.callback = vi.fn();
     const req = {};
     const res = {};
-    app.get.mock.calls[0][1](req, res);
-    app.get.mock.calls[1][1](req, res);
+    app.get.mock.calls[0][2](req, res);
+    app.get.mock.calls[1][2](req, res);
     expect(oidc.redirect).toHaveBeenCalledWith(req, res);
     expect(oidc.callback).toHaveBeenCalledWith(req, res);
   });
@@ -615,6 +630,7 @@ describe('callback validation', () => {
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC callback is missing state. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -623,6 +639,7 @@ describe('callback validation', () => {
     expect(result).toBeUndefined();
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC callback is missing state. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -642,6 +659,7 @@ describe('callback validation', () => {
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC session state mismatch or expired. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -661,6 +679,7 @@ describe('callback validation', () => {
     expect(result).toBeUndefined();
     expect(res.json).toHaveBeenCalledWith({
       error: 'OIDC session is missing or expired. Please retry authentication.',
+      code: 'unauthorized',
     });
   });
 
@@ -739,6 +758,10 @@ describe('callback flow', () => {
       kind: 'oidc',
       username: 'user@example.com',
       providerId: oidc.getId(),
+      idpSubHash: hashIdpValue('subject-1'),
+      idpIssHash: hashIdpValue('https://idp.example.com'),
+      idpClientIdHash: hashIdpValue('client-id-value'),
+      issuedAt: expect.any(Number),
     });
   });
 
@@ -766,13 +789,65 @@ describe('callback flow', () => {
     expect(session.passport).toBeUndefined();
   });
 
+  test('a callback without a state never reaches the token endpoint even when the grant would succeed', async () => {
+    stubGrant();
+    const session = createSession({ oidc: { default: { pending: pendingFor(STATE_A) } } });
+    const res = createRes();
+    await oidc.callback(
+      createReq({
+        originalUrl: '/auth/oidc/default/cb?code=abc',
+        session,
+        sessionID: 'current-session',
+        sessionStore: {},
+      }),
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(openidClientMock.authorizationCodeGrant).not.toHaveBeenCalled();
+    expect(session.regenerate).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+  });
+
+  test('a stored check whose own state differs from the key it sits under is never honoured', async () => {
+    stubGrant();
+    const session = createSession({
+      oidc: {
+        default: {
+          pending: {
+            [STATE_A]: { state: STATE_B, codeVerifier: 'forged-verifier', createdAt: Date.now() },
+          },
+        },
+      },
+    });
+    const res = createRes();
+    await oidc.callback(callbackReq(STATE_A, session), res);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'OIDC session state mismatch or expired. Please retry authentication.',
+      code: 'unauthorized',
+    });
+    expect(openidClientMock.authorizationCodeGrant).not.toHaveBeenCalled();
+    expect(session.passport).toBeUndefined();
+  });
+
+  test('a legacy single check only answers to its own state', async () => {
+    stubGrant();
+    const session = createSession({
+      oidc: { default: { state: STATE_A, codeVerifier: 'legacy-verifier' } },
+    });
+    const res = createRes();
+    await oidc.callback(callbackReq(STATE_B, session), res);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(openidClientMock.authorizationCodeGrant).not.toHaveBeenCalled();
+  });
+
   test('a grant without an access token is an authentication failure', async () => {
     openidClientMock.authorizationCodeGrant = vi.fn().mockResolvedValue({});
     const session = createSession({ oidc: { default: { pending: pendingFor(STATE_A) } } });
     const res = createRes();
     await oidc.callback(callbackReq(STATE_A, session), res);
     expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ error: 'Authentication failed' });
+    expect(res.json).toHaveBeenCalledWith({ error: 'Authentication failed', code: 'unauthorized' });
     expect(session.regenerate).not.toHaveBeenCalled();
     expect(session.passport).toBeUndefined();
   });
@@ -888,12 +963,16 @@ describe('completing a login', () => {
   test('the principal carries a role only when the user has one', () => {
     const session = createSession();
     const req = createReq({ session }) as any;
+    const before = Date.now();
     oidc.completeLogin(req, createRes(), { username: 'plain' }, process.hrtime.bigint());
     expect(req.principal).toStrictEqual({
       kind: 'oidc',
       username: 'plain',
       providerId: oidc.getId(),
+      issuedAt: expect.any(Number),
     });
+    expect(req.principal.issuedAt).toBeGreaterThanOrEqual(before);
+    expect(req.principal.issuedAt).toBeLessThanOrEqual(Date.now());
 
     const ranked = createReq({ session: createSession() }) as any;
     oidc.completeLogin(
@@ -907,6 +986,30 @@ describe('completing a login', () => {
       username: 'ranked',
       providerId: oidc.getId(),
       role: 'viewer',
+      issuedAt: expect.any(Number),
     });
+  });
+});
+
+describe('scope and group claim messages', () => {
+  test('an empty scope fails with a message naming the default scope', () => {
+    const { error } = oidc.getConfigurationSchema().validate({
+      ...baseConfiguration,
+      scope: '',
+    });
+    expect(error?.message).toBe(
+      '"scope" must list at least one scope, for example "openid email profile"',
+    );
+  });
+
+  test('the missing groups claim warning names the scope and claim remedies', () => {
+    oidc.configuration = { ...baseConfiguration, admingroup: 'dd-admins' };
+    oidc.warnIfGroupClaimMissing({});
+    expect(oidc.log.warn).toHaveBeenCalledTimes(1);
+    expect(oidc.log.warn).toHaveBeenCalledWith(
+      'OIDC group options are set but the groups claim is missing from the first login; ' +
+        'your IdP may need the groups scope, e.g. DD_AUTH_OIDC_<name>_SCOPE="openid email profile groups", ' +
+        'or GROUPCLAIM may name a different claim',
+    );
   });
 });

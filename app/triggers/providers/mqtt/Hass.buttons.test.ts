@@ -409,9 +409,37 @@ describe('button command handling', () => {
       vi.spyOn(requestUpdateModule, 'requestContainerUpdate').mockResolvedValue({
         operationId: 'op-1',
       } as any);
-      client.publish.mockRejectedValue(new Error('broker down'));
+      client.publish.mockImplementation((_topic, _payload, _options, callback) =>
+        callback(new Error('broker down')),
+      );
       await press('topic/local/nginx/cmd/update');
       expect(warn).toHaveBeenCalledWith('Failed to publish hass button result (broker down)');
+    });
+
+    test('a result publish that throws is logged and swallowed', async () => {
+      await setup();
+      seed();
+      const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+      vi.spyOn(requestUpdateModule, 'requestContainerUpdate').mockResolvedValue({
+        operationId: 'op-1',
+      } as any);
+      client.publish.mockImplementation(() => {
+        throw new Error('bad topic');
+      });
+      await press('topic/local/nginx/cmd/update');
+      expect(warn).toHaveBeenCalledWith('Failed to publish hass button result (bad topic)');
+    });
+
+    test('a delivered result publish logs nothing', async () => {
+      await setup();
+      seed();
+      const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+      vi.spyOn(requestUpdateModule, 'requestContainerUpdate').mockResolvedValue({
+        operationId: 'op-1',
+      } as any);
+      client.publish.mockImplementation((_topic, _payload, _options, callback) => callback?.(null));
+      await press('topic/local/nginx/cmd/update');
+      expect(warn).not.toHaveBeenCalled();
     });
 
     test('button topics are ignored when hass.buttons is off', async () => {
@@ -467,7 +495,7 @@ describe('button command handling', () => {
       await setup({ hass: { agenttopicsegment: true } });
       const seeded = seed({ agent: 'edge' });
       const watcher = {
-        watchContainer: vi.fn().mockResolvedValue({ container: undefined }),
+        watchContainer: vi.fn().mockResolvedValue({ container: { updateAvailable: false } }),
       };
       mockWatcher(watcher, 'edge.docker.local');
       await press('topic/agent/edge/local/nginx/cmd/check');
@@ -507,6 +535,65 @@ describe('button command handling', () => {
       mockWatcher({ watchContainer: vi.fn().mockRejectedValue(new Error('registry 500')) });
       await press('topic/local/nginx/cmd/check');
       expect(resultFor('check')).toMatchObject({ status: 'error', reason: 'Update check failed' });
+    });
+
+    test.each([
+      ['no earlier result', false, {}],
+      ['a candidate that is still pending', true, { update_available: true }],
+    ])(
+      'a check report carrying an error is a failed check, with %s',
+      async (_, available, extra) => {
+        await setup();
+        seed();
+        const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+        mockWatcher({
+          watchContainer: vi.fn().mockResolvedValue({
+            container: {
+              updateAvailable: available,
+              error: { message: '401 from registry.internal' },
+            },
+          }),
+        });
+        await press('topic/local/nginx/cmd/check');
+        const { at, options, ...published } = resultFor('check');
+        expect(published).toStrictEqual({
+          status: 'error',
+          reason: 'Update check failed',
+          ...extra,
+        });
+        expect(warn).toHaveBeenCalledWith(
+          'Hass check button failed for container [nginx] (401 from registry.internal)',
+        );
+      },
+    );
+
+    test('a check that returns no report is a failed check', async () => {
+      await setup();
+      seed();
+      const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+      mockWatcher({ watchContainer: vi.fn().mockResolvedValue(undefined) });
+      await press('topic/local/nginx/cmd/check');
+      expect(resultFor('check')).toMatchObject({ status: 'error', reason: 'Update check failed' });
+      expect(warn).toHaveBeenCalledWith(
+        'Hass check button failed for container [nginx] (no report)',
+      );
+    });
+
+    test.each([
+      [
+        'a superseded result',
+        { container: { updateAvailable: false }, superseded: true },
+        'Container changed during the check, try again',
+      ],
+      ['a report without a container', { container: undefined }, 'Update check failed'],
+    ])('%s is not reported as checked', async (_, report, reason) => {
+      await setup();
+      seed();
+      vi.spyOn(log, 'warn').mockImplementation(() => {});
+      mockWatcher({ watchContainer: vi.fn().mockResolvedValue(report) });
+      await press('topic/local/nginx/cmd/check');
+      const { at, options, ...published } = resultFor('check');
+      expect(published).toStrictEqual({ status: 'error', reason });
     });
 
     test('check is rate limited independently of update', async () => {

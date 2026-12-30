@@ -158,7 +158,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const notifyPanel = page.locator('[data-test="update-status-panel"]');
     await expect(notifyPanel).toHaveAttribute('data-state', 'notify');
     await expect(notifyPanel.locator('[data-test="update-status-summary"]')).toHaveText(
-      "Notifications only — Drydock won't apply updates.",
+      "Notifications only. Drydock won't apply updates.",
     );
     await expect(notifyPanel.locator('[data-test="update-status-manual-cta"]')).toBeDisabled();
 
@@ -168,7 +168,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const autoPanel = page.locator('[data-test="update-status-panel"]');
     await expect(autoPanel).toHaveAttribute('data-state', 'ready');
     await expect(autoPanel.locator('[data-test="update-status-summary"]')).toHaveText(
-      'Update available — eligible for automatic dispatch.',
+      'Update available, eligible for automatic dispatch.',
     );
     await expect(autoPanel.locator('[data-test="update-status-manual-cta"]')).toBeEnabled();
 
@@ -284,7 +284,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     await expect(tableState).not.toContainText('Current');
     await tableState.locator(':scope > span').first().hover();
     await expect(page.getByRole('tooltip')).toHaveText(
-      "Newer version available: v3.0.2-openvino. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v3.0.2-openvino. This tag is pinned, so drydock won't update it automatically.",
     );
     await expect(row.locator('[data-test="container-tag-pinned-glyph"]')).toBeVisible();
     await expect(row.getByRole('button', { name: /^Update$/ })).toHaveCount(0);
@@ -294,7 +294,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const statusPanel = detail.locator('[data-test="update-status-panel"]');
     await expect(statusPanel).toHaveAttribute('data-state', 'insight');
     await expect(statusPanel.locator('[data-test="update-status-summary"]')).toHaveText(
-      'Newer version available — this tag is pinned.',
+      'Newer version available. This tag is pinned.',
     );
     await expect(statusPanel.locator('[data-test="update-status-manual-cta"]')).toHaveCount(0);
     await detail.getByRole('button', { name: 'Close details panel' }).click();
@@ -309,7 +309,7 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     await expect(cardState).not.toContainText('Current');
     await cardState.hover();
     await expect(page.getByRole('tooltip')).toHaveText(
-      "Newer version available: v3.0.2-openvino. This tag is pinned — drydock won't update it automatically.",
+      "Newer version available: v3.0.2-openvino. This tag is pinned, so drydock won't update it automatically.",
     );
     await expect(card.locator('[data-test="container-tag-pinned-glyph"]')).toBeVisible();
     await expect(card.getByRole('button', { name: /^Update$/ })).toHaveCount(0);
@@ -348,9 +348,13 @@ test.describe('v1.6 update modes, scheduling, and pinned tags', () => {
     const row = page.getByRole('row', { name: /OwnTone \(Rebuilt\)/i });
     await expect(row).toBeVisible({ timeout: 30_000 });
     const tableState = row.locator('[data-test="container-update-state"]');
-    await expect(tableState).toHaveText('Image update');
+    const stateLabel = tableState.locator(':scope > span').first();
+    await expect(stateLabel).toHaveText('Image update');
+    await expect(
+      tableState.locator('[data-test="container-update-digest-delta"] > span.truncate'),
+    ).toHaveText(['aaaaaaa', 'bbbbbbb']);
     await expect(tableState).not.toContainText('Digest update');
-    await showTooltipFor(tableState.locator(':scope > span').first());
+    await showTooltipFor(stateLabel);
     await expect(page.getByRole('tooltip')).toHaveText(
       'The tag 28.5.1 now points to a different image build. Redeploy to pull the new image; the version tag itself has not changed.',
     );

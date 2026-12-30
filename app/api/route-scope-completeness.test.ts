@@ -34,6 +34,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'DELETE /api/v1/api-keys/:keyId → api-keys:manage',
   'DELETE /api/v1/auth/totp-enrollments/:id → session-only',
   'DELETE /api/v1/auth/totp-factor → session-only',
+  'DELETE /api/v1/builds/:id → session-only',
   'DELETE /api/v1/containers/:id → admin',
   'DELETE /api/v1/containers/:id/label-overrides → admin',
   'DELETE /api/v1/group-policies/:id → admin',
@@ -64,12 +65,19 @@ const EXPECTED_ROUTE_SCOPES = [
   'GET /api/v1/authentications → read',
   'GET /api/v1/authentications/:type/:name → read',
   'GET /api/v1/authentications/:type/:name/:agent → read',
+  'GET /api/v1/builds → session-only',
+  'GET /api/v1/builds/:id → session-only',
+  'GET /api/v1/builds/:id/log → session-only',
+  'GET /api/v1/builds/:id/log.txt → session-only',
+  'GET /api/v1/builds/:id/log/stream → session-only',
+  'GET /api/v1/builds/capabilities → session-only',
   'GET /api/v1/cleanup → read',
   'GET /api/v1/config → session-only',
   'GET /api/v1/config/:section → session-only',
   'GET /api/v1/config/editor/actions → session-only',
   'GET /api/v1/config/editor/triggers → session-only',
   'GET /api/v1/config/editor/watchers → session-only',
+  'GET /api/v1/config/editor/watchers/:name/images → session-only',
   'GET /api/v1/containers → read',
   'GET /api/v1/containers/:id → read',
   'GET /api/v1/containers/:id/backups → read',
@@ -93,6 +101,8 @@ const EXPECTED_ROUTE_SCOPES = [
   'GET /api/v1/containers/summary → read',
   'GET /api/v1/debug/dump → session-only',
   'GET /api/v1/events/ui → read',
+  'GET /api/v1/gpus → read',
+  'GET /api/v1/gpus/stream → read',
   'GET /api/v1/group-policies → read',
   'GET /api/v1/group-policies/:id → read',
   'GET /api/v1/icons/:provider/:slug → read',
@@ -111,6 +121,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'GET /api/v1/notifications/outbox → read',
   'GET /api/v1/notifications/silences → read',
   'GET /api/v1/openapi.json → read',
+  'GET /api/v1/operations/summary → read',
   'GET /api/v1/portwing/enrollment-codes → session-only',
   'GET /api/v1/portwing/keys → session-only',
   'GET /api/v1/preferences → read',
@@ -131,6 +142,8 @@ const EXPECTED_ROUTE_SCOPES = [
   'GET /api/v1/triggers/:type/:name/skips → read',
   'GET /api/v1/update-operations/:id → read',
   'GET /api/v1/users → session-only',
+  'GET /api/v1/volumes/:name/download → admin',
+  'GET /api/v1/volumes/:name/files → admin',
   'GET /api/v1/watchers → read',
   'GET /api/v1/watchers/:type/:name → read',
   'GET /api/v1/watchers/:type/:name/:agent → read',
@@ -138,6 +151,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'PATCH /api/v1/config/editor/actions → admin',
   'PATCH /api/v1/config/editor/triggers → admin',
   'PATCH /api/v1/config/editor/watchers → admin',
+  'PATCH /api/v1/config/editor/watchers/:name/images → admin',
   'PATCH /api/v1/containers/:id/label-overrides → admin',
   'PATCH /api/v1/containers/:id/update-policy → containers:update',
   'PATCH /api/v1/notifications/:id → admin',
@@ -154,6 +168,12 @@ const EXPECTED_ROUTE_SCOPES = [
   'POST /api/v1/approvals/bulk → containers:update',
   'POST /api/v1/auth/totp-enrollments → session-only',
   'POST /api/v1/auth/totp-recovery-code-sets → session-only',
+  'POST /api/v1/builds → session-only',
+  'POST /api/v1/builds/:id/cancel → session-only',
+  'POST /api/v1/builds/:id/push → session-only',
+  'POST /api/v1/builds/:id/rebuild → session-only',
+  'POST /api/v1/builds/:id/recreate → session-only',
+  'POST /api/v1/builds/:id/tag → session-only',
   'POST /api/v1/cleanup/run → admin',
   'POST /api/v1/config/reload → admin',
   'POST /api/v1/config/validate → admin',
@@ -201,6 +221,7 @@ const EXPECTED_ROUTE_SCOPES = [
   'PUT /api/v1/config/:section → admin',
   'PUT /api/v1/group-policies/:id → admin',
   'PUT /api/v1/settings → admin',
+  'PUT /api/v1/volumes/:name/files → admin',
 ];
 
 // The router is built exactly once: several sub-routers register their routes
@@ -214,6 +235,23 @@ vi.mock('../configuration/index.js', async (importOriginal) => {
     getExperimentalPortwingEnabled: mockGetExperimentalPortwingEnabled,
   };
 });
+
+/**
+ * Every (method, full path) pair that appears more than once, as
+ * `METHOD /path (xN)`. A second registration is dead code at best and a
+ * shadowed handler at worst, so each route must be registered exactly once.
+ */
+function findDuplicateRoutes(routes: readonly RouteScopeDeclaration[]): string[] {
+  const counts = new Map<string, number>();
+  for (const { method, path } of routes) {
+    const key = `${method} ${path}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts]
+    .filter(([, count]) => count > 1)
+    .map(([key, count]) => `${key} (x${count})`)
+    .sort();
+}
 
 describe('route scope completeness', () => {
   let declarations: RouteScopeDeclaration[];
@@ -250,6 +288,30 @@ describe('route scope completeness', () => {
     expect(
       findUnflooredSessionOnlyRoutes(collectRouteScopes(router, '/api/v1')).map(formatRouteScope),
     ).toStrictEqual(['GET /api/v1/unfloored → session-only']);
+  });
+
+  test('no API route is registered twice', () => {
+    expect(findDuplicateRoutes(declarations)).toStrictEqual([]);
+  });
+
+  test('registering the same route twice is flagged as a duplicate', () => {
+    const router = express.Router();
+    router.get(
+      '/once',
+      scoped('read', (_req, _res) => {}),
+    );
+    router.delete(
+      '/twice',
+      scoped('admin', (_req, _res) => {}),
+    );
+    router.delete(
+      '/twice',
+      scoped('admin', (_req, _res) => {}),
+    );
+
+    expect(findDuplicateRoutes(collectRouteScopes(router, '/api/v1'))).toStrictEqual([
+      'DELETE /api/v1/twice (x2)',
+    ]);
   });
 
   test('every sub-router was mounted through mountRouter, so every path is real', () => {

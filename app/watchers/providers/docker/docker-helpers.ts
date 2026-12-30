@@ -1,7 +1,9 @@
 import log from '../../../log/index.js';
 import type { Container, ContainerImage } from '../../../model/container.js';
+import { isDockerHostSegment } from '../../../registries/registry-binding.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import type { TagPrecision } from '../../../tag/precision.js';
+import { LruCache } from '../../../util/lru-cache.js';
 import parse from '../../../util/parse-image-name.js';
 
 export interface ResolvedImgset {
@@ -86,6 +88,34 @@ export function getOldContainers(newContainers: Container[], containersFromTheSt
   return containersFromTheStore.filter(
     (containerFromStore) => !newContainerIds.has(containerFromStore.id),
   );
+}
+
+/**
+ * True only when a failed inspect says the container is gone. Any other failure leaves the
+ * question open.
+ */
+export function isMissingContainerError(error: unknown): boolean {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: unknown; message?: unknown };
+  if (statusCode !== undefined) {
+    return statusCode === 404;
+  }
+  return /no such container/i.test(String(message));
+}
+
+/**
+ * True when the same Docker API call may well succeed if repeated: no HTTP answer, a 408, a
+ * 429 or a server error. A Swarm worker's "not a swarm manager" 503, a 501 and a proxy's 403
+ * are settled answers that would repeat on every scan.
+ */
+export function isTransientDockerApiError(error: unknown): boolean {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: unknown; message?: unknown };
+  if (typeof statusCode !== 'number') {
+    return true;
+  }
+  if (statusCode === 408 || statusCode === 429) {
+    return true;
+  }
+  return statusCode >= 500 && statusCode !== 501 && !/not a swarm manager/i.test(String(message));
 }
 
 /**
@@ -619,14 +649,21 @@ export function shouldUpdateDisplayNameFromContainerName(
   );
 }
 
-const warnedLookupImageTags = new Set<string>();
+/**
+ * How many image and lookup value pairs the ignored-tag warning remembers. Label values come
+ * from containers and change as they are recreated, so the record is capped: past it, the
+ * least recently warned pair is forgotten and warns again if it comes back.
+ */
+export const WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES = 1000;
+
+const warnedLookupImageTags = new LruCache<string, true>(WARNED_LOOKUP_IMAGE_TAGS_MAX_ENTRIES);
 
 function warnLookupImageTagIgnored(imageName: string, lookupImage: string) {
   const warnKey = `${imageName}|${lookupImage}`;
-  if (warnedLookupImageTags.has(warnKey)) {
+  if (warnedLookupImageTags.get(warnKey)) {
     return;
   }
-  warnedLookupImageTags.add(warnKey);
+  warnedLookupImageTags.set(warnKey, true);
   log.warn(
     `The tag or digest in dd.registry.lookup.image "${lookupImage}" for image ${imageName} is ignored. Only the registry and image name are used.`,
   );
@@ -635,15 +672,16 @@ function warnLookupImageTagIgnored(imageName: string, lookupImage: string) {
 /**
  * A slash-free lookup value (a trailing `@sha256:...` digest is ignored) is a registry hostname only when the part
  * before the first colon is `localhost` or has a dot (`ghcr.io`, `localhost:5000`,
- * `registry.example.com:5000`). Anything else, such as `telegraf`, `redis:7` or
- * `myregistry:5000`, is a Docker Hub image name.
+ * `registry.example.com:5000`), the Docker host rule that `isDockerHostSegment` owns. The
+ * parser has already rejected an uppercase value by the time this runs. Anything else, such as `telegraf`, `redis:7` or
+ * `myregistry:5000`, is a Docker Hub image name. The colon is cut off first because here it
+ * starts a tag, not a port.
  */
 function isBareRegistryHost(value: string) {
   if (value.includes('/')) {
     return false;
   }
-  const host = value.split('@', 1)[0].split(':', 1)[0];
-  return host === 'localhost' || host.includes('.');
+  return isDockerHostSegment(value.split('@', 1)[0].split(':', 1)[0]);
 }
 
 /**

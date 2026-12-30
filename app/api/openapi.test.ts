@@ -247,14 +247,7 @@ describe('OpenAPI document', () => {
             checksFailed: { type: 'integer', minimum: 0 },
             watchersMissing: { type: 'integer', minimum: 0 },
           },
-          required: [
-            'provider',
-            'referencesMatched',
-            'containersMatched',
-            'checksTriggered',
-            'checksFailed',
-            'watchersMissing',
-          ],
+          required: ['provider', 'referencesMatched'],
         },
       },
       required: ['message', 'result'],
@@ -416,8 +409,11 @@ describe('OpenAPI document', () => {
     });
     expect(openApiDocument.paths['/api/v1/containers/{id}/rollback'].post.responses[409]).toEqual(
       errorResponse(
-        'Portainer action triggers do not support manual rollback; configure a Docker action for rollback.',
+        'Rollback refused and nothing changed. For example, the only compatible update action is in dry-run mode, or the backup came from a Portainer action, which does not support manual rollback.',
       ),
+    );
+    expect(openApiDocument.paths['/api/v1/containers/{id}/rollback'].post.responses[403]).toEqual(
+      errorResponse('Container actions feature disabled'),
     );
   });
 
@@ -665,6 +661,12 @@ describe('OpenAPI document', () => {
       },
       required: ['id', 'status', 'phase', 'containerName', 'createdAt', 'updatedAt'],
     });
+  });
+
+  test('documents the GPU paths and their response', () => {
+    expect(openApiDocument.paths['/api/v1/gpus']?.get?.operationId).toBe('getGpus');
+    expect(openApiDocument.paths['/api/v1/gpus/stream']?.get?.operationId).toBe('streamGpus');
+    expect(openApiDocument.components.schemas.GpuResponse).toBeDefined();
   });
 
   test('should document /api/stats/summary and /api/stats/summary/stream paths', () => {

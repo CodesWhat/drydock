@@ -92,6 +92,7 @@ Le [guide de démarrage rapide](https://getdrydock.com/docs/quickstart) couvre a
 - **Revient en arrière.** Drydock garde une sauvegarde de l'ancienne image. Avec `dd.rollback.auto=true`, il la restaure si le contrôle de santé échoue.
 - **Bloque les images dangereuses.** [Configurez un scanner](https://getdrydock.com/docs/configuration/security) et Grype ou Trivy analyse d'abord la nouvelle image. Drydock peut aussi vérifier les signatures cosign et exporter un SBOM.
 - **Suit vos règles.** Filtrez les tags par regex, attendez qu'une version ait quelques jours ou limitez les mises à jour automatiques à une fenêtre de maintenance.
+- **Surveille vos GPU.** Il lit l’utilisation, la mémoire, la température et la consommation depuis les exporters GPU NVIDIA et AMD, et peut vous alerter quand un GPU chauffe ou sature.
 - **Couvre les hôtes distants.** Les agents remontent vers un seul tableau de bord, et [Portwing](https://github.com/CodesWhat/portwing) peut initier lui-même la connexion, sans aucun port entrant à ouvrir.
 - **S'adapte à votre installation.** API REST, webhooks, métriques Prometheus, Home Assistant via MQTT, OIDC, connexion à deux facteurs et une interface en 17 langues.
 
@@ -106,7 +107,9 @@ Le [guide de démarrage rapide](https://getdrydock.com/docs/quickstart) couvre a
 
 **[28 canaux de notification](https://getdrydock.com/docs/configuration/triggers) :** Apprise · Discord · Google Chat · Gotify · HTTP · IFTTT · Kafka · Matrix · Mattermost · MQTT · MS Teams · NTFY · Pushover · Rocket.Chat · Slack · SMTP · Telegram · AMQP\* · Bark\* · NATS\* · Opsgenie\* · PagerDuty\* · Prowl\* · Signal\* · Uptime Kuma\* · WhatsApp\* · XMPP\* · Zulip\*
 
-**[6 actions de mise à jour](https://getdrydock.com/docs/configuration/triggers) :** Docker · Docker Compose · Portainer · Command · GitHub Dispatch\* · GitLab Pipeline\*
+**[4 actions de mise à jour](https://getdrydock.com/docs/configuration/triggers) :** Docker · Docker Compose · Portainer · Command
+
+**[2 déclencheurs CI](https://getdrydock.com/docs/configuration/triggers) :** GitHub Dispatch\* · GitLab Pipeline\*
 
 \* À partir de la v1.9.
 
@@ -122,7 +125,7 @@ Le [guide de démarrage rapide](https://getdrydock.com/docs/quickstart) couvre a
 | --- | --- | --- |
 | **v1.8** | Stable | Stockage SQLite, file d'approbation, `drydock.yml`, politiques de groupe, clés API, connexion à deux facteurs |
 | **v1.9** | Stable | Comptes utilisateur et rôles, alertes d'état, heures calmes, outils de migration depuis WUD et Watchtower, davantage de fournisseurs |
-| **v1.10** | En développement | Navigateur de volumes, graphe réseau, [dépendances entre hôtes](https://github.com/CodesWhat/drydock/discussions/219), [tags Compose dans les fichiers env](https://github.com/CodesWhat/drydock/discussions/1831), [filtres de recherche de conteneurs](https://github.com/CodesWhat/drydock/discussions/1502) |
+| **v1.10** | Version candidate | [Construction d’images](https://github.com/CodesWhat/drydock/discussions/1460), navigateur de volumes, graphe réseau, surveillance des GPU, [dépendances entre hôtes](https://github.com/CodesWhat/drydock/discussions/219), [tags Compose dans les fichiers env](https://github.com/CodesWhat/drydock/discussions/1831), [filtres de recherche de conteneurs](https://github.com/CodesWhat/drydock/discussions/1502) |
 | **v2.0+** | Prévu | Watchers Swarm et Kubernetes, terminal web, LDAP/AD |
 
 Cette feuille de route couvre l'année à venir, jusqu'en octobre 2027. Toutes les versions figurent dans [`CHANGELOG.md`](CHANGELOG.md) et sur la [page des versions](https://github.com/CodesWhat/drydock/releases).

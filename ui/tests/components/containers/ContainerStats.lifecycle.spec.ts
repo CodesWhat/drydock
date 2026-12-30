@@ -109,11 +109,11 @@ describe('ContainerStats stream lifecycle with real stats service', () => {
     sources[0].emit('dd:heartbeat');
     await nextTick();
     expect(view.text()).toContain('Live');
-    expect(view.text()).toContain('heartbeat active');
+    // "Live" is the only stream state label; a heartbeat adds no second one.
+    expect(view.text()).not.toContain('heartbeat active');
     sources[0].onerror?.();
     await nextTick();
     expect(view.text()).not.toContain('Live');
-    expect(view.text()).not.toContain('heartbeat active');
     await vi.advanceTimersByTimeAsync(2000);
     expect(sources).toHaveLength(2);
     sources[1].emit('open');
@@ -143,13 +143,11 @@ describe('ContainerStats stream lifecycle with real stats service', () => {
     pending.resolve(response('c2'));
     await flushPromises();
     old.emit('dd:container-stats', snapshot('c1', 99));
-    old.emit('dd:heartbeat');
     old.emit('open');
     old.onerror?.();
     await nextTick();
     expect(view.get('[data-test="metric-cpu-value"]').text()).toBe('20.0%');
     expect(view.text()).not.toContain('Live');
-    expect(view.text()).not.toContain('heartbeat active');
     expect(transport.connect).toHaveBeenLastCalledWith('/api/v1/containers/c2/stats/stream');
   });
 

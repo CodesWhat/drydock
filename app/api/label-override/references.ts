@@ -3,6 +3,7 @@
  * the agent watchers. Each takes that state as an argument, so it is exercised with plain
  * data and the handler wires in the registry and the store.
  */
+import { getCrossHostOrderingEnabled } from '../../configuration/index.js';
 import { buildDependencyGraph, topologicalSort } from '../../dependencies/dependency-graph.js';
 import type { Container } from '../../model/container.js';
 import {
@@ -192,8 +193,9 @@ export function evaluateDependencyOverride(
       ? ({ ...container, dependsOn: names, dependsOnSource: 'override' } as Container)
       : container,
   );
-  const before = buildDependencyGraph(containers);
-  const after = buildDependencyGraph(candidate);
+  const graphOptions = { crossHostOrdering: getCrossHostOrderingEnabled() };
+  const before = buildDependencyGraph(containers, graphOptions);
+  const after = buildDependencyGraph(candidate, graphOptions);
   const nameById = new Map(candidate.map((container) => [container.id, container.name]));
   const unresolved = new Set(
     after.unresolved.filter((edge) => scopeIds.has(edge.nodeId)).map((edge) => edge.missingTarget),

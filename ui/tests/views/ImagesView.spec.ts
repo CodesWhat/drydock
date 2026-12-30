@@ -3,6 +3,7 @@ import { computed, defineComponent, nextTick } from 'vue';
 import { i18n } from '@/boot/i18n';
 import { preferences, resetPreferences } from '@/preferences/store';
 import type { ImageHostSummary, ImageInventoryItem } from '@/services/images';
+import { downloadTextFile } from '@/utils/download-text';
 import { ApiError } from '@/utils/error';
 import ImagesView from '@/views/ImagesView.vue';
 import {
@@ -31,6 +32,8 @@ const { mockContainerActionsEnabled, mockConfirmRequire, mockToast } = vi.hoiste
 vi.mock('@/composables/useServerFeatures', () => ({
   useServerFeatures: () => ({
     containerActionsEnabled: computed(() => mockContainerActionsEnabled.value),
+    featureFlags: { value: { imagebuilds: false } },
+    isFeatureEnabled: () => false,
   }),
 }));
 
@@ -143,7 +146,94 @@ async function mountImagesCardView() {
   return wrapper;
 }
 
+vi.mock('@/utils/download-text', () => ({ downloadTextFile: vi.fn() }));
+
 describe('ImagesView', () => {
+  it('switches between templates and the Dockerfile editor without losing the draft', async () => {
+    const wrapper = await mountImagesView();
+    const templates = wrapper.get('[data-test="toggle-templates"]');
+    const editor = wrapper.get('[data-test="editor-open"]');
+    const draft = 'FROM scratch\n# local draft';
+
+    await templates.trigger('click');
+    expect(templates.attributes('aria-expanded')).toBe('true');
+    expect(editor.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('[data-test="catalog"]').exists()).toBe(true);
+    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
+
+    await editor.trigger('click');
+    expect(templates.attributes('aria-expanded')).toBe('false');
+    expect(editor.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('[data-test="catalog"]').exists()).toBe(false);
+    await wrapper.get<HTMLTextAreaElement>('#image-dockerfile').setValue(draft);
+
+    await templates.trigger('click');
+    expect(templates.attributes('aria-expanded')).toBe('true');
+    expect(editor.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
+
+    await editor.trigger('click');
+    expect(wrapper.get<HTMLTextAreaElement>('#image-dockerfile').element.value).toBe(draft);
+    await editor.trigger('click');
+    expect(editor.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('#image-dockerfile').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('blocks blank downloads and retries a failed Dockerfile download with the edited draft', async () => {
+    vi.mocked(downloadTextFile)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false)
+      .mockReturnValue(true);
+    const wrapper = await mountImagesView();
+    await wrapper.get('[data-test="editor-open"]').trigger('click');
+    const editor = wrapper.get('#image-dockerfile');
+    const download = wrapper.get('[data-test="editor-download"]');
+    await editor.setValue(' ');
+    expect(download.attributes('disabled')).toBeDefined();
+    await download.trigger('click');
+    expect(downloadTextFile).not.toHaveBeenCalled();
+
+    await editor.setValue('FROM scratch\n# é');
+    expect(wrapper.text()).toContain(i18n.global.t('dockerTools.preview', { lines: 2, bytes: 17 }));
+    await download.trigger('click');
+    const error = wrapper.get('[data-test="editor-error"]');
+    expect(error.attributes('role')).toBe('alert');
+    expect(error.text()).toBe(i18n.global.t('composeTemplates.downloadFailed'));
+
+    await editor.setValue('FROM scratch\n# édité');
+    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
+    await download.trigger('click');
+    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(true);
+    await download.trigger('click');
+    expect(wrapper.find('[data-test="editor-error"]').exists()).toBe(false);
+    expect(downloadTextFile).toHaveBeenCalledTimes(3);
+    expect(downloadTextFile).toHaveBeenNthCalledWith(1, 'Dockerfile', 'FROM scratch\n# é');
+    expect(downloadTextFile).toHaveBeenNthCalledWith(2, 'Dockerfile', 'FROM scratch\n# édité');
+    expect(downloadTextFile).toHaveBeenNthCalledWith(3, 'Dockerfile', 'FROM scratch\n# édité');
+    wrapper.unmount();
+  });
+
+  it('lets a viewer download a local draft when server-side builds are off and inventory is unavailable', async () => {
+    actAs('viewer');
+    mockGetImages.mockRejectedValueOnce(new Error('Inventory offline'));
+    vi.mocked(downloadTextFile).mockReturnValue(true);
+    const wrapper = await mountImagesView();
+    try {
+      expect(wrapper.text()).toContain('Inventory offline');
+      await wrapper.get('[data-test="editor-open"]').trigger('click');
+      await wrapper.get('#image-dockerfile').setValue('FROM scratch');
+      await wrapper.get('[data-test="editor-download"]').trigger('click');
+      expect(downloadTextFile).toHaveBeenCalledExactlyOnceWith('Dockerfile', 'FROM scratch');
+      expect(getImages).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(pruneImages).not.toHaveBeenCalled();
+    } finally {
+      resetAuthority();
+      wrapper.unmount();
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     resetPreferences();
@@ -211,9 +301,19 @@ describe('ImagesView', () => {
         await flushPromises();
         expect(wrapper.find('[data-test="images-loading"]').exists()).toBe(false);
         expect(wrapper.find('[role="status"]').exists()).toBe(false);
-        expect(wrapper.find('.empty-state').exists()).toBe(true);
+        expect(wrapper.find('.empty-state').exists()).toBe(outcome === 'empty');
         expect(wrapper.text().includes('Inventory unavailable')).toBe(outcome === 'error');
         expect(getImages).toHaveBeenCalledOnce();
+        if (outcome === 'error') {
+          vi.mocked(getImages).mockResolvedValueOnce({
+            images: [makeImage()],
+            hosts: [makeHost()],
+          });
+          await wrapper.get('[role="alert"] button').trigger('click');
+          await flushPromises();
+          expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+          expect(wrapper.get('.data-table').text()).toContain('nginx');
+        }
       } finally {
         pending.resolve({ images: [], hosts: [] });
         wrapper.unmount();
@@ -388,7 +488,7 @@ describe('ImagesView', () => {
       .find((option) => option.text() === 'Blocked (edge)');
     expect(blockedOption).toBeDefined();
     expect(blockedOption?.attributes('disabled')).toBeDefined();
-    expect(wrapper.text()).toContain('does not expose the Docker API');
+    expect(wrapper.text()).toContain('expose the Docker API to the controller');
     expect(wrapper.text()).toContain('Blocked (edge)');
   });
 
@@ -397,7 +497,7 @@ describe('ImagesView', () => {
 
     const wrapper = await mountImagesView();
 
-    expect(wrapper.text()).not.toContain('does not expose the Docker API');
+    expect(wrapper.text()).not.toContain('expose the Docker API to the controller');
   });
 
   it('keys rows per host so the same image id on two hosts stays distinct', async () => {
@@ -430,10 +530,43 @@ describe('ImagesView', () => {
     expect(wrapper.text()).toContain('Could not list images on local: agent unreachable');
   });
 
-  it('shows the empty state when no images match', async () => {
+  it('says there are no images yet when the inventory is empty and unfiltered', async () => {
     mockGetImages.mockResolvedValue({ images: [], hosts: [makeHost()] });
 
     const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).toContain('No images yet');
+    expect(wrapper.text()).not.toContain('No images match the current filters.');
+  });
+
+  it.each([
+    ['a host failed', [makeHost(), makeHost({ id: 'docker.b', error: 'agent unreachable' })]],
+    ['a host is unsupported', [makeHost(), makeHost({ id: 'docker.b', supported: false })]],
+  ])('does not say there are no images yet when %s', async (_name, hosts) => {
+    mockGetImages.mockResolvedValue({ images: [], hosts });
+
+    const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).not.toContain('No images yet');
+    expect(wrapper.find('.empty-state').exists()).toBe(false);
+  });
+
+  it('says there are no images yet when there are no hosts', async () => {
+    mockGetImages.mockResolvedValue({ images: [], hosts: [] });
+
+    const wrapper = await mountImagesView();
+
+    expect(wrapper.text()).toContain('No images yet');
+  });
+
+  it('blames the filter when unused-only leaves no images', async () => {
+    mockGetImages.mockResolvedValue({
+      images: [makeImage({ id: 'sha256:used', containers: 2 })],
+      hosts: [makeHost()],
+    });
+
+    const wrapper = await mountImagesView();
+    await wrapper.find('input[type="checkbox"]').setValue(true);
 
     expect(wrapper.text()).toContain('No images match the current filters.');
   });

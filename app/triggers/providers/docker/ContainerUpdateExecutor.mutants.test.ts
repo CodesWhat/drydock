@@ -114,7 +114,14 @@ function createContext(specOverrides: Record<string, unknown> = {}) {
     dockerApi: { getContainer: vi.fn() },
     auth: { username: 'bot', password: 'placeholder' },
     newImage: 'ghcr.io/acme/web:1.0.1',
-    currentContainer: { rename: vi.fn().mockResolvedValue(undefined) },
+    currentContainer: {
+      rename: vi.fn().mockResolvedValue(undefined),
+      // Stopped when the rollback looks, running once it has been started again.
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce({ State: { Running: false } })
+        .mockResolvedValue({ State: { Running: true } }),
+    },
     currentContainerSpec: createSpec(specOverrides),
   };
 }
@@ -144,6 +151,7 @@ function createExecutor(overrides: Record<string, unknown> = {}) {
     ...overrides,
   } as never) as any;
   executor.postStartLivenessGraceMs = 0;
+  executor.sleep = vi.fn().mockResolvedValue(undefined);
   return executor;
 }
 
@@ -186,13 +194,15 @@ afterEach(() => {
 });
 
 describe('inspectContainerByIdentifier without a logger', () => {
-  test('a failing inspect of a live container resolves undefined instead of throwing', async () => {
+  test('a failing inspect of a live container reports it as unknown instead of throwing', async () => {
     const executor = createExecutor();
     const dockerApi = {
       getContainer: vi.fn(() => ({ inspect: vi.fn().mockRejectedValue(new Error('boom')) })),
     };
 
-    await expect(executor.inspectContainerByIdentifier(dockerApi, 'web')).resolves.toBeUndefined();
+    await expect(executor.inspectContainerByIdentifier(dockerApi, 'web')).resolves.toEqual({
+      unknownError: 'boom',
+    });
   });
 });
 
@@ -357,6 +367,7 @@ describe('reconcile: recovery outcomes', () => {
 
   function handle(inspection: unknown, overrides: Record<string, unknown> = {}) {
     return {
+      id: (inspection as { Id?: string } | undefined)?.Id,
       inspect: vi.fn().mockResolvedValue(inspection),
       rename: vi.fn().mockResolvedValue(undefined),
       start: vi.fn().mockResolvedValue(undefined),
@@ -374,8 +385,11 @@ describe('reconcile: recovery outcomes', () => {
     const executor = createExecutor({ isContainerNotFoundError: vi.fn(() => true) });
     const dockerApi = {
       getContainer: vi.fn(
-        (name: string) =>
-          handles[name] ?? { inspect: vi.fn().mockRejectedValue(new Error('no such container')) },
+        (ref: string) =>
+          handles[ref] ??
+          Object.values(handles).find((candidate) => candidate.id === ref) ?? {
+            inspect: vi.fn().mockRejectedValue(new Error('no such container')),
+          },
       ),
     };
     await executor.reconcileInProgressContainerUpdateOperation(
@@ -388,11 +402,12 @@ describe('reconcile: recovery outcomes', () => {
 
   test('active and temp containers with a failed temp removal report an incomplete cleanup', async () => {
     const tempHandle = handle(
-      { State: { Running: false } },
+      { Id: 'old-container-id', State: { Running: false } },
       { remove: vi.fn().mockRejectedValue(new Error('busy')) },
     );
-    const executor = await reconcile(pending(), {
-      web: handle({ Id: 'x' }),
+    const replacement = handle({ Id: 'new-container-id', State: { Running: true } });
+    const executor = await reconcile(pending({ phase: 'health-gate-passed' }), {
+      web: replacement,
       'web-old-1': tempHandle,
     });
 
@@ -406,17 +421,22 @@ describe('reconcile: recovery outcomes', () => {
   });
 
   test('a temp-only recovery restores the name, restarts the old container and reports it', async () => {
-    const tempHandle = handle({ State: { Running: false } });
-    const restored = handle({ Id: 'x' });
+    const stopped = { Id: 'old-container-id', State: { Running: false } };
+    const tempHandle = handle(stopped, {
+      // Stopped when found and after the rename, running once started.
+      inspect: vi
+        .fn()
+        .mockResolvedValueOnce(stopped)
+        .mockResolvedValueOnce(stopped)
+        .mockResolvedValue({ State: { Running: true } }),
+    });
+    tempHandle.id = 'old-container-id';
     const executor = await reconcile(pending({ rollbackReason: 'why', lastError: 'oops' }), {
       'web-old-1': tempHandle,
-      web: Object.assign(restored, {
-        inspect: vi.fn().mockRejectedValue(new Error('no such container')),
-      }),
     });
 
     expect(tempHandle.rename).toHaveBeenCalledWith({ name: 'web' });
-    expect(restored.start).toHaveBeenCalledOnce();
+    expect(tempHandle.start).toHaveBeenCalledOnce();
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-r', {
       status: 'rolled-back',
       phase: 'recovered-rollback',
@@ -433,7 +453,7 @@ describe('reconcile: recovery outcomes', () => {
 
   test('a temp-only recovery whose rename fails is recorded as failed with the error', async () => {
     const tempHandle = handle(
-      { State: { Running: false } },
+      { Id: 'old-container-id', State: { Running: false } },
       { rename: vi.fn().mockRejectedValue(new Error('name taken')) },
     );
     const executor = await reconcile(pending(), { 'web-old-1': tempHandle });
@@ -461,6 +481,7 @@ describe('reconcile: recovery outcomes', () => {
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-r', {
       status: 'failed',
       phase: 'recovery-failed',
+      rollbackReason: 'original_container_intact',
       lastError: 'Original container web is still active; update did not reach replacement',
       recoveredAt: expect.any(String),
     });
@@ -476,7 +497,13 @@ describe('reconcile: recovery outcomes', () => {
   test('an original that is also the recorded replacement id counts as the replacement', async () => {
     const executor = await reconcile(
       pending({ oldContainerId: 'same-id', newContainerId: 'same-id' }),
-      { web: handle({ Id: 'same-id', Config: { Image: 'ghcr.io/acme/web:1.0.1' } }) },
+      {
+        web: handle({
+          Id: 'same-id',
+          State: { Running: true },
+          Config: { Image: 'ghcr.io/acme/web:1.0.1' },
+        }),
+      },
     );
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
@@ -492,9 +519,9 @@ describe('reconcile: recovery outcomes', () => {
     );
   });
 
-  test('an active container with no inspection and no recorded old id is not an untouched original', async () => {
+  test('an active container is not an untouched original when no old id was recorded', async () => {
     await reconcile(pending({ oldContainerId: undefined }), {
-      web: handle(undefined),
+      web: handle({ Id: 'new-container-id', State: { Running: true } }),
     });
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
@@ -504,7 +531,7 @@ describe('reconcile: recovery outcomes', () => {
   });
 
   test('an active container with an id but no Config recovers without reading an image', async () => {
-    await reconcile(pending(), { web: handle({ Id: 'some-other-id' }) });
+    await reconcile(pending(), { web: handle({ Id: 'some-other-id', State: { Running: true } }) });
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
       'op-r',
@@ -514,7 +541,11 @@ describe('reconcile: recovery outcomes', () => {
 
   test('a persisted replacement is accepted even when its image differs from the target', async () => {
     await reconcile(pending(), {
-      web: handle({ Id: 'new-container-id', Config: { Image: 'ghcr.io/acme/web:other' } }),
+      web: handle({
+        Id: 'new-container-id',
+        State: { Running: true },
+        Config: { Image: 'ghcr.io/acme/web:other' },
+      }),
     });
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
@@ -525,7 +556,11 @@ describe('reconcile: recovery outcomes', () => {
 
   test('an unpersisted replacement running a different image is flagged as a mismatch', async () => {
     const executor = await reconcile(pending({ newContainerId: undefined }), {
-      web: handle({ Id: 'third-party-id', Config: { Image: 'ghcr.io/acme/web:other' } }),
+      web: handle({
+        Id: 'third-party-id',
+        State: { Running: true },
+        Config: { Image: 'ghcr.io/acme/web:other' },
+      }),
     });
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-r', {
@@ -546,7 +581,11 @@ describe('reconcile: recovery outcomes', () => {
 
   test('an active container is accepted when the operation recorded no target image', async () => {
     await reconcile(pending({ newContainerId: undefined, targetImage: undefined }), {
-      web: handle({ Id: 'third-party-id', Config: { Image: 'ghcr.io/acme/web:other' } }),
+      web: handle({
+        Id: 'third-party-id',
+        State: { Running: true },
+        Config: { Image: 'ghcr.io/acme/web:other' },
+      }),
     });
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
@@ -557,7 +596,7 @@ describe('reconcile: recovery outcomes', () => {
 
   test('an active container with no image is accepted when a target image was recorded', async () => {
     await reconcile(pending({ newContainerId: undefined }), {
-      web: handle({ Id: 'third-party-id', Config: {} }),
+      web: handle({ Id: 'third-party-id', State: { Running: true }, Config: {} }),
     });
 
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
@@ -570,6 +609,7 @@ describe('reconcile: recovery outcomes', () => {
     await reconcile(pending({ newContainerId: undefined }), {
       web: handle({
         Id: 'third-party-id',
+        State: { Running: true },
         Config: { Image: 'ghcr.io/acme/web:1.0.1@sha256:abcdef' },
       }),
     });
@@ -908,6 +948,8 @@ describe('rollback after a failed update', () => {
       details: `Rollback completed after ${reason} during container update`,
       fromVersion: '1.0.1',
       toVersion: '1.0.0',
+      // Only the health gate is a health-check rollback worth announcing.
+      ...(stage === 'health' ? { notify: { trigger: 'health-gate', reason: 'health boom' } } : {}),
     });
     expect(log.warn).toHaveBeenCalledWith(
       `Container update failed for web, attempting rollback (${stage} boom)`,
@@ -972,6 +1014,84 @@ describe('rollback after a failed update', () => {
     );
     expect(log.warn).toHaveBeenCalledWith(
       'Rollback failed to restart previous container web (restart boom)',
+    );
+  });
+
+  test('a failed restore after the health gate asks for a failure notification', async () => {
+    const { context, executor, log } = setupRunning(
+      {},
+      {
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi.fn().mockRejectedValue(new Error('health boom')),
+        startContainer: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(new Error('restart boom')),
+      },
+    );
+
+    await expect(executor.execute(context, createContainer(), log)).rejects.toThrow('health boom');
+
+    expect(executor.recordRollbackTelemetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'error',
+        reason: 'health_gate_failed_rollback_failed',
+        notify: {
+          trigger: 'health-gate',
+          reason: 'health boom; the previous container could not be restored',
+        },
+      }),
+    );
+  });
+
+  test('a deferred restore keeps what it read about sharers', async () => {
+    const connectionError = new Error('connect ECONNREFUSED 127.0.0.1:2375');
+    const { context, executor, log } = setupRunning(
+      {},
+      {
+        startContainer: vi.fn().mockRejectedValue(connectionError),
+        scheduleDeferredReconciliation: vi.fn(),
+      },
+    );
+    context.dockerApi.listContainers = vi.fn().mockResolvedValue([]);
+
+    await expect(executor.execute(context, createContainer(), log)).rejects.toThrow('ECONNREFUSED');
+
+    expect(
+      (executor as unknown as { deferredSharerRecords: Map<string, unknown> }).deferredSharerRecords
+        .size,
+    ).toBe(1);
+  });
+
+  test('a deferred restore after the health gate asks for a failure notification', async () => {
+    const connectionError = new Error('connect ECONNREFUSED 127.0.0.1:2375');
+    const scheduleDeferredReconciliation = vi.fn();
+    const { context, executor, log } = setupRunning(
+      {},
+      {
+        hasHealthcheckConfigured: vi.fn(() => true),
+        waitForContainerHealthy: vi.fn().mockRejectedValue(connectionError),
+        startContainer: vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockRejectedValueOnce(connectionError),
+        scheduleDeferredReconciliation,
+      },
+    );
+
+    await expect(executor.execute(context, createContainer(), log)).rejects.toThrow('ECONNREFUSED');
+
+    expect(scheduleDeferredReconciliation).toHaveBeenCalled();
+    expect(executor.recordRollbackTelemetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'error',
+        reason: 'health_gate_failed_rollback_deferred',
+        notify: {
+          trigger: 'health-gate',
+          reason:
+            'connect ECONNREFUSED 127.0.0.1:2375; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation',
+        },
+      }),
     );
   });
 

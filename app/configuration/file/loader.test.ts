@@ -45,6 +45,24 @@ describe('loadConfigFile', () => {
       }
     });
 
+    test('a whitespace-only override still discovers the default file', async () => {
+      const dir = makeTempDir('drydock-blank-path-');
+      try {
+        writeFile(dir, 'drydock.yml', 'server:\n  port: 4000\n');
+        await expect(
+          loadConfigFile({ DD_CONFIG_FILE: ' \t ' }, { defaultPaths: defaultPathsIn(dir) }),
+        ).resolves.toEqual({ DD_SERVER_PORT: '4000' });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test('identifies DD_CONFIG_FILE when rejecting a malformed override', async () => {
+      await expect(loadConfigFile({ DD_CONFIG_FILE: 'bad\0path' })).rejects.toThrow(
+        'DD_CONFIG_FILE contains invalid null byte',
+      );
+    });
+
     test('loads from the default .yaml path when present', async () => {
       const tempDir = makeTempDir('drydock-config-yaml-');
       try {

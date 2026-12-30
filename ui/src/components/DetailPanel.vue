@@ -84,8 +84,9 @@ useFocusTrap(panelRef, trapActive);
            width: isMobile ? '100%' : panelDesktopWidth,
            maxWidth: isMobile ? '100%' : 'min(calc(100vw - 32px), 920px)',
            backgroundColor: 'var(--dd-bg-card)',
-           height: isMobile ? '100vh' : 'calc(100vh - var(--dd-layout-main-viewport-offset))',
-           minHeight: '480px',
+           height: isMobile ? '100dvh' : 'calc(100vh - var(--dd-layout-main-viewport-offset))',
+           maxHeight: isMobile ? undefined : 'calc(100% - 3rem)',
+           minHeight: '0',
            borderTopLeftRadius: 'var(--dd-radius)',
            borderTopRightRadius: 'var(--dd-radius)',
            borderBottomLeftRadius: isMobile ? undefined : '0',
@@ -98,14 +99,16 @@ useFocusTrap(panelRef, trapActive);
          class="shrink-0 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
          :style="{ borderBottom: '1px solid var(--dd-border)' }">
       <div data-test="detail-panel-toolbar-leading" class="flex flex-1 flex-wrap items-center gap-2 min-w-0">
-        <div v-if="(showSizeControls && !isMobile) || showFullPage" class="flex items-center dd-rounded overflow-hidden">
+        <div v-if="(showSizeControls && !isMobile) || showFullPage" class="flex flex-wrap items-center dd-rounded">
           <AppIconButton v-if="showFullPage"
                   icon="frame-corners" size="sm" variant="muted"
                   :tooltip="t('sharedComponents.detailPanel.openFullPage')"
                   @click="$emit('full-page')" />
+          <span v-if="showSizeControls && !isMobile" class="px-1 text-xs dd-text-muted">{{ t('sharedComponents.detailPanel.width') }}</span>
           <AppButton size="none" variant="plain" weight="none" v-if="showSizeControls && !isMobile"
                   v-for="s in (['lg', 'md', 'sm'] as const)" :key="s"
                   class="px-2 py-1 text-2xs font-semibold uppercase tracking-wide transition-colors"
+                  :aria-pressed="size === s"
                   :class="size === s
                     ? 'dd-bg-elevated dd-text'
                     : 'dd-text-muted hover:dd-text hover:dd-bg-elevated'"
@@ -115,9 +118,12 @@ useFocusTrap(panelRef, trapActive);
         </div>
         <slot name="toolbar" />
       </div>
-      <AppIconButton icon="xmark" size="sm" variant="muted"
+      <AppButton size="sm" variant="text-muted" class="min-h-11"
               :aria-label="t('sharedComponents.detailPanel.closePanel')"
-              @click="closePanel" />
+              @click="closePanel">
+        <AppIcon name="xmark" :size="14" />
+        {{ t('common.close') }}
+      </AppButton>
     </div>
 
     <!-- Header -->

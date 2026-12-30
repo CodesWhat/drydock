@@ -265,7 +265,7 @@ onUnmounted(dispose);
           <div
             v-if="isActive && recoveryRemaining < LOW_RECOVERY_CODES"
             class="dd-text-body"
-            :style="{ color: 'var(--dd-warning)' }"
+            :style="{ color: 'var(--dd-warning-text)' }"
             data-testid="totp-recovery-warning"
           >
             {{ recoveryRemaining === 0 ? t('totpFactor.status.recoveryNone') : t('totpFactor.status.recoveryLow') }}
@@ -522,7 +522,7 @@ onUnmounted(dispose);
           <p
             v-if="codesError"
             class="dd-text-body"
-            :style="{ color: 'var(--dd-danger)' }"
+            :style="{ color: 'var(--dd-danger-text)' }"
             data-testid="totp-codes-error"
             role="alert"
           >

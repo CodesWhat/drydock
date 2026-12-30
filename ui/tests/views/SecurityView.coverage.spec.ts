@@ -561,6 +561,22 @@ describe('SecurityView coverage', () => {
       expect(wrapper.get('[data-image="quiet"] .card').findAllComponents(AppBadge)).toHaveLength(1);
     });
 
+    it('shows the KEV count in the table cell and the card, and nothing without one', async () => {
+      appendedRows = [summaryRow('exploited', { kev: 3, total: 3 }), summaryRow('quiet')];
+      const wrapper = await mountView();
+
+      for (const area of ['.cell-image', '.card']) {
+        const badge = wrapper.get(`[data-image="exploited"] ${area} [data-test$="kev-count"]`);
+        expect(badge.text()).toBe(`3 ${t('securityView.kev.badge')}`);
+        expect(badge.attributes('data-tooltip')).toBe(
+          t('securityView.kev.countTooltip', { count: 3 }),
+        );
+        expect(wrapper.find(`[data-image="quiet"] ${area} [data-test$="kev-count"]`).exists()).toBe(
+          false,
+        );
+      }
+    });
+
     it('shows dashes for empty severity cells and counts for populated ones', async () => {
       appendedRows = [
         summaryRow('empty'),

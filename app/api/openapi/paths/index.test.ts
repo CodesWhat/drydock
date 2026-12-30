@@ -128,9 +128,14 @@ describe('openApiPaths', () => {
             }),
             503: jsonResponse('Service is starting', {
               type: 'object',
-              required: ['status', 'reason'],
+              required: ['status', 'code', 'reason'],
               properties: {
                 status: { type: 'string', enum: ['starting'] },
+                code: {
+                  type: 'string',
+                  enum: ['service-unavailable'],
+                  description: 'Machine-readable error code.',
+                },
                 reason: { type: 'string' },
               },
               additionalProperties: false,
@@ -229,6 +234,15 @@ describe('openApiPaths', () => {
           expect.arrayContaining(['202', '400', '401', '403', '404', '429']),
         );
       }
+    });
+
+    test('registry webhook provider parameter lists the distribution provider', () => {
+      const bare = openApiPaths['/api/v1/webhooks/registry/{provider}'].post;
+      const providerParameter = bare.parameters.find((parameter) => parameter.name === 'provider');
+      expect(providerParameter?.schema.enum).toContain('distribution');
+      expect(providerParameter?.description).toContain(
+        'application/vnd.docker.distribution.events',
+      );
     });
 
     test('/api/v1/events/ui/self-update/{operationId}/ack path is fully specified', () => {

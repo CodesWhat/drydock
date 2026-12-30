@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios', () => ({
   default: {
@@ -80,7 +81,11 @@ describe('Teams mutants', () => {
       expect(axios.post).toHaveBeenCalledWith(
         URL_VALID,
         teams.buildMessageBody('hello', 'https://example.test/release'),
-        { headers: { 'content-type': 'application/json' }, timeout: expect.any(Number) },
+        {
+          headers: { 'content-type': 'application/json' },
+          timeout: expect.any(Number),
+          beforeRedirect: rejectBodyDroppingRedirect,
+        },
       );
     });
 

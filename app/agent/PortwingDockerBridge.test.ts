@@ -1,6 +1,7 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import Dockerode from 'dockerode';
 import { describe, expect, test, vi } from 'vitest';
+import { DOCKER_API_OPERATIONS } from '../docker/api-surface.js';
 import {
   AGENT_RESPONSE_TIMEOUT_MESSAGE,
   AgentConnectionLostError,
@@ -296,16 +297,16 @@ describe('PortwingDockerBridge', () => {
       body: Buffer;
     }>();
     const requestDockerApi = vi.fn((_, target: string) =>
-      target.endsWith('/first') ? first.promise : second.promise,
+      target.includes('/first/') ? first.promise : second.promise,
     );
     const bridge = new PortwingDockerBridge({ requestDockerApi });
     const endpoint = await bridge.start();
 
     try {
-      const firstResponse = fetch(`${endpoint.baseUrl}/v1.44/first`, {
+      const firstResponse = fetch(`${endpoint.baseUrl}/v1.44/containers/first/json`, {
         headers: { authorization: endpoint.authorization },
       });
-      const secondResponse = fetch(`${endpoint.baseUrl}/v1.44/second`, {
+      const secondResponse = fetch(`${endpoint.baseUrl}/v1.44/containers/second/json`, {
         headers: { authorization: endpoint.authorization },
       });
       await vi.waitFor(() => expect(requestDockerApi).toHaveBeenCalledTimes(2));
@@ -650,6 +651,7 @@ describe('PortwingDockerBridge', () => {
       url: undefined,
       async *[Symbol.asyncIterator]() {},
     } as unknown as IncomingMessage;
+    const defaultedRequest = { ...request, url: '/info' } as unknown as IncomingMessage;
     const response = {
       headersSent: false,
       statusCode: 200,
@@ -665,10 +667,19 @@ describe('PortwingDockerBridge', () => {
       const internal = bridge as unknown as {
         handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>;
       };
-      await internal.handle(request, response);
-      expect(requestDockerApi).toHaveBeenCalledWith('GET', '/', {}, undefined, {
+      await internal.handle(defaultedRequest, response);
+      expect(requestDockerApi).toHaveBeenCalledWith('GET', '/info', {}, undefined, {
         signal: expect.any(AbortSignal),
       });
+
+      // A missing URL defaults to `/`, which is not a Drydock route.
+      requestDockerApi.mockClear();
+      await internal.handle(request, response);
+      expect(requestDockerApi).not.toHaveBeenCalled();
+      expect(response.writeHead).toHaveBeenLastCalledWith(403, expect.any(Object));
+      expect(response.end).toHaveBeenLastCalledWith(
+        JSON.stringify({ message: 'drydock bridge: GET / is not allowed' }),
+      );
     } finally {
       await bridge.stop();
     }
@@ -700,6 +711,188 @@ describe('PortwingDockerBridge', () => {
       await expect(response.arrayBuffer()).rejects.toThrow();
     } finally {
       setHeader.mockRestore();
+      await bridge.stop();
+    }
+  });
+});
+
+describe('PortwingDockerBridge route allowlist', () => {
+  // fetch() normalizes `..` and rewrites the target, so the raw request line is
+  // sent with node:http, which leaves the path alone.
+  function rawRequest(
+    endpoint: { host: string; port: number; authorization: string },
+    method: string,
+    target: string,
+    authorized = true,
+  ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+    return new Promise((resolve, reject) => {
+      const request = http.request(
+        {
+          host: endpoint.host,
+          port: endpoint.port,
+          method,
+          path: target,
+          agent: false,
+          headers: authorized ? { authorization: endpoint.authorization } : {},
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.once('end', () =>
+            resolve({
+              status: response.statusCode ?? 0,
+              headers: response.headers,
+              body: Buffer.concat(chunks).toString('utf8'),
+            }),
+          );
+        },
+      );
+      request.once('error', reject);
+      request.end();
+    });
+  }
+
+  async function startBridge() {
+    const requestDockerApi = vi.fn().mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      body: Buffer.from('ok'),
+    });
+    const bridge = new PortwingDockerBridge({ requestDockerApi });
+    const endpoint = await bridge.start();
+    return { bridge, endpoint, requestDockerApi };
+  }
+
+  const concrete = (template: string) =>
+    template.replace('{name}', 'ghcr.io/owner/repo:1.2.3').replace('{id}', 'abc123');
+
+  const allowedRoutes = Object.entries(DOCKER_API_OPERATIONS).flatMap(([operation, entry]) =>
+    entry.endpoints.map((endpoint) => ({
+      operation,
+      method: endpoint.method,
+      path: concrete(endpoint.path),
+    })),
+  );
+
+  test.each(allowedRoutes)(
+    'forwards $method $path ($operation), with and without a version prefix',
+    async ({ method, path }) => {
+      const { bridge, endpoint, requestDockerApi } = await startBridge();
+      try {
+        for (const target of [path, `/v1.44${path}?x=1`]) {
+          const response = await rawRequest(endpoint, method, target);
+          expect(response.status, target).toBe(200);
+          expect(response.body).toBe('ok');
+          expect(requestDockerApi).toHaveBeenLastCalledWith(
+            method,
+            target,
+            expect.any(Object),
+            undefined,
+            { signal: expect.any(AbortSignal) },
+          );
+        }
+        expect(requestDockerApi).toHaveBeenCalledTimes(2);
+      } finally {
+        await bridge.stop();
+      }
+    },
+  );
+
+  test.each([
+    ['POST', '/v1.44/swarm/init', '/v1.44/swarm/init'],
+    ['GET', '/swarm', '/swarm'],
+    ['GET', '/plugins', '/plugins'],
+    ['POST', '/build?t=x', '/build'],
+    ['DELETE', '/volumes', '/volumes'],
+    ['POST', '/containers/abc123/update', '/containers/abc123/update'],
+    ['GET', '/containers/abc123/export', '/containers/abc123/export'],
+    ['GET', '/images/get', '/images/get'],
+    // Allowed with POST, so the wrong method alone is a denial.
+    ['GET', '/containers/abc123/start', '/containers/abc123/start'],
+  ])('denies %s %s with 403', async (method, target, deniedPath) => {
+    const { bridge, endpoint, requestDockerApi } = await startBridge();
+    try {
+      const response = await rawRequest(endpoint, method, target);
+      expect(response.status).toBe(403);
+      expect(response.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(JSON.parse(response.body)).toEqual({
+        message: `drydock bridge: ${method} ${deniedPath} is not allowed`,
+      });
+      expect(requestDockerApi).not.toHaveBeenCalled();
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test.each([
+    '/containers/abc123/../../swarm',
+    '/v1.44/containers/../plugins',
+    '/containers/abc123%2F..%2F..%2Fswarm/json',
+    '/containers/%2e%2e/json',
+    '/containers/abc123/json%2f..%2f..%2fswarm',
+    '/containers//json',
+    '/containers/a\\b/json',
+  ])('denies the traversal attempt %s', async (target) => {
+    const { bridge, endpoint, requestDockerApi } = await startBridge();
+    try {
+      const response = await rawRequest(endpoint, 'GET', target);
+      expect(response.status).toBe(403);
+      expect(JSON.parse(response.body).message).toMatch(/^drydock bridge: GET .* is not allowed$/);
+      expect(requestDockerApi).not.toHaveBeenCalled();
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('checks the bearer credential before the allowlist', async () => {
+    const { bridge, endpoint, requestDockerApi } = await startBridge();
+    try {
+      const response = await rawRequest(endpoint, 'GET', '/swarm', false);
+      expect(response.status).toBe(401);
+      expect(requestDockerApi).not.toHaveBeenCalled();
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('keeps serving allowed requests after a denied one on the same bridge', async () => {
+    const { bridge, endpoint, requestDockerApi } = await startBridge();
+    try {
+      expect((await rawRequest(endpoint, 'POST', '/build')).status).toBe(403);
+      expect((await rawRequest(endpoint, 'GET', '/v1.44/version')).status).toBe(200);
+      expect(requestDockerApi).toHaveBeenCalledTimes(1);
+    } finally {
+      await bridge.stop();
+    }
+  });
+
+  test('round-trips real Dockerode image inspect and container remove through the allowlist', async () => {
+    const { bridge, endpoint, requestDockerApi } = await startBridge();
+    const dockerApi = new Dockerode({
+      host: endpoint.host,
+      port: endpoint.port,
+      protocol: 'http',
+      headers: { Authorization: endpoint.authorization },
+    });
+    requestDockerApi.mockImplementation((method: string) =>
+      Promise.resolve(
+        method === 'DELETE'
+          ? { statusCode: 204, headers: {}, body: Buffer.alloc(0) }
+          : {
+              statusCode: 200,
+              headers: { 'content-type': 'application/json' },
+              body: Buffer.from('{"Id":"sha256:1"}'),
+            },
+      ),
+    );
+    try {
+      await dockerApi.getImage('ghcr.io/owner/repo:1.2.3').inspect();
+      await dockerApi.getContainer('c1').remove({ force: true });
+      expect(requestDockerApi.mock.calls.map(([method, target]) => [method, target])).toEqual([
+        ['GET', '/images/ghcr.io/owner/repo:1.2.3/json'],
+        ['DELETE', '/containers/c1?force=true'],
+      ]);
+    } finally {
       await bridge.stop();
     }
   });

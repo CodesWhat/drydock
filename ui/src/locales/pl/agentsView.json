@@ -10,6 +10,7 @@
       "filterPlaceholder": "Filtruj według nazwy...",
       "clearFilter": "Wyczyść",
       "emptyFiltered": "Żaden agent nie pasuje do Twoich filtrów",
+      "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych agentów",
       "loadError": "Nie udało się załadować agentów",
       "status": {
         "connected": "Połączono",
@@ -66,7 +67,6 @@
         "emptyMessage": "Nie znaleziono wpisów dziennika dla bieżących filtrów.",
         "lastFetched": "Ostatnio pobrane: {time}",
         "entries": "{count} wpisy",
-        "statusLive": "Na żywo",
         "statusOffline": "Nieaktywny",
         "loadError": "Nie udało się załadować dzienników agentów"
       },

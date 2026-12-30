@@ -1,0 +1,8 @@
+{
+  "version": "v1.9",
+  "releaseTag": "v1.9.0",
+  "sourceCommit": "42c93756204422ed50aafefd4e67787dea26adea",
+  "sourceDocsTree": "f28dce0e73b8439aeaaa4379109acf7288d5c16d",
+  "sourceChangelogBlob": "2815b83b7e73a58db00fd42d80fcae0c35c2499f",
+  "generatedChangelogSha256": "49ac742e0817df4e01609a254827451ea2cc1daabd1698aaed17dfe04282a990"
+}

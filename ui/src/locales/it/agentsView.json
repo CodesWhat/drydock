@@ -10,6 +10,7 @@
       "filterPlaceholder": "Filtra per nome...",
       "clearFilter": "Cancella",
       "emptyFiltered": "Nessun agent corrisponde ai filtri",
+      "emptyUnfiltered": "Nessun agente ancora configurato",
       "loadError": "Impossibile caricare gli agent",
       "status": {
         "connected": "Connesso",
@@ -66,7 +67,6 @@
         "emptyMessage": "Nessuna voce di log trovata per i filtri correnti.",
         "lastFetched": "Ultimo recupero: {time}",
         "entries": "{count} voci",
-        "statusLive": "Live",
         "statusOffline": "Offline",
         "loadError": "Impossibile caricare i log dell'agent"
       },

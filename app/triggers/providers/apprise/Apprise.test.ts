@@ -1,6 +1,7 @@
 import axios from 'axios';
 import joi from 'joi';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 
 vi.mock('axios');
 
@@ -92,6 +93,7 @@ test('trigger should send POST http request to notify endpoint', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -121,6 +123,7 @@ test('trigger should use config and tag when configured', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -148,6 +151,7 @@ test('trigger should use config without tag', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
   expect(axios.mock.calls[0][0].data).not.toHaveProperty('tag');
 });
@@ -176,6 +180,7 @@ test('trigger should URL-encode config path segment', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/my%2Fconfig%3Ffoo%3Dbar',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -211,6 +216,7 @@ test('triggerBatch should send batch notification', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -241,6 +247,7 @@ test('triggerBatch should URL-encode config path segment', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/my%2Fconfig%3Ffoo%3Dbar',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -273,6 +280,7 @@ test('triggerBatch should use config and tag when configured', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
 });
 
@@ -303,6 +311,7 @@ test('triggerBatch should use config without tag', async () => {
     method: 'POST',
     url: 'http://xxx.com/notify/myconfig',
     timeout: 30000,
+    beforeRedirect: rejectCredentialRedirect,
   });
   expect(axios.mock.calls[0][0].data).not.toHaveProperty('tag');
 });
@@ -324,4 +333,20 @@ test('trigger should reject when Apprise returns 5xx', async () => {
   rejectOnceWithHttpStatus(axios, 'Apprise returned 500', 500);
 
   await expect(apprise.trigger({ name: 'container1' })).rejects.toThrow('Apprise returned 500');
+});
+
+test('trigger should reject a 204 in CONFIG mode, where nobody was notified', async () => {
+  apprise.configuration = { url: 'http://xxx.com', config: 'missing' };
+  axios.mockResolvedValue({ status: 204, data: '' });
+
+  await expect(apprise.triggerBatch([])).rejects.toThrow(
+    'Apprise sent nothing: configuration "missing" is missing or empty (HTTP 204)',
+  );
+});
+
+test('trigger should accept a 204 in URLS mode', async () => {
+  apprise.configuration = { url: 'http://xxx.com', urls: 'mailto://test@example.com' };
+  axios.mockResolvedValue({ status: 204, data: '' });
+
+  await expect(apprise.triggerBatch([])).resolves.toBe('');
 });

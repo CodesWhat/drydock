@@ -5,6 +5,7 @@
       "recheckFailed": "Falha ao verificar contêineres novamente"
     },
     "toast": {
+      "recheckIncomplete": "A nova verificação ficou incompleta para: {watchers}",
       "updated": "Atualizado: {name}",
       "updateFailed": "Atualização falhou: {name}",
       "updateFailedWithReason": "Atualização falhou: {name} - {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "{count} contêineres atualizados",
       "batchPartialNoGroup": "{succeeded} de {total} contêineres atualizados; {failed} falharam",
       "batchFailedNoGroup": "Falha ao atualizar {count} contêineres",
+      "dryRunFinished": "Simulação concluída: {name} não foi substituído",
+      "batchStagedNoGroup": "{count} preparados, mas ainda não aplicados. Execute docker compose up para aplicá-los",
+      "batchDryRunNoGroup": "Simulação concluída: {count} não substituídos",
       "unknownGroup": "grupo desconhecido",
       "updateStarted": "Atualização iniciada: {name}",
       "forceUpdateStarted": "Atualização forçada iniciada: {name}",

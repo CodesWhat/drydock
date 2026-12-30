@@ -10,6 +10,7 @@
       "filterPlaceholder": "이름으로 필터...",
       "clearFilter": "초기화",
       "emptyFiltered": "필터와 일치하는 에이전트가 없습니다",
+      "emptyUnfiltered": "아직 구성된 에이전트가 없습니다",
       "loadError": "에이전트를 불러오지 못했습니다",
       "status": {
         "connected": "연결됨",
@@ -66,7 +67,6 @@
         "emptyMessage": "현재 필터에 해당하는 로그가 없습니다.",
         "lastFetched": "마지막 조회: {time}",
         "entries": "{count}개 항목",
-        "statusLive": "실시간",
         "statusOffline": "오프라인",
         "loadError": "에이전트 로그를 불러오지 못했습니다"
       },

@@ -4,32 +4,45 @@ import { setI18nLocale } from '@/boot/i18n';
 import AppSplitButton from '@/components/AppSplitButton.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import DataTable from '@/components/DataTable.vue';
+import NetworkTopology from '@/components/NetworkTopology.vue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { resetDependencyGraphState, useDependencyGraph } from '@/composables/useDependencyGraph';
 import { useToast } from '@/composables/useToast';
 import { preferences } from '@/preferences/store';
 import { getAgents } from '@/services/agent';
 import { getAllWatchers } from '@/services/watcher';
+import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 import type { Container } from '@/types/container';
 import ContainersView from '@/views/ContainersView.vue';
 import { mountWithPlugins } from '../helpers/mount';
 
-const { mockRoute, mockRouterReplace, mockContainerActionsEnabled, mockLoadServerFeatures } =
-  vi.hoisted(() => ({
-    mockRoute: {
-      name: 'containers',
-      path: '/containers',
-      params: {} as Record<string, unknown>,
-      query: {} as Record<string, unknown>,
-    },
-    mockRouterReplace: vi.fn().mockResolvedValue(undefined),
-    mockContainerActionsEnabled: { value: true },
-    mockLoadServerFeatures: vi.fn().mockResolvedValue(undefined),
-  }));
+function publishSse(event: SseBusEvent, payload?: unknown) {
+  useEventStreamStore().publish(event, payload);
+}
+
+const {
+  mockRoute,
+  mockRouterPush,
+  mockRouterReplace,
+  mockContainerActionsEnabled,
+  mockLoadServerFeatures,
+} = vi.hoisted(() => ({
+  mockRoute: {
+    name: 'containers',
+    path: '/containers',
+    params: {} as Record<string, unknown>,
+    query: {} as Record<string, unknown>,
+  },
+  mockRouterPush: vi.fn().mockResolvedValue(undefined),
+  mockRouterReplace: vi.fn().mockResolvedValue(undefined),
+  mockContainerActionsEnabled: { value: true },
+  mockLoadServerFeatures: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
   useRouter: () => ({
+    push: mockRouterPush,
     replace: mockRouterReplace,
   }),
 }));
@@ -110,11 +123,11 @@ const mockSeedFromContainerList = vi.hoisted(() => vi.fn());
 const mockStoreOperations = vi.hoisted(() => new Map<string, any>());
 
 vi.mock('@/stores/operations', async () => {
-  const hold = await import('@/composables/useOperationDisplayHold');
+  const hold = await import('@/stores/operationDisplayHold');
   const getOperationForContainer = (container: any, options: { ignoreHold?: boolean } = {}) =>
     (options.ignoreHold
       ? undefined
-      : hold.useOperationDisplayHold().getDisplayUpdateOperation(container)) ??
+      : hold.useOperationDisplayHoldStore().getHeldOperation(container)) ??
     mockStoreOperations.get(container.id);
   return {
     useOperationStore: () => ({
@@ -173,7 +186,10 @@ const mockFilterStatus = ref('all');
 const mockFilterRegistry = ref('all');
 const mockFilterBouncer = ref('all');
 const mockFilterServer = ref('all');
-const mockFilterKind = ref('all');
+const mockFilterStack = ref('');
+const mockFilterNetwork = ref('');
+const mockFilterNetworkScope = ref('');
+const mockFilterKinds = ref<string[]>([]);
 const mockFilterHidePinned = ref(false);
 
 vi.mock('@/composables/useContainerFilters', async () => {
@@ -186,7 +202,14 @@ vi.mock('@/composables/useContainerFilters', async () => {
       filterRegistry: mockFilterRegistry,
       filterBouncer: mockFilterBouncer,
       filterServer: mockFilterServer,
-      filterKind: mockFilterKind,
+      filterStack: mockFilterStack,
+      filterNetwork: mockFilterNetwork,
+      filterNetworkScope: mockFilterNetworkScope,
+      setNetworkFilter: (name: string, scope = '') => {
+        mockFilterNetwork.value = name;
+        mockFilterNetworkScope.value = name ? scope : '';
+      },
+      filterKinds: mockFilterKinds,
       filterHidePinned: mockFilterHidePinned,
       showFilters: mockShowFilters,
       activeFilterCount: mockActiveFilterCount,
@@ -461,7 +484,7 @@ function makeContainer(overrides: Partial<FixtureContainer> = {}): FixtureContai
 async function mountContainersView(
   containers: FixtureContainer[] = [],
   apiContainersInput?: any[],
-  options: { initialFilterKind?: string; realTable?: boolean } = {},
+  options: { initialFilterKinds?: string[]; realTable?: boolean } = {},
 ) {
   // The API returns raw objects; mapApiContainers transforms them
   const apiContainers =
@@ -488,7 +511,10 @@ async function mountContainersView(
   mockFilterRegistry.value = 'all';
   mockFilterBouncer.value = 'all';
   mockFilterServer.value = 'all';
-  mockFilterKind.value = options.initialFilterKind ?? 'all';
+  mockFilterStack.value = '';
+  mockFilterNetwork.value = '';
+  mockFilterNetworkScope.value = '';
+  mockFilterKinds.value = options.initialFilterKinds ?? [];
   mockFilterHidePinned.value = false;
   mockSelectedContainer.value = null;
   mockDetailPanelOpen.value = false;
@@ -506,6 +532,260 @@ async function mountContainersView(
 }
 
 describe('ContainersView', () => {
+  describe('network view', () => {
+    let stopRouteSync: (() => void) | undefined;
+    const networked = (overrides: Partial<FixtureContainer> = {}) => {
+      const container = makeContainer(overrides);
+      container.details.networks = ['frontend'];
+      return container;
+    };
+    const diagram = (wrapper: Awaited<ReturnType<typeof mountContainersView>>) =>
+      wrapper.find('[data-test="network-topology"]');
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      mockRoute.query = {};
+    });
+    afterEach(() => {
+      stopRouteSync?.();
+      stopRouteSync = undefined;
+      mockRoute.query = {};
+      preferences.containers.fleet.labelKey = '';
+      preferences.containers.fleet.labelValue = '';
+      preferences.containers.fleet.labelMatch = 'exists';
+      mockRouterReplace.mockReset();
+      mockRouterReplace.mockResolvedValue(undefined);
+      mockRouterPush.mockReset();
+      mockRouterPush.mockResolvedValue(undefined);
+    });
+
+    /** Feed a real router back into the mocked, reactive route. */
+    async function withRouter(url: string) {
+      const { createRouter, createMemoryHistory } =
+        await vi.importActual<typeof import('vue-router')>('vue-router');
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/containers', component: defineComponent({ template: '<div />' }) }],
+      });
+      await router.push(url);
+      mockRoute.query = reactive({ ...router.currentRoute.value.query });
+      stopRouteSync = router.afterEach((to) => {
+        for (const key of Object.keys(mockRoute.query)) delete mockRoute.query[key];
+        Object.assign(mockRoute.query, to.query);
+      });
+      mockRouterReplace.mockImplementation((location) => router.replace(location));
+      mockRouterPush.mockImplementation((location) => router.push(location));
+      return router;
+    }
+
+    it('switches between the list and the network view and keeps it in the URL', async () => {
+      const wrapper = await mountContainersView([networked()]);
+      expect(diagram(wrapper).exists()).toBe(false);
+      const list = wrapper.get('[data-test="show-list"]');
+      const network = wrapper.get('[data-test="show-network"]');
+      expect(list.text()).toBe('List');
+      expect(network.text()).toBe('Network');
+      expect(list.attributes('aria-pressed')).toBe('true');
+
+      await list.trigger('click');
+      expect(mockRouterPush).not.toHaveBeenCalled();
+
+      await network.trigger('click');
+      expect(mockRouterPush).toHaveBeenLastCalledWith({ query: { view: 'network' } });
+      expect(diagram(wrapper).exists()).toBe(true);
+      expect(network.attributes('aria-pressed')).toBe('true');
+
+      await list.trigger('click');
+      expect(mockRouterPush).toHaveBeenLastCalledWith({ query: {} });
+      expect(diagram(wrapper).exists()).toBe(false);
+    });
+
+    it('opens in the network view from the URL and shows the filtered rows only', async () => {
+      mockRoute.query = { view: 'network' };
+      const wrapper = await mountContainersView([networked()]);
+      expect(diagram(wrapper).exists()).toBe(true);
+      expect(wrapper.findAll('[data-test="container-node"]')).toHaveLength(1);
+      mockFilteredContainers.value = [];
+      await flushPromises();
+      expect(wrapper.findAll('[data-test="container-node"]')).toHaveLength(0);
+    });
+
+    it('opens the detail panel from a node and filters from a network', async () => {
+      mockRoute.query = { view: 'network' };
+      const row = networked();
+      const wrapper = await mountContainersView([row]);
+      await wrapper.get('[data-test="container-node"]').trigger('click');
+      expect(mockSelectContainer).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }));
+      mockSelectedContainer.value = row;
+      mockDetailPanelOpen.value = true;
+      await flushPromises();
+      expect(wrapper.get('[data-test="container-node"]').attributes('aria-current')).toBe('true');
+      await wrapper.get('[data-test="filter-network"]').trigger('click');
+      await flushPromises();
+      expect(mockFilterNetwork.value).toBe('frontend');
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({
+        view: 'network',
+        filterNetwork: 'frontend',
+        filterNetworkScope: JSON.stringify([row.agent ?? '', row.watcher ?? '']),
+      });
+    });
+
+    it('restores a scoped network URL and keeps plain-name links fleet-wide', async () => {
+      const scope = JSON.stringify(['nas', 'docker']);
+      const link = '/containers?view=network&filterNetwork=bridge';
+      const router = await withRouter(`${link}&filterNetworkScope=${encodeURIComponent(scope)}`);
+      await mountContainersView([networked()]);
+      expect(mockFilterNetwork.value).toBe('bridge');
+      expect(mockFilterNetworkScope.value).toBe(scope);
+
+      await router.push(link);
+      await flushPromises();
+      expect(mockFilterNetwork.value).toBe('bridge');
+      expect(mockFilterNetworkScope.value).toBe('');
+    });
+
+    it('clears the filters and a linked container list from the empty state', async () => {
+      mockRoute.query = { view: 'network', containerIds: 'gone' };
+      const wrapper = await mountContainersView([networked()]);
+      const view = wrapper.findComponent(NetworkTopology);
+      expect(view.props()).toMatchObject({ filtered: true, containers: [] });
+      expect(view.props('allContainers')).toHaveLength(1);
+      view.vm.$emit('clear-filters');
+      await flushPromises();
+      expect(mockClearFilters).toHaveBeenCalled();
+      expect(view.props('filtered')).toBe(false);
+      view.vm.$emit('clear-filters');
+      expect(mockClearFilters).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the shared networks toggle in the URL', async () => {
+      mockRoute.query = { view: 'network', sharedNetworks: 'true' };
+      const wrapper = await mountContainersView([networked()]);
+      const view = wrapper.findComponent(NetworkTopology);
+      expect(view.props('sharedOnly')).toBe(true);
+      expect(wrapper.find('[data-test="network-node"]').exists()).toBe(false);
+      await view.get('[role="switch"]').trigger('click');
+      await flushPromises();
+      expect(view.props('sharedOnly')).toBe(false);
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({ view: 'network' });
+      // The router mock doesn't move the route, so follow the replace by hand.
+      mockRoute.query = { view: 'network' };
+      await flushPromises();
+      await view.get('[role="switch"]').trigger('click');
+      await flushPromises();
+      expect(mockRouterReplace.mock.calls.at(-1)?.[0].query).toEqual({
+        view: 'network',
+        sharedNetworks: 'true',
+      });
+    });
+
+    it('gives the view the list policy indicators', async () => {
+      mockRoute.query = { view: 'network' };
+      const row = { ...networked(), tagPinGated: true };
+      const wrapper = await mountContainersView([row]);
+      const indicatorsOf = wrapper.findComponent(NetworkTopology).props('indicatorsOf');
+      expect(indicatorsOf(row).map((indicator: { id: string }) => indicator.id)).toContain(
+        'pinned',
+      );
+    });
+
+    it('applies stack, network and label filters from the URL', async () => {
+      mockRoute.query = { filterStack: 'shop', filterNetwork: 'proxy', filterLabel: 'tier=front' };
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      expect(mockFilterStack.value).toBe('shop');
+      expect(mockFilterNetwork.value).toBe('proxy');
+      expect(vm.fleet.labelKey.value).toBe('tier');
+      expect(vm.fleet.labelMatch.value).toBe('equals');
+      expect(vm.fleet.labelValue.value).toBe('front');
+    });
+
+    it('writes stack, network and label filters to the URL and clears them', async () => {
+      const router = await withRouter('/containers');
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      mockFilterStack.value = 'shop';
+      mockFilterNetwork.value = 'proxy';
+      vm.fleet.labelMatch.value = 'missing';
+      vm.fleet.labelKey.value = 'tier';
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({
+        filterStack: 'shop',
+        filterNetwork: 'proxy',
+        filterLabel: '!tier',
+      });
+      await router.push('/containers?filterStack=&filterNetwork=&filterLabel=');
+      await flushPromises();
+      expect(mockFilterStack.value).toBe('');
+      expect(mockFilterNetwork.value).toBe('');
+      expect(vm.fleet.labelKey.value).toBe('');
+      expect(router.currentRoute.value.query).toEqual({});
+    });
+
+    it('preserves literal label keys through route updates', async () => {
+      const router = await withRouter('/containers');
+      const wrapper = await mountContainersView([networked()]);
+      const vm = wrapper.vm as any;
+      vm.fleet.labelMatch.value = 'equals';
+      vm.fleet.labelKey.value = '!a=b';
+      vm.fleet.labelValue.value = 'c=d';
+      await flushPromises();
+      expect(router.currentRoute.value.query.filterLabel).toBe('"!a=b"=c=d');
+      const sharedUrl = router.currentRoute.value.fullPath;
+
+      await router.push('/containers?filterLabel=tier');
+      await flushPromises();
+      await router.push(sharedUrl);
+      await flushPromises();
+      expect(vm.fleet.labelMatch.value).toBe('equals');
+      expect(vm.fleet.labelKey.value).toBe('!a=b');
+      expect(vm.fleet.labelValue.value).toBe('c=d');
+    });
+
+    it('clears stack and network filters when a search deep link arrives', async () => {
+      const router = await withRouter('/containers');
+      await mountContainersView([networked()]);
+      mockFilterStack.value = 'shop';
+      mockFilterNetwork.value = 'proxy';
+      await flushPromises();
+      await router.push('/containers?q=nginx');
+      await flushPromises();
+      expect(mockFilterStack.value).toBe('');
+      expect(mockFilterNetwork.value).toBe('');
+    });
+
+    it('keeps filters when back and forward move between the views', async () => {
+      const router = await withRouter('/containers?q=ngi');
+      const wrapper = await mountContainersView([networked()]);
+      await wrapper.get('[data-test="show-network"]').trigger('click');
+      await flushPromises();
+      mockFilterNetwork.value = 'frontend';
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({
+        q: 'ngi',
+        view: 'network',
+        filterNetwork: 'frontend',
+      });
+
+      router.back();
+      await flushPromises();
+      expect(diagram(wrapper).exists()).toBe(false);
+      expect(mockFilterNetwork.value).toBe('frontend');
+      expect(router.currentRoute.value.query).toEqual({ q: 'ngi', filterNetwork: 'frontend' });
+
+      // Memory history drops forward entries on replace, unlike a browser; restore that URL.
+      await router.push('/containers?q=ngi&view=network&filterNetwork=frontend');
+      await flushPromises();
+      expect(diagram(wrapper).exists()).toBe(true);
+      expect(mockFilterNetwork.value).toBe('frontend');
+      expect(router.currentRoute.value.query).toEqual({
+        q: 'ngi',
+        view: 'network',
+        filterNetwork: 'frontend',
+      });
+    });
+  });
+
   describe('registry display localization', () => {
     beforeEach(() => {
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1440);
@@ -717,7 +997,7 @@ describe('ContainersView', () => {
       );
       const previewButton = wrapper
         .findAll('button')
-        .find((button) => button.text() === 'Preview Update');
+        .find((button) => button.text() === 'Preview update');
       expect(previewButton).toBeDefined();
       await previewButton!.trigger('click');
       await flushPromises();
@@ -781,6 +1061,10 @@ describe('ContainersView', () => {
     mockFilteredContainers.value = [ready];
     await flushPromises();
     useContainerSelection().toggle('hidden');
+    const bulkMenu = wrapper.get('[data-test="fleet-bulk-menu"]');
+    expect(bulkMenu.attributes('open')).toBeUndefined();
+    await bulkMenu.get('summary').trigger('click');
+    expect(bulkMenu.attributes('open')).toBeDefined();
     expect(wrapper.find('[data-test="fleet-bulk-update"]').exists()).toBe(true);
     expect(vm.fleetBulk?.canUpdate.value).toBe(true);
     await wrapper.get('[data-test="fleet-bulk-update"]').trigger('click');
@@ -912,7 +1196,7 @@ describe('ContainersView', () => {
     mockFilterRegistry.value = 'all';
     mockFilterBouncer.value = 'all';
     mockFilterServer.value = 'all';
-    mockFilterKind.value = 'all';
+    mockFilterKinds.value = [];
     mockFilterHidePinned.value = false;
     mockContainerScrollBlocked.value = false;
     mockContainerAutoFetchInterval.value = 0;
@@ -1181,6 +1465,7 @@ describe('ContainersView', () => {
         { triggerInclude: 'slack.ops' },
         { triggerExclude: 'smtp.mail' },
         { newDigest: 'sha256:abc' },
+        { securityScanLastFailureAt: '2026-05-01T00:00:00.000Z' },
         {
           releaseNotes: {
             title: 'v2',
@@ -1652,31 +1937,65 @@ describe('ContainersView', () => {
     it('applies filterKind from route query', async () => {
       mockRoute.query = { filterKind: 'any' };
       await mountContainersView([makeContainer({ newTag: '2.0.0', updateKind: 'major' })]);
-      expect(mockFilterKind.value).toBe('any');
+      expect(mockFilterKinds.value).toEqual(['any']);
     });
 
     it('applies version filterKind from route query', async () => {
       mockRoute.query = { filterKind: 'version' };
       await mountContainersView([makeContainer({ newTag: '2.0.0', updateKind: 'major' })]);
-      expect(mockFilterKind.value).toBe('version');
+      expect(mockFilterKinds.value).toEqual(['version']);
     });
 
     it('applies filterKind from array route query', async () => {
       mockRoute.query = { filterKind: ['major'] };
       await mountContainersView([makeContainer({ newTag: '2.0.0', updateKind: 'major' })]);
-      expect(mockFilterKind.value).toBe('major');
+      expect(mockFilterKinds.value).toEqual(['major']);
     });
 
-    it('falls back to all for an invalid filterKind query', async () => {
+    it('applies a comma-separated filterKind list from the route query', async () => {
+      mockRoute.query = { filterKind: 'patch,minor,patch' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['patch', 'minor']);
+    });
+
+    it('accepts the blocked kind from the route query', async () => {
+      mockRoute.query = { filterKind: 'blocked' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['blocked']);
+    });
+
+    it('drops invalid entries from a filterKind list', async () => {
+      mockRoute.query = { filterKind: 'major, bogus ,all,minor' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['major', 'minor']);
+    });
+
+    it('falls back to no kind selection for an invalid filterKind query', async () => {
       mockRoute.query = { filterKind: 'invalid-value' };
       await mountContainersView([makeContainer()]);
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
-    it('keeps persisted filterKind when query omits filterKind', async () => {
+    it('treats filterKind=all and an empty filterKind as no selection', async () => {
+      mockRoute.query = { filterKind: 'all' };
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual([]);
+
+      mockRoute.query = { filterKind: '' };
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual([]);
+    });
+
+    it('replaces a persisted kind with a different single kind from the route', async () => {
+      mockRoute.query = { filterKind: 'minor' };
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual(['minor']);
+    });
+
+    it('keeps persisted filterKinds when query omits filterKind', async () => {
       mockRoute.query = {};
-      await mountContainersView([makeContainer()], undefined, { initialFilterKind: 'major' });
-      expect(mockFilterKind.value).toBe('major');
+      await mountContainersView([makeContainer()], undefined, { initialFilterKinds: ['major'] });
+      expect(mockFilterKinds.value).toEqual(['major']);
     });
 
     it('applies sort from route query', async () => {
@@ -1701,13 +2020,13 @@ describe('ContainersView', () => {
       mockFilterRegistry.value = 'dockerhub';
       mockFilterBouncer.value = 'safe';
       mockFilterServer.value = 'Local';
-      mockFilterKind.value = 'any';
+      mockFilterKinds.value = ['any'];
       await mountContainersView([makeContainer()]);
       expect(mockFilterStatus.value).toBe('all');
       expect(mockFilterRegistry.value).toBe('all');
       expect(mockFilterBouncer.value).toBe('all');
       expect(mockFilterServer.value).toBe('all');
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
     it('syncs filter/sort state to URL query params', async () => {
@@ -1719,7 +2038,7 @@ describe('ContainersView', () => {
       mockFilterRegistry.value = 'dockerhub';
       mockFilterBouncer.value = 'safe';
       mockFilterServer.value = 'Local';
-      mockFilterKind.value = 'major';
+      mockFilterKinds.value = ['major'];
       vm.groupByStack = true;
       vm.containerSortKey = 'status';
       vm.containerSortAsc = false;
@@ -1744,13 +2063,37 @@ describe('ContainersView', () => {
     it('syncs version filterKind to the URL query', async () => {
       await mountContainersView([makeContainer()]);
 
-      mockFilterKind.value = 'version';
+      mockFilterKinds.value = ['version'];
       await flushPromises();
 
       const lastCall = mockRouterReplace.mock.calls.at(-1)?.[0];
       expect(lastCall).toEqual({
         query: expect.objectContaining({ filterKind: 'version' }),
       });
+    });
+
+    it('syncs several selected kinds to the URL query as a comma-separated list', async () => {
+      await mountContainersView([makeContainer()]);
+
+      mockFilterKinds.value = ['patch', 'minor'];
+      await flushPromises();
+
+      const lastCall = mockRouterReplace.mock.calls.at(-1)?.[0];
+      expect(lastCall).toEqual({
+        query: expect.objectContaining({ filterKind: 'patch,minor' }),
+      });
+    });
+
+    it('omits filterKind from the URL query when no kind is selected', async () => {
+      mockRoute.query = { filterKind: 'patch' };
+      await mountContainersView([makeContainer()]);
+      expect(mockFilterKinds.value).toEqual(['patch']);
+
+      mockFilterKinds.value = [];
+      await flushPromises();
+
+      const lastCall = mockRouterReplace.mock.calls.at(-1)?.[0];
+      expect(lastCall.query).not.toHaveProperty('filterKind');
     });
   });
 
@@ -1800,7 +2143,7 @@ describe('ContainersView', () => {
     });
   });
 
-  describe('collapsed filter summary', () => {
+  describe('inline container filters', () => {
     it('shows active filter chips when filters are collapsed', async () => {
       const wrapper = await mountContainersView([
         makeContainer({ newTag: '2.0.0', updateKind: 'major' }),
@@ -1808,12 +2151,12 @@ describe('ContainersView', () => {
 
       mockFilterSearch.value = 'grafana';
       mockFilterStatus.value = 'running';
-      mockFilterKind.value = 'any';
+      mockFilterKinds.value = ['any'];
       mockFilterHidePinned.value = true;
       mockActiveFilterCount.value = 3;
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Search: grafana');
+      expect(wrapper.get<HTMLInputElement>('input[role="combobox"]').element.value).toBe('grafana');
       expect(wrapper.text()).toContain('Status: Running');
       expect(wrapper.text()).toContain('Kind: Has Update');
       expect(wrapper.text()).toContain('Hidden: Pinned');
@@ -1824,29 +2167,24 @@ describe('ContainersView', () => {
         makeContainer({ newTag: '2.0.0', updateKind: 'major' }),
       ]);
 
-      const longSearch = 'search-value-that-should-not-expand-the-filter-bar';
-      mockFilterSearch.value = longSearch;
+      const host = 'host-name-that-should-not-expand-the-filter-bar';
+      mockFilterServer.value = host;
       mockActiveFilterCount.value = 1;
       await flushPromises();
 
-      const chip = wrapper
-        .findAll('span')
-        .find(
-          (candidate) =>
-            candidate.text().includes(longSearch) && candidate.classes().includes('max-w-[240px]'),
-        );
-
-      expect(chip).toBeDefined();
-      expect(chip?.classes()).toContain('truncate');
+      const chip = wrapper.get('[data-test="active-filter-chip"]');
+      expect(chip.classes()).toContain('max-w-full');
+      expect(chip.get('span.truncate').text()).toContain(host);
+      expect(chip.find('[data-test="active-filter-chip-remove"]').exists()).toBe(true);
     });
 
-    it('hides active filter chips while the filter panel is open', async () => {
+    it('keeps active filter chips available while the advanced panel is open', async () => {
       const wrapper = await mountContainersView([
         makeContainer({ newTag: '2.0.0', updateKind: 'major' }),
       ]);
 
       mockFilterStatus.value = 'running';
-      mockFilterKind.value = 'any';
+      mockFilterKinds.value = ['any'];
       mockActiveFilterCount.value = 2;
       await flushPromises();
 
@@ -1856,18 +2194,24 @@ describe('ContainersView', () => {
       mockShowFilters.value = true;
       await flushPromises();
 
-      expect(wrapper.text()).not.toContain('Status: Running');
-      expect(wrapper.text()).not.toContain('Kind: Has Update');
+      expect(wrapper.text()).toContain('Status: Running');
+      expect(wrapper.text()).toContain('Kind: Has Update');
     });
   });
 
   describe('empty state', () => {
     it('shows empty state when no containers match filters', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
       mockFilteredContainers.value = [];
-      const wrapper = await mountContainersView([]);
+      await flushPromises();
       const empty = wrapper.find('.empty-state');
       expect(empty.exists()).toBe(true);
       expect(empty.text()).toContain('No containers match your filters');
+    });
+
+    it('says no containers are watched yet when there are none and no filter is on', async () => {
+      const wrapper = await mountContainersView([]);
+      expect(wrapper.find('.empty-state').text()).toContain('No containers watched yet');
     });
   });
 
@@ -2653,7 +2997,7 @@ describe('ContainersView', () => {
         await flushPromises();
 
         expect(mockGetContainerUpdateOperations).toHaveBeenCalledWith('container-1');
-        expect(wrapper.text()).toContain('Update Operation History');
+        expect(wrapper.text()).toContain('Update operation history');
         expect(wrapper.text()).toContain('op-1');
         expect(wrapper.text()).toContain('Rolled back');
         expect(wrapper.text()).toContain('Rollback failed');
@@ -2741,7 +3085,7 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Image Metadata');
+      expect(wrapper.text()).toContain('Image metadata');
       expect(wrapper.text()).toContain('amd64');
       expect(wrapper.text()).toContain('linux');
       expect(wrapper.text()).toContain('sha256:metadata-digest');
@@ -2771,7 +3115,7 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Runtime Process');
+      expect(wrapper.text()).toContain('Runtime process');
       expect(wrapper.text()).toContain('Entrypoint');
       expect(wrapper.text()).toContain('Explicit');
       expect(wrapper.text()).toContain('Cmd');
@@ -2802,11 +3146,11 @@ describe('ContainersView', () => {
       mockActiveDetailTab.value = 'overview';
       await flushPromises();
 
-      expect(wrapper.text()).toContain('Lifecycle Hooks');
+      expect(wrapper.text()).toContain('Lifecycle hooks');
       expect(wrapper.text()).toContain('echo before');
       expect(wrapper.text()).toContain('echo after');
       expect(wrapper.text()).toContain('30000ms');
-      expect(wrapper.text()).toContain('Template Variables');
+      expect(wrapper.text()).toContain('Template variables');
       expect(wrapper.text()).toContain('DD_CONTAINER_NAME');
       expect(wrapper.text()).toContain('DD_UPDATE_TO');
     });
@@ -2917,6 +3261,36 @@ describe('ContainersView', () => {
 
       expect(vm.error).toBe('Auth expired');
       expect(vm.rechecking).toBe(false);
+    });
+
+    it('warns with the watcher names when a recheck was incomplete', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
+      const vm = wrapper.vm as any;
+      useToast().toasts.value = [];
+      mockRefreshAllContainers.mockResolvedValue({ incomplete: ['docker.local', 'docker.edge'] });
+
+      await vm.recheckAll();
+      await flushPromises();
+
+      expect(useToast().toasts.value).toEqual([
+        expect.objectContaining({
+          tone: 'warning',
+          title: 'Recheck was incomplete for: docker.local, docker.edge',
+        }),
+      ]);
+      expect(vm.error).toBeNull();
+    });
+
+    it('stays quiet when a recheck was complete', async () => {
+      const wrapper = await mountContainersView([makeContainer()]);
+      const vm = wrapper.vm as any;
+      useToast().toasts.value = [];
+      mockRefreshAllContainers.mockResolvedValue({ coalesced: false });
+
+      await vm.recheckAll();
+      await flushPromises();
+
+      expect(useToast().toasts.value).toEqual([]);
     });
 
     it('clears previous error when recheckAll succeeds', async () => {
@@ -3904,7 +4278,7 @@ describe('ContainersView', () => {
       await flushPromises();
 
       expect(mockFilterSearch.value).toBe('redis');
-      expect(mockFilterKind.value).toBe('minor');
+      expect(mockFilterKinds.value).toEqual(['minor']);
       expect(vm.groupByStack).toBe(true);
     });
 
@@ -3913,7 +4287,7 @@ describe('ContainersView', () => {
       const vm = wrapper.vm as any;
 
       vm.applyFilterKindFromQuery(42);
-      expect(mockFilterKind.value).toBe('all');
+      expect(mockFilterKinds.value).toEqual([]);
     });
 
     it('covers sort toggling and all sort-key comparator branches', async () => {
@@ -4256,7 +4630,7 @@ describe('ContainersView', () => {
         [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
       );
       const vm = wrapper.vm as any;
-      expect(vm.registryErrorTooltip(c)).toBe('ghcr.io — Request failed with status code 429');
+      expect(vm.registryErrorTooltip(c)).toBe('ghcr.io: Request failed with status code 429');
     });
 
     it('registryErrorTooltip falls back to detail format when registry URL is absent', async () => {
@@ -4563,34 +4937,24 @@ describe('ContainersView', () => {
       }
     });
 
-    it('dd:sse-update-operation-changed does NOT call loadContainers', async () => {
+    it('update-operation-changed does NOT call loadContainers', async () => {
       vi.useFakeTimers();
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
         const wrapper = await mountContainersView(
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
-
-        expect(operationListener).toBeTypeOf('function');
 
         mockGetAllContainers.mockClear();
 
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
         await flushPromises();
         vi.runAllTimers();
         await flushPromises();
@@ -4599,7 +4963,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -4634,7 +4997,6 @@ describe('ContainersView', () => {
     });
 
     it('derives a held display update operation after raw terminal success', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -4643,23 +5005,14 @@ describe('ContainersView', () => {
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
-        expect(operationListener).toBeTypeOf('function');
-
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const patched = vm.containers.find((c: any) => c.id === 'c1');
         expect(vm.isContainerUpdateInProgress(patched)).toBe(true);
@@ -4668,17 +5021,13 @@ describe('ContainersView', () => {
         ).toBe(true);
 
         vi.advanceTimersByTime(200);
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
 
         const rawCleared = vm.containers.find((c: any) => c.id === 'c1');
         expect(vm.isContainerUpdateInProgress(rawCleared)).toBe(true);
@@ -4712,39 +5061,30 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     async function mountWithOperationListener() {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       const c = makeContainer({ id: 'c1', name: 'nginx' });
       const wrapper = await mountContainersView(
         [c],
         [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
       );
-      const operationListener = addEventListenerSpy.mock.calls.findLast(
-        ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-      )?.[1] as EventListener | undefined;
       const startUpdate = () =>
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
-      return { wrapper, vm: wrapper.vm as any, startUpdate, addEventListenerSpy };
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
+      return { wrapper, vm: wrapper.vm as any, startUpdate };
     }
 
     it('keeps a container Updating across a list refresh while the store still has its operation', async () => {
       vi.useFakeTimers();
-      const { wrapper, vm, startUpdate, addEventListenerSpy } = await mountWithOperationListener();
+      const { wrapper, vm, startUpdate } = await mountWithOperationListener();
       try {
         startUpdate();
         mockStoreOperations.set('c1', {
@@ -4763,14 +5103,13 @@ describe('ContainersView', () => {
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(true);
       } finally {
         wrapper.unmount();
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('clears an SSE terminal missed during a disconnect within the settle window after reconcile', async () => {
       vi.useFakeTimers();
-      const { wrapper, vm, startUpdate, addEventListenerSpy } = await mountWithOperationListener();
+      const { wrapper, vm, startUpdate } = await mountWithOperationListener();
       try {
         startUpdate();
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(true);
@@ -4790,13 +5129,11 @@ describe('ContainersView', () => {
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(false);
       } finally {
         wrapper.unmount();
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('keeps the display hold for the settle window when the operation fails, then releases', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -4805,38 +5142,25 @@ describe('ContainersView', () => {
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
-        expect(operationListener).toBeTypeOf('function');
-
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         expect(vm.isContainerUpdateInProgress(vm.containers[0])).toBe(true);
 
         vi.advanceTimersByTime(200);
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-1',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'failed',
-              phase: 'failed',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-1',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'failed',
+          phase: 'failed',
+        });
 
         // Hold remains for the settle window so the row does not jump as the raw
         // operation is cleared; released on the terminal timer.
@@ -4853,7 +5177,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -4956,7 +5279,6 @@ describe('ContainersView', () => {
 
   describe('sort stability during held update (fix #289)', () => {
     it('does not change sort position when status and updateKind flip mid-recreate', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         // Two containers: nginx (minor, running) should sort BEFORE redis (patch, running) by kind
@@ -4980,9 +5302,6 @@ describe('ContainersView', () => {
           ],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Set sort to 'kind' ascending (major=0, minor=1, patch=2)
         vm.containerSortKey = 'kind';
@@ -4993,17 +5312,13 @@ describe('ContainersView', () => {
         expect(sortedBefore[0]).toBe('c1'); // nginx (minor=1) before redis (patch=2)
 
         // nginx starts updating — captures sort snapshot
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-nginx',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-nginx',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         // Simulate docker recreate window: nginx raw data flips to stopped + no updateKind
         vm.containers = [{ ...nginx, status: 'stopped', updateKind: null, newTag: null }, redis];
@@ -5016,13 +5331,11 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('restores natural sort order once the hold window expires', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const nginx = makeContainer({
@@ -5045,38 +5358,27 @@ describe('ContainersView', () => {
           ],
         );
         const vm = wrapper.vm as any;
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         vm.containerSortKey = 'kind';
         vm.containerSortAsc = true;
         await flushPromises();
 
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-nginx',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-nginx',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         // Terminal succeeded — schedules release
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-nginx',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-nginx',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
 
         // After reload: nginx has no updateKind (already up-to-date); redis still has patch
         const nginxUpdated = { ...nginx, updateKind: null as null, newTag: null };
@@ -5097,7 +5399,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
@@ -5105,7 +5406,6 @@ describe('ContainersView', () => {
 
   describe('reconciliation terminal hold release (fix #317 — missed terminal SSE)', () => {
     it('does not call getUpdateOperationById when reconciliation collapses a hold', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -5113,22 +5413,15 @@ describe('ContainersView', () => {
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Primary SSE: in-progress — registers the hold
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-fallback-317',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-fallback-317',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const { getUpdateOperationById } = await import('@/services/container');
         const mockGetUpdateOp = getUpdateOperationById as ReturnType<typeof vi.fn>;
@@ -5161,13 +5454,11 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('does not fire toast.success via reconciliation when terminal SSE was not received', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -5175,22 +5466,15 @@ describe('ContainersView', () => {
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Primary SSE: in-progress — registers the hold
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-fallback-toast',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-fallback-toast',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const { getUpdateOperationById } = await import('@/services/container');
         (getUpdateOperationById as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -5226,13 +5510,11 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });
 
     it('keeps reconciliation toast-free after terminal operation events', async () => {
-      const addEventListenerSpy = vi.spyOn(globalThis, 'addEventListener');
       vi.useFakeTimers();
       try {
         const c = makeContainer({ id: 'c1', name: 'nginx' });
@@ -5240,39 +5522,28 @@ describe('ContainersView', () => {
           [c],
           [{ id: 'c1', name: 'nginx', displayName: 'nginx' }],
         );
-        const operationListener = addEventListenerSpy.mock.calls.findLast(
-          ([eventName]) => eventName === 'dd:sse-update-operation-changed',
-        )?.[1] as EventListener | undefined;
 
         // Primary SSE: in-progress
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-dedup-317',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'in-progress',
-              phase: 'pulling',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-dedup-317',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'in-progress',
+          phase: 'pulling',
+        });
 
         const { useToast } = await import('@/composables/useToast');
         const { toasts } = useToast();
         const maxIdBefore = Math.max(-1, ...toasts.value.map((t) => t.id));
 
         // Primary operation SSE: terminal succeeded — releases the hold only.
-        operationListener?.(
-          new CustomEvent('dd:sse-update-operation-changed', {
-            detail: {
-              operationId: 'op-dedup-317',
-              containerId: 'c1',
-              containerName: 'nginx',
-              status: 'succeeded',
-              phase: 'succeeded',
-            },
-          }),
-        );
+        publishSse('update-operation-changed', {
+          operationId: 'op-dedup-317',
+          containerId: 'c1',
+          containerName: 'nginx',
+          status: 'succeeded',
+          phase: 'succeeded',
+        });
 
         vi.advanceTimersByTime(1500);
         await flushPromises();
@@ -5312,7 +5583,6 @@ describe('ContainersView', () => {
 
         wrapper.unmount();
       } finally {
-        addEventListenerSpy.mockRestore();
         vi.useRealTimers();
       }
     });

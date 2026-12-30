@@ -11,7 +11,6 @@ export function FAQ() {
     <section className="website-section website-section--split">
       <div className="website-wrap website-section-grid">
         <SectionHeading
-          eyebrow="FAQ"
           title="Frequently asked questions"
           subtitle="Common questions about how Drydock works and how it fits into your stack."
         />
@@ -53,7 +52,7 @@ export function FAQ() {
                   <p
                     id={answerId}
                     hidden={!isOpen}
-                    className="px-6 pb-5 pt-1 text-sm leading-relaxed text-[var(--tx-sec)] dark:text-[var(--tx-sec)]"
+                    className="wrap-anywhere px-6 pb-5 pt-1 text-sm leading-relaxed text-[var(--tx-sec)] dark:text-[var(--tx-sec)]"
                   >
                     {item.answer}
                   </p>

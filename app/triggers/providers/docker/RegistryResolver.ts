@@ -51,10 +51,7 @@ class RegistryResolver {
       return undefined;
     }
 
-    return registryHostCandidate
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/v2\/?$/i, '')
-      .replace(/\/+$/, '');
+    return registryHostCandidate.replace(/\/v2\/?$/i, '').replace(/\/+$/, '');
   }
 
   buildRegistryLookupCandidates(image) {
@@ -135,7 +132,7 @@ class RegistryResolver {
       return undefined;
     }
 
-    const imageName = container?.image?.name;
+    const imageName = container.image.name;
     if (typeof imageName !== 'string' || imageName.trim() === '') {
       return undefined;
     }

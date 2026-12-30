@@ -18,18 +18,24 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_TOKEN` | ⚪ | Bearer token (if bearer auth is enabled) | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_USER` | ⚪ | User (if basic auth is enabled) | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITY` | ⚪ | The Ntfy message priority | Integer between `0` and `5` [see here](https://docs.ntfy.sh/publish/#message-priority) | |
-| `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITIES_{event}` | ⚪ | Per-event priority override. Falls back to `PRIORITY` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`; value is an integer between `0` and `5` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITIES_{event}` | ⚪ | Per-event priority override. Falls back to `PRIORITY` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD`; value is an integer between `0` and `5` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_TOPIC` | ⚪ | The Ntfy topic name | | |
-| `DD_NOTIFICATION_NTFY_{trigger_name}_TOPICS_{event}` | ⚪ | Per-event topic override. Falls back to `TOPIC` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_TOPICS_{event}` | ⚪ | Per-event topic override. Falls back to `TOPIC` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_ACTION` | ⚪ | Action button type for slot `n` (`0`-`2`, up to 3 actions) | `view`, `http` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_LABEL` | ⚪ | Action button label for slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_URL` | ⚪ | Action button URL for slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_METHOD` | ⚪ | HTTP method for an `http` action in slot `n` | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_BODY` | ⚪ | Request body for an `http` action in slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_CLEAR` | ⚪ | Whether the notification is cleared from the phone after the `http` action runs | `true`, `false` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_MARKDOWN` | ⚪ | Render the message body as [Markdown](https://docs.ntfy.sh/publish/#markdown-formatting) in the ntfy web app | `true`, `false` | `false` |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_TAGS` | ⚪ | Comma-separated [tags](https://docs.ntfy.sh/publish/#tags-emojis); emoji shortcodes such as `warning` or `whale` render as emoji. Empty items and control characters are rejected | Comma-separated list, e.g. `whale,warning` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_ICON` | ⚪ | URL of a notification [icon](https://docs.ntfy.sh/publish/#icons). Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY`. A rendered value that isn't an `http` or `https` URL is left out with a warning and the notification still sends | `http` or `https` URL | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_CLICK` | ⚪ | URL opened when the notification is clicked. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY`. A rendered value that isn't an `http` or `https` URL is left out with a warning and the notification still sends | `http` or `https` URL | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_URL` | ⚪ | The Ntfy server url | The `http` or `https` ntfy server address | `https://ntfy.sh` |
 
 <Callout type="info">This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration).</Callout>
+
+<Callout type="warn">Set `URL` to the final address of the ntfy server root. A send fails if the server redirects it with 301, 302 or 303 (for example an `http://` to `https://` redirect), or if the response isn't an ntfy message with an `id`.</Callout>
 
 ## Examples
 
@@ -41,7 +47,7 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_NTFY_THRESHOLD=minor
@@ -55,7 +61,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_THRESHOLD="minor" \
   -e DD_NOTIFICATION_NTFY_SH_TOPIC="xxxxyyyyzzzz" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>
@@ -68,7 +74,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_NTFY_PRIVATE_URL=http://ntfy.local
@@ -86,7 +92,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_PRIVATE_AUTH_USER="john" \
   -e DD_NOTIFICATION_NTFY_PRIVATE_AUTH_PASSWORD="doe" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>
@@ -99,7 +105,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -113,12 +119,12 @@ docker run \
   -e DD_NOTIFICATION_NTFY_SH_TOPIC="xxxxyyyyzzzz" \
   -e DD_NOTIFICATION_NTFY_SH_TOPICS_UPDATEFAILED="xxxxyyyyzzzz-alerts" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>
 
-An update that succeeds still publishes to `xxxxyyyyzzzz`; only `update-failed` events publish to `xxxxyyyyzzzz-alerts`. Every other event kind (`update-available`, `security-alert`, `container-unhealthy`, `maturity-cleared`, `agent-disconnect`, `agent-reconnect`) falls back to `TOPIC` the same way.
+An update that succeeds still publishes to `xxxxyyyyzzzz`; only `update-failed` events publish to `xxxxyyyyzzzz-alerts`. Every other event kind (`update-available`, `security-alert`, `container-unhealthy`, `maturity-cleared`, `agent-disconnect`, `agent-reconnect`, `gpu-threshold`) falls back to `TOPIC` the same way.
 
 ### Raise the priority of a security alert
 
@@ -128,7 +134,7 @@ An update that succeeds still publishes to `xxxxyyyyzzzz`; only `update-failed` 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -144,7 +150,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_SH_PRIORITY="2" \
   -e DD_NOTIFICATION_NTFY_SH_PRIORITIES_SECURITYALERT="5" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>
@@ -157,7 +163,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -175,9 +181,44 @@ docker run \
   -e 'DD_NOTIFICATION_NTFY_SH_ACTIONS_0_LABEL=Open ${container.name}' \
   -e 'DD_NOTIFICATION_NTFY_SH_ACTIONS_0_URL=https://drydock.example.com/containers/${container.name}' \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>
 
 `label` and `url` (and `body` for an `http` action) render through the same [template variables](/docs/configuration/triggers/#template-variable-reference) as `SIMPLETITLE`/`SIMPLEBODY`. Up to 3 actions can be configured, in slots `0`-`2`.
+
+### Add tags, an icon and a click target
+
+<Tabs items={["Docker Compose (Rich notifications)", "Docker (Rich notifications)"]}>
+<Tab value="Docker Compose (Rich notifications)">
+
+```yaml
+services:
+  drydock:
+    image: codeswhat/drydock:1.10.0-rc.1
+    ...
+    environment:
+      - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
+      - DD_NOTIFICATION_NTFY_SH_MARKDOWN=true
+      - DD_NOTIFICATION_NTFY_SH_TAGS=whale,warning
+      - DD_NOTIFICATION_NTFY_SH_ICON=https://drydock.example.com/icons/$${container.name}.png
+      - DD_NOTIFICATION_NTFY_SH_CLICK=https://drydock.example.com/containers/$${container.name}
+```
+
+</Tab>
+<Tab value="Docker (Rich notifications)">
+```bash
+docker run \
+  -e DD_NOTIFICATION_NTFY_SH_TOPIC="xxxxyyyyzzzz" \
+  -e DD_NOTIFICATION_NTFY_SH_MARKDOWN="true" \
+  -e DD_NOTIFICATION_NTFY_SH_TAGS="whale,warning" \
+  -e 'DD_NOTIFICATION_NTFY_SH_ICON=https://drydock.example.com/icons/${container.name}.png' \
+  -e 'DD_NOTIFICATION_NTFY_SH_CLICK=https://drydock.example.com/containers/${container.name}' \
+  ...
+  codeswhat/drydock:1.10.0-rc.1
+```
+</Tab>
+</Tabs>
+
+For a batch notification, `ICON` and `CLICK` render against the first container in the batch, the same as action buttons. Leaving all four unset sends the same payload as before.

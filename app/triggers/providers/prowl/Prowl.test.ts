@@ -1,5 +1,6 @@
 import axios from 'axios';
 import joi from 'joi';
+import { rejectCredentialRedirect } from '../post-redirect-guard.js';
 import Prowl from './Prowl.js';
 
 vi.mock('axios');
@@ -64,6 +65,7 @@ test('trigger should post a form-encoded request', async () => {
     {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       timeout: 30000,
+      beforeRedirect: rejectCredentialRedirect,
     },
   );
   const form = lastForm();

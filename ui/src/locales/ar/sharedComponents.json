@@ -35,6 +35,7 @@
       "sortDirectionDescending": "اتجاه الترتيب: تنازلي"
     },
     "detailPanel": {
+      "width": "العرض",
       "openFullPage": "فتح عرض الصفحة الكاملة",
       "closePanel": "إغلاق لوحة التفاصيل",
       "ariaLabel": "لوحة التفاصيل",

@@ -18,6 +18,7 @@ export const BELL_ACTIONS = [
   'notification-delivery-failed',
   'security-alert',
   'agent-disconnect',
+  'gpu-threshold',
   'container-unhealthy',
   'container-stopped',
   'container-exited',
@@ -57,6 +58,7 @@ const BELL_REFRESH_EVENTS: SseBusEvent[] = [
   'container-changed',
   'container-unhealthy',
   'container-state-alert',
+  'gpu-alert',
   'scan-completed',
   'sse:connected',
   'resync-required',
@@ -70,6 +72,7 @@ export const useNotificationStore = defineStore('notifications', () => {
   const t = i18n.global.t;
   const entries = ref<AuditEntry[]>([]);
   const loading = ref(false);
+  const hasLoaded = ref(false);
   const error = ref<string | null>(null);
   const lastSeen = useStorageRef('dd-bell-last-seen', '');
   const dismissedIds = useStorageRef<string[]>(
@@ -147,6 +150,7 @@ export const useNotificationStore = defineStore('notifications', () => {
       }
 
       entries.value = matchingEntries.slice(0, BELL_ENTRY_LIMIT);
+      hasLoaded.value = true;
       error.value = null;
     } catch (caught) {
       if (requestSequence === fetchSequence) {
@@ -209,6 +213,7 @@ export const useNotificationStore = defineStore('notifications', () => {
   return {
     entries,
     loading,
+    hasLoaded,
     error,
     lastSeen,
     dismissedIds,

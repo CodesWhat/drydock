@@ -10,6 +10,7 @@
       "filterPlaceholder": "按名稱篩選……",
       "clearFilter": "清除",
       "emptyFiltered": "沒有代理匹配您的篩選條件",
+      "emptyUnfiltered": "尚未設定任何代理",
       "loadError": "無法載入代理",
       "status": {
         "connected": "已連接",
@@ -66,7 +67,6 @@
         "emptyMessage": "當前篩選條件下沒有日誌條目。",
         "lastFetched": "最後取得時間：{time}",
         "entries": "{count} 條記錄",
-        "statusLive": "線上",
         "statusOffline": "離線",
         "loadError": "無法載入代理日誌"
       },

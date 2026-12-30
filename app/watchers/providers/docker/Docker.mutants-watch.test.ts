@@ -240,7 +240,7 @@ describe('Docker watcher mutation follow-ups: watch and enumeration', () => {
       ]);
       mockDockerApi.listContainers.mockResolvedValue([]);
       mockDockerApi.getContainer.mockReturnValue({
-        inspect: vi.fn().mockRejectedValue(new Error('gone')),
+        inspect: vi.fn().mockRejectedValue(Object.assign(new Error('gone'), { statusCode: 404 })),
       });
 
       await docker.getContainers(undefined, { scanGeneration: docker.scanGeneration });

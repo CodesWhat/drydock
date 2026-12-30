@@ -56,6 +56,68 @@ describe('resolveDependsOnFromLabels', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  test('keeps agent:name and @controller:name entries as written', () => {
+    expect(
+      resolveDependsOnFromLabels({ 'dd.depends_on': 'edge-1:db, @controller:redis, cache' }, 'web'),
+    ).toEqual({
+      dependsOn: ['edge-1:db', '@controller:redis', 'cache'],
+      dependsOnAction: 'update',
+    });
+  });
+
+  test('a qualified entry named after the container itself is not a self-reference', () => {
+    const warn = vi.fn();
+    const result = resolveDependsOnFromLabels({ 'dd.depends_on': 'edge-1:web' }, 'web', { warn });
+    expect(result.dependsOn).toEqual(['edge-1:web']);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test('dedupes repeated qualified entries but keeps qualified and unqualified forms apart', () => {
+    expect(
+      resolveDependsOnFromLabels({ 'dd.depends_on': 'edge-1:db, db, edge-1:db , db' }, 'web'),
+    ).toEqual({ dependsOn: ['edge-1:db', 'db'], dependsOnAction: 'update' });
+  });
+
+  test.each([':db', 'edge-1:', 'a:b:c'])('keeps malformed entry %j and warns', (entry) => {
+    const warn = vi.fn();
+    const result = resolveDependsOnFromLabels({ 'dd.depends_on': `${entry},cache` }, 'web', {
+      warn,
+      warnedMalformedReferences: new Set<string>(),
+    });
+    expect(result.dependsOn).toEqual([entry, 'cache']);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('malformed'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(entry));
+  });
+
+  test('warns about a malformed entry once per container and entry', () => {
+    const warn = vi.fn();
+    const warnedMalformedReferences = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      resolveDependsOnFromLabels({ 'dd.depends_on': 'a:b:c' }, 'web', {
+        warn,
+        warnedMalformedReferences,
+      });
+    }
+    resolveDependsOnFromLabels({ 'dd.depends_on': 'a:b:c' }, 'other', {
+      warn,
+      warnedMalformedReferences,
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  test('an all-malformed label still overrides compose and stays visible as an entry', () => {
+    expect(
+      resolveDependsOnFromLabels({ 'dd.depends_on': ':db' }, 'web', { warn: vi.fn() }),
+    ).toEqual({ dependsOn: [':db'], dependsOnAction: 'update' });
+  });
+
+  test('warns about a malformed entry through the default logger', () => {
+    vi.mocked(log.warn).mockClear();
+    resolveDependsOnFromLabels({ 'dd.depends_on': 'x:y:z' }, 'default-logger-web');
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('malformed'));
+  });
+
   test('honors dd.depends_on.action=restart', () => {
     expect(
       resolveDependsOnFromLabels(

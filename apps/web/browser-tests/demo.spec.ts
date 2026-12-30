@@ -38,3 +38,15 @@ test("demo shows a failure state with a way out when the demo origin is unreacha
   await page.clock.runFor(21_000);
   await expect(status).toHaveText(/Couldn.t connect/);
 });
+
+test("demo fullscreen button is at least 44px tall on a phone", async ({ page, diagnostics }) => {
+  diagnostics.ignoreConsole(/Failed to load resource|demo\.getdrydock\.com|Frame load/i);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await waitForHydration(page);
+
+  const button = page.locator("#demo").getByRole("button", { name: /full ?screen/i });
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+});

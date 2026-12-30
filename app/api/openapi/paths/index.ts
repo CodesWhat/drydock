@@ -12,12 +12,14 @@ import {
 import { apiKeyPaths } from './api-keys.js';
 import { approvalPaths } from './approvals.js';
 import { authPaths } from './auth.js';
+import { buildPaths } from './builds.js';
 import { categoryTriggerPaths } from './category-triggers.js';
 import { cleanupPaths } from './cleanup.js';
 import { componentReadPaths } from './component-read.js';
 import { configPaths } from './config.js';
 import { containerPaths } from './containers.js';
 import { dependencyGroupPaths } from './dependency-groups.js';
+import { gpuPaths } from './gpus.js';
 import { groupPolicyPaths } from './group-policies.js';
 import { imagePaths } from './images.js';
 import { labelOverridePaths } from './label-overrides.js';
@@ -28,6 +30,7 @@ import { statsPaths } from './stats.js';
 import { totpFactorPaths } from './totp-factor.js';
 import { triggerPaths } from './triggers.js';
 import { userPaths } from './users.js';
+import { volumePaths } from './volumes.js';
 import { watcherInventoryPaths } from './watcher-inventory.js';
 
 const updateOperationIdPathParam = {
@@ -112,8 +115,12 @@ const registryWebhookProviderPathParam = {
   name: 'provider',
   in: 'path',
   required: true,
-  description: 'Registry provider: dockerhub, ghcr, harbor, quay, acr or ecr.',
-  schema: { type: 'string', enum: ['dockerhub', 'ghcr', 'harbor', 'quay', 'acr', 'ecr'] },
+  description:
+    'Registry provider: dockerhub, ghcr, harbor, quay, acr, ecr or distribution. Use distribution for Docker Distribution notification envelopes (registry:2, GitLab, Gitea, Forgejo, Nexus), sent as application/json or application/vnd.docker.distribution.events.v1+json / v2+json.',
+  schema: {
+    type: 'string',
+    enum: ['dockerhub', 'ghcr', 'harbor', 'quay', 'acr', 'ecr', 'distribution'],
+  },
 } as const;
 
 const registryWebhookSecretPathParam = {
@@ -164,9 +171,14 @@ export const openApiPaths = {
         }),
         503: jsonResponse('Service is starting', {
           type: 'object',
-          required: ['status', 'reason'],
+          required: ['status', 'code', 'reason'],
           properties: {
             status: { type: 'string', enum: ['starting'] },
+            code: {
+              type: 'string',
+              enum: ['service-unavailable'],
+              description: 'Machine-readable error code.',
+            },
             reason: { type: 'string' },
           },
           additionalProperties: false,
@@ -487,10 +499,51 @@ export const openApiPaths = {
   },
   ...containerPaths,
   ...statsPaths,
+  ...gpuPaths,
   ...imagePaths,
+  ...buildPaths,
   ...cleanupPaths,
+  ...volumePaths,
   ...dependencyGroupPaths,
   ...groupPolicyPaths,
+  '/api/v1/operations/summary': {
+    get: {
+      tags: ['Containers'],
+      summary: 'Count update outcomes per UTC day',
+      description:
+        'Counts finished update operations per UTC day over the last 7, 30 or 90 days, ' +
+        'zero-filled so every day is present. succeeded counts as applied, failed as failed ' +
+        'and rolled-back as rolledBack. Queued, in-progress, expired and skipped-dependency ' +
+        'operations are not counted, and neither are dry runs and staged writes, which ' +
+        'replace no container. Operations run by agents are included. ' +
+        'by=agent adds a per-agent total.',
+      operationId: 'getOperationsSummary',
+      parameters: [
+        {
+          name: 'range',
+          in: 'query',
+          required: false,
+          description: 'Window ending today (UTC). Defaults to 30d.',
+          schema: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
+        },
+        {
+          name: 'by',
+          in: 'query',
+          required: false,
+          description: 'agent adds a per-agent breakdown to the response.',
+          schema: { type: 'string', enum: ['agent'] },
+        },
+      ],
+      responses: {
+        200: jsonResponse('Update outcomes per day', {
+          $ref: '#/components/schemas/OperationsSummary',
+        }),
+        400: errorResponse('Invalid range or by parameter'),
+        401: errorResponse('Authentication required'),
+        500: errorResponse('Internal server error'),
+      },
+    },
+  },
   '/api/v1/operations/{id}/cancel': {
     post: {
       tags: ['Containers', 'Actions'],

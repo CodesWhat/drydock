@@ -35,6 +35,7 @@
       "sortDirectionDescending": "Sorteervolgorde: aflopend"
     },
     "detailPanel": {
+      "width": "Breedte",
       "openFullPage": "Volledige paginaweergave openen",
       "closePanel": "Sluit het detailpaneel",
       "ariaLabel": "Detailpaneel",

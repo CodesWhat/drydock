@@ -1,7 +1,10 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { getVersion } from '../../../configuration/index.js';
 import { getRegistryRequestTimeoutMs } from '../../configuration.js';
 import Hub from './Hub.js';
+
+const USER_AGENT = `Drydock/${getVersion()}`;
 
 // Mock axios
 vi.mock('axios', () => ({ default: vi.fn() }));
@@ -211,6 +214,7 @@ describe('Docker Hub Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic base64credentials',
       },
     });
@@ -236,6 +240,7 @@ describe('Docker Hub Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
       },
     });
     expect(result.headers.Authorization).toBe('Bearer public-token');
@@ -263,6 +268,7 @@ describe('Docker Hub Registry', () => {
       timeout: 30000,
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
         Authorization: 'Basic base64credentials',
       },
     });
@@ -287,6 +293,7 @@ describe('Docker Hub Registry', () => {
       timeout: getRegistryRequestTimeoutMs(),
       headers: {
         Accept: 'application/json',
+        'User-Agent': USER_AGENT,
       },
     });
     expect(getBucketForUrl).toHaveBeenCalledWith(

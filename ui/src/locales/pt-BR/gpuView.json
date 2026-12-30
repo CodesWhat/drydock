@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPUs",
+    "utilization": "Utilização",
+    "memory": "VRAM",
+    "temperature": "Temperatura",
+    "junction": "Temperatura de junção",
+    "edge": "Temperatura de borda",
+    "power": "Potência",
+    "encoder": "Codificador",
+    "decoder": "Decodificador",
+    "notReported": "Não informado",
+    "overLimit": "Acima do limite",
+    "overCount": "{count} de {total} acima de um limite",
+    "withinLimits": "Todas dentro dos limites",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "Compartilhada com outros {count} contêineres",
+    "holding": "Ocupando {memory} de memória da GPU",
+    "restartFreesMemory": "Reiniciar ou atualizar libera essa memória.",
+    "peak": "Pico em 24 h {value}, {time}",
+    "lastReading": "Última leitura {time}",
+    "missing": "GPU ausente no exportador",
+    "historyRange": "Período do histórico da GPU",
+    "thisContainer": "Este contêiner",
+    "other": "Outros",
+    "free": "Livre",
+    "setupGuide": "Guia de configuração de GPU",
+    "loadFailed": "Não foi possível carregar as leituras da GPU",
+    "sources": "Exportadores de métricas de GPU",
+    "sourceError": "Exportador inacessível",
+    "checkSource": "Verificar origem",
+    "sourceHelp": "Verifique o exportador e a conexão com o Drydock.",
+    "noDevices": "Nenhuma GPU encontrada na saída do exportador",
+    "found": "{count} GPUs encontradas",
+    "matched": "{count} contêineres associados",
+    "notMatched": "{count} sem associação",
+    "updated": "Atualizado {time}",
+    "unmatched": {
+      "no-source": "Nenhum exportador de GPU configurado para este host",
+      "unidentified": "A atribuição de GPU não identifica um dispositivo",
+      "not-reported": "A GPU atribuída não foi informada pelo exportador"
+    },
+    "range": {
+      "1h": "1 h",
+      "24h": "24 h"
+    }
+  }
+}

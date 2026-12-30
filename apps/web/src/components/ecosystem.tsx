@@ -19,7 +19,7 @@ const PROJECTS: Project[] = [
   {
     name: SITE_CONFIG.name,
     tagline: "Container update monitoring",
-    blurb: "Watches every container you run and flags what's outdated or exposed — on your terms.",
+    blurb: "Watches every container you run and flags what's outdated or exposed, on your terms.",
     light: "/whale.webp",
     box: "h-[4.8rem] w-[7.2rem]",
     href: null,
@@ -46,7 +46,7 @@ const PROJECTS: Project[] = [
 ];
 
 const SUB =
-  "Drydock is one piece of a small, focused toolkit — each tool does one job, and they compose.";
+  "Drydock is one piece of a small, focused toolkit. Each tool does one job, and they compose.";
 
 const CARD =
   "rounded-[4px] border border-[var(--dd-border-strong)] bg-[var(--dd-bg-card)] border-[var(--dd-border-strong)] bg-[var(--dd-bg-card)]";
@@ -80,12 +80,7 @@ export function Ecosystem() {
   return (
     <section className="website-section website-section--centered">
       <div className="website-wrap">
-        <SectionHeading
-          eyebrow="Ecosystem"
-          title="Part of the CodesWhat stack"
-          subtitle={SUB}
-          align="left"
-        />
+        <SectionHeading title="Part of the CodesWhat stack" subtitle={SUB} align="left" />
         <div className={`${CARD} p-8`}>
           <div className="grid gap-8 sm:grid-cols-3">
             {PROJECTS.map((p) => {

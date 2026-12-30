@@ -15,15 +15,17 @@ const CSRF_REVERSE_PROXY_MESSAGE =
   'See https://getdrydock.com/docs/faq#csrf-validation-failed-403-behind-a-reverse-proxy';
 
 function parseOrigin(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.trim() === '') {
+  if (typeof value !== 'string') {
     return undefined;
   }
 
+  let parsed: URL;
   try {
-    return new URL(value).origin;
+    parsed = new URL(value);
   } catch {
     return undefined;
   }
+  return parsed.origin;
 }
 
 function getFirstForwardedValue(value: unknown): string | undefined {
@@ -65,7 +67,7 @@ function getExpectedOrigin(req: Request): string | undefined {
   const host =
     (trustProxyEnabled ? getFirstForwardedValue(req.get('x-forwarded-host')) : undefined) ??
     req.get('host');
-  if (typeof host !== 'string' || host.trim() === '') {
+  if (typeof host !== 'string') {
     return undefined;
   }
 
@@ -82,7 +84,7 @@ function getRequestOrigin(req: Request): string | undefined {
 }
 
 function isUnsafeMethod(method: unknown): boolean {
-  return !SAFE_METHODS.has(String(method || '').toUpperCase());
+  return !SAFE_METHODS.has(String(method).toUpperCase());
 }
 
 function isSessionCookieRequest(req: Request): boolean {
@@ -148,6 +150,7 @@ export function requireSameOriginForMutations(
   const expectedOrigin = getExpectedOrigin(req);
   const requestOrigin = getRequestOrigin(req);
 
+  // Stryker disable next-line LogicalOperator: kept as defense in depth. The comparison alone already rejects a missing request origin when one is expected, but a CSRF check must fail closed on a missing origin without relying on `undefined !== string`, so a later edit to the comparison can't let two missing origins match
   if (!expectedOrigin || !requestOrigin || requestOrigin !== expectedOrigin) {
     recordAuthzDenial(req as PrincipalCarrier, { scope: CSRF_DENIAL_SCOPE });
     sendErrorResponse(

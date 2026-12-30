@@ -6,7 +6,9 @@ import { resolveAuditDateRange } from '../store/audit-range.js';
 import { getAuditRetentionDays } from '../store/audit-retention.js';
 import { sendErrorResponse } from './error-response.js';
 import { buildPaginationLinks } from './pagination-links.js';
-import { scoped } from './route-scopes.js';
+import { resolveHumanRole } from './principal-role.js';
+import { roleAtLeast } from './roles.js';
+import { hasApiKeyScope, scoped } from './route-scopes.js';
 
 const router = express.Router();
 // Stryker disable next-line Regex: validation behavior is covered by route tests, but module-scope regex mutants survive under the vitest runner.
@@ -63,6 +65,39 @@ const AUDIT_EXPORT_CSV_COLUMNS = [
 // A cell that opens with one of these is read as a formula by spreadsheet apps.
 const CSV_FORMULA_TRIGGER_PATTERN = /^[=+\-@\t\r]/;
 const CSV_QUOTE_REQUIRED_PATTERN = /[",\r\n]/;
+
+// The volume browser audits the paths it touches, and it is admin only because a
+// volume holds credentials and databases. The audit list is open to the `read`
+// scope, so the paths in those rows stay admin only too.
+const VOLUME_AUDIT_ACTIONS: ReadonlySet<string> = new Set([
+  'volume-browse',
+  'volume-download',
+  'volume-upload',
+]);
+
+/** Admins, and API keys holding the admin scope. No principal fails closed. */
+function canSeeVolumePaths(req: Request): boolean {
+  const principal = req.principal;
+  if (principal === undefined) {
+    return false;
+  }
+  if (principal.kind === 'api-key') {
+    return hasApiKeyScope(principal.scopes, 'admin');
+  }
+  return roleAtLeast(resolveHumanRole(principal), 'admin');
+}
+
+/** Replace the details of volume browser rows, which carry the path, for a caller who may not see them. */
+function redactVolumePaths(entries: AuditEntry[], req: Request): AuditEntry[] {
+  if (canSeeVolumePaths(req)) {
+    return entries;
+  }
+  return entries.map((entry) =>
+    VOLUME_AUDIT_ACTIONS.has(entry.action) && entry.details !== undefined
+      ? { ...entry, details: `Volume ${entry.containerName}, path hidden (admin only)` }
+      : entry,
+  );
+}
 
 function getValidatedActorFilter(value: unknown): string | undefined | null {
   if (value == null || value === '') {
@@ -231,7 +266,7 @@ function getAuditEntries(req: Request, res: Response) {
   const query: AuditEntriesQuery = { skip, limit, ...filters };
 
   const result = storeAudit.getAuditEntries(query);
-  const data = result.entries;
+  const data = redactVolumePaths(result.entries, req);
   const hasMore = offset + data.length < result.total;
   const links = buildPaginationLinks({
     basePath: '/api/v1/audit',
@@ -270,6 +305,7 @@ function exportAuditEntries(req: Request, res: Response) {
   }
 
   const result = storeAudit.getAuditEntries({ ...filters, skip: 0, limit: AUDIT_EXPORT_MAX_ROWS });
+  const entries = redactVolumePaths(result.entries, req);
   const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
   res.setHeader('Content-Disposition', `attachment; filename="drydock-audit-${stamp}.${format}"`);
   res.setHeader('X-Total-Count', String(result.total));
@@ -280,10 +316,10 @@ function exportAuditEntries(req: Request, res: Response) {
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (format === 'json') {
-    res.status(200).type('application/json').send(JSON.stringify(result.entries));
+    res.status(200).type('application/json').send(JSON.stringify(entries));
     return;
   }
-  res.status(200).type('text/csv; charset=utf-8').send(auditEntriesToCsv(result.entries));
+  res.status(200).type('text/csv; charset=utf-8').send(auditEntriesToCsv(entries));
 }
 
 /**

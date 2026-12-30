@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import type { ContainerInfo, ImageInfo } from 'dockerode';
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
@@ -7,7 +8,9 @@ import {
   getServerConfiguration,
   getStoreConfiguration,
 } from '../../../configuration/index.js';
+import { destroyPullStream, type PullStream, readPullStream } from '../../../docker/pull-stream.js';
 import {
+  type ContainerRollbackTrigger,
   emitContainerUpdateApplied,
   emitContainerUpdateFailed,
   emitSecurityAlert,
@@ -15,17 +18,26 @@ import {
 } from '../../../event/index.js';
 import { sanitizeLogParam } from '../../../log/sanitize.js';
 import {
+  type Container,
+  type ContainerImage,
   deriveContainerIdentityKey,
   fullName,
+  hasRegistryCopy,
   isLocalBuildContainer,
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../../../model/container.js';
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import { getRollbackCounter } from '../../../prometheus/rollback.js';
 import { buildImageReference, cleanRegistryUrl } from '../../../registries/image-reference.js';
-import { getPullAuthForReference } from '../../../registries/registry-binding.js';
+import {
+  getPullAuthForReference,
+  referenceTargetsRegistry,
+  registryComponentServesImage,
+} from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath } from '../../../runtime/paths.js';
+import { isImmutableDigest } from '../../../security/digest.js';
+import { exportDockerImage } from '../../../security/local-image-source.js';
 import { getTrivyDatabaseStatus } from '../../../security/runtime.js';
 import { offloadSbomDocuments } from '../../../security/sbom-migration.js';
 import { createSbomStorage } from '../../../security/sbom-storage.js';
@@ -45,6 +57,10 @@ import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
+import {
+  POST_START_LIVENESS_GRACE_MS,
+  verifyContainerStillRunning,
+} from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -58,14 +74,27 @@ import { approvedDigestPullTarget, assertApprovedDigest } from './approved-diges
 import ContainerRuntimeConfigManager, {
   type RuntimeConfigOptions,
 } from './ContainerRuntimeConfigManager.js';
-import ContainerUpdateExecutor from './ContainerUpdateExecutor.js';
+import ContainerUpdateExecutor, {
+  type BuiltImageUpdateRequest,
+} from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
+import {
+  type InlineConfigSnapshot,
+  mayHaveInlineConfigs,
+  restoreInlineConfigs,
+} from './compose-inline-configs.js';
 import {
   attachCreatedContainerCandidate,
   cleanupCreatedContainerCandidate,
   getCreatedContainerCandidate,
 } from './created-container-candidate.js';
-import { assertAdmittedDigest } from './fast-lane-guard.js';
+import { assertDispatchedDigest } from './dispatched-digest.js';
+import {
+  HealthGateUnansweredError,
+  isDockerReadTimeout,
+  readWithDeadline,
+} from './docker-read-deadline.js';
+import { assertAdmittedDigest, isHeldToAdmittedDigest } from './fast-lane-guard.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import HookExecutor from './HookExecutor.js';
 import ImagePreloader, {
@@ -83,11 +112,32 @@ import {
 } from './pull-pacing.js';
 import RegistryResolver from './RegistryResolver.js';
 import RollbackMonitor from './RollbackMonitor.js';
-import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
+import { assertVisibleCreateConfig } from './redacted-create-config.js';
+import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
+import {
+  cancelRollbackMonitor,
+  markContainerRecreating,
+  notifyContainerRecreated,
+} from './rollback-monitor-registry.js';
+import {
+  clearUpdateRollback,
+  getRollbackCandidateTarget,
+  recordUpdateRollback,
+} from './rollback-state.js';
 import SecurityGate, { type SecurityStatePatch } from './SecurityGate.js';
+import { isDrydockImageReference, type SelfContainerProbe } from './SelfContainerIdentity.js';
 import SelfUpdateOrchestrator, { type SelfUpdateClassification } from './SelfUpdateOrchestrator.js';
-import { RetainSelfUpdateLifecycleError } from './SelfUpdateTransitionShared.js';
-import { recreateSharedNamespaceDependents } from './SharedNamespaceDependents.js';
+import {
+  pickHelperAccessSpec,
+  RetainSelfUpdateLifecycleError,
+} from './SelfUpdateTransitionShared.js';
+import {
+  getDrydockPidNamespaceRefusal,
+  recreateSharedNamespaceDependents,
+  restartSharedNamespaceSharers,
+  type SharerFollowUp,
+  type SharerRecord,
+} from './SharedNamespaceDependents.js';
 import {
   markSelfUpdateOperationFailed as markSelfUpdateOperationFailedFromStore,
   markSelfUpdateOperationSkipped as markSelfUpdateOperationSkippedFromStore,
@@ -105,6 +155,13 @@ const DEFAULT_PULL_TIMEOUT_MS = 600_000;
 const MAX_SIGNED_32_BIT_TIMEOUT_MS = 2_147_483_647;
 const NON_SELF_UPDATE_HEALTH_TIMEOUT_MS = 120_000;
 const NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS = 1_000;
+/** How long past its timeout the health gate may run, and the longest one poll may take. */
+const HEALTH_GATE_OVERRUN_MS = 30_000;
+/** A poll near the end of the gate still gets this long to answer. */
+const HEALTH_GATE_MIN_POLL_LIMIT_MS = 5_000;
+
+/** Ids of containers recreated to follow their owner, per Docker host. */
+const replacedContainerIds = new WeakMap<object, Map<string, string>>();
 
 type ComposeRollbackTerminalPatch =
   | {
@@ -219,21 +276,88 @@ function isTcpDockerWatcher(
   );
 }
 
+/** The parts of the controller's own inspect that its helper is built from. */
+type ContainerNetworks = Record<string, { Aliases?: unknown } | undefined>;
+
+type ControllerInspect = {
+  Image?: unknown;
+  NetworkSettings?: { Networks?: ContainerNetworks };
+  Config?: { Image?: string; Env?: unknown[] };
+  HostConfig?: { GroupAdd?: unknown };
+};
+
+type ControllerHelperSettings = Pick<
+  SelfUpdateObservedHelperRuntime,
+  'helperImage' | 'controllerSpec'
+>;
+
+type InfrastructureTargetInspect = {
+  Id?: unknown;
+  Name?: unknown;
+  NetworkSettings?: { Networks?: ContainerNetworks };
+};
+
+const CONTROLLER_NOT_FOUND_MESSAGE =
+  'Infrastructure helper update could not find the running Drydock container on the Docker host behind this watcher. Remove any custom hostname from the Drydock container and recreate it, or update this container with Docker Compose';
+
+function readControllerHelperSettings(inspected: ControllerInspect): ControllerHelperSettings {
+  const helperImage = normalizeNonEmptyString(inspected.Image);
+  const controllerSpec = pickHelperAccessSpec(inspected);
+  return {
+    ...(helperImage ? { helperImage } : {}),
+    ...(controllerSpec ? { controllerSpec } : {}),
+  };
+}
+
+/**
+ * Renaming a container drops its name from Docker DNS, while its network aliases
+ * stay. An alias only resolves on its own network, so Drydock has to be on it too.
+ */
+// Docker's DNS ignores case and a trailing dot.
+function normalizeDnsName(name: unknown): string | undefined {
+  return normalizeNonEmptyString(name)?.toLowerCase().replace(/\.$/, '');
+}
+
+function assertWatcherHostSurvivesRename(
+  host: unknown,
+  targetName: string,
+  target: InfrastructureTargetInspect,
+  controllerNetworks: ContainerNetworks,
+): void {
+  const targetDnsName = normalizeDnsName(targetName);
+  if (normalizeDnsName(host) !== targetDnsName) {
+    return;
+  }
+  const networks = Object.entries(target.NetworkSettings?.Networks ?? {});
+  if (
+    networks.some(
+      ([networkName, network]) =>
+        networkName in controllerNetworks &&
+        (network?.Aliases as string[] | undefined)?.some(
+          (alias) => normalizeDnsName(alias) === targetDnsName,
+        ),
+    )
+  ) {
+    return;
+  }
+  throw new Error(
+    `Infrastructure helper update would cut Drydock off, because the watcher host "${targetName}" is only the container's name. Add it as a network alias on that container, on a network Drydock is also on, or connect through its Docker Compose service name`,
+  );
+}
+
 function getPreferredLabelValue(labels, ddKey, _logger?) {
   return labels?.[ddKey];
 }
 
-function hasRepoTags(image) {
-  return Array.isArray(image.RepoTags) && image.RepoTags.length > 0;
-}
-
 function getComposeRollbackTerminalPatch(error: unknown): ComposeRollbackTerminalPatch | undefined {
   /* v8 ignore next 3 -- compose rollback errors are object errors; primitive input is defensive. */
+  // Stryker disable next-line ConditionalExpression: a primitive error has no composeRollbackOutcome, so the next guard returns the same undefined.
   if (!error || typeof error !== 'object') {
     return undefined;
   }
 
   const outcome = (error as Record<string, unknown>).composeRollbackOutcome;
+  // Stryker disable next-line ConditionalExpression: a primitive outcome has no status, so the status checks below return the same undefined.
   if (!outcome || typeof outcome !== 'object') {
     return undefined;
   }
@@ -287,39 +411,64 @@ function getRollbackStateContainerId(
   return undefined;
 }
 
-function normalizeListedImage(registry, image) {
-  const imageParsed = parse(image.RepoTags[0]);
-  return registry.normalizeImage({
-    registry: {
-      url: imageParsed.domain ? imageParsed.domain : '',
-    },
-    tag: {
-      value: imageParsed.tag,
-    },
-    name: imageParsed.path,
-  });
+type PruneRegistry = {
+  match?: (image: ContainerImage) => boolean;
+  normalizeImage: (image: ContainerImage) => ContainerImage;
+};
+
+function matchPruneRepository(registry: PruneRegistry, image: ContainerImage) {
+  const repository = registry.normalizeImage(image).name;
+  return (reference: string) => {
+    const parsed = parse(reference);
+    if (!parsed.path || !referenceTargetsRegistry(reference, image.registry.url)) {
+      return undefined;
+    }
+    const candidate = {
+      ...image,
+      registry: { ...image.registry, url: parsed.domain ?? '' },
+      name: parsed.path,
+    };
+    // A provider can rewrite the registry URL, so check ownership before normalizing.
+    if (!registryComponentServesImage(registry, candidate, { requireMatch: false })) {
+      return undefined;
+    }
+    return registry.normalizeImage(candidate).name === repository ? parsed : undefined;
+  };
 }
 
-function shouldKeepImage(imageNormalized, container) {
-  if (imageNormalized.registry.name !== container.image.registry.name) {
-    return true;
+async function getContainerPruneReference(
+  dockerApi,
+  container: Pick<ContainerInfo, 'Id' | 'Image' | 'ImageID'>,
+) {
+  if (container.Image !== container.ImageID) {
+    return container.Image;
   }
-  if (imageNormalized.name !== container.image.name) {
-    return true;
-  }
-  if (imageNormalized.tag.value === container.updateKind.localValue) {
-    return true;
-  }
-  if (imageNormalized.tag.value === container.updateKind.remoteValue) {
-    return true;
-  }
-  if (
-    container.updateKind.kind === 'digest' &&
-    imageNormalized.tag.value === container.image.tag.value
-  ) {
-    return true;
-  }
-  return false;
+  // Docker substitutes the ID in the listing when the original tag has moved.
+  const inspected = await readWithDeadline(
+    dockerApi.getContainer(container.Id).inspect(),
+    `Inspect of container ${container.Id} for image pruning`,
+  );
+  return inspected.Config.Image;
+}
+
+function findPrunableTags(
+  images: ImageInfo[],
+  matchRepository: ReturnType<typeof matchPruneRepository>,
+  protectedImages: { ids: Set<string>; tags: Set<string>; digests: Set<string> },
+) {
+  const { ids, tags, digests } = protectedImages;
+  return images.flatMap((image) => {
+    if (
+      ids.has(image.Id) ||
+      image.RepoDigests?.some((ref) => digests.has(matchRepository(ref)?.digest))
+    ) {
+      return [];
+    }
+    return (image.RepoTags ?? []).filter((reference) => {
+      const tag = matchRepository(reference)?.tag;
+      return tag !== undefined && !tags.has(tag);
+    });
+  });
 }
 
 function getContainerFullNameForLifecycle(container: ContainerFullNameReference): string {
@@ -332,6 +481,43 @@ function getErrorNumberField(error: unknown, field: 'statusCode' | 'status'): nu
   }
   const value = (error as Record<string, unknown>)[field];
   return typeof value === 'number' ? value : undefined;
+}
+
+async function pollHealthGate(
+  containerToCheck,
+  containerName: string,
+  logContainer,
+  limitMs: number,
+): Promise<'healthy' | 'waiting' | 'unanswered'> {
+  let inspection;
+  try {
+    inspection = await readWithDeadline(
+      containerToCheck.inspect(),
+      `Inspect of container ${containerName}`,
+      limitMs,
+    );
+  } catch (error: unknown) {
+    if (!isDockerReadTimeout(error)) {
+      throw error;
+    }
+    logContainer.warn?.(error.message);
+    return 'unanswered';
+  }
+  const healthState = inspection?.State?.Health;
+  if (!healthState) {
+    logContainer.debug?.(
+      `Container ${containerName} health state not yet available — waiting for health gate`,
+    );
+    return 'waiting';
+  }
+  if (healthState.Status === 'healthy') {
+    logContainer.info(`Container ${containerName} passed health gate`);
+    return 'healthy';
+  }
+  if (healthState.Status === 'unhealthy') {
+    throw new Error(`Health gate failed: container ${containerName} reported unhealthy`);
+  }
+  return 'waiting';
 }
 
 function getErrorStringField(error: unknown, field: 'message' | 'reason'): string | undefined {
@@ -371,11 +557,15 @@ const CONTAINER_UPDATE_ORCHESTRATOR_METHODS = [
   'pullImage',
   'cloneContainer',
   'recreateSharedNamespaceDependents',
+  'restartSharedNamespaceSharers',
   'isContainerNotFoundError',
   'recordRollbackTelemetry',
   'hasHealthcheckConfigured',
   'waitForContainerHealthy',
   'bindPulledImageIdentity',
+  'describeComposeFileLeftover',
+  'resolveRecoveryPostStartHook',
+  'rebuildRemovedContainer',
 ] as const;
 const ROLLBACK_MONITOR_ORCHESTRATOR_METHODS = ['getCurrentContainer', 'inspectContainer'] as const;
 const UPDATE_LIFECYCLE_ORCHESTRATOR_METHODS = [
@@ -420,6 +610,8 @@ type RollbackTelemetryPayload = {
   details: string;
   fromVersion?: string;
   toVersion?: string;
+  /** Set when a health check forced the rollback, so the outcome reaches notifications. */
+  notify?: { trigger: ContainerRollbackTrigger; reason: string };
 };
 
 type PulledImageIdentityOutcome = {
@@ -523,12 +715,32 @@ function pickOrchestratorCallbacks<K extends keyof DockerTriggerOrchestrator>(
   return callbacks;
 }
 
+/** A recreation from a finished build, as whoever accepted it hands it over. */
+type BuildRecreation = Pick<BuiltImageUpdateRequest, 'plan' | 'validate'> & {
+  /** Refuses what policy no longer allows, and answers whether the image must be scanned. */
+  recheck: () => Promise<boolean>;
+};
+
+/** Whether any post-pull guard would compare this container's pull with one digest. */
+function isHeldToDigest(container): boolean {
+  return (
+    isHeldToAdmittedDigest(container) ||
+    isImmutableDigest(container.approvedDigest?.digest) ||
+    Boolean(container.dispatchedDigest)
+  );
+}
+
+/** A container created from a tag did not read back as the image it had to be on. */
+export class CreatedImageMismatchError extends Error {}
+
 /**
  * Replace a Docker container with an updated one.
  */
 class Docker<
   TConfiguration extends DockerTriggerConfiguration = DockerTriggerConfiguration,
 > extends Trigger<TConfiguration> {
+  postStartLivenessGraceMs: number = POST_START_LIVENESS_GRACE_MS;
+
   public strictAgentMatch = true;
 
   registryResolver: RegistryResolver;
@@ -670,40 +882,42 @@ class Docker<
       ...pickOrchestratorCallbacks(this, CONTAINER_UPDATE_ORCHESTRATOR_METHODS),
       getCloneRuntimeConfigOptions,
       buildRuntimeConfigCompatibilityError,
-      persistRollbackState: (containerId, outcome, rollbackInfo) => {
-        const containerCurrent = storeContainer.getContainer(containerId);
-        if (!containerCurrent) {
+      persistRollbackState: (...args) => {
+        const [target, outcome, rollbackInfo] = args;
+        // Success passes the container: the watcher may already have replaced its row.
+        if (outcome === 'succeeded') {
+          clearUpdateRollback(target);
           return;
         }
-        if (outcome === 'rolled-back') {
-          storeContainer.updateContainer({
-            ...containerCurrent,
-            updateRollback: {
-              recordedAt: new Date().toISOString(),
-              // Use the strongest candidate identity from the registry result.
-              // Digest is preferred, but some registries only provide tag data.
-              // The rollback gate compares against this same field on the next
-              // update attempt so tag-only updates can still be blocked.
-              targetDigest: containerCurrent.result?.digest ?? containerCurrent.result?.tag ?? '',
-              reason: rollbackInfo?.reason ?? '',
-              lastError: rollbackInfo?.lastError ?? '',
-            },
-          });
-        } else {
-          // Success — clear any prior rollback state
-          storeContainer.updateContainer({
-            ...containerCurrent,
-            updateRollback: undefined,
-          } as typeof containerCurrent);
+        // The store can hold a newer candidate by now than the one rolled back.
+        const attempted = rollbackInfo?.attempted?.result;
+        const namesCandidate = Boolean(attempted?.digest || attempted?.tag);
+        const source = namesCandidate
+          ? rollbackInfo!.attempted!
+          : storeContainer.getContainer(target.id!);
+        if (!source) {
+          return;
         }
+        // The stored row can already have the restored container's new id.
+        recordUpdateRollback(target, {
+          // The rollback gate compares against this on the next update attempt.
+          // A stored row can name a newer candidate than the one that was pulled.
+          ...getRollbackCandidateTarget(
+            source,
+            undefined,
+            namesCandidate ? rollbackInfo!.pulledImage : undefined,
+          ),
+          reason: rollbackInfo?.reason ?? '',
+          lastError: rollbackInfo?.lastError ?? '',
+        });
       },
       scheduleDeferredReconciliation: (containerName, operationId, delayMs) => {
         setTimeout(async () => {
           try {
             // Resolve by operation ID first — avoids cross-agent name collision
             // when both agents share the same default watcher name ('local') (#386).
-            const operationContainerId =
-              updateOperationStore.getOperationById(operationId)?.containerId;
+            const persistedOperation = updateOperationStore.getOperationById(operationId);
+            const operationContainerId = persistedOperation?.containerId;
             const container =
               (operationContainerId
                 ? storeContainer.getContainer(operationContainerId)
@@ -714,7 +928,8 @@ class Docker<
                   (c) =>
                     c.name === containerName &&
                     (c.agent ?? undefined) === (this.agent ?? undefined),
-                );
+                ) ??
+              persistedOperation?.container;
             if (!container) {
               return;
             }
@@ -727,10 +942,15 @@ class Docker<
               warn: () => {},
               debug: () => {},
             };
-            await this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
-              dockerApi,
-              container,
-              logContainer,
+            // Under the update lock, and only for the scheduled operation, so
+            // the timer never acts on an update that started meanwhile.
+            await withContainerUpdateLocks(this.getUpdateLockKeys(container), () =>
+              this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+                dockerApi,
+                container,
+                logContainer,
+                operationId,
+              ),
             );
           } catch (e: unknown) {
             this.log?.warn?.(
@@ -802,7 +1022,7 @@ class Docker<
         runPreRuntimeUpdateLifecycle: updateLifecycleCallbacks.runPreRuntimeUpdateLifecycle,
         performContainerUpdate: updateLifecycleCallbacks.performContainerUpdate,
         setOperationPhase: (operationId: string, phase: 'scanning' | 'sbom-generating') => {
-          updateOperationStore.updateOperation(operationId, { phase });
+          this.setOperationPhaseIfOpen(operationId, phase);
         },
       },
       postUpdate: {
@@ -810,7 +1030,7 @@ class Docker<
         getRollbackConfig: updateLifecycleCallbacks.getRollbackConfig,
         maybeStartAutoRollbackMonitor: updateLifecycleCallbacks.maybeStartAutoRollbackMonitor,
         pruneOldBackups: (container, backupCount) =>
-          backupStore.pruneOldBackups(this.resolveContainerBackupScope(container), backupCount),
+          this.pruneContainerBackups(container, backupCount),
         getBackupCount: () => this.configuration?.backupcount,
       },
       telemetry: {
@@ -834,10 +1054,12 @@ class Docker<
         fullName,
         scanImageWithDedup,
         getTrivyDbUpdatedAt: async () => {
-          const status = await getTrivyDatabaseStatus();
+          const status = await getTrivyDatabaseStatus({ fresh: true });
           return status?.updatedAt;
         },
         getScanIntervalMs: () => getSchedulerScanIntervalMs(),
+        touchOperation: (operationId) => updateOperationStore.refreshActiveOperation(operationId),
+        getOperationActiveTtlMs: () => updateOperationStore.getUpdateOperationActiveTtlMs(),
         readRunningImageLabels: (container) => this.readRunningImageLabels(container),
         offloadSbom: async (sbom, subjectDigest) => {
           if (isMemoryStore()) {
@@ -855,6 +1077,7 @@ class Docker<
         },
         pruneImage: async (image, dockerApi) => {
           try {
+            // Stryker disable next-line OptionalChaining: a missing dockerApi throws a TypeError that the catch below swallows, same as the skipped call.
             await dockerApi?.getImage(image).remove();
           } catch {
             /* swallow */
@@ -879,6 +1102,7 @@ class Docker<
         await this.getCurrentContainer(dockerApi, container),
         this.log,
       );
+      // Stryker disable next-line OptionalChaining: an undefined spec throws a TypeError that the catch below turns into the same undefined return.
       const imageId = spec?.Image;
       if (!imageId) {
         return undefined;
@@ -888,16 +1112,19 @@ class Docker<
         imageId,
         this.log,
       );
+      // Stryker disable next-line ConditionalExpression,BlockStatement: reading Labels off a missing config throws a TypeError that the catch below turns into the same undefined return.
       if (!imageConfig) {
         return undefined;
       }
       return imageConfig.Labels ?? {};
+      // Stryker disable next-line BlockStatement: an empty catch falls off the end and returns the same undefined.
     } catch {
       return undefined;
     }
   }
 
   isContainerNotFoundError(error: unknown) {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: the field readers below return undefined for a falsy error, so the final check still answers false.
     if (!error) {
       return false;
     }
@@ -908,6 +1135,7 @@ class Docker<
       return true;
     }
 
+    // Stryker disable next-line StringLiteral: the fallbacks are only joined into a haystack searched for "no such container", which any replacement text lacks.
     const errorMessage = `${getErrorStringField(error, 'message') ?? ''} ${getErrorStringField(error, 'reason') ?? ''} ${getErrorJsonMessage(error) ?? ''}`;
     return errorMessage.toLowerCase().includes('no such container');
   }
@@ -971,6 +1199,7 @@ class Docker<
       : `docker.${container.watcher}`;
     const watcher = getState().watcher[watcherId];
     if (!watcher) {
+      // Stryker disable next-line OptionalChaining: container.watcher was already read above, so a null container never reaches this line.
       const containerIdOrName = container?.id || container?.name || 'unknown';
       throw new Error(`No watcher found for container ${containerIdOrName} (${watcherId})`);
     }
@@ -1012,11 +1241,17 @@ class Docker<
    * @returns {Promise<*>}
    */
   async getCurrentContainer(dockerApi, container) {
-    this.log.debug(`Get container ${container.id}`);
+    let { id } = container;
+    const replaced = replacedContainerIds.get(dockerApi);
+    // Ids are never reused, so following the replacements can't go in a circle.
+    while (replaced?.has(id)) {
+      id = replaced.get(id);
+    }
+    this.log.debug(`Get container ${id}`);
     try {
-      return await dockerApi.getContainer(container.id);
+      return await dockerApi.getContainer(id);
     } catch (e: unknown) {
-      this.log.warn(`Error when getting container ${container.id}`);
+      this.log.warn(`Error when getting container ${id}`);
       throw e;
     }
   }
@@ -1029,11 +1264,24 @@ class Docker<
   async inspectContainer(container, logContainer) {
     this.log.debug(`Inspect container ${container.id}`);
     try {
-      return await container.inspect();
+      return await readWithDeadline(container.inspect(), `Inspect of container ${container.id}`);
     } catch (e: unknown) {
       logContainer.warn(`Error when inspecting container ${container.id}`);
       throw e;
     }
+  }
+
+  /**
+   * Retained rollback backups of this container and of every other one known on
+   * the same watcher and agent, which share the images of one host.
+   */
+  private getHostRollbackBackups(container) {
+    const neighbours = storeContainer
+      .getContainers({ watcher: container.watcher })
+      .filter((other) => other.agent === container.agent);
+    return [container, ...neighbours].flatMap(
+      (other) => backupStore.getBackupsForContainer(this.resolveContainerBackupScope(other)) ?? [],
+    );
   }
 
   /**
@@ -1042,30 +1290,52 @@ class Docker<
    * @param registry
    * @param container
    * @param logContainer
+   * @param keepImageIds images that must survive whatever their tags say
    * @returns {Promise<void>}
    */
-  async pruneImages(dockerApi, registry, container, logContainer) {
+  async pruneImages(dockerApi, registry, container, logContainer, keepImageIds: string[] = []) {
     logContainer.info('Pruning previous tags');
     try {
-      // Get all pulled images
-      const images = await dockerApi.listImages();
-
-      // Find all pulled images to remove
-      const imagesToRemove = images
-        .filter((image) => hasRepoTags(image))
-        .map((image) => ({
-          image,
-          normalizedImage: normalizeListedImage(registry, image),
-        }))
-        .filter(({ normalizedImage }) => !shouldKeepImage(normalizedImage, container))
-        .map(({ image }) => image)
-        .map((imageToRemove) => dockerApi.getImage(imageToRemove.Id));
-      await Promise.all(
-        imagesToRemove.map((imageToRemove) => {
-          logContainer.info(`Prune image ${imageToRemove.name}`);
-          return imageToRemove.remove();
-        }),
+      const images = await readWithDeadline(dockerApi.listImages(), 'Image listing');
+      const containers = await readWithDeadline(
+        dockerApi.listContainers({ all: true }),
+        'Container listing for image pruning',
       );
+      const matchRepository = matchPruneRepository(registry, container.image);
+      const ids = new Set(keepImageIds);
+      const tags = new Set<string>([
+        container.image.tag.value,
+        container.updateKind.localValue,
+        container.updateKind.remoteValue,
+      ]);
+      const digests = new Set<string>();
+      for (const backup of this.getHostRollbackBackups(container)) {
+        if (matchRepository(backup.imageName)) {
+          tags.add(backup.imageTag);
+          // The original tag may now point to a different image.
+          if (backup.imageDigest) {
+            digests.add(backup.imageDigest.split('@').at(-1));
+          }
+        }
+      }
+      for (const other of containers) {
+        ids.add(other.ImageID);
+        const reference = await getContainerPruneReference(dockerApi, other);
+        const parsed = matchRepository(reference);
+        if (parsed?.tag) {
+          tags.add(parsed.tag);
+        } else if (parsed && !parsed.digest) {
+          tags.add('latest');
+        }
+      }
+      for (const reference of findPrunableTags(images, matchRepository, { ids, tags, digests })) {
+        logContainer.info(`Prune image ${reference}`);
+        try {
+          await dockerApi.getImage(reference).remove({ noprune: true });
+        } catch (e: unknown) {
+          logContainer.warn(`Unable to prune image ${reference} (${getErrorMessage(e)})`);
+        }
+      }
     } catch (e: unknown) {
       logContainer.warn(
         `Some errors occurred when trying to prune previous tags (${getErrorMessage(e)})`,
@@ -1145,11 +1415,12 @@ class Docker<
       const pullProgressLogger = this.createPullProgressLogger(logContainer, newImage);
       const pullTimeout = this.configuration.pulltimeout ?? DEFAULT_PULL_TIMEOUT_MS;
       const abortController = new AbortController();
-      let pullStream;
+      let pullStream: PullStream | undefined;
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
         const settle = (error?: unknown) => {
+          // Stryker disable next-line ConditionalExpression,BlockStatement: a second settle only repeats clearTimeout and resolve/reject on an already settled promise, which are no-ops.
           if (settled) {
             return;
           }
@@ -1159,16 +1430,6 @@ class Docker<
             reject(error);
           } else {
             resolve();
-          }
-        };
-        const destroyPullStream = (stream) => {
-          if (typeof stream?.destroy !== 'function') {
-            return;
-          }
-          try {
-            stream.destroy();
-          } catch {
-            // The timeout remains the authoritative failure if stream cleanup throws.
           }
         };
         const timeout = setTimeout(() => {
@@ -1183,37 +1444,27 @@ class Docker<
             authconfig: auth,
             abortSignal: abortController.signal,
           })
-          .then(
-            (stream) => {
-              pullStream = stream;
-              if (settled) {
-                destroyPullStream(stream);
-                return;
-              }
-              try {
-                dockerApi.modem.followProgress(
-                  stream,
-                  (error, output) => {
-                    if (settled) {
-                      return;
-                    }
-                    if (Array.isArray(output) && output.length > 0) {
-                      pullProgressLogger.onDone(output.at(-1));
-                    }
-                    settle(error);
-                  },
-                  (progressEvent) => {
-                    if (!settled) {
-                      pullProgressLogger.onProgress(progressEvent);
-                    }
-                  },
-                );
-              } catch (error: unknown) {
+          .then((stream) => {
+            pullStream = stream;
+            if (settled) {
+              destroyPullStream(stream);
+              return;
+            }
+            let lastEvent: unknown;
+            const finishPull = (error?: unknown) => {
+              if (!settled) {
+                pullProgressLogger.onDone(lastEvent);
                 settle(error);
               }
-            },
-            (error) => settle(error),
-          );
+            };
+            return readPullStream(stream, (progressEvent) => {
+              lastEvent = progressEvent;
+              if (!settled) {
+                pullProgressLogger.onProgress(progressEvent);
+              }
+            }).then(() => finishPull(), finishPull);
+          })
+          .catch(settle);
       });
       if (approvedTarget) {
         await dockerApi
@@ -1244,11 +1495,20 @@ class Docker<
    * skipping the pull for one that is not there is the create failure the
    * caller exists to prevent (DR-110).
    */
-  async isImageOnHost(dockerApi, imageReference): Promise<boolean> {
+  async isImageOnHost(dockerApi, imageReference, mustAnswer = false): Promise<boolean> {
     try {
-      await dockerApi.getImage(imageReference).inspect();
+      await readWithDeadline(
+        dockerApi.getImage(imageReference).inspect(),
+        `Inspect of image ${imageReference}`,
+      );
       return true;
-    } catch {
+    } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        if (mustAnswer) {
+          throw error;
+        }
+        this.log.warn(error.message);
+      }
       return false;
     }
   }
@@ -1290,7 +1550,8 @@ class Docker<
    * `requireLocalImage`.
    */
   async pullRollbackImage(dockerApi, rollbackImage, container, logContainer) {
-    if (await this.isImageOnHost(dockerApi, rollbackImage)) {
+    // Pulling a bare tag could move it off the backup image. A digest cannot move.
+    if (await this.isImageOnHost(dockerApi, rollbackImage, !rollbackImage.includes('@'))) {
       logContainer.info(`Backup image ${rollbackImage} is already on the host, skipping pull`);
       return;
     }
@@ -1388,6 +1649,7 @@ class Docker<
     logContainer.info(`Create container ${containerName}`);
     let newContainer: DockerContainerHandle | undefined;
     try {
+      assertVisibleCreateConfig(containerToCreate, containerName);
       let containerToCreatePayload = containerToCreate;
       const endpointsConfig = containerToCreate.NetworkingConfig?.EndpointsConfig || {};
       const endpointNetworkNames = Object.keys(endpointsConfig);
@@ -1659,8 +1921,10 @@ class Docker<
         return undefined;
       }
       const normalized = path.posix.normalize(destination);
+      // Stryker disable next-line ConditionalExpression,EqualityOperator,Regex: posix.normalize leaves at most one trailing slash, and every comparison runs through this same normalizer, so a bare "/" and "" collide only with themselves.
       return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
     };
+    // Stryker disable next-line ArrayDeclaration: a non-array Mounts falls back to a junk entry that the Type === 'volume' filter below drops.
     const inspectedMounts = Array.isArray(currentContainer.Mounts) ? currentContainer.Mounts : [];
     const volumeMounts = inspectedMounts.filter(
       (mount) =>
@@ -1669,6 +1933,7 @@ class Docker<
         mount.Name !== '' &&
         normalize(mount.Destination) !== undefined,
     );
+    // Stryker disable next-line ConditionalExpression,BlockStatement: with no volume mounts nothing below can add a bind or find a volume to pin, so the full path returns the same empty result.
     if (volumeMounts.length === 0) {
       return { binds: [], mounts: undefined };
     }
@@ -1677,6 +1942,7 @@ class Docker<
     );
     const hostConfig = currentContainer.HostConfig ?? {};
     const explicitDestinations = new Set<string | undefined>();
+    // Stryker disable next-line ArrayDeclaration: a junk non-bind entry adds only an undefined destination, which no volume mount can have (the filter above requires one).
     for (const bind of Array.isArray(hostConfig.Binds) ? hostConfig.Binds : []) {
       if (typeof bind === 'string') {
         explicitDestinations.add(normalize(bind.split(':')[1]));
@@ -1721,22 +1987,84 @@ class Docker<
     previousContainerId,
     containerName,
     logContainer,
-    container?,
+    { container, record, restored }: SharerFollowUp<any> = {},
   ): Promise<string[]> {
-    const { failures } = await recreateSharedNamespaceDependents({
+    const recreating = new Map<string, () => void>();
+    const { failures, unchecked } = await recreateSharedNamespaceDependents({
       dockerApi,
       previousContainerId,
       containerName,
       logContainer,
-      recreateDependent: (dependentSpec, hostConfig) =>
-        this.recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer),
+      record,
+      graceMs: this.postStartLivenessGraceMs,
+      onReplaced: (oldId, newId) => {
+        const replaced = replacedContainerIds.get(dockerApi) ?? new Map<string, string>();
+        replacedContainerIds.set(dockerApi, replaced.set(oldId, newId));
+        notifyContainerRecreated(oldId, newId);
+        // Only now: a monitor has to be on the new id before the old one reads as gone.
+        recreating.get(oldId)?.();
+      },
+      recreateDependent: async (dependentSpec, hostConfig) => {
+        const done = markContainerRecreating(dependentSpec.Id);
+        recreating.set(dependentSpec.Id, done);
+        try {
+          return await this.recreateSharedNamespaceDependent(
+            dockerApi,
+            dependentSpec,
+            hostConfig,
+            logContainer,
+          );
+        } catch (error: unknown) {
+          done();
+          throw error;
+        }
+      },
+    });
+    const problems = [
+      failures.length > 0
+        ? `containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`
+        : undefined,
+      unchecked.length > 0
+        ? `not every container could be checked for a shared namespace or volumes: ${unchecked.join('; ')}`
+        : undefined,
+    ].filter(Boolean);
+    if (problems.length > 0 && container?.image) {
+      this.recordAudit(
+        'container-update',
+        container,
+        'error',
+        `${restored ? 'Restored' : 'Updated'} ${containerName}, but ${problems.join('. Also, ')}`,
+      );
+    }
+    return [...unchecked, ...failures];
+  }
+
+  /**
+   * Restart the containers that share a namespace of a container that was
+   * stopped and started again under the same id, and record an error audit
+   * entry on the owner for any that did not come back.
+   */
+  async restartSharedNamespaceSharers(
+    dockerApi,
+    ownerId,
+    containerName,
+    logContainer,
+    { container, record }: SharerFollowUp<any> = {},
+  ): Promise<string[]> {
+    const failures = await restartSharedNamespaceSharers({
+      dockerApi,
+      ownerId,
+      containerName,
+      logContainer,
+      record,
+      graceMs: this.postStartLivenessGraceMs,
     });
     if (failures.length > 0 && container?.image) {
       this.recordAudit(
         'container-update',
         container,
         'error',
-        `Updated ${containerName}, but containers sharing its namespace or volumes were not all recreated: ${failures.join('; ')}`,
+        `Restored ${containerName}, but containers sharing its namespace were not all restarted: ${failures.join('; ')}`,
       );
     }
     return failures;
@@ -1753,7 +2081,11 @@ class Docker<
     const tag = dependentSpec.Config?.Image;
     if (tag) {
       try {
-        const tagged = await dockerApi.getImage(tag).inspect();
+        const tagged = await readWithDeadline(
+          dockerApi.getImage(tag).inspect(),
+          `Inspect of image ${tag}`,
+        );
+        // Stryker disable next-line OptionalChaining: an undefined inspect result throws a TypeError that the catch below treats like an unresolvable tag.
         if (tagged?.Id === dependentSpec.Image) {
           return tag;
         }
@@ -1773,7 +2105,12 @@ class Docker<
    * AutoRemove containers are refused up front: stopping one deletes it, which
    * would leave nothing to fall back to.
    */
-  async recreateSharedNamespaceDependent(dockerApi, dependentSpec, hostConfig, logContainer) {
+  async recreateSharedNamespaceDependent(
+    dockerApi,
+    dependentSpec,
+    hostConfig,
+    logContainer,
+  ): Promise<{ id: string }> {
     const dependentName = dependentSpec.Name.replace(/^\//, '');
     if (dependentSpec.HostConfig?.AutoRemove === true) {
       throw new Error(
@@ -1784,25 +2121,44 @@ class Docker<
     const oldContainer = dockerApi.getContainer(dependentSpec.Id);
     const image = await this.resolveRunningImageReference(dockerApi, dependentSpec);
     const wasRunning = dependentSpec.State?.Running === true;
+    // Stopping its owner can have killed it already, so there is nothing to stop.
+    const startOnly = !wasRunning && dependentSpec.startAfterRecreate === true;
 
+    // The old container is stopped before the create, so check before touching it.
+    assertVisibleCreateConfig(
+      this.cloneContainer({ ...dependentSpec, HostConfig: hostConfig }, image, {}),
+      dependentName,
+    );
     logContainer.info(`Rename container ${dependentName} to ${tempName}`);
     await oldContainer.rename({ name: tempName });
+    let replacement: unknown;
     try {
       if (wasRunning) {
-        await this.stopContainer(
-          oldContainer,
-          tempName,
-          dependentSpec.Id,
-          logContainer,
-          dependentSpec,
-        );
+        try {
+          await this.stopContainer(
+            oldContainer,
+            tempName,
+            dependentSpec.Id,
+            logContainer,
+            dependentSpec,
+          );
+        } catch (error: unknown) {
+          // It stopped since it was read, as one does when the PID namespace it is in goes.
+          if (getErrorNumberField(error, 'statusCode') !== 304) {
+            throw error;
+          }
+        }
       }
       // Always the plain Docker recreate: a compose-managed dependent must not
       // go through Dockercompose.recreateContainer, which rewrites the compose file.
-      await Docker.prototype.recreateContainer.call(
+      replacement = await Docker.prototype.recreateContainer.call(
         this,
         dockerApi,
-        { ...dependentSpec, HostConfig: hostConfig },
+        {
+          ...dependentSpec,
+          HostConfig: hostConfig,
+          ...(startOnly ? { State: { ...dependentSpec.State, Running: true } } : {}),
+        },
         image,
         { name: dependentName },
         logContainer,
@@ -1825,7 +2181,15 @@ class Docker<
       }
       throw error;
     }
-    await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+    try {
+      await this.removeContainer(oldContainer, tempName, dependentSpec.Id, logContainer);
+    } catch (error: unknown) {
+      // The replacement is in place, so what borrows from it can still follow.
+      logContainer.warn(
+        `${dependentName} was recreated, but the old container is left as ${tempName} (${getErrorMessage(error)})`,
+      );
+    }
+    return replacement as { id: string };
   }
 
   /**
@@ -1838,6 +2202,7 @@ class Docker<
   async getPullAuthForReference(registry, container, reference: string, logContainer) {
     return getPullAuthForReference(registry, container.image, reference, () =>
       logContainer.warn(
+        // Stryker disable next-line OptionalChaining: the callback only runs after image.registry was read on the same container.image, so image is never null here.
         `Registry "${sanitizeLogParam(container.image?.registry?.name)}" does not serve the host of ${sanitizeLogParam(reference)}; pulling without registry credentials`,
       ),
     );
@@ -1892,6 +2257,8 @@ class Docker<
     rollback?: {
       dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
       image: string;
+      /** Called once the checks pass, before anything is stopped or removed. */
+      onStop?: () => void;
     },
   ): Promise<RuntimeConfigOptions | undefined> {
     // Resolve provenance before removing the only running copy, then reuse it for recreation.
@@ -1903,12 +2270,22 @@ class Docker<
         currentContainerSpec,
         rollback.image,
         logContainer,
-        pinRollbackImage,
+        { pinTargetImage: pinRollbackImage },
       );
       if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
         throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
       }
+      // The container is removed before the create, so check what will be created now.
+      assertVisibleCreateConfig(
+        this.cloneContainer(
+          currentContainerSpec,
+          rollbackRuntimeConfig.targetImageId ?? rollback.image,
+          rollbackRuntimeConfig,
+        ),
+        container.name,
+      );
     }
+    rollback?.onStop?.();
     if (currentContainerSpec.State.Running) {
       await this.stopContainer(
         currentContainer,
@@ -1939,7 +2316,9 @@ class Docker<
     logContainer,
     explicitEndpointMacAddresses?: Record<string, string>,
     rollbackRuntimeConfig?: RuntimeConfigOptions,
-  ) {
+    inlineConfigs?: InlineConfigSnapshot,
+    requiredImageId?: string,
+  ): Promise<unknown> {
     // DR-126: resolve clone options through the same helper the update path
     // uses (ContainerUpdateExecutor.prepareContainerUpdateExecution) instead
     // of passing logContainer as the runtime-config options. Without this,
@@ -1957,6 +2336,8 @@ class Docker<
         currentContainerSpec,
         newImage,
         logContainer,
+        // The old container is gone by now, so carry on as after any failed read.
+        { tolerateReadTimeout: true },
       ));
     const rollbackImageId = rollbackRuntimeConfig?.targetImageId;
     const containerToCreateInspect = this.cloneContainer(
@@ -1980,6 +2361,14 @@ class Docker<
       logContainer,
     );
 
+    if (requiredImageId) {
+      await this.assertCreatedOnImage(newContainer, container.name, requiredImageId, logContainer);
+    }
+
+    // Compose inline `configs:` files live in the writable layer, so the
+    // caller hands over what it read out of the old container.
+    await restoreInlineConfigs({ newContainer, snapshot: inlineConfigs, log: logContainer });
+
     if (currentContainerSpec.State.Running) {
       try {
         await this.startContainer(newContainer, container.name, logContainer);
@@ -1996,6 +2385,38 @@ class Docker<
         throw e;
       }
     }
+    return newContainer;
+  }
+
+  /**
+   * A tag can move between being checked and being created from. Throws with the container
+   * attached, before it is started, unless it reads back as the image the caller needs.
+   */
+  private async assertCreatedOnImage(
+    newContainer,
+    containerName: string,
+    imageId: string,
+    logContainer,
+  ): Promise<void> {
+    let createdImageId: string | undefined;
+    try {
+      const created = await readWithDeadline(
+        newContainer.inspect(),
+        `Inspect of new container ${containerName}`,
+      );
+      createdImageId = created.Image;
+    } catch (error: unknown) {
+      logContainer.warn(
+        `Unable to read back the image of ${containerName} (${getErrorMessage(error)})`,
+      );
+    }
+    if (createdImageId !== imageId) {
+      const mismatch = new CreatedImageMismatchError(
+        `${containerName} was not shown to be on image ${imageId}`,
+      );
+      attachCreatedContainerCandidate(mismatch, newContainer);
+      throw mismatch;
+    }
   }
 
   /**
@@ -2004,13 +2425,18 @@ class Docker<
   async cleanupOldImages(dockerApi, registry, container, logContainer) {
     if (!this.configuration.prune) return;
 
-    // Don't prune images that are retained as backups — they're needed for rollback
-    const retainedBackups =
-      backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) || [];
+    // Don't prune images that are retained as backups — they're needed for rollback,
+    // of this container or of another one on the host that runs the same image.
+    const imageName = this.getBackupImageName(registry, container);
+    const retainedBackups = [
+      ...(backupStore.getBackupsForContainer(this.resolveContainerBackupScope(container)) ?? []),
+      ...this.getHostRollbackBackups(container).filter((backup) => backup.imageName === imageName),
+    ];
     const retainedTags = new Set(retainedBackups.map((b) => b.imageTag));
     const retainedDigests = new Set(
       retainedBackups
         .map((b) => b.imageDigest)
+        // Stryker disable next-line ConditionalExpression,StringLiteral: an empty digest only adds "" to retainedDigests, which is looked up solely by a non-empty digest.repo.
         .filter((d): d is string => typeof d === 'string' && d !== '')
         .map((d) => d.substring(d.indexOf('@') + 1)),
     );
@@ -2126,10 +2552,13 @@ class Docker<
     details,
     fromVersion,
     toVersion,
+    notify,
   }: RollbackTelemetryPayload) {
+    // Stryker disable next-line StringLiteral: an empty fallback reaches the reasonLabel || 'unspecified' default below.
     const reasonLabel = String(reason || 'unspecified')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
+      // Stryker disable next-line Regex: the replace above collapses every run of separators to one underscore, so at most one sits at each end and the single-underscore forms trim the same.
       .replace(/^_+|_+$/g, '')
       .slice(0, 63);
 
@@ -2142,6 +2571,18 @@ class Docker<
 
     const auditStatus = outcome === 'error' ? 'error' : outcome === 'success' ? 'success' : 'info';
     this.recordRollbackAudit(container, auditStatus, details, fromVersion, toVersion);
+
+    if (notify && outcome !== 'info') {
+      // Rollback audit rows run from the failing version to the restored one;
+      // the event names the restored version first, like the update events.
+      announceRollbackOutcome(outcome === 'success' ? 'rolled-back' : 'failed', {
+        container: container as RollbackEventContainer,
+        trigger: notify.trigger,
+        restoredVersion: toVersion ?? '',
+        attemptedVersion: fromVersion ?? '',
+        reason: notify.reason,
+      });
+    }
   }
 
   hasHealthcheckConfigured(containerSpec) {
@@ -2158,45 +2599,49 @@ class Docker<
 
   async waitForContainerHealthy(containerToCheck, containerName, logContainer, timeoutMs?) {
     const healthGateTimeoutMs =
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: a zero or negative timeout loses the Math.max against the positive default, so the default applies either way.
       Number.isFinite(timeoutMs) && timeoutMs > 0
         ? Math.max(NON_SELF_UPDATE_HEALTH_TIMEOUT_MS, timeoutMs)
         : NON_SELF_UPDATE_HEALTH_TIMEOUT_MS;
-    const startedAt = Date.now();
-    while (Date.now() - startedAt < healthGateTimeoutMs) {
-      const inspection = await containerToCheck.inspect();
-      const healthState = inspection?.State?.Health;
-      const healthStatus = healthState?.Status;
-
-      if (!healthState) {
-        logContainer.debug?.(
-          `Container ${containerName} health state not yet available — waiting for health gate`,
-        );
-        await sleep(NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS);
-        continue;
-      }
-
-      if (healthStatus === 'healthy') {
-        logContainer.info(`Container ${containerName} passed health gate`);
+    const deadlineAt = Date.now() + healthGateTimeoutMs;
+    const poll = (limitMs: number) =>
+      pollHealthGate(containerToCheck, containerName, logContainer, limitMs);
+    const pollLimit = (leftMs: number) =>
+      Math.max(HEALTH_GATE_MIN_POLL_LIMIT_MS, Math.min(HEALTH_GATE_OVERRUN_MS, leftMs));
+    for (let now = Date.now(); now < deadlineAt; now = Date.now()) {
+      const state = await poll(pollLimit(deadlineAt - now));
+      if (state === 'healthy') {
         return;
       }
-
-      if (healthStatus === 'unhealthy') {
-        throw new Error(`Health gate failed: container ${containerName} reported unhealthy`);
+      // An unanswered poll has waited already, so ask again straight away.
+      if (state === 'waiting') {
+        await sleep(NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS);
       }
-
-      await sleep(NON_SELF_UPDATE_HEALTH_POLL_INTERVAL_MS);
     }
 
-    throw new Error(
+    // One last look, so polls that hung don't roll back a container that got healthy.
+    const last = await poll(pollLimit(deadlineAt + HEALTH_GATE_OVERRUN_MS - Date.now()));
+    if (last === 'healthy') {
+      return;
+    }
+    const TimedOut = last === 'unanswered' ? HealthGateUnansweredError : Error;
+    throw new TimedOut(
       `Health gate timed out after ${healthGateTimeoutMs}ms for container ${containerName}`,
     );
   }
 
-  async reconcileInProgressContainerUpdateOperation(dockerApi, container, logContainer) {
+  // Unknown so overrides that never defer (Portainer) keep their own return type.
+  async reconcileInProgressContainerUpdateOperation(
+    dockerApi,
+    container,
+    logContainer,
+    operationId?: string,
+  ): Promise<unknown> {
     return this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
       dockerApi,
       container,
       logContainer,
+      operationId,
     );
   }
 
@@ -2231,7 +2676,12 @@ class Docker<
     return this.hookExecutor.getHookFailureDetails(prefix, hookResult, hookTimeout);
   }
 
+  /** Every update runs this ahead of the backup and prune, so a dry run is reported here. */
   async runPreUpdateHook(container, hookConfig, logContainer) {
+    if (this.configuration.dryrun) {
+      logContainer.info('Skip pre-update hook, backup and prune because dry-run mode is enabled');
+      return;
+    }
     await this.hookExecutor.runPreUpdateHook(container, hookConfig, logContainer);
   }
 
@@ -2251,14 +2701,17 @@ class Docker<
     let candidateWatcher: unknown;
     try {
       candidateWatcher = this.getWatcher(container);
+      // Stryker disable next-line BlockStatement: candidateWatcher is still undefined when the try throws, so an empty catch behaves the same.
     } catch {
       candidateWatcher = undefined;
     }
     if (!candidateWatcher) {
       return this.selfUpdateOrchestrator.classifySelfUpdate(container, undefined, 'authoritative');
     }
+    // Stryker disable next-line OptionalChaining: a null container returned as a peer at the image-name check above.
     const candidateRegistryId = container?.agent
-      ? `${container.agent}.docker.${container.watcher}`
+      ? // Stryker disable next-line StringLiteral: an agent-prefixed id and an empty one both fail the docker. prefix check in the two watcher predicates.
+        `${container.agent}.docker.${container.watcher}`
       : `docker.${container.watcher}`;
     if (!isDirectLocalDockerWatcher(candidateRegistryId, candidateWatcher)) {
       if (isTcpDockerWatcher(candidateRegistryId, candidateWatcher)) {
@@ -2299,7 +2752,9 @@ class Docker<
       );
     let selfId = '';
     try {
+      // Stryker disable next-line OptionalChaining: a null runtime throws a TypeError that the catch below turns into the same empty selfId.
       selfId = (await this.resolveAuthoritativeLocalDockerRuntime())?.identity.id.trim() ?? '';
+      // Stryker disable next-line BlockStatement: selfId is already '' when the try throws, so an empty catch behaves the same.
     } catch {
       selfId = '';
     }
@@ -2327,6 +2782,7 @@ class Docker<
     let identity: { id: string; name: string } | null;
     try {
       identity = await this.selfUpdateOrchestrator.resolveSelfContainerIdentity(watcher.dockerApi);
+      // Stryker disable next-line BlockStatement: an unassigned identity is undefined, and the !identity?.id check below returns null for it just like null.
     } catch {
       identity = null;
     }
@@ -2350,6 +2806,100 @@ class Docker<
     return `container:${localRuntime.identity.id}`;
   }
 
+  private async inspectController(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<ControllerInspect> {
+    const handle = (await Promise.resolve(dockerApi.getContainer(controllerId))) as {
+      inspect: () => Promise<ControllerInspect>;
+    };
+    return readWithDeadline(handle.inspect(), `Inspect of container ${controllerId}`);
+  }
+
+  /**
+   * The image ID the controller itself runs, and its access to the socket. The
+   * image tag can be moved to an older build, whose helper would skip checks
+   * this controller counts on.
+   */
+  private async resolveControllerHelperSettings(
+    dockerApi: SelfUpdateDockerApi,
+    controllerId: string,
+  ): Promise<ControllerHelperSettings> {
+    try {
+      return readControllerHelperSettings(await this.inspectController(dockerApi, controllerId));
+    } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        throw error;
+      }
+      this.log.warn(
+        `Unable to resolve the controller image ID, using its tag for the helper (${getErrorMessage(error)})`,
+      );
+      return {};
+    }
+  }
+
+  /**
+   * The local runtime of a proxy-only setup, where Drydock mounts no Docker
+   * socket. The watcher's own connection can start the helper once Drydock is
+   * proven to run on that daemon. The helper itself uses the target's socket,
+   * so it keeps working while the proxy is down.
+   */
+  private async resolveTcpWatcherLocalRuntime(watcher: DirectLocalDockerWatcher): Promise<
+    Pick<AuthoritativeLocalDockerRuntime, 'dockerApi' | 'identity'> & {
+      controllerSettings: ControllerHelperSettings;
+      controllerNetworks: ContainerNetworks;
+    }
+  > {
+    if (!normalizeNonEmptyString(watcher.configuration?.host)) {
+      throw new Error('Infrastructure helper update requires one direct local Docker watcher');
+    }
+    let probe: SelfContainerProbe;
+    try {
+      probe = await this.selfUpdateOrchestrator.probeSelfContainerIdentity(watcher.dockerApi);
+    } catch {
+      probe = { status: 'unknown' };
+    }
+    if (probe.status === 'absent') {
+      throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
+    }
+    if (probe.status === 'unknown') {
+      throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
+    }
+    // With `network_mode: service:X` the hostname is X's, so the probe can find X.
+    const controller = await this.inspectController(
+      watcher.dockerApi as SelfUpdateDockerApi,
+      probe.identity.id,
+    ).catch(() => undefined);
+    if (!isDrydockImageReference(controller?.Config?.Image)) {
+      throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
+    }
+    return {
+      dockerApi: watcher.dockerApi,
+      identity: probe.identity,
+      controllerSettings: readControllerHelperSettings(controller),
+      controllerNetworks: controller.NetworkSettings?.Networks ?? {},
+    };
+  }
+
+  private async inspectInfrastructureTarget(
+    dockerApi: SelfUpdateDockerApi,
+    targetId: string,
+  ): Promise<InfrastructureTargetInspect> {
+    try {
+      const targetHandle = (await Promise.resolve(dockerApi.getContainer(targetId))) as {
+        inspect?: () => Promise<InfrastructureTargetInspect>;
+      };
+      if (typeof targetHandle?.inspect !== 'function') {
+        throw new Error('stable Docker target handle is not inspectable');
+      }
+      return await readWithDeadline(targetHandle.inspect(), `Inspect of container ${targetId}`);
+    } catch (error: unknown) {
+      throw new Error(
+        `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
   async resolveObservedHelperRuntime(context, container): Promise<SelfUpdateObservedHelperRuntime> {
     if (normalizeNonEmptyString(container?.agent)) {
       throw new Error('Infrastructure helper updates are unsupported for agent-owned watchers');
@@ -2370,10 +2920,11 @@ class Docker<
     ) {
       throw new Error('Infrastructure helper updates are unsupported for remote Docker watchers');
     }
-    const localRuntime = await this.resolveAuthoritativeLocalDockerRuntime();
-    if (!localRuntime) {
-      throw new Error('Infrastructure helper update requires one direct local Docker watcher');
-    }
+    const directRuntime = await this.resolveAuthoritativeLocalDockerRuntime();
+    const proxyRuntime = directRuntime
+      ? undefined
+      : await this.resolveTcpWatcherLocalRuntime(targetWatcherRuntime);
+    const localRuntime = directRuntime ?? proxyRuntime!;
     const stableDockerApi = localRuntime.dockerApi as SelfUpdateDockerApi;
     if (
       typeof stableDockerApi.createContainer !== 'function' ||
@@ -2383,28 +2934,27 @@ class Docker<
     }
     const targetId = context.currentContainerSpec?.Id;
     const targetName = context.currentContainerSpec?.Name?.replace(/^\/+/, '');
-    let targetInspect: { Id?: unknown; Name?: unknown };
-    try {
-      const targetHandle = (await Promise.resolve(stableDockerApi.getContainer(targetId))) as {
-        inspect?: () => Promise<{ Id?: unknown; Name?: unknown }>;
-      };
-      if (typeof targetHandle?.inspect !== 'function') {
-        throw new Error('stable Docker target handle is not inspectable');
-      }
-      targetInspect = await targetHandle.inspect();
-    } catch (error: unknown) {
-      throw new Error(
-        `Infrastructure target is not proven on the local Docker daemon: ${getErrorMessage(error)}`,
-      );
-    }
+    const targetInspect = await this.inspectInfrastructureTarget(stableDockerApi, targetId);
     const inspectedName =
       typeof targetInspect.Name === 'string' ? targetInspect.Name.replace(/^\/+/, '') : '';
     if (targetInspect.Id !== targetId || inspectedName !== targetName) {
       throw new Error('Infrastructure target identity does not match the local Docker daemon');
     }
+    if (proxyRuntime) {
+      assertWatcherHostSurvivesRename(
+        targetWatcherRuntime.configuration?.host,
+        inspectedName,
+        targetInspect,
+        proxyRuntime.controllerNetworks,
+      );
+    }
+    const controllerSettings =
+      proxyRuntime?.controllerSettings ??
+      (await this.resolveControllerHelperSettings(stableDockerApi, localRuntime.identity.id));
     return {
       dockerApi: stableDockerApi,
       networkMode: `container:${localRuntime.identity.id}`,
+      ...controllerSettings,
     };
   }
 
@@ -2484,8 +3034,8 @@ class Docker<
     markSelfUpdateOperationFailedFromStore(operationId, lastError);
   }
 
-  async markSelfUpdateOperationSkipped(operationId: string, lastError: string): Promise<void> {
-    markSelfUpdateOperationSkippedFromStore(operationId, lastError);
+  async markSelfUpdateOperationSkipped(operationId: string): Promise<void> {
+    markSelfUpdateOperationSkippedFromStore(operationId);
   }
 
   async finalizeObservedHelperOperation(
@@ -2522,6 +3072,10 @@ class Docker<
 
   async maybeScanAndGateUpdate(context, container, logContainer) {
     await this.getSecurityGate().maybeScanAndGateUpdate(context, container, logContainer);
+  }
+
+  async isScanGateActive(container): Promise<boolean> {
+    return this.getSecurityGate().isScanGateActive(container, this.log);
   }
 
   async verifySignaturePreUpdate(context, container, logContainer) {
@@ -2568,6 +3122,8 @@ class Docker<
     logContainer: { info: (msg: string) => void; warn: (msg: string) => void },
     options?: PulledImageIdentityOptions,
     bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
+    // Every container a shared compose preflight resolves this image for.
+    replicas: readonly unknown[] = [],
   ): Promise<PulledImageIdentityOutcome> {
     const outcome = await this.resolvePulledImageIdentity(
       dockerApi,
@@ -2576,13 +3132,34 @@ class Docker<
       logContainer,
       options,
       bindingPolicyOverride,
+      replicas,
     );
     // Fast-lane and maturity admission each qualified one candidate digest, but the update
     // pulls by tag, so the digest that arrived must be that candidate.
     assertAdmittedDigest(container, outcome.imageIdentity, options !== undefined);
     // An approval that named a digest holds the install to that digest, whatever the tag is now.
     assertApprovedDigest(container, outcome.imageIdentity, options !== undefined);
+    // An agent pulls by tag from its own record, so the digest that arrived must be the one
+    // the controller dispatched.
+    assertDispatchedDigest(container, outcome.imageIdentity, options !== undefined);
     return outcome;
+  }
+
+  /**
+   * Whether going on with an unbound pull would leave a digest guard or a security
+   * check with nothing to compare.
+   */
+  private isUnboundPullUnchecked(
+    containers: readonly unknown[],
+    bindingPolicy: 'required' | 'optional' | 'disabled',
+    sharedPreflight: boolean,
+  ): boolean {
+    if (containers.some(isHeldToDigest)) {
+      return true;
+    }
+    return sharedPreflight
+      ? this.getActiveSecurityConfiguration() !== undefined
+      : bindingPolicy !== 'disabled';
   }
 
   private async resolvePulledImageIdentity(
@@ -2599,6 +3176,7 @@ class Docker<
     // there gets the raw `{ imageIdentity | reason }` back without either
     // failure mode; each container then applies its own policy to that result.
     bindingPolicyOverride?: 'required' | 'optional' | 'disabled',
+    replicas: readonly unknown[] = [],
   ): Promise<PulledImageIdentityOutcome> {
     const bindingPolicy =
       bindingPolicyOverride ?? (await this.getPostPullIdentityBindingPolicy(container));
@@ -2612,14 +3190,19 @@ class Docker<
 
     let localImageId: string | undefined;
     try {
-      const imageInspect = await dockerApi.getImage(imageReference).inspect();
+      const imageInspect = await readWithDeadline(
+        dockerApi.getImage(imageReference).inspect(),
+        `Inspect of image ${imageReference}`,
+      );
       const imageId = imageInspect?.Id?.trim();
       localImageId = imageId;
       const imageWithoutDigest = imageReference.split('@', 1)[0];
       const parsedImage = parse(imageWithoutDigest);
       const referenceCandidates = this.getPulledImageRepositoryCandidates(parsedImage);
+      // Stryker disable next-line ArrayDeclaration: a junk fallback entry has no "@", so the separator guard below drops it.
       const matchingRepoDigests = (imageInspect?.RepoDigests ?? []).filter((repoDigest) => {
         const separatorIndex = repoDigest.indexOf('@');
+        // Stryker disable next-line ConditionalExpression,LogicalOperator,EqualityOperator,ArithmeticOperator,BlockStatement: an entry with no repo or no digest part still fails the checks after it, because the candidate list never holds an empty repo and the digest pattern needs at least one hex character.
         if (separatorIndex <= 0 || separatorIndex === repoDigest.length - 1) {
           return false;
         }
@@ -2627,6 +3210,7 @@ class Docker<
         const digest = repoDigest.substring(separatorIndex + 1);
         return referenceCandidates.includes(repo) && /^sha256:[0-9a-f]+$/i.test(digest);
       });
+      // Stryker disable next-line MethodExpression: the reference grammar's tag is \w-based, so a parsed tag never carries whitespace to trim.
       const tag = parsedImage.tag?.trim();
       // Which digest breaks a tie is the caller's to say. The update path has
       // the candidate the watcher resolved for this container; a rollback has
@@ -2656,6 +3240,21 @@ class Docker<
         return { imageIdentity: matchingRepoDigest, unboundWarn: false };
       }
     } catch (error: unknown) {
+      if (isDockerReadTimeout(error)) {
+        // A caller that named the image (`options`) is rolling back, and a shared compose
+        // preflight (`bindingPolicyOverride`) speaks for every replica.
+        if (
+          options !== undefined ||
+          this.isUnboundPullUnchecked(
+            [container, ...replicas],
+            bindingPolicy,
+            bindingPolicyOverride !== undefined,
+          )
+        ) {
+          throw error;
+        }
+        logContainer.warn(error.message);
+      }
       return this.handleMissingPulledImageIdentity(
         container,
         bindingPolicy,
@@ -2738,8 +3337,10 @@ class Docker<
         const registry = this.resolveRegistryManager(container, logContainer, {
           allowAnonymousFallback: true,
         });
+        // Stryker disable next-line ConditionalExpression,LogicalOperator: a missing registry or lookup method throws a TypeError that the catch below swallows, same as skipping the call.
         if (registry && typeof registry.getImageManifestDigest === 'function') {
           const manifest = await registry.getImageManifestDigest(lookupImage);
+          // Stryker disable next-line ConditionalExpression,OptionalChaining: a missing manifest or digest throws or matches nothing, and the catch below swallows it, same as skipping the lookup.
           if (typeof manifest?.digest === 'string') {
             const resolved = candidates.find(
               (candidate) => digestOf(candidate) === manifest.digest,
@@ -2864,10 +3465,8 @@ class Docker<
     );
   }
 
-  protected async getPostPullIdentityBindingPolicy(
-    container,
-  ): Promise<'required' | 'optional' | 'disabled'> {
-    const securityGate = this.getSecurityGate() as {
+  private getSecurityGateView() {
+    return this.getSecurityGate() as {
       securityConfig?: {
         getSecurityConfiguration?: () => {
           enabled?: boolean;
@@ -2887,14 +3486,30 @@ class Docker<
         },
       ) => Promise<string>;
     };
+  }
+
+  /** The security configuration, when it has a gate or a signature check to run at all. */
+  private getActiveSecurityConfiguration() {
+    const securityGate = this.getSecurityGateView();
     const securityConfiguration = securityGate.securityConfig?.getSecurityConfiguration?.();
     if (!securityConfiguration || securityConfiguration.enabled !== true) {
-      return 'disabled';
+      return undefined;
     }
     if (
       securityGate.shouldRunSecurityGate &&
       !securityGate.shouldRunSecurityGate(securityConfiguration)
     ) {
+      return undefined;
+    }
+    return securityConfiguration;
+  }
+
+  protected async getPostPullIdentityBindingPolicy(
+    container,
+  ): Promise<'required' | 'optional' | 'disabled'> {
+    const securityGate = this.getSecurityGateView();
+    const securityConfiguration = this.getActiveSecurityConfiguration();
+    if (!securityConfiguration) {
       return 'disabled';
     }
     if (securityConfiguration.signature?.verify === true) {
@@ -2938,10 +3553,19 @@ class Docker<
     }
 
     const currentContainerSpec = await this.inspectContainer(currentContainer, logContainer);
+    // Ahead of the pull, hooks and prune. A self update has a helper that brings Drydock back.
+    if (!this.isSelfUpdate(container)) {
+      const refusal = await getDrydockPidNamespaceRefusal(dockerApi, container.name, logContainer);
+      if (refusal) {
+        throw refusal;
+      }
+    }
     const currentImageLabels = await this.inspectImageLabels(
       dockerApi,
       currentContainerSpec?.Image ?? currentContainerSpec?.Config?.Image,
       logContainer,
+      // Without them a compose service's inline configs are not copied into its replacement.
+      mayHaveInlineConfigs(currentContainerSpec?.Config?.Labels),
     );
     return {
       dockerApi,
@@ -2974,14 +3598,24 @@ class Docker<
     dockerApi,
     imageRef: string | undefined,
     logContainer,
+    mustAnswer = false,
   ): Promise<Record<string, string> | undefined> {
     if (!imageRef) {
       return undefined;
     }
     try {
-      const imageInspect = await dockerApi.getImage(imageRef).inspect();
+      const imageInspect = await readWithDeadline(
+        dockerApi.getImage(imageRef).inspect(),
+        `Inspect of image ${imageRef}`,
+      );
       return imageInspect?.Config?.Labels ?? {};
     } catch (e: unknown) {
+      if (isDockerReadTimeout(e)) {
+        if (mustAnswer) {
+          throw e;
+        }
+        logContainer.warn(e.message);
+      }
       logContainer.debug(
         `Unable to inspect image ${imageRef} for compose label provenance (${getErrorMessage(e)})`,
       );
@@ -2989,15 +3623,19 @@ class Docker<
     }
   }
 
+  /**
+   * The image name a backup is stored under: the Docker-pullable reference
+   * (e.g. "nginx"), not the internal registry-prefixed name
+   * (e.g. "hub.public/library/nginx").
+   */
+  private getBackupImageName(registry, container): string {
+    // A sentinel tag leaves just the base name: getImageFullName returns
+    // "name:tag" and the tag is stored separately.
+    return registry.getImageFullName(container.image, '__TAG__').replace(/:__TAG__$/, '');
+  }
+
   insertContainerImageBackup(context, container) {
-    const { registry } = context;
-    // Store the Docker-pullable image reference (e.g. "nginx") not the
-    // internal registry-prefixed name (e.g. "hub.public/library/nginx").
-    // Use a sentinel tag to extract just the base name, since
-    // getImageFullName returns "name:tag" and we store tag separately.
-    const baseImageName = registry
-      .getImageFullName(container.image, '__TAG__')
-      .replace(/:__TAG__$/, '');
+    const baseImageName = this.getBackupImageName(context.registry, container);
     backupStore.insertBackup({
       id: crypto.randomUUID(),
       containerId: container.id,
@@ -3015,11 +3653,163 @@ class Docker<
     return createContainerBackupScope(container);
   }
 
+  /** Drop the backup rows beyond the retention count. A dry run deletes none. */
+  pruneContainerBackups(container, backupCount: number | undefined) {
+    if (this.configuration.dryrun) {
+      return;
+    }
+    backupStore.pruneOldBackups(this.resolveContainerBackupScope(container), backupCount);
+  }
+
+  /**
+   * A compose file this trigger changed that no longer matches a container
+   * recovery left on its old image. Only the compose trigger changes one first.
+   */
+  async describeComposeFileLeftover(
+    _container,
+    _targetImage: string | undefined,
+    _oldImage: string | undefined,
+  ): Promise<string | undefined> {
+    return undefined;
+  }
+
+  /**
+   * The post_start hooks of the container's service, for recovery to run after a restart.
+   * Only Compose has any.
+   */
+  async resolveRecoveryPostStartHook(
+    _container,
+    _image: string | undefined,
+  ): Promise<(() => Promise<boolean>) | undefined> {
+    return undefined;
+  }
+
+  /**
+   * A same-tag pull moves the original reference to the candidate, so restoring
+   * from it would recreate the build that just failed. Returns options that pin
+   * the restore to the old image ID unless the reference is known to still name
+   * it. An ID Docker cannot create from then fails the restore.
+   */
+  async resolveRestoreRuntimeConfig(
+    dockerApi,
+    originalContainerSpec,
+    originalImage: string,
+    logContainer,
+  ) {
+    const originalImageId: string | undefined = originalContainerSpec.Image;
+    if (!originalImageId || originalImage.includes('@')) {
+      return undefined;
+    }
+    try {
+      const original = await readWithDeadline(
+        dockerApi.getImage(originalImage).inspect(),
+        `Inspect of image ${originalImage}`,
+      );
+      if (original.Id === originalImageId) {
+        return undefined;
+      }
+    } catch {
+      // The reference no longer resolves locally: pin by ID.
+    }
+    return this.pinRestoreRuntimeConfig(
+      dockerApi,
+      originalContainerSpec,
+      originalImageId,
+      logContainer,
+    );
+  }
+
+  private async pinRestoreRuntimeConfig(
+    dockerApi,
+    originalContainerSpec,
+    originalImageId: string,
+    logContainer,
+  ) {
+    const runtimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+      dockerApi,
+      originalContainerSpec,
+      originalImageId,
+      logContainer,
+      // The old container is gone by now, so carry on as after any failed read.
+      { pinTargetImage: true, tolerateReadTimeout: true },
+    );
+    return { ...runtimeConfig, targetImageId: originalImageId };
+  }
+
+  /**
+   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec, on
+   * the image it ran, check that it stays up and point what shares its namespace at it.
+   * Returns the containers that could not follow.
+   */
+  async rebuildRemovedContainer(
+    dockerApi,
+    spec,
+    container,
+    logContainer,
+    {
+      inlineConfigs,
+      sharerRecord,
+    }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
+  ) {
+    const image: string = spec.Config.Image;
+    // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
+    const recreate = (runtimeConfig?: RuntimeConfigOptions, requiredImageId?: string) =>
+      Docker.prototype.recreateContainer.call(
+        this,
+        dockerApi,
+        spec,
+        image,
+        container,
+        logContainer,
+        undefined,
+        runtimeConfig,
+        inlineConfigs,
+        requiredImageId,
+      );
+    const pinned = await this.resolveRestoreRuntimeConfig(dockerApi, spec, image, logContainer);
+    try {
+      // Unpinned, the tag named the captured image a moment ago. A digest cannot move.
+      await recreate(pinned, pinned || image.includes('@') ? undefined : spec.Image);
+    } catch (error: unknown) {
+      if (!(error instanceof CreatedImageMismatchError)) {
+        throw error;
+      }
+      const candidate = getCreatedContainerCandidate<{
+        remove: (options: object) => Promise<unknown>;
+      }>(error)!;
+      try {
+        await candidate.remove({ force: true });
+      } catch (removeError: unknown) {
+        // The caller cleans up what the error carries.
+        attachCreatedContainerCandidate(removeError, candidate);
+        throw removeError;
+      }
+      await recreate(await this.pinRestoreRuntimeConfig(dockerApi, spec, spec.Image, logContainer));
+    }
+    await verifyContainerStillRunning({
+      container: dockerApi.getContainer(container.name),
+      containerName: container.name,
+      graceMs: this.postStartLivenessGraceMs,
+      logger: logContainer,
+    });
+    return this.recreateSharedNamespaceDependents(
+      dockerApi,
+      spec.Id,
+      container.name,
+      logContainer,
+      { container, record: sharerRecord, restored: true },
+    );
+  }
+
   async runPreRuntimeUpdateLifecycle(context, container, logContainer, _runtimeContext?: unknown) {
-    const { dockerApi, registry } = context;
+    if (this.configuration.dryrun) {
+      return;
+    }
+    const { dockerApi, registry, keepImageIds } = context;
 
     if (this.configuration.prune) {
-      await this.pruneImages(dockerApi, registry, container, logContainer);
+      const keep: [string[]?] = keepImageIds ? [keepImageIds] : [];
+      await this.pruneImages(dockerApi, registry, container, logContainer, ...keep);
     }
 
     this.insertContainerImageBackup(context, container);
@@ -3087,6 +3877,21 @@ class Docker<
     return updated;
   }
 
+  /**
+   * Close a dry run's operation from the provider. A provider that replaced
+   * nothing resolves the lifecycle the same way a completed update does, so the
+   * lifecycle wrapper would otherwise record it as applied.
+   */
+  protected markRequestedOperationDryRun(container, runtimeContext?: unknown): void {
+    const operationId = getRequestedOperationId(container, runtimeContext);
+    if (operationId) {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'succeeded',
+        phase: 'dryrun',
+      });
+    }
+  }
+
   getRollbackConfig(container) {
     return this.rollbackMonitor.getConfig(
       container,
@@ -3094,8 +3899,20 @@ class Docker<
     );
   }
 
-  async maybeStartAutoRollbackMonitor(dockerApi, container, rollbackConfig, logContainer) {
-    return this.rollbackMonitor.start(dockerApi, container, rollbackConfig, logContainer);
+  async maybeStartAutoRollbackMonitor(
+    dockerApi,
+    container,
+    rollbackConfig,
+    logContainer,
+    ...replacement: [expectedContainerId?: string]
+  ) {
+    return this.rollbackMonitor.start(
+      dockerApi,
+      container,
+      rollbackConfig,
+      logContainer,
+      ...replacement,
+    );
   }
 
   /**
@@ -3105,6 +3922,103 @@ class Docker<
    */
   getUpdateLockKeys(container: { name: string; watcher: string }): string[] {
     return [buildContainerLockKey(container)];
+  }
+
+  /** A cancel closes an operation that is still queued; the update stops further on. */
+  setOperationPhaseIfOpen(operationId: string, phase: 'scanning' | 'sbom-generating') {
+    const status = updateOperationStore.getOperationById(operationId)?.status;
+    if (status && status !== 'queued' && status !== 'in-progress') {
+      return;
+    }
+    updateOperationStore.updateOperation(operationId, { phase });
+  }
+
+  /**
+   * Close the requested operation after a failed update, unless something else
+   * owns closing it. The caller rethrows the error.
+   */
+  private terminalizeFailedUpdate(
+    error: unknown,
+    container,
+    requestedOperationId: string | undefined,
+  ): void {
+    const operation = requestedOperationId
+      ? updateOperationStore.getOperationById(requestedOperationId)
+      : undefined;
+
+    if (!operation) {
+      return;
+    }
+
+    if (operation.kind === 'self-update') {
+      // Self-update terminalization is owned by the helper finalize callback.
+      // If the outgoing process dies before that callback runs, startup
+      // reconciliation will fail the orphaned active row on the next boot.
+      return;
+    }
+
+    if (operation.phase === 'rollback-deferred') {
+      // rollback-deferred is terminalized by the deferred reconciliation callback in the
+      // normal case; if the process dies before that callback runs, startup reconciliation
+      // will fail the orphaned active row on the next boot.
+      return;
+    }
+
+    if (operation.status !== 'queued' && operation.status !== 'in-progress') {
+      // Already terminalized by an inner handler or prior recovery path. The outer wrapper
+      // must not rewrite completedAt/error fields by terminalizing the row a second time.
+      return;
+    }
+
+    // Issue #410 Part C / #421 (outer catch): if the error looks like a
+    // benign duplicate-update vanish (Docker 404, HTTP 409, compose "no
+    // longer exists") AND either a recent succeeded op exists for the same
+    // container name, OR another active operation is still in flight for
+    // the same container and identity (issue #421 race), reclassify to
+    // `expired` (silent) instead of `failed` (emits update-failed
+    // notification).
+    const composeRollbackPatch = getComposeRollbackTerminalPatch(error);
+    if (composeRollbackPatch) {
+      const pulledImage = (error as { composeRollbackOutcome: { attemptedImage?: string } })
+        .composeRollbackOutcome.attemptedImage;
+      updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
+      // A cancelled update says nothing against its version.
+      if (composeRollbackPatch.status === 'rolled-back' && !operation.cancelRequested) {
+        const rollbackContainerId = getRollbackStateContainerId(operation, container);
+        if (rollbackContainerId) {
+          const { name, watcher, agent } = container;
+          this.containerUpdateExecutor.persistRollbackState?.(
+            { id: rollbackContainerId, name, watcher, agent },
+            'rolled-back',
+            {
+              reason: composeRollbackPatch.rollbackReason ?? '',
+              lastError: composeRollbackPatch.lastError,
+              attempted: container,
+              pulledImage,
+            },
+          );
+        }
+      }
+    } else if (
+      classifyDuplicateOpTerminalStatus(
+        error,
+        operation.containerIdentityKey,
+        undefined,
+        operation.id,
+      ) === 'expired'
+    ) {
+      updateOperationStore.markOperationTerminal(operation.id, {
+        status: 'expired',
+        phase: 'expired',
+        lastError: getErrorMessage(error),
+      });
+    } else {
+      updateOperationStore.markOperationTerminal(operation.id, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: getErrorMessage(error),
+      });
+    }
   }
 
   /**
@@ -3140,7 +4054,10 @@ class Docker<
       async () => {
         // The update replaces the container a health or liveness monitor is
         // watching; a rollback queued behind this lock would undo this update.
-        cancelRollbackMonitor(container);
+        // A dry run replaces nothing, so the monitor keeps watching.
+        if (!this.configuration.dryrun) {
+          cancelRollbackMonitor(container);
+        }
         const requestedOperationId = getRequestedOperationId(container, runtimeContext);
         try {
           const lifecycleResult: unknown = await this.updateLifecycleExecutor.run(
@@ -3172,78 +4089,7 @@ class Docker<
             exclusiveUpdateOperationId = error.operationId;
             options?.onSelfUpdateOperationId?.(error.operationId, true);
           }
-          const operation = requestedOperationId
-            ? updateOperationStore.getOperationById(requestedOperationId)
-            : undefined;
-
-          if (!operation) {
-            throw error;
-          }
-
-          if (operation.kind === 'self-update') {
-            // Self-update terminalization is owned by the helper finalize callback.
-            // If the outgoing process dies before that callback runs, startup
-            // reconciliation will fail the orphaned active row on the next boot.
-            throw error;
-          }
-
-          if (operation.phase === 'rollback-deferred') {
-            // rollback-deferred is terminalized by the deferred reconciliation callback in the
-            // normal case; if the process dies before that callback runs, startup reconciliation
-            // will fail the orphaned active row on the next boot.
-            throw error;
-          }
-
-          if (operation.status !== 'queued' && operation.status !== 'in-progress') {
-            // Already terminalized by an inner handler or prior recovery path. The outer wrapper
-            // must not rewrite completedAt/error fields by terminalizing the row a second time.
-            throw error;
-          }
-
-          // Issue #410 Part C / #421 (outer catch): if the error looks like a
-          // benign duplicate-update vanish (Docker 404, HTTP 409, compose "no
-          // longer exists") AND either a recent succeeded op exists for the same
-          // container name, OR another active operation is still in flight for
-          // the same container and identity (issue #421 race), reclassify to
-          // `expired` (silent) instead of `failed` (emits update-failed
-          // notification).
-          const composeRollbackPatch = getComposeRollbackTerminalPatch(error);
-          if (composeRollbackPatch) {
-            updateOperationStore.markOperationTerminal(operation.id, composeRollbackPatch);
-            if (composeRollbackPatch.status === 'rolled-back') {
-              const rollbackContainerId = getRollbackStateContainerId(operation, container);
-              if (rollbackContainerId) {
-                this.containerUpdateExecutor.persistRollbackState?.(
-                  rollbackContainerId,
-                  'rolled-back',
-                  {
-                    reason: composeRollbackPatch.rollbackReason ?? '',
-                    lastError: composeRollbackPatch.lastError,
-                  },
-                );
-              }
-            }
-          } else if (
-            classifyDuplicateOpTerminalStatus(
-              error,
-              operation.containerIdentityKey,
-              undefined,
-              operation.id,
-            ) === 'expired'
-          ) {
-            updateOperationStore.markOperationTerminal(operation.id, {
-              status: 'expired',
-              phase: 'expired',
-              lastError: getErrorMessage(error),
-            });
-          } else {
-            updateOperationStore.markOperationTerminal(operation.id, {
-              status: 'failed',
-              phase: 'failed',
-              lastError: getErrorMessage(error),
-            });
-          }
-
+          this.terminalizeFailedUpdate(error, container, requestedOperationId);
           throw error;
         }
       },
@@ -3251,6 +4097,7 @@ class Docker<
         bypassGlobalCap: exclusiveUpdate,
         exclusive: exclusiveUpdate,
         skipLifecycleGate: options?.lifecycleAlreadyAcquired === true,
+        // Stryker disable next-line ConditionalExpression: skipUpdateLocks is only read when skipLifecycleGate is true, which is the same condition.
         skipUpdateLocks: options?.lifecycleAlreadyAcquired === true,
         retainExclusiveOnResult: (result) =>
           selfUpdate && result === true && exclusiveUpdateOperationId
@@ -3285,6 +4132,16 @@ class Docker<
    * @returns {Promise<void>}
    */
   async trigger(container, runtimeContext?: unknown) {
+    await this.runWithUpdatePermit(container, runtimeContext, () =>
+      this.runContainerUpdateLifecycle(container, runtimeContext),
+    );
+  }
+
+  private async runWithUpdatePermit(
+    container,
+    runtimeContext: unknown,
+    update: () => Promise<unknown>,
+  ): Promise<void> {
     const release = await this.getUpdateSemaphore().acquire();
     try {
       // An operator can cancel while this update waits for a permit. The
@@ -3296,9 +4153,152 @@ class Docker<
       ) {
         return;
       }
-      await this.runContainerUpdateLifecycle(container, runtimeContext);
+      await update();
     } finally {
       release();
+    }
+  }
+
+  /**
+   * Recreate one container from a finished local build. The image is already on
+   * the target engine, so nothing is pulled; the gates, hooks, backup and
+   * follow-up work run as they do for a normal update.
+   */
+  async recreateFromBuild(
+    container: Container,
+    recreate: BuildRecreation,
+    runtimeContext?: unknown,
+  ): Promise<void> {
+    await this.runWithUpdatePermit(container, runtimeContext, async () => {
+      try {
+        await this.runBuildRecreate(container, recreate, runtimeContext);
+      } catch (error: unknown) {
+        this.terminalizeFailedUpdate(
+          error,
+          container,
+          getRequestedOperationId(container, runtimeContext),
+        );
+        throw error;
+      }
+    });
+  }
+
+  private async runBuildRecreate(
+    container: Container,
+    recreate: BuildRecreation,
+    runtimeContext: unknown,
+  ): Promise<void> {
+    const logContainer = this.log.child({ container: fullName(container) });
+    const { dockerApi } = this.getWatcher(container) as {
+      dockerApi: Parameters<ContainerUpdateExecutor['executeBuiltImage']>[0] & {
+        getImage: (name: string) => { get: () => Promise<NodeJS.ReadableStream> };
+      };
+    };
+    const { tag, imageId } = recreate.plan;
+    const previousImageId = container.image.id;
+    // Hooks and the rollback monitor describe this image change, not whatever
+    // the registry is offering the container.
+    const change: Container = {
+      ...container,
+      result: undefined,
+      updateKind: { kind: 'unknown', localValue: previousImageId, remoteValue: imageId },
+    };
+    // A backup row names an image to pull back later. A previous image with no
+    // registry copy gets none; the in-place rollback still covers this update.
+    const keepsBackup = hasRegistryCopy(container);
+    let hookConfig: Awaited<ReturnType<Docker['buildHookConfig']>>;
+    // What a recheck under the update lock requires of the scan only ever tightens.
+    let scanRequired = false;
+    // Unset until the scan step, then whether the built image passed it.
+    let scanPassed: boolean | undefined;
+    const recheck = async () => {
+      const required = await recreate.recheck();
+      scanRequired ||= required;
+      if (scanRequired && scanPassed === false) {
+        throw new Error('The built image has to be scanned now, and it has not passed a scan');
+      }
+    };
+    const verifyAndPrepare = async (operationId: string) => {
+      hookConfig = await this.buildHookConfig(change, { dockerApi });
+      this.recordHookConfigurationAudit(change, hookConfig);
+      const securityContext = {
+        dockerApi,
+        newImage: tag,
+        auth: undefined,
+        localImage: {
+          imageId,
+          exportImage: (abortSignal?: AbortSignal) =>
+            exportDockerImage(dockerApi.getImage(imageId), abortSignal),
+        },
+      };
+      await this.verifySignaturePreUpdate(securityContext, container, logContainer);
+      scanPassed = false;
+      await this.scanAndGatePostPull(securityContext, container, logContainer, {
+        operationId,
+        setPhase: (phase: 'scanning' | 'sbom-generating') => {
+          updateOperationStore.updateOperation(operationId, { phase });
+        },
+        builtImage: {
+          scanRequired,
+          onScanPassed: () => {
+            scanPassed = true;
+          },
+        },
+      });
+      await this.runPreUpdateHook(change, hookConfig, logContainer);
+      if (keepsBackup) {
+        const registry = this.resolveRegistryManager(container, logContainer, {
+          allowAnonymousFallback: true,
+        });
+        await this.runPreRuntimeUpdateLifecycle(
+          { dockerApi, registry, keepImageIds: [imageId, previousImageId] },
+          container,
+          logContainer,
+        );
+      }
+    };
+    const pruneOldBackups = () =>
+      this.pruneContainerBackups(container, this.configuration.backupcount);
+
+    // Run under the update lock: a later recreation must not replace the container
+    // between the hook, the monitor and the prune.
+    const afterReplace = async (replacementId: string) => {
+      await this.runPostUpdateHook(change, hookConfig, logContainer);
+      // No old image cleanup: it goes by tag, and the tag now names the new image.
+      if (keepsBackup) {
+        // The replacement is in place, so failing to watch it does not fail the update.
+        await this.maybeStartAutoRollbackMonitor(
+          dockerApi,
+          change,
+          this.getRollbackConfig(container),
+          logContainer,
+          replacementId,
+        ).catch((error: unknown) => {
+          logContainer.warn(
+            `Unable to start rollback monitoring for ${container.name}: ${getErrorMessage(error)}`,
+          );
+        });
+      }
+      pruneOldBackups();
+    };
+
+    try {
+      await this.containerUpdateExecutor.executeBuiltImage(
+        dockerApi,
+        container,
+        logContainer,
+        { ...recreate, recheck, verifyAndPrepare, afterReplace },
+        runtimeContext,
+      );
+    } catch (error: unknown) {
+      try {
+        pruneOldBackups();
+      } catch (pruneError: unknown) {
+        logContainer.warn(
+          `Failed to prune old backups after update failure for ${container.name}: ${getErrorMessage(pruneError)}`,
+        );
+      }
+      throw error;
     }
   }
 

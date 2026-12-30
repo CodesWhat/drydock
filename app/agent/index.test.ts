@@ -57,6 +57,31 @@ describe('agent/index', () => {
     expect(manager.addAgent).toHaveBeenCalledTimes(2);
   });
 
+  test.each(['@controller', ' @Controller '])(
+    'init should skip an agent named %j, the reserved controller name',
+    async (reserved) => {
+      registry.getState.mockReturnValue({
+        agent: {
+          'dd.reserved': {
+            name: reserved,
+            configuration: { host: 'host1', port: 3001, secret: 'secret1' },
+          },
+          'dd.local': {
+            name: 'local',
+            configuration: { host: 'host2', port: 3002, secret: 'secret2' },
+          },
+        },
+      });
+
+      await agentIndex.init();
+
+      expect(AgentClient).toHaveBeenCalledTimes(1);
+      expect(AgentClient).toHaveBeenCalledWith('local', expect.anything());
+      expect(manager.addAgent).toHaveBeenCalledTimes(1);
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('reserved for the controller'));
+    },
+  );
+
   test('init should skip agents missing host', async () => {
     registry.getState.mockReturnValue({
       agent: {

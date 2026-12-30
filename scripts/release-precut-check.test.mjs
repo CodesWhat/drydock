@@ -6,11 +6,12 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as releasePrecheck from './release-precut-check.mjs';
 import {
@@ -22,6 +23,10 @@ import {
 
 const scriptPath = fileURLToPath(new URL('./release-precut-check.mjs', import.meta.url));
 const tmpDir = mkdtempSync(join(tmpdir(), 'drydock-precut-test-'));
+const tempDirs = [tmpDir];
+after(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
 
 const agentsGuide = readFileSync(new URL('../AGENTS.md', import.meta.url), 'utf8');
 const releasingGuide = readFileSync(new URL('../RELEASING.md', import.meta.url), 'utf8');
@@ -126,6 +131,7 @@ test('release precheck exposes exact repository metadata validation', () => {
 
 function makeReleaseFixture(overrides = {}) {
   const root = mkdtempSync(join(tmpdir(), 'drydock-release-metadata-'));
+  tempDirs.push(root);
   const files = {
     'package.json': '{"version":"1.7.0"}',
     'package-lock.json': '{"version":"1.7.0","packages":{"":{"version":"1.7.0"}}}',

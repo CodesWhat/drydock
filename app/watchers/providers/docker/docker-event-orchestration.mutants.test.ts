@@ -424,6 +424,15 @@ describe('docker event orchestration mutation coverage', () => {
       expect(since).toBe('101.000000000');
     });
 
+    test('a nanosecond event in the same second sharpens a seconds-only cursor', async () => {
+      const since = await sinceAfter([
+        { Action: 'a', time: 100 },
+        { Action: 'b', timeNano: nano(100, 7) },
+      ]);
+
+      expect(since).toBe('100.000000007');
+    });
+
     test('an older seconds-only event does not move a seconds-only cursor back', async () => {
       const since = await sinceAfter([
         { Action: 'a', time: 100 },

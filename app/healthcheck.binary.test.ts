@@ -32,11 +32,11 @@ async function close(server: http.Server | https.Server) {
   });
 }
 
-async function runProbe(binaryPath: string, port: number, env: NodeJS.ProcessEnv) {
+async function runProbe(binaryPath: string, args: string[], env: NodeJS.ProcessEnv) {
   return await new Promise<number>((resolve, reject) => {
     execFile(
       binaryPath,
-      [String(port)],
+      args,
       {
         env,
       },
@@ -55,92 +55,40 @@ async function runProbe(binaryPath: string, port: number, env: NodeJS.ProcessEnv
   });
 }
 
-function compilePopenBlocker(sourcePath: string, libraryPath: string) {
-  const source =
-    process.platform === 'darwin'
-      ? [
-          '#include <errno.h>',
-          '#include <stdio.h>',
-          '',
-          '#define DYLD_INTERPOSE(_replacement, _replacee) \\',
-          '  __attribute__((used)) static struct { \\',
-          '    const void *replacement; \\',
-          '    const void *replacee; \\',
-          '  } _interpose_##_replacee \\',
-          '    __attribute__((section("__DATA,__interpose"))) = { \\',
-          '      (const void *)(unsigned long)&_replacement, \\',
-          '      (const void *)(unsigned long)&_replacee \\',
-          '    };',
-          '',
-          'static FILE *block_popen(const char *command, const char *type) {',
-          '  (void)command;',
-          '  (void)type;',
-          '  errno = EPERM;',
-          '  return NULL;',
-          '}',
-          '',
-          'DYLD_INTERPOSE(block_popen, popen);',
-          '',
-        ].join('\n')
-      : [
-          '#include <errno.h>',
-          '#include <stdio.h>',
-          '',
-          'FILE *popen(const char *command, const char *type) {',
-          '  (void)command;',
-          '  (void)type;',
-          '  errno = EPERM;',
-          '  return NULL;',
-          '}',
-          '',
-        ].join('\n');
-
-  fs.writeFileSync(sourcePath, source);
-
-  const args =
-    process.platform === 'darwin'
-      ? ['-dynamiclib', sourcePath, '-o', libraryPath]
-      : ['-shared', '-fPIC', sourcePath, '-o', libraryPath];
-
-  execFileSync('cc', args, { stdio: 'ignore' });
-}
-
-function withPopenBlocked(env: NodeJS.ProcessEnv, libraryPath: string): NodeJS.ProcessEnv {
-  if (process.platform === 'darwin') {
-    return {
-      ...env,
-      DYLD_FORCE_FLAT_NAMESPACE: '1',
-      DYLD_INSERT_LIBRARIES: libraryPath,
-    };
-  }
-
-  return {
-    ...env,
-    LD_PRELOAD: libraryPath,
+function handlerWithStatus(status: number): http.RequestListener {
+  return (req, res) => {
+    if (req.url === '/health') {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end('{"uptime":1}');
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
   };
 }
 
-const probeHandler: http.RequestListener = (req, res) => {
-  if (req.url === '/health') {
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end('{"uptime":1}');
-    return;
-  }
-  res.writeHead(404);
-  res.end('not found');
-};
+const probeHandler = handlerWithStatus(200);
 
 describe('/bin/healthcheck compatibility', () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drydock-healthcheck-test-'));
   const binaryPath = path.join(tempDir, 'healthcheck');
+  const missingNodeBinaryPath = path.join(tempDir, 'healthcheck-no-node');
   const keyPath = path.join(tempDir, 'key.pem');
   const certPath = path.join(tempDir, 'cert.pem');
-  const popenBlockerSourcePath = path.join(tempDir, 'block-popen.c');
-  const popenBlockerLibraryPath = path.join(
-    tempDir,
-    process.platform === 'darwin' ? 'block-popen.dylib' : 'block-popen.so',
-  );
   const sourcePath = resolveWorkspaceFile(import.meta.url, 'healthcheck.c');
+  // The image runs the compiled dist/healthcheck.js; Node strips the types from
+  // the source, so the test exercises the same script without a build step.
+  const tlsScriptPath = resolveWorkspaceFile(import.meta.url, 'app/healthcheck.ts');
+
+  // Bare environment: nothing from the runner can switch the probe on or off.
+  const bareEnv: NodeJS.ProcessEnv = {};
+
+  function compile(outputPath: string, defines: Record<string, string>) {
+    const defineArgs = Object.entries(defines).map(
+      ([name, value]) => `-D${name}="${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`,
+    );
+    execFileSync('cc', ['-Os', ...defineArgs, sourcePath, '-o', outputPath], { stdio: 'ignore' });
+  }
 
   beforeAll(() => {
     execFileSync(
@@ -163,66 +111,158 @@ describe('/bin/healthcheck compatibility', () => {
       ],
       { stdio: 'ignore' },
     );
-    execFileSync('cc', ['-Os', sourcePath, '-o', binaryPath], { stdio: 'ignore' });
-    compilePopenBlocker(popenBlockerSourcePath, popenBlockerLibraryPath);
+    compile(binaryPath, {
+      HEALTHCHECK_NODE_PATH: process.execPath,
+      HEALTHCHECK_SCRIPT_PATH: tlsScriptPath,
+    });
+    compile(missingNodeBinaryPath, {
+      HEALTHCHECK_NODE_PATH: path.join(tempDir, 'no-such-node'),
+      HEALTHCHECK_SCRIPT_PATH: tlsScriptPath,
+    });
   });
 
   afterAll(() => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test('succeeds against a plain HTTP /health endpoint', async () => {
-    const server = http.createServer(probeHandler);
+  async function withHttpServer<T>(
+    handler: http.RequestListener,
+    body: (port: number) => Promise<T>,
+  ): Promise<T> {
+    const server = http.createServer(handler);
     const port = await listen(server);
     try {
-      expect(await runProbe(binaryPath, port, process.env)).toBe(0);
+      return await body(port);
     } finally {
       await close(server);
     }
+  }
+
+  async function withHttpsServer<T>(
+    handler: http.RequestListener,
+    body: (port: number) => Promise<T>,
+  ): Promise<T> {
+    const server = https.createServer(
+      {
+        key: fs.readFileSync(keyPath),
+        cert: fs.readFileSync(certPath),
+      },
+      handler,
+    );
+    const port = await listen(server);
+    try {
+      return await body(port);
+    } finally {
+      await close(server);
+    }
+  }
+
+  test('succeeds against a plain HTTP /health endpoint', async () => {
+    await withHttpServer(probeHandler, async (port) => {
+      expect(await runProbe(binaryPath, [String(port)], bareEnv)).toBe(0);
+    });
+  });
+
+  test('fails on a non-2xx /health response', async () => {
+    await withHttpServer(handlerWithStatus(503), async (port) => {
+      expect(await runProbe(binaryPath, [String(port)], bareEnv)).toBe(1);
+    });
+  });
+
+  test('fails when nothing is listening', async () => {
+    const port = await withHttpServer(probeHandler, async (listening) => listening);
+    expect(await runProbe(binaryPath, [String(port)], bareEnv)).toBe(1);
+  });
+
+  test('reads the port from DD_SERVER_PORT when no argument is given', async () => {
+    await withHttpServer(probeHandler, async (port) => {
+      expect(await runProbe(binaryPath, [], { ...bareEnv, DD_SERVER_PORT: String(port) })).toBe(0);
+    });
+  });
+
+  test('prefers the port argument over DD_SERVER_PORT', async () => {
+    await withHttpServer(probeHandler, async (port) => {
+      expect(
+        await runProbe(binaryPath, [String(port)], { ...bareEnv, DD_SERVER_PORT: 'not-a-port' }),
+      ).toBe(0);
+    });
+  });
+
+  test.each([['0'], ['65536'], ['abc'], ['80abc'], ['-1'], ['']])(
+    'rejects the invalid port argument %j',
+    async (argument) => {
+      await withHttpServer(probeHandler, async () => {
+        expect(await runProbe(binaryPath, [argument], bareEnv)).toBe(1);
+      });
+    },
+  );
+
+  test('rejects an invalid DD_SERVER_PORT', async () => {
+    expect(await runProbe(binaryPath, [], { ...bareEnv, DD_SERVER_PORT: '70000' })).toBe(1);
+    expect(await runProbe(binaryPath, [], { ...bareEnv, DD_SERVER_PORT: '30x0' })).toBe(1);
+  });
+
+  test.each([['false'], ['0'], ['TRUE'], ['no']])(
+    'exits 0 without probing when DD_SERVER_ENABLED=%s',
+    async (enabled) => {
+      // No server is listening on the (valid) port, so only the skip can succeed.
+      const port = await withHttpServer(probeHandler, async (listening) => listening);
+      expect(
+        await runProbe(binaryPath, [String(port)], { ...bareEnv, DD_SERVER_ENABLED: enabled }),
+      ).toBe(0);
+    },
+  );
+
+  test.each([[''], ['true']])('still probes when DD_SERVER_ENABLED=%j', async (enabled) => {
+    const port = await withHttpServer(probeHandler, async (listening) => listening);
+    expect(
+      await runProbe(binaryPath, [String(port)], { ...bareEnv, DD_SERVER_ENABLED: enabled }),
+    ).toBe(1);
   });
 
   test('succeeds against a self-signed HTTPS /health endpoint when TLS is enabled', async () => {
-    const server = https.createServer(
-      {
-        key: fs.readFileSync(keyPath),
-        cert: fs.readFileSync(certPath),
-      },
-      probeHandler,
-    );
-
-    const port = await listen(server);
-    try {
+    await withHttpsServer(probeHandler, async (port) => {
       expect(
-        await runProbe(binaryPath, port, { ...process.env, DD_SERVER_TLS_ENABLED: 'true' }),
+        await runProbe(binaryPath, [String(port)], { ...bareEnv, DD_SERVER_TLS_ENABLED: 'true' }),
       ).toBe(0);
-    } finally {
-      await close(server);
-    }
+    });
   });
 
-  test('succeeds against HTTPS without relying on popen()', async () => {
-    const server = https.createServer(
-      {
-        key: fs.readFileSync(keyPath),
-        cert: fs.readFileSync(certPath),
-      },
-      probeHandler,
-    );
-
-    const port = await listen(server);
-    try {
+  test('takes the HTTPS port from DD_SERVER_PORT', async () => {
+    await withHttpsServer(probeHandler, async (port) => {
       expect(
-        await runProbe(
-          binaryPath,
-          port,
-          withPopenBlocked(
-            { ...process.env, DD_SERVER_TLS_ENABLED: 'true' },
-            popenBlockerLibraryPath,
-          ),
-        ),
+        await runProbe(binaryPath, [], {
+          ...bareEnv,
+          DD_SERVER_TLS_ENABLED: 'true',
+          DD_SERVER_PORT: String(port),
+        }),
       ).toBe(0);
-    } finally {
-      await close(server);
-    }
+    });
+  });
+
+  test('fails on a non-2xx HTTPS /health response', async () => {
+    await withHttpsServer(handlerWithStatus(503), async (port) => {
+      expect(
+        await runProbe(binaryPath, [String(port)], { ...bareEnv, DD_SERVER_TLS_ENABLED: 'true' }),
+      ).toBe(1);
+    });
+  });
+
+  test('does not need a shell, openssl or a PATH for the HTTPS probe', async () => {
+    // bareEnv has no PATH at all: only the absolute Node path can be reached.
+    await withHttpsServer(probeHandler, async (port) => {
+      expect(await runProbe(binaryPath, [String(port)], { DD_SERVER_TLS_ENABLED: 'true' })).toBe(0);
+    });
+  });
+
+  test('fails when TLS is enabled and Node is missing', async () => {
+    await withHttpsServer(probeHandler, async (port) => {
+      expect(
+        await runProbe(missingNodeBinaryPath, [String(port)], {
+          ...bareEnv,
+          DD_SERVER_TLS_ENABLED: 'true',
+        }),
+      ).toBe(1);
+    });
   });
 });

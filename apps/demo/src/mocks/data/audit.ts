@@ -8,7 +8,7 @@ export const auditEntries: AuditEntry[] = [
     containerName: 'drydock',
     containerImage: 'codeswhat/drydock',
     status: 'info',
-    details: 'Drydock v1.9.0-rc.15 started',
+    details: 'Drydock v1.10.0-rc.1 started',
   },
   {
     id: 'aud-002',
@@ -326,7 +326,7 @@ export const auditEntries: AuditEntry[] = [
     containerName: 'drydock',
     containerImage: 'codeswhat/drydock',
     status: 'info',
-    details: 'Started watching ghcr.io/codeswhat/drydock:1.9.0-rc.15',
+    details: 'Started watching ghcr.io/codeswhat/drydock:1.10.0-rc.1',
   },
   {
     id: 'aud-031',
@@ -355,3 +355,7 @@ export const auditEntries: AuditEntry[] = [
     details: 'Rolled back to jellyfin/jellyfin:10.10.0',
   },
 ];
+
+export function recordAuditEntry(entry: AuditEntry): void {
+  auditEntries.unshift(entry);
+}

@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "Eksplorator API",
+    "count": "{shown} z {total} operacji",
+    "refresh": "Odśwież",
+    "intro": "{title} {version}. Przeglądaj operacje udostępniane przez Drydock, czytaj ich schematy i wypróbuj żądania tylko do odczytu.",
+    "loading": "Ładowanie dokumentu API…",
+    "selectPrompt": "Wybierz operację, aby zobaczyć jej parametry, schematy i odpowiedzi.",
+    "untagged": "Inne",
+    "search": {
+      "placeholder": "Filtruj według ścieżki, opisu lub ID operacji",
+      "empty": "Brak pasujących operacji."
+    },
+    "errors": {
+      "load": "Nie udało się wczytać dokumentu API (HTTP {status})",
+      "invalid": "Serwer zwrócił coś, co nie jest dokumentem OpenAPI",
+      "fallback": "Nie udało się wczytać dokumentu API",
+      "sameOriginOnly": "Żądania mogą trafiać tylko do tego serwera"
+    },
+    "schema": {
+      "required": "wymagane",
+      "circular": "odwołanie rekurencyjne",
+      "unresolved": "nierozwiązane odwołanie",
+      "values": "Wartości:"
+    },
+    "detail": {
+      "deprecated": "Przestarzałe",
+      "scope": "Zakres: {scope}",
+      "minRole": "Minimalna rola: {role}",
+      "parameters": "Parametry",
+      "columns": {
+        "name": "Nazwa",
+        "in": "W",
+        "type": "Typ",
+        "required": "Wymagane",
+        "description": "Opis"
+      },
+      "yes": "Tak",
+      "no": "Nie",
+      "requestBody": "Treść żądania",
+      "responses": "Odpowiedzi",
+      "curl": "Przykład curl",
+      "copy": "Kopiuj",
+      "copied": "Skopiowano",
+      "copyFailed": "Kopiowanie nie powiodło się"
+    },
+    "tryIt": {
+      "heading": "Wypróbuj",
+      "hint": "Wysyła żądanie GET tylko do odczytu w bieżącej sesji.",
+      "send": "Wyślij żądanie",
+      "sending": "Wysyłanie…",
+      "failed": "Żądanie nie powiodło się",
+      "truncated": "Odpowiedź skrócona na potrzeby wyświetlania."
+    }
+  }
+}

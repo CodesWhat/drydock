@@ -38,6 +38,7 @@ type HookResult = {
   timedOut: boolean;
   stdout: string;
   stderr: string;
+  skipped?: boolean;
 };
 
 type HookConfig = {
@@ -384,6 +385,16 @@ class HookExecutor {
     return hookResult;
   }
 
+  private recordHookSkipped(
+    prefix: string,
+    container: HookContainer,
+    logContainer: { warn: (message: string) => void },
+  ) {
+    const message = `${prefix} hook was not run because DD_HOOKS_ENABLED is not true`;
+    this.recordHookAudit('hook-configured', container, 'info', message);
+    logContainer.warn(message);
+  }
+
   async runPreUpdateHook(
     container: HookContainer,
     hookConfig: HookConfig,
@@ -410,6 +421,11 @@ class HookExecutor {
       if (hookConfig.hookPreAbort) {
         throw error;
       }
+      return;
+    }
+
+    if (preResult.skipped) {
+      this.recordHookSkipped('Pre-update', container, logContainer);
       return;
     }
 
@@ -444,6 +460,11 @@ class HookExecutor {
       }
       this.recordHookAudit('hook-post-failed', container, 'error', error.message);
       logContainer.warn(error.message);
+      return;
+    }
+
+    if (postResult.skipped) {
+      this.recordHookSkipped('Post-update', container, logContainer);
       return;
     }
 

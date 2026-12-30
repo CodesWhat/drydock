@@ -5,6 +5,7 @@
       "recheckFailed": "Không thể kiểm tra lại container"
     },
     "toast": {
+      "recheckIncomplete": "Kiểm tra lại chưa đầy đủ cho: {watchers}",
       "updated": "Đã cập nhật: {name}",
       "updateFailed": "Cập nhật thất bại: {name}",
       "updateFailedWithReason": "Cập nhật thất bại: {name} — {reason}",
@@ -15,6 +16,9 @@
       "batchUpdatedNoGroup": "Đã cập nhật {count} container",
       "batchPartialNoGroup": "Đã cập nhật {succeeded}/{total} container; {failed} thất bại",
       "batchFailedNoGroup": "Không thể cập nhật {count} container",
+      "dryRunFinished": "Chạy thử hoàn tất: {name} không bị thay thế",
+      "batchStagedNoGroup": "{count} đã được chuẩn bị nhưng chưa áp dụng. Chạy docker compose up để áp dụng",
+      "batchDryRunNoGroup": "Chạy thử hoàn tất: {count} không bị thay thế",
       "unknownGroup": "nhóm không xác định",
       "updateStarted": "Bắt đầu cập nhật: {name}",
       "forceUpdateStarted": "Bắt đầu cập nhật bắt buộc: {name}",

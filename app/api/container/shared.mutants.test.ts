@@ -6,6 +6,7 @@ import {
   redactContainerRuntimeEnv,
   redactRuntimeDetailsForStorage,
   resolveContainerRegistryAuth,
+  resolveCurrentImageSignatureReference,
 } from './shared.js';
 
 describe('api/container/shared mutation guards', () => {
@@ -196,6 +197,30 @@ describe('api/container/shared mutation guards', () => {
       expect(d.log.warn).toHaveBeenCalledWith(
         'Registry "hub" does not serve the image registry for container c1; scanning without registry credentials',
       );
+    });
+  });
+
+  describe('resolveCurrentImageSignatureReference', () => {
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const getName = (_container: unknown, tagOverride?: string) => `ref:${tagOverride}`;
+    const build = (name: string, repoDigest: string): any => ({
+      image: {
+        name,
+        registry: { url: 'https://reg.io/v2' },
+        digest: { repoDigests: [repoDigest] },
+      },
+    });
+
+    test.each([
+      ['matches a one-letter repository name', 'a', 'a', `ref:${digest}`],
+      ['removes only a leading library/ from the name', 'company/nginx', 'nginx', undefined],
+    ])('%s', (_case, name, repository, expected) => {
+      const container = build(name, `${repository}@${digest}`);
+      expect(resolveCurrentImageSignatureReference(container, getName)).toBe(expected);
+    });
+
+    test('has no reference for a container without an image', () => {
+      expect(resolveCurrentImageSignatureReference({ id: 'c1' } as any, getName)).toBeUndefined();
     });
   });
 });

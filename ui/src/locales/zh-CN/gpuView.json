@@ -1,0 +1,49 @@
+{
+  "gpuView": {
+    "title": "GPU",
+    "utilization": "利用率",
+    "memory": "显存",
+    "temperature": "温度",
+    "junction": "结温",
+    "edge": "边缘温度",
+    "power": "功耗",
+    "encoder": "编码器",
+    "decoder": "解码器",
+    "notReported": "未报告",
+    "overLimit": "超出限制",
+    "overCount": "{total} 个中有 {count} 个超限",
+    "withinLimits": "均在限制内",
+    "device": "GPU {index}",
+    "deviceModel": "GPU {index} · {model}",
+    "shared": "与其他 {count} 个容器共享",
+    "holding": "占用 {memory} GPU 显存",
+    "restartFreesMemory": "重启或更新将释放这些显存。",
+    "peak": "24 小时峰值 {value}，{time}",
+    "lastReading": "上次读数 {time}",
+    "missing": "导出器未报告该 GPU",
+    "historyRange": "GPU 历史范围",
+    "thisContainer": "此容器",
+    "other": "其他",
+    "free": "空闲",
+    "setupGuide": "GPU 配置指南",
+    "loadFailed": "无法加载 GPU 读数",
+    "sources": "GPU 指标导出器",
+    "sourceError": "无法连接导出器",
+    "checkSource": "检查来源",
+    "sourceHelp": "检查导出器及其与 Drydock 的连接。",
+    "noDevices": "导出器输出中没有 GPU",
+    "found": "找到 {count} 个 GPU",
+    "matched": "匹配了 {count} 个容器",
+    "notMatched": "{count} 个未匹配",
+    "updated": "更新时间 {time}",
+    "unmatched": {
+      "no-source": "此主机未配置 GPU 指标导出器",
+      "unidentified": "GPU 分配信息未指定设备",
+      "not-reported": "导出器未报告分配的 GPU"
+    },
+    "range": {
+      "1h": "1 小时",
+      "24h": "24 小时"
+    }
+  }
+}

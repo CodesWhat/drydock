@@ -211,6 +211,7 @@ export function createWatchContainersHandler(context: CrudHandlerContext) {
     const watcherMap = context.getWatchers();
     const containerIds = parsedBody.body?.containerIds;
     let coalesced = false;
+    let incomplete: string[] = [];
     try {
       if (Array.isArray(containerIds) && containerIds.length > 0) {
         const selected = resolveTargetedWatchTargets(context, containerIds, watcherMap);
@@ -234,15 +235,20 @@ export function createWatchContainersHandler(context: CrudHandlerContext) {
         // watcher's own schedule uses, rather than calling watch() directly, so a
         // manual "check now" landing mid-scan coalesces into that scan's follow-up
         // instead of running a second, independent handleContainerReports pass.
+        const watcherEntries = Object.entries(watcherMap);
         const results = await Promise.all(
-          Object.values(watcherMap).map((watcher) => triggerManualWatch(watcher, 'api')),
+          watcherEntries.map(([, watcher]) => triggerManualWatch(watcher, 'api')),
         );
         coalesced = results.some((result) => result.coalesced);
+        incomplete = watcherEntries
+          .filter((_entry, index) => results[index].incomplete)
+          .map(([watcherId]) => watcherId);
       }
 
       res.status(200).json({
         ...buildContainerListResponse(context, req.query, '/api/v1/containers/watch'),
         coalesced,
+        ...(incomplete.length > 0 ? { incomplete } : {}),
       });
     } catch (error: unknown) {
       sendErrorResponse(

@@ -5,6 +5,7 @@
     "filterPlaceholder": "Filtruj według nazwy...",
     "clearFilter": "Wyczyść",
     "emptyFiltered": "Żaden dostawca nie pasuje do Twoich filtrów",
+    "emptyUnfiltered": "Nie skonfigurowano jeszcze żadnych dostawców uwierzytelniania",
     "detailRefreshing": "Odświeżanie szczegółów uwierzytelniania...",
     "detailLoadError": "Nie można załadować najnowszych szczegółów uwierzytelniania",
     "noConfig": "Brak właściwości konfiguracyjnych",

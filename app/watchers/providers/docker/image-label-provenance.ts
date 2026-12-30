@@ -18,7 +18,7 @@ import {
  * without a click, so an image baking either would opt every deployment of it
  * into automatic updates.
  */
-const ACCESS_GRANT_LABELS = [ddActionInclude, ddActionAuto] as const;
+export const ACCESS_GRANT_LABELS = [ddActionInclude, ddActionAuto] as const;
 
 /**
  * `dd.registry.lookup.image` (and its legacy alias `dd.registry.lookup.url`)

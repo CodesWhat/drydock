@@ -22,11 +22,11 @@ test.describe('Dashboard', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
     await dismissAnnouncementBanners(page);
-    await expect(page.locator('main')).toContainText('Updates Available', { timeout: 30_000 });
+    await expect(page.locator('main')).toContainText('Updates available', { timeout: 30_000 });
   });
 
   test('stat cards render labels and numeric values', async ({ page }) => {
-    const statLabels = ['Registries', 'Containers', 'Updates Available', 'Security Issues'];
+    const statLabels = ['Registries', 'Containers', 'Updates available', 'Security issues'];
 
     for (const label of statLabels) {
       const card = page.locator('.stat-card').filter({ hasText: label }).first();
@@ -37,68 +37,55 @@ test.describe('Dashboard', () => {
 
   test('critical dashboard widgets are present', async ({ page }) => {
     const requiredSections = [
-      'Updates Available',
-      'Update Breakdown',
-      'Host Status',
-      'Security Overview',
+      'Updates Available widget',
+      'Updates by size',
+      'Hosts',
+      'Security overview',
     ];
 
     for (const section of requiredSections) {
-      await expect(page.locator('main')).toContainText(section);
+      await expect(page.locator(`main [aria-label="${section}"]`)).toBeVisible();
     }
   });
 
-  test('updates available columns stay aligned while the widget scrolls', async ({ page }) => {
-    const scrollContainer = page.locator(
-      '[aria-label="Updates Available widget"] .dd-scroll-stable',
-    );
+  test('update actions stay aligned as the list scrolls', async ({ page }) => {
+    const widget = page.locator('[data-widget-id="recent-updates"]');
+    const scrollContainer = widget.locator('.dd-scroll-stable');
+    const firstAction = widget.locator('[data-test="dashboard-update-btn"]').first();
     await expect(scrollContainer).toBeVisible();
+    await expect(firstAction).toBeVisible();
 
-    const samples = await scrollContainer.evaluate(async (el) => {
-      const table = el.closest('[aria-label="Updates Available widget"]')?.querySelector('table');
-      const headerRow = table?.querySelector('thead tr');
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      const stops = [0, 0.25, 0.5, 0.75, 1].map((pct) => Math.round(maxScroll * pct));
-      const results: Array<{
-        headers: Array<{ left: number; width: number }>;
-        scrollTop: number;
-      }> = [];
-
-      for (const target of stops) {
-        el.scrollTop = target;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const headers = headerRow
-          ? Array.from(headerRow.children).map((cell) => {
-              const rect = cell.getBoundingClientRect();
-              return {
-                left: Number(rect.left.toFixed(3)),
-                width: Number(rect.width.toFixed(3)),
-              };
-            })
-          : [];
-
-        results.push({ scrollTop: el.scrollTop, headers });
-      }
-
-      return { maxScroll, results };
+    const before = await firstAction.boundingBox();
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
     });
+    await expect.poll(() => scrollContainer.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const after = await firstAction.boundingBox();
 
-    expect(samples.maxScroll).toBeGreaterThan(0);
-    expect(samples.results[0]?.headers.length).toBeGreaterThan(0);
+    expect(Math.abs(before!.x - after!.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(before!.width - after!.width)).toBeLessThanOrEqual(0.5);
+  });
 
-    const baseline = samples.results[0].headers;
-    for (const sample of samples.results.slice(1)) {
-      for (const [index, header] of baseline.entries()) {
-        expect(
-          Math.abs(sample.headers[index].left - header.left),
-          `header ${index} drifted horizontally at scrollTop=${sample.scrollTop}`,
-        ).toBeLessThanOrEqual(0.5);
-        expect(
-          Math.abs(sample.headers[index].width - header.width),
-          `header ${index} width changed at scrollTop=${sample.scrollTop}`,
-        ).toBeLessThanOrEqual(0.5);
-      }
-    }
+  test('pairs summary cards and keeps widget controls usable on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    const approvals = page.locator('[data-widget-id="stat-approvals"] .stat-card');
+    const updates = page.locator('[data-widget-id="stat-updates"] .stat-card');
+
+    await expect
+      .poll(async () =>
+        Math.abs((await approvals.boundingBox())!.y - (await updates.boundingBox())!.y),
+      )
+      .toBeLessThanOrEqual(0.5);
+    expect((await approvals.boundingBox())!.x).toBeLessThan((await updates.boundingBox())!.x);
+    expect(await updates.evaluate((card) => card.scrollHeight - card.clientHeight)).toBe(0);
+
+    const viewAll = page
+      .locator('[data-widget-id="recent-updates"]')
+      .getByRole('button', { name: 'View all', exact: true });
+    await expect(viewAll).toBeVisible();
+    expect((await viewAll.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    expect((await viewAll.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(viewAll.getByText('View all', { exact: true })).toBeHidden();
   });
 
   test('dashboard updates start in place without leaving the dashboard', async ({ page }) => {
@@ -126,8 +113,10 @@ test.describe('Dashboard', () => {
 
     const buttonCountBefore = await updateButtons.count();
     const targetButton = updateButtons.first();
-    const targetRow = targetButton.locator('xpath=ancestor::tr');
-    const targetName = (await targetRow.locator('.font-medium').first().textContent())?.trim();
+    const targetRow = targetButton.locator('xpath=ancestor::li[1]');
+    const targetName = (
+      await targetRow.locator('[data-test="dashboard-update-name"]').textContent()
+    )?.trim();
 
     expect(targetName).toBeTruthy();
 

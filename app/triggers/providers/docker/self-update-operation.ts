@@ -126,12 +126,17 @@ export function markSelfUpdateOperationFailed(
   });
 }
 
+/** Only a dry run skips the transition, so the operation is a completed preview. */
 export function markSelfUpdateOperationSkipped(
   operationId: string,
-  lastError: string,
 ): ReturnType<typeof updateOperationStore.markOperationTerminal> {
-  return updateOperationStore.markOperationTerminal(operationId, {
-    status: 'expired',
-    lastError,
+  const operation = updateOperationStore.markOperationTerminal(operationId, {
+    status: 'succeeded',
+    phase: 'dryrun',
   });
+  // No replacement process will finalize it, so announce the preview from here.
+  if (operation?.phase === 'dryrun') {
+    updateOperationStore.emitSelfUpdateTerminalLifecycleEvent(operation);
+  }
+  return operation;
 }

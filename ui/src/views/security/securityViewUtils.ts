@@ -19,10 +19,10 @@ export const severityOrder: Record<string, number> = {
 };
 
 export function severityColor(sev: string) {
-  if (sev === 'CRITICAL') return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger)' };
-  if (sev === 'HIGH') return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning)' };
-  if (sev === 'MEDIUM') return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution)' };
-  return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info)' };
+  if (sev === 'CRITICAL') return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger-text)' };
+  if (sev === 'HIGH') return { bg: 'var(--dd-warning-muted)', text: 'var(--dd-warning-text)' };
+  if (sev === 'MEDIUM') return { bg: 'var(--dd-caution-muted)', text: 'var(--dd-caution-text)' };
+  return { bg: 'var(--dd-info-muted)', text: 'var(--dd-info-text)' };
 }
 
 export function severityIcon(sev: string): string {
@@ -34,12 +34,12 @@ export function severityIcon(sev: string): string {
 
 export function statusBadgeTone(status: SecurityRuntimeToolStatus['status']) {
   if (status === 'ready') {
-    return { bg: 'var(--dd-success-muted)', text: 'var(--dd-success)' };
+    return { bg: 'var(--dd-success-muted)', text: 'var(--dd-success-text)' };
   }
   if (status === 'missing') {
-    return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger)' };
+    return { bg: 'var(--dd-danger-muted)', text: 'var(--dd-danger-text)' };
   }
-  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral)' };
+  return { bg: 'var(--dd-neutral-muted)', text: 'var(--dd-neutral-text)' };
 }
 
 export function chooseLatestTimestamp(current: string | null, candidate: unknown): string | null {
@@ -127,11 +127,11 @@ export function fixablePercent(fixable: number, total: number): string {
 }
 
 export function fixableColor(fixable: number, total: number): string {
-  if (total <= 0) return 'var(--dd-neutral)';
+  if (total <= 0) return 'var(--dd-neutral-text)';
   const pct = (fixable / total) * 100;
-  if (pct >= 90) return 'var(--dd-success)';
-  if (pct >= 60) return 'var(--dd-caution)';
-  return 'var(--dd-warning)';
+  if (pct >= 90) return 'var(--dd-success-text)';
+  if (pct >= 60) return 'var(--dd-caution-text)';
+  return 'var(--dd-warning-text)';
 }
 
 export function highestSeverity(summary: SeveritySummaryCounts): string {

@@ -10,6 +10,19 @@ run-name: >-
 # dead code, and refactor candidates after merges land on the integration branch.
 on:
   workflow_dispatch:
+    inputs:
+      mutate:
+        description: >-
+          Targeted run: comma-separated Stryker mutate globs or file:start-end ranges,
+          relative to the workspace. Leave empty for the full matrix.
+        required: false
+        type: string
+        default: ''
+      workspace:
+        description: "Targeted run: workspace to run in (app or ui). Required when mutate is set."
+        required: false
+        type: string
+        default: ''
   schedule:
     - cron: '15 6 1 * *'  # Monthly on day 1 at 06:15 UTC
 
@@ -17,12 +30,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: mutation-testing-${{ github.workflow }}
+  # A targeted run gets its own group so it never cancels (or is cancelled by) the full matrix.
+  group: mutation-testing-${{ github.workflow }}-${{ inputs.mutate != '' && format('targeted-{0}', github.run_id) || 'full' }}
   cancel-in-progress: true
 
 jobs:
   stryker:
     name: "Quality: Stryker Advisory (${{ matrix.name }})"
+    if: inputs.mutate == ''
     runs-on: ubuntu-24.04
     environment: mutation
     timeout-minutes: 360  # GitHub Actions maximum; mutation testing is expensive and advisory-only
@@ -340,10 +355,114 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # One Stryker job on the dispatched files, against the workspace's full test suite and its
+  # normal config (perTest coverage analysis). It publishes nothing to the dashboard: a partial
+  # run would overwrite the module's full-matrix score. Nothing aggregates it either.
+  stryker-targeted:
+    name: "Quality: Stryker Targeted (${{ inputs.workspace }})"
+    if: inputs.mutate != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360  # GitHub Actions maximum
+    env:
+      TARGET_WORKSPACE: ${{ inputs.workspace }}
+      TARGET_MUTATE: ${{ inputs.mutate }}
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            registry.npmjs.org:443
+            nodejs.org:443
+            *.actions.githubusercontent.com:443
+          disable-sudo: true
+
+      # Fail fast, before anything is checked out or installed.
+      - name: Validate dispatch inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${TARGET_WORKSPACE}" != "app" && "${TARGET_WORKSPACE}" != "ui" ]]; then
+            echo "::error::workspace must be exactly 'app' or 'ui'."
+            exit 1
+          fi
+          allowed='^[A-Za-z0-9/._*:,!-]+$'
+          if [[ ! "${TARGET_MUTATE}" =~ ${allowed} ]]; then
+            echo "::error::mutate may only contain letters, digits and / . _ - * : , !"
+            exit 1
+          fi
+          if [[ "${TARGET_MUTATE}" == -* || "${TARGET_MUTATE}" == *..* ]]; then
+            echo "::error::mutate must not start with '-' or contain '..'."
+            exit 1
+          fi
+
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        continue-on-error: true
+        with:
+          persist-credentials: false
+
+      - name: Wait before checkout retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 30
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: true
+          cache-dependency-path: ${{ env.TARGET_WORKSPACE }}/package-lock.json
+
+      - name: Install dependencies
+        uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60  # v4.0.0
+        with:
+          timeout_minutes: 5
+          max_attempts: 3
+          retry_wait_seconds: 30
+          # TARGET_WORKSPACE is exactly 'app' or 'ui' here: the first step rejects anything else.
+          command: cd ${{ env.TARGET_WORKSPACE }} && npm ci
+
+      - name: Run Stryker (targeted)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/stryker run --mutate "${TARGET_MUTATE}"
+        working-directory: ${{ env.TARGET_WORKSPACE }}
+
+      - name: Summarize targeted run
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Mutation Testing (targeted)"
+            echo "- Workspace: ${TARGET_WORKSPACE}"
+            echo "- Mutate: \`${TARGET_MUTATE}\`"
+            echo "- Full test suite and the workspace's normal Stryker config; no dashboard publish."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mutation-report-targeted-${{ inputs.workspace }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.TARGET_WORKSPACE }}/reports/mutation
+          if-no-files-found: warn
+          retention-days: 14
+
   aggregate:
     name: "Quality: Aggregate Mutation Score"
     needs: stryker
-    if: always()
+    if: always() && inputs.mutate == ''
     runs-on: ubuntu-24.04
     environment: mutation
     # No continue-on-error here: the shards are advisory, but this job is the one that says

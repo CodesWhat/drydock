@@ -147,21 +147,34 @@ function validateRoutingDraft(
   const duplicates = duplicatesOf(entries, normalizeRoutingEntry);
   if (duplicates.length > 0) problems.push({ code: 'duplicate-entry', entries: duplicates });
   if (known !== null) {
-    const other = category === 'action' ? known.notification : known.action;
-    const unknown: string[] = [];
-    const wrongCategory: string[] = [];
-    entries.forEach((entry, index) => {
-      if (badReference.includes(entry)) return;
-      const reference = parts[index][0];
-      if (known[category].some((id) => doesReferenceMatchId(reference, id))) return;
-      (other.some((id) => doesReferenceMatchId(reference, id)) ? wrongCategory : unknown).push(
-        entry,
-      );
-    });
-    if (unknown.length > 0) problems.push({ code: 'unknown-trigger-reference', entries: unknown });
-    if (wrongCategory.length > 0) {
-      problems.push({ code: 'wrong-trigger-category', entries: wrongCategory });
-    }
+    problems.push(
+      ...routingReferenceProblems(
+        entries.filter((entry) => !badReference.includes(entry)),
+        category,
+        known,
+      ),
+    );
+  }
+  return problems;
+}
+
+function routingReferenceProblems(
+  entries: string[],
+  category: TriggerCategory,
+  known: KnownTriggers,
+): DraftProblem[] {
+  const problems: DraftProblem[] = [];
+  const other = category === 'action' ? known.notification : known.action;
+  const unknown: string[] = [];
+  const wrongCategory: string[] = [];
+  entries.forEach((entry) => {
+    const reference = entry.split(':')[0];
+    if (known[category].some((id) => doesReferenceMatchId(reference, id))) return;
+    (other.some((id) => doesReferenceMatchId(reference, id)) ? wrongCategory : unknown).push(entry);
+  });
+  if (unknown.length > 0) problems.push({ code: 'unknown-trigger-reference', entries: unknown });
+  if (wrongCategory.length > 0) {
+    problems.push({ code: 'wrong-trigger-category', entries: wrongCategory });
   }
   return problems;
 }

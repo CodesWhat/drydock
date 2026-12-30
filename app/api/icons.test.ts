@@ -284,6 +284,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon simple/docker is not cached',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -347,7 +348,7 @@ describe('Icons Router', () => {
     );
 
     expect(mockAxiosGet).toHaveBeenCalledWith(
-      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@46b860c70e866212311aef2f98da3775c17f5068/png/docker.png',
+      'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@a3b1928ca23eb004d33577c7473474aeb0d58bef/png/docker.png',
       {
         responseType: 'arraybuffer',
         timeout: 10000,
@@ -1046,6 +1047,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1073,6 +1075,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1272,6 +1275,7 @@ describe('Icons Router', () => {
     expect(res.json).toHaveBeenCalledWith({
       error: 'Icon selfhst/missing was not found',
       fallbackIcon: 'fab fa-docker',
+      code: 'not-found',
     });
   });
 
@@ -1298,6 +1302,7 @@ describe('Icons Router', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unable to fetch icon simple/docker',
+      code: 'bad-gateway',
     });
   });
 
@@ -1320,6 +1325,7 @@ describe('Icons Router', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unable to fetch icon simple/docker',
+      code: 'bad-gateway',
     });
   });
 
@@ -1481,6 +1487,7 @@ describe('Icons Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Invalid request parameters',
+      code: 'bad-request',
     });
   });
 
@@ -1493,6 +1500,7 @@ describe('Icons Router', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Invalid request parameters',
+      code: 'bad-request',
     });
   });
 
@@ -1519,6 +1527,7 @@ describe('Icons Router', () => {
     expect(res.status).toHaveBeenCalledWith(502);
     expect(res.json).toHaveBeenCalledWith({
       error: 'Unable to fetch icon simple/docker',
+      code: 'bad-gateway',
     });
   });
 
@@ -1626,6 +1635,7 @@ describe('Icons Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Failed to clear icon cache',
+        code: 'internal-error',
       });
     });
 
@@ -1646,6 +1656,7 @@ describe('Icons Router', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({
         error: 'Failed to clear icon cache',
+        code: 'internal-error',
       });
     });
   });
@@ -1686,7 +1697,10 @@ describe('Icons Router', () => {
       await handler({ params: { provider: 'simple', slug: 'docker' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(502);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to fetch icon simple/docker' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to fetch icon simple/docker',
+        code: 'bad-gateway',
+      });
     });
 
     test('returns 502 for an upstream status that does not mean the icon is missing', async () => {
@@ -1701,7 +1715,10 @@ describe('Icons Router', () => {
       await handler({ params: { provider: 'simple', slug: 'docker' } }, res);
 
       expect(res.status).toHaveBeenCalledWith(502);
-      expect(res.json).toHaveBeenCalledWith({ error: 'Unable to fetch icon simple/docker' });
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Unable to fetch icon simple/docker',
+        code: 'bad-gateway',
+      });
     });
 
     test('logs the provider, slug and reason when the upstream fetch fails', async () => {
@@ -1734,6 +1751,7 @@ describe('Icons Router', () => {
       expect(res.json).toHaveBeenCalledWith({
         error: 'Unable to fetch icon simple/docker',
         fallbackIcon: 'fab fa-docker',
+        code: 'not-found',
       });
     });
 

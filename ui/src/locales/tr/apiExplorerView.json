@@ -1,0 +1,56 @@
+{
+  "apiExplorerView": {
+    "heading": "API gezgini",
+    "count": "{total} işlemden {shown} tanesi",
+    "refresh": "Yenile",
+    "intro": "{title} {version}. Drydock'un sunduğu işlemlere göz atın, şemalarını okuyun ve salt okunur istekleri deneyin.",
+    "loading": "API belgesi yükleniyor…",
+    "selectPrompt": "Parametrelerini, şemalarını ve yanıtlarını görmek için bir işlem seçin.",
+    "untagged": "Diğer",
+    "search": {
+      "placeholder": "Yol, özet veya işlem kimliğine göre filtrele",
+      "empty": "Eşleşen işlem yok."
+    },
+    "errors": {
+      "load": "API belgesi yüklenemedi (HTTP {status})",
+      "invalid": "Sunucu OpenAPI belgesi olmayan bir yanıt döndürdü",
+      "fallback": "API belgesi yüklenemedi",
+      "sameOriginOnly": "İstekler yalnızca bu sunucuya gidebilir"
+    },
+    "schema": {
+      "required": "zorunlu",
+      "circular": "özyinelemeli başvuru",
+      "unresolved": "çözümlenmemiş başvuru",
+      "values": "Değerler:"
+    },
+    "detail": {
+      "deprecated": "Kullanımdan kaldırıldı",
+      "scope": "Kapsam: {scope}",
+      "minRole": "Asgari rol: {role}",
+      "parameters": "Parametreler",
+      "columns": {
+        "name": "Ad",
+        "in": "Konum",
+        "type": "Tür",
+        "required": "Zorunlu",
+        "description": "Açıklama"
+      },
+      "yes": "Evet",
+      "no": "Hayır",
+      "requestBody": "İstek gövdesi",
+      "responses": "Yanıtlar",
+      "curl": "curl örneği",
+      "copy": "Kopyala",
+      "copied": "Kopyalandı",
+      "copyFailed": "Kopyalanamadı"
+    },
+    "tryIt": {
+      "heading": "Dene",
+      "hint": "Geçerli oturumunuzla salt okunur bir GET gönderir.",
+      "send": "İsteği gönder",
+      "sending": "Gönderiliyor…",
+      "failed": "İstek başarısız oldu",
+      "truncated": "Yanıt görüntüleme için kısaltıldı."
+    }
+  }
+}

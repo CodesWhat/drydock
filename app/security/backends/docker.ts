@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { Writable } from 'node:stream';
-import { ddWatch } from '../../watchers/providers/docker/label.js';
+import { destroyPullStream, type PullStream, readPullStream } from '../../docker/pull-stream.js';
+import {
+  DOCKER_READ_TIMEOUT_MS,
+  readWithDeadline,
+} from '../../triggers/providers/docker/docker-read-deadline.js';
+import { ddScanWorker, ddWatch } from '../../watchers/providers/docker/label.js';
 import { getAbortReason } from '../abort.js';
 import { createSingleFileTar } from './tar-file.js';
 
@@ -15,10 +20,18 @@ const MAX_ARGUMENTS = 256;
 const MAX_ARGUMENT_BYTES = 64 * 1024;
 const MAX_ENVIRONMENT_ENTRIES = 128;
 const DEFAULT_PULL_TIMEOUT_MS = 10 * 60 * 1000;
+const CLEANUP_TIMEOUT_MS = 30_000;
 const PINNED_IMAGE_PATTERN = /^[^\s@]+@sha256:[a-fA-F0-9]{64}$/;
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const VOLUME_CACHE_PATTERN = /^volume:([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$/;
 const INPUT_ARCHIVE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const SCAN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const SCAN_INPUT_VOLUME_PREFIX = 'drydock-scan-input-';
+
+/** Label on the volume, stager and workers of one staged local-image scan; its value is the scan id. */
+const ddScanInput = 'dd.scan-input';
+/** Label naming why Drydock created a helper volume or container, so cleanup can find it. */
+const ddHelper = 'dd.helper';
 
 export interface DockerScannerRegistryAuth {
   username?: string;
@@ -45,19 +58,33 @@ export interface DockerScannerBackendOptions {
   hardening?: DockerScannerHardeningOptions;
 }
 
-/** A file on the Drydock host that is copied into the worker's scratch volume before it starts. */
-interface DockerScannerInputArchive {
+/** A file on the Drydock host that is copied into a staging volume. */
+export interface ScannerInputArchive {
   /** Absolute path of the file on the host. */
   hostPath: string;
-  /** Name the file gets inside the scratch volume. */
+  /** Name the file gets inside the volume. */
   fileName: string;
+}
+
+/**
+ * A staged volume (see `stageInput`) that a worker mounts read-only. The worker's own scratch
+ * volume moves to `scratchTarget`, since `target` is no longer writable.
+ */
+interface DockerScannerInputVolume {
+  scanId: string;
+  /** Where the staged volume appears in the worker. */
+  target: string;
+  /** Where the worker's per-run scratch volume (its `TMPDIR`) is mounted instead. */
+  scratchTarget: string;
 }
 
 export interface DockerScannerRunOptions {
   image: string;
   args: string[];
+  /** `false` fails the run on a missing image instead of pulling it. */
+  pullMissingImage?: boolean;
   env?: Record<string, string>;
-  inputArchive?: DockerScannerInputArchive;
+  inputVolume?: DockerScannerInputVolume;
   timeoutMs: number;
   maxOutputBytes: number;
   auth?: DockerScannerRegistryAuth;
@@ -68,6 +95,23 @@ export interface DockerScannerRunResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+}
+
+export interface DockerScannerStageOptions {
+  /** Pinned worker image the stager container is created from; it is never started. */
+  image: string;
+  scanId: string;
+  archive: ScannerInputArchive;
+  /** Where the volume is mounted in the stager, and so where the file lands. */
+  target: string;
+  timeoutMs: number;
+  auth?: DockerScannerRegistryAuth;
+  signal?: AbortSignal;
+}
+
+export interface DockerScannerReapResult {
+  containers: number;
+  volumes: number;
 }
 
 export interface DockerScannerImageInfo {
@@ -107,6 +151,25 @@ interface DockerScannerContainer {
 
 interface DockerScannerClient {
   createContainer: (options: Record<string, unknown>) => Promise<DockerScannerContainer>;
+  createVolume: (options: { Name: string; Labels: Record<string, string> }) => Promise<unknown>;
+  getVolume: (name: string) => { remove: (options: { force: boolean }) => Promise<unknown> };
+  listVolumes: (options: { filters: Record<string, string[]> }) => Promise<{
+    Volumes?: Array<{
+      Name: string;
+      Labels?: Record<string, string> | null;
+      CreatedAt?: string;
+    }> | null;
+  }>;
+  listContainers: (options: { all: boolean; filters: Record<string, string[]> }) => Promise<
+    Array<{
+      Id: string;
+      Created?: number;
+      Labels?: Record<string, string> | null;
+    }>
+  >;
+  getContainer: (id: string) => {
+    remove: (options: { force: boolean; v: boolean }) => Promise<unknown>;
+  };
   getImage: (image: string) => {
     inspect: () => Promise<{
       Id?: string;
@@ -116,10 +179,6 @@ interface DockerScannerClient {
   };
   modem: {
     demuxStream: (stream: DockerScannerStream, stdout: Writable, stderr: Writable) => void;
-    followProgress: (
-      stream: unknown,
-      callback: (error: Error | null, output?: unknown) => void,
-    ) => void;
   };
   pull: (
     image: string,
@@ -166,7 +225,8 @@ function formatMemoryLimit(bytes: number): string {
 
 async function wasOomKilled(container: DockerScannerContainer): Promise<boolean> {
   try {
-    return (await container.inspect()).State?.OOMKilled === true;
+    const inspected = await readWithDeadline(container.inspect(), 'Inspect of scanner worker');
+    return inspected.State?.OOMKilled === true;
   } catch {
     return false;
   }
@@ -176,8 +236,7 @@ function buildNonZeroExitMessage(
   exitCode: number,
   stderr: string,
   oomKilled: boolean,
-  memoryBytes: number,
-  pidsLimit: number,
+  { memoryBytes, pidsLimit }: ResolvedHardeningOptions,
 ): string {
   const suffix = stderr ? `: ${stderr.trim()}` : '';
   const limit = formatMemoryLimit(memoryBytes);
@@ -301,26 +360,56 @@ function validateRunOptions(options: DockerScannerRunOptions): void {
   assertPositiveInteger(options.timeoutMs, 'timeoutMs');
   assertPositiveInteger(options.maxOutputBytes, 'maxOutputBytes');
   validateRegistryAuth(options.auth);
-  if (options.inputArchive !== undefined) {
-    const { hostPath, fileName } = options.inputArchive;
-    if (!isAbsolute(hostPath) || hostPath.includes('\0')) {
-      throw new Error('inputArchive.hostPath must be an absolute path without null bytes');
+  if (options.inputVolume !== undefined) {
+    const { scanId, target, scratchTarget } = options.inputVolume;
+    assertScanId(scanId);
+    assertAbsoluteContainerPath(target, 'inputVolume.target');
+    assertAbsoluteContainerPath(scratchTarget, 'inputVolume.scratchTarget');
+    if (target === scratchTarget) {
+      throw new Error('inputVolume.scratchTarget must differ from inputVolume.target');
     }
-    if (!INPUT_ARCHIVE_NAME_PATTERN.test(fileName)) {
-      throw new Error('inputArchive.fileName must be a plain file name');
+  }
+}
+
+function assertScanId(scanId: string): void {
+  if (!SCAN_ID_PATTERN.test(scanId)) {
+    throw new Error('scanId must be a plain identifier');
+  }
+}
+
+function validateInputArchive(inputArchive: ScannerInputArchive): void {
+  const { hostPath, fileName } = inputArchive;
+  if (!isAbsolute(hostPath) || hostPath.includes('\0')) {
+    throw new Error('archive.hostPath must be an absolute path without null bytes');
+  }
+  if (!INPUT_ARCHIVE_NAME_PATTERN.test(fileName)) {
+    throw new Error('archive.fileName must be a plain file name');
+  }
+}
+
+function scanInputVolumeName(scanId: string): string {
+  return `${SCAN_INPUT_VOLUME_PREFIX}${scanId}`;
+}
+
+async function ignoreNotFound(operation: Promise<unknown>): Promise<void> {
+  try {
+    await operation;
+  } catch (error: unknown) {
+    if ((error as { statusCode?: unknown } | undefined)?.statusCode !== 404) {
+      throw error;
     }
   }
 }
 
 /**
- * Copies the archive into the worker. Aborting `signal` destroys the tar read stream over the
- * host file and cancels the upload, so a copy that lost the race to a timeout or a cancelled
- * scan stops holding the file open.
+ * Copies the archive into the stager's volume. Aborting `signal` destroys the tar read stream
+ * over the host file and cancels the upload, so a copy that lost the race to a timeout or a
+ * cancelled scan stops holding the file open.
  */
 async function copyInputArchive(
   container: DockerScannerContainer,
-  inputArchive: DockerScannerInputArchive,
-  scratchTarget: string,
+  inputArchive: ScannerInputArchive,
+  target: string,
   signal: AbortSignal,
 ): Promise<void> {
   let tarStream: ReturnType<typeof createSingleFileTar> | undefined;
@@ -329,7 +418,7 @@ async function copyInputArchive(
   try {
     const { size } = await fs.promises.stat(inputArchive.hostPath);
     tarStream = createSingleFileTar(inputArchive.hostPath, inputArchive.fileName, size);
-    await container.putArchive(tarStream, { path: scratchTarget, abortSignal: signal });
+    await container.putArchive(tarStream, { path: target, abortSignal: signal });
   } catch (error: unknown) {
     tarStream?.destroy();
     const reason = error instanceof Error ? error.message : String(error);
@@ -345,16 +434,30 @@ function bytesToTmpfsMegabytes(bytes: number): number {
   return Math.max(1, Math.ceil(bytes / (1024 * 1024)));
 }
 
+/** A staged scan-input volume mounted into a container: read-only in a worker, writable in the stager. */
+interface InputMount {
+  scanId: string;
+  target: string;
+  readOnly: boolean;
+  /** Labels the container so a leftover can be found by its scan. */
+  helper: string;
+}
+
 function buildContainerConfiguration(
-  options: DockerScannerRunOptions,
+  options: Pick<DockerScannerRunOptions, 'image' | 'args' | 'env'>,
   cacheDir: string,
   hardening: ResolvedHardeningOptions,
+  inputMount?: InputMount,
 ): Record<string, unknown> {
   const volumeMatch = cacheDir.match(VOLUME_CACHE_PATTERN);
   return {
     Image: options.image,
     Cmd: [...options.args],
-    Labels: { [ddWatch]: 'false' },
+    Labels: {
+      [ddWatch]: 'false',
+      [ddScanWorker]: 'true',
+      ...(inputMount ? { [ddScanInput]: inputMount.scanId, [ddHelper]: inputMount.helper } : {}),
+    },
     Env: Object.entries(options.env ?? {}).map(([name, value]) => `${name}=${value}`),
     AttachStdout: true,
     AttachStderr: true,
@@ -382,6 +485,16 @@ function buildContainerConfiguration(
         // the container (remove with v: true), so interrupted scans cannot leave temp data behind.
         ...(hardening.scratchTarget
           ? [{ Type: 'volume', Target: hardening.scratchTarget, ReadOnly: false }]
+          : []),
+        ...(inputMount
+          ? [
+              {
+                Type: 'volume',
+                Source: scanInputVolumeName(inputMount.scanId),
+                Target: inputMount.target,
+                ReadOnly: inputMount.readOnly,
+              },
+            ]
           : []),
       ],
     },
@@ -514,12 +627,24 @@ async function readWorkerLogs(
   return { stdout: collectors.stdoutText(), stderr: collectors.stderrText() };
 }
 
+/**
+ * A clean-up request that never answers must not keep a scan, and with it a scan slot, waiting.
+ * What it leaves behind is removed by the reaper.
+ */
+function limitCleanup(request: Promise<unknown>, what: string): Promise<unknown> {
+  return readWithDeadline(request, what, CLEANUP_TIMEOUT_MS);
+}
+
+function removeWorker(container: DockerScannerContainer): Promise<unknown> {
+  return limitCleanup(container.remove({ force: true, v: true }), 'Removal of a scanner worker');
+}
+
 async function terminateWorker(container: DockerScannerContainer): Promise<void> {
   try {
-    await container.stop({ t: 0 });
+    await limitCleanup(container.stop({ t: 0 }), 'Stop of a scanner worker');
   } catch {
     try {
-      await container.kill();
+      await limitCleanup(container.kill(), 'Kill of a scanner worker');
     } catch {
       // Removal below is the final cleanup attempt.
     }
@@ -606,6 +731,8 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       return existingPull;
     }
 
+    let pullStream: PullStream | undefined;
+    let timedOut = false;
     const rawPull = new Promise<void>((resolve, reject) => {
       options.client.pull(
         image,
@@ -619,25 +746,27 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
             reject(new Error('Docker image pull returned no progress stream'));
             return;
           }
-          try {
-            options.client.modem.followProgress(stream, (progressError) => {
-              if (progressError) {
-                reject(progressError);
-                return;
-              }
-              resolve();
-            });
-          } catch (followError: unknown) {
-            reject(followError);
+          pullStream = stream as PullStream;
+          if (timedOut) {
+            destroyPullStream(pullStream);
+            return;
           }
+          readPullStream(pullStream).then(resolve, reject);
         },
       );
     });
     const timeout = waitForTimeout(timeoutMs);
-    const pullPromise = Promise.race([rawPull, timeout.promise]).finally(() => {
-      timeout.clear();
-      pullsInFlight.delete(image);
-    });
+    const pullPromise = Promise.race([rawPull, timeout.promise])
+      .catch((error: unknown) => {
+        // The reader destroys its own failures, so this is for the timeout.
+        timedOut = true;
+        destroyPullStream(pullStream);
+        throw error;
+      })
+      .finally(() => {
+        timeout.clear();
+        pullsInFlight.delete(image);
+      });
     pullsInFlight.set(image, pullPromise);
     return pullPromise;
   }
@@ -646,11 +775,18 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     image: string,
     auth: DockerScannerRegistryAuth | undefined,
     timeoutMs: number,
+    pullMissingImage = true,
   ): Promise<void> {
     try {
-      await options.client.getImage(image).inspect();
+      // Only a missing image is pulled. A stalled inspect rejects as a 504.
+      await readWithDeadline(
+        options.client.getImage(image).inspect(),
+        `Inspect of image ${image}`,
+        // The caller gives up after timeoutMs, so a later 404 must not start a pull.
+        Math.min(DOCKER_READ_TIMEOUT_MS, timeoutMs),
+      );
     } catch (error: unknown) {
-      if ((error as { statusCode?: unknown })?.statusCode !== 404) {
+      if ((error as { statusCode?: unknown })?.statusCode !== 404 || !pullMissingImage) {
         throw error;
       }
       await pullImage(image, auth, timeoutMs);
@@ -659,9 +795,9 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
 
   async function run(runOptions: DockerScannerRunOptions): Promise<DockerScannerRunResult> {
     validateRunOptions(runOptions);
-    if (runOptions.inputArchive && !hardening.scratchTarget) {
+    if (runOptions.inputVolume && !hardening.scratchTarget) {
       throw new Error(
-        'Scanning a locally built image in a scanner worker needs a scratch volume to hold the exported image, and this worker has none. Run the scanner as a local command instead (set DD_SECURITY_<PROVIDER>_COMMAND), or push the image to a registry.',
+        'Scanning a locally built image in a scanner worker needs a scratch volume next to the exported image, and this worker has none. Run the scanner as a local command instead (set DD_SECURITY_<PROVIDER>_COMMAND), or push the image to a registry.',
       );
     }
     if (runOptions.signal?.aborted) {
@@ -672,7 +808,12 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     const cancellation = waitForAbort(runOptions.signal);
     try {
       await Promise.race([
-        ensureImage(runOptions.image, runOptions.auth, runOptions.timeoutMs),
+        ensureImage(
+          runOptions.image,
+          runOptions.auth,
+          runOptions.timeoutMs,
+          runOptions.pullMissingImage,
+        ),
         preparationTimeout.promise,
         cancellation.promise,
       ]);
@@ -693,30 +834,27 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     const timeout = waitForTimeout(remainingTimeoutMs, runOptions.timeoutMs);
     let container: DockerScannerContainer | undefined;
     let createContainerPromise: Promise<DockerScannerContainer> | undefined;
-    const copyCancellation = new AbortController();
     try {
       createContainerPromise = options.client.createContainer(
-        buildContainerConfiguration(runOptions, options.cacheDir, hardening),
+        buildContainerConfiguration(
+          runOptions,
+          options.cacheDir,
+          runOptions.inputVolume
+            ? { ...hardening, scratchTarget: runOptions.inputVolume.scratchTarget }
+            : hardening,
+          runOptions.inputVolume && {
+            scanId: runOptions.inputVolume.scanId,
+            target: runOptions.inputVolume.target,
+            readOnly: true,
+            helper: 'scan-input-worker',
+          },
+        ),
       );
       container = await Promise.race([
         createContainerPromise,
         timeout.promise,
         cancellation.promise,
       ]);
-      if (runOptions.inputArchive) {
-        // The anonymous scratch volume exists from creation, so the archive can be copied in
-        // before the worker starts. It is removed with the worker (remove with v: true).
-        await Promise.race([
-          copyInputArchive(
-            container,
-            runOptions.inputArchive,
-            hardening.scratchTarget as string,
-            copyCancellation.signal,
-          ),
-          timeout.promise,
-          cancellation.promise,
-        ]);
-      }
       const stream = await Promise.race([
         container.attach({ stream: true, stdout: true, stderr: true }),
         timeout.promise,
@@ -794,20 +932,10 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       if (exitCode !== 0) {
         // Inspect before the finally block removes the container, so OOMKilled is still readable.
         const oomKilled = exitCode === 137 && (await wasOomKilled(container));
-        throw new Error(
-          buildNonZeroExitMessage(
-            exitCode,
-            stderr,
-            oomKilled,
-            hardening.memoryBytes,
-            hardening.pidsLimit,
-          ),
-        );
+        throw new Error(buildNonZeroExitMessage(exitCode, stderr, oomKilled, hardening));
       }
       return { exitCode, stdout, stderr } as DockerScannerRunResult;
     } catch (error: unknown) {
-      // A copy still running when the run fails, times out or is cancelled stops here.
-      copyCancellation.abort();
       const aborted = cancellation.isAbort(error);
       if (
         (error instanceof DockerScannerTimeoutError || aborted) &&
@@ -832,7 +960,7 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
       cancellation.clear();
       if (container) {
         try {
-          await container.remove({ force: true, v: true });
+          await removeWorker(container);
         } catch {
           // Best-effort cleanup must not hide the scanner result or primary failure.
         }
@@ -840,9 +968,190 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     }
   }
 
+  /**
+   * Removes a scan's input volume. Containers that still mount it (workers, a stager) are
+   * force-removed first, because Docker refuses to remove a volume something still uses.
+   */
+  async function removeInput(scanId: string): Promise<void> {
+    assertScanId(scanId);
+    const volumeName = scanInputVolumeName(scanId);
+    const users = await readWithDeadline(
+      options.client.listContainers({ all: true, filters: { volume: [volumeName] } }),
+      'Container listing',
+    );
+    await Promise.all(
+      users.map(({ Id }) =>
+        ignoreNotFound(
+          limitCleanup(
+            options.client.getContainer(Id).remove({ force: true, v: true }),
+            'Removal of a scanner worker',
+          ),
+        ),
+      ),
+    );
+    await removeVolume(volumeName, true);
+  }
+
+  async function removeVolume(name: string, force: boolean): Promise<void> {
+    await ignoreNotFound(
+      limitCleanup(
+        options.client.getVolume(name).remove({ force }),
+        'Removal of a scan-input volume',
+      ),
+    );
+  }
+
+  /**
+   * Puts one archive into a new labelled volume, through a stager container that is created
+   * from the worker image with the worker's hardening and never started. Workers then mount the
+   * volume read-only, so a scan uploads the image once however many workers read it. The
+   * volume is left in place on success and removed with `removeInput`; on failure, timeout or
+   * cancellation it is removed here.
+   */
+  async function stageInput(stageOptions: DockerScannerStageOptions): Promise<void> {
+    assertPinnedImage(stageOptions.image);
+    assertScanId(stageOptions.scanId);
+    assertAbsoluteContainerPath(stageOptions.target, 'target');
+    assertPositiveInteger(stageOptions.timeoutMs, 'timeoutMs');
+    validateInputArchive(stageOptions.archive);
+    const { scanId, signal } = stageOptions;
+    if (signal?.aborted) {
+      throw getAbortReason(signal, 'Scanner worker aborted');
+    }
+    const timeout = waitForTimeout(stageOptions.timeoutMs);
+    const cancellation = waitForAbort(signal);
+    const copyCancellation = new AbortController();
+    let container: DockerScannerContainer | undefined;
+    let createContainerPromise: Promise<DockerScannerContainer> | undefined;
+    let staged = false;
+    try {
+      await Promise.race([
+        ensureImage(stageOptions.image, stageOptions.auth, stageOptions.timeoutMs),
+        timeout.promise,
+        cancellation.promise,
+      ]);
+      await Promise.race([
+        options.client.createVolume({
+          Name: scanInputVolumeName(scanId),
+          Labels: { [ddScanInput]: scanId, [ddHelper]: 'scan-input' },
+        }),
+        timeout.promise,
+        cancellation.promise,
+      ]);
+      createContainerPromise = options.client.createContainer(
+        buildContainerConfiguration(
+          { image: stageOptions.image, args: ['stage-input'] },
+          options.cacheDir,
+          { ...hardening, scratchTarget: undefined },
+          { scanId, target: stageOptions.target, readOnly: false, helper: 'scan-input-stager' },
+        ),
+      );
+      container = await Promise.race([
+        createContainerPromise,
+        timeout.promise,
+        cancellation.promise,
+      ]);
+      await Promise.race([
+        copyInputArchive(
+          container,
+          stageOptions.archive,
+          stageOptions.target,
+          copyCancellation.signal,
+        ),
+        timeout.promise,
+        cancellation.promise,
+      ]);
+      staged = true;
+    } catch (error: unknown) {
+      copyCancellation.abort();
+      if (createContainerPromise && !container) {
+        void createContainerPromise
+          .then((lateContainer) => lateContainer.remove({ force: true, v: true }))
+          .then(() => removeInput(scanId))
+          .catch(() => undefined);
+      }
+      throw error;
+    } finally {
+      timeout.clear();
+      cancellation.clear();
+      try {
+        if (container) {
+          await removeWorker(container);
+        }
+        if (!staged) {
+          await removeInput(scanId);
+        }
+      } catch {
+        // Best-effort cleanup must not hide the primary failure; the reaper picks up leftovers.
+      }
+    }
+  }
+
+  /**
+   * Removes what a crash or a killed Drydock left behind, once it is older than `olderThanMs`:
+   * scanner containers (every worker and stager carries `dd.scan-worker`, including the ones
+   * that scan by image reference and so have no `dd.scan-input`) with their anonymous volumes,
+   * then `dd.scan-input` volumes. Anything unlabelled or younger is left alone, and one failed
+   * removal does not stop the rest.
+   *
+   * Nothing is taken from a running worker: it may belong to another Drydock on the same engine
+   * whose timeouts are longer than this one's. Docker refuses to remove a running container
+   * without force, and a volume a container still mounts; both wait for a later pass.
+   */
+  async function reapStaleInputs(
+    olderThanMs: number,
+    now: number = Date.now(),
+  ): Promise<DockerScannerReapResult> {
+    assertPositiveInteger(olderThanMs, 'olderThanMs');
+    const cutoff = now - olderThanMs;
+    const result = { containers: 0, volumes: 0 };
+    const containers = await options.client.listContainers({
+      all: true,
+      filters: { label: [`${ddScanWorker}=true`] },
+    });
+    for (const { Id, Created, Labels } of containers) {
+      if (
+        Labels?.[ddScanWorker] !== 'true' ||
+        typeof Created !== 'number' ||
+        Created * 1000 >= cutoff
+      ) {
+        continue;
+      }
+      try {
+        await ignoreNotFound(
+          limitCleanup(
+            options.client.getContainer(Id).remove({ force: false, v: true }),
+            'Removal of a scanner worker',
+          ),
+        );
+        result.containers += 1;
+      } catch {
+        // Left for the next pass.
+      }
+    }
+    const { Volumes } = await options.client.listVolumes({ filters: { label: [ddScanInput] } });
+    for (const { Name, Labels, CreatedAt } of Volumes ?? []) {
+      const scanId = Labels?.[ddScanInput];
+      const created = Date.parse(CreatedAt ?? '');
+      if (!scanId || Name !== scanInputVolumeName(scanId) || !(created < cutoff)) {
+        continue;
+      }
+      try {
+        await removeVolume(Name, false);
+        result.volumes += 1;
+      } catch {
+        // Left for the next pass.
+      }
+    }
+    return result;
+  }
+
   async function inspectImage(image: string): Promise<DockerScannerImageInfo> {
     assertPinnedImage(image);
-    const inspected = await options.client.getImage(image).inspect();
+    const inspected = await readWithDeadline(
+      options.client.getImage(image).inspect(),
+      `Inspect of image ${image}`,
+    );
     const version = inspected.Config?.Labels?.['org.opencontainers.image.version'];
     return {
       image,
@@ -852,5 +1161,5 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
     };
   }
 
-  return { pullImage, run, inspectImage };
+  return { pullImage, run, inspectImage, stageInput, removeInput, reapStaleInputs };
 }

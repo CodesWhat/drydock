@@ -1,4 +1,9 @@
 import Dockerode from 'dockerode';
+import {
+  DEFAULT_POST_START_LIVENESS_GRACE_MS,
+  parsePostStartLivenessGraceMs,
+  verifyContainerStillRunning,
+} from '../../../updates/post-start-liveness.js';
 import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
 import { toPositiveInteger } from '../../../util/parse.js';
 import { sleep } from '../../../util/sleep.js';
@@ -17,6 +22,9 @@ import {
   SELF_UPDATE_START_TIMEOUT_MS,
 } from './self-update-timeouts.js';
 
+// Kept back from the helper's deadline so a failed liveness check can still roll back.
+const ROLLBACK_RESERVE_MS = 10_000;
+
 type SelfUpdateControllerConfig = {
   opId: string;
   oldContainerId: string;
@@ -25,10 +33,13 @@ type SelfUpdateControllerConfig = {
   finalizeUrl: string;
   finalizeSecret: string;
   completionMode: 'observer' | 'target-callback';
+  // Set only when Docker supervises the helper with a bounded on-failure restart policy.
+  helperName?: string;
   startTimeoutMs: number;
   healthTimeoutMs: number;
   pollIntervalMs: number;
   helperCompletionTimeoutMs: number;
+  postStartLivenessGraceMs: number;
 };
 
 type ErrorWithStatusCode = {
@@ -48,6 +59,7 @@ type ContainerInspectState = {
     };
   };
   Name?: string;
+  RestartCount?: number;
 };
 
 type ContainerExecStream = {
@@ -84,6 +96,13 @@ function getRequiredEnv(name: string): string {
 function readConfigFromEnv(): SelfUpdateControllerConfig {
   const completionMode =
     process.env.DD_SELF_UPDATE_COMPLETION_MODE === 'observer' ? 'observer' : 'target-callback';
+  const helperCompletionTimeoutMs = toPositiveInteger(
+    process.env.DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
+    DEFAULT_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
+  );
+  const graceMs =
+    parsePostStartLivenessGraceMs(process.env.DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS) ??
+    DEFAULT_POST_START_LIVENESS_GRACE_MS;
   return {
     opId: process.env.DD_SELF_UPDATE_OP_ID || 'unknown',
     oldContainerId: getRequiredEnv('DD_SELF_UPDATE_OLD_CONTAINER_ID'),
@@ -92,6 +111,7 @@ function readConfigFromEnv(): SelfUpdateControllerConfig {
     finalizeUrl: getRequiredEnv('DD_SELF_UPDATE_FINALIZE_URL'),
     finalizeSecret: getRequiredEnv('DD_SELF_UPDATE_FINALIZE_SECRET'),
     completionMode,
+    helperName: process.env.DD_SELF_UPDATE_HELPER_NAME || undefined,
     startTimeoutMs: toPositiveInteger(
       process.env.DD_SELF_UPDATE_START_TIMEOUT_MS,
       SELF_UPDATE_START_TIMEOUT_MS,
@@ -104,10 +124,9 @@ function readConfigFromEnv(): SelfUpdateControllerConfig {
       process.env.DD_SELF_UPDATE_POLL_INTERVAL_MS,
       SELF_UPDATE_POLL_INTERVAL_MS,
     ),
-    helperCompletionTimeoutMs: toPositiveInteger(
-      process.env.DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
-      DEFAULT_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
-    ),
+    helperCompletionTimeoutMs,
+    // Leaves room to watch a restart inside a short helper deadline.
+    postStartLivenessGraceMs: Math.min(graceMs, Math.ceil(helperCompletionTimeoutMs / 4)),
   };
 }
 
@@ -181,6 +200,12 @@ class SelfUpdateController {
   docker: Dockerode;
 
   config: SelfUpdateControllerConfig;
+
+  // Set once the run has settled for good (success, or a rollback that restored the old
+  // container), so a supervised helper removes itself instead of being restarted.
+  terminalOutcomeReached = false;
+
+  readonly startedAt = Date.now();
 
   constructor(config: SelfUpdateControllerConfig, docker: Dockerode) {
     this.docker = docker;
@@ -268,6 +293,7 @@ class SelfUpdateController {
     const initialInspect = await this.inspectContainer(this.config.newContainerId);
     if (!hasHealthcheck(initialInspect)) {
       this.logState('HEALTH_GATE', 'Skipped (container has no healthcheck)');
+      await this.verifyNewContainerStaysUp();
       return;
     }
 
@@ -288,6 +314,26 @@ class SelfUpdateController {
       this.config.pollIntervalMs,
       `Timed out waiting for new container ${this.config.newContainerId} to become healthy`,
     );
+  }
+
+  /** When the liveness check has to be over, so the hard deadline leaves time to roll back. */
+  getLivenessDeadline(): number {
+    const { helperCompletionTimeoutMs } = this.config;
+    const reserveMs = Math.min(ROLLBACK_RESERVE_MS, Math.ceil(helperCompletionTimeoutMs / 2));
+    return this.startedAt + helperCompletionTimeoutMs - reserveMs;
+  }
+
+  /** With no healthcheck this is the last look before the old container is removed. */
+  async verifyNewContainerStaysUp(): Promise<void> {
+    const logLiveness = (message: string) => this.logState('LIVENESS', message);
+    await verifyContainerStillRunning({
+      container: this.docker.getContainer(this.config.newContainerId),
+      containerName: this.config.oldContainerName,
+      graceMs: this.config.postStartLivenessGraceMs,
+      logger: { info: logLiveness, warn: logLiveness },
+      requireInspection: true,
+      deadlineAt: this.getLivenessDeadline(),
+    });
   }
 
   async commitUpdate(): Promise<string | undefined> {
@@ -437,6 +483,7 @@ class SelfUpdateController {
     }
 
     if (rollbackRestoreSucceeded && rollbackRestartSucceeded) {
+      this.terminalOutcomeReached = true;
       if (this.config.completionMode === 'observer') {
         await this.finalizeFromHelper({
           status: 'rolled-back',
@@ -456,13 +503,117 @@ class SelfUpdateController {
     throw error;
   }
 
+  /**
+   * True when Docker restarted this helper after it died (OOM kill, daemon restart, a
+   * crash or the hard deadline). Only a helper created with a restart policy knows its
+   * own name, so any other helper reports false and never inspects itself.
+   */
+  async wasRestartedByDocker(): Promise<boolean> {
+    const { helperName } = this.config;
+    if (!helperName) {
+      return false;
+    }
+    try {
+      const helperInspect = await this.inspectContainer(helperName);
+      return (helperInspect.RestartCount ?? 0) > 0;
+    } catch (error: unknown) {
+      this.logState('RESUME_HELPER_INSPECT_FAILED', getErrorMessage(error, String(error)));
+      return false;
+    }
+  }
+
+  /**
+   * Decide what a restarted helper does with the state its dead predecessor left.
+   * - old container gone: the commit already happened, finish forward.
+   * - old container running under its real name: an earlier run already rolled back and
+   *   restored it, so stopping it again would take Drydock down for nothing.
+   * - old container running under its `-old-` name: the predecessor died before the stop.
+   * - old container stopped and the new one running: carry on to the health gate. The
+   *   gate, not the interruption, decides whether the new container stays.
+   * - old container stopped and the new one missing or not running: nothing can finish
+   *   the update, so throw and let the rollback restore and restart the old container.
+   */
+  async recoverInterruptedRun(): Promise<'continue' | 'already-restored'> {
+    this.logState('RESUME_AFTER_RESTART');
+    let oldInspect: ContainerInspectState;
+    try {
+      oldInspect = await this.inspectContainer(this.config.oldContainerId);
+    } catch (error: unknown) {
+      if (isContainerNotFoundError(error)) {
+        this.logState('RESUME_OLD_MISSING', getErrorMessage(error, String(error)));
+        return 'continue';
+      }
+      throw error;
+    }
+
+    if (oldInspect.State?.Running) {
+      if (normalizeContainerName(oldInspect.Name) === this.config.oldContainerName) {
+        this.logState('RESUME_OLD_ALREADY_RESTORED');
+        return 'already-restored';
+      }
+      return 'continue';
+    }
+
+    let newRunning = false;
+    try {
+      const newInspect = await this.inspectContainer(this.config.newContainerId);
+      newRunning = Boolean(newInspect.State?.Running);
+    } catch (error: unknown) {
+      if (!isContainerNotFoundError(error)) {
+        throw error;
+      }
+    }
+    if (newRunning) {
+      this.logState('RESUME_NEW_RUNNING');
+      return 'continue';
+    }
+    throw new Error(
+      `Self-update helper was interrupted after the old container stopped and new container ${this.config.newContainerId} is not running`,
+    );
+  }
+
+  /**
+   * A restart-supervised helper is created without AutoRemove (Docker refuses to combine
+   * it with a restart policy), so it deletes itself once its work is settled. Removing a
+   * running container kills this process, which is why it is the last thing that runs.
+   */
+  async removeHelperContainer(): Promise<void> {
+    const { helperName } = this.config;
+    if (!helperName) {
+      return;
+    }
+    this.logState('REMOVE_HELPER');
+    try {
+      await this.docker.getContainer(helperName).remove({ force: true });
+    } catch (error: unknown) {
+      this.logState('REMOVE_HELPER_FAILED', getErrorMessage(error, String(error)));
+    }
+  }
+
   async run(): Promise<void> {
+    try {
+      await this.runPhases();
+    } finally {
+      if (this.terminalOutcomeReached) {
+        await this.removeHelperContainer();
+      }
+    }
+  }
+
+  async runPhases(): Promise<void> {
     this.logState(
       'PREPARE',
       `old=${this.config.oldContainerName}(${this.config.oldContainerId}), new=${this.config.newContainerId}`,
     );
     let commitLastError: string | undefined;
     try {
+      if (
+        (await this.wasRestartedByDocker()) &&
+        (await this.recoverInterruptedRun()) === 'already-restored'
+      ) {
+        this.terminalOutcomeReached = true;
+        return;
+      }
       await this.stopOldContainer();
       await this.waitOldContainerStopped();
       await this.startNewContainer();
@@ -486,6 +637,7 @@ class SelfUpdateController {
       });
     }
     this.logState('SUCCEEDED');
+    this.terminalOutcomeReached = true;
   }
 }
 
@@ -523,18 +675,22 @@ export async function runSelfUpdateControllerEntrypoint(
   terminate: (exitCode: number) => never = process.exit,
 ): Promise<void> {
   const observerMode = process.env.DD_SELF_UPDATE_COMPLETION_MODE === 'observer';
+  // A supervised helper dies on a hung Docker call and Docker restarts it, so the restart
+  // resumes or rolls back instead of leaving the old container stopped behind a stuck helper.
+  const restartSupervised = Boolean(process.env.DD_SELF_UPDATE_HELPER_NAME);
   const helperCompletionTimeoutMs = toPositiveInteger(
     process.env.DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
     DEFAULT_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS,
   );
-  const hardDeadline = observerMode
-    ? setTimeout(() => {
-        globalThis.console.error(
-          `[self-update] helper hard deadline reached after ${helperCompletionTimeoutMs}ms`,
-        );
-        terminate(1);
-      }, helperCompletionTimeoutMs)
-    : undefined;
+  const hardDeadline =
+    observerMode || restartSupervised
+      ? setTimeout(() => {
+          globalThis.console.error(
+            `[self-update] helper hard deadline reached after ${helperCompletionTimeoutMs}ms`,
+          );
+          terminate(1);
+        }, helperCompletionTimeoutMs)
+      : undefined;
   try {
     await runner();
   } catch (error: unknown) {

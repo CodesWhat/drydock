@@ -203,6 +203,20 @@ describe('store/channel-digest-history', () => {
       );
     });
 
+    test('rewrites an observer when only the number of entries it needs changed', () => {
+      channelHistory.recordObservation(KEY, { digest: 'd1' }, observer('local::a', 'd1', 10), T0);
+      channelHistory.recordObservation(
+        KEY,
+        { digest: 'd1' },
+        observer('local::a', 'd1', 12),
+        T0 + 1,
+      );
+
+      expect(db.prepare('SELECT needs_entries FROM channel_observers').get()).toEqual({
+        needs_entries: 12,
+      });
+    });
+
     test('rewrites an observer whose retention needs changed', () => {
       channelHistory.recordObservation(
         KEY,
@@ -279,6 +293,21 @@ describe('store/channel-digest-history', () => {
 
       expect(channelHistory.getChannelHistory(KEY)?.headDigest).toBe('d20');
       expect(digests()).toContain('d20');
+    });
+
+    test('keeps a head past the entry cap when a smaller policy takes over', () => {
+      observeMany(30, undefined, 30);
+      channelHistory.recordObservation(
+        KEY,
+        { digest: 'd1' },
+        observer('local::a', undefined, 0, 0),
+        T0 + 40_000,
+      );
+
+      expect(digests()).toEqual([
+        'd1',
+        ...Array.from({ length: 16 }, (_, index) => `d${index + 15}`),
+      ]);
     });
 
     test('drops entries first seen before the age cap unless they are protected', () => {

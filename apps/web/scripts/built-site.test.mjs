@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import nextConfig from "../next.config.mjs";
 import { staleBuildReason } from "./built-site-staleness.mjs";
+import { escapeRegExp, versions } from "./docs-versions.mjs";
 
 const next = new URL("../.next/", import.meta.url);
 const staleReason = staleBuildReason(fileURLToPath(new URL("BUILD_ID", next)), [
@@ -55,12 +56,20 @@ test("every sitemap URL maps to a prerendered route (no 404s)", opts, () => {
 
 test("sitemap lists only current docs, never an archived version", opts, () => {
   const body = read("server/app/sitemap.xml.body");
-  assert.match(body, /\/docs\/v1\.9/u);
-  assert.doesNotMatch(body, /\/docs\/v1\.[0-8]\b/u);
+  assert.match(body, /\/docs\/v1\.10/u);
+  assert.doesNotMatch(body, /\/docs\/v1\.[0-9]\b/u);
 });
 
 test("marketing pages and every docs version are prerendered, none is dynamic", opts, () => {
-  for (const path of ["/", "/compare", "/security", "/docs/v1.9", "/docs/v1.7", "/docs/v1.3"]) {
+  for (const path of [
+    "/",
+    "/compare",
+    "/security",
+    "/docs/v1.10",
+    "/docs/v1.9",
+    "/docs/v1.7",
+    "/docs/v1.3",
+  ]) {
     assert.ok(prerendered.has(path), `${path} is not prerendered`);
   }
   assert.ok(!existsSync(new URL("server/middleware.js", next)), "a middleware/proxy bundle exists");
@@ -72,7 +81,7 @@ test("every internal link on / and the docs landing resolves", opts, () => {
   let checked = 0;
   for (const [page, file] of [
     ["/", "server/app/index.html"],
-    ["/docs/v1.9", "server/app/docs/v1.9.html"],
+    ["/docs/v1.10", "server/app/docs/v1.10.html"],
   ]) {
     for (const href of internalHrefs(read(file))) {
       checked += 1;
@@ -83,25 +92,102 @@ test("every internal link on / and the docs landing resolves", opts, () => {
   assert.deepEqual(unresolved, []);
 });
 
-test("archived docs pages canonicalise to themselves, not the current docs", opts, () => {
-  for (const path of ["/docs/v1.7", "/docs/v1.8"]) {
-    const html = read(`server/app${path}.html`);
-    const canonical = html.match(/<link rel="canonical" href="([^"]+)"/u)?.[1];
-    assert.equal(canonical, `https://getdrydock.com${path}`);
-  }
-});
+test(
+  "docs roots and quickstarts keep their own canonical URLs and archive only historical lines",
+  opts,
+  async () => {
+    const { BASE_URL, DOCS_VERSION, STABLE_DOCS_VERSION } = await import(
+      "../src/lib/site-config.ts"
+    );
+    for (const [version, historical] of [
+      [DOCS_VERSION, false],
+      [STABLE_DOCS_VERSION, false],
+      ["v1.7", true],
+    ]) {
+      for (const path of [`/docs/${version}`, `/docs/${version}/quickstart`]) {
+        const url = `${BASE_URL}${path}`;
+        const html = read(`server/app${path}.html`);
+        const canonical = html.match(/<link rel="canonical" href="([^"]+)"/u)?.[1];
+        assert.equal(canonical, url, path);
 
-test("pre-release docs lines show a notice linking to the stable line", opts, () => {
+        const graph = html.match(
+          /<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/u,
+        )?.[1];
+        assert.ok(graph, `${path} is missing JSON-LD`);
+        const article = JSON.parse(graph)["@graph"].find((node) => node["@type"] === "TechArticle");
+        assert.ok(article, `${path} is missing a TechArticle`);
+        assert.equal(article.url, url, path);
+        assert.equal(article.creativeWorkStatus, historical ? "Archived" : undefined, path);
+        assert.equal(
+          article.isPartOf?.name,
+          historical ? `Drydock ${version} documentation (archived)` : undefined,
+          path,
+        );
+      }
+    }
+  },
+);
+
+test("pre-release docs lines show a notice linking to the stable line", opts, async () => {
+  const { isPreReleaseDocsLine, STABLE_DOCS_VERSION } = await import("../src/lib/site-config.ts");
   const notice = /Pre-release docs/u;
-  const html = read("server/app/docs/v1.9.html");
-  assert.match(html, notice, "/docs/v1.9 has no pre-release notice");
-  assert.match(html, /href="\/docs\/v1\.8[^"]*"/u, "/docs/v1.9 notice does not link to v1.8");
-  assert.doesNotMatch(read("server/app/docs/v1.8.html"), notice);
-  assert.doesNotMatch(read("server/app/docs/v1.7.html"), notice);
-  assert.doesNotMatch(read("server/app/docs/v1.6.html"), notice);
+  const stableLink = new RegExp(
+    `href="/docs/${escapeRegExp(STABLE_DOCS_VERSION)}[^"]*"[^>]*>(?:matching page|docs)`,
+    "u",
+  );
+  // Right after a GA there is no pre-release line, and no page may show the notice.
+  for (const { slug } of versions) {
+    const html = read(`server/app/docs/${slug}.html`);
+    if (isPreReleaseDocsLine(slug)) {
+      assert.match(html, notice, `/docs/${slug} has no pre-release notice`);
+      assert.match(html, stableLink, `/docs/${slug} notice does not link to the stable line`);
+    } else {
+      assert.doesNotMatch(html, notice, `/docs/${slug} shows a pre-release notice`);
+    }
+  }
 });
 
 test("robots.txt does not disallow archived docs versions", opts, () => {
   const body = read("server/app/robots.txt.body");
   assert.doesNotMatch(body, /Disallow: \/docs\//u);
+});
+
+test(
+  "homepage and comparisons show stable provider counts and role availability",
+  opts,
+  async () => {
+    const { STABLE_CAPABILITIES: stable } = await import("../src/lib/site-config.ts");
+    const text = (file) =>
+      read(`server/app/${file}.html`)
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/giu, " ")
+        .replace(/<[^>]+>/gu, " ")
+        .replace(/\s+/gu, " ");
+    const home = text("index");
+    assert.ok(home.includes(`RBAC / multi-user roles ${stable.roles ? "Yes" : "No"} `));
+    if (stable.roleNote) assert.ok(home.includes(stable.roleNote));
+    const comparisons = [...prerendered].filter((path) => path.startsWith("/compare/"));
+    assert.ok(comparisons.includes("/compare/wud"));
+    for (const path of comparisons) {
+      const copy = text(path.slice(1));
+      assert.match(
+        copy,
+        new RegExp(`\\b${stable.registries} (?:registr|dedicated|named)`, "i"),
+        path,
+      );
+      assert.match(copy, new RegExp(`\\b${stable.triggers} (?:native )?trigger`, "i"), path);
+      if (
+        ["/compare/wud", "/compare/arcane", "/compare/dozzle", "/compare/portainer"].includes(path)
+      ) {
+        assert.ok(copy.includes(stable.roleDescription), path);
+      }
+    }
+  },
+);
+
+test("FAQ answers wrap long configuration names on narrow screens", opts, () => {
+  const answers = [
+    ...read("server/app/index.html").matchAll(/<p\b[^>]*id="faq-answer-\d+"[^>]*>/gu),
+  ];
+  assert.ok(answers.length > 0);
+  for (const [answer] of answers) assert.match(answer, /\bwrap-anywhere\b/u);
 });

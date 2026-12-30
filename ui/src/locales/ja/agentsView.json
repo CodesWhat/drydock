@@ -10,6 +10,7 @@
       "filterPlaceholder": "名前で絞り込む...",
       "clearFilter": "クリア",
       "emptyFiltered": "フィルターに一致するエージェントがありません",
+      "emptyUnfiltered": "エージェントはまだ設定されていません",
       "loadError": "エージェントの読み込みに失敗しました",
       "status": {
         "connected": "接続済み",
@@ -66,7 +67,6 @@
         "emptyMessage": "現在のフィルターに一致するログエントリがありません。",
         "lastFetched": "最終取得：{time}",
         "entries": "{count} 件",
-        "statusLive": "ライブ",
         "statusOffline": "オフライン",
         "loadError": "エージェントログの読み込みに失敗しました"
       },

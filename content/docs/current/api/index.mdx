@@ -7,31 +7,71 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 By default, the API is enabled and exposed on port `3000`. You can override this behaviour [using environment variables](/docs/configuration/server).
 
-## API Versioning
+## API versioning
 
 Starting in v1.4.0, the canonical API base path is `/api/v1/*`. The unversioned `/api/*` path was a backward-compatible alias during migration; it was removed in v1.6.0.
 
 | Path | Status | Description |
 | --- | --- | --- |
-| `/api/v1/*` | **Canonical** | Versioned API path — use this for new integrations |
+| `/api/v1/*` | **Canonical** | Versioned API path. Use this for new integrations |
 | `/api/*` | Removed in v1.6.0 | Returns `410 Gone` with a JSON body pointing at the `/api/v1/` equivalent |
 
-The four whitelisted [wud-card compatibility](/docs/configuration/server#wud-card-compatibility) endpoints keep responding at `/api/*` when `DD_COMPAT_WUDCARD=true` (three reshaped into a bare-array shape, the fourth unmodified), served by their own router rather than by falling through to the removed alias. `GET /api/auth/status` is also unaffected — unconditionally, not behind any flag — because it's registered directly on the app rather than through the removed alias router; see [Authentication routes](#authentication-routes) below. Everything else under `/api/*` now returns `410 Gone`, including the former `GET /api/auth/methods` alias, removed in v1.7.0; use `/api/v1/*`. See [Deprecations](/docs/deprecations#unversioned-api-paths) for details.
+The four whitelisted [wud-card compatibility](/docs/configuration/server#wud-card-compatibility) endpoints keep responding at `/api/*` when `DD_COMPAT_WUDCARD=true` (three reshaped into a bare-array shape, the fourth unmodified), served by their own router rather than by falling through to the removed alias. `GET /api/auth/status` is also unaffected, with or without any flag, because it's registered directly on the app rather than through the removed alias router; see [Authentication routes](#authentication-routes) below. Everything else under `/api/*` now returns `410 Gone`, including the former `GET /api/auth/methods` alias, removed in v1.7.0; use `/api/v1/*`. See [Deprecations](/docs/deprecations#unversioned-api-paths) for details.
 
-## Error Contract
+## Error contract
 
 All error responses (HTTP 4xx/5xx) return a consistent JSON structure:
 
 ```json
 {
-  "error": "Container not found"
+  "error": "Container not found",
+  "code": "not-found"
 }
 ```
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `error` | string | Human-readable error message (derived from the HTTP status when not explicitly set) |
+| `code` | string | Machine-readable error code from the table below. Switch on this, not on the message text |
 | `details` | object | Optional contextual metadata (present only when additional context is available) |
+
+### Error codes
+
+Every error response carries a `code`. It defaults from the HTTP status, and a few responses carry a more specific one so a client can tell cases apart. A status with no row of its own (a forwarded upstream status) gets `bad-request` for 4xx and `internal-error` otherwise.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `bad-request` | 400 | The request is malformed or fails validation |
+| `unauthorized` | 401 | Authentication is missing or invalid |
+| `forbidden` | 403 | The caller is authenticated but not allowed |
+| `not-found` | 404 | The resource doesn't exist |
+| `conflict` | 409 | The request conflicts with the current state |
+| `gone` | 410 | The endpoint was removed |
+| `payload-too-large` | 413 | The request body is too large |
+| `unsupported-media-type` | 415 | The `Content-Type` isn't accepted |
+| `unprocessable` | 422 | The request is well-formed but can't be processed |
+| `locked` | 423 | The account is locked after repeated failed logins |
+| `precondition-required` | 428 | A destructive action is missing its confirmation header |
+| `rate-limited` | 429 | Too many requests or concurrent operations |
+| `internal-error` | 500 | Unexpected server error |
+| `not-implemented` | 501 | The operation isn't supported here |
+| `bad-gateway` | 502 | An upstream (agent, registry, runtime) answered badly or was unreachable |
+| `service-unavailable` | 503 | The service can't take the request right now |
+| `gateway-timeout` | 504 | An upstream didn't answer in time |
+| `stale-revision` | 409 | A group policy write used a `revision` that is no longer current. Re-fetch and retry |
+| `dependency-chain-changed` | 409 | The dependency chain changed since it was previewed. Preview again |
+| `image-not-pinned` | 409 | A security scan was skipped because the running image has no digest to pin it to |
+| `image-tag-exists` | 409 | A build, tag or push would move a tag that already names another image |
+| `image-build-busy` | 409 | A build or push is already running on the host, or two are running in all |
+| `image-build-unsupported` | 422 | The host cannot do what the build asks for |
+| `image-build-image-missing` | 409 | The built image is no longer on the host |
+| `image-build-args-required` | 422 | A rebuild needs build argument values that were not remembered |
+| `image-build-secrets-required` | 422 | A rebuild needs the secrets again |
+| `image-build-git-auth-required` | 422 | A rebuild needs the Git login again |
+
+The update preview endpoint answers with its own body of `{ "code", "message", "details", "action" }`, using these codes: `container-not-found` (404), `container-runtime-not-found` (404), `no-trigger-configured` (404), `registry-auth-failed` (401/403), `registry-not-found` (422), `manifest-fetch-failed` (422), `registry-network-error` (503) and `preview-runtime-error` (500).
+
+A few routes keep their own error body and add `code` beside the fields they already had: the label override and preferences endpoints (a stale save carries `stale-revision`), the configuration editors, the `/health` 503 and the metrics and OIDC login errors. Rate-limit replies are plain text and carry no `code`.
 
 ## Authentication
 
@@ -57,6 +97,7 @@ If the header is missing or does not match the expected token, the API responds 
 | `/api/v1/dependency-groups/:rootId/update` | `POST` | `X-DD-Confirm-Action: dependency-group-update` |
 | `/api/v1/approvals/bulk` (action `approve` only) | `POST` | `X-DD-Confirm-Action: approvals-bulk-approve` |
 | `/api/v1/api-keys/:keyId` | `DELETE` | `X-DD-Confirm-Action: api-key-revoke` |
+| `/api/v1/cleanup/run` (not needed when `dryRun` is `true`) | `POST` | `X-DD-Confirm-Action: cleanup-run` |
 | `/api/v1/images/prune` | `POST` | `X-DD-Confirm-Action: image-prune` |
 
 ## Endpoint overview
@@ -64,7 +105,8 @@ If the header is missing or does not match the expected token, the API responds 
 | Category | Endpoints | Description |
 | --- | --- | --- |
 | [App](/docs/api/app) | `GET /api/v1/app`, `GET /api/v1/server` | Application info, server configuration, security runtime |
-| [Config file](/docs/configuration/config-file#api) | `GET /api/v1/config`, `GET /:section`, `POST /validate`, `POST /reload`, `PUT /:section`; `GET` / `PATCH /editor/watchers`, `/editor/triggers`, `/editor/actions` | v1.9.0 file configuration and source-aware editors; reads require a session, writes require admin |
+| [GPU monitoring](#gpu-monitoring) | `GET /api/v1/gpus`, `GET /api/v1/gpus/stream` | Per-GPU readings, the containers on each GPU and 24 hour history |
+| [Config file](/docs/configuration/config-file#api) | `GET /api/v1/config`, `GET /:section`, `POST /validate`, `POST /reload`, `PUT /:section`; `GET` / `PATCH /editor/watchers`, `/editor/triggers`, `/editor/actions` | v1.10.0-rc.1 file configuration and source-aware editors; reads require an admin session, writes require admin |
 | [Containers](/docs/api/container) | `GET /api/v1/containers`, `POST`, `PATCH`, `DELETE` | Container state, actions, update policy, security |
 | [Agents](/docs/api/agent) | `GET /api/v1/agents`, `GET /api/v1/agents/roster` | Remote agent status, roster and logs |
 | [Logs](/docs/api/log) | `GET /api/v1/log`, `GET /api/v1/log/entries`, `WS /api/v1/log/stream` | Application logger config, buffered entries, and live stream |
@@ -103,9 +145,10 @@ If the header is missing or does not match the expected token, the API responds 
 | `/api/v1/containers/:id/stats` | `GET` | Single container stats snapshot and history (see [Container API](/docs/api/container)) |
 | `/api/v1/containers/:id/stats/stream` | `GET` | SSE stream for real-time container stats (see [Container API](/docs/api/container)) |
 | `/api/v1/stats/summary` | `GET` | Fleet-aggregate CPU/memory snapshot (see [Container API](/docs/api/container#get-fleet-stats-summary)) |
-| `/api/v1/stats/summary/stream` | `GET` | SSE feed of fleet-aggregate stats — consumed by the dashboard Resource Usage widget (see [Container API](/docs/api/container#stream-fleet-stats-summary-sse)) |
-| `/api/v1/update-operations/:id` | `GET` | Single update/rollback operation by ID — SSE-miss fallback (see [Container API](/docs/api/container#get-a-single-update-operation)) |
-| `/api/v1/self-update/:operationId/status` | `GET` | Self-update operation status — unauthenticated; polled by the UI overlay during a self-update (operation UUID acts as the access capability; returns `{ operationId, status, phase, completedAt? }`, 404 when unknown) |
+| `/api/v1/stats/summary/stream` | `GET` | SSE feed of fleet-aggregate stats, used by the dashboard's Resource Usage widget (see [Container API](/docs/api/container#stream-fleet-stats-summary-sse)) |
+| `/api/v1/update-operations/:id` | `GET` | Single update/rollback operation by ID, a fallback for a missed SSE event (see [Container API](/docs/api/container#get-a-single-update-operation)) |
+| `/api/v1/self-update/:operationId/status` | `GET` | Self-update operation status. Unauthenticated, polled by the UI overlay during a self-update (operation UUID acts as the access capability; returns `{ operationId, status, phase, completedAt? }`, 404 when unknown) |
+| `/api/v1/operations/summary` | `GET` | Update outcomes (applied, failed, rolled back) per UTC day over 7, 30 or 90 days (see [Container API](/docs/api/container#summarize-update-outcomes)) |
 | `/api/v1/operations/:id/cancel` | `POST` | Cancel a queued or in-progress update operation (see [Container API](/docs/api/container#cancel-an-update-operation)) |
 | `/api/v1/containers/:id/release-notes` | `GET` | Structured release notes for a container's current update target (see [Container API](/docs/api/container#get-container-release-notes)) |
 | `/api/v1/containers/:id/intermediate-release-notes` | `GET` | Semver-only release notes between two tags, with `from` required and `to` defaulting to the pending update target (see [Container API](/docs/api/container#get-intermediate-release-notes)) |
@@ -120,9 +163,9 @@ If the header is missing or does not match the expected token, the API responds 
 | `/api/v1/icons/:provider/:slug` | `GET` | Proxy and cache registry icon images |
 | `/api/v1/icons/cache` | `DELETE` | Clear the icon proxy cache |
 | `/api/v1/auth/status` | `GET` | Authentication status check |
-| `/api/v1/webhook/watch` | `POST` | [Webhook](/docs/configuration/webhooks) — trigger watch on all containers |
-| `/api/v1/webhook/watch/:containerName` | `POST` | [Webhook](/docs/configuration/webhooks) — watch specific container |
-| `/api/v1/webhook/update/:containerName` | `POST` | [Webhook](/docs/configuration/webhooks) — update specific container |
+| `/api/v1/webhook/watch` | `POST` | [Webhook](/docs/configuration/webhooks) to trigger a watch on all containers |
+| `/api/v1/webhook/watch/:containerName` | `POST` | [Webhook](/docs/configuration/webhooks) to watch a specific container |
+| `/api/v1/webhook/update/:containerName` | `POST` | [Webhook](/docs/configuration/webhooks) to update a specific container |
 | `/api/v1/webhooks/registry` | `POST` | Signed registry-provider webhook that triggers immediate checks for matching containers |
 | `/api/v1/debug/dump` | `GET` | Download a debug dump JSON file for troubleshooting |
 
@@ -159,9 +202,11 @@ Returns `202 Accepted` with registry dispatch counts, `401` for a missing or inv
 
 ## Notification rules
 
-Notification rules control which events trigger notifications, which triggers receive them, the in-app bell filters, and optional per-provider message templates. Eight default rules are created automatically.
+Notification rules control which events trigger notifications, which triggers receive them, the in-app bell filters, and optional per-provider message templates. Eighteen default rules are created automatically.
 
 ### Get all notification rules
+
+The response below is shortened to eight of the rules.
 
 ```bash
 curl http://drydock:3000/api/v1/notifications
@@ -249,7 +294,7 @@ curl http://drydock:3000/api/v1/notifications
       "templates": {}
     }
   ],
-  "total": 8
+  "total": 18
 }
 ```
 
@@ -312,7 +357,7 @@ The response contains rendered `simpleTitle`, `simpleBody`, and `batchTitle` str
 
 ## Notification outbox
 
-The notification outbox stores failed notification delivery attempts so admins can inspect, retry, or discard them. Access has three levels: listing entries needs `read`, retrying one (`POST /api/v1/notifications/outbox/:id/retry`) needs `triggers:test`, and discarding one (`DELETE /api/v1/notifications/outbox/:id`) needs `admin`. See [roles](/docs/configuration/authentications/roles) for what each means.
+The notification outbox stores failed notification delivery attempts so admins can inspect, retry, or discard them. Access has three levels: listing entries needs `read`, retrying one (`POST /api/v1/notifications/outbox/:id/retry`) needs `triggers:test` (an entry for an action or CI trigger, or for a trigger that is no longer registered, also needs `containers:update`), and discarding one (`DELETE /api/v1/notifications/outbox/:id`) needs `admin`. See [roles](/docs/configuration/authentications/roles) for what each means.
 
 ### Error body retention
 
@@ -373,6 +418,97 @@ curl -X DELETE http://drydock:3000/api/v1/notifications/silences/silence-id
 ```
 
 Returns 204 on success or 404 if the silence does not exist or has already expired. Recorded in the audit trail as `notification-silence-cleared`.
+
+## GPU monitoring
+
+Readings from your [GPU sources](/docs/configuration/gpu). Both routes need the `read` scope. Without a source, `data` and `sources` are empty.
+
+### Get GPUs
+
+```bash
+curl http://drydock:3000/api/v1/gpus?range=1h
+```
+
+`range` is `1h` (the default, 60 one-minute history points) or `24h` (288 five-minute points). Anything else returns 400. The response below is shortened to one history point.
+
+```json
+{
+  "data": [
+    {
+      "id": "nas:11111111-2222-3333-4444-555555555555",
+      "host": { "watcher": "local", "agent": null },
+      "vendor": "NVIDIA",
+      "index": 0,
+      "uuid": "11111111-2222-3333-4444-555555555555",
+      "model": "NVIDIA GeForce RTX 4090",
+      "utilizationPercent": 42,
+      "memoryUsedBytes": 9880000000,
+      "memoryTotalBytes": 25757220864,
+      "temperatureCelsius": 61,
+      "temperatureSensor": null,
+      "powerWatts": 210.5,
+      "powerLimitWatts": 450,
+      "encoderPercent": 0,
+      "decoderPercent": 0,
+      "sampledAt": "2026-12-28T14:31:53.665Z",
+      "stale": false,
+      "missing": false,
+      "limits": { "utilizationPercent": null, "memoryPercent": 95, "temperatureCelsius": 84 },
+      "peak24h": {
+        "utilizationPercent": 98,
+        "utilizationAt": "2026-12-28T02:14:00.000Z",
+        "memoryUsedBytes": 21400000000,
+        "memoryUsedAt": "2026-12-28T02:14:00.000Z",
+        "temperatureCelsius": 74,
+        "temperatureAt": "2026-12-28T02:16:00.000Z",
+        "powerWatts": 431,
+        "powerAt": "2026-12-28T02:14:00.000Z"
+      },
+      "over": [],
+      "memoryAttributed": true,
+      "containers": [{ "id": "4f0c...", "name": "ollama", "memoryBytes": 9660000000 }],
+      "history": [
+        {
+          "at": "2026-12-28T14:30:00.000Z",
+          "utilizationPercent": 40,
+          "utilizationPeakPercent": 88,
+          "memoryUsedBytes": 9870000000,
+          "memoryUsedPeakBytes": 9880000000,
+          "temperatureCelsius": 60,
+          "temperaturePeakCelsius": 62,
+          "powerWatts": 205,
+          "powerPeakWatts": 260
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "name": "nas",
+      "watcher": "local",
+      "agent": null,
+      "status": "ok",
+      "errorCode": null,
+      "error": null,
+      "lastSuccessAt": "2026-12-28T14:31:53.665Z",
+      "gpuCount": 1,
+      "containerCount": 1
+    }
+  ],
+  "unmatched": [],
+  "historyVersion": 1798468200000
+}
+```
+
+Source URLs and credentials are never returned. `limits` has `null` where no limit applies. `over` lists the values at or over a limit now, as `{ "metric", "since", "alertedAt" }`; `alertedAt` is `null` until the alert is raised, and while the `gpu-threshold` rule is off. `unmatched` lists GPU containers on no GPU, with a [reason](/docs/configuration/gpu#which-containers-are-on-a-gpu).
+
+### Stream GPUs
+
+```bash
+curl -N http://drydock:3000/api/v1/gpus/stream
+```
+
+Sends a `dd:gpus` event after each scrape, in the same shape without `history`. Fetch the history again when `historyVersion` changes.
 
 ## Audit trail
 
@@ -455,7 +591,9 @@ Entries older than 30 days are pruned by default. Set `DD_AUDIT_RETENTION_DAYS` 
 
 ### Action types
 
-`update-available`, `update-applied`, `update-applied-dryrun`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `container-unhealthy`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`
+`update-available`, `update-applied`, `update-applied-dryrun`, `update-staged`, `update-failed`, `notification-delivery-failed`, `container-update`, `security-alert`, `security-scan-skipped`, `scanner-asset-pull-started`, `scanner-asset-pull-succeeded`, `scanner-asset-pull-failed`, `scanner-asset-warm-started`, `scanner-asset-warm-succeeded`, `scanner-asset-warm-failed`, `agent-disconnect`, `gpu-threshold`, `container-unhealthy`, `autoheal-restart`, `autoheal-gave-up`, `maturity-cleared`, `container-added`, `container-removed`, `rollback`, `preview`, `container-start`, `container-stop`, `container-restart`, `webhook-watch`, `webhook-watch-container`, `webhook-update`, `hook-configured`, `hook-pre-success`, `hook-pre-failed`, `hook-post-success`, `hook-post-failed`, `hook-label-ignored`, `auto-rollback`, `auth-login`, `env-reveal`, `debug-dump`, `auto-update-blocked`, `security-fast-lane`, `update-policy-override-set`, `update-policy-override-cleared`, `group-policy-set`, `group-policy-cleared`, `label-override-set`, `label-override-cleared`, `update-approved`, `update-rejected`, `update-deferred`, `mqtt-command-update`, `api-key-created`, `api-key-revoked`, `api-key-auth-failed`, `user-created`, `user-updated`, `user-deleted`, `notification-silence-set`, `notification-silence-cleared`, `auth-denied`, `agent-enroll-code-created`, `agent-enroll-code-revoked`, `agent-enroll-code-consumed`, `agent-enroll-code-expired`, `request-failed`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-sessions-revoked`, `totp-recovery-used`, `totp-enrollment-started`, `totp-enabled`, `totp-replaced`, `totp-disabled`, `totp-recovery-codes-replaced`, `totp-break-glass`, `config-read`, `config-validated`, `config-reloaded`, `config-written`, `image-prune`, `image-build`, `image-build-cancel`, `image-push`, `cleanup`, `settings-updated`, `notification-rule-updated`, `notification-outbox-updated`, `operation-cancelled`, `agent-key-changed`, `volume-browse`, `volume-download`, `volume-upload`
+
+The `details` of `volume-*` entries show the path only to admins.
 
 ## Server-Sent Events (SSE)
 
@@ -471,7 +609,7 @@ Connection limits: max 10 per IP, max 10 per session. Returns 429 when exceeded.
 
 ### Reconnection and event replay
 
-Each SSE event carries an `id:` field (`<bootId>:<counter>`). On reconnect, browsers automatically send a `Last-Event-ID` header and the server replays any buffered events since that ID. For clients that cannot set custom headers (for example `EventSource` in some environments), pass the same value via the `?last-event-id=` query parameter instead — the server checks both and the header takes precedence.
+Each SSE event carries an `id:` field (`<bootId>:<counter>`). On reconnect, browsers automatically send a `Last-Event-ID` header and the server replays any buffered events since that ID. For clients that cannot set custom headers (for example `EventSource` in some environments), pass the same value via the `?last-event-id=` query parameter instead. The server checks both and the header takes precedence.
 
 The replay buffer is an in-memory 5-minute ring buffer. If the requested event is older than the buffer, the server sends `dd:resync-required` so the client can refresh full state. If the boot ID does not match the server's current boot (server restarted since the last connection), the server cannot replay events from before the restart; the client should treat that reconnect as a full re-sync.
 
@@ -490,12 +628,13 @@ The replay buffer is an in-memory 5-minute ring buffer. If the requested event i
 | `dd:scan-completed` | `{ "containerId": "...", "status": "...", "cycleId": "..." }` | A security scan finished; `cycleId` is present for bulk scans and optional otherwise. Bulk requests with `requestId` also include that ID, cumulative `completedCount`, and `scheduledCount`. Filter by request ID, validate the accepted cycle/total, and use the highest count rather than adding events |
 | `dd:self-update` | `{ "opId": "...", "requiresAck": bool, "ackTimeoutMs": int, "startedAt": "..." }` | Drydock is updating its own container. If `requiresAck` is true, the UI should POST an acknowledgment before the timeout. |
 | `dd:update-operation-changed` | `{ "operationId": "...", "containerName": "...", "triggerName": "...", "status": "...", "phase": "...", "updatedAt": "...", "fromVersion": "...", "toVersion": "...", "queuePosition": int, "queueTotal": int }` | An in-flight update operation's status or queue position changed. `triggerName`, `fromVersion` and `toVersion` are optional; `updatedAt` is the operation's last update time as an ISO string. |
-| `dd:update-applied` | `{ "containerName": "...", "containerId": "...", "newContainerId": "...", "operationId": "...", "batchId": "..." }` | An update was successfully applied to a container |
-| `dd:update-failed` | `{ "containerName": "...", "error": "...", "operationId": "...", "batchId": "...", "phase": "...", "rollbackReason": "..." }` | An update attempt failed (or was rolled back) |
-| `dd:batch-update-completed` | `{ "batchId": "...", "total": int, "succeeded": int, "failed": int, "durationMs": int, "items": [...] }` | A batch update run finished |
+| `dd:update-applied` | `{ "containerName": "...", "containerId": "...", "newContainerId": "...", "operationId": "...", "batchId": "...", "phase": "..." }` | An update operation succeeded. `phase` is present only as `dryrun`, which means no container was replaced |
+| `dd:update-failed` | `{ "containerName": "...", "containerId": "...", "error": "...", "operationId": "...", "batchId": "...", "phase": "...", "rollbackReason": "..." }` | An update attempt failed (or was rolled back) |
+| `dd:batch-update-completed` | `{ "batchId": "...", "total": int, "succeeded": int, "failed": int, "staged": int, "dryRun": int, "durationMs": int, "items": [...] }` | A batch update run finished. `succeeded` includes the `staged` and `dryRun` operations, which replaced no container; subtract them to count replaced containers. Both counts are optional and omitted when zero, and their items carry `phase` set to `staged` or `dryrun` |
 | `dd:approval-created` | `{ "id": "...", "containerId": "...", "containerName": "...", "decision": "pending", "pendingCount": int }` | A container update entered the pending-approval queue |
 | `dd:approval-decided` | `{ "id": "...", "containerId": "...", "containerName": "...", "decision": "...", "pendingCount": int }` | An operator approved, rejected, or deferred a queued update; `decision` is `approved`, `rejected`, or `deferred` |
 | `dd:approval-resolved` | `{ "id": "...", "containerId": "...", "containerName": "...", "decision": "...", "pendingCount": int }` | A queued row left the queue without an operator decision, for example its candidate was superseded or the container was removed |
+| `dd:gpu-alert` | `{ "state": "firing", "metric": "memory", "gpuId": "...", "gpuName": "GPU 0", "model": "...", "host": "...", "source": "...", "value": 97.1, "limit": 95, "forSeconds": 300, "containers": ["..."] }` | A [GPU alert](/docs/configuration/gpu#alerts) fired or recovered. `metric` is `utilization`, `memory`, `temperature`, `source` or `missing`; `model` and `reason` are optional |
 | `dd:agent-connected` | Agent payload | A remote agent connected to the controller |
 | `dd:agent-disconnected` | Agent payload | A remote agent disconnected |
 | `dd:agent-stats-changed` | `{ "agentName": "..." }` | A remote agent's stats changed and should be refetched |
@@ -504,7 +643,7 @@ The replay buffer is an in-memory 5-minute ring buffer. If the requested event i
 
 ### Self-update acknowledgment
 
-When a `dd:self-update` event has `requiresAck: true`, the UI must POST an acknowledgment before the timeout expires. The `clientId` and `clientToken` are provided in the initial `dd:connected` event.
+When a `dd:self-update` event has `requiresAck: true`, the UI must POST an acknowledgment before the timeout expires. The `clientId` and `clientToken` are provided in the initial `dd:connected` event. The call needs admin access.
 
 ```bash
 curl -X POST http://drydock:3000/api/v1/events/ui/self-update/op-abc123/ack \
@@ -563,7 +702,7 @@ Returns 200 with the updated settings, or 400 if the body is invalid. `PUT /api/
 
 ## Preferences
 
-Cross-device sync of UI preferences (theme, layout, dashboard, language, and more) for signed-in users. Opt-in via the **Sync across devices** toggle in **Config > Appearance** — see [UI Customization](/docs/configuration/ui#sync-across-devices) for the feature overview. Requires a real, non-anonymous user identity, so an API key never qualifies, whatever its name or scope; there is no `PUT` alias for this endpoint. The examples below assume an authenticated, non-anonymous session (see [Authentication](#authentication)); anonymous sessions and API keys receive `403`.
+Cross-device sync of UI preferences (theme, layout, dashboard, language, and more) for signed-in users. Opt-in via the **Sync across devices** toggle in **Settings > General > Appearance**. See [UI Customization](/docs/configuration/ui#sync-across-devices) for the feature overview. Requires a real, non-anonymous user identity, so an API key never qualifies, whatever its name or scope; there is no `PUT` alias for this endpoint. The examples below assume an authenticated, non-anonymous session (see [Authentication](#authentication)); anonymous sessions and API keys receive `403`.
 
 ### Get preferences
 
@@ -584,7 +723,7 @@ curl http://drydock:3000/api/v1/preferences
 
 ### Update preferences
 
-Replaces the full stored preferences blob — this is a full replace, not a partial merge.
+Replaces the full stored preferences blob. This is a full replace, not a partial merge.
 
 ```bash
 curl -X PATCH http://drydock:3000/api/v1/preferences \
@@ -699,7 +838,7 @@ curl http://drydock:3000/api/v1/auth/status
 
 The same status payload is also available at `GET /auth/status`; `GET /api/auth/status` remains as the unversioned compatibility alias.
 
-The legacy `{ strategies, warnings }` response shape at `GET /auth/strategies` was removed in v1.8.0. The route now answers `410 Gone` regardless of whether the request is authenticated, with a JSON body of `{ "error": "...", "details": { "migration": "/api/v1/auth/status", "docs": "..." } }`. Use `GET /api/v1/auth/status` instead; see [Deprecations](/docs/deprecations#legacy-auth-strategies-shape).
+The legacy `{ strategies, warnings }` response shape at `GET /auth/strategies` was removed in v1.8.0. The route now answers `410 Gone` regardless of whether the request is authenticated, with a JSON body of `{ "error": "...", "code": "gone", "details": { "migration": "/api/v1/auth/status", "docs": "..." } }`. Use `GET /api/v1/auth/status` instead; see [Deprecations](/docs/deprecations#legacy-auth-strategies-shape).
 
 The legacy `GET /api/auth/methods` alias was removed in v1.7.0 and now returns `410 Gone`; see [Deprecations](/docs/deprecations#api-auth-methods).
 
@@ -747,7 +886,7 @@ When the active auth strategy exposes an OIDC end-session URL, the response incl
 
 ### Remember me
 
-Store a remember-me preference for the current authenticated session.
+Store a remember-me preference in the current session. It needs a same-origin request and can be called before signing in, which the OIDC flow does.
 
 ```bash
 curl -X POST http://drydock:3000/auth/remember \
@@ -806,3 +945,34 @@ curl http://drydock:3000/api/v1/openapi.json
 ```
 
 The spec covers HTTP API endpoints with request/response schemas. You can import the URL into tools like Swagger UI, Redoc, or Postman for interactive exploration.
+
+### API explorer
+
+Drydock also has an explorer built into the UI, at **API Explorer** in the Settings group of the sidebar (`/api-explorer`). It reads the same OpenAPI document, so it always matches the version you're running, and any signed-in role can open it, including read-only users.
+
+- Operations are grouped by tag. The search box filters on path, summary or operation ID.
+- An operation shows its parameters, request body and responses. Schemas expand as a tree, and the `code` values of an error response are listed.
+- Each operation has a copyable `curl` example against the address you're browsing from. The key in it is a placeholder (`ddk_<your-api-key>`), so swap in a real one.
+- GET operations have a **Try it** form that fills the path and query parameters and sends the request with your current session. Operations that change anything have no Try it button. Use `curl` or your own client for those.
+
+The explorer doesn't load anything from outside your Drydock, so it works behind a strict content security policy.
+
+### Generating a typed client
+
+The OpenAPI document is complete enough to generate TypeScript types from. [openapi-typescript](https://openapi-ts.dev/) turns it into a single `.d.ts` file, and it adds nothing to your runtime.
+
+```bash
+npx openapi-typescript https://<host>/api/v1/openapi.json -o drydock.d.ts
+```
+
+The generated `paths` type describes every operation, and `components` holds the schemas. The `code` of an `ErrorResponse` comes out as a union of the literal values listed under [Error codes](#error-codes), so a `switch` over it narrows.
+
+```ts
+import type { components, paths } from './drydock';
+
+type ContainerList =
+  paths['/api/v1/containers']['get']['responses'][200]['content']['application/json'];
+type ErrorResponse = components['schemas']['ErrorResponse'];
+```
+
+Drydock's CI generates this client and compiles a small sample against it on changes to the API, so a schema change that breaks a generated client fails before it ships.

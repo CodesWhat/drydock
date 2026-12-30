@@ -73,7 +73,13 @@ export interface PreferencesSchema {
       registry: string;
       bouncer: string;
       server: string;
-      kind: string;
+      /** Stack and network names; '' means all. */
+      stack: string;
+      network: string;
+      /** Agent and watcher for a network picked on the map; empty for a name search. */
+      networkScope: string;
+      /** Selected update kinds; empty means all containers. */
+      kind: string[];
       hidePinned: boolean;
     };
     columns: string[];
@@ -89,7 +95,13 @@ export interface PreferencesSchema {
   };
   views: {
     logs: { newestFirst: boolean };
-    security: { mode: ViewMode; sortField: string; sortAsc: boolean; hiddenColumns: string[] };
+    security: {
+      mode: ViewMode;
+      sortField: string;
+      sortAsc: boolean;
+      groupByImage: boolean;
+      hiddenColumns: string[];
+    };
     audit: { mode: ViewMode; hiddenColumns: string[] };
     agents: {
       mode: ViewMode;
@@ -109,7 +121,7 @@ export interface PreferencesSchema {
   sync: { enabled: boolean };
 }
 
-export const CURRENT_SCHEMA_VERSION = 13;
+export const CURRENT_SCHEMA_VERSION = 15;
 
 /**
  * Table-mode column keys for the five views that share the `DataTableColumnPicker`
@@ -183,28 +195,34 @@ export const DEFAULTS: PreferencesSchema = {
       registry: 'all',
       bouncer: 'all',
       server: 'all',
-      kind: 'all',
+      stack: '',
+      network: '',
+      networkScope: '',
+      kind: [],
       hidePinned: false,
     },
     columns: [...CONTAINER_TABLE_COLUMN_KEYS],
   },
   dashboard: {
     widgetOrder: [
-      'stat-containers',
+      'stat-approvals',
       'stat-updates',
+      'stat-containers',
       'stat-security',
-      'stat-registries',
       'recent-updates',
       'security-overview',
       'resource-usage',
-      'host-status',
       'update-breakdown',
+      'host-status',
+      'stat-registries',
       'stat-images',
+      'operations-history',
       'stat-triggers',
       'stat-watchers',
       'recent-activity',
+      'gpu',
     ],
-    hiddenWidgets: ['stat-images', 'stat-triggers', 'stat-watchers', 'recent-activity'],
+    hiddenWidgets: ['stat-triggers', 'stat-watchers', 'recent-activity'],
     gridLayout: [],
     gridLayouts: {
       xxs: undefined,
@@ -219,7 +237,13 @@ export const DEFAULTS: PreferencesSchema = {
   },
   views: {
     logs: { newestFirst: false },
-    security: { mode: 'table', sortField: 'critical', sortAsc: false, hiddenColumns: [] },
+    security: {
+      mode: 'table',
+      sortField: 'critical',
+      sortAsc: false,
+      groupByImage: false,
+      hiddenColumns: [],
+    },
     audit: { mode: 'table', hiddenColumns: [] },
     agents: { mode: 'table', density: 'normal', sortKey: 'name', sortAsc: true, hiddenColumns: [] },
     triggers: { mode: 'table' },

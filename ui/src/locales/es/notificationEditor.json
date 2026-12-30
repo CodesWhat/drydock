@@ -16,6 +16,26 @@
       "securitydigesttitle": "Título del resumen de seguridad",
       "securitydigestbody": "Cuerpo del resumen de seguridad"
     },
+    "thresholds": {
+      "all": "Todas las actualizaciones",
+      "major": "Major o inferior",
+      "minor": "Minor o inferior",
+      "patch": "Patch o inferior",
+      "majorOnly": "Solo major",
+      "minorOnly": "Solo minor",
+      "digest": "Solo cambios de digest",
+      "majorNoDigest": "Major o inferior, sin digest",
+      "minorNoDigest": "Minor o inferior, sin digest",
+      "patchNoDigest": "Patch o inferior, sin digest",
+      "majorOnlyNoDigest": "Solo major, sin digest",
+      "minorOnlyNoDigest": "Solo minor, sin digest"
+    },
+    "modes": {
+      "simple": "Simple (una por actualización)",
+      "batch": "Lote (una lista)",
+      "digest": "Resumen (programado)",
+      "batchDigest": "Lote y resumen"
+    },
     "templateHelp": "Eliminar una plantilla restaura los valores predeterminados al renderizar. Las plantillas no pueden estar vacías. Editar una plantilla no cambia el modo de entrega de seguridad.",
     "templateUnavailable": "Este servidor no proporciona este campo de plantilla.",
     "templateEmpty": "Las plantillas no pueden estar vacías. Introduce texto o elimina explícitamente el valor del archivo.",

@@ -51,6 +51,7 @@ vi.mock('../../../store/container.js', () => ({
   getContainer: mockGetContainer,
   getContainers: mockGetContainers,
   updateContainer: mockUpdateContainer,
+  retainUpdateRollback: vi.fn(),
 }));
 
 function createLog() {
@@ -74,9 +75,19 @@ const BACKUP = {
  * `createContainer` makes, which only runs once `start()` was called on it.
  */
 function createDockerApi(
-  options: { startWorks?: boolean; replacementRunning?: boolean; unhealthy?: boolean } = {},
+  options: {
+    startWorks?: boolean;
+    replacementRunning?: boolean;
+    unhealthy?: boolean;
+    image?: string;
+  } = {},
 ) {
-  const { startWorks = true, replacementRunning = false, unhealthy = false } = options;
+  const {
+    startWorks = true,
+    replacementRunning = false,
+    unhealthy = false,
+    image = 'library/nginx:2.0.0',
+  } = options;
   const state = {
     current: { id: 'replacement-1', running: replacementRunning, removed: false },
     created: undefined as undefined | { id: string; running: boolean },
@@ -96,7 +107,7 @@ function createDockerApi(
         ExitCode: 1,
         ...(unhealthy && entry === state.current ? { Health: { Status: 'unhealthy' } } : {}),
       },
-      Config: { Image: 'library/nginx:2.0.0', Labels: {} },
+      Config: { Image: image, Labels: {} },
       HostConfig: {},
       NetworkSettings: { Networks: {} },
       Mounts: [],
@@ -129,6 +140,7 @@ function createDockerApi(
 
 function createRealDocker(log: ReturnType<typeof createLog>) {
   const docker = new Docker();
+  docker.postStartLivenessGraceMs = 0;
   docker.log = log as never;
   docker.configuration = { autoremovetimeout: 1000 } as never;
   vi.spyOn(docker.runtimeConfigManager, 'getCloneRuntimeConfigOptions').mockResolvedValue({});
@@ -340,6 +352,7 @@ describe('rollbacks record updateRollback so the eligibility gate blocks the can
     expect(written.updateRollback).toEqual({
       recordedAt: expect.any(String),
       targetDigest: 'sha256:bad',
+      targetTag: '2.0.0',
       reason,
       lastError: '',
     });
@@ -356,6 +369,24 @@ describe('rollbacks record updateRollback so the eligibility gate blocks the can
       { triggers: undefined, getActiveOperation: () => undefined, now: Date.now() },
     );
     expect(eligibility.blockers.map((b) => b.reason)).toContain('last-update-rolled-back');
+    controller.abort();
+  });
+});
+
+describe('a rollback of a replacement pinned to what was pulled', () => {
+  test('records the pulled digest, not the one found at discovery', async () => {
+    const log = createLog();
+    const { dockerApi } = createDockerApi({
+      image: 'library/nginx:2.0.0@sha256:0ddba11',
+    });
+    const controller = arm(dockerApi, createRealDocker(log), log);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mockUpdateContainer.mock.calls[0][0].updateRollback).toMatchObject({
+      targetDigest: 'sha256:0ddba11',
+      targetTag: '2.0.0',
+    });
     controller.abort();
   });
 });
@@ -425,10 +456,16 @@ describe('rollbacks are recorded as operations so state alerts stay quiet', () =
     const docker = createRealDocker(log);
     const coveredDuringStop: boolean[] = [];
     const realStop = docker.stopAndRemoveContainer.bind(docker);
-    vi.spyOn(docker, 'stopAndRemoveContainer').mockImplementation(async (...args) => {
-      coveredDuringStop.push(isDrydockInitiatedStateChange({ id: 'replacement-1' } as never));
-      return realStop(...args);
-    });
+    vi.spyOn(docker, 'stopAndRemoveContainer').mockImplementation(
+      async (current, spec, container, logContainer, rollback) =>
+        realStop(current, spec, container, logContainer, {
+          ...rollback!,
+          onStop: () => {
+            rollback!.onStop!();
+            coveredDuringStop.push(isDrydockInitiatedStateChange({ id: 'replacement-1' } as never));
+          },
+        }),
+    );
     // Nothing covers the container before the rollback begins.
     expect(isDrydockInitiatedStateChange({ id: 'replacement-1' } as never)).toBe(false);
     const controller = arm(dockerApi, docker, log);
@@ -464,6 +501,45 @@ describe('rollbacks are recorded as operations so state alerts stay quiet', () =
       phase: 'rollback-failed',
       lastError: expect.stringContaining('is not running after the rollback'),
     });
+    controller.abort();
+  });
+});
+
+describe('rollback waits to see the restored container stay up', () => {
+  test('records an error when the restored container crash-loops', async () => {
+    const log = createLog();
+    const { dockerApi, state } = createDockerApi();
+    const getContainer = dockerApi.getContainer.getMockImplementation()!;
+    dockerApi.getContainer.mockImplementation((idOrName: string) => {
+      const found = getContainer(idOrName);
+      if (!state.created?.running) {
+        return found;
+      }
+      return {
+        ...found,
+        inspect: async () => ({
+          ...(await found.inspect()),
+          RestartCount: 3,
+          State: { Running: true, Restarting: true, ExitCode: 1 },
+        }),
+      };
+    });
+    const docker = createRealDocker(log);
+    docker.postStartLivenessGraceMs = 100;
+    const controller = arm(dockerApi, docker, log);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'auto-rollback',
+        status: 'error',
+        details: expect.stringContaining('is restarting repeatedly after start'),
+      }),
+    );
+    expect(mockInsertAudit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'auto-rollback', status: 'success' }),
+    );
     controller.abort();
   });
 });

@@ -4,13 +4,15 @@
     "loadFailed": "Dashboard konnte nicht geladen werden",
     "dragToReorder": "Zum Sortieren ziehen",
     "resizeWidget": "Dashboard-Widget-Größe ändern",
-    "viewAll": "Alle anzeigen ->",
+    "viewAll": "Alle anzeigen",
     "editToggle": {
       "showWidgetPanel": "Widget-Panel anzeigen",
       "doneCustomizing": "Anpassung fertig",
       "customize": "Dashboard anpassen"
     },
     "widgetPanel": {
+      "reorder": "Neu anordnen",
+      "compact": "Leere Zeilen entfernen",
       "title": "Widgets",
       "closePanel": "Panel schließen",
       "resetToDefault": "Auf Standard zurücksetzen"
@@ -62,7 +64,7 @@
       "title": "Host-Status",
       "connected": "Verbunden",
       "disconnected": "Getrennt",
-      "containerCount": "{running}/{total} Container"
+      "containerCount": "{running} von {total} laufen"
     },
     "resourceUsage": {
       "title": "Ressourcennutzung",
@@ -72,7 +74,10 @@
       "topCpu": "Top CPU",
       "topMemory": "Top Speicher",
       "noCpuData": "Keine Live-CPU-Daten",
-      "noMemoryData": "Keine Live-Speicherdaten"
+      "noMemoryData": "Keine Live-Speicherdaten",
+      "high": "Hohe Auslastung",
+      "veryHigh": "Sehr hohe Auslastung",
+      "memoryOf": "{used} von {limit}"
     },
     "securityOverview": {
       "title": "Sicherheitsübersicht",
@@ -86,7 +91,8 @@
       "medium": "{count} Mittel",
       "low": "{count} Niedrig",
       "topVulnerabilities": "Top-Schwachstellen",
-      "noVulnerabilities": "Keine Schwachstellen gemeldet"
+      "noVulnerabilities": "Keine Schwachstellen gemeldet",
+      "headline": "{issues} von {total} Images mit Problemen"
     },
     "updateBreakdown": {
       "title": "Update-Aufschlüsselung",
@@ -97,7 +103,7 @@
       "containers": "Container",
       "containerDetail": "{running} laufend · {stopped} gestoppt",
       "updatesAvailable": "Updates verfügbar",
-      "updateDetail": "{fresh} neu · {mature} reif",
+      "updateDetail": "Neu in 7 Tagen: {fresh} · Sonstige: {mature}",
       "securityIssues": "Sicherheitsprobleme",
       "registries": "Registries",
       "approvals": "Genehmigungen",
@@ -107,7 +113,10 @@
       "triggerDetail": "{actions} Aktionen · {notifications} Benachrichtigungen",
       "watchers": "Watcher",
       "watcherDetailHealthy": "Alle verbunden",
-      "watcherDetailDisconnected": "{healthy} verbunden · {disconnected} getrennt"
+      "watcherDetailDisconnected": "{healthy} verbunden · {disconnected} getrennt",
+      "approvalsShort": "Freigaben",
+      "oldestApproval": "Älteste Anfrage: {age}",
+      "updatesShort": "Updates"
     },
     "updateKind": {
       "major": "Major",
@@ -135,11 +144,29 @@
     },
     "recentActivity": {
       "title": "Letzte Aktivität",
-      "viewAudit": "Audit-Log anzeigen →",
+      "viewAudit": "Audit-Log anzeigen",
       "loading": "Aktivität wird geladen...",
       "loadFailed": "Letzte Aktivität konnte nicht geladen werden",
       "empty": "Keine aktuelle Aktivität",
       "system": "System"
+    },
+    "operationsHistory": {
+      "title": "Update-Verlauf",
+      "rangeLabel": "Zeitraum",
+      "range7d": "7 Tage",
+      "range30d": "30 Tage",
+      "range90d": "90 Tage",
+      "applied": "Angewendet",
+      "failed": "Fehlgeschlagen",
+      "rolledBack": "Zurückgerollt",
+      "loading": "Update-Verlauf wird geladen...",
+      "loadFailed": "Update-Verlauf konnte nicht geladen werden",
+      "empty": "Keine Updates in diesem Zeitraum",
+      "summary": "Update-Ergebnisse der letzten {days} Tage: {applied} angewendet, {failed} fehlgeschlagen, {rolledBack} zurückgerollt.",
+      "dayTitle": "{date}: {applied} angewendet, {failed} fehlgeschlagen, {rolledBack} zurückgerollt",
+      "date": "Datum",
+      "today": "Heute",
+      "updates": "{count} Update | {count} Updates"
     }
   }
 }

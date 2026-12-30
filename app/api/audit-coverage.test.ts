@@ -50,8 +50,18 @@ const ROUTES: Record<string, Classification> = {
     'auth-sessions-revoked',
   ),
   'api/backup.ts POST /:id/rollback': at('api/backup.ts', 'rollback'),
+  'api/builds.ts DELETE /:id': {
+    exempt: 'removes a build record, never an image; the audit rows of the build stay',
+  },
+  'api/builds.ts POST /': at('image-builds/manager.ts', 'image-build'),
+  'api/builds.ts POST /:id/cancel': at('image-builds/manager.ts', 'image-build-cancel'),
+  'api/builds.ts POST /:id/push': at('image-builds/manager.ts', 'image-push'),
+  'api/builds.ts POST /:id/rebuild': at('image-builds/manager.ts', 'image-build'),
+  'api/builds.ts POST /:id/recreate': at('updates/build-recreate-audit.ts', 'container-update'),
+  'api/builds.ts POST /:id/tag': at('image-builds/manager.ts', 'image-build'),
   'api/cleanup.ts POST /run': at('cleanup/run.ts', 'cleanup'),
   'api/config.ts PATCH /editor/watchers': at('api/config.ts', 'config-written'),
+  'api/config.ts PATCH /editor/watchers/:name/images': at('api/config.ts', 'config-written'),
   'api/config.ts PATCH /editor/triggers': at('api/config.ts', 'config-written'),
   'api/config.ts PATCH /editor/actions': at('api/config.ts', 'config-written'),
   'api/config.ts POST /validate': at('api/config-validate.ts', 'config-validated'),
@@ -189,6 +199,7 @@ const ROUTES: Record<string, Classification> = {
     exempt:
       'Manual trigger fire. Update triggers go through the audited update pipeline and notification failures are audited by the trigger.',
   },
+  'api/volumes.ts PUT /:name/files': at('api/volumes.ts', 'volume-upload'),
   'api/watcher.ts POST /:type/:name/inventory': {
     exempt: 'Re-reads the container inventory from the host. Changes in it are audited as events.',
   },

@@ -57,6 +57,10 @@ function pendingView(enrollment: Enrollment) {
   };
 }
 
+export function hasDemoFactor(): boolean {
+  return factor.active;
+}
+
 export const totpHandlers = [
   http.get('/api/v1/auth/totp-factor', () => {
     if (factor.pending && Date.parse(factor.pending.expiresAt) < Date.now())
@@ -65,6 +69,7 @@ export const totpHandlers = [
       status: factor.active ? 'active' : 'unenrolled',
       ...(factor.active ? { activatedAt: factor.activatedAt } : {}),
       recoveryCodesRemaining: factor.recoveryCodes.length,
+      managementAllowed: true,
       ...(factor.pending ? { pendingEnrollment: pendingView(factor.pending) } : {}),
     });
   }),

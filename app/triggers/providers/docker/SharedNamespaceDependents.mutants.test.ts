@@ -41,6 +41,7 @@ function createRecreate(api: ReturnType<typeof createApi>, calls: Array<[string,
       Id: `new-${spec.Id}`,
       HostConfig: hostConfig as Spec['HostConfig'],
     });
+    return { id: `new-${spec.Id}` };
   });
 }
 
@@ -214,7 +215,7 @@ describe('failures', () => {
     api.listContainers.mockRejectedValue(new Error('daemon unreachable'));
     const { calls, result } = await run(api);
     expect(calls).toEqual([]);
-    expect(result.failures).toEqual([
+    expect(result.unchecked).toEqual([
       'Unable to look for containers sharing the namespace of vpn (daemon unreachable)',
     ]);
   });

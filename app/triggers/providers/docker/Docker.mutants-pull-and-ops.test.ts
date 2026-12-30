@@ -1,9 +1,10 @@
+import { openPullStream } from '../../../test/pull-stream.js';
 import {
   configurationValid,
-  createEchoNormalizeRegistry,
   createMockLog,
   createPruneContainer,
   createPruneDockerApi,
+  createPruneRegistry,
   docker,
   registerCommonDockerBeforeEach,
 } from './Docker.test.helpers.js';
@@ -118,20 +119,18 @@ describe('createPullProgressLogger throttling', () => {
 
 describe('pullImage', () => {
   function pullApi() {
-    const callbacks: {
-      done?: (error: unknown, output?: unknown) => void;
-      progress?: (e: unknown) => void;
-    } = {};
+    const stream = openPullStream();
+    // A stubbed destroy lets events keep arriving after a timeout.
+    vi.spyOn(stream, 'destroy').mockReturnValue(stream);
     const dockerApi = {
-      pull: vi.fn().mockResolvedValue({ destroy: vi.fn() }),
-      modem: {
-        followProgress: vi.fn((_stream, done, progress) => {
-          callbacks.done = done;
-          callbacks.progress = progress;
-        }),
-      },
+      pull: vi.fn().mockResolvedValue(stream),
     };
-    return { dockerApi, callbacks };
+    const send = (...events: unknown[]) => {
+      for (const event of events) {
+        stream.write(`${JSON.stringify(event)}\n`);
+      }
+    };
+    return { dockerApi, stream, send };
   }
 
   beforeEach(() => {
@@ -141,11 +140,11 @@ describe('pullImage', () => {
   });
 
   test('does not announce a wait when nothing is queued', async () => {
-    const { dockerApi, callbacks } = pullApi();
+    const { dockerApi, stream } = pullApi();
     const logContainer = logs();
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer);
     await vi.advanceTimersByTimeAsync(0);
-    callbacks.done?.(null, []);
+    stream.end();
     await pull;
     expect(logContainer.info).not.toHaveBeenCalledWith(expect.stringContaining('waiting for'));
     expect(logContainer.info).toHaveBeenCalledWith('Pull image a/b:1');
@@ -153,7 +152,7 @@ describe('pullImage', () => {
   });
 
   test('announces the wait while the registry is backing off', async () => {
-    const { dockerApi, callbacks } = pullApi();
+    const { dockerApi, stream } = pullApi();
     const logContainer = logs();
     reportPullThrottle('ghcr.io', 1000);
     const pull = docker.pullImage(dockerApi, undefined, 'ghcr.io/a/b:1', logContainer);
@@ -162,38 +161,43 @@ describe('pullImage', () => {
       'Pull image ghcr.io/a/b:1 is waiting for a ghcr.io pull slot',
     );
     await vi.advanceTimersByTimeAsync(1500);
-    callbacks.done?.(null, []);
+    stream.end();
     await pull;
   });
 
   test('logs the final progress event of a finished pull and rethrows stream errors', async () => {
-    const { dockerApi, callbacks } = pullApi();
+    const { dockerApi, stream, send } = pullApi();
     const logContainer = logs();
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer);
     await vi.advanceTimersByTimeAsync(0);
-    callbacks.done?.(null, [{ status: 'first' }, { status: 'last' }]);
+    send({ status: 'first' }, { status: 'last' });
+    stream.end();
     await pull;
-    expect(logContainer.debug).toHaveBeenCalledTimes(1);
-    expect(logContainer.debug).toHaveBeenCalledWith('Pull progress for a/b:1: last');
+    // The first event as progress, then the last one again as the forced final line.
+    expect(logContainer.debug.mock.calls).toEqual([
+      ['Pull progress for a/b:1: first'],
+      ['Pull progress for a/b:1: last'],
+    ]);
   });
 
   test('a single final event is logged', async () => {
-    const { dockerApi, callbacks } = pullApi();
+    const { dockerApi, stream, send } = pullApi();
     const logContainer = logs();
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer);
     await vi.advanceTimersByTimeAsync(0);
-    callbacks.done?.(null, [{ status: 'only' }]);
+    send({ status: 'only' });
+    stream.end();
     await pull;
     expect(logContainer.debug).toHaveBeenCalledWith('Pull progress for a/b:1: only');
   });
 
   test('an empty output does not log and a missing output does not break the failure path', async () => {
-    const { dockerApi, callbacks } = pullApi();
+    const { dockerApi, stream } = pullApi();
     const logContainer = logs();
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer);
     const rejected = expect(pull).rejects.toThrow('stream failed');
     await vi.advanceTimersByTimeAsync(0);
-    callbacks.done?.(new Error('stream failed'), undefined);
+    stream.emit('error', new Error('stream failed'));
     await rejected;
     expect(logContainer.debug).not.toHaveBeenCalled();
     expect(logContainer.warn).toHaveBeenCalledWith(
@@ -202,24 +206,27 @@ describe('pullImage', () => {
   });
 
   test('progress events reach the debug log until the pull settles', async () => {
-    const { dockerApi, callbacks } = pullApi();
+    const { dockerApi, stream, send } = pullApi();
     const logContainer = logs();
     docker.configuration = { ...configurationValid, pulltimeout: 1000 };
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logContainer);
     const rejected = expect(pull).rejects.toThrow('timed out after 1000ms');
     await vi.advanceTimersByTimeAsync(0);
-    callbacks.progress?.({ status: 'Downloading' });
+    send({ status: 'Downloading' });
+    await vi.advanceTimersByTimeAsync(0);
     expect(logContainer.debug).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);
     await rejected;
     vi.setSystemTime(Date.now() + 10_000);
-    callbacks.progress?.({ status: 'Late progress' });
-    callbacks.done?.(null, [{ status: 'Late done' }]);
+    send({ status: 'Late progress' });
+    stream.end();
+    await vi.advanceTimersByTimeAsync(0);
     expect(logContainer.debug).toHaveBeenCalledTimes(1);
   });
 
   test('a stream that arrives after the timeout is destroyed and never followed', async () => {
-    const destroy = vi.fn();
+    const lateStream = openPullStream();
+    const destroy = vi.spyOn(lateStream, 'destroy');
     let resolvePull: (stream: unknown) => void = () => undefined;
     const dockerApi = {
       pull: vi.fn(
@@ -228,24 +235,23 @@ describe('pullImage', () => {
             resolvePull = resolve;
           }),
       ),
-      modem: { followProgress: vi.fn() },
     };
     docker.configuration = { ...configurationValid, pulltimeout: 500 };
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logs());
     const rejected = expect(pull).rejects.toThrow('timed out');
     await vi.advanceTimersByTimeAsync(500);
     await rejected;
-    resolvePull({ destroy });
+    resolvePull(lateStream);
     await vi.advanceTimersByTimeAsync(0);
     expect(destroy).toHaveBeenCalledTimes(1);
-    expect(dockerApi.modem.followProgress).not.toHaveBeenCalled();
+    expect(lateStream.listenerCount('data')).toBe(0);
   });
 
   test('a timeout destroys a stream that has already started', async () => {
-    const destroy = vi.fn();
+    const stream = openPullStream();
+    const destroy = vi.spyOn(stream, 'destroy');
     const dockerApi = {
-      pull: vi.fn().mockResolvedValue({ destroy }),
-      modem: { followProgress: vi.fn() },
+      pull: vi.fn().mockResolvedValue(stream),
     };
     docker.configuration = { ...configurationValid, pulltimeout: 500 };
     const pull = docker.pullImage(dockerApi, undefined, 'a/b:1', logs());
@@ -266,13 +272,13 @@ describe('pruneImages', () => {
     const logContainer = logs();
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer(),
       logContainer,
     );
     expect(logContainer.warn).not.toHaveBeenCalled();
     expect(dockerApi.getImage).toHaveBeenCalledTimes(1);
-    expect(dockerApi.getImage).toHaveBeenCalledWith('old');
+    expect(dockerApi.getImage).toHaveBeenCalledWith('ecr.example.com/repo:0.9.0');
   });
 
   test('announces the prune and each image it removes', async () => {
@@ -284,13 +290,34 @@ describe('pruneImages', () => {
     const logContainer = logs();
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer(),
       logContainer,
     );
     expect(logContainer.info).toHaveBeenCalledWith('Pruning previous tags');
-    expect(logContainer.info).toHaveBeenCalledWith('Prune image image-to-remove');
+    expect(logContainer.info).toHaveBeenCalledWith('Prune image ecr.example.com/repo:0.9.0');
     expect(removeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('treats a 409 from an image still used by another container as a skip (WUD 25cf990d)', async () => {
+    const inUse = Object.assign(
+      new Error('conflict: unable to delete abc (must be forced) - image is being used'),
+      { statusCode: 409 },
+    );
+    const removeSpy = vi.fn().mockRejectedValueOnce(inUse).mockResolvedValue(undefined);
+    const dockerApi = createPruneDockerApi(
+      [
+        { Id: 'shared', RepoTags: ['ecr.example.com/repo:0.8.0'] },
+        { Id: 'old', RepoTags: ['ecr.example.com/repo:0.9.0'] },
+      ],
+      removeSpy,
+    );
+    const logContainer = logs();
+    await expect(
+      docker.pruneImages(dockerApi, createPruneRegistry(), createPruneContainer(), logContainer),
+    ).resolves.toBeUndefined();
+    expect(removeSpy).toHaveBeenCalledTimes(2);
+    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('image is being used'));
   });
 
   test('keeps the tag a digest update is currently running', async () => {
@@ -300,31 +327,39 @@ describe('pruneImages', () => {
     ]);
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer({
-        image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: 'stable' } },
+        image: {
+          registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+          name: 'repo',
+          tag: { value: 'stable' },
+        },
         updateKind: { kind: 'digest', localValue: 'sha256:a', remoteValue: 'sha256:b' },
       }),
       logs(),
     );
     expect(dockerApi.getImage).toHaveBeenCalledTimes(1);
-    expect(dockerApi.getImage).toHaveBeenCalledWith('older');
+    expect(dockerApi.getImage).toHaveBeenCalledWith('ecr.example.com/repo:old');
   });
 
-  test('prunes the running tag of a non-digest update when it is not the local value', async () => {
+  test('keeps the running tag of a tag update when it differs from the local value', async () => {
     const dockerApi = createPruneDockerApi([
       { Id: 'running', RepoTags: ['ecr.example.com/repo:stable'] },
     ]);
     await docker.pruneImages(
       dockerApi,
-      createEchoNormalizeRegistry(),
+      createPruneRegistry(),
       createPruneContainer({
-        image: { registry: { name: 'ecr' }, name: 'repo', tag: { value: 'stable' } },
+        image: {
+          registry: { name: 'custom.ecr', url: 'ecr.example.com' },
+          name: 'repo',
+          tag: { value: 'stable' },
+        },
         updateKind: { kind: 'tag', localValue: '1.0.0', remoteValue: '2.0.0' },
       }),
       logs(),
     );
-    expect(dockerApi.getImage).toHaveBeenCalledWith('running');
+    expect(dockerApi.getImage).not.toHaveBeenCalled();
   });
 });
 

@@ -352,6 +352,7 @@ describe('Dockercompose mutation survivors', () => {
         skippedDependencyReason: 'upstream-failed',
         blockingContainerId: undefined,
         blockingOperationId: 'op-web-1',
+        lastError: `Skipped: the update of web failed (${(failure as Error).message})`,
       });
       expect(byOperation['op-web-1']).toMatchObject({ status: 'failed' });
       expect(byOperation['op-web-2']).toMatchObject({ status: 'failed' });

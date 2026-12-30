@@ -34,12 +34,14 @@ const CONTROLLER_ENV: Record<string, string> = {
   DD_SELF_UPDATE_HEALTH_TIMEOUT_MS: '1000',
   DD_SELF_UPDATE_POLL_INTERVAL_MS: '1',
   DD_SELF_UPDATE_HELPER_COMPLETION_TIMEOUT_MS: '1000',
+  DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS: '0',
 };
 
 const OPTIONAL_ENV = [
   'DD_SELF_UPDATE_DOCKER_HOST',
   'DD_SELF_UPDATE_DOCKER_PORT',
   'DD_SELF_UPDATE_DOCKER_PROTOCOL',
+  'DD_SELF_UPDATE_HELPER_NAME',
 ];
 
 function setControllerEnv(overrides: Record<string, string> = {}) {
@@ -543,5 +545,71 @@ describe('entrypoint hard deadline timer', () => {
     } finally {
       process.exitCode = originalExitCode;
     }
+  });
+});
+
+describe('resuming after Docker restarts the helper', () => {
+  function mockDockerWithHelper(oldContainer: unknown, newContainer: unknown, helper: unknown) {
+    const containers: Record<string, unknown> = {
+      'old-container-id': oldContainer,
+      'new-container-id': newContainer,
+      'helper-name': helper,
+    };
+    mockDockerodeCtor.mockImplementation(function DockerodeMock() {
+      return { getContainer: vi.fn((id: string) => containers[id]) };
+    });
+  }
+
+  test('a helper without a name never looks itself up or removes itself', async () => {
+    const getContainer = mockDocker(createOldContainer(), createNewContainer());
+
+    await runSelfUpdateController();
+
+    expect(new Set(getContainer.mock.calls.map(([id]) => id))).toEqual(
+      new Set(['old-container-id', 'new-container-id']),
+    );
+    expect(loggedLines().join('\n')).not.toMatch(/REMOVE_HELPER|RESUME_/u);
+  });
+
+  test('a helper that cannot inspect itself runs the update instead of assuming a restart', async () => {
+    let running = true;
+    const oldContainer = createOldContainer({
+      inspect: vi.fn(async () => ({ State: { Running: running }, Name: '/drydock' })),
+      stop: vi.fn(async () => {
+        running = false;
+      }),
+    });
+    const newContainer = createNewContainer();
+    setControllerEnv({ DD_SELF_UPDATE_HELPER_NAME: 'helper-name' });
+    mockDockerWithHelper(oldContainer, newContainer, {
+      inspect: vi.fn().mockRejectedValue(new Error('inspect failed')),
+      remove: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await runSelfUpdateController();
+
+    expect(oldContainer.stop).toHaveBeenCalledOnce();
+    expect(newContainer.start).toHaveBeenCalledOnce();
+  });
+
+  test('a restarted helper rolls back when the old container cannot be inspected', async () => {
+    const oldContainer = createOldContainer({
+      inspect: vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('daemon error'), { statusCode: 500 }))
+        .mockResolvedValue({ State: { Running: false }, Name: '/drydock' }),
+    });
+    const newContainer = createNewContainer();
+    setControllerEnv({ DD_SELF_UPDATE_HELPER_NAME: 'helper-name' });
+    mockDockerWithHelper(oldContainer, newContainer, {
+      inspect: vi.fn().mockResolvedValue({ RestartCount: 1 }),
+      remove: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await expect(runSelfUpdateController()).rejects.toThrow('daemon error');
+
+    expect(oldContainer.stop).not.toHaveBeenCalled();
+    expect(newContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(oldContainer.start).toHaveBeenCalledOnce();
   });
 });

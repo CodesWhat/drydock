@@ -20,6 +20,7 @@
       "nextPage": "الصفحة التالية"
     },
     "emptyFiltered": "لا توجد إدخالات تدقيق تطابق عوامل التصفية",
+    "emptyUnfiltered": "لا توجد إدخالات تدقيق بعد",
     "systemActor": "النظام",
     "exportError": "تعذّر تصدير سجل التدقيق",
     "export": {
@@ -54,6 +55,7 @@
       "info": "معلومات"
     },
     "actions": {
+      "gpu-threshold": "حد وحدة معالجة الرسومات",
       "webhook-watch": "مراقبة عبر Webhook",
       "webhook-watch-container": "مراقبة حاوية عبر Webhook",
       "webhook-update": "تحديث عبر Webhook",
@@ -70,6 +72,8 @@
       "container-exited": "انتهت الحاوية",
       "container-oom-killed": "تم إنهاء الحاوية بسبب نفاد الذاكرة",
       "container-restart-loop": "الحاوية في حلقة إعادة تشغيل",
+      "autoheal-restart": "إعادة تشغيل بالإصلاح التلقائي",
+      "autoheal-gave-up": "توقف الإصلاح التلقائي",
       "env-reveal": "تم إظهار متغيرات البيئة",
       "debug-dump": "تم تنزيل بيانات التصحيح",
       "config-read": "تمت قراءة الإعدادات",
@@ -113,6 +117,7 @@
       "update-available": "تحديث متاح",
       "update-applied": "تم تطبيق التحديث",
       "update-applied-dryrun": "تمت معاينة التحديث (تشغيل تجريبي)",
+      "update-staged": "تم تجهيز التحديث",
       "update-failed": "فشل التحديث",
       "auto-update-blocked": "التحديث التلقائي محظور",
       "security-fast-lane": "المسار السريع الأمني",
@@ -130,6 +135,9 @@
       "security-alert": "تنبيه أمني",
       "maturity-cleared": "انتهت فترة الانتظار",
       "image-prune": "تنظيف الصورة",
+      "image-build": "بناء الصورة",
+      "image-build-cancel": "إلغاء بناء الصورة",
+      "image-push": "دفع الصورة",
       "cleanup": "التنظيف",
       "notification-silence-set": "تم كتم الإشعارات",
       "notification-silence-cleared": "أُلغي كتم الإشعارات",
@@ -138,6 +146,9 @@
       "notification-outbox-updated": "Notification Outbox Updated",
       "operation-cancelled": "Update Operation Cancelled",
       "agent-key-changed": "Agent Key Changed",
+      "volume-browse": "Volume Browsed",
+      "volume-download": "Volume Downloaded",
+      "volume-upload": "Volume Uploaded",
       "auth-denied": "Access Denied",
       "agent-enroll-code-created": "تم إنشاء رمز تسجيل الوكيل",
       "agent-enroll-code-revoked": "تم إبطال رمز تسجيل الوكيل",
@@ -204,6 +215,10 @@
         "name": "الحاوية في حلقة إعادة تشغيل",
         "description": "عندما تتعطل حاوية مراقبة وتعيد التشغيل باستمرار"
       },
+      "gpu-threshold": {
+        "name": "حد وحدة معالجة الرسومات",
+        "description": "عند استمرار تجاوز الحد أو توقف المراقبة أو عودة الوضع إلى طبيعته"
+      },
       "auth-abuse": {
         "name": "محاولات تسجيل دخول فاشلة متكررة",
         "description": "عندما تؤدي محاولات تسجيل الدخول الفاشلة إلى قفل حساب أو عنوان مصدر"
@@ -219,6 +234,14 @@
       "update-pending-approval": {
         "name": "التحديث في انتظار الموافقة",
         "description": "عند دخول تحديث في الوضع اليدوي إلى قائمة انتظار الموافقة"
+      },
+      "autoheal-gave-up": {
+        "name": "توقف الإصلاح التلقائي",
+        "description": "عندما يتوقف الإصلاح التلقائي عن إعادة تشغيل حاوية لا تزال غير سليمة"
+      },
+      "container-rolled-back": {
+        "name": "تراجع الحاوية",
+        "description": "عندما يؤدي فشل فحص السلامة إلى تراجع الحاوية إلى إصدارها السابق"
       }
     },
     "columns": {
@@ -228,6 +251,7 @@
     },
     "toggleAriaLabel": "تبديل قاعدة الإشعار",
     "emptyFiltered": "لا توجد قواعد إشعارات تطابق عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي قواعد إشعارات بعد",
     "detail": {
       "ruleStatusLabel": "حالة القاعدة",
       "ruleStatusAriaLabel": "حالة القاعدة",
@@ -321,6 +345,11 @@
       "new": "{count} جديدة",
       "both": "{fixed} مُصلَّحة، {new} جديدة"
     },
+    "kev": {
+      "badge": "KEV",
+      "findingTooltip": "Known exploited: this CVE is in the CISA Known Exploited Vulnerabilities catalog",
+      "countTooltip": "{count} in the CISA Known Exploited Vulnerabilities catalog"
+    },
     "deltaTooltips": {
       "fixedSingle": "التحديث يُصلح {count} ثغرة",
       "fixedMultiple": "التحديث يُصلح {count} ثغرة",
@@ -395,6 +424,7 @@
     "filterPlaceholder": "تصفية حسب الاسم أو النوع...",
     "clear": "مسح",
     "emptyFiltered": "لا توجد سجلات تطابق عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي سجلات بعد",
     "columns": {
       "registry": "السجل",
       "type": "النوع",
@@ -428,6 +458,7 @@
     "filterPlaceholder": "تصفية حسب الاسم أو العنوان...",
     "clear": "مسح",
     "emptyFiltered": "لا يوجد مضيفون يطابقون عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي مضيفين بعد",
     "justNow": "الآن",
     "never": "أبداً",
     "status": {
@@ -462,6 +493,7 @@
     "filterPlaceholder": "تصفية حسب الاسم...",
     "clear": "مسح",
     "emptyFiltered": "لا توجد مشغّلات تطابق عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي مشغّلات بعد",
     "testContainerName": "حاوية اختبار",
     "columns": {
       "trigger": "المشغّل",
@@ -509,6 +541,7 @@
     "filterPlaceholder": "تصفية حسب الاسم...",
     "clear": "مسح",
     "emptyFiltered": "لا يوجد مراقبون يطابقون عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي مراقبين بعد",
     "columns": {
       "watcher": "المراقب",
       "status": "الحالة",

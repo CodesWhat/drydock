@@ -430,11 +430,11 @@ describe('observed helper runtime', () => {
 });
 
 describe('self-update operation bookkeeping', () => {
-  test('a skipped self-update expires its operation with the reason', async () => {
-    await docker.markSelfUpdateOperationSkipped('op-9', 'skipped because');
+  test('a skipped self-update closes its operation as a dry run', async () => {
+    await docker.markSelfUpdateOperationSkipped('op-9');
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith('op-9', {
-      status: 'expired',
-      lastError: 'skipped because',
+      status: 'succeeded',
+      phase: 'dryrun',
     });
     expect(updateOperationStore.markOperationTerminal).toBeDefined();
   });

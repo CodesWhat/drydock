@@ -410,12 +410,20 @@ describe('never preloaded', () => {
     });
   });
 
-  test('agent containers skip with a reason', () => {
-    const { preloader } = arrange();
-    expect(preloader.evaluate(makeContainer({ agent: 'edge' }))).toEqual({
+  test('agent containers skip with a reason', async () => {
+    const { preloader, host, log } = arrange();
+    const container = makeContainer({ agent: 'edge' });
+    expect(preloader.evaluate(container)).toEqual({
       preload: false,
       reason: 'agent container (the agent preloads on its own host)',
     });
+    await preloader.handleReport(container);
+    expect(host.pullImage).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Preload skipped for .+: agent container \(the agent preloads on its own host\)$/,
+      ),
+    );
   });
 
   test('synthetic containers without a Docker watcher', () => {

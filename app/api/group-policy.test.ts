@@ -7,6 +7,7 @@
 import http from 'node:http';
 import express, { type Application } from 'express';
 import rateLimit from 'express-rate-limit';
+import { getEntries } from '../log/buffer.js';
 import type { Container } from '../model/container.js';
 import { applyDeclarativeUpdatePolicy } from '../model/update-policy.js';
 import * as auditStore from '../store/audit.js';
@@ -120,6 +121,12 @@ function watched(id: string, overrides: Record<string, unknown> = {}) {
 }
 
 /** Audit rows for an action in insertion order, as the store maps them. */
+function lastLogMessages(count: number) {
+  return getEntries({ component: 'api.group-policy' })
+    .slice(-count)
+    .map((entry) => entry.msg);
+}
+
 function auditRows(action: string) {
   return db
     .prepare('SELECT container_name, status, details FROM audit WHERE action = ? ORDER BY rowid')
@@ -361,6 +368,11 @@ describe('POST /group-policies', () => {
     ['a string min age', { group: 'g', updatePolicy: { maturityMinAgeDays: '3' } }],
     ['skip tags that are not a list', { group: 'g', updatePolicy: { skipTags: 'a' } }],
     [
+      'a skip tag that is not a Docker tag',
+      { group: 'g', updatePolicy: { skipTags: ['bad tag!'] } },
+    ],
+    ['a skip tag next to a valid one', { group: 'g', updatePolicy: { skipTags: ['1.0.0', '-x'] } }],
+    [
       'automatic updates, which a group can never grant',
       { group: 'g', actions: { updateMode: 'auto' } },
     ],
@@ -392,6 +404,38 @@ describe('POST /group-policies', () => {
     expectContract(result, 'post', '/api/v1/group-policies');
     expect(groupPolicyStore.getGroupPolicies()).toEqual([]);
     expect(auditRows('group-policy-set')).toEqual([]);
+  });
+
+  test('accepts valid Docker tags and major/minor line entries as skip tags', async () => {
+    const result = await call('POST', '', {
+      group: 'lines',
+      updatePolicy: { skipTags: ['1.0.0-rc.1', 'latest', 'major:3', 'minor:3.4'] },
+    });
+
+    expect(result.status).toBe(201);
+    expect(result.body.policy.updatePolicy.skipTags).toEqual([
+      '1.0.0-rc.1',
+      'latest',
+      'major:3',
+      'minor:3.4',
+    ]);
+  });
+
+  test('rejects an invalid skip tag on PUT with a clear message and keeps the policy', async () => {
+    const created = await call('POST', '', {
+      group: 'payments',
+      updatePolicy: { skipTags: ['1.0.0'] },
+    });
+    const id = created.body.policy.id;
+
+    const result = await call('PUT', `/${id}`, {
+      revision: 1,
+      updatePolicy: { skipTags: ['bad tag!'] },
+    });
+
+    expect(result.status).toBe(400);
+    expect(JSON.stringify(result.body)).toContain('bad tag!');
+    expect(groupPolicyStore.getGroupPolicies()[0].revision).toBe(1);
   });
 
   test('explains a policy that sets nothing and a bad group name', async () => {
@@ -548,6 +592,19 @@ describe('action rules (spec 7.3 slice 2a)', () => {
     ]);
   });
 
+  test('an exclude entry with a space before its threshold still matches its trigger', async () => {
+    mockRegistryTriggers.current = { 'docker.local': trigger('docker.local', 'docker') };
+    storeContainer.insertContainer(watched('member'));
+
+    const result = await call('POST', '', {
+      group: 'payments',
+      actions: { exclude: ['local :major'] },
+    });
+
+    expect(result.status).toBe(201);
+    expect(result.body.warnings).toEqual([]);
+  });
+
   test('a replace warns about unmatched references too, and a policy without exclusions warns about none', async () => {
     const created = await call('POST', '', {
       group: 'payments',
@@ -595,6 +652,18 @@ describe('GET /group-policies', () => {
     expect(result.body.data[0].members).toEqual({ count: 0, agents: [] });
     expect(result.body.data[1]).toMatchObject({ id: payments.id, revision: 1 });
     expect(result.body.data[1].members).toEqual({ count: 4, agents: [null, 'edge1', 'edge2'] });
+  });
+
+  test('lists agents by name, whatever order their containers come in', async () => {
+    await createPolicy('payments');
+    vi.mocked(storeContainer.getContainers).mockReturnValueOnce([
+      watched('edge-z', { agent: 'zeta' }),
+      watched('edge-a', { agent: 'alpha' }),
+    ]);
+
+    const result = await call('GET', '');
+
+    expect(result.body.data[0].members).toEqual({ count: 2, agents: ['alpha', 'zeta'] });
   });
 
   test('returns an empty list when there are no policies', async () => {
@@ -751,6 +820,7 @@ describe('PUT /group-policies/:id', () => {
     expect(result.body.error).toBe(
       'Group policy was changed by someone else. Reload it and apply the change again',
     );
+    expect(result.body.code).toBe('stale-revision');
     expect(groupPolicyStore.getGroupPolicyById(policy.id)?.updatePolicy).toEqual({
       maturityMode: 'all',
     });
@@ -847,6 +917,7 @@ describe('DELETE /group-policies/:id', () => {
 
     expect(result.status).toBe(409);
     expectContract(result, 'delete', '/api/v1/group-policies/{id}');
+    expect(result.body.code).toBe('stale-revision');
     expect(groupPolicyStore.getGroupPolicies()).toHaveLength(1);
     expect(auditRows('group-policy-cleared')).toEqual([]);
   });
@@ -931,6 +1002,9 @@ describe('failure handling', () => {
       'The policy was saved, but updating current members failed. They pick it up on their next write or at restart.',
     );
     expect(groupPolicyStore.getGroupPolicies()).toHaveLength(1);
+    expect(lastLogMessages(1)).toEqual([
+      expect.stringMatching(/^Re-resolving members of group payments failed \(.+\)$/),
+    ]);
   });
 
   test('a member that fails to re-resolve is counted in a warning and the rest still apply', async () => {
@@ -952,6 +1026,11 @@ describe('failure handling', () => {
     expect(result.body.warnings).toContain(
       'The policy was saved, but updating 2 current members failed. They pick it up on their next write or at restart.',
     );
+    // The response only counts them, so the log has to say which and why.
+    expect(lastLogMessages(2)).toEqual([
+      'Re-resolving member a of group payments failed (boom)',
+      'Re-resolving member b of group payments failed (boom)',
+    ]);
   });
 
   test('a single failed member is named in the singular', async () => {

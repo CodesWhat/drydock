@@ -43,7 +43,7 @@ Trigger references in an override are checked when you save: each must match a r
 
 ## Edit notification delivery policy in the UI
 
-The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.9.0 builds. They require a writable [configuration file](/docs/configuration/config-file).
+The notification and action policy editors were introduced in v1.8.0-rc.1 and remain available in v1.10.0-rc.1 test builds. They require a writable [configuration file](/docs/configuration/config-file).
 
 Open a notification provider in **Triggers**, then choose **Edit notification policy**. The editor fetches a fresh configuration snapshot only when you open it or explicitly reload it. It edits `threshold`, `once`, `mode`, `securitymode`, `digestcron`, and `resolvenotifications`, plus `securitydigesttitle` and `securitydigestbody` when the server provides them. The two boolean fields use Yes/No choices and are saved as booleans, including `false`. Older servers retain the six-field editor with template controls unavailable.
 
@@ -89,9 +89,9 @@ Two prefixes are supported for trigger configuration (the legacy third was remov
 | --- | --- | --- |
 | `DD_ACTION_*` | **Current** | `DD_ACTION_DOCKER_MYSERVER_PRUNE=true` |
 | `DD_NOTIFICATION_*` | **Current** | `DD_NOTIFICATION_SMTP_GMAIL_HOST=smtp.gmail.com` |
-| `DD_TRIGGER_*` | **Removed in v1.7.0** — accepted in v1.6 with an `error`-level warning for every detected input; any `DD_TRIGGER_*` variable now fails startup | `DD_TRIGGER_SLACK_MYSLACK_URL=https://...` |
+| `DD_TRIGGER_*` | **Removed in v1.7.0**. v1.6 accepted it with an `error`-level warning for every detected input; any `DD_TRIGGER_*` variable now fails startup | `DD_TRIGGER_SLACK_MYSLACK_TOKEN=xoxb-...` |
 
-Use `DD_ACTION_*` for update-action providers (Docker, Docker Compose, Portainer, Command) and `DD_NOTIFICATION_*` for messaging providers (Slack, SMTP, Discord, etc.). The legacy `DD_TRIGGER_*` prefix no longer works as of v1.7.0 — drydock fails to start and lists every detected variable next to its exact replacement.
+Use `DD_ACTION_*` for update-action providers (Docker, Docker Compose, Portainer, Command) and `DD_NOTIFICATION_*` for messaging providers (Slack, SMTP, Discord, etc.). The legacy `DD_TRIGGER_*` prefix no longer works as of v1.7.0. Drydock fails to start and lists every detected variable next to its exact replacement.
 
 When the same trigger property is set under multiple prefixes, the merge priority is `DD_NOTIFICATION_*` > `DD_ACTION_*` (highest wins).
 
@@ -104,9 +104,10 @@ The following example shows a typical before/after migration for a Docker + Slac
 **Before** (deprecated `DD_TRIGGER_*` form):
 
 ```bash
-# .env — legacy form (deprecated in v1.5.0, removed in v1.7.0)
+# .env, legacy form (deprecated in v1.5.0, removed in v1.7.0)
 DD_TRIGGER_DOCKER_LOCAL_PRUNE=true
-DD_TRIGGER_SLACK_MYSLACK_URL=https://hooks.slack.com/services/T000/B000/xxxx
+DD_TRIGGER_SLACK_MYSLACK_TOKEN=xoxb-your-bot-token
+DD_TRIGGER_SLACK_MYSLACK_CHANNEL=updates
 DD_TRIGGER_SMTP_GMAIL_HOST=smtp.gmail.com
 DD_TRIGGER_SMTP_GMAIL_PORT=465
 ```
@@ -120,11 +121,12 @@ node dist/index.js config migrate --source trigger
 **After** (canonical prefixes):
 
 ```bash
-# .env — canonical form
+# .env, canonical form
 # Update-action triggers use DD_ACTION_*
 DD_ACTION_DOCKER_LOCAL_PRUNE=true
 # Messaging/notification triggers use DD_NOTIFICATION_*
-DD_NOTIFICATION_SLACK_MYSLACK_URL=https://hooks.slack.com/services/T000/B000/xxxx
+DD_NOTIFICATION_SLACK_MYSLACK_TOKEN=xoxb-your-bot-token
+DD_NOTIFICATION_SLACK_MYSLACK_CHANNEL=updates
 DD_NOTIFICATION_SMTP_GMAIL_HOST=smtp.gmail.com
 DD_NOTIFICATION_SMTP_GMAIL_PORT=465
 ```
@@ -142,14 +144,19 @@ Portainer is also an update-action provider and uses the `DD_ACTION_PORTAINER_*`
 - [**Portainer**](/docs/configuration/triggers/portainer) -- Redeploy local Portainer-managed Compose stacks
 - [**Command**](/docs/configuration/triggers/command) -- Execute a shell command
 
+**CI triggers:**
+
+These start a CI run and use the `DD_NOTIFICATION_*` prefix.
+
+- [**GitHub Dispatch**](/docs/configuration/triggers/githubdispatch) -- Ask a GitHub workflow to rebuild a locally built image
+- [**GitLab Pipeline**](/docs/configuration/triggers/gitlabpipeline) -- Start a GitLab pipeline to rebuild a locally built image
+
 **Messaging & notifications:**
 
 - [**AMQP**](/docs/configuration/triggers/amqp) -- AMQP 0-9-1 broker (RabbitMQ)
 - [**Apprise**](/docs/configuration/triggers/apprise) -- Multi-provider notification relay
 - [**Bark**](/docs/configuration/triggers/bark) -- Bark iOS push notification
 - [**Discord**](/docs/configuration/triggers/discord) -- Discord webhook
-- [**GitHub Dispatch**](/docs/configuration/triggers/githubdispatch) -- Ask a GitHub workflow to rebuild a locally built image
-- [**GitLab Pipeline**](/docs/configuration/triggers/gitlabpipeline) -- Start a GitLab pipeline to rebuild a locally built image
 - [**Google Chat**](/docs/configuration/triggers/google-chat) -- Google Chat webhook
 - [**Gotify**](/docs/configuration/triggers/gotify) -- Gotify push notification
 - [**HTTP**](/docs/configuration/triggers/http) -- Generic HTTP request
@@ -164,9 +171,9 @@ Portainer is also an update-action provider and uses the `DD_ACTION_PORTAINER_*`
 - [**PagerDuty**](/docs/configuration/triggers/pagerduty) -- PagerDuty Events API v2 event
 - [**Prowl**](/docs/configuration/triggers/prowl) -- Prowl iOS push notification
 - [**Pushover**](/docs/configuration/triggers/pushover) -- Pushover notification
-- [**Rocket.Chat**](/docs/configuration/triggers/rocketchat) -- Rocket.Chat webhook
+- [**Rocket.Chat**](/docs/configuration/triggers/rocketchat) -- Rocket.Chat channel message
 - [**Signal**](/docs/configuration/triggers/signal) -- Signal message through signal-cli-rest-api
-- [**Slack**](/docs/configuration/triggers/slack) -- Slack webhook
+- [**Slack**](/docs/configuration/triggers/slack) -- Slack bot message
 - [**SMTP**](/docs/configuration/triggers/smtp) -- Email notification
 - [**Teams**](/docs/configuration/triggers/teams) -- Microsoft Teams webhook
 - [**Telegram**](/docs/configuration/triggers/telegram) -- Telegram bot message
@@ -174,6 +181,8 @@ Portainer is also an update-action provider and uses the `DD_ACTION_PORTAINER_*`
 - [**Zulip**](/docs/configuration/triggers/zulip) -- Zulip stream or direct message
 - [**WhatsApp**](/docs/configuration/triggers/whatsapp) -- WhatsApp Cloud API message
 - [**XMPP**](/docs/configuration/triggers/xmpp) -- XMPP chat message
+
+<Callout type="info">Notification triggers that send over HTTP fail on a redirect that would drop the message (`301`, `302` or `303` in answer to a `POST`). Set the URL to its final address. `307` and `308` redirects are followed. The [`http`](/docs/configuration/triggers/http) trigger follows no redirects, and Slack and Pushover use their own client libraries, which don't follow them either. Rocket.Chat, Gotify, Bark, Prowl, Apprise and PagerDuty also fail on any redirect to another host, or from HTTPS to HTTP, because the request carries a credential. Drydock adds the path itself for Rocket.Chat (`/api/v1/chat.postMessage`), Gotify (`/message`), Bark (`/push`) and Apprise (`/notify`), so leave that part out of the URL. PagerDuty's address is fixed, so a redirect there has to be removed from your network or proxy.</Callout>
 
 ## Common trigger configuration
 
@@ -199,16 +208,19 @@ The same setting works with `AUTO=oninclude`: unlabeled containers stay manual, 
 | Env var | Required | Description | Supported values | Default value when missing |
 | --------------------------------------------------------- | :--------------: | ----------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DD_ACTION_{trigger_type}_{trigger_name}_MANUAL` | ⚪ | Manual access baseline for Docker, Docker Compose and Portainer actions on v1.8. Under `AUTO=onauto` or `AUTO=oninclude`, `all` grants manual access when no explicit include list exists. It does not grant automatic execution or bypass an exclusion. | `all`, `oninclude` | Existing access rules (`oninclude`) |
-| `DD_NOTIFICATION_{trigger_type}_{trigger_name}_AUTO` | ⚪ | Controls automatic execution for `update-available` events. `true` (or legacy `all`) — auto-execute for all watched containers, ignoring `dd.action.include`/`dd.action.auto`. `oninclude` — auto-execute only for containers with an explicit `dd.action.include` or `dd.notification.include` label (manual access follows the same label). `onauto` (action triggers only) — split manual and automatic access: `dd.action.include` still grants manual access, but automatic access additionally requires a `dd.action.auto` label match. `false` (or legacy `none`) — disable automatic `update-available` notifications/actions for this trigger, but still open **manual** access to every watched container, ignoring `dd.action.include`. Note: `AUTO=false` does **not** suppress lifecycle notifications (`update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `agent-reconnect`). | `true`, `false`, `oninclude`, `onauto`, `all`, `none` | `oninclude` for action triggers (docker, dockercompose, portainer, command); `true` for notification triggers |
+| `DD_NOTIFICATION_{trigger_type}_{trigger_name}_AUTO` | ⚪ | Controls automatic execution for `update-available` events. `true` (or legacy `all`): auto-execute for all watched containers, ignoring `dd.action.include`/`dd.action.auto`. `oninclude`: auto-execute only for containers with an explicit `dd.action.include` or `dd.notification.include` label (manual access follows the same label). `onauto` (action triggers only): split manual and automatic access: `dd.action.include` still grants manual access, but automatic access additionally requires a `dd.action.auto` label match. `false` (or legacy `none`): disable automatic `update-available` notifications/actions for this trigger, but still open **manual** access to every watched container, ignoring `dd.action.include`. Note: `AUTO=false` does **not** suppress lifecycle notifications (`update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `agent-reconnect`). | `true`, `false`, `oninclude`, `onauto`, `all`, `none` | `oninclude` for action triggers (docker, dockercompose, portainer, command); `true` for notification triggers |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_BATCHTITLE` | ⚪ | The template to use to render the title of the notification (batch mode) | String template with `${containers}` context | `${containers.length} updates available` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_MODE` | ⚪ | Trigger for each container update, trigger once with all available updates as a list, or accumulate updates and send on a schedule | `simple`, `batch`, `digest`, `batch+digest` | `simple` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_DIGESTCRON` | ⚪ | Cron schedule for digest mode flush (only used when `MODE=digest` or `MODE=batch+digest`) | Cron expression | `0 8 * * *` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_SECURITYMODE` | ⚪ | How `security-alert` events are delivered: one notification per container (`simple`), all alerts in a cycle batched on completion (`batch`), or one digest per scan cycle (`digest`) | `simple`, `batch`, `digest`, `batch+digest` | `simple` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_SECURITYDIGESTTITLE` | ⚪ | The template to use to render the title of the security digest (only used when `SECURITYMODE=digest` or `SECURITYMODE=batch+digest`) | String template with `scan.*` vars | `Security scan complete: ${scan.alertCount} ${scan.containerNoun} with findings` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_SECURITYDIGESTBODY` | ⚪ | The template to use to render the body of the security digest | String template with `scan.*` vars | Critical/high severity summary plus scan window |
+| `DD_NOTIFICATION_{trigger_type}_{trigger_name}_NOUPDATES` | ⚪ | Send one "no updates" notification after each watcher scan that finds nothing this trigger would notify about, so silence can't be mistaken for a broken watcher. Notification triggers only | `true`, `false` | `false` |
+| `DD_NOTIFICATION_{trigger_type}_{trigger_name}_NOUPDATESTITLE` | ⚪ | The template to use to render the title of the "no updates" notification (only used when `NOUPDATES=true`) | String template with `watcher`, `type` and `count` vars | `Drydock: no updates (${watcher})` |
+| `DD_NOTIFICATION_{trigger_type}_{trigger_name}_NOUPDATESBODY` | ⚪ | The template to use to render the body of the "no updates" notification (only used when `NOUPDATES=true`) | String template with `watcher`, `type` and `count` vars | `Checked ${count} containers on ${watcher}, no updates found.` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_ONCE` | ⚪ | Run trigger once (do not repeat previous results) | `true`, `false` | `true` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_ORDER` | ⚪ | Trigger execution order (lower runs first) | Number | `100` |
-| `DD_EVENT_HANDLER_TIMEOUT_MS` | ⚪ | Per-handler execution cap in milliseconds. If a single notification handler (e.g. an SMTP transport stalling on retry) runs longer than this value, it is abandoned and the emit chain continues. Prevents one slow provider from stalling the entire update lifecycle. Applies globally — not per-trigger-name. If the value is absent, zero, or non-numeric it falls back to the default silently. | Positive integer (milliseconds) | `30000` (30 s) |
+| `DD_EVENT_HANDLER_TIMEOUT_MS` | ⚪ | Per-handler execution cap in milliseconds. If a single notification handler (e.g. an SMTP transport stalling on retry) runs longer than this value, it is abandoned and the emit chain continues. Prevents one slow provider from stalling the entire update lifecycle. Applies globally, not per-trigger-name. If the value is absent, zero, or non-numeric it falls back to the default silently. | Positive integer (milliseconds) | `30000` (30 s) |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_SIMPLEBODY` | ⚪ | The template to use to render the body of the notification | JS string template with vars `container` | Agent-prefixed update body with watcher suffix; digest updates say the current tag has a newer image, tag/semver updates show local and remote values, and result links are appended when present |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_SIMPLETITLE` | ⚪ | The template to use to render the title of the notification (simple mode) | JS string template with vars `${container}` | Agent-prefixed update title with watcher suffix; digest updates use `New image available for container ... (tag currentTag)`, other updates use `New {kind} found for container ...` |
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_THRESHOLD` | ⚪ | The threshold to reach to run the trigger | `all`, `major`, `major-only`, `minor`, `minor-only`, `patch`, `digest`, and `*-no-digest` variants (`major-no-digest`, `major-only-no-digest`, `minor-no-digest`, `minor-only-no-digest`, `patch-no-digest`) | `all` |
@@ -217,7 +229,7 @@ The same setting works with `AUTO=oninclude`: unlabeled containers stay manual, 
 | `DD_NOTIFICATION_{trigger_type}_{trigger_name}_GROUP` | ⚪ | Restrict this notification instance to containers in one named group. Notification triggers only; action triggers reject it. See [Route notifications to a group](#route-notifications-to-a-group). | Non-empty string | unset (no group restriction) |
 
 <Callout type="warn" title="AUTO also sets the baseline access default, not just automatic execution">
-`all` and `none` don't only decide whether an update fires automatically — they also decide whether `dd.action.include` is consulted for manual access at all. `AUTO=none` reads like "off," but it means "no automatic execution": every watched container still gets **manual** access for that trigger, regardless of `dd.action.include`. `AUTO=all` is the same in reverse — every container gets manual and automatic access, ignoring `dd.action.include`. Only `oninclude` and `onauto` make `dd.action.include` (and, under `onauto`, `dd.action.auto`) actually gate access. See the [labels reference](/docs/configuration/watchers#labels) for the full breakdown.
+`all` and `none` don't only decide whether an update fires automatically. They also decide whether `dd.action.include` is consulted for manual access at all. `AUTO=none` reads like "off," but it means "no automatic execution": every watched container still gets **manual** access for that trigger, regardless of `dd.action.include`. `AUTO=all` is the same in reverse. Every container gets manual and automatic access, ignoring `dd.action.include`. Only `oninclude` and `onauto` make `dd.action.include` (and, under `onauto`, `dd.action.auto`) actually gate access. See the [labels reference](/docs/configuration/watchers#labels) for the full breakdown.
 </Callout>
 
 ### Threshold reference
@@ -234,20 +246,24 @@ The same setting works with `AUTO=oninclude`: unlabeled containers stay manual, 
 
 The semver thresholds can be suffixed with `-no-digest` to exclude digest-only updates. Supported no-digest variants are `major-no-digest`, `major-only-no-digest`, `minor-no-digest`, `minor-only-no-digest`, and `patch-no-digest`. Updates with an `unknown` update kind (e.g. created-date-only changes) are passed through when `threshold=all`, but filtered out for all other threshold values.
 
+A digest update on a floating tag (`:16`, `:latest`) also carries a `semverDiff` when the image declares `org.opencontainers.image.version` on both the running and the new image, and both values are versions (`1.2.3`, `v1.2.3`, `16.1`) with the new one higher. The diff shows up in `container.updateKind.semverDiff`, the API and the approvals queue. The update stays a `digest` update, so thresholds treat it as before: `major`, `minor`, `patch`, `major-only` and `minor-only` pass it whatever the diff, and the `-no-digest` variants still drop it. If either label is missing, isn't a version, or the version didn't go up, the diff stays `unknown`.
+
 ### Notes
 
-- `RESOLVENOTIFICATIONS` is currently implemented for Gotify (auto-deletes the notification message after a successful update). Other providers can be extended to support it.
-- Some messaging triggers (Slack, Telegram, Teams, Matrix, Mattermost, Rocket.Chat, Google Chat, Signal, Zulip, PagerDuty, Opsgenie, Uptime Kuma) also support `DISABLETITLE` (default `false`) to send only the body without a title line.
+- `RESOLVENOTIFICATIONS` is currently implemented for Gotify (auto-deletes the message sent for one container in `simple` mode after a successful update; batch and digest messages stay). Other providers can be extended to support it.
+- Some messaging triggers (AMQP, Bark, Google Chat, Matrix, Mattermost, NATS, Opsgenie, PagerDuty, Prowl, Rocket.Chat, Signal, Slack, Teams, Telegram, Uptime Kuma, WhatsApp, Zulip) also support `DISABLETITLE` (default `false`) to send only the body without a title line.
 - You can set `DD_NOTIFICATION_{trigger_type}_THRESHOLD`, `_ONCE`, `_MODE`, or `_ORDER` to define a default for all triggers of the same type, e.g. `DD_NOTIFICATION_NTFY_THRESHOLD=minor` (or `DD_ACTION_{trigger_type}_...` for action triggers). The same four keys, `THRESHOLD`, `ONCE`, `MODE`, and `ORDER`, are the ones this type-level default mechanism supports.
 - Triggers are executed by ascending `ORDER`; when two triggers have the same `ORDER`, they are sorted by trigger id.
 - Triggers sharing the same trigger name (e.g. `docker.update` and `discord.update`) can share `THRESHOLD`, `ONCE`, `MODE`, and `ORDER`; for each of those keys, if exactly one value is defined among them, that value is used for the others unless they override it explicitly.
 - Setting `ONCE=false` with `MODE=batch` gives a report with all pending updates on every run.
-- `DIGESTCRON` is validated with `cron.validate()` at registration time. An invalid cron expression causes a startup error with a descriptive message — the trigger will not be registered.
+- On `docker`, `dockercompose` and `portainer` actions, `ONCE` doesn't stop an update from being tried again. A pending update that was refused or failed is retried on a later scan, or at the next digest flush in digest mode. In digest mode with `ONCE=true`, an update that was already staged is not staged again.
+- `DIGESTCRON` is validated with `cron.validate()` at registration time. An invalid cron expression causes a startup error with a descriptive message, and the trigger will not be registered.
 - `MODE=digest` accumulates update events in an in-memory buffer and flushes them as a single batch notification on the `DIGESTCRON` schedule. If the same container has multiple updates within the window, only the latest is included. Containers that are updated before the digest fires are automatically evicted from the buffer. Useful for daily email digests: `DD_NOTIFICATION_SMTP_GMAIL_MODE=digest` + `DD_NOTIFICATION_SMTP_GMAIL_DIGESTCRON=0 8 * * *`.
-- `MODE=batch+digest` enables both modes simultaneously — immediate batch emails on each scan cycle plus a scheduled digest summary. Requires `DIGESTCRON` to be set.
+- `MODE=batch+digest` enables both modes simultaneously, with immediate batch emails on each scan cycle plus a scheduled digest summary. Requires `DIGESTCRON` to be set.
 - **Note:** Digest and batch modes still depend on the `update-available` notification rule being enabled (see below). If the trigger is excluded from `update-available` routing, no events reach the buffer.
 - `SECURITYMODE` governs `security-alert` delivery independently of `MODE`. A trigger may legitimately want `MODE=batch` for update notifications and `SECURITYMODE=digest` for security findings. Digest and batch+digest modes buffer alerts per-scan-cycle (keyed by `cycleId`) and flush one summary per cycle on completion. Cycles with zero findings never emit. See the [Security Hardening Guide](/docs/guides/security#quiet-scan-notifications-with-digest-mode) for an end-to-end example.
 - `SECURITYDIGESTTITLE` and `SECURITYDIGESTBODY` use the same sandboxed `${...}` template renderer as other trigger templates. They substitute `scan.*` variables and are not evaluated as JavaScript.
+- `NOUPDATES=true` sends one message per completed watcher scan when none of the containers the trigger covers has an update it would notify about. The trigger's `THRESHOLD`, include and exclude labels and the `update-available` notification rule all apply, so an update below the threshold doesn't block it. An update the trigger already announced (`ONCE`) is still pending, so it stays quiet then too. A scan that errored sends nothing: that means the container list couldn't be read in full, or a container the trigger covers hit an error such as a registry failure, because a "no updates" message there would be wrong. Scans of a subset of containers, such as the pending-discovery check, don't count. `NOUPDATESTITLE` and `NOUPDATESBODY` use the same sandboxed `${...}` renderer as the other templates, with `watcher` (the watcher name), `type` and `count` (containers the trigger covers). It needs `AUTO` to be on, it's rejected on action triggers, and it uses the batch send path, so MQTT doesn't support it. It only reacts to scans run by this instance's own Docker watchers, not to scans on remote agents.
 - Scheduled scans do not emit `security-alert` events by default. Set `DD_SECURITY_SCAN_NOTIFICATIONS=true` to opt in. On-demand scans (UI button, `POST /api/v1/containers/:id/scan`, `POST /api/v1/containers/scan-all`) always emit.
 - Notification deduplication (`ONCE=true`) is now persisted in the `notifications_history` store collection, so `once=true` dedup survives restarts. Previously the dedup state was lost on container restart, causing previously-suppressed notifications to re-fire.
 - Digest and batch-retry buffers enforce a **5,000-entry cap** and a **7-day retention** limit. Entries exceeding the cap or age are evicted before the next digest flush.
@@ -272,10 +288,13 @@ Notification rules control which events fire which triggers. Each rule correspon
 | `container-restart-loop` | No | A watched container crashed repeatedly within a short window |
 | `auth-abuse` | No | Failed logins locked out an account or a source address |
 | `agent-version-mismatch` | No | A remote agent connected on a different version than the controller |
+| `gpu-threshold` | No | A GPU stayed over a limit or stopped being monitored, or recovered. See [GPU alerts](#gpu-alerts) |
 | `maturity-cleared` | Yes | An update previously withheld by the maturity policy (`maturityMode: mature`) has become applicable |
 | `update-pending-approval` | No | A manual-mode update entered the [approval queue](/docs/configuration/actions/approvals) |
+| `autoheal-gave-up` | Yes | [Auto-heal](/docs/configuration/autoheal) stopped restarting a container that is still unhealthy |
+| `container-rolled-back` | Yes | A failed health check rolled a container back to its previous version, or the rollback itself failed. See [Backup & Rollback](/docs/configuration/rollback) |
 
-The in-app bell has audit-backed controls for `update-available`, `update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, and `maturity-cleared`. `agent-reconnect` and `update-pending-approval` remain delivery rules but do not expose a bell toggle because neither action is part of the bell's audit query. Notification-delivery failures are always included. Agent status changes refresh disconnect entries; health-only container changes propagate across local and agent paths, and a replayable health-transition event is ordered after audit processing so the bell refetch sees any newly inserted unhealthy row. Container state alerts work the same way: a replayable `dd:container-state-alert` event is ordered after audit processing, so the bell updates live without a page refresh.
+The in-app bell has audit-backed controls for `update-available`, `update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, and `maturity-cleared`. `agent-reconnect`, `update-pending-approval`, `autoheal-gave-up` and `container-rolled-back` remain delivery rules but do not expose a bell toggle because none of those actions is part of the bell's audit query. Notification-delivery failures are always included. Agent status changes refresh disconnect entries; health-only container changes propagate across local and agent paths, and a replayable health-transition event is ordered after audit processing so the bell refetch sees any newly inserted unhealthy row. Container state alerts work the same way: a replayable `dd:container-state-alert` event is ordered after audit processing, so the bell updates live without a page refresh.
 
 **Dispatch behavior:**
 
@@ -285,14 +304,17 @@ The in-app bell has audit-backed controls for `update-available`, `update-applie
 - **`container-unhealthy`** -- disabled by default. Enable it and assign triggers to receive container health alerts. When its trigger list is empty, all notification triggers fire, and Command triggers run as well. This event always fires regardless of the threshold setting.
 - **`container-stopped`**, **`container-exited`**, **`container-oom-killed`**, **`container-restart-loop`** -- disabled by default, so upgrading never starts sending alerts you did not ask for. Enable the ones you want and assign triggers. When their trigger list is empty, all notification triggers fire. Command and the update actions never run for them. These events always fire regardless of the threshold setting. See [Container state alerts](#container-state-alerts).
 - **`auth-abuse`**, **`agent-version-mismatch`** -- disabled by default. Enable them and assign triggers. When their trigger list is empty, all notification triggers fire. These events always fire regardless of the threshold setting. See [Auth abuse and agent version alerts](#auth-abuse-and-agent-version-alerts).
+- **`gpu-threshold`** -- disabled by default. Enable it and assign triggers. When its trigger list is empty, all notification triggers fire. Command and the update actions never run for it. It always fires regardless of the threshold setting. See [GPU alerts](#gpu-alerts).
 - **`maturity-cleared`** -- enabled by default. When its trigger list is empty, all notification triggers fire. Unlike the events above, it respects `THRESHOLD` and `AUTO` the same way `update-available` does -- a trigger that would never have announced an update also won't announce its maturity, and `AUTO=false` disables it too.
 - **`update-pending-approval`** -- disabled by default. When its trigger list is empty, all notification triggers fire. It respects `THRESHOLD` and `AUTO` the same way `update-available` does, and fires once per queue row, so a re-seen pending candidate never repeats.
+- **`autoheal-gave-up`** -- enabled by default, because it only fires for containers you opted in to [auto-heal](/docs/configuration/autoheal). When its trigger list is empty, all notification triggers fire. Command and the update actions never run for it. This event always fires regardless of the threshold setting, and restarts themselves never notify.
+- **`container-rolled-back`** -- enabled by default, because it only fires when a health check has already forced a rollback ([auto-rollback](/docs/configuration/rollback#auto-rollback-on-health-failure) or a failed update-time health gate) or the rollback itself failed. When its trigger list is empty, all notification triggers fire. Command and the update actions never run for it. This event always fires regardless of the threshold setting.
 
 Rules are managed via `GET /api/v1/notifications` and `PATCH /api/v1/notifications/:id`, or through the **Notifications** view in the UI. The rule detail panel keeps three related controls together:
 
-- **Delivery routing** — `enabled` and `triggers` decide whether the event is delivered and which configured notification providers receive it.
-- **In-app bell** — `bellEnabled` includes or excludes an audit-backed event category from the header bell. For `update-available`, `bellThreshold` can show all updates, major only, minor-and-up, or patch-and-up. Rules without bell audit coverage hide these controls.
-- **Template overrides** — choose a configured notification trigger and override its `simpleTitle`, `simpleBody`, and/or `batchTitle` for this rule. Empty fields inherit the trigger's configured/default template. **Preview** renders the draft with representative event data before saving.
+- **Delivery routing.** `enabled` and `triggers` decide whether the event is delivered and which configured notification providers receive it.
+- **In-app bell.** `bellEnabled` includes or excludes an audit-backed event category from the header bell. For `update-available`, `bellThreshold` can show all updates, major only, minor-and-up, or patch-and-up. Rules without bell audit coverage hide these controls.
+- **Template overrides.** Choose a configured notification trigger and override its `simpleTitle`, `simpleBody`, and/or `batchTitle` for this rule. Empty fields inherit the trigger's configured/default template. **Preview** renders the draft with representative event data before saving.
 
 Overrides are keyed by canonical trigger ID, so the same event can use different copy for Slack, SMTP, ntfy, or any other configured notification provider. They use the same sandboxed `${...}` syntax and variables documented in [Template variable reference](#template-variable-reference). The preview API is `POST /api/v1/notifications/:id/preview`; see the [Notification rules API](/docs/api#notification-rules) for its request shape.
 
@@ -303,15 +325,18 @@ Overrides are keyed by canonical trigger ID, so the same event can use different
 Beyond the classic `update-available` event, triggers can fire on additional events:
 
 - **`update-applied`** -- fires after a container is successfully updated by a Docker or Docker Compose trigger. Useful for audit or confirmation notifications.
-- **`update-failed`** -- fires when an update fails or is rolled back. Carries the container name and error message. Drydock's own self-updates send `update-applied` and `update-failed` too: the new instance announces the result once it finalizes the update, and `event.selfUpdate` is `true` so templates can word it differently.
+- **`update-failed`** -- fires when an update fails or is rolled back. Carries the container name and error message. When the failure is an update-time health gate, the default body ends with how the rollback went, for example `(rolled back to the previous version)`. Drydock's own self-updates send `update-applied` and `update-failed` too: the new instance announces the result once it finalizes the update, and `event.selfUpdate` is `true` so templates can word it differently.
 - **`security-alert`** -- fires when the [Update Bouncer](/docs/configuration/security) detects critical or high vulnerabilities during a pre-update scan. Includes a vulnerability summary.
 - **`agent-disconnect`** -- fires when a remote agent loses its connection. This event **skips threshold checks** (always fires).
 - **`agent-reconnect`** -- fires when a remote agent reconnects after losing connection. Only fires on true reconnects, not the initial startup connection. This event **skips threshold checks** (always fires).
 - **`container-unhealthy`** -- fires when a container's Docker health check transitions into the `unhealthy` state. Does not fire for containers with no `HEALTHCHECK` configured, and does not fire again while the container remains continuously unhealthy -- except when the container restarts (new boot) while unhealthy, which counts as a new episode and fires again. This event **skips threshold checks** (always fires).
 - **`container-stopped`**, **`container-exited`**, **`container-oom-killed`**, **`container-restart-loop`** -- fire when a watched container stops, crashes, runs out of memory or keeps restarting. They **skip threshold checks** (always fire). Details in [Container state alerts](#container-state-alerts).
 - **`auth-abuse`**, **`agent-version-mismatch`** -- fire when failed logins lock out an account or address, or an agent runs a different version than the controller. They **skip threshold checks** (always fire). Details in [Auth abuse and agent version alerts](#auth-abuse-and-agent-version-alerts).
+- **`gpu-threshold`** -- fires when a GPU stays over a limit, when a GPU source fails or a GPU goes missing, and when any of those recovers. It **skips threshold checks** (always fires). Details in [GPU alerts](#gpu-alerts).
 - **`maturity-cleared`** -- fires when an update previously withheld by the [maturity gate](/docs/configuration/actions/update-eligibility) (`maturityMode: mature`) becomes applicable -- the soak window elapses, an override lifts the gate, or the policy changes. Default title: `Update ready for container <name>`. Default body: `Container <name> can now be updated to <tag or digest>: the maturity period has passed`, with a trailing `(N day minimum)` clause when the resolved policy's `maturityMinAgeDays` is known. Default batch title: `<N> updates ready to apply`. Detected both at the container's next watch-cycle scan and, independently and typically sooner, by the [maturity gate sweep](#maturity-gate-sweep). Deduplicated against the generic `update-available` notification for the same result, so the same update is never announced twice. **Action triggers are unaffected** -- Docker, Docker Compose, and Command triggers keep applying the update on their normal watch/scan cadence; this event only affects notification delivery.
 - **`update-pending-approval`** -- fires when an update candidate enters the [approval queue](/docs/configuration/actions/approvals). Default title: `Update awaiting approval for container <name>`. Default body: `Container <name> has an update awaiting approval: <from> to <to>`, followed by the queue link when `DD_PUBLIC_URL` is set. Default batch title: `<N> updates awaiting approval`. Deduplicated on the approval row, so it survives a restart without re-notifying. **Action triggers are unaffected.**
+- **`autoheal-gave-up`** -- fires when [auto-heal](/docs/configuration/autoheal) uses up a container's restarts and it is still unhealthy. Default title: `Auto-heal gave up on <name>`. Default body: `<name> is still unhealthy after <n> restarts`. Default batch title: `Auto-heal gave up on <N> containers`. Sent once per unhealthy episode. It **skips threshold checks** (always fires), and action triggers never run for it.
+- **`container-rolled-back`** -- fires when a health check rolls a container back, and again with failure wording when the rollback doesn't complete and the container may still run the new version. Both outcomes use this one rule. Default title: `Rolled back <name> to <fromVersion>`, or `Rollback failed for <name>` on failure. Default body: `<name> failed its health check after updating to <toVersion> and was rolled back to <fromVersion>`, or `<name> failed its health check after updating to <toVersion> and the rollback did not complete: <reason>`. Default batch title: `<N> containers hit a health-check rollback`. It **skips threshold checks** (always fires), and action triggers never run for it. A custom template for the rule has to cover both outcomes, using `event.failed` to tell them apart.
 
 <Callout type="info">To receive notifications for these events, add the desired trigger IDs to the corresponding notification rule via the API or UI.</Callout>
 
@@ -333,7 +358,8 @@ Behavior worth knowing:
 - **Drydock's own work is never reported.** Stops and recreates during an update or rollback, including the minute after one ends, raise no alert, and do not count toward a restart loop.
 - **Only watched containers alert.** Containers Drydock does not watch (`dd.watch=false`) never produce these events.
 - **Agents raise them too.** A Drydock agent classifies the Docker events on its own host, with the same one-crash-one-alert, restart loop and update suppression rules, and sends the finished alert to the controller. The `RESTARTLOOP_THRESHOLD` and `RESTARTLOOP_WINDOW` settings are read on the agent, so set them on each agent. The controller then routes it like any other alert, so triggers and templates work the same. An agent from before this release sends nothing, so its containers raise no state alerts until it is upgraded.
-- **Portwing agents too.** A Portwing agent that advertises the `dd:container-event` capability forwards raw die, oom and stop events over both the Standard and Edge connections, and Drydock classifies them on the controller with the same rules and the default restart loop settings (3 crashes in 300 seconds). Only containers Drydock watches alert. Edge can drop these events under load and nothing is replayed after a Docker reconnect, so an alert can occasionally be missed.
+- **Portwing agents too.** A Portwing agent that advertises the `dd:container-event` capability forwards raw die, oom and stop events over both the Standard and Edge connections, and Drydock classifies them on the controller with the same rules and the default restart loop settings (3 crashes in 300 seconds). Only containers Drydock watches alert. An agent that doesn't advertise `event-replay` can drop these events under load and nothing is replayed after a Docker reconnect, so an alert can occasionally be missed.
+- **Catch-up events from Portwing.** A Portwing agent that advertises `event-replay` replays the container events it missed while disconnected (the last 512 events, 1 MiB or 15 minutes). Drydock drops an event it already handled, matched on the event's `dedupeKey`, and counts restart loops by when the container crashed rather than when the event arrived, so a burst of old crashes isn't read as a restart loop. A crash that was missed still alerts once, and its reason ends with `(caught up after reconnect)`. The agent's own `replayed` flag is only a hint and isn't used to decide anything.
 - **The bell updates live.** Each alert is sent to open UI sessions as a `dd:container-state-alert` event (see [Server-Sent Events](/docs/api#server-sent-events-sse)) after its audit entry is written, so the bell shows it without a refresh when its `bellEnabled` is on. The event carries only the alert kind, container name and id, and the exit code, reason and restart-loop counters.
 - **Requires Docker events.** `DD_WATCHER_{name}_WATCHEVENTS` must stay `true` (the default).
 
@@ -362,6 +388,18 @@ Two more rules, both **disabled by default**.
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
 | `DD_ALERTS_AGENTVERSIONPATCH` | ⚪ | Also alert when only the patch version differs | `true`, `false` | `false` |
+
+## GPU alerts
+
+`gpu-threshold` is **disabled by default**. It needs [GPU monitoring](/docs/configuration/gpu), which is where the limits are set.
+
+| Alert | Title when it fires | Title when it recovers |
+| --- | --- | --- |
+| A value over its limit | `GPU 0 on <host>: memory over its limit` | `GPU 0 on <host>: memory back to normal` |
+| A source failing for 10 minutes | `GPU source <name> on <host>: not answering` | `GPU source <name> on <host>: answering again` |
+| A GPU missing for 10 minutes | `GPU 0 on <host>: missing` | `GPU 0 on <host>: back` |
+
+A limit alert names the GPU, its model, the host, the value, the limit and the containers on it. Quiet hours and silences apply as they do to other rules. In templates, `event.title`, `event.summary`, `event.state` (`firing` or `recovered`), `event.metric` (`utilization`, `memory`, `temperature`, `source` or `missing`), `event.gpuName`, `event.model`, `event.host` and `event.containerList` are set.
 
 ## Quiet hours and silences
 
@@ -435,7 +473,7 @@ Drydock uses a durable **notification outbox** to persist and retry failed notif
 
 ## Why didn't I get a notification?
 
-Drydock remembers the last reason each notification trigger skipped a container, so you can see it without turning on debug logging. Open the container's detail view and look at the **Notifications** list on the Actions tab, or read `notificationSkips` from `GET /api/v1/containers/{id}`. The debug dump (Config > Diagnostics) carries every recorded skip under `notificationSkips`.
+Drydock remembers the last reason each notification trigger skipped a container, so you can see it without turning on debug logging. Open the container's detail view and look at the **Notifications** list on the Actions tab, or read `notificationSkips` from `GET /api/v1/containers/{id}`. The debug dump (Settings > General > Diagnostics) carries every recorded skip under `notificationSkips`.
 
 To see it from the trigger side, open a notification trigger in the Triggers view (or a rule's assigned triggers in the Notifications view) and read **Recent skips**. It lists the containers that trigger skipped, newest first, with the reason and a link to each container. The same list is available from `GET /api/v1/triggers/{type}/{name}/skips` (and `/api/v1/triggers/{type}/{name}/{agent}/skips` for an agent trigger). It takes `limit` (default 50, maximum 200) and `offset`, needs the `read` scope, and returns `data` entries of `containerId`, `containerName` (`null` if the container is gone), `reason` and `at`, plus `total` and `hasMore`. Like the container view it holds one entry per container, in memory, so it resets on restart.
 
@@ -458,7 +496,7 @@ If a container has an update but the expected notification never arrives, turn o
 
 Set `DD_LOG_LEVEL=debug` (see [Logs](/docs/configuration/logs)). Every component logs through a child logger bound with a `component` field, so once debug logging is on you can narrow to the trigger you're investigating:
 
-- A trigger's own logger is `trigger.<type>.<name>` -- for example `DD_NOTIFICATION_SLACK_OPS_URL=...` logs as `trigger.slack.ops`.
+- A trigger's own logger is `trigger.<type>.<name>` -- for example `DD_NOTIFICATION_SLACK_OPS_TOKEN=...` logs as `trigger.slack.ops`.
 - Per-container log lines from a trigger add a `container` field carrying the container's full name. Not every skip reason below goes through that per-container child logger, though -- some embed the container name directly in the message text instead (noted in the table).
 - A watcher's own registry-check failures log as `watcher.docker.<name>`, also with a `container` field -- worth checking first if the update was never detected at all, not just never notified.
 
@@ -516,7 +554,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.watcher` | Watcher name | `local` |
 | `container.agent` | Agent name (when using distributed agents) | `remote-1` |
 | `container.notificationAgentPrefix` | Server identification prefix: `[agentName]` + space for agent containers, `[controllerName]` + space for controller containers when agents exist, empty for single-server setups | `[prod-server]` |
-| `container.notificationServerName` | Server identity — agent name for agent containers, controller name (from `DD_SERVER_NAME`, otherwise the detected daemon host name when available, then the process hostname) for controller containers. Always resolved regardless of setup | `prod-server` |
+| `container.notificationServerName` | Server identity: agent name for agent containers, controller name (from `DD_SERVER_NAME`, otherwise the detected daemon host name when available, then the process hostname) for controller containers. Always resolved regardless of setup | `prod-server` |
 | `container.image.name` | Image name | `library/nginx` |
 | `container.image.registry.name` | Registry provider name | `hub` |
 | `container.image.registry.url` | Registry URL | `https://registry-1.docker.io` |
@@ -531,7 +569,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.updateKind.kind` | Update type: `tag`, `digest`, or `unknown` | `tag` |
 | `container.updateKind.localValue` | Current version (tag or digest) | `1.24.0` |
 | `container.updateKind.remoteValue` | New version (tag or digest) | `1.25.0` |
-| `container.updateKind.semverDiff` | Semver diff level: `major`, `minor`, `patch`, `prerelease`, or `unknown` | `minor` |
+| `container.updateKind.semverDiff` | Semver diff level: `major`, `minor`, `patch`, `prerelease`, or `unknown`. Digest updates carry one when both images set `org.opencontainers.image.version` | `minor` |
 | `container.result.tag` | New tag value from the registry | `1.25.0` |
 | `container.result.digest` | New digest value from the registry | `sha256:def456...` |
 | `container.result.created` | Creation date of the new image | `2024-02-01T08:00:00Z` |
@@ -545,9 +583,10 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `isDigestUpdate` | Whether this update is digest-only rather than a tag change | `false` |
 | `updateKindLabel` | `base image update` for a locally built image whose upstream base has a newer tag, otherwise the update kind (`tag` or `digest`) | `base image update` |
 | `updateKindNote` | Extra note the default body appends for a base image update, empty otherwise | `(base image of a locally built image, notification only)` |
-| `event.kind` | Event kind for a non-baseline notification: `update-failed`, `security-alert`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-abuse`, `agent-version-mismatch`, `maturity-cleared`, `update-pending-approval`, `agent-disconnect`, or `agent-reconnect`; unset for an ordinary update | `security-alert` |
+| `event.kind` | Event kind for a non-baseline notification: `update-failed`, `security-alert`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-abuse`, `agent-version-mismatch`, `gpu-threshold`, `maturity-cleared`, `update-pending-approval`, `autoheal-gave-up`, `container-rolled-back`, `agent-disconnect`, or `agent-reconnect`; unset for an ordinary update | `security-alert` |
 | `event.error` | Error message (`event.kind` = `update-failed`) | `Pull failed: 401 Unauthorized` |
 | `event.selfUpdate` | `true` when an `update-applied` or `update-failed` event reports an update of Drydock itself; unset otherwise | `true` |
+| `event.rollbackOutcome`, `event.rollbackNote` | Where the rollback stands when an `update-failed` event comes from a failed update-time health gate: `rolled-back`, `pending` or `failed`, with a short phrase for it such as `rolled back to the previous version`. Unset for every other failure | `rolled-back` |
 | `event.details`, `event.status`, `event.blockingCount` | Alert details, status, and blocking-finding count (`event.kind` = `security-alert`) | `12` |
 | `event.previousHealth` | Health status before the container went unhealthy (`event.kind` = `container-unhealthy`) | `healthy` |
 | `event.scope`, `event.username`, `event.source`, `event.failedAttempts`, `event.windowSeconds`, `event.lockoutSeconds` | Lockout details (`event.kind` = `auth-abuse`); `event.scope` is `account` or `ip` | `account` |
@@ -556,6 +595,8 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `event.restartCount`, `event.windowSeconds` | Crashes counted and window length in seconds (`event.kind` = `container-restart-loop`) | `3` |
 | `event.minAgeDays`, `event.pendingSince` | Configured maturity window and when the gate started waiting (`event.kind` = `maturity-cleared`) | `7` |
 | `event.approvalId`, `event.approvalUrl`, `event.fromRef`, `event.toRef` | Queue row id, deep link (empty without `DD_PUBLIC_URL`), and the version change (`event.kind` = `update-pending-approval`) | `1.0.0` |
+| `event.attempts`, `event.lastStatus` | Restarts auto-heal ran in the episode and the container's health status when it gave up (`event.kind` = `autoheal-gave-up`) | `3` |
+| `event.failed`, `event.trigger`, `event.fromVersion`, `event.toVersion`, `event.reason` | Whether the rollback failed to complete (`true`) or finished (`false`), what forced it (`health-window` for the post-update watch, `health-gate` for the update-time health gate), the version restored (`fromVersion`), the version the update moved to (`toVersion`), and why (`event.kind` = `container-rolled-back`) | `1.0.0` |
 | `event.agentName`, `event.reason` | Agent name and disconnect reason (`event.kind` = `agent-disconnect` / `agent-reconnect`) | `remote-1` |
 
 ### Batch mode variables
@@ -598,7 +639,7 @@ ${container.result.softwareVersion ? container.result.softwareVersion : containe
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     environment:
       - DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container $${container.name} can be updated
@@ -611,7 +652,7 @@ services:
 docker run \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLETITLE=Container ${container.name} can be updated' \
   -e 'DD_NOTIFICATION_SMTP_GMAIL_SIMPLEBODY=Container ${container.name} can be updated from ${container.updateKind.localValue.substring(0, 15)} to ${container.updateKind.remoteValue.substring(0, 15)}' \
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 </Tabs>

@@ -97,7 +97,7 @@ export const portwingPaths = {
           items: enrollmentCodeRecord,
         }),
         401: errorResponse('Authentication required'),
-        403: errorResponse('The caller is an API key'),
+        403: errorResponse('The caller is an API key, or lacks the admin role'),
       },
     },
     post: {
@@ -149,7 +149,7 @@ export const portwingPaths = {
         400: errorResponse('Invalid label or expiresInHours'),
         401: errorResponse('Authentication required'),
         403: errorResponse(
-          'The caller is an API key, or the calling session signed in with a recovery code',
+          'The caller is an API key or lacks the admin role, or the calling session signed in with a recovery code',
         ),
         409: errorResponse('Too many enrollment codes are pending; revoke unused ones first'),
       },
@@ -166,7 +166,7 @@ export const portwingPaths = {
         204: noContentResponse,
         400: errorResponse('Invalid codeId format: must be exactly 12 lowercase hex characters'),
         401: errorResponse('Authentication required'),
-        403: errorResponse('The caller is an API key'),
+        403: errorResponse('The caller is an API key, or lacks the admin role'),
         404: errorResponse('No enrollment code with the given codeId'),
         409: errorResponse('The code was already used or revoked'),
       },
@@ -184,6 +184,7 @@ export const portwingPaths = {
           items: agentKeyRecord,
         }),
         401: errorResponse('Authentication required'),
+        403: errorResponse('The caller is an API key, or lacks the admin role'),
       },
     },
     post: {
@@ -232,7 +233,7 @@ export const portwingPaths = {
         400: errorResponse('Malformed request — invalid pubkeyBase64 or missing fields'),
         401: errorResponse('Authentication required'),
         403: errorResponse(
-          'The caller is an API key, or the calling session signed in with a recovery code',
+          'The caller is an API key, anonymous, or lacks the admin role, or the calling session signed in with a recovery code',
         ),
         409: errorResponse('An active key with this keyId already exists'),
       },
@@ -249,6 +250,7 @@ export const portwingPaths = {
         204: noContentResponse,
         400: errorResponse('Invalid keyId format — must be exactly 16 lowercase hex characters'),
         401: errorResponse('Authentication required'),
+        403: errorResponse('The caller is an API key, or lacks the admin role'),
         404: errorResponse('No active key found with the given keyId'),
       },
     },

@@ -49,13 +49,41 @@ function refill(bucket: Bucket): void {
   bucket.tokens = Math.min(bucket.burst, bucket.tokens + added);
   bucket.lastRefillAt = now;
 }
+
+/**
+ * Sleep for one refill interval, ending early with the signal's reason when it
+ * aborts. The timer and the listener each clear the other, so neither outlives
+ * the wait.
+ */
+function sleepUntilRefill(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) {
+    return sleep(ms);
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = globalThis.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 /**
  * Acquire one token for the given bucket, waiting if necessary.
+ *
+ * With a `signal`, the wait ends when it aborts: the promise rejects with the
+ * signal's reason and no token is spent. An already-aborted signal rejects
+ * before the bucket is touched, even when a token is available.
  */
-export async function acquireToken(config: BucketConfig): Promise<void> {
+export async function acquireToken(config: BucketConfig, signal?: AbortSignal): Promise<void> {
   const bucket = getOrCreateBucket(config);
 
   while (true) {
+    signal?.throwIfAborted();
     refill(bucket);
 
     if (bucket.tokens >= 1) {
@@ -65,7 +93,7 @@ export async function acquireToken(config: BucketConfig): Promise<void> {
 
     // Wait for enough time to accumulate one token
     const waitMs = Math.ceil(((1 - bucket.tokens) / bucket.ratePerSec) * 1000);
-    await sleep(waitMs);
+    await sleepUntilRefill(waitMs, signal);
   }
 }
 

@@ -15,12 +15,14 @@ The trigger will:
 - Update the related docker-compose.yml file
 - Clone the existing container specification
 - Pull the new image
-- Stop the existing container
-- Remove the existing container
-- Create the new container
+- Prune unused old tags if `PRUNE` is enabled
+- Rename the existing container to `{name}-old-{timestamp}`
+- Create the new container under the original name
+- Stop the existing container (if it was running)
 - Start the new container (if the previous one was running)
 - Run `post_start` hooks declared on the updated service (if any)
-- Remove the previous image (optionally)
+- [Check that the container stays up](/docs/configuration/actions#post-start-liveness-check), restoring the previous container if it doesn't
+- Remove the renamed old container
 
 ## Variables
 
@@ -28,8 +30,8 @@ The trigger will:
 | --- | :---: | --- | --- | --- |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILE` | ⚪ | The docker-compose.yml file location or directory (can also be set per container via the `dd.compose.file` label). When a directory is given, Drydock probes for `compose.yaml`, `compose.yml`, `docker-compose.yaml`, and `docker-compose.yml` in order. | | |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_BACKUP` | ⚪ | Backup the docker-compose.yml file as `.back` before updating? | `true`, `false` | `false` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PRUNE` | ⚪ | If the old image must be pruned after upgrade | `true`, `false` | `false` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DRYRUN` | ⚪ | When enabled, only pull the new image ahead of time | `true`, `false` | `false` |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_PRUNE` | ⚪ | After pulling the new image, remove every other unused tag of the same repository from this host, including tags you pulled yourself. Keeps the current and new tags, the rollback backups (`BACKUPCOUNT`) of every container Drydock watches on that host, and any image a running or stopped container uses, under any of its tags. Pruning is skipped in dry run or if container usage can't be checked. | `true`, `false` | `false` |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DRYRUN` | ⚪ | When enabled, pull and check the new image without replacing the container or writing the Compose file. No hooks run, no backup is recorded and nothing is pruned | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_BACKUPCOUNT` | ⚪ | Number of image backups to retain per container | Integer | `3` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_LIVENESSWINDOW` | ⚪ | Milliseconds to watch a recreated container that has no `HEALTHCHECK`, rolling back if it exits, is OOM-killed or restarts. `0` disables the watch | Integer | `0` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_AUTOREMOVETIMEOUT` | ⚪ | Wait timeout for container auto-removal (ms) | Integer | `10000` |
@@ -42,24 +44,26 @@ The trigger will:
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_RECONCILIATIONMODE` | ⚪ | Compose/runtime reconciliation mode before lifecycle (`warn`, `block`, or `off`) | `warn`, `block`, `off` | `warn` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_DIGESTPINNING` | ⚪ | Write digest-pinned compose image references when a digest is available | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_COMPOSEFILEONCE` | ⚪ | Pull, gate, and rewrite the compose file once per service instead of once per container, then recreate every container of that service individually | `true`, `false` | `false` |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILEONLY` | ⚪ | Write the updated compose file (or env file) and stop: nothing is pulled, recreated or restarted, and no hooks run. You apply it yourself. Ignored when `DRYRUN` is on. See [Writing the file only](#writing-the-file-only) | `true`, `false` | `false` |
 | `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_MOUNTPREFIXFALLBACK` | ⚪ | Allow compose file matching by trailing project-directory/file path when the Docker label/inspect path and trigger `FILE` differ only by host/container mount prefix | `true`, `false` | `false` |
-| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_CONCURRENCY` | ⚪ | Max simultaneous compose-file groups updated through this trigger; overrides the global [`DD_UPDATE_CONCURRENCY`](/docs/configuration/actions#update-concurrency). Bounds how many independent compose files update at once — every container sharing one compose file still updates together as a single unit, in the same order it always has. | Positive integer | inherits the global value (`1`) |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_ENVFILE` | ⚪ | Env file that holds the variable of an interpolated image tag (`image: repo/app:${TAG}`). Opt-in: Drydock writes the new tag there and stops, without recreating anything. See [Images set through a variable](#images-set-through-a-variable) | Path relative to the compose file directory, or absolute inside it | |
+| `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_CONCURRENCY` | ⚪ | Max simultaneous compose-file groups updated through this trigger; overrides the global [`DD_UPDATE_CONCURRENCY`](/docs/configuration/actions#update-concurrency). Bounds how many independent compose files update at once. Every container sharing one compose file still updates together as a single unit, in the same order it always has. | Positive integer | inherits the global value (`1`) |
 
 This trigger also supports the [common configuration variables](/docs/configuration/triggers/#common-trigger-configuration), but only supports the `batch` mode.
 
 **Notes:**
 
-- The env var keys for `COMPOSEFILEONCE`, `COMPOSEFILELABEL`, `RECONCILIATIONMODE`, `DIGESTPINNING`, and `MOUNTPREFIXFALLBACK` are case-insensitive — both the lowercased form (e.g. `composefileonce`) and the camelCase form (e.g. `composeFileOnce`) are accepted.
+- The env var keys for `COMPOSEFILEONCE`, `COMPOSEFILELABEL`, `RECONCILIATIONMODE`, `DIGESTPINNING`, `FILEONLY`, and `MOUNTPREFIXFALLBACK` are case-insensitive. Both the lowercased form (e.g. `composefileonce`) and the camelCase form (e.g. `composeFileOnce`) are accepted.
 - The removed `wud.compose.file` label is ignored as of v1.6. Use `dd.compose.file`, or run `node dist/index.js config migrate` to rewrite existing compose files.
 
 ## Auto-detection
 
 For every update, Drydock resolves the active compose-file chain in this order, and the first non-empty source wins:
 
-1. **Configured compose-file label** on the watched container — `dd.compose.file` by default, or the label named by `COMPOSEFILELABEL`.
+1. **Configured compose-file label** on the watched container. This is `dd.compose.file` by default, or the label named by `COMPOSEFILELABEL`.
 2. **`com.docker.compose.project.config_files`** from the watched container, resolved relative to `com.docker.compose.project.working_dir` when needed. Multi-file Compose chains are preserved in their declared order and host paths are mapped through Drydock's bind mounts.
-3. **Docker inspect fallback** — re-reads those standard Compose project labels from the live container when they were absent from the watcher snapshot.
-4. **Trigger-level `FILE` configuration** — `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILE` is the last-resort default. If it names a directory, Drydock probes `compose.yaml`, `compose.yml`, `docker-compose.yaml`, then `docker-compose.yml`.
+3. **Docker inspect fallback** re-reads those standard Compose project labels from the live container when they were absent from the watcher snapshot.
+4. **Trigger-level `FILE` configuration**. `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILE` is the last-resort default. If it names a directory, Drydock probes `compose.yaml`, `compose.yml`, `docker-compose.yaml`, then `docker-compose.yml`. A configured `FILE` also limits the action: a container whose resolved compose files don't include it is skipped with a warning.
 
 Most Docker Compose users do not need to configure the file path at all. As long as containers were started with `docker compose up`, the `config_files` label is present and Drydock resolves the path automatically.
 
@@ -97,7 +101,7 @@ The Docker Compose trigger uses the Docker Engine API directly for all runtime o
 
 ## Tag vs digest updates
 
-For **tag-based updates**, the trigger patches the compose file with the new tag and then recreates the container. For **digest-only updates** (same tag, new digest), the compose file is left unchanged and only the container runtime is refreshed (pull new image, stop/remove old container, recreate with new image).
+For **tag-based updates**, the trigger patches the compose file with the new tag and then recreates the container. For **digest-only updates** (same tag, new digest), only the container runtime is refreshed (pull the new image and replace the container). The compose file is left unchanged unless `DIGESTPINNING=true`, which writes the new digest into it.
 
 Either way the new container takes the new image's defaults for anything you didn't set yourself. [Image defaults after an update](/docs/configuration/triggers/docker#image-defaults-after-an-update) covers how drydock decides, and what to do with a container an earlier version updated.
 
@@ -117,15 +121,68 @@ Before persisting a compose mutation, Drydock validates the candidate file by pa
 
 ### Images set through a variable
 
-If the `image:` of the service being updated uses Compose interpolation (`$VAR`, `${VAR}`, `${VAR:-default}` or `${VAR?error}`), Drydock refuses the update instead of rewriting the file. Flattening `image: ${IMAGE}` or `image: repo/app:${TAG}` to a literal tag would silently break an `.env`-driven setup, because Drydock never edits `.env` and does not read `--env-file`.
+If the `image:` of the service being updated uses Compose interpolation (`$VAR`, `${VAR}`, `${VAR:-default}` or `${VAR?error}`), Drydock never flattens it to a literal tag. Rewriting `image: ${IMAGE}` or `image: repo/app:${TAG}` would silently break an `.env`-driven setup.
 
-The update fails before any file write, backup or container change, with an error that names the variable or variables. Previews and dry runs report the same refusal, and the failure reason is recorded in the audit log and sent to your notification triggers. To update such a service, change the variable yourself (for example `TAG=1.2.3` in `.env`) and recreate the service. An escaped `$$` is a literal dollar sign, not interpolation, so an image containing one is still rewritten. Writing the new value back to an opt-in environment file is planned for v1.10 ([discussion #1831](https://github.com/CodesWhat/drydock/discussions/1831)).
+By default the update is refused before any file write, backup or container change, with an error that names the variable or variables. Previews and dry runs report the same refusal, and the failure reason is recorded in the audit log and sent to your notification triggers. An escaped `$$` is a literal dollar sign, not interpolation, so an image containing one is still rewritten.
+
+#### Staging the new tag in an env file (opt-in)
+
+Set `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_ENVFILE` to the env file that holds the variable (a path relative to the compose file's directory, or absolute). For an image like `repo/app:${TAG}`, Drydock then writes the new tag into that file and stops. It does not pull the image, recreate or restart the container, or touch the other services that share the variable. The update is reported as staged, for example `Staged TAG=1.1.0 in /stack/.env for app, migrate; run docker compose up to apply`. Run `docker compose up` yourself to apply it to every service that uses the variable.
+
+The staged update is recorded in the audit log as `update-staged`, and the operation shows as succeeded with the phase `staged`. It does not count as an applied update, so the container keeps showing the update as available until you recreate it. The update preview shows the `TAG: old -> new in <file>` change and every service in the project that uses the variable, or the reason it can't be done.
+
+Drydock edits only the value. The key, `export` prefix, quotes, inline comment, other lines, line endings and final newline stay as they were. The file is replaced atomically, keeping its mode and owner, while holding the compose file lock.
+
+The preview also returns a `fingerprint` for the env file (the sha256 of its contents) as `compose.envTag.fingerprint`, so a client can tell whether the file changed since it looked. Staging doesn't take a fingerprint: it checks the file again under the lock and refuses with `env-file-drifted` if the variable no longer holds the tag the container is running.
+
+##### Security gate
+
+Nothing is pulled, so the security gate can't scan a pulled image, but it still runs before anything is written. Drydock verifies the signature and scans the candidate image straight from its registry, the same checks the pull path runs, with the same refusals and audit entries (`security-scan-blocked`, `security-scan-failed`, `security-signature-blocked`, `security-signature-failed`). A refusal stops the update before the env file is touched and the operation ends as failed. The gate honors `DD_SECURITY_GATE_MODE`, `dd.security.gate`, and `DD_SECURITY_AVAILABILITY_POLICY` the way it does for any other update, and is skipped when security scanning isn't configured. The scan covers the tag as it resolves when you stage the update. The pull at `docker compose up` is Compose's own, and Drydock doesn't scan it again, so a tag that moves between staging and `docker compose up` isn't covered.
+
+##### Digest-only updates
+
+An env file can only move a tag. When the update is a digest-only change (the tag stays the same and the image behind it changed), there is nothing to write, so Drydock refuses it with `digest-update-not-stageable` in both the preview and the update, instead of reporting it as staged. Pin the image by tag, so updates move the tag, or pull and recreate the service yourself.
+
+##### Remote agents
+
+When the container runs on an agent, the agent stages the change in its own env file. The controller records the operation as succeeded in the `staged` phase and adds the `update-staged` audit entry once, when the agent reports it.
+
+##### When staging is refused
+
+Drydock refuses to stage the change, and says why, when:
+
+- the update is a digest-only change (`digest-update-not-stageable`);
+- the security gate blocks the candidate image, as described above;
+- the env file resolves (after following symlinks) outside the compose project directory (`env-file-outside-stack`) or isn't a regular file (`env-file-not-regular`);
+- the variable is missing, defined more than once, or has a value Drydock can't rewrite safely;
+- the variable is also set in Drydock's own process environment, because the shell environment wins over an env file in Compose, so editing the file would not change the image;
+- the variable is used somewhere other than an image tag, so the edit would change more than the image;
+- the value in the file no longer matches the tag the container is running (`env-file-drifted`), which means someone edited it since the last check, or it changes between the read and the write.
+
+Without `ENVFILE`, interpolated images keep being refused as described above. Drydock does not read `--env-file` or a project-level `.env` on its own.
+
+## Writing the file only
+
+Set `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILEONLY=true` when you want Drydock to change the compose file and leave the running containers alone. Drydock writes the new image into the compose file and stops. It doesn't pull the image, stop or recreate the container, run lifecycle hooks, or start a rollback monitor. You apply the change yourself, for example by committing the file to a GitOps repository or running `docker compose up -d` when you're ready.
+
+The write goes through the same path as a normal update: the optional `.back` backup (`BACKUP=true`), validation of the full compose chain before anything is persisted, the check that the file still matches what Drydock last read, and the compose file containment rules. The candidate image also passes the signature check and vulnerability scan first, straight from its registry, so a blocked image is never written. A refusal stops the update before the file is touched and the operation ends as failed.
+
+The result is reported as staged, the same way an [env file stage](#staging-the-new-tag-in-an-env-file-opt-in) is: the operation shows as succeeded with the phase `staged`, the audit log gets an `update-staged` entry, and no update-applied notification is sent. The container keeps showing the update as available until you recreate it.
+
+Running it again is a no-op. When the compose file already names the target image, Drydock doesn't rewrite it, doesn't touch the backup, and doesn't add another `update-staged` entry. The operation still ends as staged.
+
+How it combines with other options:
+
+- `DRYRUN=true` wins. A dry run writes nothing, so `FILEONLY` is ignored and the usual dry run happens.
+- With `ENVFILE` set, a service whose image tag comes from a variable is staged in the env file, exactly as described above, and every other service is written to the compose file. Neither recreates anything.
+- `COMPOSEFILEONCE` has no effect, because there is nothing to pull or gate once per service.
+- A digest-only update (same tag, new digest) has nothing to write into a tag, so it is refused with an error instead of being reported as staged. Turn on `DIGESTPINNING` and the compose file records the digest, or pull and recreate the service yourself.
 
 ## Update Concurrency
 
-Services within the same compose stack are serialized by a **per-compose-project lock** — only one service in a given stack updates at a time. Services in different stacks (or bare containers) can update concurrently. This prevents `docker compose up` orchestration conflicts without restricting cross-stack parallelism.
+Services within the same compose stack are serialized by a **per-compose-project lock**, so only one service in a given stack updates at a time. Services in different stacks can update at the same time when this action's `CONCURRENCY` (default `1`) allows it.
 
-A global `DD_UPDATE_MAX_CONCURRENT` cap (default: unlimited) limits the total simultaneous update lifecycles across all stacks. See [Container Actions — Global Concurrency Cap](/docs/configuration/actions#global-concurrency-cap) for details.
+A global `DD_UPDATE_MAX_CONCURRENT` cap (default: unlimited) limits the total simultaneous update lifecycles across all stacks. See [Global concurrency cap](/docs/configuration/actions#global-concurrency-cap) for details.
 
 ## Reconciliation behavior
 
@@ -137,21 +194,33 @@ Before lifecycle execution, Drydock checks the running container image against t
 
 ## Compose inline configs
 
-<Callout type="warn">A Compose `configs:` entry defined with inline `content:` (or `environment:`) isn't kept when Drydock recreates the container. Compose copies that file into the container's writable layer after creating it, and Drydock rebuilds the container from its inspected settings, so the updated container loses that file. If the image ships its own file at the same path, the container sees the image's version instead, so the service can start on default settings. To restore it, make sure the service's `image:` names the updated image, then run `docker compose up -d --force-recreate <service>`; a plain `docker compose up` can skip the container because the replacement keeps Compose's labels. Configs that use `file:` are bind mounts and are kept. Until this is fixed in 1.10, use a `file:` config or a bind mount for anything the service needs at startup.</Callout>
+Starting with v1.9.0-rc.12, Drydock tries to preserve inline Compose configs when it recreates a container. It reads the Compose files to identify each target, copies the existing file from the old container and restores it before the replacement starts. For `environment:` configs, this preserves the previous file. It does not read a new value from your shell. Use Compose to apply a changed value.
+
+<Callout type="warn">The copy is best effort. Older releases, inaccessible Compose files, missing targets or a failed restore can leave the replacement running with the image defaults. Use a `file:` config or bind mount for required startup files. To recover, check the service's image and run `docker compose up -d --force-recreate <service>` with the intended environment.</Callout>
 
 ## Failure safety
 
-Before removing the running container, Drydock verifies that the target image can run on the daemon architecture. During recreate, it captures enough of the original container specification to restore the previous container if the replacement fails before the update is finalized. This does not replace a service-level health check, but it prevents common compose update failures from leaving the service absent.
+Before removing the running container, Drydock verifies that the target image can run on the daemon architecture. The old container is kept under its temporary name until the replacement has started and passed the check. If the replacement fails, Drydock removes it, renames the old container back and starts it if it was running. Docker deletes an `--rm` (`AutoRemove`) container when it stops, so that one is created again from its captured specification instead. This does not replace a service-level health check, but it prevents common compose update failures from leaving the service absent.
 
-Drydock also checks what the container it just created actually came up on, but only when it has something to check. A container created from a `repo:tag@sha256:...` reference can resolve to one image and nothing else, so nothing is compared. When the daemon could not bind the pull to a manifest digest, the create reference stays the operator's `repo:tag`, and a local tag that moves in between (a concurrent `docker pull`, a second Drydock instance, an operator retag) would hand the container an image the update never resolved. Only then is the new container inspected and its image ID compared against the one the pull resolved to.
+If Drydock restarts during a Compose update, it finishes or undoes the update on startup, as described in [Restart recovery](/docs/configuration/self-update#restart-recovery). The compose file is written before the container is replaced and recovery doesn't change it back. Recovery runs the service's [`post_start` hooks](/docs/configuration/actions#post_start-hooks-after-a-restart) on the container it leaves. When the old container is restored, the operation's last error names the file and the image it still refers to. Edit the file before your next `docker compose up`, or Compose applies the update.
 
-What a mismatch costs depends on where that expected image ID came from. A compose-file-once preflighted update (see [Compose-file-once mode](#compose-file-once-mode)) resolves one identity per service before any container is touched and creates every container of the service against it, so a mismatch on a preflighted update is refused regardless of the availability policy: the new container is removed, the previous one is restored, and the update fails with both image IDs in the error. Everywhere else, including a compose-file-once update that reaches this check without having been preflighted, each container pulls and resolves its own image, there is no shared decision for one container to break, and `DD_SECURITY_AVAILABILITY_POLICY` decides. `block`, the default, refuses the same way. `warn` keeps the container, logs both image IDs, and, once the kept container starts successfully, records one `security-scan-skipped` audit entry naming them, which on an install with no scanner is the only record that anything happened. If the start then fails, the container is removed, the previous one is restored, and no audit entry claims the container was kept. That policy is read whether or not [Update Bouncer](/docs/configuration/security) is configured, so running without a scanner and still wanting these updates to land means setting `DD_SECURITY_AVAILABILITY_POLICY=warn`.
+A manual or automatic rollback keeps the old container the same way, but Drydock doesn't resume a rollback after a restart. If one is interrupted, look for a `{name}-old-{timestamp}` container and either remove the new container and rename the old one back, or keep the new one. Both containers can be stopped at this point. After renaming the old one back, start it with `docker start <name>` if it was running before. If you keep the new one, start it and check it before you remove the old one.
+
+Drydock also checks what the container it just created actually came up on, but only when it has something to check. A container created from a `repo:tag@sha256:...` reference can resolve to one image and nothing else, so nothing is compared.
+
+When the daemon could not bind the pull to a manifest digest, the create reference stays the operator's `repo:tag`, and a local tag that moves in between (a concurrent `docker pull`, a second Drydock instance, an operator retag) would hand the container an image the update never resolved. Only then is the new container inspected and its image ID compared against the one the pull resolved to.
+
+What a mismatch costs depends on where that expected image ID came from. A compose-file-once preflighted update (see [Compose-file-once mode](#compose-file-once-mode)) resolves one identity per service before any container is touched and creates every container of the service against it, so a mismatch on a preflighted update is refused regardless of the availability policy: the new container is removed, the previous one is restored, and the update fails with both image IDs in the error. Everywhere else, including a compose-file-once update that reaches this check without having been preflighted, each container pulls and resolves its own image, there is no shared decision for one container to break, and `DD_SECURITY_AVAILABILITY_POLICY` decides.
+
+`block`, the default, refuses the same way. `warn` keeps the container, logs both image IDs, and, once the kept container starts successfully, records one `security-scan-skipped` audit entry naming them, which on an install with no scanner is the only record that anything happened. If the start then fails, the container is removed, the previous one is restored, and no audit entry claims the container was kept. That policy is read whether or not [Update Bouncer](/docs/configuration/security) is configured, so running without a scanner and still wanting these updates to land means setting `DD_SECURITY_AVAILABILITY_POLICY=warn`.
 
 ## Compose-file-once mode
 
-When `COMPOSEFILEONCE=true` and multiple services in the same compose stack/file require runtime refresh, Drydock pulls, gates, and writes the compose file once per unique service rather than once per container. This is not a single grouped `docker compose up` pass: every container belonging to that service is still stopped, removed, and recreated individually, reusing the image identity already pulled and gated for the service instead of pulling or gating it again.
+When `COMPOSEFILEONCE=true` and multiple services in the same compose stack/file require runtime refresh, Drydock pulls, gates, and writes the compose file once per unique service rather than once per container. This is not a single grouped `docker compose up` pass: every container belonging to that service is still replaced individually, reusing the image identity already pulled and gated for the service instead of pulling or gating it again.
 
-Containers are recreated from the `repo:tag@sha256:...` reference the pull was bound to, so a tag that moves mid-batch cannot change what a later container gets. When the daemon cannot bind that digest, the recreate falls back to the plain `repo:tag`, because a bare image ID would become the container's `Config.Image` and Drydock could no longer read the tag back off it. Each container is then inspected once it exists: if it came up on a different image than the pull resolved to, it is removed, the previous container is restored, and the update fails with both image IDs in the error. That refusal is unconditional here, and only here, because every container in the batch is created against the one identity the preflight resolved and keeping a mismatched one would leave it on an image the batch never gated while its siblings run the image it did. A compose update that reaches the same check without a preflight lets `DD_SECURITY_AVAILABILITY_POLICY` decide instead; see [Failure safety](#failure-safety). The `repo:tag` fallback itself is reached whenever the pulled image has no matching manifest digest, both under `DD_SECURITY_AVAILABILITY_POLICY=warn` and with security disabled (the default), and it applies to a single-container service as much as a scaled one.
+Containers are recreated from the `repo:tag@sha256:...` reference the pull was bound to, so a tag that moves mid-batch cannot change what a later container gets. When the daemon cannot bind that digest, the recreate falls back to the plain `repo:tag`, because a bare image ID would become the container's `Config.Image` and Drydock could no longer read the tag back off it.
+
+Each container is then inspected once it exists: if it came up on a different image than the pull resolved to, it is removed, the previous container is restored, and the update fails with both image IDs in the error. That refusal is unconditional here, and only here, because every container in the batch is created against the one identity the preflight resolved and keeping a mismatched one would leave it on an image the batch never gated while its siblings run the image it did. A compose update that reaches the same check without a preflight lets `DD_SECURITY_AVAILABILITY_POLICY` decide instead; see [Failure safety](#failure-safety). The `repo:tag` fallback itself is reached whenever the pulled image has no matching manifest digest, both under `DD_SECURITY_AVAILABILITY_POLICY=warn` and with security disabled (the default), and it applies to a single-container service as much as a scaled one.
 
 The batch writes at most one `image:` value per affected service, and only when that value has to change, so every container in the batch that needs a runtime refresh for a service must resolve to the same update target. If two of them resolve to different images (per-container tag filters can do this), the batch is refused before anything is pulled, with both container names and both images in the error, instead of pulling one candidate and writing the other into the file.
 
@@ -161,13 +230,13 @@ The Docker Compose trigger extends the [Docker trigger](/docs/configuration/trig
 
 ### Lifecycle Hooks
 
-Container lifecycle hooks (`dd.hook.pre`, `dd.hook.post`, `dd.hook.pre.abort`, `dd.hook.timeout`) work identically to the Docker trigger. Hooks execute before and after each container update in the batch. See [Docker trigger — Lifecycle Hooks](/docs/configuration/triggers/docker#lifecycle-hooks) for full details.
+Container lifecycle hooks (`dd.hook.pre`, `dd.hook.post`, `dd.hook.pre.abort`, `dd.hook.timeout`) work identically to the Docker trigger. Hooks execute before and after each container update in the batch. See [Lifecycle Hooks on the Docker trigger](/docs/configuration/triggers/docker#lifecycle-hooks) for full details.
 
 <Callout type="warn">Hook labels are ignored unless `DD_HOOKS_ENABLED=true` is set on the Drydock container.</Callout>
 
 ### Auto-Rollback
 
-Auto-rollback labels (`dd.rollback.auto`, `dd.rollback.window`, `dd.rollback.interval`) are supported. When a container becomes unhealthy after a compose-based update, Drydock automatically rolls back to the previous image. See [Docker trigger — Auto-Rollback](/docs/configuration/triggers/docker#auto-rollback).
+Auto-rollback labels (`dd.rollback.auto`, `dd.rollback.window`, `dd.rollback.interval`) are supported. With `dd.rollback.auto=true` (off by default), a container that becomes unhealthy within the rollback window after a compose-based update is rolled back to the previous image. See [Auto-Rollback on the Docker trigger](/docs/configuration/triggers/docker#auto-rollback).
 
 ### File mode and ownership
 
@@ -175,11 +244,15 @@ When Drydock rewrites a compose file it keeps the file's permissions and owner, 
 
 ### Image Backup & Rollback
 
-Image backups are retained per container (controlled by the `BACKUPCOUNT` variable). You can roll back to any retained backup via the API. See [Docker trigger — Image Backup & Rollback](/docs/configuration/triggers/docker#image-backup--rollback).
+Image backups are retained per container (controlled by the `BACKUPCOUNT` variable). You can roll back to any retained backup via the API. See [Image Backup & Rollback on the Docker trigger](/docs/configuration/triggers/docker#image-backup--rollback).
 
 ### Security Gate (Update Bouncer)
 
-When [Update Bouncer](/docs/configuration/security) is configured, the compose trigger runs the full gate as a preflight, before any stop, remove, or create. It pulls the candidate image once, captures the exact repository digest that was pulled, and binds it to an immutable `repo:tag@digest` reference. Signature verification, the vulnerability scan, and SBOM generation all run against that pinned reference rather than the mutable tag, so a blocked image is never running. If preflight fails after the compose file has already been mutated for this update, the existing rollback restores the file before the error surfaces. If that restore fails too, Drydock logs it and adds the restore failure to the error it raises, so it is visible that the compose file was left holding the candidate image and needs manual repair. The container itself is rolled back first, so its update record would otherwise close as a clean rollback; when the file restore then fails, that record is reopened and closed again as a failed rollback carrying the same combined error. When other services in the same batch already refreshed successfully, the restore preserves their new images instead of reverting the whole file. In compose-file-once mode there is nothing to restore: the whole batch is pulled, pinned and gated before the compose file is written at all, so a rejected candidate leaves both the file and its `.back` copy untouched, and a failed preflight terminalizes every queued operation in the batch.
+When [Update Bouncer](/docs/configuration/security) is configured, the compose trigger runs the full gate as a preflight, before any stop, remove, or create. It pulls the candidate image once, captures the exact repository digest that was pulled, and binds it to an immutable `repo:tag@digest` reference. Signature verification, the vulnerability scan, and SBOM generation all run against that pinned reference rather than the mutable tag, so a blocked image is never running.
+
+If preflight fails after the compose file has already been mutated for this update, the existing rollback restores the file before the error surfaces. If that restore fails too, Drydock logs it and adds the restore failure to the error it raises, so it is visible that the compose file was left holding the candidate image and needs manual repair. The container itself is rolled back first, so its update record would otherwise close as a clean rollback; when the file restore then fails, that record is reopened and closed again as a failed rollback carrying the same combined error. When other services in the same batch already refreshed successfully, the restore preserves their new images instead of reverting the whole file.
+
+In compose-file-once mode there is nothing to restore: the whole batch is pulled, pinned and gated before the compose file is written at all, so a rejected candidate leaves both the file and its `.back` copy untouched, and a failed preflight terminalizes every queued operation in the batch.
 
 - If the daemon can't bind a pulled image to a digest, `block` mode and signature verification fail closed; `DD_SECURITY_AVAILABILITY_POLICY=warn` instead records one `security-scan-skipped` audit entry per affected container and proceeds without scanning the mutable tag, and only while signature verification is off: with verification enabled the update fails closed whatever the availability policy says.
 
@@ -189,7 +262,7 @@ If preflight blocks the update, the update is aborted and the failure is recorde
 
 ### Self-Update
 
-The Docker Compose trigger supports self-updates — when Drydock detects that its own container has an available update, it performs the same safe self-replacement sequence described in [Docker trigger — Self-Update](/docs/configuration/triggers/docker#self-update), with the additional step of updating the compose file first.
+The Docker Compose trigger supports self-updates. When Drydock detects that its own container has an available update, it performs the same safe self-replacement sequence described in [Self-Update on the Docker trigger](/docs/configuration/triggers/docker#self-update), with the additional step of updating the compose file first.
 
 ## Multi-file compose chains
 
@@ -226,7 +299,7 @@ Example using `group_add`:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     group_add:
       - "${COMPOSE_FILES_GID}"
     volumes:
@@ -237,7 +310,7 @@ services:
 
 `COMPOSE_FILES_GID` should match the GID that owns the mounted compose files on the host.
 
-<Callout type="warn">Do **not** mount the compose file as read-only (`:ro`) — the trigger must write updated image tags back to the file.</Callout>
+<Callout type="warn">Do **not** mount the compose file as read-only (`:ro`). The trigger must write updated image tags back to the file.</Callout>
 
 ## Examples
 
@@ -247,7 +320,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.9.0
+    image: codeswhat/drydock:1.10.0-rc.1
     ...
     volumes:
     - /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
@@ -259,10 +332,10 @@ services:
 <Tab value="Docker">
 ```bash
 docker run \
-  -v /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
+  -v /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml \
   -e "DD_ACTION_DOCKERCOMPOSE_EXAMPLE_FILE=/drydock/docker-compose.yml" \
   ...
-  codeswhat/drydock:1.9.0
+  codeswhat/drydock:1.10.0-rc.1
 ```
 </Tab>
 <Tab value="Label">

@@ -98,7 +98,9 @@ describe('localized shared control labels', () => {
         await flushPromises();
         expect(values.get(wrapper.element)).toBe(failed);
         expect(wrapper.text()).toBe('v1.8.0-candidate');
-        expect(wrapper.get('span > span').attributes('style')).toContain('color: var(--dd-danger)');
+        expect(wrapper.get('span > span').attributes('style')).toContain(
+          'color: var(--dd-danger-text)',
+        );
         i18n.global.locale.value = 'en';
         await nextTick();
         expect(values.get(wrapper.element)).toBe('Copy failed');

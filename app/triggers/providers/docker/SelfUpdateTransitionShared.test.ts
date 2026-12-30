@@ -10,6 +10,11 @@ import {
   validateTcpDockerHost,
 } from './SelfUpdateTransitionShared.js';
 import {
+  clearSelfUpdateHelperCompletion,
+  notifySelfUpdateHelperCompletion,
+  waitForSelfUpdateHelperCompletion,
+} from './self-update-helper-completion.js';
+import {
   SELF_UPDATE_HEALTH_TIMEOUT_MS,
   SELF_UPDATE_POLL_INTERVAL_MS,
   SELF_UPDATE_START_TIMEOUT_MS,
@@ -991,34 +996,111 @@ describe('SelfUpdateTransitionShared', () => {
     },
   );
 
-  test('retains lifecycle ownership when helper start reconciliation is unavailable', async () => {
+  // Settles after the recovery inspect, so the inspect decides the outcome first.
+  const afterRecovery = (settle: () => Promise<unknown>) =>
+    vi.fn(() => new Promise((resolve) => setTimeout(resolve, 10)).then(settle));
+
+  function createLostStartTransition(recovered: unknown, overrides: Record<string, unknown> = {}) {
+    const context = createContext();
+    const helper = {
+      start: vi.fn().mockRejectedValue(new Error('start response lost')),
+      inspect: vi.fn().mockRejectedValue(new Error('stable inspect failed')),
+      remove: vi.fn().mockResolvedValue(undefined),
+    };
+    const stableDockerApi = {
+      createContainer: vi.fn().mockResolvedValue(helper),
+      getContainer: vi.fn().mockReturnValue(recovered ?? helper),
+    };
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      observeHelperCompletion: true,
+      helperExitCheckDelayMs: 0,
+      finalizeObservedHelperOperation: vi.fn(),
+      waitForObservedHelperCompletion: afterRecovery(async () => ({ status: 'succeeded' })),
+      resolveObservedHelperRuntime: vi.fn().mockResolvedValue({
+        dockerApi: stableDockerApi,
+        networkMode: 'container:drydock-current-id',
+      }),
+      ...overrides,
+    });
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const run = () => executeSelfUpdateTransition(dependencies, context, createContainer(), log);
+    return { context, dependencies, log, run };
+  }
+
+  test('waits for the completion when an observed helper start cannot be inspected', async () => {
+    const { context, log, run } = createLostStartTransition(undefined);
+
+    await expect(run()).resolves.toBe(true);
+
+    expect(log.warn).toHaveBeenCalledWith(
+      'Self-update helper start could not be verified, waiting for its completion (stable inspect failed)',
+    );
+    expect(log.info).not.toHaveBeenCalledWith(
+      'Self-update helper is running after its start response was lost',
+    );
+    expect(context.newContainer.remove).not.toHaveBeenCalled();
+    expect(context.currentContainer.rename).toHaveBeenCalledOnce();
+  });
+
+  test('durably fails an unverifiable observed start that never completes', async () => {
+    const timedOut = 'Observed self-update helper completion timed out after 5025ms';
+    const { dependencies, run } = createLostStartTransition(undefined, {
+      waitForObservedHelperCompletion: afterRecovery(() => Promise.reject(new Error(timedOut))),
+    });
+
+    await expect(run()).rejects.toThrow(timedOut);
+
+    expect(dependencies.finalizeObservedHelperOperation).toHaveBeenCalledWith(
+      'generated-operation-id',
+      'failed',
+      timedOut,
+    );
+  });
+
+  test.each([
+    ['the recovered handle is not inspectable', {}, 'recovered helper is not inspectable'],
+    [
+      'the recovered helper identity does not match',
+      { inspect: vi.fn().mockResolvedValue({ Config: {} }) },
+      'recovered helper identity does not match',
+    ],
+  ])(
+    'retains lifecycle ownership of an observed start when %s',
+    async (_description, recovered, reason) => {
+      const { context, run } = createLostStartTransition(recovered);
+
+      await expect(run()).rejects.toMatchObject({
+        operationId: 'generated-operation-id',
+        message: expect.stringContaining(`reconciliation failed: ${reason}`),
+      });
+
+      expect(context.newContainer.remove).not.toHaveBeenCalled();
+      expect(context.currentContainer.rename).toHaveBeenCalledOnce();
+    },
+  );
+
+  test('retains lifecycle ownership when an unobserved start cannot be inspected', async () => {
     const context = createContext();
     const uncertainHelper = {
       start: vi.fn().mockRejectedValue(new Error('start response lost')),
       inspect: vi.fn().mockRejectedValue(new Error('stable inspect failed')),
     };
-    const stableDockerApi = {
-      createContainer: vi.fn().mockResolvedValue(uncertainHelper),
+    context.dockerApi.createContainer.mockResolvedValue(uncertainHelper);
+    const dockerApi = {
+      ...context.dockerApi,
       getContainer: vi.fn().mockReturnValue(uncertainHelper),
     };
     const dependencies = createDependencies({
       createContainer: vi.fn().mockResolvedValue(context.newContainer),
-      observeHelperCompletion: true,
-      finalizeObservedHelperOperation: vi.fn(),
-      waitForObservedHelperCompletion: vi.fn(),
-      resolveObservedHelperRuntime: vi.fn().mockResolvedValue({
-        dockerApi: stableDockerApi,
-        networkMode: 'container:drydock-current-id',
-      }),
     });
 
     await expect(
-      executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      executeSelfUpdateTransition(dependencies, { ...context, dockerApi }, createContainer(), {
         info: vi.fn(),
         warn: vi.fn(),
       }),
     ).rejects.toMatchObject({
-      operationId: 'generated-operation-id',
       message: expect.stringContaining('reconciliation failed: stable inspect failed'),
     });
 
@@ -1172,6 +1254,7 @@ describe('SelfUpdateTransitionShared', () => {
           `DD_SELF_UPDATE_START_TIMEOUT_MS=${SELF_UPDATE_START_TIMEOUT_MS}`,
           `DD_SELF_UPDATE_HEALTH_TIMEOUT_MS=${SELF_UPDATE_HEALTH_TIMEOUT_MS}`,
           `DD_SELF_UPDATE_POLL_INTERVAL_MS=${SELF_UPDATE_POLL_INTERVAL_MS}`,
+          'DD_SELF_UPDATE_POST_START_LIVENESS_GRACE_MS=2000',
         ]),
       }),
     );
@@ -1225,6 +1308,33 @@ describe('SelfUpdateTransitionShared', () => {
         Image: 'ghcr.io/acme/drydock:2.0.0',
       }),
     );
+  });
+
+  test('prefers the running controller image ID over the tag for an observed helper', async () => {
+    const context = createContext();
+    const resolveHelperImage = vi.fn(() => 'custom-drydock:3.0.0');
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      resolveHelperImage,
+      observeHelperCompletion: true,
+      finalizeObservedHelperOperation: vi.fn(),
+      waitForObservedHelperCompletion: vi.fn().mockResolvedValue({ status: 'succeeded' }),
+      resolveObservedHelperRuntime: vi.fn().mockResolvedValue({
+        dockerApi: context.dockerApi,
+        networkMode: 'container:drydock-current-id',
+        helperImage: 'sha256:controller',
+      }),
+    });
+
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    expect(context.dockerApi.createContainer).toHaveBeenCalledWith(
+      expect.objectContaining({ Image: 'sha256:controller' }),
+    );
+    expect(resolveHelperImage).not.toHaveBeenCalled();
   });
 
   test('helper container Labels include dd.watch=false', async () => {
@@ -1494,6 +1604,34 @@ describe('SelfUpdateTransitionShared', () => {
     expect(log.warn).toHaveBeenCalledWith(
       'Failed to inspect new container, rolling back: inspect failed',
     );
+  });
+
+  test.each([
+    ['rolls back a new container', 'newContainer'],
+    ['carries on past a helper', 'helperContainer'],
+  ])('%s that cannot be inspected in time', async (_name, handle) => {
+    vi.useFakeTimers();
+    try {
+      const context = createContext();
+      context[handle as 'newContainer'].inspect = vi.fn(() => new Promise<never>(() => {}));
+      const dependencies = createDependencies({
+        createContainer: vi.fn().mockResolvedValue(context.newContainer),
+        helperExitCheckDelayMs: 0,
+      });
+      const log = { info: vi.fn(), warn: vi.fn() };
+
+      const run = executeSelfUpdateTransition(dependencies, context, createContainer(), log).then(
+        () => 'finished',
+        (error: Error) => error.message,
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      await expect(run).resolves.toContain(
+        handle === 'newContainer' ? 'did not answer within 30000ms' : 'finished',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('touchOperation is called with the operation id before helper container is spawned', async () => {
@@ -1812,7 +1950,7 @@ describe('executeSelfUpdateTransition TCP mode', () => {
           'DD_SELF_UPDATE_DOCKER_PROTOCOL=http',
         ]),
         HostConfig: {
-          AutoRemove: true,
+          RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
           NetworkMode: 'host',
         },
       }),
@@ -1830,7 +1968,9 @@ describe('executeSelfUpdateTransition TCP mode', () => {
     await executeSelfUpdateTransition(deps, context as never, { name: 'drydock', image: {} }, log);
 
     const call = context.dockerApi.createContainer.mock.calls[0][0];
-    expect(call.HostConfig).toEqual({ AutoRemove: true });
+    expect(call.HostConfig).toEqual({
+      RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
+    });
     expect(call.HostConfig.NetworkMode).toBeUndefined();
     expect(call.HostConfig.Binds).toBeUndefined();
   });
@@ -1844,7 +1984,9 @@ describe('executeSelfUpdateTransition TCP mode', () => {
     await executeSelfUpdateTransition(deps, context as never, { name: 'drydock', image: {} }, log);
 
     const call = context.dockerApi.createContainer.mock.calls[0][0];
-    expect(call.HostConfig).toEqual({ AutoRemove: true });
+    expect(call.HostConfig).toEqual({
+      RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
+    });
     expect(call.HostConfig.NetworkMode).toBeUndefined();
   });
 });
@@ -2098,5 +2240,289 @@ describe('SelfUpdateTransitionShared root break-glass env and helper watchdog', 
     ).resolves.toBe(true);
 
     expect(context.currentContainer.rename).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SelfUpdateTransitionShared helper group_add inheritance', () => {
+  async function runWithSpec(spec: ReturnType<typeof createCurrentContainerSpec>) {
+    const context = createContext({ currentContainerSpec: spec });
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+    });
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+    return context.dockerApi.createContainer.mock.calls[0][0].HostConfig;
+  }
+
+  test('the helper gets the same supplementary groups as the running container', async () => {
+    const hostConfig = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: {
+          Binds: ['/var/run/docker.sock:/var/run/docker.sock'],
+          GroupAdd: ['998', 'docker'],
+        },
+      }),
+    );
+
+    expect(hostConfig.GroupAdd).toEqual(['998', 'docker']);
+    expect(hostConfig.Binds).toEqual(['/var/run/docker.sock:/var/run/docker.sock']);
+  });
+
+  test('unusable group_add entries are dropped and an empty list adds nothing', async () => {
+    const mixed = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: {
+          Binds: ['/var/run/docker.sock:/var/run/docker.sock'],
+          GroupAdd: ['998', '', 42, null],
+        },
+      }),
+    );
+    const empty = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'], GroupAdd: [] },
+      }),
+    );
+    const notAList = await runWithSpec(
+      createCurrentContainerSpec({
+        HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'], GroupAdd: '998' },
+      }),
+    );
+
+    expect(mixed.GroupAdd).toEqual(['998']);
+    expect(empty).not.toHaveProperty('GroupAdd');
+    expect(notAList).not.toHaveProperty('GroupAdd');
+  });
+
+  test('a container without group_add leaves the helper host config as it was', async () => {
+    const hostConfig = await runWithSpec(createCurrentContainerSpec());
+
+    expect(hostConfig).not.toHaveProperty('GroupAdd');
+  });
+
+  test('a TCP connection has no socket to reach, so no groups are passed', async () => {
+    const context = createContext({
+      dockerApi: {
+        createContainer: vi.fn().mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) }),
+        modem: { host: 'docker-proxy', port: 2375, protocol: 'http' },
+      },
+      currentContainerSpec: createCurrentContainerSpec({
+        HostConfig: { Binds: [], GroupAdd: ['998'] },
+      }),
+    });
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+    });
+
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+
+    expect(context.dockerApi.createContainer.mock.calls[0][0].HostConfig).not.toHaveProperty(
+      'GroupAdd',
+    );
+  });
+});
+
+describe('observed helper that dies at startup', () => {
+  const exitedReason = 'helper container exited with code 1';
+
+  function createObservedTransition({
+    inspectOld,
+    helperState = { Running: false, ExitCode: 1 },
+    overrides = {},
+  }: {
+    inspectOld?: ReturnType<typeof vi.fn>;
+    helperState?: { Running: boolean; ExitCode?: number };
+    overrides?: Record<string, unknown>;
+  } = {}) {
+    const context = createContext();
+    Object.assign(context.helperContainer, {
+      inspect: vi.fn().mockResolvedValue({ State: helperState }),
+      remove: vi.fn().mockResolvedValue(undefined),
+    });
+    if (inspectOld) {
+      Object.assign(context.currentContainer, { inspect: inspectOld });
+    }
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      observeHelperCompletion: true,
+      helperExitCheckDelayMs: 0,
+      helperApiTimeoutMs: 25,
+      finalizeObservedHelperOperation: vi.fn(),
+      waitForObservedHelperCompletion: vi.fn((operationId, timeoutMs) =>
+        waitForSelfUpdateHelperCompletion(operationId, timeoutMs),
+      ),
+      clearObservedHelperCompletion: vi.fn(clearSelfUpdateHelperCompletion),
+      ...overrides,
+    });
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const run = (operationId: string) =>
+      executeSelfUpdateTransition(dependencies, context, createContainer(), log, operationId);
+    return { context, dependencies, log, run };
+  }
+
+  const running = () => vi.fn().mockResolvedValue({ State: { Running: true } });
+
+  test('puts the old container name back while the old container is still running', async () => {
+    const { context, dependencies, log, run } = createObservedTransition({
+      inspectOld: running(),
+    });
+
+    await expect(run('dead-op')).rejects.toThrow(`Self-update ${exitedReason}`);
+
+    expect(log.warn).toHaveBeenCalledWith(`Self-update ${exitedReason}, rolling back`);
+    expect(context.newContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(context.helperContainer.remove).toHaveBeenCalledWith({ force: true });
+    expect(context.currentContainer.rename).toHaveBeenLastCalledWith({ name: 'drydock' });
+    expect(dependencies.clearObservedHelperCompletion).toHaveBeenCalledWith('dead-op');
+    expect(dependencies.finalizeObservedHelperOperation).not.toHaveBeenCalled();
+  });
+
+  test('still renames the old container back when both removals fail', async () => {
+    const { context, run } = createObservedTransition({ inspectOld: running() });
+    context.newContainer.remove.mockRejectedValue(new Error('remove failed'));
+    context.helperContainer.remove.mockRejectedValue(new Error('already gone'));
+
+    await expect(run('dead-remove-op')).rejects.toThrow(`Self-update ${exitedReason}`);
+
+    expect(context.currentContainer.rename).toHaveBeenLastCalledWith({ name: 'drydock' });
+  });
+
+  test('clears the completion wait when the rename back fails', async () => {
+    const { context, dependencies, run } = createObservedTransition({ inspectOld: running() });
+    context.currentContainer.rename
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('rename failed'));
+
+    await expect(run('dead-rename-op')).rejects.toThrow('rename failed');
+
+    expect(dependencies.clearObservedHelperCompletion).toHaveBeenCalledWith('dead-rename-op');
+  });
+
+  test.each<[string, ReturnType<typeof vi.fn> | undefined]>([
+    ['is stopped', vi.fn().mockResolvedValue({ State: { Running: false } })],
+    ['has no state', vi.fn().mockResolvedValue({})],
+    ['fails to inspect', vi.fn().mockRejectedValue(new Error('proxy stopped'))],
+    ['never answers', vi.fn(() => new Promise(() => {}))],
+    ['cannot be inspected', undefined],
+  ])('keeps waiting when the old container %s', async (description, inspectOld) => {
+    const operationId = `waiting-op ${description}`;
+    const { context, log, run } = createObservedTransition({ inspectOld });
+
+    const transition = run(operationId);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    notifySelfUpdateHelperCompletion(operationId, { status: 'succeeded' });
+
+    await expect(transition).resolves.toBe(true);
+    expect(log.info).toHaveBeenCalledWith('Helper container completed successfully');
+    expect(context.newContainer.remove).not.toHaveBeenCalled();
+    expect(context.currentContainer.rename).toHaveBeenCalledOnce();
+  });
+
+  test('takes a completion that arrives while the old container is being checked', async () => {
+    let answerInspect: (inspect: unknown) => void = () => {};
+    const inspectOld = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answerInspect = resolve;
+        }),
+    );
+    const { context, run } = createObservedTransition({
+      inspectOld,
+      overrides: { helperApiTimeoutMs: 1_000 },
+    });
+
+    const transition = run('late-check-op');
+    await vi.waitFor(() => expect(inspectOld).toHaveBeenCalledOnce());
+    notifySelfUpdateHelperCompletion('late-check-op', { status: 'succeeded' });
+    await expect(transition).resolves.toBe(true);
+    answerInspect({ State: { Running: true } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(context.newContainer.remove).not.toHaveBeenCalled();
+    expect(context.currentContainer.rename).toHaveBeenCalledOnce();
+  });
+
+  test('leaves the old container alone while the helper is still running', async () => {
+    const inspectOld = running();
+    const { context, run } = createObservedTransition({
+      inspectOld,
+      helperState: { Running: true },
+    });
+
+    const transition = run('alive-op');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    notifySelfUpdateHelperCompletion('alive-op', { status: 'succeeded' });
+
+    await expect(transition).resolves.toBe(true);
+    expect(inspectOld).not.toHaveBeenCalled();
+    expect(context.currentContainer.rename).toHaveBeenCalledOnce();
+  });
+});
+
+describe('observed helper socket access', () => {
+  const breakGlass = ['DD_RUN_AS_ROOT=true', 'DD_ALLOW_INSECURE_ROOT=true'];
+
+  async function createHelper(
+    target: Record<string, unknown>,
+    controllerSpec?: Record<string, unknown>,
+  ) {
+    const context = createContext({ currentContainerSpec: createCurrentContainerSpec(target) });
+    const dependencies = createDependencies({
+      createContainer: vi.fn().mockResolvedValue(context.newContainer),
+      observeHelperCompletion: true,
+      finalizeObservedHelperOperation: vi.fn(),
+      waitForObservedHelperCompletion: vi.fn().mockResolvedValue({ status: 'succeeded' }),
+      resolveObservedHelperRuntime: vi.fn().mockResolvedValue({
+        dockerApi: context.dockerApi,
+        networkMode: 'container:drydock-current-id',
+        ...(controllerSpec ? { controllerSpec } : {}),
+      }),
+    });
+    await executeSelfUpdateTransition(dependencies, context, createContainer(), {
+      info: vi.fn(),
+      warn: vi.fn(),
+    });
+    return context.dockerApi.createContainer.mock.calls[0][0];
+  }
+
+  const socketBinds = ['/var/run/docker.sock:/var/run/docker.sock'];
+
+  test('joins the groups of the controller and the target without duplicates', async () => {
+    const spec = await createHelper(
+      { HostConfig: { Binds: socketBinds, GroupAdd: ['998', '999'] } },
+      { HostConfig: { GroupAdd: ['999', '1000'] } },
+    );
+
+    expect(spec.HostConfig.GroupAdd).toEqual(['998', '999', '1000']);
+  });
+
+  test('takes groups from the controller when the target has none', async () => {
+    const spec = await createHelper({}, { HostConfig: { GroupAdd: ['999'] } });
+
+    expect(spec.HostConfig.GroupAdd).toEqual(['999']);
+  });
+
+  test.each([
+    ['controller', {}, { Config: { Env: [...breakGlass, 'OTHER=1'] } }],
+    ['target', { Config: { Env: [...breakGlass, 'OTHER=1'] } }, { Config: { Env: ['OTHER=2'] } }],
+  ])('takes the root break-glass pair from the %s', async (_source, target, controller) => {
+    const spec = await createHelper(target, controller);
+
+    expect(spec.Env.filter((entry: string) => breakGlass.includes(entry))).toEqual(breakGlass);
+    expect(spec.Env.filter((entry: string) => entry.startsWith('OTHER='))).toEqual([]);
+  });
+
+  test('does not assemble the break-glass pair from half of each spec', async () => {
+    const spec = await createHelper(
+      { Config: { Env: [breakGlass[0]] } },
+      { Config: { Env: [breakGlass[1]] } },
+    );
+
+    expect(spec.Env.filter((entry: string) => breakGlass.includes(entry))).toEqual([]);
+    expect(spec.HostConfig.GroupAdd).toBeUndefined();
   });
 });

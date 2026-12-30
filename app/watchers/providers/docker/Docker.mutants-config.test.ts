@@ -45,6 +45,7 @@ describe('Docker watcher mutation follow-ups: configuration and helpers', () => 
       expect(fresh.isCronWatchInProgress).toBe(false);
       expect(fresh.lastScanIncomplete).toBe(false);
       expect(fresh.cronWatchRescanIgnoreMaintenanceWindow).toBe(false);
+      expect(fresh.cronWatchPendingDiscoveryRequested).toBe(false);
     });
   });
 
@@ -59,6 +60,7 @@ describe('Docker watcher mutation follow-ups: configuration and helpers', () => 
       expect(value.watchbydefault).toBe(true);
       expect(value.maintenancewindowtz).toBe('UTC');
       expect(value.jitter).toBe(60000);
+      expect(value.cron).toBe('0 */6 * * *');
     });
 
     test('defaults auth.insecure to false and tag.family to strict', () => {

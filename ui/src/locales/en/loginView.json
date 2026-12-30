@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "After sign-in",
     "heading": "Sign in to Drydock",
     "username": {
       "label": "Username",
@@ -36,7 +37,7 @@
       "challengeUnavailable": "Verification is unavailable right now. Try again shortly."
     },
     "connectionLost": {
-      "title": "Connection Lost",
+      "title": "Connection lost",
       "body": "The server is unreachable. Waiting for it to come back online...",
       "reconnecting": "Reconnecting"
     },

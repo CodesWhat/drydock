@@ -511,6 +511,7 @@ export const INITIAL_SCHEMA_SQL = [
   CREDENTIAL_TABLES_SQL,
   NOTIFICATION_TABLES_SQL,
   CACHE_AND_SESSION_TABLES_SQL,
+  // Stryker disable next-line StringLiteral: every SQL block starts and ends with a newline, so the separator is redundant
 ].join('\n');
 
 /** Every table the initial migration creates, in no particular order. */
@@ -654,4 +655,231 @@ CREATE TABLE users (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;
+`;
+
+/**
+ * Migration 22: audit rows a key revocation still owes.
+ *
+ * The row is written in the same transaction that revokes, and deleted only once
+ * the `api-key-revoked` audit event is stored, so a failed audit insert leaves
+ * the work behind for the next revocation to replay instead of losing it behind
+ * a key that is already revoked. `revoked_key_ids` is a JSON array of the key
+ * ids that call revoked. There is no foreign key to `api_keys`: pruning a
+ * revoked key must not erase an audit it never got to write.
+ */
+export const API_KEY_REVOCATION_AUDIT_SQL = `
+CREATE TABLE api_key_revocation_audit (
+  id              INTEGER PRIMARY KEY,
+  key_id          TEXT NOT NULL,
+  revoked_by      TEXT NOT NULL,
+  revoked_key_ids TEXT NOT NULL,
+  revoked_at      TEXT NOT NULL
+) STRICT;
+`;
+
+/**
+ * Migration 23: optional resource restrictions on an API key (RBAC-SCOPE-KEYS).
+ *
+ * One row per allowlist entry, like `api_key_scope`, ordered by `rowid` so a
+ * record reads back in the order it was minted with. `kind` is the dimension:
+ * a request reaches a container only when, for every kind the key has rows
+ * for, the container matches at least one of that kind's values. A key with no
+ * rows is unrestricted, which is every key minted before this migration.
+ */
+export const API_KEY_RESTRICTIONS_SQL = `
+CREATE TABLE api_key_restriction (
+  key_id TEXT NOT NULL REFERENCES api_keys(key_id) ON DELETE CASCADE,
+  kind   TEXT NOT NULL CHECK (kind IN ('agent', 'watcher', 'group')),
+  value  TEXT NOT NULL,
+  PRIMARY KEY (key_id, kind, value)
+) STRICT;
+`;
+
+/**
+ * Migration 24: OIDC identity keyed by issuer and subject (OIDC-SUBJECT-KEY).
+ *
+ * `username` is only the last name the IdP's claim gave this identity, so it is
+ * mutable and may be NULL. A name is held by one identity per issuer: when the
+ * IdP hands a name to a different subject, the new identity takes it and the
+ * previous holder's copy is released (set NULL), so a lookup by name never
+ * finds two rows at one issuer. What stays put is `id`: `ui_preferences` rows
+ * for a linked identity are filed under `oidc:<id>`, never under the username.
+ * Legacy `ui_preferences` rows keep their username key until a first login
+ * links them, so this migration touches no existing row.
+ */
+export const OIDC_IDENTITIES_SQL = `
+CREATE TABLE oidc_identities (
+  id         TEXT PRIMARY KEY,
+  issuer     TEXT NOT NULL CHECK (issuer <> ''),
+  subject    TEXT NOT NULL CHECK (subject <> ''),
+  username   TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (issuer, subject)
+) STRICT;
+
+CREATE UNIQUE INDEX oidc_identities_issuer_username
+  ON oidc_identities(issuer, username) WHERE username IS NOT NULL;
+CREATE INDEX oidc_identities_username ON oidc_identities(username);
+`;
+
+/**
+ * Migration 25: API keys and audit rows follow an OIDC identity (OIDC-SUBJECT-KEY).
+ *
+ * `api_keys.created_by_name` keeps the username a key was minted under, for
+ * display, once `created_by` names the identity (`user:oidc:<id>`) instead.
+ * `audit.actor_identity_id` is the `oidc_identities.id` behind an OIDC actor,
+ * next to the unchanged `actor` text. Both are NULL on every existing row.
+ *
+ * The data step moves a root key's owner from `user:<name>` to the identity
+ * that name is linked to, only where the name is linked to exactly one identity
+ * and no local user holds it. A name no identity holds yet stays as it is and
+ * moves on that user's first OIDC login, and a local user's keys are never
+ * touched. `substr(created_by, 6)` is the name after the 5-character `user:`.
+ */
+export const OIDC_KEY_OWNERS_SQL = `
+ALTER TABLE api_keys ADD COLUMN created_by_name TEXT;
+ALTER TABLE audit ADD COLUMN actor_identity_id TEXT;
+
+UPDATE api_keys
+   SET created_by_name = substr(created_by, 6),
+       created_by = 'user:oidc:' || (
+         SELECT identity.id FROM oidc_identities AS identity
+          WHERE identity.username = substr(api_keys.created_by, 6)
+       )
+ WHERE parent_key_id IS NULL
+   AND created_by LIKE 'user:%'
+   AND created_by NOT LIKE 'user:oidc:%'
+   AND (
+     SELECT COUNT(*) FROM oidc_identities AS identity
+      WHERE identity.username = substr(api_keys.created_by, 6)
+   ) = 1
+   AND NOT EXISTS (
+     SELECT 1 FROM users WHERE users.username_key = lower(substr(api_keys.created_by, 6))
+   );
+`;
+
+/**
+ * Migration 26: image builds, their log and their pushes.
+ *
+ * `image_builds.arg_values` is only set when the request asked for it, and secret
+ * values are never written anywhere: `secret_names` is what a rebuild needs to
+ * ask for again. `image_build_log` holds log lines, step changes and status
+ * changes under one per-build sequence, which is what a stream resumes from.
+ * `trimmed_seq` is the newest sequence whose row was dropped by a cap, so a
+ * reader further back than that has missed something.
+ */
+export const IMAGE_BUILDS_SQL = `
+CREATE TABLE image_builds (
+  id TEXT PRIMARY KEY,
+  host_id TEXT NOT NULL,
+  host_name TEXT NOT NULL,
+  builder TEXT NOT NULL CHECK (builder IN ('buildkit', 'classic')),
+  source_type TEXT NOT NULL CHECK (source_type IN ('dockerfile', 'git')),
+  dockerfile TEXT,
+  files TEXT NOT NULL DEFAULT '[]',
+  git_url TEXT,
+  git_ref TEXT,
+  git_subdir TEXT,
+  dockerfile_path TEXT,
+  git_commit TEXT,
+  tag TEXT NOT NULL,
+  target TEXT,
+  no_cache INTEGER NOT NULL DEFAULT 0,
+  pull INTEGER NOT NULL DEFAULT 0,
+  arg_names TEXT NOT NULL DEFAULT '[]',
+  arg_values TEXT,
+  remember_args INTEGER NOT NULL DEFAULT 0,
+  secret_names TEXT NOT NULL DEFAULT '[]',
+  git_auth INTEGER NOT NULL DEFAULT 0,
+  parent_id TEXT,
+  replace_image_id TEXT,
+  status TEXT NOT NULL CHECK (status IN
+    ('queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+  error TEXT,
+  error_lines TEXT,
+  image_id TEXT,
+  image_size INTEGER,
+  tag_state TEXT CHECK (tag_state IN ('tagged', 'conflict')),
+  tag_current_image_id TEXT,
+  steps TEXT NOT NULL DEFAULT '[]',
+  bases TEXT NOT NULL DEFAULT '[]',
+  actor TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  trimmed_seq INTEGER NOT NULL DEFAULT 0,
+  log_bytes INTEGER NOT NULL DEFAULT 0,
+  log_lines INTEGER NOT NULL DEFAULT 0,
+  log_truncated INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE INDEX image_builds_started_at ON image_builds(started_at);
+
+CREATE TABLE image_build_log (
+  build_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('log', 'step', 'status')),
+  step TEXT,
+  stream TEXT CHECK (stream IN ('stdout', 'stderr', 'system')),
+  text TEXT,
+  data TEXT,
+  PRIMARY KEY (build_id, seq)
+) STRICT;
+
+CREATE TABLE image_build_pushes (
+  id TEXT PRIMARY KEY,
+  build_id TEXT NOT NULL,
+  registry_id TEXT NOT NULL,
+  destination TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN
+    ('queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+  digest TEXT,
+  error TEXT,
+  actor TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+) STRICT;
+
+CREATE INDEX image_build_pushes_build ON image_build_pushes(build_id);
+`;
+
+/**
+ * GPU monitoring. `gpu_alert_state`: a row is a firing alert. `gpu_history`: one
+ * minute of one GPU, kept for 24 hours. `gpu_devices`: the GPUs seen in that time.
+ */
+export const GPU_MONITORING_SQL = `
+CREATE TABLE gpu_alert_state (
+  gpu_id   TEXT NOT NULL,
+  metric   TEXT NOT NULL
+             CHECK (metric IN ('utilization', 'memory', 'temperature', 'source', 'missing')),
+  fired_at TEXT NOT NULL,
+  PRIMARY KEY (gpu_id, metric)
+) STRICT;
+
+CREATE TABLE gpu_history (
+  gpu_id           TEXT NOT NULL,
+  minute           INTEGER NOT NULL,
+  utilization_avg  REAL,
+  utilization_peak REAL,
+  memory_avg       REAL,
+  memory_peak      REAL,
+  temperature_avg  REAL,
+  temperature_peak REAL,
+  power_avg        REAL,
+  power_peak       REAL,
+  PRIMARY KEY (gpu_id, minute)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE gpu_devices (
+  gpu_id     TEXT PRIMARY KEY,
+  source     TEXT NOT NULL,
+  device_key TEXT NOT NULL,
+  vendor     TEXT NOT NULL,
+  gpu_index  INTEGER,
+  uuid       TEXT,
+  model      TEXT,
+  last_seen  INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
 `;

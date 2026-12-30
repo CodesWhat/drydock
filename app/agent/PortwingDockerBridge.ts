@@ -1,12 +1,17 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
+import { matchDockerApiRequest } from '../docker/api-surface.js';
+import logger from '../log/index.js';
+import { sanitizeLogParam } from '../log/sanitize.js';
 import type { DockerApiProxyResponse } from './AgentClient.js';
 import {
   AGENT_RESPONSE_TIMEOUT_MESSAGE,
   AgentRequestTimeoutError,
   AgentResponseTimeoutError,
 } from './AgentRequestTimeoutError.js';
+
+const log = logger.child({ component: 'portwing-docker-bridge' });
 
 const DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -233,6 +238,26 @@ export class PortwingDockerBridge {
       return;
     }
 
+    // Only the Docker calls Drydock makes get through. Everything else is
+    // refused here, before the body is read or the agent is involved.
+    const method = req.method ?? 'GET';
+    const target = req.url ?? '/';
+    if (!matchDockerApiRequest(method, target).allowed) {
+      const queryStart = target.indexOf('?');
+      const deniedPath = sanitizeLogParam(queryStart === -1 ? target : target.slice(0, queryStart));
+      const deniedMethod = sanitizeLogParam(method, 16);
+      log.debug(`Denied Docker API request ${deniedMethod} ${deniedPath}`);
+      const payload = JSON.stringify({
+        message: `drydock bridge: ${deniedMethod} ${deniedPath} is not allowed`,
+      });
+      res.writeHead(403, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': String(Buffer.byteLength(payload)),
+      });
+      res.end(payload);
+      return;
+    }
+
     const body = await this.readBody(req);
     if (body === undefined) {
       res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8' });
@@ -249,8 +274,8 @@ export class PortwingDockerBridge {
     res.once('close', onClose);
     try {
       const response = await this.requester.requestDockerApi(
-        req.method ?? 'GET',
-        req.url ?? '/',
+        method,
+        target,
         requestHeaders(req),
         body.length > 0 ? body : undefined,
         { signal: abort.signal },

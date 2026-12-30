@@ -5,6 +5,7 @@
     "filterPlaceholder": "تصفية حسب الاسم...",
     "clearFilter": "مسح",
     "emptyFiltered": "لا يوجد موفرون يطابقون عوامل التصفية",
+    "emptyUnfiltered": "لم تتم تهيئة أي موفري مصادقة بعد",
     "detailRefreshing": "جارٍ تحديث تفاصيل المصادقة...",
     "detailLoadError": "تعذّر تحميل أحدث تفاصيل المصادقة",
     "noConfig": "لا توجد خصائص إعداد",

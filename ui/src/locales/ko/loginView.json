@@ -1,5 +1,6 @@
 {
   "loginView": {
+    "destination": "로그인 후 이동",
     "heading": "Drydock에 로그인",
     "username": {
       "label": "사용자 이름",

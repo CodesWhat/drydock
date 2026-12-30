@@ -63,6 +63,20 @@ describe('replaceSessionAfterFactorChange', () => {
     });
   });
 
+  test('reports how many others went to a caller that asks', async () => {
+    mockDestroyOthers.mockResolvedValue(3);
+    const onOthersDestroyed = vi.fn();
+
+    await replaceSessionAfterFactorChange(request(), principal, onOthersDestroyed);
+
+    expect(onOthersDestroyed).toHaveBeenCalledWith(3);
+  });
+
+  test('a caller that does not ask gets no false alarm', async () => {
+    await expect(replaceSessionAfterFactorChange(request(), principal)).resolves.toBe(true);
+    expect(mockWarn).not.toHaveBeenCalled();
+  });
+
   test('carries a pending API key review over to the new session', async () => {
     const req = request({
       session: {

@@ -231,6 +231,16 @@ const securitySortAsc = usePreference(
   },
 );
 
+const securityGroupByImage = usePreference(
+  () => preferences.views.security.groupByImage,
+  (value) => {
+    preferences.views.security.groupByImage = value;
+  },
+);
+const groupByImageLabel = computed(
+  () => `${t('containerComponents.fleetDimensions.groupBy')}: ${t('securityView.columns.image')}`,
+);
+
 const {
   loading,
   error,
@@ -252,6 +262,7 @@ const {
 } = useVulnerabilities({
   securitySortField,
   securitySortAsc,
+  groupByImage: securityGroupByImage,
   containers,
 });
 
@@ -392,9 +403,6 @@ function openUpdateAction(summary: ImageSummary) {
   }
   if (ids.length === 1) {
     const choice = choices[0];
-    if (choice.blocked) {
-      return;
-    }
     updateDialogContainerId.value = choice.id;
     updateDialogContainerName.value = choice.name;
     updateDialogCurrentTag.value = choice.currentTag;
@@ -783,6 +791,13 @@ onUnmounted(() => {
           </template>
         </template>
         <template #center>
+          <AppButton size="md" :variant="securityGroupByImage ? 'info-subtle' : 'muted'" weight="semibold"
+                     class="h-8"
+                     data-test="security-group-by-image"
+                     :aria-pressed="securityGroupByImage"
+                     @click="securityGroupByImage = !securityGroupByImage">
+            {{ groupByImageLabel }}
+          </AppButton>
           <span v-if="canScanAll" class="inline-flex" v-tooltip.top="scanDisabledReason">
             <AppIconButton v-if="isCompact"
                     icon="restart" size="toolbar" variant="plain"
@@ -832,7 +847,11 @@ onUnmounted(() => {
             <AppIcon :name="severityIcon(highestSeverity(row))" :size="13" class="shrink-0 md:!hidden"
                      :style="{ color: severityColor(highestSeverity(row)).text }"
                      v-tooltip.top="localizedSeverity(highestSeverity(row))" />
-            <span class="font-medium dd-text truncate">{{ row.image }}</span>
+            <span class="font-medium dd-text truncate">{{ row.label }}</span>
+            <AppBadge v-if="row.kev" tone="danger" size="xs" class="px-1.5 py-0 shrink-0" data-test="security-row-kev-count"
+                  v-tooltip.top="t('securityView.kev.countTooltip', { count: row.kev })">
+              {{ row.kev }} {{ t('securityView.kev.badge') }}
+            </AppBadge>
             <AppBadge v-if="row.delta && row.delta.fixed > 0 && row.delta.new === 0"
                   tone="success" size="xs" class="px-1.5 py-0 shrink-0"
                   v-tooltip.top="row.delta.fixed === 1 ? t('securityView.deltaTooltips.fixedSingle', { count: row.delta.fixed }) : t('securityView.deltaTooltips.fixedMultiple', { count: row.delta.fixed })">
@@ -891,6 +910,8 @@ onUnmounted(() => {
                 :registry-url="row.registryUrl"
                 icon-size="sm" />
             </div>
+            <span v-if="row.subLabel" class="basis-full text-2xs-plus truncate dd-text-muted"
+                  data-test="security-row-sublabel">{{ row.subLabel }}</span>
           </div>
         </template>
         <template #cell-critical="{ row }">
@@ -924,7 +945,9 @@ onUnmounted(() => {
             <!-- Header: image name + source host subtitle, severity badge top-right -->
             <div class="px-4 pt-4 pb-2 flex items-start justify-between gap-2">
               <div class="min-w-0">
-                <div class="text-sm-plus font-semibold truncate dd-text">{{ row.image }}</div>
+                <div class="text-sm-plus font-semibold truncate dd-text">{{ row.label }}</div>
+                <div v-if="row.subLabel" class="text-2xs-plus truncate mt-0.5 dd-text-muted"
+                     data-test="security-card-sublabel">{{ row.subLabel }}</div>
                 <div v-if="sourceRepoHost(row.sourceRepo)" class="text-2xs-plus truncate mt-0.5 dd-text-muted">
                   {{ sourceRepoHost(row.sourceRepo) }}
                 </div>
@@ -951,6 +974,10 @@ onUnmounted(() => {
                 </AppBadge>
                 <AppBadge v-if="row.low > 0" tone="info" size="xs">
                   {{ row.low }} {{ t('securityView.badge.low') }}
+                </AppBadge>
+                <AppBadge v-if="row.kev" tone="danger" size="xs" data-test="security-card-kev-count"
+                      v-tooltip.top="t('securityView.kev.countTooltip', { count: row.kev })">
+                  {{ row.kev }} {{ t('securityView.kev.badge') }}
                 </AppBadge>
                 <span class="text-2xs dd-text-muted ml-auto shrink-0">{{ row.total }} {{ t('securityView.card.total') }}</span>
                 <span v-if="row.fixable > 0" class="text-2xs font-medium shrink-0"
@@ -1041,6 +1068,7 @@ onUnmounted(() => {
         </template>
         <template #empty>
           <SecurityEmptyState
+            v-if="!error || securityVulnerabilities.length > 0"
             :has-vulnerability-data="securityVulnerabilities.length > 0"
             :scanner-setup-needed="scannerSetupNeeded"
             :scanner-message="runtimeStatus ? scannerStatusLabel(runtimeStatus.scanner) : undefined"
@@ -1083,6 +1111,7 @@ onUnmounted(() => {
   <ContainerUpdateDialog
     v-model:containerId="updateDialogContainerId"
     :container-name="updateDialogContainerName"
+    :gpu-assigned="Boolean(updateDialogContainerId && getContainerById(updateDialogContainerId)?.details?.gpuVendors?.length)"
     :current-tag="updateDialogCurrentTag"
     :new-tag="updateDialogNewTag"
     :update-kind="updateDialogUpdateKind"

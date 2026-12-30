@@ -22,6 +22,10 @@ vi.mock('../log/index.js', () => ({
 }));
 vi.mock('./runtime.js', () => ({
   hasValidCommandPath: (...args: unknown[]) => mockHasValidCommandPath(...args),
+  getTrivyDatabaseStatus: async () => ({ updatedAt: '2026-07-01T00:00:00Z' }),
+}));
+vi.mock('./grype-warmup.js', () => ({
+  createGrypeDatabaseWarmup: () => vi.fn(async () => 'ready'),
 }));
 vi.mock('./trivy-warmup.js', async () => {
   const actual = await vi.importActual<typeof import('./trivy-warmup.js')>('./trivy-warmup.js');
@@ -277,18 +281,33 @@ describe('scanImageWithDedup platform keys', () => {
   const digest = `sha256:${'a'.repeat(64)}`;
   const base = { image: `registry.example.com/app@${digest}`, digest };
 
+  // Only a scan whose database status was read is kept.
+  const databases = { trivyDbUpdatedAt: '2026-07-01T00:00:00Z' };
+
   test('two platforms of one index digest keep separate cached verdicts', async () => {
     respondWith((_command, args) =>
       args.includes('linux/arm64') ? trivyReport('arm64', 'CVE-ARM') : trivyReport('amd64'),
     );
-    const arm = await scanImageWithDedup({ ...base, platform: 'linux/arm64' }, 60_000);
-    const amd = await scanImageWithDedup({ ...base, platform: 'linux/amd64' }, 60_000);
+    const arm = await scanImageWithDedup(
+      { ...base, ...databases, platform: 'linux/arm64' },
+      60_000,
+    );
+    const amd = await scanImageWithDedup(
+      { ...base, ...databases, platform: 'linux/amd64' },
+      60_000,
+    );
     expect(arm.scanResult.status).toBe('blocked');
     expect(amd.scanResult.status).toBe('passed');
     expect(amd.fromCache).toBe(false);
 
-    const armAgain = await scanImageWithDedup({ ...base, platform: 'linux/arm64' }, 60_000);
-    const amdAgain = await scanImageWithDedup({ ...base, platform: 'linux/amd64' }, 60_000);
+    const armAgain = await scanImageWithDedup(
+      { ...base, ...databases, platform: 'linux/arm64' },
+      60_000,
+    );
+    const amdAgain = await scanImageWithDedup(
+      { ...base, ...databases, platform: 'linux/amd64' },
+      60_000,
+    );
     expect(armAgain.fromCache).toBe(true);
     expect(armAgain.scanResult.status).toBe('blocked');
     expect(amdAgain.fromCache).toBe(true);
@@ -350,10 +369,13 @@ describe('scanImageWithDedup platform keys', () => {
 
   test('callers without a platform keep the digest-only key', async () => {
     respondWith(() => trivyReport(undefined));
-    await scanImageWithDedup(base, 60_000);
-    const again = await scanImageWithDedup(base, 60_000);
+    await scanImageWithDedup({ ...base, ...databases }, 60_000);
+    const again = await scanImageWithDedup({ ...base, ...databases }, 60_000);
     expect(again.fromCache).toBe(true);
-    const withPlatform = await scanImageWithDedup({ ...base, platform: 'linux/arm64' }, 60_000);
+    const withPlatform = await scanImageWithDedup(
+      { ...base, ...databases, platform: 'linux/arm64' },
+      60_000,
+    );
     expect(withPlatform.fromCache).toBe(false);
   });
 });

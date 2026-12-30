@@ -1,3 +1,4 @@
+import { isRelativeSecurityGateEnabled } from '../../../configuration/index.js';
 import log from '../../../log/index.js';
 import {
   type Container,
@@ -11,12 +12,19 @@ import type Registry from '../../../registries/Registry.js';
 import type { RegistryLookupOptions } from '../../../registries/Registry.js';
 import * as registry from '../../../registry/index.js';
 import { isCredentialedInstance } from '../../../registry/index.js';
-import { isLocalBaseLookup } from '../../../tag/family.js';
+import {
+  getFastLaneCandidateDigests,
+  isSecurityFastLaneEnabled,
+} from '../../../security/fast-lane.js';
+import { isLocalBaseLookup, isPinGateGoverned } from '../../../tag/family.js';
 import { compileFilterRegex } from '../../../tag/filter-regex.js';
 import { suggest as suggestTag } from '../../../tag/suggest.js';
 import { computeUpdateCandidates } from '../../../tag/update-candidates.js';
 import { getErrorMessage } from '../../../util/error.js';
+import { LruCache } from '../../../util/lru-cache.js';
+import { getTagSuggestionGeneration } from '../../tag-suggestion-refresh.js';
 import { getImageForRegistryLookup } from './docker-helpers.js';
+import { ddTagSuggest } from './label.js';
 import {
   buildReleaseProofCacheKey,
   getCachedReleaseProofDigest,
@@ -38,6 +46,8 @@ interface ContainerTagLookupProvider {
   ) => Promise<{
     digest?: string;
     indexDigest?: string;
+    indexUnverified?: true;
+    platformBindingMismatch?: true;
     created?: string;
     softwareVersion?: string;
     version?: number;
@@ -231,6 +241,49 @@ function resolveRegistryProvider(container: Container): Registry | undefined {
 }
 
 /**
+ * The platform and index digests of a new tag, for the security fast lane and the relative
+ * security gate. Only these two are taken from the lookup: `created` stays out, because without
+ * digest watch it would read as a registry-side update of the running tag. The platform digest
+ * is the one picked for this container's architecture and OS, as digest watch picks it.
+ *
+ * Fails closed to `undefined`, which leaves the update exactly as it was found, with no fast lane
+ * and no relative verdict for it: on a failed lookup, on anything that is not a real content
+ * digest, and when the platform was reached through a manifest list whose digest couldn't be
+ * verified, which must not pass for a single-arch image.
+ */
+async function resolveTagCandidateDigests(
+  container: Container,
+  registryProvider: ContainerTagLookupProvider,
+  candidateTag: string,
+  lookupOptions: RegistryLookupOptions,
+  logContainer: ContainerWatchLogger,
+): Promise<{ digest: string; indexDigest?: string } | undefined> {
+  const queryImage = getImageForRegistryQuery(
+    { ...container.image, tag: { ...container.image.tag, value: candidateTag } },
+    registryProvider,
+  );
+  try {
+    const remote = await registryProvider.getImageManifestDigest(
+      queryImage,
+      undefined,
+      lookupOptions,
+    );
+    if (remote.indexUnverified || remote.platformBindingMismatch) {
+      logContainer.debug(
+        `Candidate digest skipped for ${candidateTag}: its platform digest could not be bound to a verified manifest list`,
+      );
+      return undefined;
+    }
+    return getFastLaneCandidateDigests(remote);
+  } catch (error: unknown) {
+    logContainer.warn(
+      `Candidate digest lookup failed for ${candidateTag} (${getErrorMessage(error)})`,
+    );
+    return undefined;
+  }
+}
+
+/**
  * Resolve remote digest information when digest watching is enabled.
  * Updates `container.image.digest.value` and populates digest/created on `result`.
  *
@@ -270,8 +323,14 @@ async function handleDigestWatch(
 
   result.digest = remoteDigest.digest;
   // Always set together with the digest it belongs to, so a stale index never pairs with a new
-  // platform digest.
-  result.indexDigest = remoteDigest.indexDigest;
+  // platform digest. When the registry reports the platform digest isn't the entry the verified
+  // list selects for it, the pair isn't bound: keep the platform digest and drop the index, so the
+  // fast-lane and maturity install guards only accept a pull that matches the platform digest.
+  if (remoteDigest.indexDigest !== undefined && !remoteDigest.platformBindingMismatch) {
+    result.indexDigest = remoteDigest.indexDigest;
+  } else {
+    delete result.indexDigest;
+  }
   result.created = remoteDigest.created;
   if (remoteDigest.softwareVersion) {
     result.softwareVersion = remoteDigest.softwareVersion;
@@ -445,6 +504,135 @@ export interface FindNewVersionOptions {
   useRegistryPollCache?: boolean;
 }
 
+type SuggestionEntry = {
+  value: string | null;
+  expires: number;
+  generation: number;
+  /** Order the lookups started listing in: two of one generation can overlap. */
+  sequence: number;
+};
+let suggestionSequence = 0;
+const suggestionCaches = new WeakMap<
+  ContainerTagLookupProvider,
+  LruCache<string, SuggestionEntry>
+>();
+const suggestionTtlMs = 24 * 60 * 60 * 1000;
+
+function isTagSuggestionDisabled(container: Container): boolean {
+  return container.labels?.[ddTagSuggest]?.trim().toLowerCase() === 'false';
+}
+
+function getSuggestionCache(provider: ContainerTagLookupProvider) {
+  let cache = suggestionCaches.get(provider);
+  if (!cache) {
+    cache = new LruCache(2048);
+    suggestionCaches.set(provider, cache);
+  }
+  return cache;
+}
+
+// The only cache write. Lookups overlap, so one never replaces what a later one listed, and
+// is given that newer suggestion instead of its own.
+function writeSuggestion(
+  cache: LruCache<string, SuggestionEntry>,
+  key: string,
+  entry: SuggestionEntry,
+): string | null {
+  const current = cache.get(key);
+  if (current && current.sequence > entry.sequence) {
+    return current.expires > Date.now() ? current.value : entry.value;
+  }
+  // A later lookup that failed may have marked the entry with a newer generation.
+  const generation = Math.max(entry.generation, current?.generation ?? entry.generation);
+  cache.set(key, { ...entry, generation });
+  return entry.value;
+}
+
+// A failed refresh keeps what is cached now, which another check may have stored while this
+// one was listing, and later polls don't retry it.
+function keepCachedSuggestion(
+  cache: LruCache<string, SuggestionEntry>,
+  key: string,
+  generation: number,
+): string | null {
+  const current = cache.get(key);
+  if (!current || current.expires <= Date.now()) {
+    return null;
+  }
+  return writeSuggestion(cache, key, { ...current, generation });
+}
+
+async function loadComparisonTags(
+  container: Container,
+  provider: ContainerTagLookupProvider,
+  options: RegistryLookupOptions,
+  logger: ContainerWatchLogger,
+  policy: { pinInfoEnabled: boolean; collectMaturity: boolean },
+) {
+  const image = getImageForRegistryQuery(container.image, provider);
+  const tag = container.image.tag;
+  const suggestionDisabled = isTagSuggestionDisabled(container);
+  // The cache answers only an unfiltered latest or untagged watch, so only those may fill it.
+  const latestOrUntagged = tag.value.trim().toLowerCase() === 'latest' || tag.value.trim() === '';
+  const usesSuggestionCache = !suggestionDisabled && !container.includeTags && latestOrUntagged;
+  const key = JSON.stringify([image.registry.url, image.name, container.excludeTags]);
+  // Read before listing, so a "check now" that lands meanwhile still counts as newer.
+  const generation = getTagSuggestionGeneration();
+  const sequence = ++suggestionSequence;
+  const rememberSuggestion = (value: string | null) =>
+    writeSuggestion(getSuggestionCache(provider), key, {
+      value,
+      expires: Date.now() + suggestionTtlMs,
+      generation,
+      sequence,
+    });
+  const decisionNeedsTags =
+    policy.collectMaturity ||
+    Boolean(container.includeTags) ||
+    (tag.semver && (policy.pinInfoEnabled || !isPinGateGoverned(container)));
+  if (!options.usePollCycleCache || decisionNeedsTags) {
+    let tags: string[];
+    try {
+      tags = await provider.getTags(image, options);
+    } catch (error) {
+      // A recheck of a digest-only latest watch lists for the suggestion alone, so a failed list
+      // must not stop its digest check.
+      const hasDigestCheck = container.image.digest.watch && container.image.digest.repo;
+      if (decisionNeedsTags || !latestOrUntagged || !hasDigestCheck) {
+        throw error;
+      }
+      logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
+      const suggestion = usesSuggestionCache
+        ? keepCachedSuggestion(getSuggestionCache(provider), key, generation)
+        : null;
+      return { tags: undefined, suggestion };
+    }
+    const listed = suggestionDisabled ? null : suggestTag(container, tags, logger);
+    const suggestion = usesSuggestionCache ? rememberSuggestion(listed) : listed;
+    return { tags, suggestion };
+  }
+
+  // Only the badge needs a list on a digest-only latest watch. Never reuse it for update decisions.
+  if (!usesSuggestionCache) {
+    return { tags: undefined, suggestion: null };
+  }
+  const cache = getSuggestionCache(provider);
+  const cached = cache.get(key);
+  const unexpired = cached && cached.expires > Date.now() ? cached : undefined;
+  if (unexpired?.generation === generation) {
+    return { tags: undefined, suggestion: unexpired.value };
+  }
+  let tags: string[];
+  try {
+    tags = await provider.getTags(image, options);
+  } catch (error) {
+    logger.debug(`Tag suggestion unavailable (${getErrorMessage(error)})`);
+    return { tags: undefined, suggestion: keepCachedSuggestion(cache, key, generation) };
+  }
+  const suggestion = rememberSuggestion(suggestTag(container, tags, logger));
+  return { tags, suggestion };
+}
+
 export async function findNewVersion(
   container: Container,
   logContainer: ContainerWatchLogger,
@@ -544,13 +732,17 @@ export async function findNewVersion(
     return result;
   }
 
-  // Get all available tags
-  const tags = await registryProvider.getTags(
-    getImageForRegistryQuery(container.image, registryProvider),
+  const collectMaturity =
+    options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container);
+  const { tags: availableTags, suggestion: suggestedTag } = await loadComparisonTags(
+    container,
+    registryProvider,
     lookupOptions,
+    logContainer,
+    { pinInfoEnabled, collectMaturity },
   );
 
-  // Get candidate tags (based on tag name)
+  const tags = availableTags ?? [];
   const {
     tags: tagsCandidates,
     noUpdateReason,
@@ -569,7 +761,6 @@ export async function findNewVersion(
     result.updateInsight = insight;
   }
 
-  const suggestedTag = suggestTag(container, tags, logContainer);
   if (suggestedTag !== null) {
     result.suggestedTag = suggestedTag;
   }
@@ -592,37 +783,68 @@ export async function findNewVersion(
     }
   }
 
+  // The security fast lane binds its scan and the install check to the candidate's digests, and
+  // the relative gate clears a blocked running image only on a candidate scan bound to one.
+  // Digest watch is the only other thing that resolves them, so a tag update without it gets them
+  // here, for those containers only, so no other container pays for the lookup. They are kept
+  // apart from `result` until the release-maturity probe below has run: a recorded digest is
+  // what switches that probe on, and it must not be switched on for this lookup's sake.
+  const candidateDigests =
+    tagsCandidates.length > 0 &&
+    !(container.image.digest.watch && container.image.digest.repo) &&
+    (isSecurityFastLaneEnabled(container) ||
+      (container.security?.scan?.status === 'blocked' && isRelativeSecurityGateEnabled()))
+      ? await resolveTagCandidateDigests(
+          container,
+          registryProvider,
+          tagsCandidates[0],
+          lookupOptions,
+          logContainer,
+        )
+      : undefined;
+
   // Per-type candidates are additive: the primary result.tag above is untouched.
   // Only tag updates have types; digest-only and non-semver updates keep just
   // the primary. Recorded only when two or more types are on offer, since a
-  // lone candidate is the primary. The primary's digest is the only one the
+  // lone candidate is the primary. The primary's digests are the only ones the
   // lookup resolves.
   if (container.image.tag.semver && tagsCandidates && tagsCandidates.length > 0) {
+    // The controller's hint asks for evidence on a container whose own policy doesn't show it
+    // (an agent's), the same as it does for the primary's alias probe below.
+    const collectReleaseMaturity =
+      options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container);
     const updateCandidates = computeUpdateCandidates(
       tagsCandidates,
       container.image.tag.value,
       container.transformTags,
-      { tag: result.tag, digest: result.digest },
+      candidateDigests
+        ? { tag: result.tag, ...candidateDigests }
+        : { tag: result.tag, digest: result.digest, indexDigest: result.indexDigest },
+      // A candidate picked in the primary's place has to be judged on its own release count,
+      // from the tag list already in hand. Only needed when a policy counts releases, or the
+      // controller asks for it.
+      collectReleaseMaturity
+        ? (candidateTag) =>
+            getReleaseMaturityEvidenceForContainer(
+              container,
+              tags,
+              { tag: candidateTag },
+              logContainer,
+            )
+        : undefined,
     );
     if (updateCandidates) {
       result.updateCandidates = updateCandidates;
     }
   }
 
-  const releaseMaturity = getReleaseMaturityEvidenceForContainer(
-    container,
-    tags,
-    result,
-    logContainer,
-  );
+  const releaseMaturity =
+    availableTags && getReleaseMaturityEvidenceForContainer(container, tags, result, logContainer);
   if (releaseMaturity) {
     result.releaseMaturity = releaseMaturity;
   }
 
-  if (
-    !result.releaseMaturity &&
-    (options.collectReleaseMaturity === true || shouldCollectReleaseMaturity(container))
-  ) {
+  if (!result.releaseMaturity && collectMaturity) {
     await resolveAliasReleaseMaturity(
       container,
       tags,
@@ -631,6 +853,13 @@ export async function findNewVersion(
       lookupOptions,
       logContainer,
     );
+  }
+
+  if (candidateDigests) {
+    result.digest = candidateDigests.digest;
+    if (candidateDigests.indexDigest !== undefined) {
+      result.indexDigest = candidateDigests.indexDigest;
+    }
   }
 
   const publishedTag = result.tag || container.image.tag.value;

@@ -1,12 +1,16 @@
 import type { Request, Response } from 'express';
 import {
+  asksForNoLogStream,
   CONTAINER_LOG_TOO_LARGE_MESSAGE,
   ContainerLogPayloadTooLargeError,
+  demuxDockerStream,
   getBoundedLocalDockerLogs,
   type LocalDockerContainerApi,
   MAX_CONTAINER_LOG_DOWNLOAD_BYTES,
   MAX_CONTAINER_LOG_DOWNLOAD_LINES,
+  NO_LOG_STREAM_MESSAGE,
 } from '../../api/container/logs.js';
+import { parseBooleanQueryParam } from '../../api/container/request-helpers.js';
 import { sendErrorResponse } from '../../api/error-response.js';
 import { getServerConfiguration } from '../../configuration/index.js';
 import logger from '../../log/index.js';
@@ -46,25 +50,6 @@ export function getContainers(req: Request, res: Response) {
 }
 
 /**
- * Demultiplex Docker stream output.
- * Docker uses an 8-byte header per frame: [streamType(1), padding(3), size(4BE)].
- */
-function demuxDockerStream(buffer: Buffer | string | Uint8Array): string {
-  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-  const lines: string[] = [];
-  let offset = 0;
-  // Stryker disable next-line EqualityOperator, BlockStatement: exact-header remainder is equivalent and block removal creates an artificial infinite loop.
-  while (offset + 8 <= buf.length) {
-    const size = buf.readUInt32BE(offset + 4);
-    offset += 8;
-    if (offset + size > buf.length) break;
-    lines.push(buf.subarray(offset, offset + size).toString());
-    offset += size;
-  }
-  return lines.join('');
-}
-
-/**
  * Get container logs.
  * @param req
  * @param res
@@ -85,6 +70,12 @@ export async function getContainerLogs(req: Request, res: Response) {
   );
   const since = Number.parseInt(req.query.since as string, 10) || 0;
   const timestamps = req.query.timestamps !== 'false';
+  const stdout = parseBooleanQueryParam(req.query.stdout, true);
+  const stderr = parseBooleanQueryParam(req.query.stderr, true);
+  if (asksForNoLogStream({ stdout, stderr })) {
+    sendErrorResponse(res, 400, NO_LOG_STREAM_MESSAGE);
+    return;
+  }
 
   const watcherId = `docker.${container.watcher}`;
   const watcher = registry.getState().watcher[watcherId] as AgentDockerWatcher | undefined;
@@ -101,7 +92,7 @@ export async function getContainerLogs(req: Request, res: Response) {
     const logsBuffer = await getBoundedLocalDockerLogs(
       watcher.dockerApi.getContainer(container.name),
       container.name,
-      { stdout: true, stderr: true, tail, since, timestamps, follow: false },
+      { stdout, stderr, tail, since, timestamps, follow: false },
       abortController.signal,
     );
     if (Buffer.byteLength(logsBuffer) > MAX_CONTAINER_LOG_DOWNLOAD_BYTES) {

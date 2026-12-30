@@ -80,13 +80,27 @@ describe('registries/proxy', () => {
       ['https://[fd00::5]/', 'fd00::/8', true],
       ['https://[fe80::5]/', 'fd00::/8', false],
       ['https://10.1.2.3/', 'fd00::/8', false],
+      ['https://[fd00::10]/', 'fd00::10', true],
+      ['https://[fd00::10]:5000/', 'fd00::10', true],
+      ['http://[::1]/', '::1', true],
+      ['https://[fd00::10]/', 'FD00:0:0:0:0:0:0:10', true],
+      ['https://[fd00::11]/', 'fd00::10', false],
+      ['https://[fd00::10]:5000/', '[fd00::10]:5000', true],
+      ['https://[fd00::10]/', '[fd00::10]:5000', false],
       ['https://[fd00::5]/', '10.0.0.0/8', false],
       ['https://registry.example.com/', '10.0.0.0/8', false],
       ['https://10.1.2.3/', '10.0.0.0/33', false],
       ['https://10.1.2.3/', '10.0.0.0/abc', false],
       ['https://10.1.2.3/', '10.0.0.0/8/8', false],
       ['https://10.1.2.3/', 'nonsense/8', false],
-    ])('CIDR %s against %p -> %p', (url, noProxy, expected) => {
+      ['https://registry.example.com/', 'nonsense/8', false],
+      ['https://10.1.2.3/', '10.0.0.0/+8', false],
+      ['https://10.1.2.3/', '10.0.0.0/8x', false],
+      ['https://10.1.2.3/', '10.1.2.3/32', true],
+      ['https://[fd00::5]/', 'fd00::/64', true],
+      ['https://registry.example.com/', 'exam[ple.com', false],
+      ['https://registry.example.com/', 'exam]ple.com', false],
+    ])('address %s against %s -> %s', (url, noProxy, expected) => {
       expect(shouldBypassProxy(new URL(url), noProxy)).toBe(expected);
     });
 
@@ -146,6 +160,42 @@ describe('registries/proxy', () => {
       ).toBe('http://all:1');
       expect(
         resolveProxyForUrl('https://r.test/', undefined, { ALL_PROXY: 'socks5://all:1' }),
+      ).toBeUndefined();
+    });
+
+    test.each([
+      ['https', 'DD_HTTPS_PROXY'],
+      ['https', 'HTTPS_PROXY'],
+      ['https', 'https_proxy'],
+      ['http', 'DD_HTTP_PROXY'],
+      ['http', 'HTTP_PROXY'],
+      ['http', 'http_proxy'],
+    ])('reads the %s proxy from %s', (protocol, name) => {
+      expect(resolveProxyForUrl(`${protocol}://r.test/`, undefined, { [name]: 'http://p:1' })).toBe(
+        'http://p:1',
+      );
+    });
+
+    test.each(['DD_NO_PROXY', 'NO_PROXY', 'no_proxy'])('reads the bypass list from %s', (name) => {
+      expect(
+        resolveProxyForUrl('https://r.test/', 'http://reg:1', { [name]: 'r.test' }),
+      ).toBeUndefined();
+    });
+
+    test('trims variables and skips blank ones', () => {
+      expect(
+        resolveProxyForUrl('https://r.test/', undefined, {
+          DD_HTTPS_PROXY: '   ',
+          HTTPS_PROXY: '  http://std:1  ',
+        }),
+      ).toBe('http://std:1');
+    });
+
+    test('ignores an ALL_PROXY that only mentions http further in', () => {
+      expect(
+        resolveProxyForUrl('https://r.test/', undefined, {
+          ALL_PROXY: 'socks5://all:1/?next=http://p:1',
+        }),
       ).toBeUndefined();
     });
 
@@ -213,6 +263,14 @@ describe('registries/proxy', () => {
       expect(untimed.httpsAgent).not.toBe(timed.httpsAgent);
     });
 
+    test.each([0, -1])(
+      'uses the default CONNECT timeout for a request timeout of %s',
+      (timeout) => {
+        const result = withOutboundProxy({ url: 'https://r.test/', timeout }, 'http://z:1', {});
+        expect((result.httpsAgent as ConnectProxyAgent).connectTimeoutMs).toBe(30_000);
+      },
+    );
+
     test('keeps TLS options from an existing agent and caches per agent', () => {
       const base = new https.Agent({ ca: 'test-ca', servername: 'r.test' });
       const result = withOutboundProxy(
@@ -269,7 +327,7 @@ describe('registries/proxy', () => {
     let originPort: number;
     let proxyServer: http.Server;
     let proxyPort: number;
-    let connectRequests: Array<{ url?: string; auth?: string }>;
+    let connectRequests: Array<{ url?: string; auth?: string; host?: string }>;
     let proxyMode: 'allow' | 'deny';
     let httpProxyServer: http.Server;
     let httpProxyPort: number;
@@ -316,7 +374,11 @@ describe('registries/proxy', () => {
         res.end();
       });
       proxyServer.on('connect', (req, clientSocket) => {
-        connectRequests.push({ url: req.url, auth: req.headers['proxy-authorization'] as string });
+        connectRequests.push({
+          url: req.url,
+          auth: req.headers['proxy-authorization'] as string,
+          host: req.headers.host,
+        });
         if (proxyMode === 'deny') {
           clientSocket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
           return;
@@ -381,6 +443,8 @@ describe('registries/proxy', () => {
         {
           url: `localhost:${originPort}`,
           auth: `Basic ${Buffer.from('alice:s:cret').toString('base64')}`,
+          // The Host header names the origin being tunnelled to, not the proxy.
+          host: `localhost:${originPort}`,
         },
       ]);
     });
@@ -443,6 +507,22 @@ describe('registries/proxy', () => {
       expect(connectRequests).toHaveLength(0);
     });
 
+    test.each([
+      ['no userinfo', '', undefined],
+      ['only a username', 'alice@', 'alice:'],
+      ['only a password', ':hunter2@', ':hunter2'],
+    ])('sends the right proxy credentials for %s', async (_label, userinfo, credentials) => {
+      const request = withOutboundProxy(
+        { url: `https://localhost:${originPort}/`, httpsAgent: trustedAgent() },
+        `http://${userinfo}127.0.0.1:${proxyPort}`,
+        {},
+      );
+      await axios(request);
+      expect(connectRequests[0].auth).toBe(
+        credentials && `Basic ${Buffer.from(credentials).toString('base64')}`,
+      );
+    });
+
     test('rejects with a credential free message when the proxy refuses CONNECT', async () => {
       proxyMode = 'deny';
       const request = withOutboundProxy(
@@ -453,6 +533,7 @@ describe('registries/proxy', () => {
       const error = await axios(request).catch((e: Error) => e);
       expect((error as Error).message).toContain('refused CONNECT');
       expect((error as Error).message).toContain('407');
+      expect((error as Error).message).toContain(`http://127.0.0.1:${proxyPort}`);
       expect((error as Error).message).not.toContain('hunter2');
     });
 
@@ -471,6 +552,38 @@ describe('registries/proxy', () => {
         expect((error as Error).message).not.toContain('hunter2');
       } finally {
         await close(silent);
+      }
+    });
+
+    test('reports a CONNECT timeout once, not again when the request is torn down', async () => {
+      const silent = net.createServer((socket) => socket.resume());
+      const silentPort = await listen(silent);
+      try {
+        const agent = new ConnectProxyAgent(`http://127.0.0.1:${silentPort}`, {}, 50);
+        const callback = vi.fn();
+        agent.createConnection({ host: 'localhost', port: 1 }, callback);
+        await vi.waitFor(() => expect(callback).toHaveBeenCalled());
+        // Destroying the timed-out request raises its own error a little later.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(callback).toHaveBeenCalledTimes(1);
+        expect(callback.mock.calls[0][0].message).toContain('did not answer CONNECT');
+        agent.destroy();
+      } finally {
+        await close(silent);
+      }
+    });
+
+    test('dials an ipv6 proxy address without its brackets', async () => {
+      const requestSpy = vi.spyOn(http, 'request');
+      try {
+        const agent = new ConnectProxyAgent('http://[::1]:1', {});
+        const callback = vi.fn();
+        agent.createConnection({ host: 'localhost', port: 1 }, callback);
+        await vi.waitFor(() => expect(callback).toHaveBeenCalled());
+        expect(requestSpy).toHaveBeenCalledWith(expect.objectContaining({ host: '::1' }));
+        agent.destroy();
+      } finally {
+        requestSpy.mockRestore();
       }
     });
 
