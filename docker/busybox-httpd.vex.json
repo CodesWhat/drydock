@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/CodesWhat/drydock/security/busybox-httpd-1.37.0-r35",
+  "author": "https://github.com/CodesWhat",
+  "timestamp": "2026-12-30T13:30:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-157324"
+      },
+      "products": [
+        {
+          "@id": "pkg:apk/alpine/busybox@1.37.0-r35"
+        },
+        {
+          "@id": "pkg:apk/alpine/busybox-binsh@1.37.0-r35"
+        },
+        {
+          "@id": "pkg:apk/alpine/ssl_client@1.37.0-r35"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in the BusyBox httpd applet. Alpine 3.24 builds BusyBox with CONFIG_HTTPD unset. Inspection of the downloaded 1.37.0-r35 packages for linux/amd64 (x86_64) and linux/arm64 (aarch64) found no httpd strings in the BusyBox binary on either architecture. The wget and ash applet names were present as controls. In the v1.10.0-rc.1 amd64 image, busybox --list has no httpd and no httpd file exists. CVE-2026-157325 (wget) is outside the scope of this statement. No other APK revision or CVE is covered."
+    }
+  ]
+}
