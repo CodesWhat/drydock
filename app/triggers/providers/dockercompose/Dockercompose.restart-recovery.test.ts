@@ -1,5 +1,9 @@
 import { watch } from 'node:fs';
-import { emitContainerUpdateFailed } from '../../../event/index.js';
+import {
+  emitContainerRollbackFailed,
+  emitContainerRolledBack,
+  emitContainerUpdateFailed,
+} from '../../../event/index.js';
 import log from '../../../log/index.js';
 import { isRollbackContainerName } from '../../../model/container.js';
 import { getState } from '../../../registry/index.js';
@@ -7,6 +11,7 @@ import type { Database } from '../../../store/db/driver.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { createMigratedMemoryDatabase } from '../../../test/sqlite-db.js';
 import { recoverInProgressOperationsOnStartup } from '../../../updates/recovery.js';
+import { sleep } from '../../../util/sleep.js';
 import Docker from '../docker/Docker.js';
 import Dockercompose from './Dockercompose.js';
 import {
@@ -23,6 +28,8 @@ vi.mock('../../../event/index.js', () => ({
   emitBatchUpdateCompleted: vi.fn().mockResolvedValue(undefined),
   emitContainerUpdateApplied: vi.fn().mockResolvedValue(undefined),
   emitContainerUpdateFailed: vi.fn().mockResolvedValue(undefined),
+  emitContainerRolledBack: vi.fn().mockResolvedValue(undefined),
+  emitContainerRollbackFailed: vi.fn().mockResolvedValue(undefined),
   emitSecurityAlert: vi.fn().mockResolvedValue(undefined),
   emitSelfUpdateStarting: vi.fn(),
   emitUpdateOperationChanged: vi.fn(),
@@ -94,6 +101,8 @@ interface FakeContainer {
   /** Docker is deleting it: it is gone once the removal is waited for. */
   removing?: boolean;
   startedAt?: string;
+  healthcheck?: string[];
+  health?: 'starting' | 'healthy' | 'unhealthy';
 }
 
 interface Snapshot {
@@ -113,6 +122,7 @@ function createFakeDocker(
   const containers = structuredClone(initial);
   const calls: string[] = [];
   const removals: unknown[] = [];
+  const imageHealth = new Map<string, Pick<FakeContainer, 'healthcheck' | 'health'>>();
   const failures: {
     startOfNewImage?: Error;
     stopOfOldImage?: Error;
@@ -155,7 +165,12 @@ function createFakeDocker(
           Id: container.id,
           Name: `/${container.name}`,
           Image: `sha256:${container.image}`,
-          Config: { Image: container.image, Env: [], Labels: {} },
+          Config: {
+            Image: container.image,
+            Env: [],
+            Labels: {},
+            ...(container.healthcheck ? { Healthcheck: { Test: container.healthcheck } } : {}),
+          },
           HostConfig: {
             AutoRemove: container.autoRemove === true,
             NetworkMode: container.networks?.[0],
@@ -175,6 +190,9 @@ function createFakeDocker(
                   ? 'exited'
                   : 'created',
             ExitCode: 0,
+            ...(container.running && container.health
+              ? { Health: { Status: container.health } }
+              : {}),
           },
         };
       }),
@@ -270,6 +288,7 @@ function createFakeDocker(
           image: spec.Image,
           running: false,
           started: false,
+          ...imageHealth.get(spec.Image),
           ...(spec.HostConfig?.AutoRemove ? { autoRemove: true } : {}),
         });
         return handle(id);
@@ -291,7 +310,7 @@ function createFakeDocker(
     info: async () => ({ Architecture: process.arch === 'x64' ? 'x86_64' : process.arch }),
   };
 
-  return { dockerApi, containers, calls, removals, failures };
+  return { dockerApi, containers, calls, removals, failures, imageHealth };
 }
 
 let db: Database | undefined;
@@ -419,10 +438,12 @@ async function runUpdate(
     running = true,
     fail,
     postStart,
+    newHealth,
   }: {
     running?: boolean;
     fail?: 'start' | 'stop' | 'exit';
     postStart?: () => Promise<unknown>;
+    newHealth?: FakeContainer['health'];
   } = {},
   runtimeContext: Record<string, unknown> = { operationId: 'op-1' },
   { queued = true } = {},
@@ -437,6 +458,9 @@ async function runUpdate(
     ? { ...oldContainer(running), startedAt: new Date(0).toISOString() }
     : oldContainer(running);
   const docker = createFakeDocker([old], record, { stampStarts: !!postStart });
+  if (newHealth) {
+    docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: newHealth });
+  }
   if (fail === 'start') {
     docker.failures.startOfNewImage = dockerError(500, 'port is already allocated');
   }
@@ -552,6 +576,51 @@ describe('Dockercompose compose refresh across a restart', () => {
   const phasesOf = (snapshots: Snapshot[]) => [
     ...new Set(snapshots.map(({ operation }) => `${operation.status}/${operation.phase}`)),
   ];
+
+  test('recovers a restart during the replacement health wait', async () => {
+    const { snapshots, error } = await runUpdate({ newHealth: 'healthy' });
+
+    expect(error).toBeUndefined();
+    const waiting = snapshots.find(({ operation }) => operation.phase === 'health-gate');
+    expect(waiting?.containers).toMatchObject([
+      { id: 'old-id', name: expect.stringMatching(/^nginx-old-/), running: false },
+      { id: 'new-1', name: 'nginx', running: true },
+    ]);
+    expect(phasesOf(snapshots)).toContain('in-progress/health-gate-passed');
+
+    const kept = await recover(waiting!, (_trigger, docker) => {
+      docker.containers[1].health = 'starting';
+      vi.mocked(sleep).mockImplementationOnce(async () => {
+        docker.containers[1].health = 'healthy';
+      });
+    });
+    expect(kept.operation.status).toBe('succeeded');
+    expect(kept.docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+
+    const restored = await recover(waiting!, (_trigger, docker) => {
+      docker.containers[1].health = 'unhealthy';
+    });
+    expect(restored.operation).toMatchObject({
+      status: 'rolled-back',
+      lastError: expect.stringContaining('unhealthy'),
+    });
+    expect(restored.docker.containers).toEqual([oldContainer(true)]);
+  });
+
+  test('a restart during the health wait keeps a completed post_start failure', async () => {
+    const { snapshots } = await runUpdate({
+      newHealth: 'healthy',
+      postStart: async () => {
+        throw new Error('hook exited 1');
+      },
+    });
+    const waiting = snapshots.find(({ operation }) => operation.phase === 'health-gate')!;
+
+    const { docker, operation } = await recover(waiting);
+
+    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+    expect(operation).toMatchObject({ status: 'failed', lastError: 'hook exited 1' });
+  });
 
   test('records the same phases and fields as the Docker action, before each step', async () => {
     const { docker, snapshots, error } = await runUpdate();
@@ -809,6 +878,115 @@ describe('Dockercompose compose refresh operation records', () => {
     const docker = createFakeDocker(initial, () => onCall?.(docker.calls));
     return { docker, ...createTrigger(docker.dockerApi) };
   }
+
+  test.each([
+    ['absent', undefined],
+    ['disabled', ['NONE']],
+  ])('skips the gate when the replacement check is %s', async (_kind, check) => {
+    const { docker, trigger } = arrange([
+      { ...oldContainer(true), healthcheck: ['CMD', 'old-probe'], health: 'healthy' },
+    ]);
+    docker.imageHealth.set(NEW_IMAGE, { healthcheck: check });
+    queueOperation();
+
+    await refresh(trigger, docker.dockerApi);
+
+    expect(operation().phase).toBe('new-started');
+    expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+  });
+
+  test('retries an unanswered health inspect before removing the old container', async () => {
+    const { docker, trigger } = arrange();
+    docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'healthy' });
+    queueOperation();
+    const create = docker.dockerApi.createContainer;
+    let stalled = false;
+    docker.dockerApi.createContainer = async (spec) => {
+      const created = await create(spec);
+      return {
+        ...created,
+        inspect: () => {
+          if (!stalled && operation().phase === 'health-gate') {
+            stalled = true;
+            return new Promise(() => {});
+          }
+          return created.inspect();
+        },
+      };
+    };
+    vi.useFakeTimers();
+    try {
+      const updated = refresh(trigger, docker.dockerApi);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(operation().phase).toBe('health-gate');
+      expect(docker.containers[0]).toMatchObject({
+        id: 'old-id',
+        name: expect.stringMatching(/^nginx-old-/),
+      });
+
+      await vi.advanceTimersByTimeAsync(1);
+      await updated;
+      expect(operation().phase).toBe('health-gate-passed');
+      expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.each([
+    ['direct update', false],
+    ['rollback', true],
+  ])(
+    'uses the health gate without a recorded operation only for a %s',
+    async (_path, restoring) => {
+      const { docker, trigger } = arrange();
+      docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
+
+      const result = trigger.updateContainerWithCompose(COMPOSE_FILE, 'nginx', composeContainer(), {
+        restoring,
+        runtimeContext: { dockerApi: docker.dockerApi, auth: {}, newImage: NEW_IMAGE },
+      });
+
+      if (restoring) {
+        await expect(result).resolves.toBeUndefined();
+        expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+      } else {
+        await expect(result).rejects.toThrow('reported unhealthy');
+        expect(docker.containers).toEqual([oldContainer(true)]);
+      }
+    },
+  );
+
+  test('runs post_start before checking health and moves namespace sharers after the gate', async () => {
+    const { docker, trigger } = arrange();
+    docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
+    queueOperation();
+    const ranOn = declarePostStart(trigger, docker, async () => {
+      expect(docker.containers.find(({ id }) => id === 'old-id')?.name).toMatch(/^nginx-old-/);
+      docker.containers[1].health = 'healthy';
+    });
+    const recreateSharers = vi
+      .spyOn(trigger, 'recreateSharedNamespaceDependents')
+      .mockImplementation(async () => {
+        expect(operation().phase).toBe('health-gate-passed');
+        expect(docker.containers).toMatchObject([{ id: 'new-1', running: true }]);
+        return [];
+      });
+
+    await trigger.performContainerUpdate(
+      { dockerApi: docker.dockerApi, auth: {}, newImage: NEW_IMAGE, operationId: 'op-1' },
+      composeContainer(),
+      trigger.log,
+      {
+        composeFile: COMPOSE_FILE,
+        service: 'nginx',
+        serviceDefinition: { post_start: ['echo ready'] },
+      },
+    );
+
+    expect(ranOn).toEqual([NEW_IMAGE]);
+    expect(recreateSharers).toHaveBeenCalledOnce();
+  });
 
   test('connects the other networks before the old container stops', async () => {
     const { docker, trigger } = arrange([{ ...oldContainer(true), networks: ['front', 'back'] }]);
@@ -1247,6 +1425,167 @@ describe('Dockercompose compose refresh operation records', () => {
       await expect(update(trigger)).rejects.toThrow('port is already allocated');
 
       expect(operation()).toMatchObject({ status: 'rolled-back', containerId: 'old-id' });
+    });
+
+    test.each([false, true])(
+      'preserves completed services and skips later services after an unhealthy replacement (file-once=%s)',
+      async (composeFileOnce) => {
+        const earlier = { ...oldContainer(true), id: 'api-id', name: 'api', image: 'api:1.0.0' };
+        const later = { ...oldContainer(true), id: 'web-id', name: 'web', image: 'web:1.0.0' };
+        const { docker, trigger, lastFile } = arrangeBatch(
+          [earlier, oldContainer(true), later],
+          ['api', 'nginx', 'web'],
+        );
+        trigger.configuration.composeFileOnce = composeFileOnce;
+        docker.imageHealth.set('api:1.1.0', { healthcheck: ['CMD', 'probe'], health: 'healthy' });
+        docker.imageHealth.set(NEW_IMAGE, {
+          healthcheck: ['CMD', 'probe'],
+          health: 'unhealthy',
+        });
+
+        await expect(
+          trigger.processComposeFile(
+            COMPOSE_FILE,
+            [member('api', 'api', 'api-id'), member(), member('web', 'web', 'web-id')],
+            undefined,
+            {
+              operationIds: new Map([
+                ['api-id', 'op-api'],
+                ['old-id', 'op-1'],
+              ]),
+            },
+          ),
+        ).rejects.toThrow('Health gate failed: container nginx reported unhealthy');
+
+        expect(operation('op-api').status).toBe('succeeded');
+        expect(operation()).toMatchObject({
+          status: 'rolled-back',
+          rollbackReason: 'health_gate_failed',
+        });
+        expect(docker.containers).toMatchObject([
+          oldContainer(true),
+          later,
+          { name: 'api', image: 'api:1.1.0', running: true },
+        ]);
+        expect(docker.calls).not.toContain('create web web:1.1.0');
+        expect(lastFile()).toContain('image: api:1.1.0');
+        expect(lastFile()).toContain('image: nginx:1.0.0');
+        expect(lastFile()).toContain('image: web:1.0.0');
+        expect(emitContainerRolledBack).toHaveBeenCalledWith(
+          expect.objectContaining({
+            containerName: 'nginx',
+            trigger: 'health-gate',
+            fromVersion: '1.0.0',
+            toVersion: '1.1.0',
+            reason: 'Health gate failed: container nginx reported unhealthy',
+          }),
+        );
+      },
+    );
+
+    test('uses the configured health timeout and stops the heartbeat on rollback', async () => {
+      const { docker, trigger, lastFile } = arrangeBatch();
+      docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'starting' });
+      vi.spyOn(trigger, 'getRollbackConfig').mockReturnValue({
+        autoRollback: false,
+        rollbackWindow: 180_000,
+      });
+      vi.useFakeTimers();
+      const phases = vi.spyOn(updateOperationStore, 'updateOperation');
+      const sleepMock = vi.mocked(sleep);
+      const sleepImplementation = sleepMock.getMockImplementation();
+      sleepMock.mockImplementation((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+      try {
+        const finished = update(trigger).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(179_000);
+        expect(operation()).toMatchObject({ status: 'in-progress', phase: 'health-gate' });
+        expect(docker.containers.some(({ id }) => id === 'old-id')).toBe(true);
+        const waits = () => phases.mock.calls.filter(([, patch]) => patch?.phase === 'health-gate');
+        expect(waits().length).toBeGreaterThan(1);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await finished).toMatchObject({
+          message: 'Health gate timed out after 180000ms for container nginx',
+        });
+        expect(operation()).toMatchObject({
+          status: 'rolled-back',
+          rollbackReason: 'health_gate_failed',
+        });
+        expect(lastFile()).toContain('image: nginx:1.0.0');
+        const heartbeats = waits().length;
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(waits()).toHaveLength(heartbeats);
+      } finally {
+        sleepMock.mockImplementation(sleepImplementation!);
+        vi.useRealTimers();
+      }
+    });
+
+    test('reports when the previous container cannot be restored after a health failure', async () => {
+      const { docker, trigger } = arrangeBatch();
+      docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
+      docker.failures.renameBack = dockerError(409, 'name is occupied');
+
+      await expect(update(trigger)).rejects.toThrow('reported unhealthy');
+
+      expect(operation()).toMatchObject({
+        status: 'failed',
+        phase: 'rollback-failed',
+        rollbackReason: 'health_gate_failed',
+      });
+      expect(emitContainerRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          containerName: 'nginx',
+          trigger: 'health-gate',
+          reason: expect.stringContaining('the previous container could not be restored'),
+        }),
+      );
+    });
+
+    test('keeps the health failure reason if the runtime restores but writing the file fails', async () => {
+      const { docker, trigger, writes } = arrangeBatch();
+      docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
+      writes.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('file is read-only'));
+
+      await expect(update(trigger)).rejects.toThrow('file is read-only');
+
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation()).toMatchObject({
+        status: 'failed',
+        phase: 'rollback-failed',
+        rollbackReason: 'health_gate_failed',
+      });
+    });
+
+    test('announces a deferred health rollback and its final result', async () => {
+      const { docker, trigger, lastFile } = arrangeBatch();
+      docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
+      docker.failures.renameBack = new Error('socket hang up');
+
+      await expect(update(trigger)).rejects.toThrow('reported unhealthy');
+
+      expect(operation()).toMatchObject({
+        phase: 'rollback-deferred',
+        rollbackReason: 'health_gate_failed',
+      });
+      expect(lastFile()).toContain('image: nginx:1.0.0');
+      expect(emitContainerRollbackFailed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trigger: 'health-gate',
+          reason: expect.stringContaining('the rollback is deferred'),
+        }),
+      );
+
+      docker.failures.renameBack = undefined;
+      await reconcile(trigger, docker);
+
+      expect(docker.containers).toEqual([oldContainer(true)]);
+      expect(operation().status).toBe('rolled-back');
+      expect(emitContainerRolledBack).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trigger: 'health-gate',
+        }),
+      );
     });
 
     test('puts one container of a shared operation id on the row', async () => {

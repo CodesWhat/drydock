@@ -62,7 +62,7 @@ The update action runs the Docker, Docker Compose or Portainer action for the se
 6. Run the post-update lifecycle hook (if configured)
 7. Monitor health (if auto-rollback is enabled)
 
-A Portainer action redeploys the stack in place of steps 4 and 5. A Docker action also waits at the [health gate](#health-gate) in step 5. Drydock's own container is updated by [self-update](/docs/configuration/self-update).
+A Portainer action redeploys the stack in place of steps 4 and 5. Docker and Docker Compose actions also wait at the [health gate](#health-gate) in step 5 when the replacement has a healthcheck. Drydock's own container is updated by [self-update](/docs/configuration/self-update).
 
 See [Lifecycle Hooks](/docs/configuration/hooks) and [Backup & Rollback](/docs/configuration/rollback) for related configuration.
 
@@ -185,7 +185,9 @@ By default an update's image is pulled when the update runs. With `PRELOAD` set 
 
 ## Health gate
 
-When a Docker action updates a running container and the new container has a healthcheck, it waits for `healthy` before it removes the old one. The new container decides whether there's a wait. Drydock reads it after creating it, so a `HEALTHCHECK` that the new image adds is waited on, even if the old one had none, and a healthcheck the new image drops isn't waited on. A healthcheck you set on the container yourself is carried over, and a disabled one counts as none. If Drydock can't read the new container's configuration, the old container's healthcheck decides. Docker Compose and Portainer actions have no update-time health gate.
+When a Docker or Docker Compose action updates a running container and the new container has a healthcheck, it waits for `healthy` before removing the old one. Drydock reads the replacement's configuration after creation, so a `HEALTHCHECK` added by the new image makes it wait, and a dropped or disabled healthcheck skips the wait. A healthcheck you set on the container yourself is carried over. If Drydock can't read the replacement's configuration, the old container's healthcheck decides.
+
+The gate waits up to the container's [rollback window](/docs/configuration/rollback) (`dd.rollback.window` or `DD_ROLLBACK_WINDOW`, 5 minutes by default). An unhealthy result or timeout restores the previous container. Compose also restores its file changes for the failed service. The gate runs even when post-update auto-rollback is off. Portainer has no update-time health gate, and Drydock's self-update uses its own checks.
 
 ## Containers that share a namespace or volumes
 
@@ -259,7 +261,7 @@ If Drydock restarts during a Compose update, [restart recovery](/docs/configurat
 
 Recovery waits up to 60 seconds in total to read a service's hooks and run them, because the API starts after it. Hooks still running then are left to finish, the operation's last error says so, and the update isn't failed for it.
 
-Drydock records that the hooks ran after all of them succeed on the new container. If the restart lands between a hook finishing and that record, the hook runs again, so write hooks that are safe to run twice.
+Drydock records that the hooks ran after all of them succeed on the new container. If the restart lands between a hook finishing and that record, the hook runs again, so write hooks that are safe to run twice. If a hook had already failed when the health wait began, recovery records that failure if it keeps the replacement.
 
 A hook that fails on the new container fails the update and leaves that container running. A hook that fails on the restored container is only logged. If the compose files can't be read, recovery carries on, logs a warning and notes it in the operation's last error. No hooks run for a container that was stopped before the update, or in dry-run mode.
 
@@ -278,9 +280,9 @@ A "no such container" answer for the new container fails the update. The contain
 
 Docker deletes an `AutoRemove` container when it stops, so the previous one is gone by the time an update fails. The Docker and Docker Compose actions create it again from the configuration they read before the update. That configuration is only held in memory. If Drydock restarts after the old container stopped, it can't be created again.
 
-Containers that pass the check continue to the health gate as normal. Differences by action:
+Docker and Docker Compose updates that pass the check continue to the health gate if the replacement has a healthcheck.
 
-- **Docker Compose** restores the previous container when the check fails. `post_start` hooks run right after start, before the check, and run again on a restored container. Containers that borrow the service's network, PID or IPC namespace or volumes are pointed at the restored container. Services that were stopped stay stopped and aren't checked. There's no health gate on this path. Every service that is recreated adds the grace period to the update. The containers that share its namespace or volumes are watched side by side, so they add it once, or once per step when one borrows from another.
+- **Docker Compose** restores the previous container when either check fails. `post_start` hooks run right after start, before both checks, and run again on a restored container. Containers that borrow the service's network, PID or IPC namespace or volumes follow the replacement only after it passes the checks. Services that were stopped stay stopped and skip both checks. Services are updated in order, so each running replacement adds its grace period and any health wait to the update. The containers that share its namespace or volumes are watched side by side, so they add the grace period once, or once per step when one borrows from another.
 - **Portainer** lists the service again after the grace period and expects the same containers to still be running. It reads restart counts when the Docker API allows inspect. If the containers changed or restarted it keeps waiting until `REDEPLOYTIMEOUT`, then restores the previous stack. The waits end at that timeout, and a listing that fails is retried until then. A redeploy picked up again after a Drydock restart is checked the same way.
 - **Self-update** checks containers without a `HEALTHCHECK` before it removes the old one. There a failed inspect is retried, and if it keeps failing the old container is restored. The grace period is capped at a quarter of the helper completion timeout, and the check stops early enough to leave time for the rollback. The helper for an infrastructure container runs the same image as the Drydock that starts it, even if the tag has moved since.
 

@@ -753,7 +753,8 @@ const RESUMABLE_PHASES = new Set(['new-created', 'old-stopped', 'health-gate-pas
 const ROLLBACK_PHASES = new Set(['rollback-started', 'rollback-deferred']);
 /** Phases in which the old container's stop may have been sent and not yet heard back about. */
 const STOP_UNCONFIRMED_PHASES = new Set(['new-created', ...ROLLBACK_PHASES]);
-const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
+export const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
+const COMPOSE_POST_START_FAILURE_PREFIX = 'Compose post_start hook failed: ';
 /**
  * Recorded when startup recovery finds the original container untouched and
  * running. The operation still ends in `recovery-failed`, but no restore was
@@ -771,10 +772,26 @@ function isConnectionError(error: unknown): boolean {
   );
 }
 
-function getHealthGateTimeoutMs(rollbackConfig: RollbackConfig): number {
+export function getHealthGateTimeoutMs(rollbackConfig: RollbackConfig): number {
   return Number.isFinite(rollbackConfig.rollbackWindow) && rollbackConfig.rollbackWindow > 0
     ? rollbackConfig.rollbackWindow
     : DEFAULT_HEALTH_GATE_TIMEOUT_MS;
+}
+
+export function healthGateRollbackNotice(
+  error: unknown,
+  rollbackSucceeded: boolean,
+  rollbackDeferred: boolean,
+) {
+  const reason = getErrorMessage(error);
+  return {
+    trigger: 'health-gate' as const,
+    reason: rollbackSucceeded
+      ? reason
+      : rollbackDeferred
+        ? `${reason}; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation`
+        : `${reason}; the previous container could not be restored`,
+  };
 }
 
 /** The old container was running and the row never heard that its stop, if sent, was done. */
@@ -1291,14 +1308,19 @@ class ContainerUpdateExecutor {
     dependentFailures: string | undefined,
   ): boolean {
     const postStart = this.replacementPostStarts.get(pending.id);
-    const lastError = [postStart?.failure, postStart?.note, dependentFailures]
+    const postStartFailure =
+      postStart?.failure ??
+      (pending.lastError?.startsWith(COMPOSE_POST_START_FAILURE_PREFIX)
+        ? pending.lastError.slice(COMPOSE_POST_START_FAILURE_PREFIX.length)
+        : undefined);
+    const lastError = [postStartFailure, postStart?.note, dependentFailures]
       .filter(Boolean)
       .join('; ');
     const recorded = {
       ...(lastError ? { lastError } : {}),
       recoveredAt: new Date().toISOString(),
     };
-    if (!postStart?.failure) {
+    if (!postStartFailure) {
       updateOperationStore.markOperationTerminal(pending.id, {
         status: 'succeeded',
         phase,
@@ -1315,7 +1337,7 @@ class ContainerUpdateExecutor {
       container,
       outcome: 'error',
       reason: 'startup_reconcile_post_start_failed',
-      details: postStart.failure,
+      details: postStartFailure,
       fromVersion: pending.fromVersion,
       toVersion: pending.toVersion,
     });
@@ -2786,14 +2808,18 @@ class ContainerUpdateExecutor {
   /** Recorded once the replacement is complete, so recovery may start it. */
   async recordReplacementCreated(
     { operationId, oldName }: Pick<ContainerReplacement, 'operationId' | 'oldName'>,
-    newContainer: DockerContainerHandle,
+    newContainer: Pick<DockerContainerHandle, 'inspect'>,
     logContainer: ContainerUpdateLogger,
+    onConfig?: (config: unknown) => void,
   ) {
-    if (operationId) {
-      this.recordPhase(operationId, {
-        phase: 'new-created',
-        newContainerId: await this.getContainerIdBestEffort(newContainer, oldName, logContainer),
-      });
+    if (operationId || onConfig) {
+      const newContainerId = await this.getContainerIdBestEffort(
+        newContainer,
+        oldName,
+        logContainer,
+        onConfig,
+      );
+      this.recordPhase(operationId, { phase: 'new-created', newContainerId });
     }
   }
 
@@ -2912,19 +2938,19 @@ class ContainerUpdateExecutor {
   }
 
   /** A new image can add or drop a healthcheck. Unread, the old container's answer stands. */
-  private decideHealthGate(
-    preparedExecution: PreparedContainerUpdateExecution,
+  decideHealthGate(
+    state: Pick<PreparedContainerUpdateExecution, 'wasRunning' | 'shouldHealthGate'>,
     replacementConfig: unknown,
   ) {
     if (replacementConfig) {
-      preparedExecution.shouldHealthGate =
-        preparedExecution.wasRunning &&
+      state.shouldHealthGate =
+        state.wasRunning &&
         this.hasHealthcheckConfigured({ Config: replacementConfig } as ContainerSpecLike);
     }
   }
 
   private async getContainerIdBestEffort(
-    container: DockerContainerHandle,
+    container: Pick<DockerContainerHandle, 'inspect'>,
     containerName: string,
     logContainer: ContainerUpdateLogger,
     onConfig?: (config: unknown) => void,
@@ -2975,27 +3001,39 @@ class ContainerUpdateExecutor {
       return;
     }
 
-    attemptState.failureReason = 'health_gate_failed';
-    updateOperationStore.updateOperation(preparedExecution.operationId, { phase: 'health-gate' });
-    const cancelHeartbeat = startHealthGateHeartbeat(
-      preparedExecution.operationId,
-      (operationId) => {
-        updateOperationStore.updateOperation(operationId, { phase: 'health-gate' });
-      },
+    attemptState.failureReason = HEALTH_GATE_ROLLBACK_REASON;
+    await this.runHealthGate(
+      preparedExecution,
+      newContainer,
+      logContainer,
+      preparedExecution.healthGateTimeoutMs,
     );
-    try {
-      await this.waitForContainerHealthy(
-        newContainer,
-        preparedExecution.oldName,
-        logContainer,
-        preparedExecution.healthGateTimeoutMs,
-      );
-    } finally {
-      cancelHeartbeat();
-    }
-    updateOperationStore.updateOperation(preparedExecution.operationId, {
-      phase: 'health-gate-passed',
+  }
+
+  async runHealthGate(
+    { operationId, oldName }: Pick<ContainerReplacement, 'operationId' | 'oldName'>,
+    newContainer: DockerContainerHandle,
+    logContainer: ContainerUpdateLogger,
+    timeoutMs: number,
+    postStartFailure?: string,
+  ) {
+    const markWaiting = (id: string) => this.recordPhase(id, { phase: 'health-gate' });
+    // While waiting or after the gate passes, startup won't run the hooks again.
+    this.recordPhase(operationId, {
+      phase: 'health-gate',
+      ...(postStartFailure === undefined
+        ? {}
+        : { lastError: COMPOSE_POST_START_FAILURE_PREFIX + postStartFailure }),
     });
+    const cancelHeartbeat = operationId && startHealthGateHeartbeat(operationId, markWaiting);
+    try {
+      await this.waitForContainerHealthy(newContainer, oldName, logContainer, timeoutMs);
+    } finally {
+      if (cancelHeartbeat) {
+        cancelHeartbeat();
+      }
+    }
+    this.recordPhase(operationId, { phase: 'health-gate-passed' });
   }
 
   async cleanupRenamedContainer(
@@ -3254,17 +3292,8 @@ class ContainerUpdateExecutor {
           }),
       // The health gate is the only update-time failure a health check causes,
       // so it is the only one announced as a health rollback.
-      ...(attemptState.failureReason === 'health_gate_failed'
-        ? {
-            notify: {
-              trigger: 'health-gate' as const,
-              reason: rollbackSucceeded
-                ? getErrorMessage(error)
-                : shouldDeferReconciliation
-                  ? `${getErrorMessage(error)}; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation`
-                  : `${getErrorMessage(error)}; the previous container could not be restored`,
-            },
-          }
+      ...(attemptState.failureReason === HEALTH_GATE_ROLLBACK_REASON
+        ? { notify: healthGateRollbackNotice(error, rollbackSucceeded, shouldDeferReconciliation) }
         : {}),
     });
 
