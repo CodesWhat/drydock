@@ -68,7 +68,7 @@
     "vue-tsc": "3.4.1"
   },
   "overrides": {
-    "glob": "15.0.3",
+    "glob": "15.0.20",
     "brace-expansion": "5.1.6",
     "fast-uri": "4.2.4",
     "js-cookie": "3.0.8",
