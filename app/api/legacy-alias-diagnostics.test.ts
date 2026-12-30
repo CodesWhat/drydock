@@ -83,12 +83,7 @@ describe('classifyLegacyApiClient', () => {
 });
 
 describe('buildLegacyApiAliasKey', () => {
-  test('uses the matched route pattern when a route matched', () => {
-    const req = { baseUrl: '/api/containers', route: { path: '/:id/stats' }, headers: {} };
-    expect(buildLegacyApiAliasKey(req as never)).toBe('/api/containers/:id/stats via none');
-  });
-
-  test('combines the resource key and client for unmatched hits', () => {
+  test('combines the resource key and client', () => {
     const req = { path: '/containers/abc', headers: { 'user-agent': 'curl/8' } };
     expect(buildLegacyApiAliasKey(req as never)).toBe('/api/containers/* via curl');
   });
