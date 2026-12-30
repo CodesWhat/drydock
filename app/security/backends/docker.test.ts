@@ -172,6 +172,26 @@ describe('createDockerScannerBackend', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
+    test.each([
+      ['a string', '{"matches":["a long', ' description"]}'],
+      ['one of several documents', '{"id":1}\n{"name":"split', ' here"}'],
+    ])('uses the attach output when the logs break %s across lines', async (_case, head, tail) => {
+      const { backend } = createHarness({
+        stdout: head + tail,
+        logsStdout: `${head}\n${tail}\n`,
+      });
+
+      const result = await backend.run(runOptions);
+
+      expect(result.stdout).toBe(head + tail);
+    });
+
+    test('keeps the logs output when the attach output is not JSON either', async () => {
+      const { backend } = createHarness({ stdout: 'plain te', logsStdout: 'plain text' });
+
+      expect((await backend.run(runOptions)).stdout).toBe('plain text');
+    });
+
     test('applies the byte cap to logs output', async () => {
       const { backend, container } = createHarness({
         stdout: 'ok',

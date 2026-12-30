@@ -911,6 +911,15 @@ export function createDockerScannerBackend(options: DockerScannerBackendOptions)
           timeout.promise,
           cancellation.promise,
         ]));
+        // Some log drivers, such as Synology's, end a line every 16 KiB, which breaks JSON strings.
+        const attached = collectors.stdoutText();
+        if (
+          stdout !== attached &&
+          !isCompleteJsonOutput(stdout) &&
+          isCompleteJsonOutput(attached)
+        ) {
+          stdout = attached;
+        }
       } catch (logsError: unknown) {
         if (
           logsError instanceof DockerScannerOutputLimitError ||

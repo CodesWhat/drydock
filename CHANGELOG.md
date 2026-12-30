@@ -16,6 +16,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ### Fixed
 
 - With `DD_COMPAT_WUDCARD=true`, requests the compatibility endpoints answer no longer trigger the banner about the removed API path. The banner and `dd_legacy_input_total{source="api"}` now count only requests that got a `410` ([#2058](https://github.com/CodesWhat/drydock/issues/2058)).
+- Grype, Trivy and Syft scans work again on Docker hosts whose log driver splits long lines, such as Synology DSM. They failed in 1.9.0 with `Bad control character in string literal in JSON` or `Grype output was incomplete` ([#2063](https://github.com/CodesWhat/drydock/issues/2063)).
 
 ## [1.10.0-rc.1] - 2026-12-29
 
