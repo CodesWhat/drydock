@@ -122,7 +122,7 @@ describe('watcher shape guard', () => {
     });
     await runTick();
     expect(fetchSnapshot).toHaveBeenCalledTimes(1);
-    expect(fetchSnapshot).toHaveBeenCalledWith(expect.anything(), 'good');
+    expect(fetchSnapshot).toHaveBeenCalledWith(expect.anything(), 'good', expect.any(AbortSignal));
     expect(aggregator.getCurrent().watchedCount).toBe(1);
     expect(mocks.warn).not.toHaveBeenCalled();
   });
@@ -162,7 +162,7 @@ describe('default snapshot fetch', () => {
       await Promise.resolve();
     }
     expect(getContainer).toHaveBeenCalledWith('web');
-    expect(stats).toHaveBeenCalledWith({ stream: false });
+    expect(stats).toHaveBeenCalledWith({ stream: false, abortSignal: expect.any(AbortSignal) });
     expect(mocks.calculate).not.toHaveBeenCalled();
     expect(aggregator.getCurrent().watchedCount).toBe(0);
     aggregator.stop();
