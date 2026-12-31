@@ -51,7 +51,7 @@ import {
   parseLabelOwnedState,
   pickLabelOwnedFlat,
 } from '../model/label-owned.js';
-import { isMaturityGatePending } from '../model/maturity-policy.js';
+import { getMaturityLabelAges, isMaturityGatePending } from '../model/maturity-policy.js';
 import {
   applyDeclarativeUpdatePolicy,
   applyGroupUpdatePolicyLayer,
@@ -843,6 +843,7 @@ function getUpdatePolicyComparisonKey(containerToCompare: container.Container): 
   const groupPolicy = containerToCompare.groupPolicy;
   return JSON.stringify({
     effective: normalizePolicy(containerToCompare.updatePolicy),
+    tagMinimumAges: getMaturityLabelAges(containerToCompare.labels),
     // Stryker disable next-line EqualityOperator: the key is only compared for equality between two containers, and negating the flag consistently on both sides keeps every pair's verdict
     hasDeclarative: containerToCompare.updatePolicyDeclarative !== undefined,
     declarative: {

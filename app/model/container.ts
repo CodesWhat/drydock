@@ -33,6 +33,7 @@ import {
   MATURITY_RELEASE_FALLBACK_DAYS_MAX,
   MATURITY_SKIP_RELEASES_MAX,
   maturityMinAgeDaysToMilliseconds,
+  resolveCandidateMaturityAge,
   resolveMaturityMinAgeDays,
 } from './maturity-policy.js';
 import { isTagSkipped } from './skip-scope.js';
@@ -1147,7 +1148,7 @@ function isUpdateSuppressed(container: Container, updateKind: ContainerUpdateKin
       }
     }
 
-    if (isMaturityGatePending(container)) {
+    if (isMaturityGatePending(container, Date.now(), updateKind)) {
       return true;
     }
   }
@@ -1207,10 +1208,9 @@ function getRawUpdateMaturityLevel(
     return 'established';
   }
 
-  const maturityThresholdDays = resolveMaturityMinAgeDays(
-    container.updatePolicy?.maturityMinAgeDays,
-    resolveUiMaturityThresholdDays(),
-  );
+  const { minAgeDays: maturityThresholdDays } = resolveCandidateMaturityAge(container, {
+    fallbackDays: resolveUiMaturityThresholdDays(),
+  });
   const maturityThresholdMs = maturityMinAgeDaysToMilliseconds(maturityThresholdDays);
   return updateAge >= maturityThresholdMs ? 'mature' : 'hot';
 }

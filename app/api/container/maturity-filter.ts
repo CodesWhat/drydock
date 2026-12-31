@@ -1,6 +1,7 @@
 import type { Container } from '../../model/container.js';
 import {
   maturityMinAgeDaysToMilliseconds,
+  resolveCandidateMaturityAge,
   resolveMaturityMinAgeDays,
 } from '../../model/maturity-policy.js';
 import { getFirstNonEmptyQueryValue } from './query-values.js';
@@ -44,10 +45,9 @@ function getContainerMaturityLevel(
   if (updateAge >= maturityMinAgeDaysToMilliseconds(ESTABLISHED_UPDATE_AGE_DAYS)) {
     return 'established';
   }
-  const maturityThresholdDays = resolveMaturityMinAgeDays(
-    container.updatePolicy?.maturityMinAgeDays,
-    uiMaturityThresholdDays,
-  );
+  const { minAgeDays: maturityThresholdDays } = resolveCandidateMaturityAge(container, {
+    fallbackDays: uiMaturityThresholdDays,
+  });
   return updateAge >= maturityMinAgeDaysToMilliseconds(maturityThresholdDays) ? 'mature' : 'hot';
 }
 

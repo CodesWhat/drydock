@@ -50,6 +50,9 @@ export const ddTagSuggest = 'dd.tag.suggest';
 
 export const ddUpdatePolicyMaturityMode = 'dd.updatePolicy.maturityMode';
 export const ddUpdatePolicyMaturityMinAgeDays = 'dd.updatePolicy.maturityMinAgeDays';
+export const ddUpdatePolicyMaturityMinAgeDaysPatch = 'dd.updatePolicy.maturityMinAgeDaysPatch';
+export const ddUpdatePolicyMaturityMinAgeDaysMinor = 'dd.updatePolicy.maturityMinAgeDaysMinor';
+export const ddUpdatePolicyMaturityMinAgeDaysMajor = 'dd.updatePolicy.maturityMinAgeDaysMajor';
 export const ddUpdatePolicyMaturitySkipReleases = 'dd.updatePolicy.maturitySkipReleases';
 export const ddUpdatePolicyMaturityReleaseFallbackDays =
   'dd.updatePolicy.maturityReleaseFallbackDays';

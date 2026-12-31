@@ -431,6 +431,31 @@ describe('security fast lane on a selected candidate', () => {
       expect(selected.updateAvailable).toBe(true);
     });
 
+    test('applies the alternative tag type’s age when the primary is mature', () => {
+      const container = createContainer(
+        {
+          updatePolicy: { maturityMode: 'mature' },
+          updateDetectedAt: daysAgo(8),
+          labels: {
+            'dd.updatePolicy.maturityMinAgeDaysMinor': '10',
+            'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+          },
+        },
+        {
+          updateCandidates: {
+            ...allCandidates,
+            minor: { ...allCandidates.minor, firstSeenAt: daysAgo(8) },
+            patch: { ...allCandidates.patch, firstSeenAt: daysAgo(2) },
+          },
+        },
+      );
+
+      expect(container.updateAvailable).toBe(true);
+      const selected = selectCandidateWithinThreshold(container, 'minor');
+      expect(selected.result?.tag).toBe(allCandidates.patch.tag);
+      expect(selected.updateAvailable).toBe(true);
+    });
+
     test('ages the selected candidate from its own first sighting, not the primary', () => {
       const firstSeenAt = daysAgo(2);
       const container = createAging({ firstSeenAt });

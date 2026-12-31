@@ -11,6 +11,7 @@ import {
   maturityMinAgeDaysToMilliseconds,
   normalizeMaturityMode,
   parseMaturityMinAgeDays,
+  resolveCandidateMaturityAge,
   resolveMaturityClock,
   resolveMaturityMinAgeDays,
 } from './maturity-policy.js';
@@ -60,6 +61,99 @@ describe('model/maturity-policy', () => {
     [undefined, undefined],
   ])('normalizes maturity modes (%s)', (value, expected) => {
     expect(normalizeMaturityMode(value)).toBe(expected);
+  });
+});
+
+describe('candidate maturity minimum age', () => {
+  const labels = {
+    'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+    'dd.updatePolicy.maturityMinAgeDaysMinor': '10',
+    'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+  };
+  const base = {
+    labels,
+    updatePolicy: { maturityMode: 'mature' as const, maturityMinAgeDays: 7 },
+    updatePolicySources: { maturityMinAgeDays: 'group' as const },
+  };
+
+  test.each([
+    ['patch', 2],
+    ['minor', 10],
+    ['major', 30],
+  ] as const)('uses the %s tag label ahead of a group default', (semverDiff, minAgeDays) => {
+    expect(
+      resolveCandidateMaturityAge({ ...base, updateKind: { kind: 'tag', semverDiff } }),
+    ).toEqual({
+      minAgeDays,
+      source: 'label',
+    });
+  });
+
+  test.each([
+    { kind: 'digest', semverDiff: 'patch' },
+    { kind: 'tag', semverDiff: 'unknown' },
+    { kind: 'tag', semverDiff: 'prerelease' },
+    { kind: 'unknown' },
+  ] as const)('falls back to the general age for %j', (updateKind) => {
+    expect(resolveCandidateMaturityAge({ ...base, updateKind })).toEqual({
+      minAgeDays: 7,
+      source: 'group',
+    });
+  });
+
+  test.each([undefined, '', '0', '366', '2.5', 'bad'])(
+    'falls back when the matching label is absent or invalid (%s)',
+    (value) => {
+      const container = {
+        ...base,
+        labels: { ...labels, 'dd.updatePolicy.maturityMinAgeDaysPatch': value },
+        updateKind: { kind: 'tag', semverDiff: 'patch' } as const,
+      };
+      expect(resolveCandidateMaturityAge(container)).toEqual({ minAgeDays: 7, source: 'group' });
+    },
+  );
+
+  test('prefers a UI/API age override, including a legacy flat policy', () => {
+    const updateKind = { kind: 'tag', semverDiff: 'major' } as const;
+    expect(
+      resolveCandidateMaturityAge({
+        ...base,
+        updateKind,
+        updatePolicySources: { maturityMinAgeDays: 'override' },
+      }),
+    ).toEqual({ minAgeDays: 7, source: 'override' });
+    expect(
+      resolveCandidateMaturityAge({
+        ...base,
+        updateKind,
+        updatePolicySources: undefined,
+      }).minAgeDays,
+    ).toBe(7);
+    expect(
+      resolveCandidateMaturityAge({
+        ...base,
+        updateKind,
+        updatePolicySources: undefined,
+        updatePolicyOverrides: { maturityMinAgeDays: 7 },
+      }).minAgeDays,
+    ).toBe(7);
+    expect(
+      resolveCandidateMaturityAge({
+        ...base,
+        updateKind,
+        updatePolicySources: undefined,
+        updatePolicyOverrides: {},
+      }).minAgeDays,
+    ).toBe(30);
+  });
+
+  test('selects the supplied candidate instead of the primary update kind', () => {
+    const container = { ...base, updateKind: { kind: 'tag', semverDiff: 'major' } } as const;
+    expect(
+      resolveCandidateMaturityAge(container, {
+        candidateKind: { kind: 'tag', semverDiff: 'patch' },
+      }).minAgeDays,
+    ).toBe(2);
   });
 });
 
