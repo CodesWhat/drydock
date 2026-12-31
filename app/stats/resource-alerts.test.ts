@@ -6,6 +6,10 @@ import { createContainerResourceAlerts, type ResourceAlertSample } from './resou
 
 const intervalMs = 10_000;
 
+function runDetails(startedAt?: string): NonNullable<Container['details']> {
+  return { ports: [], volumes: [], env: [], startedAt };
+}
+
 function sample(
   memoryPercent: number,
   cpuPercent = 0,
@@ -37,10 +41,14 @@ function harness(labels: Container['labels'] = {}) {
   const getContainer = vi.fn((): Container | undefined => container);
   const alerts = createContainerResourceAlerts({ getContainer, emit });
 
-  function evaluate(timestamp: number, reading?: ResourceAlertSample) {
+  function evaluate(timestamp: number, reading?: ResourceAlertSample, observedAtMs = timestamp) {
+    const timedReading = reading && {
+      ...reading,
+      snapshot: { ...reading.snapshot, timestamp: new Date(observedAtMs).toISOString() },
+    };
     alerts.evaluate(
       [container],
-      reading ? new Map([[container.id, reading]]) : new Map(),
+      timedReading ? new Map([[container.id, timedReading]]) : new Map(),
       timestamp,
       intervalMs,
     );
@@ -125,6 +133,81 @@ describe('container resource alerts', () => {
     evaluate(90_000);
     evaluate(100_000, sample(84));
     expect(emit.mock.calls.map(([event]) => event.state)).toEqual(['firing']);
+  });
+
+  test('uses observation time even when another watcher delays firing or recovery', () => {
+    const { emit, evaluate } = harness({ 'dd.alert.memory': '75', 'dd.alert.for': '15' });
+    evaluate(0, sample(80), 0);
+    evaluate(20_000, sample(80), 10_000);
+    expect(emit).not.toHaveBeenCalled();
+    evaluate(21_000, sample(80), 20_000);
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ state: 'firing', timestamp: '1970-01-01T00:00:21.000Z' }),
+    );
+
+    evaluate(30_000, sample(60), 30_000);
+    evaluate(50_000, sample(60), 40_000);
+    expect(emit).toHaveBeenCalledTimes(1);
+    evaluate(51_000, sample(60), 50_000);
+    expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'recovered' }));
+  });
+
+  test('measures observation gaps separately from time spent waiting to dispatch', () => {
+    const { emit, evaluate } = harness({ 'dd.alert.memory': '75', 'dd.alert.for': '15' });
+    evaluate(40_000, sample(80), 0);
+    evaluate(50_000, sample(80), 40_000);
+    expect(emit).not.toHaveBeenCalled();
+    evaluate(60_000, sample(80), 50_000);
+    expect(emit).not.toHaveBeenCalled();
+    evaluate(70_000, sample(80), 60_000);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  test('uses actual dispatch times for the firing cooldown', () => {
+    const { emit, evaluate } = harness({
+      'dd.alert.memory': '75',
+      'dd.alert.for': '0',
+      'dd.alert.cooldown': '30',
+    });
+    evaluate(20_000, sample(80), 0);
+    evaluate(30_000, sample(60), 25_000);
+    evaluate(40_000, sample(85), 35_000);
+    expect(emit).toHaveBeenCalledTimes(2);
+    evaluate(50_000, sample(85), 45_000);
+    expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'firing', value: 85 }));
+  });
+
+  test('a known same-ID restart silently clears firing and cooldown, even after a missing stamp', () => {
+    const { container, emit, evaluate } = harness({ 'dd.alert.memory': '75', 'dd.alert.for': '0' });
+    container.details = runDetails('1970-01-01T00:00:00.000Z');
+    evaluate(0, sample(80));
+    container.details = runDetails();
+    evaluate(10_000, sample(80));
+    expect(emit).toHaveBeenCalledTimes(1);
+    container.details = runDetails('1970-01-01T00:00:20.000Z');
+    evaluate(20_000, sample(60));
+    expect(emit).toHaveBeenCalledTimes(1);
+    evaluate(30_000, sample(80));
+    expect(emit.mock.calls.map(([event]) => event.state)).toEqual(['firing', 'firing']);
+  });
+
+  test('starts a new hold after restart and preserves it when the same stamp returns', () => {
+    const { container, emit, evaluate } = harness({
+      'dd.alert.memory': '75',
+      'dd.alert.for': '20',
+    });
+    container.details = runDetails('1970-01-01T00:00:00.000Z');
+    evaluate(0, sample(80));
+    evaluate(10_000, sample(80));
+    const restarted = runDetails('1970-01-01T00:00:20.000Z');
+    container.details = restarted;
+    evaluate(20_000, sample(80));
+    container.details = undefined;
+    evaluate(30_000, sample(80));
+    expect(emit).not.toHaveBeenCalled();
+    container.details = restarted;
+    evaluate(40_000, sample(80));
+    expect(emit).toHaveBeenCalledTimes(1);
   });
 
   test('invalid memory data and reset CPU counters never count as a recovery', () => {

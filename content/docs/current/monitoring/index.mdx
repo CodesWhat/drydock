@@ -26,7 +26,7 @@ labels:
 | `dd.alert.for` | Consecutive seconds at or above the threshold to fire or below it to recover. Use a whole number, or `0` for the first valid reading. | `60` |
 | `dd.alert.cooldown` | Minimum seconds between firing alerts for the same metric and container. This does not delay a recovery. Use a whole number, or `0` to disable the cooldown. | `300` |
 
-Each metric fires once per breach and sends one recovery. Missing readings interrupt the hold time and do not clear an active alert. CPU needs two valid readings before it can alert. Stopping or replacing a container, changing its threshold or interval labels, or restarting Drydock resets that alert's state.
+Each metric fires once per breach and sends one recovery. Drydock measures the hold from the time it receives each sample. Slow requests time out after 80% of the polling interval, with a minimum of 2.5 seconds and a maximum of 10 seconds. Missing readings interrupt the hold time and do not clear an active alert. CPU needs two valid readings before it can alert. Stopping, restarting or replacing a container, changing its threshold or interval labels, or restarting Drydock resets that alert's state.
 
 Alerts use the controller's [stats polling interval](/docs/configuration/server). Keep the HTTP API enabled for polling. No dashboard needs to be open. Alerts work with Docker watchers that give the controller access to container stats, including Portwing watchers using the controller's Docker transport. Traditional agents that proxy watch results do not provide those stats.
 

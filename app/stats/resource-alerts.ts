@@ -14,7 +14,9 @@ const METRICS = ['cpu', 'memory'] as const;
 type Metric = (typeof METRICS)[number];
 
 export type ResourceAlertTarget = Pick<Container, 'id' | 'name' | 'watcher' | 'agent'> &
-  Partial<Pick<Container, 'status' | 'labels'>>;
+  Partial<Pick<Container, 'status' | 'labels'>> & {
+    details?: Pick<NonNullable<Container['details']>, 'startedAt'>;
+  };
 
 export type ResourceAlertSample = {
   snapshot: ContainerStatsSnapshot;
@@ -38,6 +40,8 @@ type RuleState = {
 type MetricValues = Partial<Record<Metric, number>>;
 type RuleEntry = { rule: Rule; state: RuleState };
 type TargetRules = Partial<Record<Metric, RuleEntry>>;
+type TargetState = { rules: TargetRules; startedAt?: string };
+type EvaluationClock = { nowMs: number; observedAtMs: number; maxGapMs: number };
 
 export interface ContainerResourceAlerts {
   evaluate(
@@ -123,16 +127,20 @@ function getRuleState(rule: Rule, previous: RuleEntry | undefined): RuleState {
   return { firing: false };
 }
 
-function advanceRule(entry: RuleEntry, value: number | undefined, nowMs: number, maxGapMs: number) {
+function advanceRule(
+  entry: RuleEntry,
+  value: number | undefined,
+  { nowMs, observedAtMs, maxGapMs }: EvaluationClock,
+) {
   const { rule, state } = entry;
-  if (!isReading(value)) {
+  if (!Number.isFinite(observedAtMs) || !isReading(value)) {
     state.transitionStarted = undefined;
     state.lastReadingAt = undefined;
     return undefined;
   }
 
-  const elapsed = nowMs - (state.lastReadingAt ?? nowMs);
-  state.lastReadingAt = nowMs;
+  const elapsed = observedAtMs - (state.lastReadingAt ?? observedAtMs);
+  state.lastReadingAt = observedAtMs;
   if (elapsed > maxGapMs || elapsed < 0) {
     state.transitionStarted = undefined;
   }
@@ -142,8 +150,8 @@ function advanceRule(entry: RuleEntry, value: number | undefined, nowMs: number,
     state.transitionStarted = undefined;
     return undefined;
   }
-  state.transitionStarted ??= nowMs;
-  if (nowMs - state.transitionStarted < rule.forSeconds * 1000) {
+  state.transitionStarted ??= observedAtMs;
+  if (observedAtMs - state.transitionStarted < rule.forSeconds * 1000) {
     return undefined;
   }
   if (overLimit && nowMs - (state.lastFiredAt ?? -Infinity) < rule.cooldownSeconds * 1000) {
@@ -158,12 +166,12 @@ export function createContainerResourceAlerts(deps: AlertDependencies): Containe
 }
 
 class ResourceAlertEvaluator implements ContainerResourceAlerts {
-  private readonly rules = new Map<string, TargetRules>();
+  private readonly targets = new Map<string, TargetState>();
 
   constructor(private readonly deps: AlertDependencies) {}
 
   clear(): void {
-    this.rules.clear();
+    this.targets.clear();
   }
 
   evaluate(
@@ -184,30 +192,33 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
       if (limits.cpu === undefined && limits.memory === undefined) {
         continue;
       }
-      const rules = this.evaluateContainer(
-        target,
-        { limits, readings: getReadings(samples.get(target.id)) },
+      const sample = samples.get(target.id);
+      const next = this.evaluateContainer(target, limits, getReadings(sample), {
         nowMs,
-        intervalMs * MAX_SAMPLE_GAP_INTERVALS,
-      );
+        observedAtMs: sample ? Date.parse(sample.snapshot.timestamp) : Number.NaN,
+        maxGapMs: intervalMs * MAX_SAMPLE_GAP_INTERVALS,
+      });
       currentIds.add(target.id);
-      this.rules.set(target.id, rules);
+      this.targets.set(target.id, next);
     }
-    for (const id of this.rules.keys()) {
+    for (const id of this.targets.keys()) {
       if (!currentIds.has(id)) {
-        this.rules.delete(id);
+        this.targets.delete(id);
       }
     }
   }
 
   private evaluateContainer(
     target: ResourceAlertTarget,
-    { limits, readings }: { limits: MetricValues; readings: MetricValues },
-    nowMs: number,
-    maxGapMs: number,
-  ): TargetRules {
+    limits: MetricValues,
+    readings: MetricValues,
+    clock: EvaluationClock,
+  ): TargetState {
     const rules: TargetRules = {};
-    const previous = this.rules.get(target.id);
+    const previous = this.targets.get(target.id);
+    const lastKnownStart = previous?.startedAt;
+    const startedAt = target.details?.startedAt ?? lastKnownStart;
+    const priorRules = lastKnownStart && lastKnownStart !== startedAt ? undefined : previous?.rules;
     for (const metric of METRICS) {
       const limit = limits[metric];
       if (limit === undefined) {
@@ -221,14 +232,14 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
           DEFAULT_COOLDOWN_SECONDS,
         ),
       };
-      const entry = { rule, state: getRuleState(rule, previous?.[metric]) };
+      const entry = { rule, state: getRuleState(rule, priorRules?.[metric]) };
       rules[metric] = entry;
-      const transition = advanceRule(entry, readings[metric], nowMs, maxGapMs);
+      const transition = advanceRule(entry, readings[metric], clock);
       if (transition) {
-        this.send(target.id, { metric, ...transition }, entry, nowMs);
+        this.send(target.id, { metric, ...transition }, entry, clock.nowMs);
       }
     }
-    return rules;
+    return { rules, startedAt };
   }
 
   private send(

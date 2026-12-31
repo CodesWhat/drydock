@@ -16,7 +16,9 @@ vi.mock('../log/index.js', () => ({
   },
 }));
 
-type FakeContainer = Pick<Container, 'id' | 'name' | 'watcher'>;
+type FakeContainer = Pick<Container, 'id' | 'name' | 'watcher'> & {
+  details?: { startedAt: string };
+};
 
 function makePayload(cpuTotal: number, systemTotal: number, memUsage = 256, memLimit = 1024) {
   return {
@@ -54,7 +56,10 @@ function createHarness(options: HarnessOptions = {}) {
 
   let nowMs = Date.parse('2026-03-14T12:00:00.000Z');
 
-  const fetchSnapshot = vi.fn<[unknown, string], Promise<ReturnType<typeof makePayload> | null>>();
+  const fetchSnapshot = vi.fn<
+    [unknown, string, AbortSignal],
+    Promise<ReturnType<typeof makePayload> | null>
+  >();
   fetchSnapshot.mockResolvedValue(null);
 
   let tickCallback: (() => void) | undefined;
@@ -120,6 +125,76 @@ function createHarness(options: HarnessOptions = {}) {
 describe('stats/aggregator', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  test('a stalled request expires without blocking healthy alerts or seeding a later CPU reading', async () => {
+    vi.useFakeTimers();
+    const evaluate = vi.fn();
+    const { aggregator, fetchSnapshot, tick } = createHarness({
+      resourceAlerts: { evaluate, clear: vi.fn() },
+    });
+    try {
+      aggregator.start();
+      fetchSnapshot.mockResolvedValue(makePayload(100, 1000));
+      await tick();
+      let finish!: (value: ReturnType<typeof makePayload>) => void;
+      fetchSnapshot.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await tick();
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(fetchSnapshot.mock.calls[2][2].aborted).toBe(true);
+      expect([...evaluate.mock.calls[1][1].keys()]).toEqual(['c2']);
+      expect(aggregator.getCurrent().watchedCount).toBe(1);
+      fetchSnapshot.mockResolvedValue(makePayload(200, 2000));
+      await tick();
+      expect(evaluate.mock.calls[2][1].get('c1').previous).toBeUndefined();
+      finish(makePayload(300, 3000));
+      await tick();
+      expect(evaluate.mock.calls[3][1].get('c1').previous).toEqual(makePayload(200, 2000));
+    } finally {
+      aggregator.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test('a new tick can start immediately after cancelling an old one', async () => {
+    const { aggregator, fetchSnapshot, fireTick, tick } = createHarness();
+    aggregator.start();
+    fetchSnapshot.mockReturnValueOnce(new Promise(() => {}));
+    fireTick();
+    aggregator.stop();
+    expect(fetchSnapshot.mock.calls[0][2].aborted).toBe(true);
+    aggregator.start();
+    fetchSnapshot.mockResolvedValue(makePayload(100, 1000));
+    await tick();
+    expect(aggregator.getCurrent().watchedCount).toBe(2);
+    aggregator.stop();
+  });
+
+  test('a changed start time resets CPU even after a missing start time', async () => {
+    const container: FakeContainer = {
+      id: 'c1',
+      name: 'web',
+      watcher: 'local',
+      details: { startedAt: 'first' },
+    };
+    const { aggregator, fetchSnapshot, tick } = createHarness({ containers: [container] });
+    aggregator.start();
+    fetchSnapshot
+      .mockResolvedValueOnce(makePayload(100, 1000))
+      .mockResolvedValueOnce(makePayload(200, 2000))
+      .mockResolvedValueOnce(makePayload(300, 3000));
+    await tick();
+    delete container.details;
+    await tick();
+    expect(aggregator.getCurrent().avgCpuPercent).toBeGreaterThan(0);
+    container.details = { startedAt: 'second' };
+    await tick();
+    expect(aggregator.getCurrent().avgCpuPercent).toBe(0);
+    aggregator.stop();
   });
 
   test('getCurrent() returns empty summary before first tick', () => {
@@ -740,7 +815,7 @@ describe('stats/aggregator', () => {
     await drainMicrotasks();
 
     expect(getContainerFn).toHaveBeenCalledWith('web');
-    expect(statsFn).toHaveBeenCalledWith({ stream: false });
+    expect(statsFn).toHaveBeenCalledWith({ stream: false, abortSignal: expect.any(AbortSignal) });
 
     aggregator.stop();
   });
@@ -1047,6 +1122,7 @@ describe('stats/aggregator', () => {
     expect(fetchSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ dockerApi: expect.any(Object) }),
       'web',
+      expect.any(AbortSignal),
     );
     expect(aggregator.getCurrent().watchedCount).toBe(1);
 
