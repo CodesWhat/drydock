@@ -568,7 +568,7 @@ function resolveCeiling(
 function resolveUpgradeStops(
   container: Container,
   logContainer: TagCandidatesLogger,
-): UpgradeStop[] {
+): ReturnType<typeof parseUpgradeStops>['stops'] {
   const { stops, invalid } = parseUpgradeStops(container.tagStops);
   if (invalid.length > 0) {
     logContainer.warn(
@@ -590,7 +590,7 @@ function getCeilingState(
 ): CeilingState | undefined {
   const ceiling = resolveCeiling(container, logContainer);
   const stops = resolveUpgradeStops(container, logContainer);
-  if (ceiling === undefined && stops.length === 0) {
+  if (ceiling === undefined && stops !== 'major' && stops.length === 0) {
     return undefined;
   }
   const running = getRunningVersion(

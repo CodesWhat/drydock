@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Added
+
+- Set `dd.tag.stops=major` to upgrade one major version at a time without maintaining a list of stops ([#1496](https://github.com/CodesWhat/drydock/issues/1496)).
+
 ### Changed
 
 - Docker Compose updates wait for a new container with a healthcheck to become healthy. If it doesn't, the old container and the Compose file change are restored. The wait is the rollback window, 5 minutes by default and at least 120 seconds.

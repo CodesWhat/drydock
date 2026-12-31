@@ -21,6 +21,11 @@ describe('parseUpgradeStops', () => {
     ]);
   });
 
+  test('recognizes major only as a standalone mode', () => {
+    expect(parseUpgradeStops(' MAJOR ')).toEqual({ stops: 'major', invalid: [] });
+    expect(parseUpgradeStops('major,30')).toEqual({ stops: [['30']], invalid: ['major'] });
+  });
+
   test('sorts numerically, not lexically', () => {
     expect(parseUpgradeStops('100,9,010').stops).toEqual([['9'], ['010'], ['100']]);
   });
@@ -39,6 +44,12 @@ describe('getActiveUpgradeStop', () => {
     expect(getActiveUpgradeStop(stops, running('26', '0', '5'))).toEqual(['27']);
     expect(getActiveUpgradeStop(stops, running('27', '1', '0'))).toEqual(['28']);
     expect(getActiveUpgradeStop(stops, running('28'))).toEqual(['29']);
+  });
+
+  test('rolling mode increments the major without rounding', () => {
+    const { stops } = parseUpgradeStops('major');
+    expect(getActiveUpgradeStop(stops, running('029', '2', '3'))).toEqual(['30']);
+    expect(getActiveUpgradeStop(stops, running('9007199254740993'))).toEqual(['9007199254740994']);
   });
 
   test('returns undefined once every stop is reached', () => {

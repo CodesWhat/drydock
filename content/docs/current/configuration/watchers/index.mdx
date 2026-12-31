@@ -973,7 +973,7 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.tag.transform` | ⚪ | Transform function to apply to the tag | `$valid_regex => $valid_string_with_placeholders`, see the [tag transform grammar](#transform-the-tags-before-performing-the-analysis) | |
 | `dd.tag.family` | ⚪ | Actionable tag-family policy. Overrides matching imgset and watcher defaults; `loose` allows cross-tag semver moves such as `16-alpine` → `17-alpine` and can fire action triggers. Suffix variants must still match exactly, digit runs excepted. | `strict` or `loose` | Matching imgset → watcher default → `strict` |
 | `dd.tag.ceiling` | ⚪ | Never offer a tag outside the running major (`major`) or running major.minor (`minor`). Overrides matching imgset and watcher defaults. An invalid value logs a warning and is ignored. See [Cap updates at the running major or minor](#cap-updates-at-the-running-major-or-minor) | `major`, `minor` | Matching imgset → watcher default → none |
-| `dd.tag.stops` | ⚪ | Required upgrade stops: a comma-separated list of versions the update path must pass through one at a time. Never offer a tag beyond the next stop the running version hasn't reached. Overrides the matching imgset. Invalid entries log a warning and are skipped. See [Required upgrade stops](#required-upgrade-stops) | Dotted versions, for example `27,28,29` or `13.8.8,13.12.15` | Matching imgset → none |
+| `dd.tag.stops` | ⚪ | Limit updates to the next major or the next [required upgrade stop](#required-upgrade-stops). Overrides the matching imgset. | `major` or a list such as `27,28,29` or `13.8.8,13.12.15` | Matching imgset → none |
 | `dd.tag.suggest` | ⚪ | Show the suggested version for `latest`. Set to `false` to skip tag lists used only for suggestions on routine polls. | `true`, `false` | `true` |
 | `dd.tag.pin.info` | ⚪ | Whether to compute informational newer-tag insight for a pinned tag. This never makes an update actionable. | `true`, `false` | Matching imgset → watcher default → `true` |
 | `dd.updatePolicy.maturityMode` | ⚪ | Declarative maturity gate for this container | `all`, `mature` | Watcher default → `all` |
@@ -1346,22 +1346,24 @@ A ceiling never suggests an intermediate version to visit first. For software th
 
 ### Required upgrade stops {#required-upgrade-stops}
 
-Some software can't jump straight to the latest release. Nextcloud upgrades one major at a time, and GitLab has required stops you have to install on the way. `dd.tag.stops` lists those versions. Drydock offers nothing beyond the next stop the running version hasn't reached, and once you're on that stop it opens up the range up to the one after.
-
-A stop only compares to the depth it names. `27` is reached by any `27.x.y` and allows every `27.x.y` tag. `13.8.8` is only reached by `13.8.8` or later and caps candidates at exactly `13.8.8`. Stops are sorted for you, so the order in the label doesn't matter, and a leading `v` is ignored.
+Starting in v1.11, use `dd.tag.stops=major` when an application needs to upgrade one major version at a time. You can also set `TAG_STOPS=major` in an imgset.
 
 ```yaml
 services:
   nextcloud:
-    image: nextcloud:26.0.5
+    image: nextcloud:29.0.5
     labels:
       - dd.tag.family=loose
-      - dd.tag.stops=27,28,29
+      - dd.tag.stops=major
 ```
 
-With that label, `26.0.5` is offered the newest `26.x` or `27.x` tag (never `28`). Once the container runs `27.1.11`, the next update is the newest `27.x` or `28.x` tag, and so on. After `29`, nothing is held back. For GitLab, `dd.tag.stops=13.8.8,13.12.15` takes `13.5.0` up to `13.8.8`, then to `13.12.15`.
+On `29.0.5`, Drydock offers the newest eligible tag up to and including `30.x`. If the registry has no matching `30.x` tag, you can still get updates within `29.x`. Drydock won't skip to `31.x`. Once the container runs `30.x`, the limit moves to `31.x`.
 
-Stops and `dd.tag.ceiling` compose: a tag has to satisfy both. Stops only narrow candidates, like the ceiling, so a fully-pinned tag still needs `dd.tag.family=loose` or `dd.tag.include` to climb. Stops are read from the transformed tag, and they apply to semver tags only: if the running tag isn't semver, they're ignored with one debug log line per container. Entries that aren't dotted numbers (such as `latest` or `1.x`) log a warning and are skipped. Stops aren't regexes, and there's no watcher-level default; set them per container with the label or per image with an imgset.
+If an application requires a specific point release before the next major, use an explicit list instead. With `dd.tag.stops=13.8.8,13.12.15`, a container on `13.5.0` must reach `13.8.8` before Drydock offers `13.12.15`. A stop like `27` allows any `27.x` release. Drydock sorts the list and ignores a leading `v`. After the last listed stop, the list no longer limits updates.
+
+Stops apply to the transformed tag. Include and exclude filters, tag family rules and `dd.tag.ceiling` still apply. For example, `dd.tag.ceiling=major` keeps the container on its current major even with `dd.tag.stops=major`. A fully pinned tag still needs `dd.tag.family=loose` or an appropriate `dd.tag.include` to move.
+
+Use `major` on its own. In a version list, Drydock warns and skips invalid entries such as `latest` or `1.x`. If the running tag isn't a semantic version, Drydock ignores stops and logs a debug message once per container.
 
 ### Running-version variables in include and exclude {#running-version-variables-in-include-and-exclude}
 

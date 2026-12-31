@@ -64,10 +64,15 @@ describe('dd.tag.* label readers fuzz tests', () => {
     },
   );
 
-  fcTest.prop([fc.option(fc.string(), { nil: undefined })])(
-    'dd.tag.stops parses to sorted unique dotted-number stops and reports the rest as invalid',
+  fcTest.prop([fc.option(fc.oneof(fc.string(), fc.constant('major')), { nil: undefined })])(
+    'dd.tag.stops parses the rolling mode or sorted unique dotted-number stops',
     (raw) => {
       const { stops, invalid } = parseUpgradeStops(raw);
+      if (stops === 'major') {
+        expect(raw?.trim().toLowerCase()).toBe('major');
+        expect(invalid).toEqual([]);
+        return;
+      }
       for (const stop of stops) {
         expect(stop.length).toBeGreaterThan(0);
         for (const segment of stop) {
@@ -85,15 +90,19 @@ describe('dd.tag.* label readers fuzz tests', () => {
     },
   );
 
-  fcTest.prop([fc.string(), versionishArb, versionishArb])(
+  fcTest.prop([fc.oneof(fc.string(), fc.constant('major')), versionishArb, versionishArb])(
     'the active upgrade stop is never at or below the running version, and nothing throws',
     (raw, running, candidate) => {
       const { stops } = parseUpgradeStops(raw);
       const version = getRunningVersion(running);
       fc.pre(version !== null);
       const active = getActiveUpgradeStop(stops, version as NonNullable<typeof version>);
-      if (active !== undefined) {
+      if (stops === 'major') {
+        expect(active).toEqual([(BigInt(version.segments[0]) + 1n).toString()]);
+      } else if (active !== undefined) {
         expect(stops).toContain(active);
+      }
+      if (active !== undefined) {
         isWithinUpgradeStop(active, candidate);
       }
     },

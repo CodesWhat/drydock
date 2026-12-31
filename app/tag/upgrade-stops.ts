@@ -1,7 +1,7 @@
 /**
  * Required upgrade stops (`dd.tag.stops`). A stop is a version the update path
  * must pass through before anything beyond it is offered, for example
- * Nextcloud's one-major-at-a-time rule (`27,28,29`) or GitLab's required stops
+ * Nextcloud's one-major-at-a-time rule (`major`) or GitLab's required stops
  * (`13.8.8,13.12.15`). A stop compares only to the depth it names: stop `27` is
  * reached by any `27.x.y`, stop `13.8.8` only by `13.8.8` or later.
  */
@@ -54,14 +54,18 @@ function compareStops(a: UpgradeStop, b: UpgradeStop): number {
 }
 
 /**
- * Parse a `dd.tag.stops` value: a comma separated list of versions. Stops come
- * back sorted ascending and de-duplicated. Entries that are not plain dotted
- * numbers land in `invalid` and are skipped.
+ * Parse a `dd.tag.stops` value: `major` or a comma-separated list of versions.
+ * Listed stops come back sorted ascending and de-duplicated. Invalid list
+ * entries land in `invalid` and are skipped.
  */
 export function parseUpgradeStops(raw: string | undefined): {
-  stops: UpgradeStop[];
+  stops: UpgradeStop[] | 'major';
   invalid: string[];
 } {
+  if (raw?.trim().toLowerCase() === 'major') {
+    return { stops: 'major', invalid: [] };
+  }
+
   const parsed: UpgradeStop[] = [];
   const invalid: string[] = [];
   for (const entry of (raw ?? '').split(',')) {
@@ -84,12 +88,16 @@ export function parseUpgradeStops(raw: string | undefined): {
 
 /**
  * The first stop the running version has not reached yet, or undefined when it
- * is at or past every stop.
+ * is at or past every listed stop. In rolling major mode, the stop is always
+ * one major ahead of the running version.
  */
 export function getActiveUpgradeStop(
-  stops: UpgradeStop[],
+  stops: UpgradeStop[] | 'major',
   running: RunningVersion,
 ): UpgradeStop | undefined {
+  if (stops === 'major') {
+    return [(BigInt(running.segments[0]) + 1n).toString()];
+  }
   return stops.find((stop) => compareToStop(running.segments, stop) < 0);
 }
 
