@@ -78,6 +78,19 @@ test('getLogBufferEnabled should default to true', async () => {
   expect(configuration.getLogBufferEnabled()).toStrictEqual(true);
 });
 
+test.each([
+  [undefined, true],
+  ['true', true],
+  [' FALSE ', false],
+])('getLogTimestampsEnabled uses DD_LOG_TIMESTAMPS=%s', (configured, enabled) => {
+  try {
+    configuration.ddEnvVars.DD_LOG_TIMESTAMPS = configured;
+    expect(configuration.getLogTimestampsEnabled()).toBe(enabled);
+  } finally {
+    delete configuration.ddEnvVars.DD_LOG_TIMESTAMPS;
+  }
+});
+
 test('getLogBufferEnabled should return false when disabled via env', async () => {
   configuration.ddEnvVars.DD_LOG_BUFFER_ENABLED = 'false';
   expect(configuration.getLogBufferEnabled()).toStrictEqual(false);

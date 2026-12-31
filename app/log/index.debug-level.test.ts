@@ -5,6 +5,7 @@ const { mockAddEntry } = vi.hoisted(() => ({
 vi.mock('../configuration', () => ({
   getLogLevel: vi.fn(() => 'debug'),
   getLogFormat: vi.fn(() => 'json'),
+  getLogTimestampsEnabled: vi.fn(() => true),
   getLogBufferEnabled: vi.fn(() => true),
 }));
 

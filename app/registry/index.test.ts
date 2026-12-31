@@ -17,6 +17,7 @@ import { constructComponent } from './component-resolution.js';
 vi.mock('../configuration/index.js', () => ({
   getLogLevel: vi.fn(() => 'info'),
   getLogFormat: vi.fn(() => 'json'),
+  getLogTimestampsEnabled: vi.fn(() => true),
   getLogBufferEnabled: vi.fn(() => true),
   getLocalWatcherEnabled: vi.fn(() => true),
   getRegistryConfigurations: vi.fn(),

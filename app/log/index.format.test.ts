@@ -1,22 +1,25 @@
 import { Writable } from 'node:stream';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const { mockGetLogFormat, mockPinoPretty, mockSetWarnLogger } = vi.hoisted(() => ({
-  mockGetLogFormat: vi.fn(() => 'text'),
-  mockPinoPretty: vi.fn(
-    () =>
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback();
-        },
-      }),
-  ),
-  mockSetWarnLogger: vi.fn(),
-}));
+const { mockGetLogFormat, mockGetLogTimestampsEnabled, mockPinoPretty, mockSetWarnLogger } =
+  vi.hoisted(() => ({
+    mockGetLogFormat: vi.fn(() => 'text'),
+    mockGetLogTimestampsEnabled: vi.fn(() => true),
+    mockPinoPretty: vi.fn(
+      () =>
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            callback();
+          },
+        }),
+    ),
+    mockSetWarnLogger: vi.fn(),
+  }));
 
 vi.mock('../configuration', () => ({
   getLogLevel: vi.fn(() => 'info'),
   getLogFormat: mockGetLogFormat,
+  getLogTimestampsEnabled: mockGetLogTimestampsEnabled,
   getLogBufferEnabled: vi.fn(() => false),
 }));
 
@@ -33,6 +36,7 @@ describe('Logger format selection', () => {
     vi.resetModules();
     vi.clearAllMocks();
     mockGetLogFormat.mockReturnValue('text');
+    mockGetLogTimestampsEnabled.mockReturnValue(true);
     mockPinoPretty.mockImplementation(
       () =>
         new Writable({
@@ -63,6 +67,18 @@ describe('Logger format selection', () => {
     expect(mockPinoPretty).toHaveBeenCalledWith(
       expect.objectContaining({ destination: process.stderr.fd }),
     );
+  });
+
+  test('should hide console timestamps in text mode when disabled', async () => {
+    mockGetLogTimestampsEnabled.mockReturnValue(false);
+    await import('./index.js');
+
+    expect(mockPinoPretty).toHaveBeenCalledWith({
+      colorize: false,
+      sync: true,
+      singleLine: true,
+      ignore: 'time',
+    });
   });
 
   test('should bypass pino-pretty when json logs are requested', async () => {

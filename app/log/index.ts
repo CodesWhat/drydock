@@ -1,7 +1,12 @@
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import pinoPretty from 'pino-pretty';
-import { getLogBufferEnabled, getLogFormat, getLogLevel } from '../configuration/index.js';
+import {
+  getLogBufferEnabled,
+  getLogFormat,
+  getLogLevel,
+  getLogTimestampsEnabled,
+} from '../configuration/index.js';
 import { isObservationMode } from '../runtime/observation-mode.js';
 import { addEntry } from './buffer.js';
 import { TEXT_LOG_TIMESTAMP_TRANSLATE_TIME } from './display-timestamp.js';
@@ -33,15 +38,26 @@ function createMainLogStream() {
   // The one-shot `scan` command keeps stdout for its own output.
   const observing = isObservationMode();
   const target = observing ? process.stderr : process.stdout;
+  const timestamps = getLogTimestampsEnabled();
   if (getLogFormat() === 'json') {
-    return target;
+    return timestamps ? target : createUndatedJsonLogStream(target);
   }
   return pinoPretty({
     colorize: Boolean(target.isTTY),
     ...(observing ? { destination: process.stderr.fd } : {}),
     sync: true,
     singleLine: true,
-    translateTime: TEXT_LOG_TIMESTAMP_TRANSLATE_TIME,
+    ...(timestamps ? { translateTime: TEXT_LOG_TIMESTAMP_TRANSLATE_TIME } : { ignore: 'time' }),
+  });
+}
+
+function createUndatedJsonLogStream(target: Writable) {
+  return new Writable({
+    write(chunk, _encoding, callback) {
+      // Strip only the console copy. The buffer still receives the original Pino record.
+      const { time: _timestamp, ...entry } = JSON.parse(chunk.toString());
+      target.write(`${JSON.stringify(entry)}\n`, callback);
+    },
   });
 }
 
