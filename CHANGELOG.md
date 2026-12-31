@@ -10,8 +10,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
-- Save a Containers search with its filters and restore it later in the same browser ([#1502](https://github.com/CodesWhat/drydock/discussions/1502)).
-- Set different minimum ages for patch, minor and major tag updates with `dd.updatePolicy.maturityMinAgeDaysPatch`, `dd.updatePolicy.maturityMinAgeDaysMinor` and `dd.updatePolicy.maturityMinAgeDaysMajor`.
+- Save a Containers search with its filters and reuse it across tabs in the same browser ([#1502](https://github.com/CodesWhat/drydock/discussions/1502)).
+- Set different minimum ages for patch, minor and major tag updates with `dd.updatePolicy.maturityMinAgeDaysPatch`, `dd.updatePolicy.maturityMinAgeDaysMinor` and `dd.updatePolicy.maturityMinAgeDaysMajor`. With separate update types enabled, a patch can become eligible while a major update is still waiting.
 - Set `dd.alert.cpu` or `dd.alert.memory` on containers monitored by the controller. Enable the container resource threshold rule to get alerts and recoveries.
 - Send custom headers to ntfy with `DD_NOTIFICATION_NTFY_{name}_AUTH_HEADERS`.
 - Set `DD_LOG_TIMESTAMPS=false` when your log collector adds timestamps. The viewer and API still show the original times.

@@ -11,6 +11,7 @@ import { evaluateSecurityFastLane } from '../security/fast-lane.js';
 import type { UpdateCandidate, UpdateCandidateType } from '../tag/update-candidates.js';
 import { isThresholdReached } from '../triggers/providers/trigger-threshold.js';
 import { type Container, isUpdateSuppressed } from './container.js';
+import { isMaturityAgeGatePending, resolveCandidateMaturityAge } from './maturity-policy.js';
 import { isTagSkipped } from './skip-scope.js';
 
 /** Highest change first: the best candidate inside the threshold is the largest one. */
@@ -37,7 +38,7 @@ export function isSeparateUpdateTypesEnabled(
  * a candidate with no recorded first sighting has none, which the maturity gate reads as just
  * seen. The primary's clock is never inherited.
  */
-function withCandidate(container: Container, candidate: UpdateCandidate): Container {
+function withCandidate(container: Container, candidate: UpdateCandidate, now: number): Container {
   const {
     securityFastLane: _primaryFastLane,
     updateDetectedAt: _primaryDetectedAt,
@@ -76,24 +77,41 @@ function withCandidate(container: Container, candidate: UpdateCandidate): Contai
   // count reads the candidate's own evidence, and a candidate with none doesn't meet a
   // configured count: it stays held (the eligibility blocker says the release evidence is
   // unavailable for it) until the age fallback lifts it, like the primary.
-  return { ...selected, updateAvailable: !isUpdateSuppressed(selected, selected.updateKind) };
+  return {
+    ...selected,
+    updateAvailable: !isUpdateSuppressed(selected, selected.updateKind, { now }),
+  };
+}
+
+function getAgeOnlyHoldDays(container: Container, now: number): number | undefined {
+  if (!isMaturityAgeGatePending(container, now)) {
+    return undefined;
+  }
+  if (isUpdateSuppressed(container, container.updateKind, { ignoreMaturityAge: true, now })) {
+    return undefined;
+  }
+  return resolveCandidateMaturityAge(container).minAgeDays;
 }
 
 /**
  * Return the container the trigger should act on: the container itself when its
  * primary reaches the threshold (or nothing better exists), otherwise a copy
- * carrying the best candidate that does. Only containers with an available tag
- * update are considered, so snoozed, digest-only and non-semver containers are
- * left exactly as they were.
+ * carrying the best candidate that does. An age-only hold on the primary
+ * permits an alternate with a shorter delay and its own satisfied policy.
  */
 export function selectCandidateWithinThreshold(container: Container, threshold: string): Container {
   const candidates = container.result?.updateCandidates;
   if (
     !candidates ||
-    !container.updateAvailable ||
     container.updateKind?.kind !== 'tag' ||
     isThresholdReached(container, threshold)
   ) {
+    return container;
+  }
+  const now = Date.now();
+  const primaryAvailable = container.updateAvailable;
+  const primaryDelay = primaryAvailable ? undefined : getAgeOnlyHoldDays(container, now);
+  if (!primaryAvailable && primaryDelay === undefined) {
     return container;
   }
   const skipTags = container.updatePolicy?.skipTags;
@@ -102,7 +120,13 @@ export function selectCandidateWithinThreshold(container: Container, threshold: 
     if (!candidate || isTagSkipped(candidate.tag, skipTags, container.transformTags)) {
       continue;
     }
-    const selected = withCandidate(container, candidate);
+    const selected = withCandidate(container, candidate, now);
+    if (
+      primaryDelay !== undefined &&
+      resolveCandidateMaturityAge(selected).minAgeDays >= primaryDelay
+    ) {
+      continue;
+    }
     if (selected.updateAvailable && isThresholdReached(selected, threshold)) {
       return selected;
     }

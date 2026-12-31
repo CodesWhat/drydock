@@ -256,6 +256,22 @@ export function getUpdateAgeMs(
   return startMs === undefined ? undefined : Math.max(0, nowMs - startMs);
 }
 
+export function isMaturityAgeGatePending(
+  container: MaturityPolicyContainer,
+  nowMs: number = Date.now(),
+  candidateKind?: ContainerUpdateKind,
+): boolean {
+  if (container.updatePolicy?.maturityMode !== MATURITY_MODE_MATURE_VALUE) {
+    return false;
+  }
+  const maturityStartMs = getMaturityStartMs(container, nowMs);
+  if (maturityStartMs === undefined) {
+    return true;
+  }
+  const { minAgeDays } = resolveCandidateMaturityAge(container, { candidateKind });
+  return nowMs - maturityStartMs < maturityMinAgeDaysToMilliseconds(minAgeDays);
+}
+
 /**
  * Whether an update is currently withheld by an active maturity gate, i.e.
  * `updatePolicy.maturityMode === 'mature'` and the resolved clock has not yet
@@ -271,19 +287,10 @@ export function isMaturityGatePending(
   nowMs: number = Date.now(),
   candidateKind?: ContainerUpdateKind,
 ): boolean {
-  if (container.updatePolicy?.maturityMode !== MATURITY_MODE_MATURE_VALUE) {
-    return false;
-  }
-  const maturityStartMs = getMaturityStartMs(container, nowMs);
-  if (maturityStartMs === undefined) {
-    return true;
-  }
-  const { minAgeDays } = resolveCandidateMaturityAge(container, { candidateKind });
-  const ageMs = nowMs - maturityStartMs;
-  if (ageMs < maturityMinAgeDaysToMilliseconds(minAgeDays)) {
-    return true;
-  }
-  return isReleaseMaturityGatePending(container, nowMs);
+  return (
+    isMaturityAgeGatePending(container, nowMs, candidateKind) ||
+    isReleaseMaturityGatePending(container, nowMs)
+  );
 }
 
 export function isReleaseMaturityGatePending(

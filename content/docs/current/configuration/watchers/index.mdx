@@ -1432,6 +1432,8 @@ Every candidate goes through the same rules as the main update: `dd.tag.include`
 
 By default a trigger whose `THRESHOLD` rules out the main update does nothing. For example, with `THRESHOLD=minor` and a new major out, a pending minor or patch is ignored. Set `SEPARATEUPDATETYPES=true` on the trigger (`DD_ACTION_DOCKER_{trigger_name}_SEPARATEUPDATETYPES` or the notification equivalent) and it acts on the best candidate inside the threshold instead, largest change first. The notification names that candidate's tag, and the approval item and the update itself target it too. If the main update already meets the threshold, nothing changes.
 
+With separate update types enabled, a patch trigger can act on a mature patch while a major update is still waiting out a longer minimum age. The patch uses its own age and release evidence. Other holds, such as snoozing the container or skipping the main tag, still apply.
+
 An approval item is for the candidate the trigger chose. There is one item per container, not a queue per update type, and the manual Update button still offers the main update only.
 
 ### Transform the tags before performing the analysis

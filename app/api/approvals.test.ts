@@ -2018,6 +2018,54 @@ describe('a trigger that separates update types', () => {
     expect(dispatched.updateKind.remoteValue).toBe('1.5.0');
   });
 
+  test.each([
+    [8, 202],
+    [1, 409],
+  ])(
+    'checks a patch aged %s days at approval while the major is held',
+    async (days, expectedStatus) => {
+      const trigger = separateTriggers.trigger['docker.local'];
+      mockRegistryGetState.mockReturnValue({
+        trigger: {
+          'docker.local': {
+            ...trigger,
+            configuration: { ...trigger.configuration, threshold: 'patch' },
+          },
+        },
+      });
+      const base = createMajorContainer();
+      mockGetContainer.mockReturnValue({
+        ...base,
+        updateAvailable: false,
+        updateDetectedAt: new Date(Date.now() - 8 * 86_400_000).toISOString(),
+        updatePolicy: { maturityMode: 'mature' },
+        labels: {
+          'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+          'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+        },
+        result: {
+          ...base.result,
+          updateCandidates: {
+            patch: {
+              tag: '1.2.9',
+              semverDiff: 'patch',
+              firstSeenAt: new Date(Date.now() - days * 86_400_000).toISOString(),
+            },
+          },
+        },
+      });
+      mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: '1.2.9', toRef: '1.2.9' }));
+
+      const { status } = await callDecision('/:id/approve');
+      expect(status).toBe(expectedStatus);
+      if (expectedStatus === 202) {
+        expect(mockRequestContainerUpdate.mock.calls[0][0].result.tag).toBe('1.2.9');
+      } else {
+        expect(mockRequestContainerUpdate).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   test('a row naming the primary is superseded once the trigger chooses another candidate', async () => {
     mockGetApprovalById.mockReturnValue(createRecord({ candidateRef: '3.0.0', toRef: '3.0.0' }));
 

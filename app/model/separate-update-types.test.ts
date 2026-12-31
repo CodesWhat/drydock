@@ -117,6 +117,61 @@ describe('selectCandidateWithinThreshold', () => {
     expect(selectCandidateWithinThreshold(digestOnly, 'minor')).toBe(digestOnly);
   });
 
+  describe('a primary held by its version-specific minimum age', () => {
+    const age = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
+    function agingPrimary(patchDays: number, policy: object = {}, patch: object = {}) {
+      return createContainer(
+        {
+          labels: {
+            'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+            'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+          },
+          updatePolicy: { maturityMode: 'mature', ...policy },
+          updateDetectedAt: age(8),
+        },
+        {
+          updateCandidates: {
+            ...allCandidates,
+            patch: { ...allCandidates.patch, firstSeenAt: age(patchDays), ...patch },
+          },
+        },
+      );
+    }
+
+    test('selects a mature patch and keeps the original primary held', () => {
+      const container = agingPrimary(8);
+      expect(container.updateAvailable).toBe(false);
+      expect(selectCandidateWithinThreshold(container, 'patch').result?.tag).toBe('1.2.9');
+      expect(selectCandidateWithinThreshold(container, 'all')).toBe(container);
+      expect(container.result?.tag).toBe('3.0.0');
+    });
+
+    test('keeps a young patch held on its own clock', () => {
+      const container = agingPrimary(1);
+      expect(selectCandidateWithinThreshold(container, 'patch')).toBe(container);
+    });
+
+    test.each([
+      { snoozeUntil: '2999-01-01T00:00:00.000Z' },
+      { skipTags: ['3.0.0'] },
+      { skipTags: ['1.2.9'] },
+      { maturitySkipReleases: 1 },
+      { maturityMinAgeDays: 15 },
+    ])('keeps the primary with another policy restriction %j', (policy) => {
+      const container = agingPrimary(40, policy, {
+        releaseMaturity: { version: '1.2.9', family: '1', earlierReleases: 1 },
+      });
+      expect(selectCandidateWithinThreshold(container, 'patch')).toBe(container);
+    });
+
+    test('keeps a patch with the same delay as the withheld primary', () => {
+      const container = agingPrimary(40);
+      container.labels!['dd.updatePolicy.maturityMinAgeDaysPatch'] = '30';
+      expect(selectCandidateWithinThreshold(container, 'patch')).toBe(container);
+    });
+  });
+
   test('keeps a container whose update is suppressed', () => {
     const snoozed = createContainer({ updatePolicy: { snoozeUntil: '2999-01-01T00:00:00.000Z' } });
     expect(snoozed.updateAvailable).toBe(false);

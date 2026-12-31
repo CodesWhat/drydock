@@ -28,6 +28,7 @@ import {
 import {
   getUpdateAgeMs,
   isMaturityGatePending,
+  isReleaseMaturityGatePending,
   MATURITY_MIN_AGE_DAYS_MAX,
   MATURITY_MIN_AGE_DAYS_MIN,
   MATURITY_RELEASE_FALLBACK_DAYS_MAX,
@@ -1132,7 +1133,11 @@ function hasRawUpdate(container: Container): boolean {
   return tagOrCreatedUpdateAvailable;
 }
 
-function isUpdateSuppressed(container: Container, updateKind: ContainerUpdateKind): boolean {
+function isUpdateSuppressed(
+  container: Container,
+  updateKind: ContainerUpdateKind,
+  options: { ignoreMaturityAge?: boolean; now?: number } = {},
+): boolean {
   const updatePolicy = container.updatePolicy;
   if (!updatePolicy) {
     return false;
@@ -1140,15 +1145,19 @@ function isUpdateSuppressed(container: Container, updateKind: ContainerUpdateKin
 
   // The security fast lane lifts exactly these two holds; skip lists below still apply.
   if (container.securityFastLane === undefined) {
+    const now = options.now ?? Date.now();
     // Stryker disable next-line ConditionalExpression: an absent `snoozeUntil` parses to an invalid Date, which the NaN check below already rejects.
     if (updatePolicy.snoozeUntil) {
       const snoozeUntilDate = new Date(updatePolicy.snoozeUntil);
-      if (!Number.isNaN(snoozeUntilDate.getTime()) && snoozeUntilDate.getTime() > Date.now()) {
+      if (!Number.isNaN(snoozeUntilDate.getTime()) && snoozeUntilDate.getTime() > now) {
         return true;
       }
     }
 
-    if (isMaturityGatePending(container, Date.now(), updateKind)) {
+    const maturityPending = options.ignoreMaturityAge
+      ? isReleaseMaturityGatePending(container, now)
+      : isMaturityGatePending(container, now, updateKind);
+    if (maturityPending) {
       return true;
     }
   }

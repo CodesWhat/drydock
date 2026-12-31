@@ -3282,7 +3282,9 @@ class Trigger<
     for (const [containerName, bufferedContainer] of Array.from(this.batchRetryBuffer.entries())) {
       const reportContainer = currentReports(bufferedContainer);
       const currentContainer =
-        reportContainer === undefined ? currentContainers(bufferedContainer) : reportContainer;
+        reportContainer === undefined
+          ? this.selectCurrentUpdateCandidate(currentContainers(bufferedContainer))
+          : reportContainer;
 
       if (!currentContainer || !this.shouldDispatchUpdateAvailableContainer(currentContainer)) {
         if (this.batchRetryBuffer.get(containerName) === bufferedContainer) {
@@ -3983,12 +3985,16 @@ class Trigger<
     // depend on them must not be sent without them.
     const groupHeldAtFlush: Container[] = [];
     const dispatchEntries = bufferedEntries.flatMap(([containerName, bufferedContainer]) => {
-      const currentContainer = currentContainersByBusinessId(bufferedContainer);
+      const currentContainer = this.selectCurrentUpdateCandidate(
+        currentContainersByBusinessId(bufferedContainer),
+      );
       const stillHasUpdate = !currentContainer || currentContainer.updateAvailable;
 
       if (stillHasUpdate) {
-        const toEvaluate = currentContainer === undefined ? bufferedContainer : currentContainer;
-        const evaluatedContainer = toEvaluate ? withCurrentGroupPolicy(toEvaluate) : toEvaluate;
+        const evaluatedContainer =
+          currentContainer === undefined
+            ? withCurrentGroupPolicy(bufferedContainer)
+            : currentContainer;
 
         if (evaluatedContainer && this.isAutomaticActionDispatchBlockedFor(evaluatedContainer)) {
           groupHeldAtFlush.push(evaluatedContainer);
@@ -4485,6 +4491,14 @@ class Trigger<
     }
     const container = applySeparateUpdateTypes(report.container, this);
     return container === report.container ? report : { ...report, container };
+  }
+
+  private selectCurrentUpdateCandidate(
+    container: Container | null | undefined,
+  ): Container | null | undefined {
+    return container
+      ? applySeparateUpdateTypes(withCurrentGroupPolicy(container), this)
+      : container;
   }
 
   static canonicalizeReportName(report: ContainerReport): void {
