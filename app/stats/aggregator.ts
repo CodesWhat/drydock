@@ -162,7 +162,10 @@ async function runTick(runtime: AggregatorRuntime): Promise<void> {
     const results = await Promise.allSettled(
       targets.map(async ({ container, watcher }) => {
         const payload = await runtime.fetchSnapshot(watcher, container.name);
-        if (payload === null) {
+        // Docker can return a replacement between discovery and a by-name stats call.
+        // Do not let its counters become the baseline for the original container.
+        if (payload === null || (payload.id !== undefined && payload.id !== container.id)) {
+          runtime.previousPayloads.delete(container.id);
           return null;
         }
         if (runtime.stopped) {
@@ -189,10 +192,7 @@ async function runTick(runtime: AggregatorRuntime): Promise<void> {
     for (const result of results) {
       if (result.status === 'fulfilled' && result.value !== null) {
         const { container, snapshot, raw, previous } = result.value;
-        // A by-name lookup can race a replacement. Keep that sample out of alert evaluation.
-        if (raw.id === undefined || raw.id === container.id) {
-          samples.set(container.id, { snapshot, raw, previous });
-        }
+        samples.set(container.id, { snapshot, raw, previous });
         rows.push({
           id: container.id,
           name: container.name,

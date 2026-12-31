@@ -186,6 +186,10 @@ describe('stats/aggregator', () => {
       getNowMs(),
       10_000,
     );
+    expect(aggregator.getCurrent().topMemory).toEqual([]);
+    fetchSnapshot.mockResolvedValueOnce(first).mockResolvedValueOnce(null);
+    await tick();
+    expect(resourceAlerts.evaluate.mock.calls.at(-1)?.[1].get('c1').previous).toBeUndefined();
     aggregator.stop();
     expect(resourceAlerts.clear).toHaveBeenCalledOnce();
   });
