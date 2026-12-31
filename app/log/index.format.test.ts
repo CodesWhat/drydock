@@ -77,7 +77,7 @@ describe('Logger format selection', () => {
       colorize: false,
       sync: true,
       singleLine: true,
-      ignore: 'time',
+      ignore: 'hostname,time',
     });
   });
 

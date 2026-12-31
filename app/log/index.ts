@@ -47,7 +47,9 @@ function createMainLogStream() {
     ...(observing ? { destination: process.stderr.fd } : {}),
     sync: true,
     singleLine: true,
-    ...(timestamps ? { translateTime: TEXT_LOG_TIMESTAMP_TRANSLATE_TIME } : { ignore: 'time' }),
+    ...(timestamps
+      ? { translateTime: TEXT_LOG_TIMESTAMP_TRANSLATE_TIME }
+      : { ignore: 'hostname,time' }),
   });
 }
 
