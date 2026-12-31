@@ -104,6 +104,7 @@ vi.mock('../../../store/container.js', () => ({
   getContainers: vi.fn(() => []),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
+  discardUpdateRollback: vi.fn(),
 }));
 
 vi.mock('../../../store/backup', () => ({

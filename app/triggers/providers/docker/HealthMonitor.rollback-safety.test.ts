@@ -61,6 +61,7 @@ vi.mock('../../../store/container.js', () => ({
   getContainers: mockGetContainers,
   updateContainer: mockUpdateContainer,
   retainUpdateRollback: vi.fn(),
+  discardUpdateRollback: vi.fn(),
 }));
 
 function createLog() {
