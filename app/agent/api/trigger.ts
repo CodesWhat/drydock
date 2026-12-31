@@ -65,6 +65,19 @@ export async function runTrigger(req: TriggerRequest, res: Response) {
   return triggerApi.runTriggerFromController(req, res);
 }
 
+function reserveBatchOperationId(
+  operationId: string,
+  containerId: string,
+  assignedIds: Set<string>,
+) {
+  const existing = updateOperationStore.getOperationById(operationId);
+  if ((existing && existing.containerId !== containerId) || assignedIds.has(operationId)) {
+    throw new UpdateRequestError(409, 'Update operation id already exists');
+  }
+  assignedIds.add(operationId);
+  return existing;
+}
+
 function splitUpdateBatchRetries<T extends { id?: unknown; operationId?: unknown }>(
   containers: T[],
 ) {
@@ -86,18 +99,14 @@ function splitUpdateBatchRetries<T extends { id?: unknown; operationId?: unknown
       continue;
     }
     assignedContainers.set(id, operationId);
-    if (operationId) {
-      const existing = updateOperationStore.getOperationById(operationId);
-      if ((existing && existing.containerId !== id) || assignedIds.has(operationId)) {
-        throw new UpdateRequestError(409, 'Update operation id already exists');
-      }
-      assignedIds.add(operationId);
-      if (existing) {
-        repeated.push(toAgentOperationSummary(existing));
-        continue;
-      }
+    const existing = operationId
+      ? reserveBatchOperationId(operationId, id, assignedIds)
+      : undefined;
+    if (existing) {
+      repeated.push(toAgentOperationSummary(existing));
+    } else {
+      pending.push(container);
     }
-    pending.push(container);
   }
   return { pending, repeated };
 }

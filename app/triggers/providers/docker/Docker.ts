@@ -945,22 +945,10 @@ class Docker<
             ) {
               return; // The agent handshake retries the rollback when the proxy is ready.
             }
-            const operationContainerId = persistedOperation?.containerId;
-            // An agent retries against its saved watcher and original name, even if
-            // the watcher has since populated the inventory with a replacement.
-            const container = process.argv.includes('--agent')
-              ? persistedOperation?.container
-              : ((operationContainerId
-                  ? storeContainer.getContainer(operationContainerId)
-                  : undefined) ??
-                storeContainer
-                  .getContainers()
-                  .find(
-                    (c) =>
-                      c.name === containerName &&
-                      (c.agent ?? undefined) === (this.agent ?? undefined),
-                  ) ??
-                persistedOperation?.container);
+            const container = this.getDeferredReconciliationContainer(
+              containerName,
+              persistedOperation,
+            );
             if (!container) {
               return;
             }
@@ -987,23 +975,7 @@ class Docker<
             this.log?.warn?.(
               `Deferred reconciliation failed for ${containerName}: ${String((e as Error)?.message ?? e)}`,
             );
-            // Prevent the operation from being permanently stuck in-progress:
-            // if the reconciliation callback itself throws, mark the operation
-            // terminal as failed — unless it has already been terminalized by
-            // another path or is a self-update (whose termination is owned by
-            // the finalize callback, with startup reconciliation as the fallback).
-            const deferredOperation = updateOperationStore.getOperationById(operationId);
-            if (
-              deferredOperation &&
-              deferredOperation.kind !== 'self-update' &&
-              (deferredOperation.status === 'queued' || deferredOperation.status === 'in-progress')
-            ) {
-              updateOperationStore.markOperationTerminal(operationId, {
-                status: 'failed',
-                phase: 'failed',
-                lastError: getErrorMessage(e),
-              });
-            }
+            this.failDeferredReconciliation(operationId, e);
           }
         }, delayMs);
       },
@@ -1069,6 +1041,48 @@ class Docker<
         emitContainerUpdateFailed,
       },
     });
+  }
+
+  private getDeferredReconciliationContainer(
+    containerName: string,
+    operation: ReturnType<typeof updateOperationStore.getOperationById>,
+  ) {
+    if (process.argv.includes('--agent')) {
+      // The inventory may already contain a replacement. Use the operation's saved watcher and name.
+      return operation?.container;
+    }
+    const containerId = operation?.containerId;
+    return (
+      (containerId ? storeContainer.getContainer(containerId) : undefined) ??
+      storeContainer
+        .getContainers()
+        .find(
+          (container) =>
+            container.name === containerName &&
+            (container.agent ?? undefined) === (this.agent ?? undefined),
+        ) ??
+      operation?.container
+    );
+  }
+
+  private failDeferredReconciliation(operationId: string, error: unknown): void {
+    // Prevent the operation from being permanently stuck in-progress:
+    // if the reconciliation callback itself throws, mark the operation
+    // terminal as failed — unless it has already been terminalized by
+    // another path or is a self-update (whose termination is owned by
+    // the finalize callback, with startup reconciliation as the fallback).
+    const deferredOperation = updateOperationStore.getOperationById(operationId);
+    if (
+      deferredOperation &&
+      deferredOperation.kind !== 'self-update' &&
+      (deferredOperation.status === 'queued' || deferredOperation.status === 'in-progress')
+    ) {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: getErrorMessage(error),
+      });
+    }
   }
 
   getSecurityGate() {
@@ -2623,40 +2637,32 @@ class Docker<
         .map((d) => d.substring(d.indexOf('@') + 1)),
     );
 
-    if (container.updateKind.kind === 'tag') {
-      if (retainedTags.has(container.image.tag.value)) {
-        logContainer.info(`Skipping prune of ${container.image.tag.value} — retained for rollback`);
-        return;
-      }
-      try {
-        const oldImage = registry.getImageFullName(container.image, container.image.tag.value);
-        await readWithDeadline(
-          this.removeImage(dockerApi, oldImage, logContainer),
-          `Removal of image ${oldImage}`,
-          DOCKER_CLEANUP_TIMEOUT_MS,
-        );
-      } catch (e: unknown) {
-        logContainer.warn(`Unable to remove previous tag image (${getErrorMessage(e)})`);
-        this.recordImageCleanupTimeout(operationId, e, logContainer);
-      }
-    } else if (container.updateKind.kind === 'digest' && container.image.digest.repo) {
-      if (retainedDigests.has(container.image.digest.repo)) {
-        logContainer.info(
-          `Skipping prune of digest ${container.image.digest.repo} — retained for rollback`,
-        );
-        return;
-      }
-      try {
-        const oldImage = registry.getImageFullName(container.image, container.image.digest.repo);
-        await readWithDeadline(
-          this.removeImage(dockerApi, oldImage, logContainer),
-          `Removal of image ${oldImage}`,
-          DOCKER_CLEANUP_TIMEOUT_MS,
-        );
-      } catch (e: unknown) {
-        logContainer.warn(`Unable to remove previous digest image (${getErrorMessage(e)})`);
-        this.recordImageCleanupTimeout(operationId, e, logContainer);
-      }
+    const kind = container.updateKind.kind;
+    const oldReference =
+      kind === 'tag'
+        ? container.image.tag.value
+        : kind === 'digest'
+          ? container.image.digest.repo || undefined
+          : undefined;
+    if (oldReference === undefined) {
+      return;
+    }
+    const retained = kind === 'tag' ? retainedTags : retainedDigests;
+    if (retained.has(oldReference)) {
+      const label = kind === 'tag' ? oldReference : `digest ${oldReference}`;
+      logContainer.info(`Skipping prune of ${label} — retained for rollback`);
+      return;
+    }
+    try {
+      const oldImage = registry.getImageFullName(container.image, oldReference);
+      await readWithDeadline(
+        this.removeImage(dockerApi, oldImage, logContainer),
+        `Removal of image ${oldImage}`,
+        DOCKER_CLEANUP_TIMEOUT_MS,
+      );
+    } catch (error: unknown) {
+      logContainer.warn(`Unable to remove previous ${kind} image (${getErrorMessage(error)})`);
+      this.recordImageCleanupTimeout(operationId, error, logContainer);
     }
   }
 
@@ -3949,12 +3955,19 @@ class Docker<
   /** Recreate a removed container on its original image even if the tag moves during the create. */
   protected async recreateRemovedContainerOnOriginalImage(
     dockerApi,
-    spec,
-    image: string,
     container,
     logContainer,
-    explicitEndpointMacAddresses?: Record<string, string>,
-    inlineConfigs?: InlineConfigSnapshot,
+    {
+      spec,
+      image,
+      explicitEndpointMacAddresses,
+      inlineConfigs,
+    }: {
+      spec: Parameters<Docker['recreateContainer']>[1];
+      image: string;
+      explicitEndpointMacAddresses?: Record<string, string>;
+      inlineConfigs?: InlineConfigSnapshot;
+    },
   ): Promise<void> {
     // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
     const recreate = (runtimeConfig?: RuntimeConfigOptions, requiredImageId?: string) =>
@@ -4007,15 +4020,11 @@ class Docker<
       sharerRecord,
     }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
   ) {
-    await this.recreateRemovedContainerOnOriginalImage(
-      dockerApi,
+    await this.recreateRemovedContainerOnOriginalImage(dockerApi, container, logContainer, {
       spec,
-      spec.Config.Image,
-      container,
-      logContainer,
-      undefined,
+      image: spec.Config.Image,
       inlineConfigs,
-    );
+    });
     await verifyContainerStillRunning({
       container: dockerApi.getContainer(container.name),
       containerName: container.name,

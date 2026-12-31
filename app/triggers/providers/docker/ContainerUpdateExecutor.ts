@@ -466,6 +466,8 @@ type NativeRollbackReplacement = ContainerReplacement & {
   sharerRecord?: SharerRecord;
 };
 
+type NativeRollbackAttempt = ReplacementProgress & { candidate?: DockerContainerHandle };
+
 type PreparedContainerUpdateExecution = {
   dockerApi: DockerApiLike;
   newImage: string;
@@ -1346,46 +1348,72 @@ class ContainerUpdateExecutor {
     );
   }
 
+  private isNativeRollbackCandidate(
+    pending: PendingContainerUpdateOperation,
+    candidate: InspectedContainer | undefined,
+  ): candidate is InspectedContainer {
+    if (!candidate?.inspection.Id || candidate.inspection.Image !== pending.targetImage) {
+      return false;
+    }
+    if (pending.newContainerId) {
+      return candidate.inspection.Id === pending.newContainerId;
+    }
+    // A container created by the user can have the same name and image.
+    const recreateId = pending.rollbackRecovery?.recreateId;
+    return (
+      Boolean(recreateId) &&
+      candidate.inspection.Config?.Labels?.[ddRuntimeRecreateId] === recreateId
+    );
+  }
+
+  private nativeRollbackNamesMatch(
+    pending: PendingContainerUpdateOperation,
+    active: InspectedContainer | undefined,
+    temp: InspectedContainer | undefined,
+  ): boolean {
+    if (active && active.inspection.Name !== `/${pending.oldName}`) {
+      return false;
+    }
+    if (!temp) {
+      return true;
+    }
+    return (
+      temp.inspection.Name === `/${pending.tempName}` &&
+      temp.inspection.Id === pending.oldContainerId &&
+      active?.inspection.Id !== pending.oldContainerId
+    );
+  }
+
   private async reconcileNativeRollback(
     context: RecoveryContext,
     active: InspectedContainer | undefined,
     temp: InspectedContainer | undefined,
   ): Promise<RecoveryOutcome> {
-    const { dockerApi, pending, container, logContainer } = context;
-    const { oldName, tempName, oldContainerId, newContainerId, targetImage } = pending;
-    const recovery = pending.rollbackRecovery!;
+    const { dockerApi, pending, container } = context;
+    const { oldName, tempName, oldContainerId, targetImage } = pending;
     const committed = pending.phase === NATIVE_ROLLBACK_COMMITTED;
     const atOriginalName = active?.inspection.Id === oldContainerId;
     const original = atOriginalName ? active : temp;
     const candidate = atOriginalName ? undefined : active;
-    const candidateId = candidate?.inspection.Id;
-    // A container created by the user can have the same name and image.
-    const candidateMatches =
-      candidateId &&
-      candidate.inspection.Image === targetImage &&
-      (newContainerId
-        ? candidateId === newContainerId
-        : recovery.recreateId &&
-          candidate.inspection.Config?.Labels?.[ddRuntimeRecreateId] === recovery.recreateId);
-    if (
-      !oldName ||
-      !tempName ||
-      !oldContainerId ||
-      !targetImage ||
-      (active && active.inspection.Name !== `/${oldName}`) ||
-      (temp &&
-        (temp.inspection.Name !== `/${tempName}` || temp.inspection.Id !== oldContainerId)) ||
-      (atOriginalName && temp) ||
-      (candidate && !candidateMatches) ||
-      (committed ? !candidateMatches : !original)
-    ) {
+    const candidateMatches = this.isNativeRollbackCandidate(pending, candidate);
+    const identified = committed ? candidateMatches : Boolean(original);
+    const namesMatch = this.nativeRollbackNamesMatch(pending, active, temp);
+    const foreignCandidate = candidate !== undefined && !candidateMatches;
+
+    const refuse = (): undefined => {
       this.failRecovery(
         pending,
         container,
         `Cannot identify the containers for rollback of ${container.name}; check ${container.name} and ${tempName} by hand`,
         'startup_reconcile_identity_mismatch',
       );
-      return;
+      return undefined;
+    };
+    if (!oldName || !tempName || !oldContainerId || !targetImage) {
+      return refuse();
+    }
+    if (!identified || !namesMatch || foreignCandidate) {
+      return refuse();
     }
 
     const wasRunning = pending.oldContainerWasRunning === true;
@@ -1398,43 +1426,79 @@ class ContainerUpdateExecutor {
       operationId: pending.id,
     };
     if (committed) {
-      if (recovery.shouldRun && !isReplacementUp(candidate!.inspection.State)) {
-        const handle = dockerApi.getContainer(candidateId!);
-        try {
-          await this.ensureContainerRunning(handle, oldName, () => handle.start(), logContainer);
-        } catch (error: unknown) {
-          if (isOutcomeUnknown(error)) {
-            return this.deferRecoveryRead(context, getErrorMessage(error));
-          }
-          this.recordFailedRestore(context, getErrorMessage(error));
-          return;
-        }
-      }
-      if (temp) {
-        await this.cleanupRenamedContainer(replacement, logContainer);
-      }
-      const failures = await this.recreateSharedNamespaceDependentsBestEffort(
-        dockerApi,
-        oldContainerId,
-        oldName,
-        logContainer,
-        { container, restored: true },
-      );
-      if (failures) {
-        this.recordDependentFailures(pending.id, failures);
-      }
-      if (recovery.gate) {
-        recordUpdateRollback(container, { ...recovery.gate, reason: pending.rollbackReason ?? '' });
-      }
-      finishRollbackOperation(pending.id, {});
-      await this.resyncRecoveredRollback?.(container);
-      return 'restored';
+      return this.finishRecoveredNativeRollback(context, replacement, candidate!, temp);
     }
+    return this.undoRecoveredNativeRollback(context, replacement, {
+      original,
+      candidate,
+      atOriginalName,
+    });
+  }
+
+  private async finishRecoveredNativeRollback(
+    context: RecoveryContext,
+    replacement: ContainerReplacement,
+    candidate: InspectedContainer,
+    temp: InspectedContainer | undefined,
+  ): Promise<RecoveryOutcome> {
+    const { dockerApi, pending, container, logContainer } = context;
+    const { oldName } = replacement;
+    const oldContainerId = replacement.currentContainerSpec.Id;
+    const recovery = pending.rollbackRecovery!;
+    if (recovery.shouldRun && !isReplacementUp(candidate.inspection.State)) {
+      const handle = dockerApi.getContainer(candidate.inspection.Id!);
+      try {
+        await this.ensureContainerRunning(handle, oldName, () => handle.start(), logContainer);
+      } catch (error: unknown) {
+        if (isOutcomeUnknown(error)) {
+          return this.deferRecoveryRead(context, getErrorMessage(error));
+        }
+        this.recordFailedRestore(context, getErrorMessage(error));
+        return;
+      }
+    }
+    if (temp) {
+      await this.cleanupRenamedContainer(replacement, logContainer);
+    }
+    const failures = await this.recreateSharedNamespaceDependentsBestEffort(
+      dockerApi,
+      oldContainerId,
+      oldName,
+      logContainer,
+      { container, restored: true },
+    );
+    if (failures) {
+      this.recordDependentFailures(pending.id, failures);
+    }
+    if (recovery.gate) {
+      recordUpdateRollback(container, { ...recovery.gate, reason: pending.rollbackReason ?? '' });
+    }
+    finishRollbackOperation(pending.id, {});
+    await this.resyncRecoveredRollback?.(container);
+    return 'restored';
+  }
+
+  private async undoRecoveredNativeRollback(
+    context: RecoveryContext,
+    replacement: ContainerReplacement,
+    {
+      original,
+      candidate,
+      atOriginalName,
+    }: {
+      original: InspectedContainer | undefined;
+      candidate: InspectedContainer | undefined;
+      atOriginalName: boolean;
+    },
+  ): Promise<RecoveryOutcome> {
+    const { dockerApi, pending, container, logContainer } = context;
+    const { oldName, wasRunning } = replacement;
+    const oldContainerId = replacement.currentContainerSpec.Id;
 
     try {
       if (candidate) {
         await this.removeRecoveredReplacement(
-          dockerApi.getContainer(candidateId!),
+          dockerApi.getContainer(candidate.inspection.Id!),
           candidate.inspection,
           oldName,
           logContainer,
@@ -3088,13 +3152,30 @@ class ContainerUpdateExecutor {
     replacement: NativeRollbackReplacement,
     logContainer: ContainerUpdateLogger,
   ) {
-    const { dockerApi, oldName, operationId, rollbackRecovery, targetImage, wasRunning } =
-      replacement;
-    const progress: ReplacementProgress = {
+    const attempt: NativeRollbackAttempt = {
       oldContainerStopped: false,
       oldContainerStopAttempted: false,
     };
-    let candidate: DockerContainerHandle | undefined;
+    await this.renameForReplacement(replacement, logContainer);
+    try {
+      const created = await this.createNativeRollbackReplacement(
+        replacement,
+        attempt,
+        logContainer,
+      );
+      await this.commitNativeRollbackReplacement(replacement, attempt, created, logContainer);
+    } catch (error: unknown) {
+      await this.restoreInterruptedNativeRollback(replacement, attempt, error, logContainer);
+    }
+    await this.cleanupRenamedContainer(replacement, logContainer);
+  }
+
+  private async createNativeRollbackReplacement(
+    replacement: NativeRollbackReplacement,
+    attempt: NativeRollbackAttempt,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<DockerContainerHandle> {
+    const { dockerApi, oldName, operationId, rollbackRecovery, wasRunning } = replacement;
     const create = async () => {
       // Each create, including a retry, owns just one candidate. Save its marker
       // before Docker can create it, even if Drydock never sees the response.
@@ -3109,114 +3190,131 @@ class ContainerUpdateExecutor {
         Labels: { ...replacement.createSpec.Labels, [ddRuntimeRecreateId]: recreateId },
       };
       try {
-        candidate = await this.createContainer(dockerApi, createSpec, oldName, logContainer);
-        return candidate;
+        attempt.candidate = await this.createContainer(
+          dockerApi,
+          createSpec,
+          oldName,
+          logContainer,
+        );
+        return attempt.candidate;
       } catch (error: unknown) {
-        candidate = getCreatedContainerCandidate<DockerContainerHandle>(error);
+        attempt.candidate = getCreatedContainerCandidate<DockerContainerHandle>(error);
         throw error;
       }
     };
 
-    await this.renameForReplacement(replacement, logContainer);
     try {
-      let created: DockerContainerHandle;
-      try {
-        created = await create();
-      } catch (error: unknown) {
-        if (
-          !wasRunning ||
-          !isDaemonRefusal(error) ||
-          !/address already in use|ip address .+already (?:in use|allocated)|endpoint with name .+already exists/i.test(
-            getErrorMessage(error),
-          )
-        ) {
-          throw error;
-        }
-        if (candidate) {
-          await this.removeRecoveredReplacement(candidate, {}, oldName, logContainer);
-          candidate = undefined;
-        }
-        await this.stopReplacedContainer(replacement, progress, logContainer);
-        created = await create();
-      }
-
-      const inspection = await inspectWithDeadline(created);
-      if (!inspection.Id || inspection.Image !== targetImage) {
-        throw new Error(`${oldName} was not shown to be on rollback image ${targetImage}`);
-      }
-      const handle = dockerApi.getContainer(inspection.Id);
-      candidate = handle;
-      this.recordPhase(operationId, { phase: 'new-created', newContainerId: inspection.Id });
-      await restoreInlineConfigs({
-        newContainer: handle,
-        snapshot: replacement.inlineConfigs,
-        log: logContainer,
-      });
-
-      if (wasRunning && !progress.oldContainerStopped) {
-        await this.stopReplacedContainer(replacement, progress, logContainer);
-      }
-      if (rollbackRecovery.shouldRun) {
-        await this.startReplacement(replacement, handle, logContainer);
-        const started = await inspectWithDeadline(handle);
-        if (started.State?.Running !== true) {
-          throw new Error(`restored container ${oldName} is not running after the rollback`);
-        }
-        await verifyReplacementStillRunning({
-          container: handle,
-          containerName: oldName,
-          graceMs: this.postStartLivenessGraceMs,
-          logger: logContainer,
-        });
-      }
-      const committed = this.recordPhase(operationId, { phase: NATIVE_ROLLBACK_COMMITTED });
-      if (!committed) {
-        throw new Error(`Cannot commit rollback of ${oldName}: the recovery record is missing`);
-      }
+      return await create();
     } catch (error: unknown) {
-      this.recordRollbackStarted(operationId, getErrorMessage(error));
-      const candidateHandle = candidate as DockerContainerHandle | undefined;
-      await this.cleanupNewContainerBestEffort(
-        candidateHandle?.id ? dockerApi.getContainer(candidateHandle.id) : candidateHandle,
-        oldName,
-        logContainer,
-      );
-      const restored = await this.restoreOriginalContainerState(
-        replacement,
-        progress.oldContainerStopAttempted,
-        logContainer,
-        this.isStopUnanswered(wasRunning, progress, error)
-          ? { stopWaitMs: getStopGraceMs(replacement.currentContainerSpec) }
-          : undefined,
-      );
-      if (restored === 'unknown') {
-        this.deferRollbackReconciliation(replacement, {
-          oldContainerStopped: progress.oldContainerStopped,
-          lastError: getErrorMessage(error),
-        });
-        throw new NativeRollbackRecoveryDeferredError(oldName, error);
+      if (
+        !wasRunning ||
+        !isDaemonRefusal(error) ||
+        !/address already in use|ip address .+already (?:in use|allocated)|endpoint with name .+already exists/i.test(
+          getErrorMessage(error),
+        )
+      ) {
+        throw error;
       }
-      const outcome =
-        restored === 'restored'
-          ? `the previous container ${oldName} was restored`
-          : `the previous container ${oldName} could not be restored; check ${replacement.tempName}`;
-      const sharerFailures =
-        restored === 'restored' && wasRunning && progress.oldContainerStopAttempted
-          ? await this.restartSharedNamespaceSharersBestEffort(
-              dockerApi,
-              replacement.currentContainerSpec.Id,
-              oldName,
-              logContainer,
-              { container: replacement.container, record: replacement.sharerRecord },
-            )
-          : undefined;
-      const message = [getErrorMessage(error), outcome, sharerFailures].filter(Boolean).join('; ');
-      if (restored === 'restored') {
-        throw new NativeRollbackOriginalRestoredError(message, outcome, error);
+      if (attempt.candidate) {
+        await this.removeRecoveredReplacement(attempt.candidate, {}, oldName, logContainer);
+        attempt.candidate = undefined;
       }
-      throw new Error(message, { cause: error });
+      await this.stopReplacedContainer(replacement, attempt, logContainer);
+      return create();
     }
-    await this.cleanupRenamedContainer(replacement, logContainer);
+  }
+
+  private async commitNativeRollbackReplacement(
+    replacement: NativeRollbackReplacement,
+    attempt: NativeRollbackAttempt,
+    created: DockerContainerHandle,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<void> {
+    const { dockerApi, oldName, operationId, rollbackRecovery, targetImage, wasRunning } =
+      replacement;
+    const inspection = await inspectWithDeadline(created);
+    if (!inspection.Id || inspection.Image !== targetImage) {
+      throw new Error(`${oldName} was not shown to be on rollback image ${targetImage}`);
+    }
+    const handle = dockerApi.getContainer(inspection.Id);
+    attempt.candidate = handle;
+    this.recordPhase(operationId, { phase: 'new-created', newContainerId: inspection.Id });
+    await restoreInlineConfigs({
+      newContainer: handle,
+      snapshot: replacement.inlineConfigs,
+      log: logContainer,
+    });
+
+    if (wasRunning && !attempt.oldContainerStopped) {
+      await this.stopReplacedContainer(replacement, attempt, logContainer);
+    }
+    if (rollbackRecovery.shouldRun) {
+      await this.startReplacement(replacement, handle, logContainer);
+      const started = await inspectWithDeadline(handle);
+      if (started.State?.Running !== true) {
+        throw new Error(`restored container ${oldName} is not running after the rollback`);
+      }
+      await verifyReplacementStillRunning({
+        container: handle,
+        containerName: oldName,
+        graceMs: this.postStartLivenessGraceMs,
+        logger: logContainer,
+      });
+    }
+    const committed = this.recordPhase(operationId, { phase: NATIVE_ROLLBACK_COMMITTED });
+    if (!committed) {
+      throw new Error(`Cannot commit rollback of ${oldName}: the recovery record is missing`);
+    }
+  }
+
+  private async restoreInterruptedNativeRollback(
+    replacement: NativeRollbackReplacement,
+    attempt: NativeRollbackAttempt,
+    error: unknown,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<never> {
+    const { dockerApi, oldName, operationId, wasRunning } = replacement;
+    this.recordRollbackStarted(operationId, getErrorMessage(error));
+    const candidateHandle = attempt.candidate;
+    await this.cleanupNewContainerBestEffort(
+      candidateHandle?.id ? dockerApi.getContainer(candidateHandle.id) : candidateHandle,
+      oldName,
+      logContainer,
+    );
+    const restored = await this.restoreOriginalContainerState(
+      replacement,
+      attempt.oldContainerStopAttempted,
+      logContainer,
+      this.isStopUnanswered(wasRunning, attempt, error)
+        ? { stopWaitMs: getStopGraceMs(replacement.currentContainerSpec) }
+        : undefined,
+    );
+    if (restored === 'unknown') {
+      this.deferRollbackReconciliation(replacement, {
+        oldContainerStopped: attempt.oldContainerStopped,
+        lastError: getErrorMessage(error),
+      });
+      throw new NativeRollbackRecoveryDeferredError(oldName, error);
+    }
+    const outcome =
+      restored === 'restored'
+        ? `the previous container ${oldName} was restored`
+        : `the previous container ${oldName} could not be restored; check ${replacement.tempName}`;
+    const sharerFailures =
+      restored === 'restored' && wasRunning && attempt.oldContainerStopAttempted
+        ? await this.restartSharedNamespaceSharersBestEffort(
+            dockerApi,
+            replacement.currentContainerSpec.Id,
+            oldName,
+            logContainer,
+            { container: replacement.container, record: replacement.sharerRecord },
+          )
+        : undefined;
+    const message = [getErrorMessage(error), outcome, sharerFailures].filter(Boolean).join('; ');
+    if (restored === 'restored') {
+      throw new NativeRollbackOriginalRestoredError(message, outcome, error);
+    }
+    throw new Error(message, { cause: error });
   }
 
   /** Written before anything is undone, so recovery finishes the undoing. */

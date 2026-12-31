@@ -4894,15 +4894,12 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       `Recreate failed for ${containerName}; attempting to restore the original container from captured spec`,
     );
     try {
-      await this.recreateRemovedContainerOnOriginalImage(
-        dockerApi,
-        originalContainerSpec,
-        originalImage,
-        container,
-        logContainer,
+      await this.recreateRemovedContainerOnOriginalImage(dockerApi, container, logContainer, {
+        spec: originalContainerSpec,
+        image: originalImage,
         explicitEndpointMacAddresses,
         inlineConfigs,
-      );
+      });
       const dependentFailures = originalContainerSpec.State?.Running
         ? await this.settleRestoredContainer(
             dockerApi,
@@ -5990,15 +5987,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     return undefined;
   }
 
-  async recreateContainer(
-    _dockerApi,
-    currentContainerSpec,
-    newImage,
-    container,
-    logContainer,
-    _explicitEndpointMacAddresses?: Record<string, string>,
-    rollbackRuntimeConfig?: RuntimeConfigOptions,
-  ) {
+  async recreateContainer(...args: Parameters<Docker['recreateContainer']>) {
+    const [, currentContainerSpec, newImage, container, , , rollbackRuntimeConfig] = args;
     const registry = getState().registry[container.image.registry.name];
     const fallbackCurrentImage = registry.getImageFullName(
       container.image,

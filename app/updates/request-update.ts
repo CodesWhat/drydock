@@ -1016,14 +1016,18 @@ export async function runAcceptedContainerUpdates(
       }
     }
 
+    function trackRemoteDependency(entry: PendingAgentUpdate): void {
+      if (hasAcceptedDependent(entry.container.id)) {
+        remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.agentName));
+      }
+    }
+
     async function runNextWaveEntry(): Promise<void> {
       while (nextIndex < waveEntries.length) {
         const entry = waveEntries[nextIndex];
         nextIndex++;
         if ('agentName' in entry) {
-          if (hasAcceptedDependent(entry.container.id)) {
-            remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.agentName));
-          }
+          trackRemoteDependency(entry);
           continue;
         }
         const queuedOperation = updateOperationStore.getOperationById(entry.operationId);
@@ -1036,11 +1040,8 @@ export async function runAcceptedContainerUpdates(
           ? 'update'
           : resolveDependencyActionKind(entry.container, containerIdsWithResolvedDependsOn);
         try {
-          if (actionKind === 'restart') {
-            await runRestartEntry(entry);
-          } else {
-            await runUpdateEntry(entry);
-          }
+          const runEntry = actionKind === 'restart' ? runRestartEntry : runUpdateEntry;
+          await runEntry(entry);
         } catch (error: unknown) {
           markAcceptedQueuedOperationFailed(entry.operationId, error);
           failedEntriesThisWave.push(entry);

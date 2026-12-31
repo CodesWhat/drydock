@@ -2256,16 +2256,26 @@ export class AgentClient {
   ): boolean {
     const payload = this.parseAgentUpdateOperationChangedPayload(data);
     const existing = updateOperationStore.getOperationById(before.id);
+    if (!payload || !existing) {
+      return false;
+    }
+    if (payload.operationId !== remoteId || existing.cancelRequested) {
+      return false;
+    }
     if (
-      !payload ||
-      payload.operationId !== remoteId ||
-      !existing ||
-      existing.cancelRequested ||
       !this.isAgentOperationOwned(existing, payload.containerName) ||
-      this.resolveAgentOperationId(remoteId, payload.containerName) !== before.id ||
-      (existing.triggerName &&
-        payload.triggerName &&
-        existing.triggerName !== payload.triggerName) ||
+      this.resolveAgentOperationId(remoteId, payload.containerName) !== before.id
+    ) {
+      return false;
+    }
+    if (
+      existing.triggerName &&
+      payload.triggerName &&
+      existing.triggerName !== payload.triggerName
+    ) {
+      return false;
+    }
+    if (
       this.referencesForeignContainer('agent operation response', [
         payload.containerId,
         payload.newContainerId,
@@ -3553,13 +3563,9 @@ export class AgentClient {
     data: unknown,
   ): ContainerStateAlertEventPayload | undefined {
     const payload = toOptionalRecord(data);
-    if (
-      !payload ||
-      typeof payload.kind !== 'string' ||
-      !CONTAINER_STATE_ALERT_KINDS.has(payload.kind) ||
-      typeof payload.containerName !== 'string' ||
-      payload.containerName.length === 0
-    ) {
+    const kind = toOptionalString(payload?.kind);
+    const containerName = toOptionalString(payload?.containerName);
+    if (!kind || !CONTAINER_STATE_ALERT_KINDS.has(kind) || !containerName) {
       return undefined;
     }
     const snapshot = toOptionalRecord(payload.container) as unknown as Container | undefined;
@@ -3577,8 +3583,8 @@ export class AgentClient {
       return undefined;
     }
     return {
-      kind: payload.kind as ContainerStateAlertKind,
-      containerName: payload.containerName,
+      kind: kind as ContainerStateAlertKind,
+      containerName,
       container,
       ...(Number.isInteger(payload.exitCode) ? { exitCode: Number(payload.exitCode) } : {}),
       ...(typeof payload.reason === 'string' ? { reason: payload.reason } : {}),
@@ -3826,33 +3832,7 @@ export class AgentClient {
       body,
       update ? AGENT_REQUEST_TIMEOUT_MS : SYNCHRONOUS_REMOTE_TRIGGER_TIMEOUT_MS,
     );
-    const handedOff = new Map<string, StoredOperation>();
-    if (!this.isPortwing && (triggerType === 'docker' || triggerType === 'dockercompose')) {
-      for (const container of containers) {
-        const id = getRequestedOperationId(container, runtimeContext);
-        const operation = id ? updateOperationStore.getOperationById(id) : undefined;
-        if (
-          !operation ||
-          !isActiveContainerUpdateOperationStatus(operation.status) ||
-          operation.cancelRequested ||
-          !this.isAgentOperationOwned(operation, container.name)
-        ) {
-          continue;
-        }
-        // Commit before sending. A crash after this point cannot safely distinguish
-        // a request that never left from an update already running on the agent.
-        const recorded = operation.agentOperationId
-          ? operation
-          : updateOperationStore.updateOperation(operation.id, {
-              agent: this.name,
-              agentOperationId: operation.id,
-            });
-        if (recorded) {
-          handedOff.set(operation.id, recorded);
-        }
-      }
-    }
-
+    const handedOff = this.recordRemoteTriggerHandoffs(triggerType, containers, runtimeContext);
     const connection = { connected: false };
     if (handedOff.size > 0) {
       config.transport = createConnectTrackingTransport(connection, AGENT_REQUEST_TIMEOUT_MS);
@@ -3883,6 +3863,46 @@ export class AgentClient {
       return;
     }
 
+    this.applyRemoteTriggerSummaries(data, handedOff);
+  }
+
+  private recordRemoteTriggerHandoffs(
+    triggerType: string,
+    containers: Container[],
+    runtimeContext: unknown,
+  ): Map<string, StoredOperation> {
+    const handedOff = new Map<string, StoredOperation>();
+    if (this.isPortwing || (triggerType !== 'docker' && triggerType !== 'dockercompose')) {
+      return handedOff;
+    }
+    for (const container of containers) {
+      const id = getRequestedOperationId(container, runtimeContext);
+      const operation = id ? updateOperationStore.getOperationById(id) : undefined;
+      if (!operation || !isActiveContainerUpdateOperationStatus(operation.status)) {
+        continue;
+      }
+      if (operation.cancelRequested || !this.isAgentOperationOwned(operation, container.name)) {
+        continue;
+      }
+      // Commit before sending. A crash after this point cannot safely distinguish
+      // a request that never left from an update already running on the agent.
+      const recorded = operation.agentOperationId
+        ? operation
+        : updateOperationStore.updateOperation(operation.id, {
+            agent: this.name,
+            agentOperationId: operation.id,
+          });
+      if (recorded) {
+        handedOff.set(operation.id, recorded);
+      }
+    }
+    return handedOff;
+  }
+
+  private applyRemoteTriggerSummaries(
+    data: unknown,
+    handedOff: ReadonlyMap<string, StoredOperation>,
+  ) {
     const summaries = toOptionalRecord(data)?.operations;
     for (const summary of Array.isArray(summaries) ? summaries : [data]) {
       const id = toNonEmptyString(toOptionalRecord(summary)?.operationId);

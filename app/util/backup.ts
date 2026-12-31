@@ -101,11 +101,10 @@ export async function requirePreviousRollbackImage(
   previousImageId: string | undefined,
   failedImageId: unknown,
 ): Promise<string> {
+  const knowsFailedImage = typeof failedImageId === 'string' && failedImageId !== '';
+  const distinctImages = previousImageId && knowsFailedImage && previousImageId !== failedImageId;
   if (
-    !previousImageId ||
-    typeof failedImageId !== 'string' ||
-    failedImageId === '' ||
-    previousImageId === failedImageId ||
+    !distinctImages ||
     (await getLocalRollbackImageId(dockerApi, reference)) !== previousImageId
   ) {
     throw new RollbackDigestRequiredError(

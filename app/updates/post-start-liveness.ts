@@ -121,6 +121,24 @@ function getRemainingMs(deadlineAt: number | undefined): number {
   return deadlineAt === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadlineAt - Date.now());
 }
 
+async function readStartedContainerState(
+  args: LivenessCheckArgs,
+  requireRunningState: boolean,
+): Promise<ContainerInspectionLike | undefined> {
+  const inspection = await retryStalledRead(
+    () => args.container.inspect(),
+    `Inspect of container ${args.containerName}`,
+    STALLED_INSPECT_ATTEMPTS,
+    () => getRemainingMs(args.deadlineAt),
+  );
+  const hasRunningState =
+    typeof inspection?.State?.Running === 'boolean' || inspection?.State?.Restarting === true;
+  if (requireRunningState && !hasRunningState) {
+    throw new Error('Docker did not report whether the container is running');
+  }
+  return inspection;
+}
+
 async function inspectStartedContainer(
   args: LivenessCheckArgs,
   sleep: (ms: number) => Promise<void>,
@@ -129,20 +147,7 @@ async function inspectStartedContainer(
   const attempts = args.requireInspection ? REQUIRED_INSPECT_ATTEMPTS : 1;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const inspection = await retryStalledRead(
-        () => args.container.inspect(),
-        `Inspect of container ${args.containerName}`,
-        STALLED_INSPECT_ATTEMPTS,
-        () => getRemainingMs(args.deadlineAt),
-      );
-      if (
-        requireRunningState &&
-        typeof inspection?.State?.Running !== 'boolean' &&
-        inspection?.State?.Restarting !== true
-      ) {
-        throw new Error('Docker did not report whether the container is running');
-      }
-      return inspection;
+      return await readStartedContainerState(args, requireRunningState);
     } catch (error: unknown) {
       if ((!args.requireInspection || requireRunningState) && getErrorStatusCode(error) === 404) {
         throw new PostStartLivenessFailedError(

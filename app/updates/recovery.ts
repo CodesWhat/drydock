@@ -209,22 +209,32 @@ async function reconcileStartupOperation(
   return true;
 }
 
+function isNativeRollback(operation: RecoveryOperation): boolean {
+  return operation.kind === 'rollback' && operation.rollbackRecovery !== undefined;
+}
+
+function shouldRecoverOnStartup(operation: RecoveryOperation, agent: boolean): boolean {
+  if (operation.status !== 'in-progress' || operation.agentOperationId) {
+    return false;
+  }
+  if ((agent && operation.recoveredAt === undefined) || operation.kind === 'self-update') {
+    return false;
+  }
+  // Controller-proxied rollbacks wait for their agent's components to register.
+  return (
+    operation.kind !== 'rollback' || (isNativeRollback(operation) && operation.agent === undefined)
+  );
+}
+
 /** Reconcile Docker-mutating operations only after registry and watcher startup. */
 export async function recoverInProgressOperationsOnStartup({
   agent = false,
 }: {
   agent?: boolean;
 } = {}): Promise<InProgressRecoveryResult> {
-  const inProgress = updateOperationStore.listActiveOperations({ startup: true }).filter(
-    (operation) =>
-      operation.status === 'in-progress' &&
-      !operation.agentOperationId &&
-      (!agent || operation.recoveredAt !== undefined) &&
-      operation.kind !== 'self-update' &&
-      // Controller-proxied rollbacks wait for their agent's components to register.
-      (operation.kind !== 'rollback' ||
-        (operation.rollbackRecovery !== undefined && operation.agent === undefined)),
-  );
+  const inProgress = updateOperationStore
+    .listActiveOperations({ startup: true })
+    .filter((operation) => shouldRecoverOnStartup(operation, agent));
   return recoverInProgressOperations(inProgress, agent);
 }
 
@@ -232,16 +242,12 @@ export async function recoverAgentNativeRollbacks(
   agentName: string,
   dockerWatchers: ReadonlySet<string>,
 ): Promise<void> {
-  const operations = updateOperationStore
-    .listAgentOperations(agentName)
-    .filter(
-      (operation) =>
-        operation.kind === 'rollback' &&
-        operation.rollbackRecovery !== undefined &&
-        operation.status === 'in-progress' &&
-        operation.watcher !== undefined &&
-        dockerWatchers.has(operation.watcher),
-    );
+  const operations = updateOperationStore.listAgentOperations(agentName).filter((operation) => {
+    if (!isNativeRollback(operation) || operation.status !== 'in-progress') {
+      return false;
+    }
+    return operation.watcher !== undefined && dockerWatchers.has(operation.watcher);
+  });
   await recoverInProgressOperations(operations, false);
 }
 

@@ -383,7 +383,7 @@ export function getUpdateOperationActiveTtlMs(): number {
  * first because it is also the row-identity WHERE-clause parameter; the
  * UPDATE statement slices it off before appending it back at the end.
  */
-const UPDATE_OPERATION_COLUMNS = [
+const CONTAINER_IDENTITY_COLUMNS = [
   'id',
   'container_identity_key',
   'container_id',
@@ -392,6 +392,9 @@ const UPDATE_OPERATION_COLUMNS = [
   'old_container_id',
   'old_name',
   'temp_name',
+] as const;
+
+const OPERATION_DISPATCH_COLUMNS = [
   'status',
   'phase',
   'kind',
@@ -402,6 +405,9 @@ const UPDATE_OPERATION_COLUMNS = [
   'agent',
   'agent_operation_id',
   'watcher',
+] as const;
+
+const OPERATION_RESULT_COLUMNS = [
   'from_version',
   'to_version',
   'target_image',
@@ -412,6 +418,9 @@ const UPDATE_OPERATION_COLUMNS = [
   'blocking_operation_id',
   'cancel_requested',
   'old_container_was_running',
+] as const;
+
+const OPERATION_RECOVERY_COLUMNS = [
   'old_container_stopped',
   'replacement_never_started',
   'helper_lifecycle_owner',
@@ -423,6 +432,13 @@ const UPDATE_OPERATION_COLUMNS = [
   'container_snapshot',
   'portainer_recovery',
   'rollback_recovery',
+] as const;
+
+const UPDATE_OPERATION_COLUMNS = [
+  ...CONTAINER_IDENTITY_COLUMNS,
+  ...OPERATION_DISPATCH_COLUMNS,
+  ...OPERATION_RESULT_COLUMNS,
+  ...OPERATION_RECOVERY_COLUMNS,
 ] as const;
 
 type UpdateOperationColumn = (typeof UPDATE_OPERATION_COLUMNS)[number];
@@ -1099,16 +1115,19 @@ function maybePruneOperationsForRetention(): void {
   }
 }
 
+const PRE_DOCKER_RECOVERY_PHASES = new Set(['pulling', 'scanning', 'sbom-generating']);
+
 function isAgentDockerRecoveryCandidate(operation: ActiveUpdateOperation): boolean {
-  return (
-    operation.kind !== 'self-update' &&
-    (operation.kind !== 'rollback' || operation.rollbackRecovery !== undefined) &&
-    operation.status === 'in-progress' &&
-    operation.phase !== 'pulling' &&
-    operation.phase !== 'scanning' &&
-    operation.phase !== 'sbom-generating' &&
-    (operation.phase !== 'prepare' || Boolean(operation.oldName && operation.tempName))
-  );
+  if (operation.status !== 'in-progress' || operation.kind === 'self-update') {
+    return false;
+  }
+  if (operation.kind === 'rollback' && operation.rollbackRecovery === undefined) {
+    return false;
+  }
+  if (PRE_DOCKER_RECOVERY_PHASES.has(operation.phase)) {
+    return false;
+  }
+  return operation.phase !== 'prepare' || Boolean(operation.oldName && operation.tempName);
 }
 
 function reconcileAgentOperationsOnStartup(database: Database): void {
@@ -1616,6 +1635,34 @@ function emitBatchCompletion(
   });
 }
 
+function completeBatchIfFinished(batchId: string, completedAt: string): void {
+  // Stryker disable ArrayDeclaration: unreachable, see the c8 note below
+  // c8 ignore next: db is always set when a persisted batch ID is available
+  /* c8 ignore next */
+  const remainingActive = db
+    ? db
+        .prepare(UPDATE_OPERATION_SELECT_BY_BATCH_SQL)
+        .all(batchId)
+        .map(rowToOperation)
+        .filter((operation) => isActiveOperationStatus(operation.status))
+    : [];
+  // Stryker restore ArrayDeclaration
+
+  if (remainingActive.length !== 0) {
+    return;
+  }
+  // Use the in-memory registry to reconstruct full batch membership.
+  const memberIds = batchMemberRegistry.get(batchId);
+  if (!memberIds) {
+    return;
+  }
+  batchMemberRegistry.delete(batchId);
+  const incomplete = incompleteRehydratedBatchIds.delete(batchId);
+  if (!incomplete) {
+    emitBatchCompletion(batchId, memberIds, completedAt);
+  }
+}
+
 export function markOperationTerminal(
   id: string,
   patch: TerminalUpdateOperationPatch,
@@ -1661,37 +1708,8 @@ export function markOperationTerminal(
     auditBuildRecreateResult(updated);
   }
 
-  // After writing terminal state, check if this was the last active operation in the batch.
   if (preBatchId) {
-    // Check remaining active ops in batch (active ops still have batchId set).
-    // Stryker disable ArrayDeclaration: unreachable, see the c8 note below
-    // c8 ignore next: db is always set when preBatchId is truthy
-    /* c8 ignore next */
-    const remainingActive = db
-      ? db
-          .prepare(UPDATE_OPERATION_SELECT_BY_BATCH_SQL)
-          .all(preBatchId)
-          .map(rowToOperation)
-          .filter((operation) => isActiveOperationStatus(operation.status))
-      : [];
-    // Stryker restore ArrayDeclaration
-
-    if (remainingActive.length === 0) {
-      // All operations in this batch have reached a terminal state.
-      // Use the in-memory registry to reconstruct full batch membership.
-      const memberIds = batchMemberRegistry.get(preBatchId);
-      // A registered batch always holds at least the operation that registered it.
-      if (memberIds) {
-        batchMemberRegistry.delete(preBatchId);
-        const incomplete = incompleteRehydratedBatchIds.delete(preBatchId);
-
-        if (incomplete) {
-          return updated;
-        }
-
-        emitBatchCompletion(preBatchId, memberIds, completedAt);
-      }
-    }
+    completeBatchIfFinished(preBatchId, completedAt);
   }
 
   return updated;

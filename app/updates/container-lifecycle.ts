@@ -48,37 +48,46 @@ async function resolveTarget(
   }
 }
 
+type LifecycleLogger = { info: (message: string) => void; warn: (message: string) => void };
+
+async function checkLifecycleNamespace(
+  dockerApi: LifecycleDockerApi,
+  target: string | SharedNamespaceContainerSpec,
+  method: 'stop' | 'restart',
+  log: LifecycleLogger,
+): Promise<SharerRecord | undefined> {
+  let record: SharerRecord | undefined;
+  const refusal = await getDrydockPidNamespaceRefusal(dockerApi, target, log, {
+    stops: method === 'stop' ? 'owner' : 'namespace-sharers',
+    onChecked: (sharers) => {
+      record = sharers;
+    },
+  });
+  if (refusal) {
+    throw refusal;
+  }
+  return record;
+}
+
+function runningSharerNames(record: SharerRecord | undefined): string[] {
+  return [...(record?.sharers.values() ?? [])]
+    .filter((sharer) => sharer.State?.Running === true)
+    .map(({ Name }) => Name.replace(/^\//, ''));
+}
+
 export async function runContainerLifecycleAction(
   trigger: Docker,
   dockerApi: LifecycleDockerApi,
   container: LifecycleTarget,
   method: 'stop' | 'restart',
-  log: { info: (message: string) => void; warn: (message: string) => void },
+  log: LifecycleLogger,
 ): Promise<{ handle: Handle; details?: string }> {
-  const check = async (target: string | SharedNamespaceContainerSpec) => {
-    let record: SharerRecord | undefined;
-    const refusal = await getDrydockPidNamespaceRefusal(dockerApi, target, log, {
-      stops: method === 'stop' ? 'owner' : 'namespace-sharers',
-      onChecked: (sharers) => {
-        record = sharers;
-      },
-    });
-    if (refusal) {
-      throw refusal;
-    }
-    return record;
-  };
-
   const keysFor = (name: string) => buildContainerLockKey({ watcher: container.watcher, name });
   const ownerKey = keysFor(container.name);
-  const runningNames = (record: SharerRecord | undefined) =>
-    [...(record?.sharers.values() ?? [])]
-      .filter((sharer) => sharer.State?.Running === true)
-      .map(({ Name }) => Name.replace(/^\//, ''));
   const sharerKeys = new Set<string>();
   if (method === 'restart') {
-    const record = await check(container.name);
-    for (const name of runningNames(record)) {
+    const record = await checkLifecycleNamespace(dockerApi, container.name, method, log);
+    for (const name of runningSharerNames(record)) {
       sharerKeys.add(keysFor(name));
     }
   }
@@ -89,8 +98,13 @@ export async function runContainerLifecycleAction(
       id,
       spec,
     } = await resolveTarget(dockerApi, trigger, container, method);
-    const record = await check({ ...spec, Id: id, Name: spec.Name ?? container.name });
-    const names = runningNames(record);
+    const record = await checkLifecycleNamespace(
+      dockerApi,
+      { ...spec, Id: id, Name: spec.Name ?? container.name },
+      method,
+      log,
+    );
+    const names = runningSharerNames(record);
     if (method === 'stop') {
       await dockerContainer.stop(...containerStopArgs(spec));
       return {

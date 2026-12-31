@@ -475,6 +475,132 @@ async function endFailedRollback(
   announce('failed', message);
 }
 
+async function restoreHealthRollbackBackup(
+  context: RollbackContext,
+  {
+    currentContainer,
+    currentContainerSpec,
+    backupImage,
+    expectedImageId,
+    onStop,
+  }: {
+    currentContainer: NonNullable<Awaited<ReturnType<TriggerInstanceLike['getCurrentContainer']>>>;
+    currentContainerSpec: Awaited<ReturnType<TriggerInstanceLike['inspectContainer']>>;
+    backupImage: string;
+    expectedImageId?: string;
+    onStop: () => void;
+  },
+): Promise<void> {
+  const { containerName, containerRef, dockerApi, log, triggerInstance, wasRunning } = context;
+  const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
+    currentContainer,
+    currentContainerSpec,
+    containerRef,
+    log,
+    { dockerApi, image: backupImage, expectedImageId, onStop },
+  );
+  // A liveness failure can leave the target dead. The backup should still start.
+  const specToRestore = (
+    wasRunning
+      ? {
+          ...(currentContainerSpec as UnknownRecord),
+          State: {
+            ...asUnknownRecord((currentContainerSpec as UnknownRecord).State),
+            Running: true,
+          },
+        }
+      : currentContainerSpec
+  ) as UnknownRecord;
+  await triggerInstance.recreateContainer(
+    dockerApi,
+    specToRestore,
+    backupImage,
+    containerRef,
+    log,
+    undefined,
+    rollbackRuntimeConfig,
+  );
+  if (wasRunning) {
+    await assertRestoredContainerRunning(context, containerName);
+  }
+}
+
+function skipRecreatedRollbackTarget(context: RollbackContext): DeferredRollback | undefined {
+  const putOff = putOffForRecreate(context);
+  if (putOff) {
+    return putOff;
+  }
+  context.log.info(
+    `Auto-rollback of container ${context.containerName} skipped: it has been recreated since it was monitored`,
+  );
+  // Nothing is left to watch, and an active monitor holds back autoheal.
+  context.endMonitor();
+  return undefined;
+}
+
+function canRollbackNativeContainer(
+  trigger: TriggerInstanceLike,
+  spec: unknown,
+): trigger is TriggerInstanceLike & Required<Pick<TriggerInstanceLike, 'rollbackNativeContainer'>> {
+  return (
+    trigger.type === 'docker' &&
+    Boolean(trigger.rollbackNativeContainer) &&
+    (spec as { HostConfig?: { AutoRemove?: boolean } }).HostConfig?.AutoRemove !== true
+  );
+}
+
+async function prepareHealthRollbackImage(
+  context: RollbackContext,
+  latestBackup: ReturnType<typeof backupStore.getBackupsForContainer>[number],
+) {
+  const {
+    backupImageDigest,
+    dockerApi,
+    monitoredContainer,
+    failedImageId,
+    triggerInstance,
+    containerRef,
+    log,
+  } = context;
+  // A record written before backup-time digest capture carries no
+  // imageDigest of its own; the pre-update running image's digest (captured
+  // before the health-checked update replaced it) is a trustworthy stand-in
+  // because it is the exact image that was backed up. Route through the same
+  // resolveRollbackImageReference the manual rollback API uses (DR-43) so
+  // this fallback and the required-policy refusal it enforces both apply
+  // here (DR-59), instead of pinning to whatever it finds unconditionally.
+  const backupForResolution =
+    backupImageDigest && !latestBackup.imageDigest
+      ? { ...latestBackup, imageDigest: backupImageDigest }
+      : latestBackup;
+  const expectedImageId = backupForResolution.imageDigest
+    ? undefined
+    : await requirePreviousRollbackImage(
+        dockerApi,
+        buildRollbackImageReference(backupForResolution),
+        monitoredContainer.image.id,
+        failedImageId,
+      );
+  const backupImage = await resolveRollbackImageReference(
+    triggerInstance,
+    dockerApi,
+    { ...containerRef, image: { ...containerRef.image, id: failedImageId } },
+    backupForResolution,
+    log,
+  );
+
+  log.info(`Auto-rollback: resolving backup image ${backupImage}`);
+  // Actually pull it, and pull it first. Neither recreate path fetches the
+  // image for itself, so a backup that is no longer on the host used to fail
+  // at create: on the Docker path after stopAndRemoveContainer had already
+  // taken the running container away, and on the compose path after the
+  // runtime refresh removed it and then "restored" the failing image the
+  // rollback exists to undo. Pulling ahead of every destructive step turns
+  // that into a refusal that leaves the container running (DR-110).
+  await triggerInstance.pullRollbackImage(dockerApi, backupImage, containerRef, log);
+  return { backupImage, expectedImageId };
+}
+
 /**
  * Returns when the rollback was put off: the container was recreated and the
  * monitor followed it, it is being recreated, or a container this one joins was down or had restarted
@@ -490,7 +616,6 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     wasRunning,
     containerName,
     backupImageTag,
-    backupImageDigest,
     backupScope,
     mode,
     failedImageId,
@@ -540,43 +665,10 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
 
     const latestBackup = backups[0];
     restoredVersion = latestBackup.imageTag;
-    // A record written before backup-time digest capture carries no
-    // imageDigest of its own; the pre-update running image's digest (captured
-    // before the health-checked update replaced it) is a trustworthy stand-in
-    // because it is the exact image that was backed up. Route through the same
-    // resolveRollbackImageReference the manual rollback API uses (DR-43) so
-    // this fallback and the required-policy refusal it enforces both apply
-    // here (DR-59), instead of pinning to whatever it finds unconditionally.
-    const backupForResolution =
-      backupImageDigest && !latestBackup.imageDigest
-        ? { ...latestBackup, imageDigest: backupImageDigest }
-        : latestBackup;
-    const expectedImageId = backupForResolution.imageDigest
-      ? undefined
-      : await requirePreviousRollbackImage(
-          dockerApi,
-          buildRollbackImageReference(backupForResolution),
-          monitoredContainer.image.id,
-          failedImageId,
-        );
-    const backupImage = await resolveRollbackImageReference(
-      triggerInstance,
-      dockerApi,
-      { ...containerRef, image: { ...containerRef.image, id: failedImageId } },
-      backupForResolution,
-      log,
+    const { backupImage, expectedImageId } = await prepareHealthRollbackImage(
+      context,
+      latestBackup,
     );
-
-    log.info(`Auto-rollback: resolving backup image ${backupImage}`);
-    // Actually pull it, and pull it first. Neither recreate path fetches the
-    // image for itself, so a backup that is no longer on the host used to fail
-    // at create: on the Docker path after stopAndRemoveContainer had already
-    // taken the running container away, and on the compose path after the
-    // runtime refresh removed it and then "restored" the failing image the
-    // rollback exists to undo. Pulling ahead of every destructive step turns
-    // that into a refusal that leaves the container running (DR-110).
-    await triggerInstance.pullRollbackImage(dockerApi, backupImage, containerRef, log);
-
     // A recreate begun during the pull can have removed the container by now.
     const putOffAfterPull = putOffForRecreate(context);
     if (putOffAfterPull) {
@@ -592,19 +684,9 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
     }
 
     const currentContainerSpec = await triggerInstance.inspectContainer(currentContainer, log);
-    // A dependency's update can recreate this container while the rollback waits
-    // for the lock. The lookup then finds the replacement, which never failed.
+    // The container we found may already be a replacement that never failed.
     if ((currentContainerSpec as { Id: string }).Id !== containerRef.id) {
-      const putOff = putOffForRecreate(context);
-      if (putOff) {
-        return putOff;
-      }
-      log.info(
-        `Auto-rollback of container ${containerName} skipped: it has been recreated since it was monitored`,
-      );
-      // Nothing is left to watch, and an active monitor holds back autoheal.
-      context.endMonitor();
-      return;
+      return skipRecreatedRollbackTarget(context);
     }
     const refusal = await getDrydockPidNamespaceRefusal(dockerApi, containerName, log);
     if (refusal) {
@@ -634,12 +716,7 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
       openOperation?.();
       stopStarted = true;
     };
-    if (
-      triggerInstance.type === 'docker' &&
-      triggerInstance.rollbackNativeContainer &&
-      (currentContainerSpec as { HostConfig?: { AutoRemove?: boolean } }).HostConfig?.AutoRemove !==
-        true
-    ) {
+    if (canRollbackNativeContainer(triggerInstance, currentContainerSpec)) {
       operationId = await triggerInstance.rollbackNativeContainer(
         currentContainer,
         currentContainerSpec,
@@ -661,37 +738,13 @@ async function runRollback(context: RollbackContext): Promise<DeferredRollback |
         operationId ??= startRollbackOperation(containerRef, operation);
         return operationId;
       };
-      const rollbackRuntimeConfig = await triggerInstance.stopAndRemoveContainer(
+      await restoreHealthRollbackBackup(context, {
         currentContainer,
         currentContainerSpec,
-        containerRef,
-        log,
-        { dockerApi, image: backupImage, expectedImageId, onStop },
-      );
-      // A liveness failure can leave the target dead. The backup should still start.
-      const specToRestore = (
-        wasRunning
-          ? {
-              ...(currentContainerSpec as UnknownRecord),
-              State: {
-                ...asUnknownRecord((currentContainerSpec as UnknownRecord).State),
-                Running: true,
-              },
-            }
-          : currentContainerSpec
-      ) as UnknownRecord;
-      await triggerInstance.recreateContainer(
-        dockerApi,
-        specToRestore,
         backupImage,
-        containerRef,
-        log,
-        undefined,
-        rollbackRuntimeConfig,
-      );
-      if (wasRunning) {
-        await assertRestoredContainerRunning(context, containerName);
-      }
+        expectedImageId,
+        onStop,
+      });
     }
     const sharerFailures = await triggerInstance.recreateSharedNamespaceDependents?.(
       dockerApi,
