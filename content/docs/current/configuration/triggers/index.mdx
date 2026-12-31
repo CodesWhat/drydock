@@ -580,7 +580,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.error.message` | Error message (when an error occurred) | `401 Unauthorized` |
 | `currentTag` | Current image tag (top-level shortcut for `container.image.tag.value`) | `1.24.0` |
 | `suggestedTag` | Suggested new tag from the registry (top-level shortcut for `container.result.tag`) | `1.25.0` |
-| `digestVersionNote` | Version change in parentheses for digest updates when both labels contain distinct versions, otherwise empty | ` (2.8.0 → 2.9.1)` |
+| `digestVersionNote` | A leading space followed by the version change in parentheses for digest updates when both labels contain distinct versions, otherwise empty | `(2.8.0 → 2.9.1)` |
 | `isDigestUpdate` | Whether this update is digest-only rather than a tag change | `false` |
 | `updateKindLabel` | `base image update` for a locally built image whose upstream base has a newer tag, otherwise the update kind (`tag` or `digest`) | `base image update` |
 | `updateKindNote` | Extra note the default body appends for a base image update, empty otherwise | `(base image of a locally built image, notification only)` |
