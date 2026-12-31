@@ -17,10 +17,11 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_PASSWORD` | ⚪ | Password (if basic auth is enabled) | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_TOKEN` | ⚪ | Bearer token (if bearer auth is enabled) | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_USER` | ⚪ | User (if basic auth is enabled) | | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_HEADERS` | ⚪ | Custom headers for requests to the ntfy server. Available starting in v1.11 | JSON object with string values, e.g. `{"X-Client-Id":"drydock"}` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITY` | ⚪ | The Ntfy message priority | Integer between `0` and `5` [see here](https://docs.ntfy.sh/publish/#message-priority) | |
-| `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITIES_{event}` | ⚪ | Per-event priority override. Falls back to `PRIORITY` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD`; value is an integer between `0` and `5` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITIES_{event}` | ⚪ | Per-event priority override. Falls back to `PRIORITY` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `CONTAINERRESOURCETHRESHOLD`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD`; value is an integer between `0` and `5` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_TOPIC` | ⚪ | The Ntfy topic name | | |
-| `DD_NOTIFICATION_NTFY_{trigger_name}_TOPICS_{event}` | ⚪ | Per-event topic override. Falls back to `TOPIC` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_TOPICS_{event}` | ⚪ | Per-event topic override. Falls back to `TOPIC` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `CONTAINERRESOURCETHRESHOLD`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_ACTION` | ⚪ | Action button type for slot `n` (`0`-`2`, up to 3 actions) | `view`, `http` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_LABEL` | ⚪ | Action button label for slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_ACTIONS_{n}_URL` | ⚪ | Action button URL for slot `n`. Supports the same `${...}` template variables as `SIMPLETITLE`/`SIMPLEBODY` | | |
@@ -38,6 +39,17 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 <Callout type="warn">Set `URL` to the final address of the ntfy server root. A send fails if the server redirects it with 301, 302 or 303 (for example an `http://` to `https://` redirect), or if the response isn't an ntfy message with an `id`.</Callout>
 
 ## Examples
+
+### Send custom headers
+
+Use `AUTH_HEADERS` when a proxy in front of ntfy expects additional request headers. Pass a JSON object as a single value.
+
+```yaml
+environment:
+  DD_NOTIFICATION_NTFY_PRIVATE_AUTH_HEADERS: '{"X-Client-Id":"drydock","X-Client-Secret":"example-value"}'
+```
+
+Header values are hidden in Drydock's configuration views and logs. Use the usual secret-file configuration for credentials. Header names must be unique regardless of letter case. Drydock manages `Authorization`, `Content-Type`, `Host`, and other HTTP framing headers. A redirect to another scheme, host, or port is rejected when custom headers are set.
 
 ### Configure the trigger to publish to the official public ntfy service
 
