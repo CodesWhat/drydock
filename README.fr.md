@@ -126,7 +126,7 @@ Le [guide de démarrage rapide](https://getdrydock.com/docs/quickstart) couvre a
 | **v1.8** | Stable | Stockage SQLite, file d'approbation, `drydock.yml`, politiques de groupe, clés API, connexion à deux facteurs |
 | **v1.9** | Stable | Comptes utilisateur et rôles, alertes d'état, heures calmes, outils de migration depuis WUD et Watchtower, davantage de fournisseurs |
 | **v1.10** | Version candidate | [Construction d’images](https://github.com/CodesWhat/drydock/discussions/1460), navigateur de volumes, graphe réseau, surveillance des GPU, [dépendances entre hôtes](https://github.com/CodesWhat/drydock/discussions/219), [tags Compose dans les fichiers env](https://github.com/CodesWhat/drydock/discussions/1831), [filtres de recherche de conteneurs](https://github.com/CodesWhat/drydock/discussions/1502) |
-| **v1.11** | En développement | [Mise à jour une version majeure à la fois](https://github.com/CodesWhat/drydock/issues/1496), vérifications de santé de Compose et récupération après un retour en arrière |
+| **v1.11** | En développement | [Mise à jour une version majeure à la fois](https://github.com/CodesWhat/drydock/issues/1496), vérifications de santé de Compose et récupération après un retour en arrière. Recherches enregistrées, alertes de processeur et de mémoire, délais distincts pour les correctifs et les versions mineures et majeures |
 | **v2.0+** | Prévu | Watchers Swarm et Kubernetes, terminal web, LDAP/AD |
 
 Cette feuille de route couvre l'année à venir, jusqu'en octobre 2027. Toutes les versions figurent dans [`CHANGELOG.md`](CHANGELOG.md) et sur la [page des versions](https://github.com/CodesWhat/drydock/releases).
