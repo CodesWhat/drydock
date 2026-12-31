@@ -10,10 +10,14 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Added
 
+- Set `DD_SERVER_UI_INSTANCENAME` to distinguish Drydock installations in browser tabs. The name is visible on the sign-in page.
+- Drydock recognizes public images on `docker.gitea.com` without configuration. An explicit registry for that host takes precedence.
+- Set `DD_NOTIFICATION_TELEGRAM_{trigger_name}_DISABLELINKPREVIEW=true` to keep links in Telegram messages without generating preview cards.
 - Set `dd.tag.stops=major` to upgrade one major version at a time without maintaining a list of stops ([#1496](https://github.com/CodesWhat/drydock/issues/1496)).
 
 ### Changed
 
+- The changelog opens on the latest release line. Older versions have their own pages, and existing links still open the matching entry with JavaScript enabled.
 - Docker Compose updates wait for a new container with a healthcheck to become healthy. If it doesn't, the old container and the Compose file change are restored. The wait is the rollback window, 5 minutes by default and at least 120 seconds.
 
 ### Fixed

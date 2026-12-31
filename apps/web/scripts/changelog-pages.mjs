@@ -39,6 +39,17 @@ function preserveHeadingIds(node, body, group, edits) {
   }
 }
 
+function blockWithHeadingIds(node, body, block, group) {
+  const edits = [];
+  preserveHeadingIds(node, body, group, edits);
+  let withIds = block;
+  for (const { offset, text } of edits.reverse()) {
+    const split = offset - node.position.start.offset;
+    withIds = withIds.slice(0, split) + text + withIds.slice(split);
+  }
+  return withIds;
+}
+
 function renderPage(title, description, blocks, definitions) {
   return [
     `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\n---`,
@@ -94,14 +105,7 @@ export async function generateChangelogPages(markdown, versionSlug) {
             }
           }
 
-          const edits = [];
-          preserveHeadingIds(node, body, group, edits);
-          let withIds = block;
-          for (const { offset, text } of edits.reverse()) {
-            const split = offset - start.offset;
-            withIds = withIds.slice(0, split) + text + withIds.slice(split);
-          }
-          group.blocks.push(withIds);
+          group.blocks.push(blockWithHeadingIds(node, body, block, group));
         }
       },
     ],
