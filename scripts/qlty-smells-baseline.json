@@ -1,7 +1,7 @@
 {
-  "total": 397,
+  "total": 396,
   "categories": {
-    "qlty:function-complexity": 224,
+    "qlty:function-complexity": 223,
     "qlty:boolean-logic": 91,
     "qlty:similar-code": 36,
     "qlty:function-parameters": 25,
