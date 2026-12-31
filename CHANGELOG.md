@@ -18,6 +18,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Agents now clean up old scanner containers and input volumes left behind after a crash. Running workers and mounted volumes stay in place.
 - Docker rollback recovery recognizes a backup container created just before Drydock exited and restores the previous container without touching unrelated containers.
 - Rolling back a running auto-remove container handles Docker removing it before the wait begins and works through proxies that block the wait endpoint.
 - When a backup fails to run and Drydock restores the previous container, the rollback API returns a conflict with an explanation.

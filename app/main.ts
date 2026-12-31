@@ -113,6 +113,9 @@ if (commandExitCode !== null) {
 
     // Start Agent Server
     await agentServer.init();
+
+    // Agents can also leave scanner workers and volumes on their Docker engine.
+    void reapStaleScanInputs({ onceMoreWhenAged: true });
   } else {
     // Init Agent Manager (Controller mode)
     await agentManager.init();
