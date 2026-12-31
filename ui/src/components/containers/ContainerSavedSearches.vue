@@ -33,8 +33,10 @@ const { open, style, toggle, close } = useHeaderPopover('.container-saved-search
 });
 const { savedSearches, saveSearch, deleteSearch } = useContainerSavedSearches();
 
-function submit() {
-  const result = saveSearch(name.value, props.readSearch());
+async function submit() {
+  const submittedName = name.value;
+  const result = await saveSearch(submittedName, props.readSearch());
+  if (name.value !== submittedName) return;
   if (result === 'saved') {
     name.value = '';
     error.value = '';
@@ -49,10 +51,10 @@ function apply(filters: DeepReadonly<ContainerSearchFilters>) {
 }
 
 async function remove(name: string) {
-  deleteSearch(name);
+  await deleteSearch(name);
   error.value = '';
   await nextTick();
-  (input.value ?? trigger.value?.$el)?.focus();
+  if (open.value) (input.value ?? trigger.value?.$el)?.focus();
 }
 </script>
 

@@ -1770,6 +1770,7 @@ describe('ContainersView', () => {
     await search.trigger('click');
     await wrapper.get('[data-test="container-search-name"]').setValue('Media updates');
     await wrapper.get('form:has([data-test="container-search-name"])').trigger('submit');
+    await flushPromises();
     expect(JSON.parse(localStorage.getItem('dd-containers-saved-searches-v1')!)[0].name).toBe(
       'Media updates',
     );

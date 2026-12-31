@@ -1,5 +1,10 @@
+import { flushPromises } from '@vue/test-utils';
+import { effectScope } from 'vue';
 import ContainerSavedSearches from '@/components/containers/ContainerSavedSearches.vue';
-import type { ContainerSearchFilters } from '@/composables/useContainerSavedSearches';
+import {
+  type ContainerSearchFilters,
+  useContainerSavedSearches,
+} from '@/composables/useContainerSavedSearches';
 import { mountWithPlugins } from '../../helpers/mount';
 
 const key = 'dd-containers-saved-searches-v1';
@@ -33,6 +38,7 @@ const open = (wrapper: Wrapper) =>
 const submit = async (wrapper: Wrapper, name: string) => {
   await wrapper.get('[data-test="container-search-name"]').setValue(name);
   await wrapper.get('form').trigger('submit.prevent');
+  await flushPromises();
 };
 
 describe('ContainerSavedSearches', () => {
@@ -64,6 +70,7 @@ describe('ContainerSavedSearches', () => {
     await wrapper.get('[aria-label="Delete saved search: Media updates"]').trigger('click');
     expect(wrapper.find('[data-test="apply-container-search"]').exists()).toBe(false);
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual([]);
+    await flushPromises();
     expect(document.activeElement).toBe(
       wrapper.get('[data-test="saved-container-searches"]').element,
     );
@@ -122,6 +129,7 @@ describe('ContainerSavedSearches', () => {
     wrapper = mountSearches();
     await open(wrapper);
     await wrapper.get('[data-test="delete-container-search"]').trigger('click');
+    await flushPromises();
     expect(document.activeElement).toBe(wrapper.get('[data-test="container-search-name"]').element);
   });
 
@@ -130,8 +138,132 @@ describe('ContainerSavedSearches', () => {
     await open(wrapper);
     await wrapper.get('input').trigger('keydown', { key: 'Escape' });
     expect(wrapper.find('section').exists()).toBe(false);
+    await flushPromises();
     expect(document.activeElement).toBe(
       wrapper.get('[data-test="saved-container-searches"]').element,
     );
+  });
+});
+
+function openTab() {
+  const scope = effectScope();
+  return { scope, store: scope.run(useContainerSavedSearches)! };
+}
+
+function notifyStorage(storageKey: string | null, storageArea: Storage = localStorage) {
+  window.dispatchEvent(Object.assign(new Event('storage'), { key: storageKey, storageArea }));
+}
+
+describe('cross-tab saved searches', () => {
+  let first: ReturnType<typeof openTab>;
+  let second: ReturnType<typeof openTab>;
+  const lockDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+
+  function setLocks(value: unknown) {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value });
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    setLocks(undefined);
+    first = openTab();
+    second = openTab();
+  });
+
+  afterEach(() => {
+    first.scope.stop();
+    second.scope.stop();
+    vi.restoreAllMocks();
+    if (lockDescriptor) Object.defineProperty(navigator, 'locks', lockDescriptor);
+    else Reflect.deleteProperty(navigator, 'locks');
+    localStorage.clear();
+  });
+
+  it('uses current storage for stale duplicate, add and delete operations without Web Locks', async () => {
+    await first.store.saveSearch('First', filters);
+    expect(second.store.savedSearches.value).toHaveLength(0);
+    expect(await second.store.saveSearch(' first ', filters)).toBe('duplicate');
+    await second.store.saveSearch('Second', filters);
+    await first.store.deleteSearch('First');
+    await second.store.saveSearch('Third', filters);
+    await first.store.deleteSearch('Already gone');
+    expect(first.store.savedSearches.value.map(({ name }) => name)).toEqual(['Second', 'Third']);
+    expect(JSON.parse(localStorage.getItem(key)!).map(({ name }) => name)).toEqual([
+      'Second',
+      'Third',
+    ]);
+  });
+
+  it('serializes overlapping tab edits through a shared lock', async () => {
+    let ready!: () => void;
+    let queue = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const request = vi.fn((_name, edit) => {
+      const result = queue.then(edit);
+      queue = result.then(() => undefined);
+      return result;
+    });
+    setLocks({ request });
+    const save = first.store.saveSearch('First', filters);
+    const duplicate = second.store.saveSearch('FIRST', filters);
+    const add = second.store.saveSearch('Second', filters);
+    const remove = first.store.deleteSearch('First');
+    expect(localStorage.getItem(key)).toBeNull();
+    ready();
+    expect(await Promise.all([save, duplicate, add, remove])).toEqual([
+      'saved',
+      'duplicate',
+      'saved',
+      undefined,
+    ]);
+    expect(request.mock.calls.map(([name]) => name)).toEqual([key, key, key, key]);
+    expect(first.store.savedSearches.value.map(({ name }) => name)).toEqual(['Second']);
+  });
+
+  it('updates on storage changes without echo, ignoring other keys and removing its listener at disposal', async () => {
+    const writes = vi.spyOn(localStorage, 'setItem');
+    await first.store.saveSearch('First', filters);
+    notifyStorage('unrelated');
+    notifyStorage(key, sessionStorage);
+    expect(second.store.savedSearches.value).toHaveLength(0);
+    notifyStorage(key);
+    expect(second.store.savedSearches.value.map(({ name }) => name)).toEqual(['First']);
+    expect(writes).toHaveBeenCalledTimes(1);
+    second.scope.stop();
+    localStorage.clear();
+    notifyStorage(null);
+    expect(first.store.savedSearches.value).toHaveLength(0);
+    expect(second.store.savedSearches.value).toHaveLength(1);
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the latest storage when a lock request is denied', async () => {
+    await first.store.saveSearch('First', filters);
+    setLocks({ request: vi.fn().mockRejectedValue(new Error('Denied')) });
+    await second.store.saveSearch('Second', filters);
+    expect(second.store.savedSearches.value.map(({ name }) => name)).toEqual(['First', 'Second']);
+  });
+
+  it('keeps local edits usable while storage reads or writes fail', async () => {
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('Quota');
+    });
+    await first.store.saveSearch('First', filters);
+    await first.store.saveSearch('Second', filters);
+    expect(first.store.savedSearches.value.map(({ name }) => name)).toEqual(['First', 'Second']);
+    vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => {
+      throw new Error('Unavailable');
+    });
+    await first.store.deleteSearch('Second');
+    await first.store.saveSearch('Third', filters);
+    expect(first.store.savedSearches.value.map(({ name }) => name)).toEqual(['First', 'Third']);
+    writes.mockRestore();
+    await first.store.saveSearch('Fourth', filters);
+    expect(JSON.parse(localStorage.getItem(key)!).map(({ name }) => name)).toEqual([
+      'First',
+      'Third',
+      'Fourth',
+    ]);
   });
 });

@@ -1,9 +1,8 @@
-import { readonly } from 'vue';
+import { onScopeDispose, readonly, ref } from 'vue';
 import { FLEET_TAG_TYPES, type FleetPreferences } from '../preferences/schema';
 import { getBasePath } from '../utils/base-path';
 import { formatLabelFilter, parseLabelFilter } from '../utils/label-filter';
 import type { useContainerFilters } from './useContainerFilters';
-import { useStorageRef } from './useStorageRef';
 
 export const MAX_SEARCH_NAME_LENGTH = 80;
 
@@ -121,23 +120,97 @@ function isSavedSearchList(value: unknown): value is ContainerSavedSearch[] {
   return new Set(value.map(({ name }) => normalizeName(name))).size === value.length;
 }
 
+function parseSearches(raw: string | null): ContainerSavedSearch[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]');
+    return isSavedSearchList(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+type StorageSnapshot = string | null | undefined;
+
+class SavedSearchStorage {
+  readonly entries = ref<ContainerSavedSearch[]>([]);
+  private unsavedBase: StorageSnapshot;
+
+  constructor(private readonly key: string) {}
+
+  refresh(): StorageSnapshot {
+    try {
+      const raw = localStorage.getItem(this.key);
+      if (raw !== this.unsavedBase) {
+        this.entries.value = parseSearches(raw);
+        this.unsavedBase = undefined;
+      }
+      return raw;
+    } catch {
+      return undefined;
+    }
+  }
+
+  persist(searches: ContainerSavedSearch[], base: StorageSnapshot) {
+    this.entries.value = searches;
+    try {
+      localStorage.setItem(this.key, JSON.stringify(searches));
+      this.unsavedBase = undefined;
+    } catch {
+      // Keep changes usable in this tab if storage is blocked or full.
+      if (base !== undefined) this.unsavedBase = base;
+    }
+  }
+
+  subscribe(): void {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== this.key) return;
+      if (event.storageArea === localStorage) this.refresh();
+    };
+    this.refresh();
+    window.addEventListener('storage', onStorage);
+    onScopeDispose(() => window.removeEventListener('storage', onStorage));
+  }
+}
+
+async function withSearchLock<T>(key: string, edit: () => T): Promise<T> {
+  try {
+    if (navigator.locks) return await navigator.locks.request(key, edit);
+  } catch {
+    // Web Locks can be unavailable in embedded or insecure contexts.
+  }
+  return edit();
+}
+
 export function useContainerSavedSearches() {
   const key = `dd-containers-saved-searches-v1${getBasePath()}`;
-  const savedSearches = useStorageRef<ContainerSavedSearch[]>(key, [], isSavedSearchList);
+  const storage = new SavedSearchStorage(key);
+  storage.subscribe();
 
-  function saveSearch(name: string, filters: ContainerSearchFilters) {
+  function mutate<T>(callback: (base: StorageSnapshot) => T): Promise<T> {
+    return withSearchLock(key, () => callback(storage.refresh()));
+  }
+
+  async function saveSearch(name: string, filters: ContainerSearchFilters) {
     const trimmedName = name.trim();
     if (!isSearchName(trimmedName)) return 'invalid';
-    if (savedSearches.value.some((search) => normalizeName(search.name) === normalizeName(name))) {
-      return 'duplicate';
-    }
-    savedSearches.value = [...savedSearches.value, { name: trimmedName, filters }];
-    return 'saved';
+    return mutate((base) => {
+      if (
+        storage.entries.value.some((search) => normalizeName(search.name) === normalizeName(name))
+      ) {
+        return 'duplicate';
+      }
+      storage.persist([...storage.entries.value, { name: trimmedName, filters }], base);
+      return 'saved';
+    });
   }
 
   function deleteSearch(name: string) {
-    savedSearches.value = savedSearches.value.filter((search) => search.name !== name);
+    return mutate((base) => {
+      const current = storage.entries.value;
+      const next = current.filter((search) => search.name !== name);
+      if (next.length !== current.length) storage.persist(next, base);
+    });
   }
 
-  return { savedSearches: readonly(savedSearches), saveSearch, deleteSearch };
+  return { savedSearches: readonly(storage.entries), saveSearch, deleteSearch };
 }
