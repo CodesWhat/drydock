@@ -13,11 +13,8 @@ import {
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  rewriteChangelogLinksForVersion,
-  rewriteDocsFileForVersion,
-  rewriteDocsLinksForVersion,
-} from "./docs-link-rewriter.mjs";
+import { generateChangelogPages } from "./changelog-pages.mjs";
+import { rewriteDocsFileForVersion } from "./docs-link-rewriter.mjs";
 import { versions } from "./docs-versions.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -31,53 +28,11 @@ const tmpDir = join(webRoot, "content", "docs.tmp");
 // site that doesn't have a root CHANGELOG.md can still use this script.
 const changelogPath = process.env.DD_CHANGELOG_PATH ?? join(repoRoot, "CHANGELOG.md");
 
-// Strip HTML comments (<!-- ... -->) before emitting MDX. They are valid in the
-// GitHub-rendered CHANGELOG (used for maintainer-only notes) but MDX v3 rejects
-// them ("use {/* */}"), which fails the fumadocs/Turbopack build. They are not
-// published-docs content, so drop them, then collapse the blank-line gap left
-// behind so the generated MDX stays tidy.
-//
-// An index scan is used instead of a `/<!--[\s\S]*?-->/g` replace on purpose: a
-// single-pass regex replace can leave a residual "<!--" when comment spans abut,
-// which CodeQL flags as incomplete sanitization (js/incomplete-multi-character-
-// sanitization). This walks each complete span out of the string and leaves any
-// unterminated trailing "<!--" as-is.
-function stripHtmlComments(text) {
-  let result = "";
-  let cursor = 0;
-  for (let open = text.indexOf("<!--"); open !== -1; open = text.indexOf("<!--", cursor)) {
-    const close = text.indexOf("-->", open + 4);
-    if (close === -1) {
-      break;
-    }
-    result += text.slice(cursor, open);
-    cursor = close + 3;
-  }
-  return result + text.slice(cursor);
-}
-
-// Generate changelog MDX from CHANGELOG.md (single source of truth).
-// The root file is plain markdown — just prepend frontmatter and strip the
-// top-level heading (the frontmatter title replaces it).
-// changelogMdx is null when the file is absent (sibling-site portability).
-let changelogMdx = null;
-
-if (existsSync(changelogPath)) {
-  const changelogMd = readFileSync(changelogPath, "utf8");
-
-  const frontmatter = `---
-title: "Changelog"
-description: "All notable changes to this project will be documented in this file."
----`;
-
-  const body = stripHtmlComments(changelogMd.replace(/^# Changelog\n/, "")).replace(
-    /\n{3,}/g,
-    "\n\n",
-  );
-
-  changelogMdx = `${frontmatter}\n${body}`;
-  console.log("Generated changelog MDX from CHANGELOG.md");
-} else {
+// Changelog pages are generated from the root file for the active docs version.
+const changelogPages = existsSync(changelogPath)
+  ? await generateChangelogPages(readFileSync(changelogPath, "utf8"), versions[0].slug)
+  : null;
+if (changelogPages === null) {
   console.warn(`No CHANGELOG.md at ${changelogPath}; skipping changelog generation`);
 }
 
@@ -130,18 +85,13 @@ for (const ver of versions) {
   console.log(`Synced ${ver.source} -> ${dest} (root folder: ${ver.title})`);
 }
 
-// Write changelog into the active version's slug in the build target.
-// This keeps the generated file out of the source tree entirely.
-if (changelogMdx !== null) {
+// Only the active docs version gets generated changelog pages.
+if (changelogPages !== null) {
   const changelogDir = join(tmpDir, versions[0].slug, "changelog");
   mkdirSync(changelogDir, { recursive: true });
-  writeFileSync(
-    join(changelogDir, "index.mdx"),
-    rewriteDocsLinksForVersion(
-      rewriteChangelogLinksForVersion(changelogMdx, versions[0].slug),
-      versions[0].slug,
-    ),
-  );
+  for (const [filename, content] of changelogPages) {
+    writeFileSync(join(changelogDir, filename), content);
+  }
 }
 
 // Write top-level meta.json listing version folders
