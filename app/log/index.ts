@@ -53,19 +53,19 @@ function createMainLogStream() {
   });
 }
 
-function createUndatedJsonLogStream(target: Writable) {
-  return new Writable({
-    write(chunk, _encoding, callback) {
-      // Strip only the console copy. The buffer still receives the original Pino record.
-      const { time: _timestamp, ...entry } = JSON.parse(chunk.toString());
-      target.write(`${JSON.stringify(entry)}\n`, callback);
+function createUndatedJsonLogStream(target: Writable): pino.DestinationStream {
+  return {
+    write(line) {
+      // Queue directly on the console stream so its exit marker waits for every record.
+      const { time: _timestamp, ...entry } = JSON.parse(line);
+      target.write(`${JSON.stringify(entry)}\n`);
     },
-  });
+  };
 }
 
 function createLogStreams() {
   const level = getLogLevel();
-  const streams: { stream: Writable; level: string }[] = [{ stream: createMainLogStream(), level }];
+  const streams: pino.StreamEntry<string>[] = [{ stream: createMainLogStream(), level }];
   if (getLogBufferEnabled()) {
     streams.push({ stream: bufferStream, level });
   }

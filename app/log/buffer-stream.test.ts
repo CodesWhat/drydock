@@ -1,4 +1,6 @@
+import { Writable } from 'node:stream';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { exitAfterLog } from '../util/exit-after-log.js';
 
 const { mockGetLogLevel, mockGetLogFormat, mockGetLogBufferEnabled, mockGetLogTimestampsEnabled } =
   vi.hoisted(() => ({
@@ -128,5 +130,42 @@ describe('Logger bufferStream integration', () => {
     expect(JSON.parse(line!)).not.toHaveProperty('time');
     const entry = await findBufferedEntry(getEntries, (item) => item.msg === marker);
     expect(entry.timestamp).toBeGreaterThanOrEqual(startedAt);
+  });
+
+  test('drains every timestamp-free JSON startup diagnostic before exiting', async () => {
+    mockGetLogTimestampsEnabled.mockReturnValue(false);
+    const { logger } = await createLoggerAndBuffer();
+    const marker = 'timestamp-free startup diagnostic';
+    const expected = [`${marker} 1`, `${marker} 2`, `${marker} 3`];
+    const completed: string[] = [];
+    const delayedStdout = new Writable({
+      write(chunk, _encoding, callback) {
+        setImmediate(() => {
+          completed.push(chunk.toString());
+          callback();
+        });
+      },
+    });
+    const originalWrite = process.stdout.write;
+    const stdout = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation((chunk: string | Uint8Array, callback?: (err?: Error) => void) => {
+        const text = chunk.toString();
+        if (text === '' || text.includes(marker)) return delayedStdout.write(chunk, callback);
+        return originalWrite.call(process.stdout, chunk, callback);
+      });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      expect(completed.slice(0, -1).map((line) => JSON.parse(line).msg)).toEqual(expected);
+      expect(completed.at(-1)).toBe('');
+      return undefined as never;
+    });
+    try {
+      for (const message of expected) logger.fatal(message);
+      await exitAfterLog(1);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    } finally {
+      exit.mockRestore();
+      stdout.mockRestore();
+    }
   });
 });
