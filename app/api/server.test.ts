@@ -5,6 +5,7 @@ vi.mock('../configuration', () => ({
     cors: {},
     enabled: true,
     feature: { delete: true },
+    ui: { enabled: true, instancename: 'Home Lab' },
     tls: {},
   })),
   getWebhookConfiguration: vi.fn(() => ({
@@ -115,6 +116,7 @@ describe('Server Router', () => {
         cors: {},
         enabled: true,
         feature: { delete: true },
+        ui: { enabled: true, instancename: 'Home Lab' },
         tls: {},
         webhook: { enabled: false },
       },

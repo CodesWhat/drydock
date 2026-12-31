@@ -666,6 +666,19 @@ test('getServerConfiguration should allow disabling the UI router', async () => 
   delete configuration.ddEnvVars.DD_SERVER_UI_ENABLED;
 });
 
+test.each([
+  [' Home Lab ', 'Home Lab'],
+  ['  ', undefined],
+  ['', undefined],
+])('getServerConfiguration normalizes the UI instance name %j', (name, expected) => {
+  configuration.ddEnvVars.DD_SERVER_UI_INSTANCENAME = name;
+  try {
+    expect(configuration.getServerConfiguration().ui.instancename).toBe(expected);
+  } finally {
+    delete configuration.ddEnvVars.DD_SERVER_UI_INSTANCENAME;
+  }
+});
+
 test('getServerConfiguration should allow tuning compression', async () => {
   configuration.ddEnvVars.DD_SERVER_COMPRESSION_ENABLED = 'false';
   configuration.ddEnvVars.DD_SERVER_COMPRESSION_THRESHOLD = '2048';

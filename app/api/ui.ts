@@ -14,7 +14,7 @@ const SERVICE_WORKER_CACHE_CONTROL = 'no-cache';
 
 const FONT_CSS_PATTERN = /^\/fonts\/.+\.css$/;
 
-function escapeHtmlAttribute(value: string): string {
+function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
@@ -23,11 +23,23 @@ function escapeHtmlAttribute(value: string): string {
  * publish the base path to the SPA through a meta tag (inline scripts are
  * blocked by the CSP, a meta tag is not).
  */
-export function rewriteIndexHtml(html: string, basePath: string): string {
+function rewriteIndexBasePath(html: string, basePath: string): string {
   const prefixed = html.replace(/\b(href|src)="\/(?!\/)/g, `$1="${basePath}/`);
   return prefixed.replace(
     '<head>',
-    `<head>\n    <meta name="dd-base-path" content="${escapeHtmlAttribute(basePath)}">`,
+    `<head>\n    <meta name="dd-base-path" content="${escapeHtml(basePath)}">`,
+  );
+}
+
+export function rewriteIndexHtml(html: string, basePath: string, instanceName?: string): string {
+  const shell = basePath ? rewriteIndexBasePath(html, basePath) : html;
+  if (!instanceName) {
+    return shell;
+  }
+  return shell.replace(
+    /<title>([^<]*)<\/title>/i,
+    (_match, title: string) =>
+      `<title data-dd-base-title="${title.replace(/"/g, '&quot;')}">${title} · ${escapeHtml(instanceName)}</title>`,
   );
 }
 
@@ -63,9 +75,12 @@ export function rewriteFontCss(css: string, basePath: string): string {
   return css.replace(/url\(\/(?!\/)/g, `url(${basePath}/`);
 }
 
-function resolveRewriter(requestPath: string, basePath: string) {
+function resolveRewriter(requestPath: string, basePath: string, instanceName?: string) {
   if (requestPath === '/index.html') {
-    return (content: string) => rewriteIndexHtml(content, basePath);
+    return (content: string) => rewriteIndexHtml(content, basePath, instanceName);
+  }
+  if (!basePath) {
+    return undefined;
   }
   if (requestPath === '/registerSW.js') {
     return (content: string) => rewriteRegisterServiceWorker(content, basePath);
@@ -80,17 +95,17 @@ function resolveRewriter(requestPath: string, basePath: string) {
 }
 
 /**
- * When served under a sub-path, the few static files that carry root-absolute
- * URLs are rewritten once and answered from memory. Everything else is served
+ * Rewrite the shell title and the few static files with root-absolute URLs
+ * when configured, and answer from memory. Everything else is served
  * untouched by express.static (the hashed bundles resolve their own chunks at
  * runtime from the base path meta tag).
  */
-function createBasePathRewriter(uiDirectory: string, basePath: string) {
+function createUiRewriter(uiDirectory: string, basePath: string, instanceName?: string) {
   const cache = new Map<string, string>();
 
   /** Returns the rewritten body for a UI file, or undefined when the file is not rewritten. */
   return function rewrittenBody(requestPath: string): string | undefined {
-    const rewrite = resolveRewriter(requestPath, basePath);
+    const rewrite = resolveRewriter(requestPath, basePath, instanceName);
     if (!rewrite) {
       return undefined;
     }
@@ -117,8 +132,11 @@ function createBasePathRewriter(uiDirectory: string, basePath: string) {
  */
 export function init() {
   const uiDirectory = path.resolve(resolveUiDirectory());
-  const basePath = (getServerConfiguration().basepath as string) || '';
-  const rewrittenBody = basePath ? createBasePathRewriter(uiDirectory, basePath) : undefined;
+  const configuration = getServerConfiguration();
+  const basePath = (configuration.basepath as string) || '';
+  const instanceName = configuration.ui?.instancename as string | undefined;
+  const rewrittenBody =
+    basePath || instanceName ? createUiRewriter(uiDirectory, basePath, instanceName) : undefined;
   const router = express.Router();
   const uiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,

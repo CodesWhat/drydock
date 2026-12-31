@@ -1037,6 +1037,7 @@ export function getServerConfiguration() {
     ui: joi
       .object({
         enabled: joi.boolean().default(true),
+        instancename: joi.string().trim().empty(''),
       })
       .default({}),
     feature: joi

@@ -15,6 +15,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_SERVER_NAME` | ⚪ | Server name used in notifications to identify this instance (useful in multi-server setups with agents) | Any string | `os.hostname()` |
 | `DD_SERVER_ENABLED` | ⚪ | If REST API must be exposed | `true`, `false` | `true` |
 | `DD_SERVER_UI_ENABLED` | ⚪ | Serve the web UI (set to `false` for headless/API-only mode). When disabled, UI paths answer with a JSON 404 body instead of Express's default HTML 404; `/api/*`, `/health`, and `/metrics` are unaffected. | `true`, `false` | `true` |
+| `DD_SERVER_UI_INSTANCENAME` | ⚪ | Append a public instance name to the browser tab title, for example `drydock · Home Lab`. In `drydock.yml`, use `server.ui.instancename`. Unset or blank keeps the default title. | String | |
 | `DD_SERVER_PORT` | ⚪ | Http listener port | from `0` to `65535` | `3000` |
 | `DD_SERVER_BASEPATH` | ⚪ | Serve the UI and API under a sub-path of the host (e.g. behind a reverse proxy at `/drydock`). See [Serving under a sub-path](#serving-under-a-sub-path). | Path made of letters, digits, `.`, `_`, `~`, `-` and `/` (e.g. `/drydock`); `/` or empty means the root | empty (served at `/`) |
 | `DD_SERVER_TRUSTPROXY` | ⚪ | Trust X-Forwarded-For headers when behind a reverse proxy | `true`, `false`, or hop count (`1`, `2`, etc.) | `false` |
