@@ -31,6 +31,7 @@ import {
   getTriggerConfigurations,
   getWatcherConfigurations,
 } from '../configuration/index.js';
+import { getRegistryAuthority } from '../registries/providers/shared/registryAuthority.js';
 import type Registry from '../registries/Registry.js';
 import { runOutsideAuditActor } from '../store/audit-actor.js';
 import type Trigger from '../triggers/providers/Trigger.js';
@@ -681,6 +682,8 @@ function providerHasCredentialedInstance(
   return Object.values(providerConfig).some(isCredentialedInstance);
 }
 
+const PUBLIC_GITEA_URL = 'https://docker.gitea.com';
+
 const DEFAULT_REGISTRIES: ProviderConfigurationsByProvider = {
   alicr: { public: '' },
   codeberg: { public: '' },
@@ -691,6 +694,7 @@ const DEFAULT_REGISTRIES: ProviderConfigurationsByProvider = {
   gar: { public: '' },
   gcr: { public: '' },
   ghcr: { public: '' },
+  gitea: { public: { url: PUBLIC_GITEA_URL } },
   hub: { public: '' },
   ibmcr: { public: '' },
   linode: { public: '' },
@@ -702,14 +706,25 @@ const DEFAULT_REGISTRIES: ProviderConfigurationsByProvider = {
   trueforge: { public: '' },
 };
 
+function hasConfiguredPublicGiteaRegistry(
+  configuredRegistries: ProviderConfigurationsByProvider | null | undefined,
+): boolean {
+  const authority = getRegistryAuthority(PUBLIC_GITEA_URL);
+  return Object.values(configuredRegistries ?? {}).some((provider) =>
+    Object.values(toNamedConfigurationMap(provider)).some(
+      (instance) =>
+        isObjectRecord(instance) &&
+        typeof instance.url === 'string' &&
+        getRegistryAuthority(instance.url) === authority,
+    ),
+  );
+}
+
 /**
- * The registry provider configurations `registerRegistries` would register
- * (every default anonymous-public seed, merged with whatever the operator
- * configured, with a provider's anonymous default dropped once a credentialed
- * instance is configured for it) — pulled out of `registerRegistries` for
- * the same reason `buildWatcherProviderConfigurations` is pulled out of
- * `registerWatchers`: roadmap 7.1 slice 6's reload reconciliation needs the
- * desired registry state without registering anything.
+ * Merge registry defaults and operator configuration for startup and reload.
+ * Credentialed instances replace anonymous defaults for dedicated providers.
+ * Gitea has a hosted default and supports self-hosted instances at other URLs,
+ * so only an explicit instance for the hosted endpoint replaces its default.
  */
 function buildRegistryProviderConfigurations(): ProviderConfigurationsByProvider {
   const configuredRegistries = getRegistryConfigurations() as
@@ -727,21 +742,20 @@ function buildRegistryProviderConfigurations(): ProviderConfigurationsByProvider
     const configuredProviderConfiguration = toNamedConfigurationMap(
       (configuredRegistries as Record<string, unknown>)?.[provider],
     );
-    // Skip the anonymous 'public' default when the user has configured at
-    // least one credentialed instance for this provider. The credentialed
-    // instance(s) will handle all traffic; keeping the public seed would
-    // create a second, anonymous instance that can win the routing race and
-    // send authenticated users through the anonymous tier (→ 429s).
     let defaultProviderConfiguration = rawDefaultProviderConfiguration;
+    const isGitea = provider === 'gitea';
     if (
       'public' in rawDefaultProviderConfiguration &&
-      providerHasCredentialedInstance(provider, configuredRegistries)
+      (isGitea
+        ? hasConfiguredPublicGiteaRegistry(configuredRegistries)
+        : providerHasCredentialedInstance(provider, configuredRegistries))
     ) {
       const { public: _dropped, ...rest } = rawDefaultProviderConfiguration;
       defaultProviderConfiguration = rest;
-      log.info(
-        `Skipping anonymous '${provider}.public' default because credentialed instance(s) are configured`,
-      );
+      const reason = isGitea
+        ? 'an instance is configured for docker.gitea.com'
+        : 'credentialed instance(s) are configured';
+      log.info(`Skipping anonymous '${provider}.public' default because ${reason}`);
     }
     mergedRegistries[provider] = mergeProviderConfigurations(
       defaultProviderConfiguration,

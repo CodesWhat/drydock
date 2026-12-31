@@ -6,6 +6,7 @@ import Trigger, { type BatchRuntimeContext, type TriggerConfiguration } from '..
 interface TelegramConfiguration extends TriggerConfiguration {
   bottoken: string;
   chatid: string;
+  disablelinkpreview?: boolean;
   messageformat: 'Markdown' | 'HTML';
 }
 
@@ -46,6 +47,7 @@ class Telegram extends Trigger<TelegramConfiguration> {
     return this.joi.object().keys({
       bottoken: this.joi.string().required(),
       chatid: this.joi.string().required(),
+      disablelinkpreview: this.joi.boolean(),
       disabletitle: this.joi.boolean().default(false),
       messageformat: this.joi.string().valid('Markdown', 'HTML').insensitive().default('Markdown'),
     });
@@ -110,6 +112,9 @@ class Telegram extends Trigger<TelegramConfiguration> {
         chat_id: this.configuration.chatid,
         text,
         parse_mode: this.getParseMode(),
+        ...(this.configuration.disablelinkpreview
+          ? { link_preview_options: { is_disabled: true } }
+          : {}),
       },
       { timeout: getOutboundHttpTimeoutMs(), beforeRedirect: rejectBodyDroppingRedirect },
     );

@@ -369,6 +369,7 @@ test('registerRegistries should register all registries', async () => {
     'gar.public',
     'gcr.public',
     'ghcr.public',
+    'gitea.public',
     'hub.private',
     'ibmcr.public',
     'linode.public',
@@ -393,6 +394,7 @@ test('registerRegistries should register all anonymous registries by default', a
     'gar.public',
     'gcr.public',
     'ghcr.public',
+    'gitea.public',
     'hub.public',
     'ibmcr.public',
     'linode.public',
@@ -403,6 +405,58 @@ test('registerRegistries should register all anonymous registries by default', a
     'scaleway.public',
     'trueforge.public',
   ]);
+});
+
+test('registerRegistries binds public Gitea to the hosted registry without credentials', async () => {
+  registries = {
+    gitea: {
+      private: { url: 'https://gitea.example.com', login: 'user', password: 'secret' },
+    },
+  };
+
+  await registry.testable_registerRegistries();
+
+  const state = registry.getState().registry;
+  const image = { registry: { url: 'docker.gitea.com' } } as Parameters<
+    (typeof state)[string]['match']
+  >[0];
+  expect(state['gitea.public'].match(image)).toBe(true);
+  expect(state['gitea.public'].normalizeImage(image).registry.url).toBe(
+    'https://docker.gitea.com/v2',
+  );
+  expect(registry.isCredentialedInstance(state['gitea.public'].configuration)).toBe(false);
+  expect(state['gitea.private'].match(image)).toBe(false);
+  expect(state['gitea.private'].configuration).toMatchObject({
+    url: 'https://gitea.example.com',
+    login: 'user',
+    password: 'secret',
+  });
+});
+
+test.each([
+  ['gitea', { url: 'https://DOCKER.GITEA.COM:443/', login: 'user', password: 'secret' }],
+  ['custom', { url: 'https://docker.gitea.com' }],
+])(
+  'registerRegistries preserves an explicit %s instance for the hosted Gitea registry',
+  async (provider, configuration) => {
+    registries = { [provider]: { hosted: configuration } };
+
+    await registry.testable_registerRegistries();
+
+    const state = registry.getState().registry;
+    expect(state[`${provider}.hosted`]).toBeDefined();
+    expect(state['gitea.public']).toBeUndefined();
+  },
+);
+
+test('registerRegistries keeps both Gitea endpoints when the configured port differs', async () => {
+  registries = { gitea: { custom: { url: 'https://docker.gitea.com:8443' } } };
+
+  await registry.testable_registerRegistries();
+
+  const state = registry.getState().registry;
+  expect(state['gitea.custom']).toBeDefined();
+  expect(state['gitea.public']).toBeDefined();
 });
 
 test('registerRegistries should tolerate non-object configuration payloads', async () => {
@@ -1186,6 +1240,7 @@ test('init should register all components', async () => {
     'gar.public',
     'gcr.public',
     'ghcr.public',
+    'gitea.public',
     'hub.private',
     'ibmcr.public',
     'linode.public',
