@@ -580,6 +580,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `container.error.message` | Error message (when an error occurred) | `401 Unauthorized` |
 | `currentTag` | Current image tag (top-level shortcut for `container.image.tag.value`) | `1.24.0` |
 | `suggestedTag` | Suggested new tag from the registry (top-level shortcut for `container.result.tag`) | `1.25.0` |
+| `digestVersionNote` | Version change in parentheses for digest updates when both labels contain distinct versions, otherwise empty | ` (2.8.0 → 2.9.1)` |
 | `isDigestUpdate` | Whether this update is digest-only rather than a tag change | `false` |
 | `updateKindLabel` | `base image update` for a locally built image whose upstream base has a newer tag, otherwise the update kind (`tag` or `digest`) | `base image update` |
 | `updateKindNote` | Extra note the default body appends for a base image update, empty otherwise | `(base image of a locally built image, notification only)` |
@@ -619,7 +620,7 @@ Inside `${...}` you can use:
 
 **Allowed string methods:** `substring`, `slice`, `toLowerCase`, `toUpperCase`, `trim`, `trimStart`, `trimEnd`, `replace`, `split`, `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `includes`, `charAt`, `padStart`, `padEnd`, `repeat`, `toString`.
 
-**Floating tags:** an update on a tag like `latest` is a digest update, so `container.updateKind.localValue` and `container.updateKind.remoteValue` are digests. When the image sets the OCI version label, print the application versions instead:
+**Floating tags:** an update on a tag like `latest` is a digest update, so `container.updateKind.localValue` and `container.updateKind.remoteValue` are digests. Default messages include both OCI versions when they differ, including compound versions such as `5.1.4_v2.0.11`. To use the labels directly in a custom message:
 
 ```text
 ${container.name}: ${container.image.softwareVersion} → ${container.result.softwareVersion}

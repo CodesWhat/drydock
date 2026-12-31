@@ -524,7 +524,7 @@ const DEFAULT_SIMPLE_TITLE_DIGEST_EXPRESSION =
 const DEFAULT_SIMPLE_TITLE_UPDATE_EXPRESSION =
   'container.notificationAgentPrefix + "New " + updateKindLabel + " found for container " + container.name + container.notificationWatcherSuffix';
 const DEFAULT_SIMPLE_BODY_DIGEST_EXPRESSION =
-  'container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running tag " + currentTag + " has a newer image available"';
+  'container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running tag " + currentTag + " has a newer image available" + digestVersionNote';
 const DEFAULT_SIMPLE_BODY_UPDATE_EXPRESSION =
   'container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running with " + container.updateKind.kind + " " + container.updateKind.localValue + " can be updated to " + container.updateKind.kind + " " + container.updateKind.remoteValue + updateKindNote';
 const DEFAULT_SIMPLE_BODY_RESULT_LINK_EXPRESSION =

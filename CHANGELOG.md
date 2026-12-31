@@ -17,6 +17,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Changed
 
+- Digest update notifications show the installed and available software versions when both images supply distinct version labels. Custom message templates keep their existing format.
 - The changelog opens on the latest release line. Older versions have their own pages, and existing links still open the matching entry with JavaScript enabled.
 - Docker Compose updates wait for a new container with a healthcheck to become healthy. If it doesn't, the old container and the Compose file change are restored. The wait is the rollback window, 5 minutes by default and at least 120 seconds.
 

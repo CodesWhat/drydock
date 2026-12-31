@@ -3705,6 +3705,31 @@ const softwareVersionContainer = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   }) as any;
 
+test('default digest notices retain both parts of compound image versions', () => {
+  const { simplebody: _simplebody, ...withoutBody } = configurationValid;
+  trigger.configuration = trigger.validateConfiguration(withoutBody);
+  const container = softwareVersionContainer({
+    image: { tag: { value: 'latest' }, softwareVersion: '5.1.4_v2.0.11' },
+    result: { softwareVersion: '5.1.4_v2.0.12', link: 'https://example.org' },
+  });
+  expect(trigger.renderSimpleBody(container)).toBe(
+    'Container grafana running tag latest has a newer image available (5.1.4_v2.0.11 → 5.1.4_v2.0.12)\nhttps://example.org',
+  );
+  expect(trigger.renderBatchBody([container])).toContain('(5.1.4_v2.0.11 → 5.1.4_v2.0.12)');
+});
+
+test.each([undefined, '', '2.8.0', 'build notes', '2.9.1\nmore', '1'.repeat(129)])(
+  'default digest notices omit unchanged, missing or non-version labels (%s)',
+  (softwareVersion) => {
+    const { simplebody: _simplebody, ...withoutBody } = configurationValid;
+    trigger.configuration = trigger.validateConfiguration(withoutBody);
+    const container = softwareVersionContainer({ result: { softwareVersion } });
+    expect(trigger.renderSimpleBody(container)).toBe(
+      'Container grafana running tag latest has a newer image available',
+    );
+  },
+);
+
 test('renderSimpleBody should expose image and result softwareVersion on a digest update', () => {
   trigger.configuration.simplebody =
     '${container.displayName}: ${container.image.softwareVersion} → ${container.result.softwareVersion}';
