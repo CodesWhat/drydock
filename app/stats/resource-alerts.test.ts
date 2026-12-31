@@ -53,6 +53,8 @@ describe('container resource alerts', () => {
   test('requires opt-in and accepts CPU above one core while bounding the memory threshold', () => {
     const { container, emit, evaluate, getContainer } = harness({ 'dd.alert.for': '0' });
     evaluate(0, sample(100, 155));
+    container.labels = { 'dd.alert.cpu': '9'.repeat(400), 'dd.alert.for': '0' };
+    evaluate(5_000, sample(100, 155));
     container.labels = { 'dd.alert.cpu': 'NaN', 'dd.alert.memory': '100.1', 'dd.alert.for': '0' };
     evaluate(10_000, sample(100, 155));
     expect(getContainer).not.toHaveBeenCalled();

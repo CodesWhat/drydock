@@ -2,6 +2,7 @@ const {
   mockRouter,
   mockGetContainers,
   mockGetContainersRaw,
+  mockGetContainer,
   mockRegistryState,
   mockAggregator,
   mockHandlers,
@@ -9,6 +10,7 @@ const {
   mockRouter: { use: vi.fn(), get: vi.fn() },
   mockGetContainers: vi.fn(() => []),
   mockGetContainersRaw: vi.fn(() => []),
+  mockGetContainer: vi.fn(),
   mockRegistryState: vi.fn(() => ({ watcher: {} })),
   mockAggregator: { start: vi.fn(), stop: vi.fn(), getCurrent: vi.fn(), subscribe: vi.fn() },
   mockHandlers: {
@@ -26,6 +28,7 @@ vi.mock('nocache', () => ({ default: vi.fn(() => 'nocache-middleware') }));
 vi.mock('../store/container.js', () => ({
   getContainers: mockGetContainers,
   getContainersRaw: mockGetContainersRaw,
+  getContainer: mockGetContainer,
 }));
 
 vi.mock('../registry/index.js', () => ({
@@ -41,6 +44,7 @@ vi.mock('./container/stats.js', () => ({
 }));
 
 import { createContainerStatsAggregator } from '../stats/aggregator.js';
+import { calculateContainerStatsSnapshot } from '../stats/calculation.js';
 import { createSummaryStatsHandlers } from './container/stats.js';
 import { getRouteScope } from './route-scopes.js';
 import * as statsRouter from './stats.js';
@@ -99,6 +103,23 @@ describe('Stats Router', () => {
     expect(mockGetContainers).not.toHaveBeenCalled();
     args?.getWatchers();
     expect(mockRegistryState).toHaveBeenCalled();
+  });
+
+  test('checks the current store record only after a labelled container reaches its limit', () => {
+    statsRouter.init();
+    const args = vi.mocked(createContainerStatsAggregator).mock.calls[0][0];
+    const target = {
+      id: 'c1',
+      name: 'web',
+      watcher: 'local',
+      status: 'running' as const,
+      labels: { 'dd.alert.memory': '80', 'dd.alert.for': '0' },
+    };
+    const raw = { memory_stats: { usage: 85, limit: 100 } };
+    const snapshot = calculateContainerStatsSnapshot(target.id, raw, undefined, 0);
+    mockGetContainer.mockReturnValueOnce(undefined);
+    args.resourceAlerts!.evaluate([target], new Map([[target.id, { raw, snapshot }]]), 0, 10000);
+    expect(mockGetContainer).toHaveBeenCalledExactlyOnceWith('c1');
   });
 
   test('getWatchers falls back to empty object when registry state has no watcher field', () => {
