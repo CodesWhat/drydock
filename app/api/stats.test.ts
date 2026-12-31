@@ -1,14 +1,14 @@
 const {
   mockRouter,
   mockGetContainers,
-  mockGetContainersForStats,
+  mockGetContainersRaw,
   mockRegistryState,
   mockAggregator,
   mockHandlers,
 } = vi.hoisted(() => ({
   mockRouter: { use: vi.fn(), get: vi.fn() },
   mockGetContainers: vi.fn(() => []),
-  mockGetContainersForStats: vi.fn(() => []),
+  mockGetContainersRaw: vi.fn(() => []),
   mockRegistryState: vi.fn(() => ({ watcher: {} })),
   mockAggregator: { start: vi.fn(), stop: vi.fn(), getCurrent: vi.fn(), subscribe: vi.fn() },
   mockHandlers: {
@@ -25,7 +25,7 @@ vi.mock('nocache', () => ({ default: vi.fn(() => 'nocache-middleware') }));
 
 vi.mock('../store/container.js', () => ({
   getContainers: mockGetContainers,
-  getContainersForStats: mockGetContainersForStats,
+  getContainersRaw: mockGetContainersRaw,
 }));
 
 vi.mock('../registry/index.js', () => ({
@@ -88,10 +88,14 @@ describe('Stats Router', () => {
     expect(createContainerStatsAggregator).toHaveBeenCalledWith({
       getContainers: expect.any(Function),
       getWatchers: expect.any(Function),
+      resourceAlerts: expect.objectContaining({
+        evaluate: expect.any(Function),
+        clear: expect.any(Function),
+      }),
     });
     const args = vi.mocked(createContainerStatsAggregator).mock.calls[0]?.[0];
     args?.getContainers();
-    expect(mockGetContainersForStats).toHaveBeenCalled();
+    expect(mockGetContainersRaw).toHaveBeenCalled();
     expect(mockGetContainers).not.toHaveBeenCalled();
     args?.getWatchers();
     expect(mockRegistryState).toHaveBeenCalled();

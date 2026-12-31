@@ -125,27 +125,7 @@ function getRuntimeContextString(
   const value = runtimeContext[field];
   return typeof value === 'string' ? value : undefined;
 }
-type NotificationRuleId =
-  | 'update-available'
-  | 'update-applied'
-  | 'update-failed'
-  | 'security-alert'
-  | 'agent-disconnect'
-  | 'agent-reconnect'
-  | 'container-unhealthy'
-  | 'container-stopped'
-  | 'container-exited'
-  | 'container-oom-killed'
-  | 'container-restart-loop'
-  | 'auth-abuse'
-  | 'gpu-threshold'
-  | 'agent-version-mismatch'
-  | 'maturity-cleared'
-  | 'update-pending-approval'
-  | 'autoheal-gave-up'
-  | 'container-rolled-back';
-
-const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
+const NOTIFICATION_RULE_NAMES = [
   'update-available',
   'update-applied',
   'update-failed',
@@ -158,13 +138,16 @@ const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>([
   'container-oom-killed',
   'container-restart-loop',
   'auth-abuse',
+  'container-resource-threshold',
   'gpu-threshold',
   'agent-version-mismatch',
   'maturity-cleared',
   'update-pending-approval',
   'autoheal-gave-up',
   'container-rolled-back',
-]);
+] as const;
+type NotificationRuleId = (typeof NOTIFICATION_RULE_NAMES)[number];
+const NOTIFICATION_RULE_IDS = new Set<NotificationRuleId>(NOTIFICATION_RULE_NAMES);
 
 /**
  * The rules dispatched through `dispatchContainerForEvent` where an unattended install is
@@ -274,6 +257,40 @@ interface AuthAbuseNotificationEvent {
   lockoutSeconds: number;
 }
 
+interface ResourceNotificationEvent
+  extends Pick<
+    event.ContainerResourceThresholdEventPayload,
+    'state' | 'metric' | 'value' | 'limit' | 'forSeconds'
+  > {
+  kind: 'container-resource-threshold';
+  title: string;
+  summary: string;
+}
+
+function resourceNotification({
+  state,
+  metric,
+  value,
+  limit,
+  forSeconds,
+}: Omit<ResourceNotificationEvent, 'kind' | 'title' | 'summary'>): ResourceNotificationEvent {
+  const label = metric === 'cpu' ? 'CPU' : 'Memory';
+  const recovered = state === 'recovered';
+  const duration = forSeconds > 0 ? ` for ${forSeconds} seconds` : '';
+  return {
+    kind: 'container-resource-threshold',
+    state,
+    metric,
+    value,
+    limit,
+    forSeconds,
+    title: recovered ? `${label} usage back to normal` : `High ${label} usage`,
+    summary: recovered
+      ? `${label} usage is back below ${limit}% at ${value}%.`
+      : `${label} usage is ${value}%, at or above ${limit}%${duration}.`,
+  };
+}
+
 interface GpuThresholdNotificationEvent {
   kind: 'gpu-threshold';
   state: 'firing' | 'recovered';
@@ -343,6 +360,7 @@ type TriggerNotificationEvent =
   | ContainerUnhealthyNotificationEvent
   | ContainerStateNotificationEvent
   | AuthAbuseNotificationEvent
+  | ResourceNotificationEvent
   | GpuThresholdNotificationEvent
   | AgentVersionMismatchNotificationEvent
   | MaturityGateClearedNotificationEvent
@@ -562,7 +580,13 @@ const CONTAINER_ROLLED_BACK_SIMPLE_TITLE_TEMPLATE = `${buildLiteralTemplateExpre
 const CONTAINER_ROLLED_BACK_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('container.notificationAgentPrefix')}${buildLiteralTemplateExpression('container.name')} failed its health check after updating to ${buildLiteralTemplateExpression('event.toVersion')} and ${buildLiteralTemplateExpression('event.failed ? "the rollback did not complete: " + event.reason : "was rolled back to " + event.fromVersion')}`;
 const AUTH_ABUSE_SIMPLE_TITLE_TEMPLATE = `Repeated failed logins${buildLiteralTemplateExpression('event.source ? " from " + event.source : ""')}`;
 const AUTH_ABUSE_SIMPLE_BODY_TEMPLATE = `${buildLiteralTemplateExpression('event.source ? "Source " + event.source : "Account " + event.username')} was locked out after ${buildLiteralTemplateExpression('event.failedAttempts')} failed login attempts in ${buildLiteralTemplateExpression('event.windowSeconds')} seconds. The lockout lasts ${buildLiteralTemplateExpression('event.lockoutSeconds')} seconds.`;
+const RESOURCE_SIMPLE_TITLE_TEMPLATE = buildLiteralTemplateExpression(
+  'container.notificationAgentPrefix + container.name + container.notificationWatcherSuffix + " - " + event.title',
+);
 const GPU_THRESHOLD_SIMPLE_TITLE_TEMPLATE = buildLiteralTemplateExpression('event.title');
+const RESOURCE_SIMPLE_BODY_TEMPLATE = buildLiteralTemplateExpression(
+  'container.notificationAgentPrefix + container.name + container.notificationWatcherSuffix + " - " + event.summary',
+);
 const GPU_THRESHOLD_SIMPLE_BODY_TEMPLATE = buildLiteralTemplateExpression('event.summary');
 const AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE = `Agent ${buildLiteralTemplateExpression('event.agentName')} version mismatch`;
 const AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE = `Agent ${buildLiteralTemplateExpression('event.agentName')} runs ${buildLiteralTemplateExpression('event.agentVersion')} but the controller runs ${buildLiteralTemplateExpression('event.controllerVersion')} (${buildLiteralTemplateExpression('event.difference')} difference)`;
@@ -576,6 +600,7 @@ const UNBATCHED_NOTIFICATION_KINDS = new Set<TriggerNotificationEvent['kind']>([
   'agent-disconnect',
   'agent-reconnect',
   'auth-abuse',
+  'container-resource-threshold',
   'gpu-threshold',
   'agent-version-mismatch',
 ]);
@@ -594,6 +619,7 @@ const NOTIFICATION_SIMPLE_TITLE_TEMPLATES: Partial<
   'container-oom-killed': CONTAINER_OOM_KILLED_SIMPLE_TITLE_TEMPLATE,
   'container-restart-loop': CONTAINER_RESTART_LOOP_SIMPLE_TITLE_TEMPLATE,
   'auth-abuse': AUTH_ABUSE_SIMPLE_TITLE_TEMPLATE,
+  'container-resource-threshold': RESOURCE_SIMPLE_TITLE_TEMPLATE,
   'gpu-threshold': GPU_THRESHOLD_SIMPLE_TITLE_TEMPLATE,
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_TITLE_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_TITLE_TEMPLATE,
@@ -615,6 +641,7 @@ const NOTIFICATION_SIMPLE_BODY_TEMPLATES: Partial<
   'container-oom-killed': CONTAINER_OOM_KILLED_SIMPLE_BODY_TEMPLATE,
   'container-restart-loop': CONTAINER_RESTART_LOOP_SIMPLE_BODY_TEMPLATE,
   'auth-abuse': AUTH_ABUSE_SIMPLE_BODY_TEMPLATE,
+  'container-resource-threshold': RESOURCE_SIMPLE_BODY_TEMPLATE,
   'gpu-threshold': GPU_THRESHOLD_SIMPLE_BODY_TEMPLATE,
   'agent-version-mismatch': AGENT_VERSION_MISMATCH_SIMPLE_BODY_TEMPLATE,
   'maturity-cleared': MATURITY_GATE_CLEARED_SIMPLE_BODY_TEMPLATE,
@@ -1032,6 +1059,16 @@ function getAuthAbuseNotificationEvent(notificationEvent: unknown): AuthAbuseNot
   };
 }
 
+function readResourceNotification(notificationEvent: unknown): ResourceNotificationEvent {
+  return resourceNotification({
+    metric: safeGet(notificationEvent, 'metric') === 'memory' ? 'memory' : 'cpu',
+    state: safeGet(notificationEvent, 'state') === 'recovered' ? 'recovered' : 'firing',
+    value: getFiniteNumber(notificationEvent, 'value') ?? 0,
+    limit: getFiniteNumber(notificationEvent, 'limit') ?? 0,
+    forSeconds: getFiniteNumber(notificationEvent, 'forSeconds') ?? 0,
+  });
+}
+
 function getGpuThresholdNotificationEvent(
   notificationEvent: unknown,
 ): GpuThresholdNotificationEvent {
@@ -1166,6 +1203,9 @@ export function getNotificationEvent(
     return getAuthAbuseNotificationEvent(notificationEvent);
   }
 
+  if (kind === 'container-resource-threshold') {
+    return readResourceNotification(notificationEvent);
+  }
   if (kind === 'gpu-threshold') {
     return getGpuThresholdNotificationEvent(notificationEvent);
   }
@@ -1274,6 +1314,7 @@ class Trigger<
   private unregisterContainerRolledBack?: () => void;
   private unregisterContainerRollbackFailed?: () => void;
   private unregisterAuthAbuse?: () => void;
+  private unregisterContainerResourceThreshold?: () => void;
   private unregisterGpuThreshold?: () => void;
   private unregisterAgentVersionMismatch?: () => void;
   private unregisterAutohealGaveUp?: () => void;
@@ -2248,6 +2289,19 @@ class Trigger<
       defaultWhenRuleMissing: true,
       skipThreshold: true,
     });
+  }
+
+  async handleContainerResourceThreshold(payload: event.ContainerResourceThresholdEventPayload) {
+    await this.dispatchContainerForEvent(
+      'container-resource-threshold',
+      withNotificationEvent(payload.container, resourceNotification(payload)),
+      {
+        notificationTriggersOnly: true,
+        allowAllWhenNoTriggers: true,
+        defaultWhenRuleMissing: false,
+        skipThreshold: true,
+      },
+    );
   }
 
   async handleGpuThresholdEvent(payload: event.GpuThresholdEventPayload) {
@@ -4637,6 +4691,11 @@ class Trigger<
       },
     );
 
+    this.unregisterContainerResourceThreshold = event.registerContainerResourceThreshold(
+      async (payload) => this.handleContainerResourceThreshold(payload),
+      { id: this.getId(), order: this.configuration.order },
+    );
+
     this.unregisterGpuThreshold = event.registerGpuThreshold(
       async (payload) => this.handleGpuThresholdEvent(payload),
       {
@@ -4723,6 +4782,8 @@ class Trigger<
     this.unregisterAuthAbuse?.();
     this.unregisterAuthAbuse = undefined;
 
+    this.unregisterContainerResourceThreshold?.();
+    this.unregisterContainerResourceThreshold = undefined;
     this.unregisterGpuThreshold?.();
     this.unregisterGpuThreshold = undefined;
 
@@ -5520,7 +5581,16 @@ class Trigger<
         remoteValue: '1.1.0',
         semverDiff: 'minor',
       },
-      notificationEvent,
+      notificationEvent:
+        ruleId === 'container-resource-threshold'
+          ? resourceNotification({
+              state: 'firing',
+              metric: 'cpu',
+              value: 95,
+              limit: 90,
+              forSeconds: 60,
+            })
+          : notificationEvent,
     } as Container;
   }
 

@@ -24,6 +24,7 @@ import {
   registerContainerAdded,
   registerContainerHealthTransition,
   registerContainerRemoved,
+  registerContainerResourceThreshold,
   registerContainerStateAlert,
   registerContainerUpdateApplied,
   registerContainerUpdated,
@@ -84,6 +85,7 @@ const ALLOWED_CONTAINER_EVENT_NAMES = new Set<string>([
   'dd:agent-connected',
   'dd:agent-disconnected',
   'dd:agent-stats-changed',
+  'dd:resource-alert',
   'dd:gpu-alert',
   'dd:container-added',
   'dd:container-unhealthy',
@@ -1098,6 +1100,11 @@ export function init(): express.Router {
   trackEventListenerDeregistration(
     registerAgentDisconnected((payload: unknown) => {
       broadcastContainerEvent('dd:agent-disconnected', payload);
+    }),
+  );
+  trackEventListenerDeregistration(
+    registerContainerResourceThreshold(() => {
+      broadcastContainerEvent('dd:resource-alert', {});
     }),
   );
   trackEventListenerDeregistration(

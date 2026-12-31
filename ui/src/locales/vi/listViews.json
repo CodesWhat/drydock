@@ -55,6 +55,7 @@
       "info": "Thông tin"
     },
     "actions": {
+      "container-resource-threshold": "Ngưỡng tài nguyên của container",
       "gpu-threshold": "Ngưỡng GPU",
       "webhook-watch": "Kiểm tra qua webhook",
       "webhook-watch-container": "Kiểm tra container qua webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Container lặp khởi động lại",
         "description": "Khi một container được theo dõi liên tục gặp sự cố và khởi động lại"
+      },
+      "container-resource-threshold": {
+        "name": "Ngưỡng tài nguyên của container",
+        "description": "Khi mức sử dụng CPU hoặc bộ nhớ của container đạt ngưỡng hoặc giảm xuống dưới ngưỡng"
       },
       "gpu-threshold": {
         "name": "Ngưỡng GPU",

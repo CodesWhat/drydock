@@ -288,13 +288,14 @@ Notification rules control which events fire which triggers. Each rule correspon
 | `container-restart-loop` | No | A watched container crashed repeatedly within a short window |
 | `auth-abuse` | No | Failed logins locked out an account or a source address |
 | `agent-version-mismatch` | No | A remote agent connected on a different version than the controller |
+| `container-resource-threshold` | No | Container CPU or memory usage reached a [configured limit](/docs/monitoring#container-resource-alerts) or recovered |
 | `gpu-threshold` | No | A GPU stayed over a limit or stopped being monitored, or recovered. See [GPU alerts](#gpu-alerts) |
 | `maturity-cleared` | Yes | An update previously withheld by the maturity policy (`maturityMode: mature`) has become applicable |
 | `update-pending-approval` | No | A manual-mode update entered the [approval queue](/docs/configuration/actions/approvals) |
 | `autoheal-gave-up` | Yes | [Auto-heal](/docs/configuration/autoheal) stopped restarting a container that is still unhealthy |
 | `container-rolled-back` | Yes | A failed health check rolled a container back to its previous version, or the rollback itself failed. See [Backup & Rollback](/docs/configuration/rollback) |
 
-The in-app bell has audit-backed controls for `update-available`, `update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, and `maturity-cleared`. `agent-reconnect`, `update-pending-approval`, `autoheal-gave-up` and `container-rolled-back` remain delivery rules but do not expose a bell toggle because none of those actions is part of the bell's audit query. Notification-delivery failures are always included. Agent status changes refresh disconnect entries; health-only container changes propagate across local and agent paths, and a replayable health-transition event is ordered after audit processing so the bell refetch sees any newly inserted unhealthy row. Container state alerts work the same way: a replayable `dd:container-state-alert` event is ordered after audit processing, so the bell updates live without a page refresh.
+The in-app bell has audit-backed controls for `update-available`, `update-applied`, `update-failed`, `security-alert`, `agent-disconnect`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `container-resource-threshold`, `gpu-threshold`, and `maturity-cleared`. `agent-reconnect`, `update-pending-approval`, `autoheal-gave-up` and `container-rolled-back` remain delivery rules but do not expose a bell toggle because none of those actions is part of the bell's audit query. Notification-delivery failures are always included. Agent status changes refresh disconnect entries; health-only container changes propagate across local and agent paths, and a replayable health-transition event is ordered after audit processing so the bell refetch sees any newly inserted unhealthy row. Container state alerts work the same way: a replayable `dd:container-state-alert` event is ordered after audit processing, so the bell updates live without a page refresh.
 
 **Dispatch behavior:**
 
@@ -388,6 +389,12 @@ Two more rules, both **disabled by default**.
 | Env var | Required | Description | Supported values | Default value when missing |
 | --- | :---: | --- | --- | --- |
 | `DD_ALERTS_AGENTVERSIONPATCH` | ⚪ | Also alert when only the patch version differs | `true`, `false` | `false` |
+
+## Container resource alerts
+
+Enable `container-resource-threshold` to send [CPU and memory alerts](/docs/monitoring#container-resource-alerts). With no triggers selected, all matching notification triggers receive the alert. Drydock sends each alert and recovery individually, even in batch mode. Quiet hours and silences still apply. These alerts never run commands or updates.
+
+Templates can use `event.metric` (`cpu` or `memory`), `event.state` (`firing` or `recovered`), `event.value` and `event.limit` in percent, and `event.forSeconds` for the configured hold time.
 
 ## GPU alerts
 
@@ -584,7 +591,7 @@ Template strings use `${expression}` placeholders. Drydock provides two sets of 
 | `isDigestUpdate` | Whether this update is digest-only rather than a tag change | `false` |
 | `updateKindLabel` | `base image update` for a locally built image whose upstream base has a newer tag, otherwise the update kind (`tag` or `digest`) | `base image update` |
 | `updateKindNote` | Extra note the default body appends for a base image update, empty otherwise | `(base image of a locally built image, notification only)` |
-| `event.kind` | Event kind for a non-baseline notification: `update-failed`, `security-alert`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-abuse`, `agent-version-mismatch`, `gpu-threshold`, `maturity-cleared`, `update-pending-approval`, `autoheal-gave-up`, `container-rolled-back`, `agent-disconnect`, or `agent-reconnect`; unset for an ordinary update | `security-alert` |
+| `event.kind` | Event kind for a non-baseline notification: `update-failed`, `security-alert`, `container-unhealthy`, `container-stopped`, `container-exited`, `container-oom-killed`, `container-restart-loop`, `auth-abuse`, `agent-version-mismatch`, `container-resource-threshold`, `gpu-threshold`, `maturity-cleared`, `update-pending-approval`, `autoheal-gave-up`, `container-rolled-back`, `agent-disconnect`, or `agent-reconnect`; unset for an ordinary update | `security-alert` |
 | `event.error` | Error message (`event.kind` = `update-failed`) | `Pull failed: 401 Unauthorized` |
 | `event.selfUpdate` | `true` when an `update-applied` or `update-failed` event reports an update of Drydock itself; unset otherwise | `true` |
 | `event.rollbackOutcome`, `event.rollbackNote` | Where the rollback stands when an `update-failed` event comes from a failed update-time health gate: `rolled-back`, `pending` or `failed`, with a short phrase for it such as `rolled back to the previous version`. Unset for every other failure | `rolled-back` |

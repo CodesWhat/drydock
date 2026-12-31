@@ -55,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "container-resource-threshold": "Soglia delle risorse del container",
       "gpu-threshold": "Soglia GPU",
       "webhook-watch": "Controllo tramite webhook",
       "webhook-watch-container": "Controllo del container tramite webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Container in ciclo di riavvio",
         "description": "Quando un container monitorato va in crash e si riavvia ripetutamente"
+      },
+      "container-resource-threshold": {
+        "name": "Soglia delle risorse del container",
+        "description": "Quando l’utilizzo della CPU o della memoria del container raggiunge la soglia o torna al di sotto"
       },
       "gpu-threshold": {
         "name": "Soglia GPU",

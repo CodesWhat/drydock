@@ -55,6 +55,7 @@
       "info": "Informacja"
     },
     "actions": {
+      "container-resource-threshold": "Próg wykorzystania zasobów kontenera",
       "gpu-threshold": "Próg GPU",
       "webhook-watch": "Sprawdzenie przez webhook",
       "webhook-watch-container": "Sprawdzenie kontenera przez webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Kontener w pętli restartów",
         "description": "Gdy monitorowany kontener ciągle się zawiesza i restartuje"
+      },
+      "container-resource-threshold": {
+        "name": "Próg wykorzystania zasobów kontenera",
+        "description": "Gdy wykorzystanie procesora lub pamięci przez kontener osiągnie próg lub ponownie spadnie poniżej niego"
       },
       "gpu-threshold": {
         "name": "Próg GPU",

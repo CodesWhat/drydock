@@ -55,6 +55,7 @@
       "info": "معلومات"
     },
     "actions": {
+      "container-resource-threshold": "حد موارد الحاوية",
       "gpu-threshold": "حد وحدة معالجة الرسومات",
       "webhook-watch": "مراقبة عبر Webhook",
       "webhook-watch-container": "مراقبة حاوية عبر Webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "الحاوية في حلقة إعادة تشغيل",
         "description": "عندما تتعطل حاوية مراقبة وتعيد التشغيل باستمرار"
+      },
+      "container-resource-threshold": {
+        "name": "حد موارد الحاوية",
+        "description": "عندما يصل استخدام الحاوية للمعالج أو الذاكرة إلى الحد المحدد أو ينخفض دونه"
       },
       "gpu-threshold": {
         "name": "حد وحدة معالجة الرسومات",

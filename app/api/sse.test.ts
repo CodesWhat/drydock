@@ -8,6 +8,7 @@ var {
   mockRegisterUpdateOperationChanged,
   mockRegisterAgentConnected,
   mockRegisterAgentDisconnected,
+  mockRegisterContainerResourceThreshold,
   mockRegisterGpuThreshold,
   mockRegisterAgentStatsChanged,
   mockRegisterContainerUpdateApplied,
@@ -62,6 +63,7 @@ var {
     mockRegisterUpdateOperationChanged: vi.fn(),
     mockRegisterAgentConnected: vi.fn(),
     mockRegisterAgentDisconnected: vi.fn(),
+    mockRegisterContainerResourceThreshold: vi.fn(),
     mockRegisterGpuThreshold: vi.fn(),
     mockRegisterAgentStatsChanged: vi.fn(),
     mockRegisterContainerUpdateApplied: vi.fn(),
@@ -140,6 +142,7 @@ vi.mock('../event/index', () => ({
   registerUpdateOperationChanged: mockRegisterUpdateOperationChanged,
   registerAgentConnected: mockRegisterAgentConnected,
   registerAgentDisconnected: mockRegisterAgentDisconnected,
+  registerContainerResourceThreshold: mockRegisterContainerResourceThreshold,
   registerGpuThreshold: mockRegisterGpuThreshold,
   registerAgentStatsChanged: mockRegisterAgentStatsChanged,
   registerContainerUpdateApplied: mockRegisterContainerUpdateApplied,
@@ -2445,6 +2448,17 @@ describe('SSE Router', () => {
           'event: dd:agent-disconnected\ndata: {"agentName":"edge-1","reason":"SSE connection lost"}',
         ),
       );
+    });
+
+    test('refreshes resource alerts without broadcasting the container snapshot', () => {
+      const { res } = connectSseClient(getHandler());
+      mockRegisterContainerResourceThreshold.mock.calls.at(-1)[0]({
+        container: { name: 'private-test-name' },
+      });
+      expect(res.write).toHaveBeenCalledWith(
+        expect.stringContaining('event: dd:resource-alert\ndata: {}'),
+      );
+      expect(JSON.stringify(res.write.mock.calls)).not.toContain('private-test-name');
     });
 
     test('should broadcast dd:gpu-alert when a GPU threshold event fires', () => {

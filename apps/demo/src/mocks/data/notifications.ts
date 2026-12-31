@@ -63,6 +63,16 @@ export const notificationRules: NotificationRule[] = [
     templates: {},
   },
   {
+    id: 'container-resource-threshold',
+    name: 'Container Resource Threshold',
+    description: 'When container CPU or memory usage reaches its limit or recovers',
+    enabled: false,
+    triggers: [],
+    bellEnabled: false,
+    bellThreshold: 'all',
+    templates: {},
+  },
+  {
     id: 'gpu-threshold',
     name: 'GPU Threshold',
     description: 'When a GPU stays over a limit or stops being monitored, and when it recovers',

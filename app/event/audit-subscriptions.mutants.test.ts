@@ -49,6 +49,7 @@ const orderedRegistrars = [
   'registerContainerStateAlert',
   'registerAgentDisconnected',
   'registerGpuThreshold',
+  'registerContainerResourceThreshold',
 ] as const;
 
 function setup() {

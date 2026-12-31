@@ -55,6 +55,7 @@
       "info": "정보"
     },
     "actions": {
+      "container-resource-threshold": "컨테이너 리소스 임계값",
       "gpu-threshold": "GPU 임계값",
       "webhook-watch": "웹훅 감시",
       "webhook-watch-container": "웹훅 컨테이너 감시",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "컨테이너 재시작 반복",
         "description": "감시 중인 컨테이너가 계속 충돌하고 다시 시작될 때"
+      },
+      "container-resource-threshold": {
+        "name": "컨테이너 리소스 임계값",
+        "description": "컨테이너의 CPU 또는 메모리 사용량이 임계값에 도달하거나 다시 임계값 아래로 떨어질 때"
       },
       "gpu-threshold": {
         "name": "GPU 임계값",

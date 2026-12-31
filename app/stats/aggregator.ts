@@ -1,16 +1,21 @@
 import logger from '../log/index.js';
-import type { Container } from '../model/container.js';
 import { getDockerWatcherRegistryId } from '../watchers/providers/docker/container-init.js';
 import type { DockerContainerStats } from './calculation.js';
 import { calculateContainerStatsSnapshot } from './calculation.js';
 import { getStatsIntervalSeconds } from './config.js';
+
+import type {
+  ContainerResourceAlerts,
+  ResourceAlertSample,
+  ResourceAlertTarget,
+} from './resource-alerts.js';
 
 const log = logger.child({ component: 'stats.aggregator' });
 
 const DEFAULT_TOP_N = 5;
 
 // Only the fields the tick reads, so the store's stats projection satisfies it.
-type StatsContainer = Pick<Container, 'id' | 'name' | 'watcher' | 'agent'>;
+type StatsContainer = ResourceAlertTarget;
 
 interface ContainerStatsSummaryRow {
   id: string;
@@ -64,6 +69,7 @@ export interface ContainerStatsAggregatorDependencies {
   getWatchers: () => Record<string, unknown>;
   intervalSeconds?: number;
   topN?: number;
+  resourceAlerts?: ContainerResourceAlerts;
   now?: () => number;
   setIntervalFn?: typeof globalThis.setInterval;
   clearIntervalFn?: typeof globalThis.clearInterval;
@@ -118,6 +124,7 @@ interface AggregatorRuntime {
   getWatchers: () => Record<string, unknown>;
   intervalMs: number;
   topN: number;
+  resourceAlerts?: ContainerResourceAlerts;
   now: () => number;
   setIntervalFn: typeof globalThis.setInterval;
   clearIntervalFn: typeof globalThis.clearInterval;
@@ -169,7 +176,7 @@ async function runTick(runtime: AggregatorRuntime): Promise<void> {
           runtime.now(),
         );
         runtime.previousPayloads.set(container.id, payload);
-        return { container, snapshot };
+        return { container, snapshot, raw: payload, previous };
       }),
     );
 
@@ -178,9 +185,14 @@ async function runTick(runtime: AggregatorRuntime): Promise<void> {
     }
 
     const rows: ContainerStatsSummaryRow[] = [];
+    const samples = new Map<string, ResourceAlertSample>();
     for (const result of results) {
       if (result.status === 'fulfilled' && result.value !== null) {
-        const { container, snapshot } = result.value;
+        const { container, snapshot, raw, previous } = result.value;
+        // A by-name lookup can race a replacement. Keep that sample out of alert evaluation.
+        if (raw.id === undefined || raw.id === container.id) {
+          samples.set(container.id, { snapshot, raw, previous });
+        }
         rows.push({
           id: container.id,
           name: container.name,
@@ -191,6 +203,8 @@ async function runTick(runtime: AggregatorRuntime): Promise<void> {
         });
       }
     }
+
+    runtime.resourceAlerts?.evaluate(containers, samples, runtime.now(), runtime.intervalMs);
 
     const watchedCount = rows.length;
     const avgCpuPercent =
@@ -257,6 +271,7 @@ export function createContainerStatsAggregator(
     getWatchers: deps.getWatchers,
     intervalMs: Math.max(1, deps.intervalSeconds ?? getStatsIntervalSeconds()) * 1000,
     topN: deps.topN ?? DEFAULT_TOP_N,
+    resourceAlerts: deps.resourceAlerts,
     now,
     setIntervalFn: deps.setIntervalFn ?? globalThis.setInterval,
     clearIntervalFn: deps.clearIntervalFn ?? globalThis.clearInterval,
@@ -290,6 +305,7 @@ export function createContainerStatsAggregator(
       runtime.stopped = true;
       runtime.listeners.clear();
       runtime.previousPayloads.clear();
+      runtime.resourceAlerts?.clear();
     },
 
     getCurrent() {

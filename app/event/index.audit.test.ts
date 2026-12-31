@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Container } from '../model/container.js';
 
 const { mockInsertAudit, mockInc, mockGetAuditCounter } = vi.hoisted(() => ({
   mockInsertAudit: vi.fn(),
@@ -23,6 +24,49 @@ describe('event default audit listeners', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetAuditCounter.mockReturnValue({ inc: mockInc });
+  });
+
+  test('records resource threshold transitions and unregisters listeners', async () => {
+    const event = await loadEventModule();
+    const handler = vi.fn();
+    const unregister = event.registerContainerResourceThreshold(handler);
+    const payload = {
+      metric: 'cpu',
+      state: 'firing',
+      container: {
+        name: 'web',
+        watcher: 'local',
+        agent: 'nas',
+        image: { name: 'nginx' },
+      } as Container,
+      containerName: 'web',
+      value: 175,
+      limit: 150,
+      forSeconds: 60,
+      timestamp: '2026-12-31T00:00:00.000Z',
+    } as const;
+
+    await event.emitContainerResourceThreshold(payload);
+    expect(handler).toHaveBeenCalledExactlyOnceWith(payload);
+    expect(mockInsertAudit).toHaveBeenCalledWith({
+      id: '',
+      action: 'container-resource-threshold',
+      containerName: 'web',
+      containerIdentityKey: 'nas::local::web',
+      containerImage: 'nginx',
+      timestamp: payload.timestamp,
+      status: 'error',
+      details: 'CPU 175%, limit 150%, firing',
+    });
+
+    unregister();
+    await event.emitContainerResourceThreshold({ ...payload, state: 'recovered', value: 149 });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(mockInsertAudit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'info', details: 'CPU 149%, limit 150%, recovered' }),
+    );
+    expect(mockInc).toHaveBeenCalledTimes(2);
+    expect(mockInc).toHaveBeenCalledWith({ action: 'container-resource-threshold' });
   });
 
   test('should emit self-update-starting event', async () => {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { ddEnvVars } from '../configuration/index.js';
 import type { Container } from '../model/container.js';
 import { createContainerStatsAggregator } from './aggregator.js';
+import type { ContainerResourceAlerts } from './resource-alerts.js';
 
 vi.mock('../log/index.js', () => ({
   default: {
@@ -42,6 +43,7 @@ interface HarnessOptions {
   containers?: FakeContainer[];
   topN?: number;
   intervalSeconds?: number;
+  resourceAlerts?: ContainerResourceAlerts;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -80,6 +82,7 @@ function createHarness(options: HarnessOptions = {}) {
       },
     }),
     topN: options.topN ?? 5,
+    resourceAlerts: options.resourceAlerts,
     intervalSeconds: options.intervalSeconds ?? 10,
     now: () => nowMs,
     setIntervalFn: setIntervalFn as unknown as typeof globalThis.setInterval,
@@ -147,6 +150,44 @@ describe('stats/aggregator', () => {
   test('getCurrent() never throws', () => {
     const { aggregator } = createHarness();
     expect(() => aggregator.getCurrent()).not.toThrow();
+  });
+
+  test('feeds alert evaluation every valid sample regardless of its dashboard rank', async () => {
+    const resourceAlerts = { evaluate: vi.fn(), clear: vi.fn() };
+    const { aggregator, fetchSnapshot, tick, containerList, getNowMs } = createHarness({
+      topN: 1,
+      resourceAlerts,
+    });
+    const first = makePayload(10, 10, 200);
+    const second = makePayload(20, 10, 800);
+    fetchSnapshot.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    aggregator.start();
+    await tick();
+
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(resourceAlerts.evaluate).toHaveBeenCalledExactlyOnceWith(
+      containerList,
+      new Map([
+        ['c1', expect.objectContaining({ raw: first })],
+        ['c2', expect.objectContaining({ raw: second })],
+      ]),
+      getNowMs(),
+      10_000,
+    );
+    expect(aggregator.getCurrent().topMemory).toHaveLength(1);
+
+    // The stats call used the container name but Docker returned a replacement's ID.
+    const replaced = { ...first, id: 'replacement' };
+    fetchSnapshot.mockResolvedValueOnce(replaced).mockResolvedValueOnce(null);
+    await tick();
+    expect(resourceAlerts.evaluate).toHaveBeenLastCalledWith(
+      containerList,
+      new Map(),
+      getNowMs(),
+      10_000,
+    );
+    aggregator.stop();
+    expect(resourceAlerts.clear).toHaveBeenCalledOnce();
   });
 
   test('start() schedules a periodic tick at the configured interval', () => {

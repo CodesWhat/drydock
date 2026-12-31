@@ -55,6 +55,7 @@
       "info": "資訊"
     },
     "actions": {
+      "container-resource-threshold": "容器資源閾值",
       "gpu-threshold": "GPU 門檻",
       "webhook-watch": "Webhook 檢查",
       "webhook-watch-container": "Webhook 容器檢查",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "容器重新啟動迴圈",
         "description": "受監控的容器反覆當機並重新啟動時"
+      },
+      "container-resource-threshold": {
+        "name": "容器資源閾值",
+        "description": "當容器的 CPU 或記憶體使用率達到閾值或降回閾值以下時"
       },
       "gpu-threshold": {
         "name": "GPU 門檻",

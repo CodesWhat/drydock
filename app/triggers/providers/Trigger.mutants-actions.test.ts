@@ -624,6 +624,7 @@ describe('init registrations', () => {
       event.registerContainerRolledBack,
       event.registerContainerRollbackFailed,
       event.registerAuthAbuse,
+      event.registerContainerResourceThreshold,
       event.registerGpuThreshold,
       event.registerAgentVersionMismatch,
     ]) {

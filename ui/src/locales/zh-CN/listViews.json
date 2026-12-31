@@ -55,6 +55,7 @@
       "info": "提示"
     },
     "actions": {
+      "container-resource-threshold": "容器资源阈值",
       "gpu-threshold": "GPU 阈值",
       "webhook-watch": "Webhook 检查",
       "webhook-watch-container": "Webhook 容器检查",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "容器重启循环",
         "description": "受监控的容器反复崩溃并重启时"
+      },
+      "container-resource-threshold": {
+        "name": "容器资源阈值",
+        "description": "当容器的 CPU 或内存使用率达到阈值或回落到阈值以下时"
       },
       "gpu-threshold": {
         "name": "GPU 阈值",

@@ -55,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "container-resource-threshold": "Container resource threshold",
       "gpu-threshold": "GPU threshold",
       "webhook-watch": "Webhook Watch",
       "webhook-watch-container": "Webhook Container Watch",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Container Restart Loop",
         "description": "When a watched container keeps crashing and restarting"
+      },
+      "container-resource-threshold": {
+        "name": "Container resource threshold",
+        "description": "When container CPU or memory usage reaches its limit or recovers"
       },
       "gpu-threshold": {
         "name": "GPU threshold",
