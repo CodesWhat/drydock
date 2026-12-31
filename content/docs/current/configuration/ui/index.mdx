@@ -165,6 +165,12 @@ If a link contains both `groupByStack=true` (or `1`) and `group-by-label`, expli
 
 Containers, Agents, and Security cards include a sort-field and ascending/descending control in the toolbar when in card mode, so cards can be ordered the same way table rows can.
 
+### Saved container searches
+
+On **Containers**, enter a search or add filter chips, open **Saved searches**, then name and save it. Select its name to apply the search and its filters. Use the trash button to remove a saved search. Saved searches are stored in the current browser for this Drydock instance.
+
+Applying a saved search keeps your current List or Network view and updates the address using the same shareable filters as an ordinary search.
+
 ## Network view
 
 Switch the Containers page from **List** to **Network** to see which containers share a Docker network. The view is part of the address (`/containers?view=network`), so reload, back, forward and shared links keep it. It needs no extra Docker permission: Drydock reads network names and `NetworkMode` from the container data it already collects. An agent too old to report networks gets a plain note asking you to update it.

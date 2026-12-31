@@ -411,6 +411,15 @@
       "imageAge": "Antigüedad de la imagen",
       "revealFailed": "No se pudo mostrar el valor"
     },
+    "savedSearches": {
+      "title": "Búsquedas guardadas",
+      "name": "Nombre de la búsqueda",
+      "empty": "Aún no hay búsquedas guardadas.",
+      "addFilters": "Escribe una búsqueda o añade filtros para guardarla.",
+      "invalid": "Escribe un nombre de hasta 80 caracteres.",
+      "duplicate": "Ya hay una búsqueda guardada con ese nombre.",
+      "delete": "Eliminar búsqueda guardada: {name}"
+    },
     "listContent": {
       "loadingContainers": "Cargando contenedores...",
       "fleetUpdateProgress": "Actualización: {done} de {total} contenedores",

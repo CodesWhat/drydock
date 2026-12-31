@@ -411,6 +411,15 @@
       "imageAge": "이미지 경과 시간",
       "revealFailed": "값을 표시하지 못했습니다"
     },
+    "savedSearches": {
+      "title": "저장된 검색",
+      "name": "검색 이름",
+      "empty": "저장된 검색이 아직 없습니다.",
+      "addFilters": "저장하려면 검색어를 입력하거나 필터를 추가하세요.",
+      "invalid": "80자 이하의 이름을 입력하세요.",
+      "duplicate": "이 이름으로 저장된 검색이 이미 있습니다.",
+      "delete": "저장된 검색 삭제: {name}"
+    },
     "listContent": {
       "loadingContainers": "컨테이너 불러오는 중...",
       "fleetUpdateProgress": "컨테이너 업데이트: {total}개 중 {done}개",

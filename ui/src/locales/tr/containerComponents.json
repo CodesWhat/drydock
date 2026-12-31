@@ -411,6 +411,15 @@
       "imageAge": "İmaj yaşı",
       "revealFailed": "Değer ortaya çıkarılamadı"
     },
+    "savedSearches": {
+      "title": "Kaydedilen aramalar",
+      "name": "Arama adı",
+      "empty": "Henüz kaydedilen arama yok.",
+      "addFilters": "Kaydetmek için bir arama yazın veya filtre ekleyin.",
+      "invalid": "En fazla 80 karakterlik bir ad girin.",
+      "duplicate": "Bu adı kullanan bir kayıtlı arama zaten var.",
+      "delete": "Kayıtlı aramayı sil: {name}"
+    },
     "listContent": {
       "loadingContainers": "Konteynerler yükleniyor...",
       "fleetUpdateProgress": "Kapsayıcı güncellemesi: {done} / {total}",

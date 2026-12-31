@@ -411,6 +411,15 @@
       "imageAge": "镜像时龄",
       "revealFailed": "无法显示值"
     },
+    "savedSearches": {
+      "title": "已保存的搜索",
+      "name": "搜索名称",
+      "empty": "尚无已保存的搜索。",
+      "addFilters": "输入搜索词或添加筛选条件后即可保存。",
+      "invalid": "请输入不超过 80 个字符的名称。",
+      "duplicate": "已有使用此名称的搜索。",
+      "delete": "删除已保存的搜索：{name}"
+    },
     "listContent": {
       "loadingContainers": "正在加载容器...",
       "fleetUpdateProgress": "容器更新：{done} / {total}",

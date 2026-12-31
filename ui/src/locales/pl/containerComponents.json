@@ -411,6 +411,15 @@
       "imageAge": "Wiek obrazu",
       "revealFailed": "Nie udało się ujawnić wartości"
     },
+    "savedSearches": {
+      "title": "Zapisane wyszukiwania",
+      "name": "Nazwa wyszukiwania",
+      "empty": "Nie ma jeszcze zapisanych wyszukiwań.",
+      "addFilters": "Wpisz zapytanie lub dodaj filtry, aby zapisać wyszukiwanie.",
+      "invalid": "Wpisz nazwę o długości do 80 znaków.",
+      "duplicate": "Zapisane wyszukiwanie o tej nazwie już istnieje.",
+      "delete": "Usuń zapisane wyszukiwanie: {name}"
+    },
     "listContent": {
       "loadingContainers": "Ładowanie kontenerów...",
       "fleetUpdateProgress": "Aktualizacja kontenerów: {done} z {total}",

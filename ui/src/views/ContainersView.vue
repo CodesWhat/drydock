@@ -11,6 +11,11 @@ import { containersViewTemplateContextKey } from '../components/containers/conta
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useColumnVisibility } from '../composables/useColumnVisibility';
 import { useContainerFilters } from '../composables/useContainerFilters';
+import {
+  applyContainerSearch,
+  type ContainerSearchFilters,
+  readContainerSearch,
+} from '../composables/useContainerSavedSearches';
 import { useDependencyGraph } from '../composables/useDependencyGraph';
 import { useDetailPanel, useDetailPanelStorage } from '../composables/useDetailPanel';
 import { LOG_AUTO_FETCH_INTERVALS } from '../composables/useLogViewerBehavior';
@@ -583,6 +588,7 @@ const tableActionStyle = usePreference(
   },
 );
 
+const searchState = useContainerFilters(containers);
 const {
   fleet,
   filterSearch,
@@ -600,7 +606,7 @@ const {
   activeFilterCount,
   filteredContainers,
   clearFilters,
-} = useContainerFilters(containers);
+} = searchState;
 const route = useRoute();
 const router = useRouter();
 
@@ -1080,6 +1086,16 @@ function areQueriesEqual(left: Record<string, string>, right: Record<string, str
     return false;
   }
   return leftKeys.every((key) => left[key] === right[key]);
+}
+
+function readSavedSearch() {
+  return readContainerSearch(searchState);
+}
+
+function applySavedSearch(filters: ContainerSearchFilters) {
+  filterContainerIds.value = new Set();
+  applyContainerSearch(searchState, filters);
+  void syncRouteQueryFromState();
 }
 
 async function syncRouteQueryFromState() {
@@ -2012,7 +2028,7 @@ provide(containersViewTemplateContextKey, {
 
 <template>
   <DataViewLayout v-if="!containerFullPage" @content-width="handleContentWidth">
-    <ContainersListContent>
+    <ContainersListContent :read-saved-search="readSavedSearch" @apply-saved-search="applySavedSearch">
       <template #view-switch>
         <div
           class="flex items-center dd-rounded overflow-hidden shrink-0"

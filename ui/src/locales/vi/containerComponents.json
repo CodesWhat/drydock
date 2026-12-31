@@ -411,6 +411,15 @@
       "imageAge": "Tuổi của image",
       "revealFailed": "Không thể hiển thị giá trị"
     },
+    "savedSearches": {
+      "title": "Tìm kiếm đã lưu",
+      "name": "Tên tìm kiếm",
+      "empty": "Chưa có tìm kiếm nào được lưu.",
+      "addFilters": "Nhập từ khóa hoặc thêm bộ lọc để lưu tìm kiếm.",
+      "invalid": "Nhập tên tối đa 80 ký tự.",
+      "duplicate": "Đã có tìm kiếm được lưu với tên này.",
+      "delete": "Xóa tìm kiếm đã lưu: {name}"
+    },
     "listContent": {
       "loadingContainers": "Đang tải container...",
       "fleetUpdateProgress": "Cập nhật container: {done} trên {total}",

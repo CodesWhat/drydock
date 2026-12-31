@@ -1748,6 +1748,67 @@ describe('ContainersView', () => {
     });
   });
 
+  it('saves and applies search chips while retaining the view, sort and unrelated query values', async () => {
+    mockRoute.query = {
+      view: 'network',
+      sharedNetworks: 'true',
+      q: 'nginx',
+      filterKind: 'minor,patch',
+      filterStatus: 'running',
+      filterNetwork: 'frontend',
+      filterNetworkScope: '["edge","primary"]',
+      filterLabel: '"com.example=team"=a+b',
+      sort: 'status-desc',
+      unrelated: 'keep',
+    };
+    const wrapper = await mountContainersView();
+    const vm = wrapper.vm as any;
+    vm.fleet.agent.value = '["agent","edge"]';
+    vm.fleet.tagType.value = 'digest';
+    mockFilterHidePinned.value = true;
+    const search = wrapper.get('[data-test="saved-container-searches"]');
+    await search.trigger('click');
+    await wrapper.get('[data-test="container-search-name"]').setValue('Media updates');
+    await wrapper.get('form:has([data-test="container-search-name"])').trigger('submit');
+    expect(JSON.parse(localStorage.getItem('dd-containers-saved-searches-v1')!)[0].name).toBe(
+      'Media updates',
+    );
+    mockRoute.query = {
+      view: 'network',
+      sharedNetworks: 'true',
+      containerIds: 'direct-link',
+      sort: 'status-desc',
+      unrelated: 'keep',
+      q: 'other',
+      filterRegistry: 'ghcr',
+    };
+    await flushPromises();
+    await wrapper.get('[data-test="apply-container-search"]').trigger('click');
+    await flushPromises();
+    expect(mockFilterSearch.value).toBe('nginx');
+    expect(mockFilterKinds.value).toEqual(['minor', 'patch']);
+    expect(mockFilterHidePinned.value).toBe(true);
+    expect(mockFilterRegistry.value).toBe('all');
+    expect(vm.fleet.agent.value).toBe('["agent","edge"]');
+    expect(vm.fleet.tagType.value).toBe('digest');
+    expect(vm.filterContainerIds.size).toBe(0);
+    expect(mockRouterReplace).toHaveBeenLastCalledWith({
+      query: {
+        view: 'network',
+        sharedNetworks: 'true',
+        q: 'nginx',
+        filterKind: 'minor,patch',
+        filterStatus: 'running',
+        filterNetwork: 'frontend',
+        filterNetworkScope: '["edge","primary"]',
+        filterLabel: '"com.example=team"=a+b',
+        sort: 'status-desc',
+        unrelated: 'keep',
+      },
+    });
+    expect(wrapper.get('input[role="combobox"]').element).toHaveProperty('value', 'nginx');
+  });
+
   describe('route query filters', () => {
     describe('shareable label grouping', () => {
       it('opens an exact label deep link ahead of a saved stack preference', async () => {

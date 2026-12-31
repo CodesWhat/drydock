@@ -411,6 +411,15 @@
       "imageAge": "Image-Alter",
       "revealFailed": "Wert konnte nicht angezeigt werden"
     },
+    "savedSearches": {
+      "title": "Gespeicherte Suchen",
+      "name": "Name der Suche",
+      "empty": "Noch keine gespeicherten Suchen.",
+      "addFilters": "Gib einen Suchbegriff ein oder setze Filter, um die Suche zu speichern.",
+      "invalid": "Gib einen Namen mit höchstens 80 Zeichen ein.",
+      "duplicate": "Eine gespeicherte Suche hat bereits diesen Namen.",
+      "delete": "Gespeicherte Suche löschen: {name}"
+    },
     "listContent": {
       "loadingContainers": "Container werden geladen...",
       "fleetUpdateProgress": "Container-Aktualisierung: {done} von {total}",

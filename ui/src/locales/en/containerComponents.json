@@ -411,6 +411,15 @@
       "imageAge": "Image age",
       "revealFailed": "Failed to reveal value"
     },
+    "savedSearches": {
+      "title": "Saved searches",
+      "name": "Search name",
+      "empty": "No saved searches yet.",
+      "addFilters": "Enter a search or add filters to save it.",
+      "invalid": "Enter a name of up to 80 characters.",
+      "duplicate": "A saved search already uses that name.",
+      "delete": "Delete saved search: {name}"
+    },
     "listContent": {
       "loadingContainers": "Loading containers...",
       "fleetUpdateProgress": "Updating {done} of {total} containers",
