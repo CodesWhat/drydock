@@ -434,6 +434,20 @@ test('registerRegistries binds public Gitea to the hosted registry without crede
   });
 });
 
+test('a self-hosted Gitea called public does not shadow the hosted registry', async () => {
+  registries = {
+    gitea: {
+      public: { url: 'https://private.example.com' },
+      hosted: { url: 'https://custom.example.com' },
+    },
+  };
+  await registry.testable_registerRegistries();
+  const state = registry.getState().registry;
+  expect(state['gitea.public'].configuration.url).toBe('https://private.example.com');
+  expect(state['gitea.hosted'].configuration.url).toBe('https://custom.example.com');
+  expect(state['gitea.hosted2'].configuration.url).toBe('https://docker.gitea.com');
+});
+
 test.each([
   ['gitea', { url: 'https://DOCKER.GITEA.COM:443/', login: 'user', password: 'secret' }],
   ['custom', { url: 'https://docker.gitea.com' }],

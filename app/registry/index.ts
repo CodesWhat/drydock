@@ -756,6 +756,11 @@ function buildRegistryProviderConfigurations(): ProviderConfigurationsByProvider
         ? 'an instance is configured for docker.gitea.com'
         : 'credentialed instance(s) are configured';
       log.info(`Skipping anonymous '${provider}.public' default because ${reason}`);
+    } else if (isGitea && 'public' in configuredProviderConfiguration) {
+      let name = 'hosted';
+      let suffix = 2;
+      while (name in configuredProviderConfiguration) name = `hosted${suffix++}`;
+      defaultProviderConfiguration = { [name]: rawDefaultProviderConfiguration.public };
     }
     mergedRegistries[provider] = mergeProviderConfigurations(
       defaultProviderConfiguration,
