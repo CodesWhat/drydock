@@ -65,6 +65,8 @@ export interface SelectActionTriggerOptions {
    * callers pass `false`/omit.
    */
   requireAuto?: boolean;
+  /** Preview and explicit manual requests may prefer a named manual action over an auto default. */
+  preferManual?: boolean;
   /**
    * When provided, restricts candidates to triggers whose `type` is in this
    * list. Applied before ranking, so an excluded type can never win even when
@@ -385,8 +387,9 @@ export function selectActionTrigger(
     break;
   }
 
+  const overrideAuto = options.preferManual && !options.requireAuto && selection?.state === 'auto';
   const preferred =
-    selection?.state === 'manual' && container.actionTriggerInclude
+    (selection?.state === 'manual' || overrideAuto) && container.actionTriggerInclude
       ? ranked.filter(
           ({ trigger }) =>
             normalizeAutoMode(trigger.configuration?.auto) === 'none' &&

@@ -372,6 +372,24 @@ describe('selectActionTrigger — hybrid walk', () => {
     ).toMatchObject({ state: 'auto', triggerId: 'dockercompose.stack' });
   });
 
+  test('manual preference does not change automatic routing', () => {
+    const compose = makeTrigger('dockercompose.stack', {
+      type: 'dockercompose',
+      configuration: { auto: 'all' },
+    });
+    const docker = makeTrigger('docker.local', { configuration: { auto: false } });
+    const container = makeContainer({ actionTriggerInclude: 'docker.local' });
+    expect(
+      selectActionTrigger({ compose, docker }, container, { preferManual: true }),
+    ).toMatchObject({ state: 'manual', triggerId: 'docker.local' });
+    expect(
+      selectActionTrigger({ compose, docker }, container, {
+        requireAuto: true,
+        preferManual: true,
+      }),
+    ).toMatchObject({ state: 'auto', triggerId: 'dockercompose.stack' });
+  });
+
   test('case 9: file-matched dockercompose wins over registration order', () => {
     const container = makeContainer({
       labels: {

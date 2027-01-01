@@ -252,7 +252,11 @@ export function resolveUpdateTrigger(
   const selection = selectActionTrigger(
     registry.getState().trigger as unknown as Record<string, ActionPolicyTrigger> | undefined,
     container,
-    { requireAuto: false, triggerTypes: options.triggerTypes },
+    {
+      requireAuto: false,
+      preferManual: options.source === 'manual',
+      triggerTypes: options.triggerTypes,
+    },
   );
   if (!selection) {
     throw new UpdateRequestError(404, NO_DOCKER_TRIGGER_FOUND_ERROR);

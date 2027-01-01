@@ -647,6 +647,17 @@ describe('request-update', () => {
       return { docker, compose, otherHost };
     }
 
+    test('an explicitly named manual action wins for a Compose workload with an automatic default', async () => {
+      const { docker, compose } = configureActions(file);
+      compose.configuration.auto = true;
+      const accepted = await requestContainerUpdate(
+        createContainer({ labels: composeLabels, actionTriggerInclude: 'docker.local' }),
+      );
+      await flushAsyncWork();
+      expect(accepted.trigger).toBe(docker);
+      expect(compose.trigger).not.toHaveBeenCalled();
+    });
+
     test.each([undefined, file])(
       'uses Docker for standalone containers with Compose FILE=%s',
       async (configuredFile) => {

@@ -345,6 +345,31 @@ describe('Preview Router', () => {
       expect(res.json).toHaveBeenCalledWith(previewResult);
     });
 
+    test('preview uses the same named manual action as a manual update', async () => {
+      const docker = {
+        type: 'docker',
+        getId: () => 'docker.local',
+        configuration: { auto: false },
+        preview: vi.fn().mockResolvedValue({ containerName: 'web' }),
+      };
+      const compose = {
+        type: 'dockercompose',
+        getId: () => 'dockercompose.local',
+        configuration: { auto: true },
+        preview: vi.fn(),
+      };
+      storeContainer.getContainer.mockReturnValue({
+        id: 'c1',
+        watcher: 'local',
+        actionTriggerInclude: 'docker.local',
+        labels: { 'com.docker.compose.project': 'project', 'com.docker.compose.service': 'web' },
+      });
+      registry.getState.mockReturnValue({ trigger: { docker, compose } });
+      await callPreview();
+      expect(docker.preview).toHaveBeenCalledOnce();
+      expect(compose.preview).not.toHaveBeenCalled();
+    });
+
     test('should use compose trigger when no docker trigger exists', async () => {
       const previewResult = {
         containerName: 'my-app',
