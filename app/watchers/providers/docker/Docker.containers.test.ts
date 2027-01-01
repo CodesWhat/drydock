@@ -4088,7 +4088,7 @@ describe('Docker Watcher', () => {
 
       expect(dockerApi.getContainer).not.toHaveBeenCalled();
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('old-2', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
     });
 

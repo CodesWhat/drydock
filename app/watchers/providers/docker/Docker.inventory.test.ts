@@ -88,6 +88,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test('a new Compose service using the same Docker name clears the old discovery topic', async () => {
+  seed('old', {
+    labels: { 'com.docker.compose.project': 'previous', 'com.docker.compose.service': 'web' },
+  });
+  inspect.mockImplementation(async (id) => {
+    if (id === 'old') throw Object.assign(new Error('not found'), { statusCode: 404 });
+    return inspection(id);
+  });
+  const removed = vi.fn();
+  unsubscribe.push(event.registerContainerRemoved(removed));
+  expect((await docker.refreshInventory()).removedIds).toEqual(['old']);
+  expect(removed.mock.calls[0][0].replacementExpected).not.toBe(true);
+  expect(store.getContainerRaw('new')?.name).toBe('service');
+});
+
 test('forwards inventory recreation and updates separately from ordinary scan lifecycle', async () => {
   seed('old', { updatePolicyOverrides: { snoozeUntil: '2027-01-01T00:00:00.000Z' } });
   const write = vi.fn(() => true);

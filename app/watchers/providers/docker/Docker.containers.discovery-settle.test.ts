@@ -17,11 +17,13 @@ describe('Docker Watcher discovery settling (#156)', () => {
   beforeEach(async () => {
     hStoreContainer = await import('../../../store/container.js');
     vi.useFakeTimers();
-    docker.addImageDetailsToContainer = vi
-      .fn()
-      .mockImplementation((container) =>
-        Promise.resolve({ id: container.Id, name: container.Names?.[0]?.replace(/^\//, '') }),
-      );
+    docker.addImageDetailsToContainer = vi.fn().mockImplementation((container) =>
+      Promise.resolve({
+        watcher: 'test',
+        id: container.Id,
+        name: container.Names?.[0]?.replace(/^\//, ''),
+      }),
+    );
   });
 
   afterEach(() => {

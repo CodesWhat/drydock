@@ -1,5 +1,9 @@
 import log from '../../../log/index.js';
-import type { Container, ContainerImage } from '../../../model/container.js';
+import {
+  type Container,
+  type ContainerImage,
+  getComposeProjectService,
+} from '../../../model/container.js';
 import { isDockerHostSegment } from '../../../registries/registry-binding.js';
 import { parse as parseSemver, transform as transformTag } from '../../../tag/index.js';
 import type { TagPrecision } from '../../../tag/precision.js';
@@ -72,6 +76,17 @@ export function buildFallbackContainerReport(container: Container, message: stri
     container: containerWithError,
     changed: false,
   };
+}
+
+export function getRecreateOptions(previous: Container, next: Container) {
+  // A Docker name can move between watcher topics or Compose services.
+  const before = getComposeProjectService(previous);
+  const after = getComposeProjectService(next);
+  const sameTopic =
+    (previous.watcher || '') === (next.watcher || '') &&
+    before?.project === after?.project &&
+    before?.service === after?.service;
+  return sameTopic ? { replacementExpected: true } : { retainLifecycle: true };
 }
 
 /**

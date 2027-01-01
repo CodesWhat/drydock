@@ -39,6 +39,7 @@ import {
   getImageReferenceCandidatesFromParsedImage,
   getInspectValueByPath,
   getOrderedRepoDigests,
+  getRecreateOptions,
   getSemverTagFromInspectPath,
   isDigestToWatch,
   type ResolvedImgset,
@@ -1177,7 +1178,7 @@ function removeStaleContainerEntriesWithSameName(
     })
     .forEach((staleContainer) =>
       storeContainer.deleteContainer(staleContainer.id, {
-        replacementExpected: true,
+        ...getRecreateOptions(staleContainer, containerToReturn),
         excludedContainerId: staleContainer.id,
         supersededByContainerId: containerToReturn.id,
       }),

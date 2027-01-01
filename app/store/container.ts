@@ -3006,13 +3006,13 @@ interface DeleteContainerOptions {
   /**
    * DR-147: Docker id of the removed row, recorded on the stash. A re-insert of that id
    * leaves the stash in place for the replacement, and any other id may still take it
-   * (see UpdatePolicyRetentionCacheEntry). Only read with `replacementExpected`.
+   * (see UpdatePolicyRetentionCacheEntry). Only used when retaining recreation state.
    */
   excludedContainerId?: string;
   /**
    * DR-147: Docker id of the replacement whose discovery caused this delete. Recorded
    * against the removed id so the old container, if it is still listed, is not stored
-   * again while that replacement is stored. Only read with `replacementExpected`.
+   * again while that replacement is stored. Only used when retaining recreation state.
    */
   supersededByContainerId?: string;
   /**
@@ -3142,13 +3142,13 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
     db.prepare(CONTAINER_DELETE_BY_ID_SQL).run(id);
     invalidateContainersCacheForMutation(containerRaw, undefined);
     containerSecurityStateHashCache.delete(id);
-    if (options.replacementExpected === true && options.supersededByContainerId !== undefined) {
+    if (retainRecreateState(options) && options.supersededByContainerId !== undefined) {
       recordSupersededPredecessor(id, options.supersededByContainerId);
     }
     if (shouldStashUpdatePolicyForReplacement(containerRaw, options)) {
       stashUpdatePolicyForReplacement(
         containerRaw,
-        options.replacementExpected === true ? options.excludedContainerId : undefined,
+        retainRecreateState(options) ? options.excludedContainerId : undefined,
       );
     }
     if (options.identityChangeExpected === true) {

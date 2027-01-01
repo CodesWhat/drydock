@@ -6,15 +6,25 @@ import Hass from './Hass.js';
 
 test.each([
   { replaced: false, restart: false },
+  { replaced: true, restart: false, change: 'watcher' },
+  { replaced: true, restart: false, change: 'project' },
+  { replaced: true, restart: false, change: 'service' },
   { replaced: true, restart: false },
   { replaced: false, restart: true },
 ])(
-  'Docker removal with same-name replacement=$replaced after restart=$restart',
-  async ({ replaced, restart }) => {
+  'Docker removal with same-name replacement=$replaced after restart=$restart change=$change',
+  async ({ replaced, restart, change }) => {
     const db = createMigratedMemoryDatabase();
     store.createCollections(db);
+    const labels = { 'com.docker.compose.project': 'alpha', 'com.docker.compose.service': 'web' };
     const insert = () =>
-      store.insertContainer(createContainerFixture({ watcher: 'nas', name: 'shortlived' }));
+      store.insertContainer(
+        createContainerFixture({
+          watcher: 'nas',
+          name: 'shortlived',
+          labels: change ? labels : {},
+        }),
+      );
     const restored = restart ? insert() : undefined;
     const publish = vi.fn();
     const hass = new Hass({
@@ -38,21 +48,41 @@ test.each([
       const old = restored ?? insert();
       await new Promise((resolve) => setImmediate(resolve));
       const topics = publish.mock.calls
-        .filter(([topic, body]) => topic.includes('nas_shortlived') && body)
+        .filter(
+          ([topic, body]) => topic.includes(change ? 'nas_alpha_web' : 'nas_shortlived') && body,
+        )
         .map(([topic]) => topic);
-      expect(topics).toContain('homeassistant/update/dd_container_nas_shortlived/config');
+      expect(topics.some((topic) => topic.startsWith('homeassistant/update/'))).toBe(true);
       expect(topics.some((topic) => topic.startsWith('homeassistant/button/'))).toBe(true);
       publish.mockClear();
       const inspect = vi.fn().mockRejectedValue({ statusCode: 404 });
-      await pruneOldContainers(replaced ? [{ ...old, id: 'new' }] : [], [old], {
-        getContainer: () => ({ inspect }),
-      });
+      const next = {
+        ...old,
+        id: 'new',
+        watcher: change === 'watcher' ? 'nas2' : 'nas',
+        labels: change
+          ? {
+              ...labels,
+              'com.docker.compose.project': change === 'project' ? 'beta' : 'alpha',
+              'com.docker.compose.service': change === 'service' ? 'db' : 'web',
+            }
+          : {},
+      };
+      await pruneOldContainers(
+        replaced ? [next] : [],
+        change === 'watcher' ? [] : [old],
+        {
+          getContainer: () => ({ inspect }),
+        },
+        { sameSourceContainersFromStore: [old] },
+      );
+      if (replaced) store.insertContainer(next);
       await new Promise((resolve) => setImmediate(resolve));
       for (const topic of topics) {
         const cleared = publish.mock.calls.some(
           ([key, body, options]) => key === topic && body === '' && options.retain === true,
         );
-        expect(cleared, topic).toBe(!replaced);
+        expect(cleared, topic).toBe(!replaced || Boolean(change));
       }
     } finally {
       await hass.deregister();

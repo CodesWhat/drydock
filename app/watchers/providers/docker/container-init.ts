@@ -21,6 +21,7 @@ import {
   getImgsetSpecificity,
   getOldContainers,
   getRawContainerName,
+  getRecreateOptions,
   getResolvedImgsetConfiguration,
   isMissingContainerError,
   isTransientDockerApiError,
@@ -594,10 +595,13 @@ export async function pruneOldContainers(
     newContainers,
     options.sameSourceContainersFromStore || containersFromTheStore,
   );
-  const newContainerNames = new Set(
+  const replacements = new Map(
     newContainers
       .filter((container) => typeof container.name === 'string' && container.name !== '')
-      .map((container) => canonicalizeContainerName(container.name, container.id)),
+      .map(
+        (container) =>
+          [canonicalizeContainerName(container.name, container.id), container] as const,
+      ),
   );
   const deletedContainerIds = new Set<string>();
   for (const staleContainer of containersToNamePrune) {
@@ -605,10 +609,12 @@ export async function pruneOldContainers(
       continue;
     }
     const staleContainerName = canonicalizeContainerName(staleContainer.name, staleContainer.id);
-    if (newContainerNames.has(staleContainerName)) {
-      storeContainer.deleteContainer(staleContainer.id, {
-        replacementExpected: true,
-      });
+    const replacement = replacements.get(staleContainerName);
+    if (replacement) {
+      storeContainer.deleteContainer(
+        staleContainer.id,
+        getRecreateOptions(staleContainer, replacement),
+      );
       deletedContainerIds.add(staleContainer.id);
     }
   }

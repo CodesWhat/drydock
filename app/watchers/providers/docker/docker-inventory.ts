@@ -21,7 +21,7 @@ import {
   getLabel,
 } from './container-init.js';
 import type { DockerWatcherConfiguration } from './Docker.js';
-import { canonicalizeContainerName } from './docker-helpers.js';
+import { canonicalizeContainerName, getRecreateOptions } from './docker-helpers.js';
 import {
   buildDiscoveredContainer,
   type DockerContainerInspectPayload,
@@ -165,8 +165,10 @@ function persistRank({ remove, previous }: Observation) {
 }
 
 function confirmRecreatedRemovals(observations: Observation[]) {
-  const replacements = new Set(
-    observations.flatMap(({ discovered }) => (discovered ? [nameIdentity(discovered)] : [])),
+  const replacements = new Map(
+    observations.flatMap(({ discovered }) =>
+      discovered ? [[nameIdentity(discovered), discovered] as const] : [],
+    ),
   );
   for (const observation of observations) {
     const { previous, inspect } = observation;
@@ -347,8 +349,11 @@ async function refreshDockerInventory(
         continue;
       }
       if (remove) {
+        const replacement = replacementIdentities.get(nameIdentity(prior!));
         store.deleteContainer(id, {
-          replacementExpected: replacementIdentities.has(nameIdentity(prior!)),
+          ...(replacement
+            ? getRecreateOptions(prior!, replacement)
+            : { replacementExpected: false }),
           context: deps.context,
         });
         result.removedIds.push(id);
