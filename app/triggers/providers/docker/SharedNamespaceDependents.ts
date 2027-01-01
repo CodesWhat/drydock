@@ -9,6 +9,7 @@ import {
   verifyContainerStillRunning,
 } from '../../../updates/post-start-liveness.js';
 import { getErrorMessage } from '../../../util/error.js';
+import { mapWithDockerWatchConcurrency } from '../../../watchers/providers/docker/watch-concurrency.js';
 import { isDockerReadTimeout, readWithDeadline, retryStalledRead } from './docker-read-deadline.js';
 import { isDrydockImageReference } from './SelfContainerIdentity.js';
 
@@ -243,7 +244,7 @@ async function inspectListedContainers(
   dockerApi: SharedNamespaceDockerApi,
   skip: (id: string) => boolean,
   unreadable: (name: string, error: unknown, id: string) => void,
-  stallAttempts = 1,
+  { stallAttempts = 1, parallel = false }: { stallAttempts?: number; parallel?: boolean } = {},
 ): Promise<Map<string, SharedNamespaceContainerSpec>> {
   const specs = new Map<string, SharedNamespaceContainerSpec>();
   const listed = await retryStalledRead(
@@ -251,18 +252,37 @@ async function inspectListedContainers(
     'container listing',
     stallAttempts,
   );
-  for (const { Id, Names } of listed) {
-    if (skip(Id)) {
-      continue;
-    }
+  const candidates = listed.filter(({ Id }) => !skip(Id));
+  const inspect = async ({ Id, Names }: ListedContainer) => {
     try {
-      const spec = await inspectListedContainer(dockerApi, Id, stallAttempts);
-      if (spec) {
-        specs.set(Id, spec);
-      }
+      return await inspectListedContainer(dockerApi, Id, stallAttempts);
     } catch (error: unknown) {
       unreadable(Names?.[0]?.replace(/^\//, '') ?? Id.slice(0, 12), error, Id);
+      return undefined;
     }
+  };
+
+  if (parallel) {
+    let failed = false;
+    const inspected = await mapWithDockerWatchConcurrency(candidates, async (candidate) => {
+      // A refusal ends the scan. Drain queued slots without starting more Docker requests.
+      if (failed) return undefined;
+      try {
+        return await inspect(candidate);
+      } catch (error: unknown) {
+        failed = true;
+        throw error;
+      }
+    });
+    // Keep listing order for resolving references and ordering borrowers.
+    for (const [index, spec] of inspected.entries()) {
+      if (spec) specs.set(candidates[index].Id, spec);
+    }
+    return specs;
+  }
+  for (const candidate of candidates) {
+    const spec = await inspect(candidate);
+    if (spec) specs.set(candidate.Id, spec);
   }
   return specs;
 }
@@ -708,7 +728,7 @@ export async function getDrydockPidNamespaceRefusal(
           `Unable to check whether ${unreadableName} is a Drydock sharing the PID namespace of ${name} (${getErrorMessage(error)})`,
         );
       },
-      2,
+      { stallAttempts: 2, parallel: options.stops === 'namespace-sharers' },
     );
     const owner =
       typeof target === 'string'
