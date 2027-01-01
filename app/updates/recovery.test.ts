@@ -5,6 +5,7 @@ const {
   mockGetOperationById,
   mockMarkOperationTerminal,
   mockGetOperationsByContainerId,
+  mockGetOperationsByContainerIdentity,
   mockGetContainer,
   mockGetContainers,
   mockGetState,
@@ -16,6 +17,7 @@ const {
   mockGetOperationById: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
   mockGetOperationsByContainerId: vi.fn(() => []),
+  mockGetOperationsByContainerIdentity: vi.fn(() => []),
   mockGetContainer: vi.fn(),
   mockGetContainers: vi.fn(),
   mockGetState: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock('../store/update-operation.js', () => ({
   getOperationById: mockGetOperationById,
   markOperationTerminal: mockMarkOperationTerminal,
   getOperationsByContainerId: mockGetOperationsByContainerId,
+  getOperationsByContainerIdentity: mockGetOperationsByContainerIdentity,
 }));
 
 vi.mock('../store/container.js', () => ({
@@ -1324,6 +1327,7 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
     );
     mockFindDockerTriggerForContainer.mockReturnValue(trigger);
     mockGetOperationsByContainerId.mockReturnValue([]);
+    mockGetOperationsByContainerIdentity.mockReturnValue([]);
   });
 
   afterEach(() => {
@@ -1370,6 +1374,7 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
 
     expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 1 });
 
+    expect(mockGetOperationsByContainerIdentity).not.toHaveBeenCalled();
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
       'op-api',
       expect.objectContaining({
@@ -1390,6 +1395,21 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
 
     expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
 
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    expect(mockDispatchAcceptedGroups).toHaveBeenCalledTimes(1);
+  });
+
+  test('a succeeded upstream found through its stored identity lets its dependents proceed', () => {
+    const identityKey = 'edge-1::local::db';
+    mockGetContainers.mockReturnValue([{ ...db, identityKey }, api, proxy]);
+    mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
+    mockGetOperationsByContainerIdentity.mockReturnValue([
+      { id: 'op-db', containerName: db.name, status: 'succeeded', batchId: 'batch-1' },
+    ]);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockGetOperationsByContainerIdentity).toHaveBeenCalledWith(identityKey);
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
     expect(mockDispatchAcceptedGroups).toHaveBeenCalledTimes(1);
   });

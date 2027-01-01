@@ -316,17 +316,23 @@ function withApprovedDigest(container: Container, persisted: Container | undefin
 }
 
 /**
- * The first expired or failed operation, in the same batch, of any container
+ * The first expired, failed or rolled-back operation in the same batch for any container
  * the given container transitively depends on.
  */
 function findLostUpstreamOperation(
   containerId: string,
   batchId: string | undefined,
   edges: ReturnType<typeof buildDependencyGraph>['edges'],
+  containersById: ReadonlyMap<string, Container>,
 ): { containerId: string; operation: { id: string; status: string } } | undefined {
   if (!batchId) {
     return undefined;
   }
+  const blocksBatch = (operation: RecoveryOperation) =>
+    operation.batchId === batchId &&
+    (operation.status === 'expired' ||
+      operation.status === 'failed' ||
+      operation.status === 'rolled-back');
   const seen = new Set<string>([containerId]);
   const queue = [containerId];
   while (queue.length > 0) {
@@ -337,15 +343,16 @@ function findLostUpstreamOperation(
       }
       seen.add(edge.to);
       queue.push(edge.to);
-      const lost = updateOperationStore
-        .getOperationsByContainerId(edge.to)
-        .find(
-          (operation) =>
-            operation.batchId === batchId &&
-            (operation.status === 'expired' ||
-              operation.status === 'failed' ||
-              operation.status === 'rolled-back'),
-        );
+      let lost = updateOperationStore.getOperationsByContainerId(edge.to).find(blocksBatch);
+      if (!lost) {
+        // The graph and the map come from the same inventory. A Compose rollback can restore
+        // the workload under a third ID. Its name distinguishes replicas of the same service.
+        const upstream = containersById.get(edge.to) as Container;
+        const identity = upstream.identityKey ?? deriveContainerIdentityKey(upstream);
+        lost = updateOperationStore
+          .getOperationsByContainerIdentity(identity)
+          .find((operation) => operation.containerName === upstream.name && blocksBatch(operation));
+      }
       if (lost) {
         return { containerId: edge.to, operation: lost };
       }
@@ -462,15 +469,20 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
       pending.push({ operationId: operation.id, agentName, container });
       pendingByBatch.set(operation.batchId, pending);
     }
-    // An upstream operation lost to the restart (expired, or failed) never
-    // reports an outcome to a waiter, and recovery has no entry for it, so its
-    // dependents would dispatch on an unknown result. Skip them instead.
+    // Terminal upstream operations have no dispatch entry or waiter after restart.
+    // Use their persisted outcomes to skip dependents of unsuccessful updates.
     const { edges } = buildDependencyGraph(liveContainers, {
       crossHostOrdering: true,
     });
+    const containersById = new Map(liveContainers.map((container) => [container.id, container]));
     for (let index = accepted.length - 1; index >= 0; index -= 1) {
       const { request, batchId } = accepted[index];
-      const blocking = findLostUpstreamOperation(request.container.id, batchId, edges);
+      const blocking = findLostUpstreamOperation(
+        request.container.id,
+        batchId,
+        edges,
+        containersById,
+      );
       if (!blocking) {
         continue;
       }

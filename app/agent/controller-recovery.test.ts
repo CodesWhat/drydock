@@ -877,6 +877,65 @@ describe('traditional agent operation recovery', () => {
     expect(localUpdate).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    { upstreamName: web.name, upstreamBatch: 'batch', blocked: true },
+    { upstreamName: web.name, upstreamBatch: 'earlier-batch', blocked: false },
+    { upstreamName: 'web-replica', upstreamBatch: 'batch', blocked: false },
+  ])(
+    'recovers a dependent after a Compose rollback of $upstreamName in $upstreamBatch',
+    async ({ upstreamName, upstreamBatch, blocked }) => {
+      ddEnvVars.DD_UPDATE_CROSS_HOST_ORDERING = 'true';
+      const labels = {
+        'com.docker.compose.project': 'stack',
+        'com.docker.compose.service': 'web',
+      };
+      const upstream = { ...web, name: upstreamName, labels };
+      const restored = { ...web, id: 'restored-web-id', labels };
+      vi.mocked(containers.getContainer).mockImplementation((id) =>
+        [upstream, downstream].find((container) => container.id === id),
+      );
+      queue(operationId, upstream, upstreamBatch);
+      queue('worker-operation', downstream, 'batch');
+      await client.runRemoteTrigger(upstream, 'docker', 'update', { operationId });
+      await client.handleEvent('dd:update-operation-changed', {
+        ...active,
+        containerName: upstream.name,
+        newContainerId: 'failed-replacement-id',
+        status: 'rolled-back',
+        phase: 'rolled-back',
+      });
+      expect(row()).toMatchObject({
+        status: 'rolled-back',
+        containerId: upstream.id,
+        newContainerId: 'failed-replacement-id',
+      });
+
+      client.stop();
+      reopenController();
+      vi.mocked(containers.getContainers).mockReturnValue([restored, downstream]);
+      vi.mocked(containers.getContainer).mockImplementation((id) =>
+        [restored, downstream].find((container) => container.id === id),
+      );
+
+      const result = recoverQueuedOperationsOnStartup();
+      await vi.advanceTimersByTimeAsync(0);
+
+      if (blocked) {
+        expect(result).toEqual({ resumed: 0, abandoned: 1 });
+        expect(localUpdate).not.toHaveBeenCalled();
+        expect(operations.getOperationById('worker-operation')).toMatchObject({
+          status: 'skipped-dependency',
+          skippedDependencyReason: 'upstream-failed',
+          blockingContainerId: restored.id,
+          blockingOperationId: operationId,
+        });
+      } else {
+        expect(result).toEqual({ resumed: 1, abandoned: 0 });
+        expect(localUpdate).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
   test.each([true, false])(
     'a dependent waits for a remote result across controller restart=%s',
     async (restart) => {
