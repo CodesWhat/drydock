@@ -373,7 +373,7 @@ describe('Docker watcher mutation follow-ups: watch and enumeration', () => {
         await docker.getContainers();
 
         expect(storeContainer.deleteContainer.mock.calls).toEqual([
-          ['same-source', { replacementExpected: true }],
+          ['same-source', { retainLifecycle: true }],
         ]);
       });
     });
