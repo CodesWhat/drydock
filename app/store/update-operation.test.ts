@@ -2254,7 +2254,9 @@ describe('Update Operation Store', () => {
     process.env.DD_UPDATE_OPERATION_MAX_ENTRIES = '1';
     process.env.DD_UPDATE_OPERATION_RETENTION_DAYS = '365';
 
+    vi.useFakeTimers();
     try {
+      vi.setSystemTime(new Date('2026-02-01T00:00:00.000Z'));
       const fresh = await import('./update-operation.js');
       const database = createDb();
       fresh.createCollections(database);
@@ -2290,6 +2292,7 @@ describe('Update Operation Store', () => {
       expect(fresh.getOperationById(fallsBackToCreatedAt.id)).toBeDefined();
       expect(fresh.getOperationById(invalidTimestamp.id)).toBeUndefined();
     } finally {
+      vi.useRealTimers();
       if (previousMaxEntries === undefined) {
         delete process.env.DD_UPDATE_OPERATION_MAX_ENTRIES;
       } else {
