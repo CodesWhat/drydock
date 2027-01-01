@@ -94,6 +94,7 @@ describe('Stats Router', () => {
       getWatchers: expect.any(Function),
       resourceAlerts: expect.objectContaining({
         evaluate: expect.any(Function),
+        retainTargets: expect.any(Function),
         clear: expect.any(Function),
       }),
     });
@@ -118,7 +119,7 @@ describe('Stats Router', () => {
     const raw = { memory_stats: { usage: 85, limit: 100 } };
     const snapshot = calculateContainerStatsSnapshot(target.id, raw, undefined, 0);
     mockGetContainer.mockReturnValueOnce(undefined);
-    args.resourceAlerts!.evaluate([target], new Map([[target.id, { raw, snapshot }]]), 0, 10000);
+    args.resourceAlerts!.evaluate(target, { raw, snapshot }, 0, 10000);
     expect(mockGetContainer).toHaveBeenCalledExactlyOnceWith('c1');
   });
 

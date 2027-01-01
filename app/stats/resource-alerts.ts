@@ -22,6 +22,7 @@ export type ResourceAlertSample = {
   snapshot: ContainerStatsSnapshot;
   raw: DockerContainerStats;
   previous?: DockerContainerStats;
+  verifiedRun?: string;
 };
 
 type Rule = {
@@ -41,12 +42,14 @@ type MetricValues = Partial<Record<Metric, number>>;
 type RuleEntry = { rule: Rule; state: RuleState };
 type TargetRules = Partial<Record<Metric, RuleEntry>>;
 type TargetState = { rules: TargetRules; startedAt?: string };
+type AlertRun = { startedAt?: string; verifiedRun?: string };
 type EvaluationClock = { nowMs: number; observedAtMs: number; maxGapMs: number };
 
 export interface ContainerResourceAlerts {
+  retainTargets(containers: readonly ResourceAlertTarget[]): void;
   evaluate(
-    containers: readonly ResourceAlertTarget[],
-    samples: ReadonlyMap<string, ResourceAlertSample>,
+    target: ResourceAlertTarget,
+    sample: ResourceAlertSample | undefined,
     nowMs: number,
     intervalMs: number,
   ): void;
@@ -80,6 +83,29 @@ function metricLimit(metric: Metric, labels: Container['labels']): number | unde
     return undefined;
   }
   return limit;
+}
+
+function getLimits(labels: Container['labels']): MetricValues {
+  return { cpu: metricLimit('cpu', labels), memory: metricLimit('memory', labels) };
+}
+
+export function hasResourceAlertRules(target: ResourceAlertTarget): boolean {
+  if (target.status !== 'running' || !target.labels) {
+    return false;
+  }
+  const { cpu, memory } = getLimits(target.labels);
+  return cpu !== undefined || memory !== undefined;
+}
+
+function runMatches(
+  { startedAt, verifiedRun }: AlertRun,
+  liveStartedAt: string | undefined,
+): boolean {
+  if (!startedAt || !liveStartedAt || startedAt === liveStartedAt) {
+    return true;
+  }
+  // Inventory may lag a Docker inspection. A newer store run always wins.
+  return verifiedRun !== undefined && Date.parse(liveStartedAt) < Date.parse(verifiedRun);
 }
 
 function isReading(value: unknown): value is number {
@@ -174,33 +200,8 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
     this.targets.clear();
   }
 
-  evaluate(
-    containers: readonly ResourceAlertTarget[],
-    samples: ReadonlyMap<string, ResourceAlertSample>,
-    nowMs: number,
-    intervalMs: number,
-  ): void {
-    const currentIds = new Set<string>();
-    for (const target of containers) {
-      if (target.status !== 'running' || !target.labels) {
-        continue;
-      }
-      const limits = {
-        cpu: metricLimit('cpu', target.labels),
-        memory: metricLimit('memory', target.labels),
-      };
-      if (limits.cpu === undefined && limits.memory === undefined) {
-        continue;
-      }
-      const sample = samples.get(target.id);
-      const next = this.evaluateContainer(target, limits, getReadings(sample), {
-        nowMs,
-        observedAtMs: sample ? Date.parse(sample.snapshot.timestamp) : Number.NaN,
-        maxGapMs: intervalMs * MAX_SAMPLE_GAP_INTERVALS,
-      });
-      currentIds.add(target.id);
-      this.targets.set(target.id, next);
-    }
+  retainTargets(containers: readonly ResourceAlertTarget[]): void {
+    const currentIds = new Set(containers.map((target) => target.id));
     for (const id of this.targets.keys()) {
       if (!currentIds.has(id)) {
         this.targets.delete(id);
@@ -208,16 +209,48 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
     }
   }
 
+  evaluate(
+    target: ResourceAlertTarget,
+    sample: ResourceAlertSample | undefined,
+    nowMs: number,
+    intervalMs: number,
+  ): void {
+    if (target.status !== 'running' || !target.labels) {
+      this.targets.delete(target.id);
+      return;
+    }
+    const limits = getLimits(target.labels);
+    if (limits.cpu === undefined && limits.memory === undefined) {
+      this.targets.delete(target.id);
+      return;
+    }
+    const next = this.evaluateContainer(target, limits, sample, {
+      nowMs,
+      observedAtMs: sample ? Date.parse(sample.snapshot.timestamp) : Number.NaN,
+      maxGapMs: intervalMs * MAX_SAMPLE_GAP_INTERVALS,
+    });
+    this.targets.set(target.id, next);
+  }
+
   private evaluateContainer(
     target: ResourceAlertTarget,
     limits: MetricValues,
-    readings: MetricValues,
+    sample: ResourceAlertSample | undefined,
     clock: EvaluationClock,
   ): TargetState {
     const rules: TargetRules = {};
+    const readings = getReadings(sample);
     const previous = this.targets.get(target.id);
     const lastKnownStart = previous?.startedAt;
-    const startedAt = target.details?.startedAt ?? lastKnownStart;
+    const verifiedRun = sample?.verifiedRun;
+    // After a verified run, a missing sample can arrive while inventory still
+    // describes the prior run.
+    const inventoryStart = target.details?.startedAt;
+    const startedAt =
+      verifiedRun ??
+      (lastKnownStart && inventoryStart && Date.parse(inventoryStart) < Date.parse(lastKnownStart)
+        ? lastKnownStart
+        : (inventoryStart ?? lastKnownStart));
     const priorRules = lastKnownStart && lastKnownStart !== startedAt ? undefined : previous?.rules;
     for (const metric of METRICS) {
       const limit = limits[metric];
@@ -236,7 +269,10 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
       rules[metric] = entry;
       const transition = advanceRule(entry, readings[metric], clock);
       if (transition) {
-        this.send(target.id, { metric, ...transition }, entry, clock.nowMs);
+        this.send(target.id, { metric, ...transition }, entry, clock.nowMs, {
+          startedAt,
+          verifiedRun,
+        });
       }
     }
     return { rules, startedAt };
@@ -247,11 +283,13 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
     transition: Pick<ContainerResourceThresholdEventPayload, 'metric' | 'state' | 'value'>,
     entry: RuleEntry,
     nowMs: number,
+    run: AlertRun,
   ): void {
     const container = this.deps.getContainer(containerId);
-    if (container?.status !== 'running') {
+    if (container?.status !== 'running' || !runMatches(run, container.details?.startedAt)) {
       return;
     }
+    const { verifiedRun } = run;
     const { rule, state } = entry;
     state.firing = transition.state === 'firing';
     if (state.firing) {
@@ -261,7 +299,10 @@ class ResourceAlertEvaluator implements ContainerResourceAlerts {
     this.deps
       .emit({
         ...transition,
-        container,
+        container:
+          container.details && verifiedRun
+            ? { ...container, details: { ...container.details, startedAt: verifiedRun } }
+            : container,
         containerName: container.name,
         limit: rule.limit,
         forSeconds: rule.forSeconds,

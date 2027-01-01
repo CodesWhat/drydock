@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { ddEnvVars } from '../configuration/index.js';
 import type { Container } from '../model/container.js';
 import { createContainerStatsAggregator } from './aggregator.js';
-import type { ContainerResourceAlerts } from './resource-alerts.js';
+import { type ContainerResourceAlerts, createContainerResourceAlerts } from './resource-alerts.js';
 
 vi.mock('../log/index.js', () => ({
   default: {
@@ -16,9 +16,10 @@ vi.mock('../log/index.js', () => ({
   },
 }));
 
-type FakeContainer = Pick<Container, 'id' | 'name' | 'watcher'> & {
-  details?: { startedAt: string };
-};
+type FakeContainer = Pick<Container, 'id' | 'name' | 'watcher'> &
+  Partial<Pick<Container, 'status' | 'labels'>> & {
+    details?: { startedAt: string };
+  };
 
 function makePayload(cpuTotal: number, systemTotal: number, memUsage = 256, memLimit = 1024) {
   return {
@@ -61,6 +62,8 @@ function createHarness(options: HarnessOptions = {}) {
     Promise<ReturnType<typeof makePayload> | null>
   >();
   fetchSnapshot.mockResolvedValue(null);
+  const inspect = vi.fn();
+  const getContainer = vi.fn(() => ({ stats: async () => null, inspect }));
 
   let tickCallback: (() => void) | undefined;
   let timerHandle: unknown;
@@ -82,7 +85,7 @@ function createHarness(options: HarnessOptions = {}) {
     getWatchers: () => ({
       'docker.local': {
         dockerApi: {
-          getContainer: () => ({ stats: async () => null }),
+          getContainer,
         },
       },
     }),
@@ -111,6 +114,8 @@ function createHarness(options: HarnessOptions = {}) {
     aggregator,
     containerList,
     fetchSnapshot,
+    getContainer,
+    inspect,
     setIntervalFn,
     clearIntervalFn,
     tick,
@@ -131,8 +136,10 @@ describe('stats/aggregator', () => {
     vi.useFakeTimers();
     const evaluate = vi.fn();
     const { aggregator, fetchSnapshot, tick } = createHarness({
-      resourceAlerts: { evaluate, clear: vi.fn() },
+      resourceAlerts: { evaluate, retainTargets: vi.fn(), clear: vi.fn() },
     });
+    const readingFor = (id: string) =>
+      evaluate.mock.calls.filter(([target]) => target.id === id).at(-1)?.[1];
     try {
       aggregator.start();
       fetchSnapshot.mockResolvedValue(makePayload(100, 1000));
@@ -144,19 +151,187 @@ describe('stats/aggregator', () => {
         }),
       );
       await tick();
+      expect(readingFor('c2').previous).toEqual(makePayload(100, 1000));
       await vi.advanceTimersByTimeAsync(8000);
       expect(fetchSnapshot.mock.calls[2][2].aborted).toBe(true);
-      expect([...evaluate.mock.calls[1][1].keys()]).toEqual(['c2']);
+      expect(readingFor('c1')).toBeUndefined();
       expect(aggregator.getCurrent().watchedCount).toBe(1);
       fetchSnapshot.mockResolvedValue(makePayload(200, 2000));
       await tick();
-      expect(evaluate.mock.calls[2][1].get('c1').previous).toBeUndefined();
+      expect(readingFor('c1').previous).toBeUndefined();
       finish(makePayload(300, 3000));
       await tick();
-      expect(evaluate.mock.calls[3][1].get('c1').previous).toEqual(makePayload(200, 2000));
+      expect(readingFor('c1').previous).toEqual(makePayload(200, 2000));
     } finally {
       aggregator.stop();
       vi.useRealTimers();
+    }
+  });
+
+  test('drops readings from a previous run with stale inventory and uses the new run immediately', async () => {
+    const oldStart = '2026-03-14T12:00:00.000Z';
+    const newStart = '2026-03-14T12:00:02.000Z';
+    const containers: FakeContainer[] = [
+      {
+        id: 'c1',
+        name: 'web',
+        watcher: 'local',
+        status: 'running',
+        labels: { 'dd.alert.memory': '75', 'dd.alert.for': '0' },
+        details: { startedAt: oldStart },
+      },
+      { id: 'c2', name: 'peer', watcher: 'local' },
+    ];
+    const stored = {
+      ...containers[0],
+      details: { ...containers[0].details, ports: [], env: [], volumes: [] },
+    } as Container;
+    const emit = vi.fn(async () => {});
+    const resourceAlerts = createContainerResourceAlerts({ getContainer: () => stored, emit });
+    const { aggregator, fetchSnapshot, getContainer, inspect, tick } = createHarness({
+      containers,
+      resourceAlerts,
+    });
+    const stale = { ...makePayload(100, 1000, 900), read: '2026-03-14T12:00:01.000Z' };
+    const current = { ...makePayload(1200, 2000, 900), read: '2026-03-14T12:00:03.000Z' };
+    let resolvePeer!: (value: ReturnType<typeof makePayload> | null) => void;
+    fetchSnapshot.mockResolvedValueOnce(stale).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePeer = resolve;
+      }),
+    );
+    inspect.mockResolvedValue({ Id: 'c1', State: { Running: true, StartedAt: newStart } });
+
+    aggregator.start();
+    try {
+      await tick();
+      expect(getContainer.mock.calls).toEqual([['c1']]);
+      expect(inspect).toHaveBeenCalledExactlyOnceWith({ abortSignal: expect.any(AbortSignal) });
+      expect(emit).not.toHaveBeenCalled();
+      resolvePeer(makePayload(50, 100));
+      await drainMicrotasks();
+
+      fetchSnapshot.mockResolvedValueOnce(current);
+      await tick();
+      expect(aggregator.getCurrent().topCpu[0].cpuPercent).toBe(0);
+      expect(emit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          state: 'firing',
+          container: expect.objectContaining({
+            details: expect.objectContaining({ startedAt: newStart }),
+          }),
+        }),
+      );
+      expect(stored.details?.startedAt).toBe(oldStart);
+    } finally {
+      aggregator.stop();
+    }
+  });
+
+  test('alert inspection shares the stats deadline and a stalled peer does not delay dispatch', async () => {
+    vi.useFakeTimers();
+    const startedAt = '2026-03-14T12:00:00.000Z';
+    const labels = { 'dd.alert.memory': '75', 'dd.alert.for': '0' };
+    const first = {
+      id: 'c1',
+      name: 'web',
+      watcher: 'local',
+      status: 'running',
+      labels,
+    } as Container;
+    const peer = { ...first, id: 'c2', name: 'peer' };
+    const emit = vi.fn(async () => {});
+    const resourceAlerts = createContainerResourceAlerts({ getContainer: () => first, emit });
+    const { aggregator, fetchSnapshot, inspect, tick } = createHarness({
+      containers: [first, peer],
+      resourceAlerts,
+    });
+    const raw = { ...makePayload(100, 1000, 900), read: '2026-03-14T12:00:01.000Z' };
+    fetchSnapshot
+      .mockImplementationOnce(async () => raw)
+      .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(raw), 5000)));
+    inspect
+      .mockResolvedValueOnce({ Id: 'c1', State: { Running: true, StartedAt: startedAt } })
+      .mockReturnValueOnce(new Promise(() => {}));
+
+    aggregator.start();
+    try {
+      await tick();
+      expect(emit).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      const pendingSignal = inspect.mock.calls[1][0].abortSignal;
+      expect(pendingSignal).toBe(fetchSnapshot.mock.calls[1][2]);
+      expect(pendingSignal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(pendingSignal.aborted).toBe(true);
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(aggregator.getCurrent().watchedCount).toBe(2);
+    } finally {
+      aggregator.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each([
+    ['no stats timestamp', undefined, 'c1', undefined, false],
+    ['stats from a replacement', '2026-03-14T12:00:01Z', 'c2', undefined, false],
+    [
+      'inspect for a different container',
+      '2026-03-14T12:00:01Z',
+      'c1',
+      { Id: 'c2', State: { Running: true, StartedAt: '2026-03-14T12:00:00Z' } },
+      true,
+    ],
+    [
+      'a stopped container',
+      '2026-03-14T12:00:01Z',
+      'c1',
+      { Id: 'c1', State: { Running: false, StartedAt: '2026-03-14T12:00:00Z' } },
+      true,
+    ],
+    [
+      'missing start time',
+      '2026-03-14T12:00:01Z',
+      'c1',
+      { Id: 'c1', State: { Running: true } },
+      true,
+    ],
+    [
+      'zero start time',
+      '2026-03-14T12:00:01Z',
+      'c1',
+      { Id: 'c1', State: { Running: true, StartedAt: '0001-01-01T00:00:00Z' } },
+      true,
+    ],
+  ] as const)('skips an alert reading with %s', async (_reason, read, id, state, shouldInspect) => {
+    const target: FakeContainer = {
+      id: 'c1',
+      name: 'web',
+      watcher: 'local',
+      status: 'running',
+      labels: { 'dd.alert.memory': '75', 'dd.alert.for': '0' },
+    };
+    const evaluate = vi.fn();
+    const { aggregator, fetchSnapshot, inspect, tick } = createHarness({
+      containers: [target],
+      resourceAlerts: { evaluate, retainTargets: vi.fn(), clear: vi.fn() },
+    });
+    const raw = { ...makePayload(100, 1000, 900), read, id };
+    fetchSnapshot.mockResolvedValue(raw);
+    inspect.mockResolvedValue(state);
+    aggregator.start();
+    try {
+      await tick();
+      expect(inspect).toHaveBeenCalledTimes(shouldInspect ? 1 : 0);
+      expect(evaluate).toHaveBeenCalledExactlyOnceWith(
+        target,
+        undefined,
+        expect.any(Number),
+        10_000,
+      );
+      expect(aggregator.getCurrent().watchedCount).toBe(id === target.id ? 1 : 0);
+    } finally {
+      aggregator.stop();
     }
   });
 
@@ -228,7 +403,7 @@ describe('stats/aggregator', () => {
   });
 
   test('feeds alert evaluation every valid sample regardless of its dashboard rank', async () => {
-    const resourceAlerts = { evaluate: vi.fn(), clear: vi.fn() };
+    const resourceAlerts = { evaluate: vi.fn(), retainTargets: vi.fn(), clear: vi.fn() };
     const { aggregator, fetchSnapshot, tick, containerList, getNowMs } = createHarness({
       topN: 1,
       resourceAlerts,
@@ -240,31 +415,30 @@ describe('stats/aggregator', () => {
     await tick();
 
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);
-    expect(resourceAlerts.evaluate).toHaveBeenCalledExactlyOnceWith(
-      containerList,
-      new Map([
-        ['c1', expect.objectContaining({ raw: first })],
-        ['c2', expect.objectContaining({ raw: second })],
-      ]),
-      getNowMs(),
-      10_000,
-    );
+    expect(resourceAlerts.retainTargets).toHaveBeenCalledExactlyOnceWith(containerList);
+    expect(resourceAlerts.evaluate.mock.calls).toEqual([
+      [containerList[0], expect.objectContaining({ raw: first }), getNowMs(), 10_000],
+      [containerList[1], expect.objectContaining({ raw: second }), getNowMs(), 10_000],
+    ]);
     expect(aggregator.getCurrent().topMemory).toHaveLength(1);
 
     // The stats call used the container name but Docker returned a replacement's ID.
     const replaced = { ...first, id: 'replacement' };
     fetchSnapshot.mockResolvedValueOnce(replaced).mockResolvedValueOnce(null);
     await tick();
-    expect(resourceAlerts.evaluate).toHaveBeenLastCalledWith(
-      containerList,
-      new Map(),
-      getNowMs(),
-      10_000,
+    expect(resourceAlerts.evaluate.mock.calls.slice(-2)).toEqual(
+      expect.arrayContaining([
+        [containerList[0], undefined, getNowMs(), 10_000],
+        [containerList[1], undefined, getNowMs(), 10_000],
+      ]),
     );
     expect(aggregator.getCurrent().topMemory).toEqual([]);
     fetchSnapshot.mockResolvedValueOnce(first).mockResolvedValueOnce(null);
     await tick();
-    expect(resourceAlerts.evaluate.mock.calls.at(-1)?.[1].get('c1').previous).toBeUndefined();
+    const call = resourceAlerts.evaluate.mock.calls
+      .slice(-2)
+      .find(([target]) => target.id === 'c1');
+    expect(call?.[1]).toEqual(expect.objectContaining({ previous: undefined }));
     aggregator.stop();
     expect(resourceAlerts.clear).toHaveBeenCalledOnce();
   });

@@ -46,12 +46,7 @@ function harness(labels: Container['labels'] = {}) {
       ...reading,
       snapshot: { ...reading.snapshot, timestamp: new Date(observedAtMs).toISOString() },
     };
-    alerts.evaluate(
-      [container],
-      timedReading ? new Map([[container.id, timedReading]]) : new Map(),
-      timestamp,
-      intervalMs,
-    );
+    alerts.evaluate(container, timedReading, timestamp, intervalMs);
   }
 
   return { alerts, container, emit, evaluate, getContainer };
@@ -210,6 +205,39 @@ describe('container resource alerts', () => {
     expect(emit).toHaveBeenCalledTimes(1);
   });
 
+  test('suppresses a transition when the latest stored run is newer than the reading', () => {
+    const { container, getContainer, emit, evaluate } = harness({
+      'dd.alert.memory': '75',
+      'dd.alert.for': '0',
+    });
+    const firstStart = '1970-01-01T00:00:00.000Z';
+    const secondStart = '1970-01-01T00:00:10.000Z';
+    container.details = runDetails(firstStart);
+    getContainer.mockReturnValueOnce({ ...container, details: runDetails(secondStart) });
+
+    evaluate(20_000, { ...sample(85), verifiedRun: firstStart });
+    expect(emit).not.toHaveBeenCalled();
+
+    container.details = runDetails(secondStart);
+    evaluate(30_000, { ...sample(95), verifiedRun: secondStart });
+    expect(emit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ value: 95 }));
+  });
+
+  test('does not restore old alert state when a verified run has a gap and inventory lags', () => {
+    const { container, emit, evaluate } = harness({
+      'dd.alert.memory': '75',
+      'dd.alert.for': '0',
+    });
+    container.details = runDetails('1970-01-01T00:00:00.000Z');
+    const verifiedRun = '1970-01-01T00:00:10.000Z';
+
+    evaluate(20_000, { ...sample(85), verifiedRun });
+    evaluate(30_000);
+    evaluate(40_000, { ...sample(85), verifiedRun });
+
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
   test('invalid memory data and reset CPU counters never count as a recovery', () => {
     const { emit, evaluate } = harness({
       'dd.alert.memory': '80',
@@ -245,7 +273,7 @@ describe('container resource alerts', () => {
     evaluate(20_000, sample(90));
     container.status = 'running';
     evaluate(30_000, sample(90));
-    alerts.evaluate([], new Map(), 40_000, intervalMs);
+    alerts.retainTargets([]);
     evaluate(50_000, sample(90));
     alerts.clear();
     evaluate(60_000, sample(90));
