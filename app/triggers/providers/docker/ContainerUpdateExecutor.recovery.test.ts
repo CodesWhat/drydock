@@ -524,6 +524,20 @@ describe('startup recovery of a native rollback', () => {
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
 
+  test('leaves both containers alone when the rollback journal lacks the target image', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ image }));
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        targetImage: undefined,
+        rollbackRecovery: { shouldRun: true },
+      }),
+    );
+    expect(daemon.calls).toEqual([]);
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+  });
+
   test('leaves an unrelated container under the original name untouched', async () => {
     const daemon = createDaemon(oldContainer(), replacement({ id: 'foreign-id', image }));
     await reconcile(
