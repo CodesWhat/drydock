@@ -86,6 +86,42 @@ describe('ContainerStateAlertTracker', () => {
     );
   });
 
+  test.each(['137', '143'])(
+    'a stop before die with exit %s is still an explicit stop',
+    async (exitCode) => {
+      const { tracker, emit } = build();
+      tracker.observe(dockerEvent('stop'));
+      tracker.observe(dockerEvent('die', { exitCode }));
+      await settle();
+      expect(emit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ kind: 'container-stopped', exitCode: Number(exitCode) }),
+      );
+    },
+  );
+
+  test('a new start separates a lone stop from an immediate crash', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('stop'));
+    tracker.observe(dockerEvent('start'));
+    tracker.observe(dockerEvent('die', { exitCode: '143' }));
+    await settle();
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: 'container-exited' }),
+    );
+  });
+
+  test('a lone stop expires without masking a later crash', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('stop'));
+    await settle();
+    expect(emit).not.toHaveBeenCalled();
+    tracker.observe(dockerEvent('die', { exitCode: '137' }));
+    await settle();
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: 'container-exited' }),
+    );
+  });
+
   test('oom and die for one crash produce a single container-oom-killed alert', async () => {
     const { tracker, emit } = build();
     tracker.observe(dockerEvent('oom'));
@@ -226,6 +262,7 @@ describe('ContainerStateAlertTracker', () => {
     const { tracker, emit } = build();
     tracker.observe(null);
     tracker.observe('die');
+    tracker.observe(dockerEvent('pause'));
     tracker.observe(dockerEvent('start'));
     tracker.observe(dockerEvent('stop'));
     tracker.observe({ Action: 'die', Actor: {} });
