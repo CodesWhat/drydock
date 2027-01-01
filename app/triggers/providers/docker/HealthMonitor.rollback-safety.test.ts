@@ -732,7 +732,19 @@ describe('rollback restores the pre-update running state', () => {
         calls.push('refused network allocation');
         throw error;
       });
-      const controller = arm(dockerApi, createRealDocker(log), log, { mode: 'health' });
+      const docker = createRealDocker(log);
+      const stopContainer = docker.containerUpdateExecutor.stopContainer;
+      vi.spyOn(docker.containerUpdateExecutor, 'stopContainer').mockImplementationOnce(
+        (...args) => {
+          expect(operations[0]).toMatchObject({
+            phase: 'renamed',
+            oldContainerStopped: false,
+            rollbackRecovery: { stopBeforeCreateRetry: true },
+          });
+          return stopContainer(...args);
+        },
+      );
+      const controller = arm(dockerApi, docker, log, { mode: 'health' });
 
       await vi.advanceTimersByTimeAsync(10_000);
 
@@ -755,6 +767,35 @@ describe('rollback restores the pre-update running state', () => {
       controller.abort();
     },
   );
+
+  test('leaves the original running if the stop before create retry cannot be recorded', async () => {
+    const log = createLog();
+    const { dockerApi, state, calls } = createDockerApi({
+      replacementRunning: true,
+      unhealthy: true,
+    });
+    dockerApi.createContainer.mockRejectedValueOnce(
+      Object.assign(new Error('Address already in use'), { statusCode: 409 }),
+    );
+    const update = vi.mocked(updateOperation);
+    const write = update.getMockImplementation()!;
+    const controller = arm(dockerApi, createRealDocker(log), log, { mode: 'health' });
+
+    await update.withImplementation(
+      (id, patch) =>
+        patch?.rollbackRecovery?.stopBeforeCreateRetry ? undefined : write(id, patch),
+      () => vi.advanceTimersByTimeAsync(10_000),
+    );
+
+    expect(dockerApi.createContainer).toHaveBeenCalledOnce();
+    expect(calls).not.toContain('stop replacement-1');
+    expect(state.current).toMatchObject({ name: 'web', running: true });
+    expect(operations[0]).toMatchObject({
+      status: 'failed',
+      lastError: expect.stringContaining('Cannot record the rollback stop for web'),
+    });
+    controller.abort();
+  });
 
   test('does not retry a network error when the daemon did not confirm a refusal', async () => {
     const log = createLog();

@@ -41,6 +41,7 @@ interface RollbackRecovery {
   shouldRun: boolean;
   gate?: { targetDigest: string; targetTag?: string };
   recreateId?: string;
+  stopBeforeCreateRetry?: true;
 }
 
 interface UpdateOperationBase {

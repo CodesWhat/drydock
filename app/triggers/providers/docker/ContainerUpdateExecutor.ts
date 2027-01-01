@@ -832,7 +832,8 @@ function isStopUnrecorded(pending: PendingContainerUpdateOperation): boolean {
   return (
     pending.oldContainerWasRunning === true &&
     pending.oldContainerStopped === false &&
-    STOP_UNCONFIRMED_PHASES.has(pending.phase)
+    (STOP_UNCONFIRMED_PHASES.has(pending.phase) ||
+      pending.rollbackRecovery?.stopBeforeCreateRetry === true)
   );
 }
 
@@ -1429,7 +1430,7 @@ class ContainerUpdateExecutor {
       return this.finishRecoveredNativeRollback(context, replacement, candidate!, temp);
     }
     return this.undoRecoveredNativeRollback(context, replacement, {
-      original,
+      original: original!,
       candidate,
       atOriginalName,
     });
@@ -1486,7 +1487,7 @@ class ContainerUpdateExecutor {
       candidate,
       atOriginalName,
     }: {
-      original: InspectedContainer | undefined;
+      original: InspectedContainer;
       candidate: InspectedContainer | undefined;
       atOriginalName: boolean;
     },
@@ -1494,6 +1495,13 @@ class ContainerUpdateExecutor {
     const { dockerApi, pending, container, logContainer } = context;
     const { oldName, wasRunning } = replacement;
     const oldContainerId = replacement.currentContainerSpec.Id;
+    const needsStart = !isReplacementUp(original.inspection.State);
+    let originalRestarted = needsStart || wasStartedAgain(pending, original.inspection);
+    const restoreOptions: RestoreOptions = {
+      afterStart: async () => {
+        originalRestarted = true;
+      },
+    };
 
     try {
       if (candidate) {
@@ -1505,12 +1513,17 @@ class ContainerUpdateExecutor {
         );
       }
       if (atOriginalName) {
-        if (wasRunning && !isReplacementUp(original!.inspection.State)) {
+        if (wasRunning && needsStart) {
           const handle = replacement.currentContainer;
           await this.ensureContainerRunning(handle, oldName, () => handle.start(), logContainer);
         }
       } else {
-        const restored = await this.restoreOriginalContainerState(replacement, true, logContainer);
+        const restored = await this.restoreOriginalContainerState(
+          replacement,
+          true,
+          logContainer,
+          restoreOptions,
+        );
         const message = `the prior container ${oldName} could not be restored`;
         if (restored === 'unknown') {
           return this.deferRecoveryRead(context, message);
@@ -1527,7 +1540,7 @@ class ContainerUpdateExecutor {
       return;
     }
     const sharerFailures =
-      wasRunning && pending.oldContainerStopped
+      wasRunning && originalRestarted
         ? await this.restartSharedNamespaceSharersBestEffort(
             dockerApi,
             oldContainerId,
@@ -3176,13 +3189,13 @@ class ContainerUpdateExecutor {
     logContainer: ContainerUpdateLogger,
   ): Promise<DockerContainerHandle> {
     const { dockerApi, oldName, operationId, rollbackRecovery, wasRunning } = replacement;
+    let recovery = rollbackRecovery;
     const create = async () => {
       // Each create, including a retry, owns just one candidate. Save its marker
       // before Docker can create it, even if Drydock never sees the response.
       const recreateId = randomUUID();
-      if (
-        !this.recordPhase(operationId, { rollbackRecovery: { ...rollbackRecovery, recreateId } })
-      ) {
+      recovery = { ...recovery, recreateId };
+      if (!this.recordPhase(operationId, { rollbackRecovery: recovery })) {
         throw new Error(`Cannot record the rollback create for ${oldName}`);
       }
       const createSpec = {
@@ -3218,6 +3231,11 @@ class ContainerUpdateExecutor {
       if (attempt.candidate) {
         await this.removeRecoveredReplacement(attempt.candidate, {}, oldName, logContainer);
         attempt.candidate = undefined;
+      }
+      // A retry can stop the original while the operation is still in the renamed phase.
+      recovery = { ...recovery, stopBeforeCreateRetry: true };
+      if (!this.recordPhase(operationId, { rollbackRecovery: recovery })) {
+        throw new Error(`Cannot record the rollback stop for ${oldName}`);
       }
       await this.stopReplacedContainer(replacement, attempt, logContainer);
       return create();

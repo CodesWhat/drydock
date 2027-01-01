@@ -52,6 +52,7 @@ type State = {
   Status: string;
   Running: boolean;
   Restarting?: boolean;
+  StartedAt?: string;
   Health?: { Status: string };
 };
 
@@ -296,8 +297,13 @@ describe('startup recovery of a native rollback', () => {
         ]
       : [];
     const daemon = createDaemon(...old, ...candidate);
+    const restartSharedNamespaceSharers = vi.fn(async () => {
+      expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: running() });
+      return [];
+    });
     const executor = createExecutor({
       removeContainer: vi.fn(async (handle) => handle.remove()),
+      restartSharedNamespaceSharers,
     });
     executor.postStartLivenessGraceMs = 0;
     const pending = pendingOperation({
@@ -316,6 +322,9 @@ describe('startup recovery of a native rollback', () => {
       await reconcile(daemon, pending, executor);
     }
 
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledTimes(
+      oldStatus === 'exited' && phase !== 'health-gate-passed' ? 1 : 0,
+    );
     if (phase === 'health-gate-passed') {
       expect(daemon.find('old-id')).toBeUndefined();
       expect(daemon.find('web')?.id).toBe('new-id');
@@ -371,6 +380,7 @@ describe('startup recovery of a native rollback', () => {
 
   test('puts back an originally stopped container without starting it before commit', async () => {
     const daemon = createDaemon(oldContainer(), replacement({ image, state: running() }));
+    const restartSharedNamespaceSharers = vi.fn();
     await reconcile(
       daemon,
       pendingOperation({
@@ -379,7 +389,9 @@ describe('startup recovery of a native rollback', () => {
         targetImage: image,
         rollbackRecovery: { shouldRun: true },
       }),
+      createExecutor({ restartSharedNamespaceSharers }),
     );
+    expect(restartSharedNamespaceSharers).not.toHaveBeenCalled();
     expect(daemon.calls).toEqual(['stop new-id', 'remove new-id', 'rename old-id']);
     expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: { Running: false } });
   });
@@ -400,6 +412,98 @@ describe('startup recovery of a native rollback', () => {
     );
     expect(daemon.calls).toEqual(['start old-id']);
     expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'rollback-failed' });
+  });
+
+  test('repairs borrowers if interrupted after starting the restored original', async () => {
+    const daemon = createDaemon(
+      oldContainer({
+        name: 'web',
+        state: { ...running(), StartedAt: '2026-12-28T00:00:10.000Z' },
+      }),
+    );
+    const restartSharedNamespaceSharers = vi.fn().mockResolvedValue(['borrower still stopped']);
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'renamed',
+        newContainerId: undefined,
+        oldContainerStopped: false,
+        createdAt: '2026-12-28T00:00:00.000Z',
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true },
+      }),
+      createExecutor({ restartSharedNamespaceSharers }),
+    );
+
+    expect(daemon.calls).toEqual([]);
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledWith(
+      daemon,
+      'old-id',
+      'web',
+      expect.anything(),
+      { container, record: undefined },
+    );
+    expect(terminalPatch().lastError).toContain('borrower still stopped');
+  });
+
+  test('waits for a stop sent before retrying a refused rollback create', async () => {
+    const daemon = createDaemon(oldContainer({ state: running(), stopTimeout: 30 }));
+    const restartSharedNamespaceSharers = vi.fn().mockResolvedValue([]);
+    const executor = createExecutor({ restartSharedNamespaceSharers });
+    const pending = pendingOperation({
+      kind: 'rollback',
+      phase: 'renamed',
+      newContainerId: undefined,
+      oldContainerStopped: false,
+      targetImage: image,
+      rollbackRecovery: { shouldRun: true, stopBeforeCreateRetry: true },
+    });
+
+    const first = await reconcile(daemon, pending, executor);
+
+    expect(first.outcome).toBe('deferred');
+    expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledWith('web', 'op-1', 40_000);
+    expect(daemon.calls).toEqual([]);
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+
+    daemon.find('old-id')!.state = exited();
+    await reconcile(daemon, pending, executor);
+
+    expect(daemon.calls).toEqual(['rename old-id', 'start old-id']);
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledOnce();
+  });
+
+  test('repairs borrowers if the stop lands while recovery removes the candidate', async () => {
+    const original = oldContainer({ state: running() });
+    const daemon = createDaemon(original, replacement({ image, state: created() }));
+    const restartSharedNamespaceSharers = vi.fn().mockResolvedValue([]);
+    const getContainer = daemon.getContainer;
+    vi.spyOn(daemon, 'getContainer').mockImplementation((ref) => {
+      const handle = getContainer(ref);
+      return {
+        ...handle,
+        remove: async () => {
+          await handle.remove();
+          original.state = exited();
+        },
+      };
+    });
+    const executor = createExecutor({ restartSharedNamespaceSharers });
+    const pending = pendingOperation({
+      kind: 'rollback',
+      phase: 'new-created',
+      oldContainerStopped: false,
+      targetImage: image,
+      rollbackRecovery: { shouldRun: true },
+    });
+
+    expect((await reconcile(daemon, pending, executor)).outcome).toBe('deferred');
+    await reconcile(daemon, pending, executor);
+
+    expect(daemon.calls).toEqual(['remove new-id', 'rename old-id', 'start old-id']);
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledOnce();
   });
 
   test('defers removing an uncommitted replacement when Docker lost its answer', async () => {
