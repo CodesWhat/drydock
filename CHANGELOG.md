@@ -28,8 +28,12 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
-- Home Assistant removes the MQTT update entity and buttons when a watched container disappears. Drydock keeps them during an update or while a same-name replacement is being discovered ([#2066](https://github.com/CodesWhat/drydock/issues/2066)).
-
+- Home Assistant removes the MQTT update entity and buttons when a watched container disappears. Drydock keeps them during an update and removes the old entries if a replacement changes watcher, Compose project or service ([#2066](https://github.com/CodesWhat/drydock/issues/2066)).
+- A manual Docker stop with exit code 137 or 143 now counts as a stop even when Docker sends the stop event first ([#2067](https://github.com/CodesWhat/drydock/issues/2067)).
+- Update previews and manual updates use the named manual action when a default automatic action also matches.
+- Resource alerts use samples from the current container run, even with Docker events disabled.
+- Portwing agents can keep reporting inventory while rollback recovery waits for a workload lock.
+- After an interrupted rollback, containers sharing the original container’s network or IPC namespace rejoin it when it restarts. Queued dependents stay skipped if Compose restored the previous image under a new container ID.
 - Agents now clean up old scanner containers and input volumes left behind after a crash. Running workers and mounted volumes stay in place.
 - Docker rollback recovery recognizes a backup container created just before Drydock exited and restores the previous container without touching unrelated containers.
 - Rolling back a running auto-remove container handles Docker removing it before the wait begins and works through proxies that block the wait endpoint.
