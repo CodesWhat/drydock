@@ -28,6 +28,8 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Home Assistant removes the MQTT update entity and buttons when a watched container disappears. Drydock keeps them during an update or while a same-name replacement is being discovered ([#2066](https://github.com/CodesWhat/drydock/issues/2066)).
+
 - Agents now clean up old scanner containers and input volumes left behind after a crash. Running workers and mounted volumes stay in place.
 - Docker rollback recovery recognizes a backup container created just before Drydock exited and restores the previous container without touching unrelated containers.
 - Rolling back a running auto-remove container handles Docker removing it before the wait begins and works through proxies that block the wait endpoint.

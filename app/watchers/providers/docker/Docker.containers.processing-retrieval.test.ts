@@ -569,10 +569,10 @@ describe('Docker Watcher', () => {
       await docker.getContainers();
 
       expect(hStoreContainer.deleteContainer).toHaveBeenCalledWith('old1', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
       expect(hStoreContainer.deleteContainer).toHaveBeenCalledWith('old2', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
     });
 

@@ -229,7 +229,7 @@ describe('Docker watcher mutation follow-ups: watch and enumeration', () => {
 
       expect(storeContainer.deleteContainer).toHaveBeenCalledTimes(1);
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('local-id', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
       expect(mockDockerApi.getContainer).not.toHaveBeenCalledWith('remote-id');
     });
@@ -246,7 +246,7 @@ describe('Docker watcher mutation follow-ups: watch and enumeration', () => {
       await docker.getContainers(undefined, { scanGeneration: docker.scanGeneration });
 
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('stale', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
     });
 

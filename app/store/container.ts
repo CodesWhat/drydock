@@ -2993,6 +2993,8 @@ interface DeleteContainerOptions {
   context?: ContainerLifecycleEventContext;
   /** A recreate: same identity, new Docker id. */
   replacementExpected?: boolean;
+  /** Keep policy, rollback and timing data for a possible late recreate without announcing one. */
+  retainLifecycle?: boolean;
   /**
    * DR-112: an identity change. Same Docker id, new identity — the record is being
    * deleted because another watcher or an agent is about to report the very same
@@ -3030,6 +3032,10 @@ interface DeleteContainerOptions {
   retainUpdatePolicy?: boolean;
 }
 
+function retainRecreateState(options: DeleteContainerOptions): boolean {
+  return options.replacementExpected === true || options.retainLifecycle === true;
+}
+
 /**
  * Whether a delete stashes the record's update policy under its identity key for a
  * same-identity replacement to inherit.
@@ -3054,7 +3060,7 @@ function shouldStashUpdatePolicyForReplacement(
     // Stryker disable next-line BooleanLiteral: stashUpdatePolicyUnderKey returns early on empty overrides, so `true` stashes nothing either; the early return only saves the sibling lookups
     return false;
   }
-  if (options.replacementExpected === true) {
+  if (retainRecreateState(options)) {
     return !(isAgentOwnedContainer(containerRaw) && findIdentitySiblings(containerRaw).length > 0);
   }
   return (
@@ -3150,7 +3156,7 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
     }
     // Held again here for a restart between the rollback and the replacement being seen.
     if (
-      options.replacementExpected === true &&
+      retainRecreateState(options) &&
       containerRaw.updateRollback &&
       !isRollbackContainerName(containerRaw.name) &&
       findIdentitySiblings(containerRaw).length === 0
@@ -3158,7 +3164,7 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
       retainUpdateRollback(containerRaw, containerRaw.updateRollback);
     }
     if (
-      options.replacementExpected === true &&
+      retainRecreateState(options) &&
       !isAgentOwnedContainer(containerRaw) &&
       !isRollbackContainerName(containerRaw.name) &&
       typeof containerRaw.updateDetectedAt === 'string'

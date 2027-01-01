@@ -262,6 +262,10 @@ Entities are [binary_sensors](https://www.home-assistant.io/integrations/binary_
 
 ### Entities
 
+When Docker confirms a container is gone, Drydock clears the retained discovery messages for its update entity and buttons. If an update is running or a same-name replacement is still being discovered, the entities stay in place. The next full scan checks again. This also works for containers still in Drydock's database when it restarts.
+
+If an older version already removed a container from Drydock but left its entity in Home Assistant, clear that entity's retained discovery configuration on the broker. Check `state_topic` for an update entity or `command_topic` for a button. Only clear the discovery configuration that belongs to the missing container.
+
 ![image](/docs/assets/configuration/triggers/mqtt/hass_04.png)
 
 Entities expose all the details of the container as attributes:

@@ -7,6 +7,7 @@ import { recordLegacyInput } from '../../../prometheus/compatibility.js';
 import * as registry from '../../../registry/index.js';
 import { isObservationMode } from '../../../runtime/observation-mode.js';
 import * as storeContainer from '../../../store/container.js';
+import { getActiveOperationByContainerId } from '../../../store/update-operation.js';
 import type { DockerApiBindMountInspector } from '../../../triggers/providers/dockercompose/ComposePathBindMounts.js';
 import { getTriggerCategoryForType } from '../../../triggers/trigger-category.js';
 import { getErrorMessage } from '../../../util/error.js';
@@ -551,13 +552,13 @@ type PruneDiagnostics = { enrichmentErrors: number; retainedContainers?: Contain
 function recordRetainedContainer(
   diagnostics: PruneDiagnostics | undefined,
   container: Container,
-  error: unknown,
+  transientFailure: boolean,
 ): void {
   if (!diagnostics) {
     return;
   }
   (diagnostics.retainedContainers ??= []).push(container);
-  if (isTransientDockerApiError(error)) {
+  if (transientFailure) {
     diagnostics.enrichmentErrors += 1;
   }
 }
@@ -580,6 +581,7 @@ export async function pruneOldContainers(
   dockerApi: DockerApiContainerInspector,
   options: {
     forceRemoveContainerIds?: Set<string>;
+    unresolvedNames?: ReadonlySet<string>;
     sameSourceContainersFromStore?: Container[];
     stillInWatchScopeContainerIds?: Set<string>;
     diagnostics?: PruneDiagnostics;
@@ -628,17 +630,30 @@ export async function pruneOldContainers(
         log.warn(
           `Unable to inspect container ${containerToRemove.id}, keeping its record (${getErrorMessage(error)})`,
         );
-        recordRetainedContainer(options.diagnostics, containerToRemove, error);
+        recordRetainedContainer(
+          options.diagnostics,
+          containerToRemove,
+          isTransientDockerApiError(error),
+        );
         continue;
       }
-      // Container no longer exists in Docker — remove from store.
-      // Pass replacementExpected: true so the lifecycle cache (updateDetectedAt /
-      // firstSeenAt) is stashed and can be restored by the next insertContainer
-      // call when the same-named container reappears.  This is the slow-restart
-      // path: Docker is still pulling a new image layer when the prune runs, so
-      // the replacement container isn't visible yet.  The cache entry expires
-      // harmlessly after 30 min if no replacement ever arrives.
-      storeContainer.deleteContainer(containerToRemove.id, { replacementExpected: true });
+      // Docker can already list a successor that is still settling or failed enrichment.
+      // Recheck on the next full scan if it never becomes a confirmed replacement.
+      const operation = getActiveOperationByContainerId(containerToRemove.id, {
+        agent: containerToRemove.agent ?? undefined,
+      });
+      if (
+        operation?.status === 'in-progress' ||
+        (containerToRemove.name &&
+          options.unresolvedNames?.has(
+            canonicalizeContainerName(containerToRemove.name, containerToRemove.id),
+          ))
+      ) {
+        recordRetainedContainer(options.diagnostics, containerToRemove, false);
+      } else {
+        // Keep lifecycle data for a slow recreate. A 404 alone cannot promise one to MQTT.
+        storeContainer.deleteContainer(containerToRemove.id, { retainLifecycle: true });
+      }
       continue;
     }
     const isStillInWatchScope =

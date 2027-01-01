@@ -816,10 +816,10 @@ describe('Docker Watcher', () => {
       await docker.getContainers();
 
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('old1', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('old2', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
     });
 
@@ -4388,7 +4388,7 @@ describe('Docker Watcher', () => {
 
       // The local (undefined-agent) row is legitimately stale and should be pruned.
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('local-container-2', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
     });
 
@@ -4418,7 +4418,7 @@ describe('Docker Watcher', () => {
       expect(storeContainer.deleteContainer).not.toHaveBeenCalledWith('local-container-3');
       // The ml watcher's own stale row is a valid candidate and gets pruned.
       expect(storeContainer.deleteContainer).toHaveBeenCalledWith('ml-container-3', {
-        replacementExpected: true,
+        retainLifecycle: true,
       });
     });
   });
