@@ -98,6 +98,7 @@ const { MockAgentClient } = vi.hoisted(() => {
     handleEvent = vi.fn().mockResolvedValue(undefined);
     handleContainerSync = vi.fn().mockResolvedValue(undefined);
     handleComponentSync = vi.fn().mockResolvedValue(undefined);
+    recoverControllerRollbacks = vi.fn().mockResolvedValue(undefined);
     scheduleStatsChangedPublic = vi.fn();
     stop = vi.fn();
 
@@ -486,6 +487,31 @@ describe('EdgeAgentAdapter — frame dispatch', () => {
       expect.objectContaining({ statusCode: 200, body: { ApiVersion: '1.46' } }),
     );
     finishComponentSync();
+  });
+
+  test('a failed background rollback recovery leaves later state frames usable', async () => {
+    const { adapter, ws, client } = createAdapter();
+    const recover = vi.mocked(client.recoverControllerRollbacks);
+    recover.mockRejectedValueOnce(new Error('rollback lookup failed'));
+    adapter.activate();
+
+    try {
+      sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+      sendFrame(ws, 'dd:container_sync', { containers: [] });
+      await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce());
+
+      sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+      sendFrame(ws, 'dd:container_sync', { containers: [] });
+      const container = { id: 'current' };
+      sendFrame(ws, 'dd:container_added', { container });
+      await vi.waitFor(() =>
+        expect(client.handleEvent).toHaveBeenCalledWith('dd:container-added', container),
+      );
+      expect(recover).toHaveBeenCalledTimes(2);
+      expect(ws.close).not.toHaveBeenCalled();
+    } finally {
+      await adapter.onDisconnect();
+    }
   });
 
   test('a failed ordered state frame does not poison the following frame or escape unhandled', async () => {

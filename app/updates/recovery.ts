@@ -145,6 +145,7 @@ async function reconcileStartupOperation(
   operation: RecoveryOperation,
   recoveryLog: Parameters<RecoveryDockerTrigger['reconcileInProgressContainerUpdateOperation']>[2],
   agent: boolean,
+  isCurrent: () => boolean,
 ): Promise<boolean> {
   const container =
     agent || operation.rollbackRecovery
@@ -184,19 +185,21 @@ async function reconcileStartupOperation(
   // can arrive while it is being recovered.
   const outcome = await withContainerUpdateLocks(
     trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
-    () =>
-      trigger.reconcileInProgressContainerUpdateOperation(
+    async () => {
+      if (!isCurrent()) return 'deferred';
+      return trigger.reconcileInProgressContainerUpdateOperation(
         watcher.dockerApi,
         container,
         recoveryLog,
         operation.id,
-      ),
+      );
+    },
     // A self-update can hold the lifecycle gate until the API is up to end
     // it, and the API only starts after this.
     { skipLifecycleGate: true },
   );
-  // Docker could not be read: the trigger scheduled another attempt and the row stays open.
-  if (outcome === 'deferred') {
+  // A deferred attempt leaves the row open. A retired connection leaves it to the next one.
+  if (outcome === 'deferred' || !isCurrent()) {
     return false;
   }
   const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
@@ -226,6 +229,21 @@ function shouldRecoverOnStartup(operation: RecoveryOperation, agent: boolean): b
   );
 }
 
+function abandonRecovery(operation: RecoveryOperation, error: unknown): void {
+  const unresolved =
+    error instanceof RecoveryUnresolvedOperationError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      (error as { recoveryUnresolved?: unknown }).recoveryUnresolved === true);
+  const lastError = `Recovery abandoned: ${getErrorMessage(error)}`;
+  updateOperationStore.markOperationTerminal(
+    operation.id,
+    unresolved
+      ? { status: 'expired', phase: 'expired', lastError }
+      : { status: 'failed', phase: 'failed', lastError },
+  );
+}
+
 /** Reconcile Docker-mutating operations only after registry and watcher startup. */
 export async function recoverInProgressOperationsOnStartup({
   agent = false,
@@ -241,6 +259,7 @@ export async function recoverInProgressOperationsOnStartup({
 export async function recoverAgentNativeRollbacks(
   agentName: string,
   dockerWatchers: ReadonlySet<string>,
+  isCurrent: () => boolean,
 ): Promise<void> {
   const operations = updateOperationStore.listAgentOperations(agentName).filter((operation) => {
     if (!isNativeRollback(operation) || operation.status !== 'in-progress') {
@@ -248,12 +267,13 @@ export async function recoverAgentNativeRollbacks(
     }
     return operation.watcher !== undefined && dockerWatchers.has(operation.watcher);
   });
-  await recoverInProgressOperations(operations, false);
+  await recoverInProgressOperations(operations, false, isCurrent);
 }
 
 async function recoverInProgressOperations(
   operations: RecoveryOperation[],
   agent: boolean,
+  isCurrent: () => boolean = () => true,
 ): Promise<InProgressRecoveryResult> {
   if (operations.length === 0) {
     return { reconciled: 0, abandoned: 0 };
@@ -263,30 +283,14 @@ async function recoverInProgressOperations(
   let reconciled = 0;
   let abandoned = 0;
   for (const operation of operations) {
+    if (!isCurrent()) break;
     try {
-      if (await reconcileStartupOperation(operation, recoveryLog, agent)) {
+      if (await reconcileStartupOperation(operation, recoveryLog, agent, isCurrent)) {
         reconciled++;
       }
     } catch (error: unknown) {
-      const lastError = `Recovery abandoned: ${getErrorMessage(error)}`;
-      if (
-        error instanceof RecoveryUnresolvedOperationError ||
-        (typeof error === 'object' &&
-          error !== null &&
-          (error as { recoveryUnresolved?: unknown }).recoveryUnresolved === true)
-      ) {
-        updateOperationStore.markOperationTerminal(operation.id, {
-          status: 'expired',
-          phase: 'expired',
-          lastError,
-        });
-      } else {
-        updateOperationStore.markOperationTerminal(operation.id, {
-          status: 'failed',
-          phase: 'failed',
-          lastError,
-        });
-      }
+      if (!isCurrent()) break;
+      abandonRecovery(operation, error);
       abandoned++;
     }
   }

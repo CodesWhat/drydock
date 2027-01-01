@@ -2144,12 +2144,16 @@ export class AgentClient {
     if (!wasConnected && !this.isPortwing) {
       void this.resyncInFlightOperations();
     }
-    await this.recoverControllerRollbacks();
+    await this.recoverControllerRollbacks(() => !connection.abort.signal.aborted);
   }
 
-  private async recoverControllerRollbacks(): Promise<void> {
-    if (this.controllerDockerTransportWatchers.size > 0) {
-      await recoverAgentNativeRollbacks(this.name, this.controllerDockerTransportWatchers);
+  async recoverControllerRollbacks(isCurrent: () => boolean): Promise<void> {
+    if (this.controllerDockerTransportWatchers.size > 0 && isCurrent()) {
+      await recoverAgentNativeRollbacks(
+        this.name,
+        this.controllerDockerTransportWatchers,
+        isCurrent,
+      );
     }
   }
 
@@ -4316,7 +4320,6 @@ export class AgentClient {
     } finally {
       this.isRegisteringComponents = false;
     }
-    await this.recoverControllerRollbacks();
   }
 
   /**

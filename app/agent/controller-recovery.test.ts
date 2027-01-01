@@ -17,9 +17,12 @@ import {
   recoverQueuedOperationsOnStartup,
 } from '../updates/recovery.js';
 import { runAcceptedContainerUpdates } from '../updates/request-update.js';
+import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import { AgentClient } from './AgentClient.js';
 import { toAgentOperationSummary } from './api/operation.js';
 import AgentTrigger from './components/AgentTrigger.js';
+import { EdgeAgentAdapter } from './EdgeAgentAdapter.js';
+import { removeAgent } from './manager.js';
 
 vi.mock('axios');
 
@@ -46,8 +49,59 @@ const active = {
   phase: 'renamed',
 };
 const succeeded = { ...active, status: 'succeeded', phase: 'succeeded' };
+const nativeRollback = {
+  id: operationId,
+  kind: 'rollback',
+  status: 'in-progress',
+  phase: 'renamed',
+  container: web,
+  containerId: web.id,
+  containerName: web.name,
+  watcher: web.watcher,
+  agent: web.agent,
+  triggerName: 'remote.docker.update',
+  oldName: web.name,
+  tempName: 'web-old-1',
+  oldContainerId: web.id,
+  oldContainerWasRunning: false,
+  targetImage: 'sha256:backup',
+  rollbackRecovery: { shouldRun: false },
+} as const;
+const controllerWatcher = {
+  type: 'docker',
+  name: web.watcher,
+  configuration: { transport: 'docker-api', execution: 'controller', events: 'portwing' },
+};
 const get = vi.mocked(axios.get);
 const post = vi.mocked(axios.post);
+
+function connectEdge(client: AgentClient) {
+  const ws = Object.assign(new EventEmitter(), { send: vi.fn(), close: vi.fn() });
+  const adapter = new EdgeAgentAdapter(client, ws);
+  adapter.activate();
+  client.edgeAdapter = adapter;
+  return {
+    adapter,
+    send: (type: string, data: unknown) => ws.emit('message', JSON.stringify({ type, data })),
+  };
+}
+
+function stubControllerRecovery(reconcile: () => Promise<unknown>) {
+  const getWatcher = vi.fn(() => ({ dockerApi: {} }));
+  vi.mocked(registry.getState).mockReturnValue({
+    trigger: {
+      'remote.docker.update': {
+        type: 'docker',
+        agent: 'remote',
+        configuration: controllerWatcher.configuration,
+        getWatcher,
+        reconcileInProgressContainerUpdateOperation: reconcile,
+      },
+    },
+  } as never);
+  vi.spyOn(registry, 'registerComponent').mockResolvedValue({} as never);
+  return getWatcher;
+}
 
 describe('traditional agent operation recovery', () => {
   let controller: Database;
@@ -708,24 +762,6 @@ describe('traditional agent operation recovery', () => {
   test.each(['standard', 'edge'])(
     'recovers a controller-proxied native rollback after the %s agent registers',
     async (transport) => {
-      const nativeRollback = {
-        id: operationId,
-        kind: 'rollback',
-        status: 'in-progress',
-        phase: 'renamed',
-        container: web,
-        containerId: web.id,
-        containerName: web.name,
-        watcher: web.watcher,
-        agent: web.agent,
-        triggerName: 'remote.docker.update',
-        oldName: web.name,
-        tempName: 'web-old-1',
-        oldContainerId: web.id,
-        oldContainerWasRunning: false,
-        targetImage: 'sha256:backup',
-        rollbackRecovery: { shouldRun: false },
-      } as const;
       operations.insertOperation(nativeRollback);
       reopenController();
 
@@ -762,16 +798,17 @@ describe('traditional agent operation recovery', () => {
           rename,
         })),
       };
-      const watcher = {
-        type: 'docker',
-        name: web.watcher,
-        configuration: { transport: 'docker-api', execution: 'controller', events: 'portwing' },
-      };
       const trigger = new AgentTrigger();
       vi.spyOn(client, 'isPortwing', 'get').mockReturnValue(true);
       vi.spyOn(registry, 'registerComponent').mockImplementation(async ({ kind }) => {
         if (kind === 'trigger') {
-          await trigger.register('trigger', 'docker', 'update', watcher.configuration, web.agent);
+          await trigger.register(
+            'trigger',
+            'docker',
+            'update',
+            controllerWatcher.configuration,
+            web.agent,
+          );
           vi.mocked(registry.getState).mockReturnValue({
             trigger: { 'remote.docker.update': trigger },
             watcher: { 'remote.docker.local': { dockerApi } },
@@ -779,14 +816,17 @@ describe('traditional agent operation recovery', () => {
         }
         return trigger;
       });
+      const edge = transport === 'edge' ? connectEdge(client) : undefined;
       try {
-        if (transport === 'standard') {
+        if (edge) {
+          edge.send('dd:component_sync', { watchers: [controllerWatcher], triggers: [] });
+          edge.send('dd:container_sync', { containers: [] });
+          await vi.waitFor(() => expect(row()?.status).toBe('failed'));
+        } else {
           get.mockImplementation(async (url) => ({
-            data: url.endsWith('/api/watchers') ? [watcher] : [],
+            data: url.endsWith('/api/watchers') ? [controllerWatcher] : [],
           }));
           await client.handshake();
-        } else {
-          await client.handleComponentSync([watcher], [], () => true);
         }
 
         expect(rename).toHaveBeenCalledExactlyOnceWith({ name: web.name });
@@ -800,6 +840,7 @@ describe('traditional agent operation recovery', () => {
           expect(operations.getOperationById(operation.id)?.status).toBe('in-progress');
         }
       } finally {
+        await edge?.adapter.onDisconnect();
         await trigger.deregister();
       }
     },
@@ -831,6 +872,123 @@ describe('traditional agent operation recovery', () => {
 
       expect(ownsConnection).toBe(false);
       expect(list).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['current', 'disconnected', 'replaced', 'resynced'])(
+    'applies edge inventory and deltas while rollback waits for a lock (%s session)',
+    async (session) => {
+      operations.insertOperation(nativeRollback);
+      const lockEntered = Promise.withResolvers<void>();
+      const releaseLock = Promise.withResolvers<void>();
+      const locked = withContainerUpdateLocks([buildContainerLockKey(web)], async () => {
+        lockEntered.resolve();
+        await releaseLock.promise;
+      });
+      await lockEntered.promise;
+
+      const reconcile = vi.fn(async () => {
+        operations.markOperationTerminal(operationId, {
+          status: 'failed',
+          phase: 'rollback-failed',
+        });
+      });
+      const getWatcher = stubControllerRecovery(reconcile);
+      const recovery = vi.spyOn(client, 'recoverControllerRollbacks');
+      const snapshots = vi.spyOn(client, 'handleContainerSync');
+      const deltas = vi.spyOn(client, 'handleEvent').mockResolvedValue(undefined);
+      const firstEdge = connectEdge(client);
+      let nextEdge: ReturnType<typeof connectEdge> | undefined;
+      const componentsFrame = { watchers: [controllerWatcher], triggers: [] };
+      try {
+        const registration = vi.spyOn(client, 'handleComponentSync');
+        firstEdge.send('dd:component_sync', componentsFrame);
+        await vi.waitFor(() => expect(registration).toHaveBeenCalledOnce());
+        expect(recovery).not.toHaveBeenCalled();
+        firstEdge.send('dd:container_sync', { containers: [] });
+        firstEdge.send('dd:container_updated', { container: web });
+        firstEdge.send('dd:container_sync', { containers: [] });
+        await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(2));
+        expect(deltas).toHaveBeenCalledWith('dd:container-updated', web);
+        expect(snapshots).toHaveBeenCalledBefore(recovery);
+        expect(recovery).toHaveBeenCalledOnce();
+        expect(getWatcher).toHaveBeenCalledOnce();
+        expect(reconcile).not.toHaveBeenCalled();
+
+        if (session === 'disconnected') {
+          await firstEdge.adapter.onDisconnect();
+        } else if (session === 'replaced') {
+          removeAgent('remote');
+          nextEdge = connectEdge(createClient());
+          nextEdge.send('dd:component_sync', componentsFrame);
+          nextEdge.send('dd:container_sync', { containers: [] });
+          await vi.waitFor(() => expect(getWatcher).toHaveBeenCalledTimes(2));
+        } else if (session === 'resynced') {
+          firstEdge.send('dd:component_sync', componentsFrame);
+          firstEdge.send('dd:container_sync', { containers: [] });
+          await vi.waitFor(() => expect(snapshots).toHaveBeenCalledTimes(3));
+          expect(recovery).toHaveBeenCalledOnce();
+        }
+
+        releaseLock.resolve();
+        await recovery.mock.results[0]?.value;
+        if (session === 'disconnected') {
+          expect(reconcile).not.toHaveBeenCalled();
+          expect(row()?.status).toBe('in-progress');
+        } else {
+          await vi.waitFor(() => expect(row()?.status).toBe('failed'));
+          expect(reconcile).toHaveBeenCalledOnce();
+        }
+        if (session === 'resynced') {
+          expect(recovery).toHaveBeenCalledTimes(2);
+        }
+      } finally {
+        await firstEdge.adapter.onDisconnect();
+        await nextEdge?.adapter.onDisconnect();
+        releaseLock.resolve();
+        await locked;
+        await recovery.mock.results[0]?.value;
+      }
+    },
+  );
+
+  test.each(['resolves', 'rejects'])(
+    'leaves queued recovery work to the next Edge session when an in-progress Docker call %s after disconnect',
+    async (outcome) => {
+      operations.insertOperation(nativeRollback);
+      operations.insertOperation({
+        ...nativeRollback,
+        id: 'another-operation',
+        containerId: 'another-container',
+        containerName: 'another',
+        container: { ...web, id: 'another-container', name: 'another' },
+      });
+      const completion = Promise.withResolvers<void>();
+      const reconcile = vi.fn(() => completion.promise);
+      stubControllerRecovery(reconcile);
+      const recovery = vi.spyOn(client, 'recoverControllerRollbacks');
+      const edge = connectEdge(client);
+      try {
+        edge.send('dd:component_sync', { watchers: [controllerWatcher], triggers: [] });
+        edge.send('dd:container_sync', { containers: [] });
+        await vi.waitFor(() => expect(reconcile).toHaveBeenCalledOnce());
+
+        await edge.adapter.onDisconnect();
+        if (outcome === 'rejects') {
+          completion.reject(new Error('Docker bridge closed'));
+        } else {
+          completion.resolve();
+        }
+        await recovery.mock.results[0]?.value;
+
+        expect(reconcile).toHaveBeenCalledOnce();
+        expect(row()?.status).toBe('in-progress');
+        expect(operations.getOperationById('another-operation')?.status).toBe('in-progress');
+      } finally {
+        await edge.adapter.onDisconnect();
+        completion.resolve();
+        await recovery.mock.results[0]?.value;
+      }
     },
   );
 
