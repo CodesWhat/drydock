@@ -21,7 +21,7 @@ const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const TIME_NANO_PATTERN = /^\d{1,25}$/;
 const NANOS_PER_MS = 1_000_000n;
 
-const TRACKED_ACTIONS: ReadonlySet<string> = new Set(['die', 'oom', 'stop']);
+const TRACKED_ACTIONS: ReadonlySet<string> = new Set(['die', 'oom', 'stop', 'start']);
 
 interface PortwingStateAlertLog {
   debug: (message: string) => void;
@@ -41,7 +41,7 @@ function parseEventTimeMs(timeNano: unknown): number | undefined {
  * replay after a Docker stream reconnect) for every inventoried container. The
  * controller classifies them with the same tracker local watchers use, so one crash is
  * one alert, restart loops and Drydock's own updates and rollbacks behave identically.
- * `start` and `restart` carry no crash signal and are accepted but not counted.
+ * `start` only closes a pending stop, and `restart` is ignored: neither is counted as a crash.
  *
  * An agent that advertises `event-replay` also replays what it missed after a reconnect, so
  * its events carry `timeNano` and `dedupeKey`. Those are deduplicated on `dedupeKey` alone
@@ -107,7 +107,8 @@ export class PortwingStateAlerts {
       this.tracker.observe(dockerEvent);
       return;
     }
-    if (this.isDuplicate(payload.dedupeKey)) {
+    // A repeated `start` is harmless, so it takes no place among the remembered keys.
+    if (action !== 'start' && this.isDuplicate(payload.dedupeKey)) {
       return;
     }
     this.tracker.observe(dockerEvent, {

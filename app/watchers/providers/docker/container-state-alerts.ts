@@ -144,11 +144,15 @@ export class ContainerStateAlertTracker {
       return;
     }
     const action = record.Action ?? record.status;
-    if (action !== 'die' && action !== 'oom' && action !== 'stop') {
+    if (action !== 'die' && action !== 'oom' && action !== 'stop' && action !== 'start') {
       return;
     }
     const containerId = resolveContainerId(record);
     if (!containerId) {
+      return;
+    }
+    if (action === 'start') {
+      this.closeStopped(containerId, context.eventTimeMs);
       return;
     }
 
@@ -195,6 +199,15 @@ export class ContainerStateAlertTracker {
     } else {
       const attributes = asRecord(asRecord(record.Actor)?.Attributes);
       entry.exitCode = parseExitCode(attributes?.exitCode);
+    }
+  }
+
+  /** A new run began, so a pending stop must not be read as the reason the new run exits. */
+  private closeStopped(containerId: string, startedAtMs = Number.POSITIVE_INFINITY): void {
+    const entry = this.pending.get(containerId);
+    if (entry?.stopped && startedAtMs >= (entry.eventTimeMs ?? 0)) {
+      clearTimeout(entry.timer);
+      void this.settle(containerId);
     }
   }
 

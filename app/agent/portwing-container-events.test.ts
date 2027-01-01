@@ -63,6 +63,21 @@ describe('PortwingStateAlerts', () => {
     expect(mockEmit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'container-stopped' }));
   });
 
+  test.each([false, true])(
+    'a crash right after a restart is not read as the stop (replay capable: %s)',
+    async (replayCapable) => {
+      alerts.observe(ev('stop'), replayCapable);
+      alerts.observe(ev('die', { exitCode: 143 }), replayCapable);
+      alerts.observe(ev('start'), replayCapable);
+      alerts.observe(ev('die', { exitCode: 1 }), replayCapable);
+      await settle();
+      expect(mockEmit.mock.calls.map(([payload]) => payload.kind)).toEqual([
+        'container-stopped',
+        'container-exited',
+      ]);
+    },
+  );
+
   test('oom raises container-oom-killed once with the die that follows', async () => {
     alerts.observe(ev('oom', { oomKilled: true }));
     alerts.observe(ev('die', { exitCode: 137 }));

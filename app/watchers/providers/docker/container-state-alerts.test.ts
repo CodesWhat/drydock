@@ -100,6 +100,35 @@ describe('ContainerStateAlertTracker', () => {
     ]);
   });
 
+  test.each([
+    ['stop first', ['stop', 'die']],
+    ['die first', ['die', 'stop']],
+  ])('a crash right after a restart is not read as the stop (%s)', async (_order, actions) => {
+    const { tracker, emit } = build();
+    for (const action of actions) {
+      tracker.observe(dockerEvent(action, { exitCode: '143' }));
+    }
+    tracker.observe(dockerEvent('start'));
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    await settle();
+    expect(emit.mock.calls.map(([payload]) => [payload.kind, payload.exitCode])).toEqual([
+      ['container-stopped', 143],
+      ['container-exited', 1],
+    ]);
+  });
+
+  test('a start drops a lone stop, and leaves a pending crash alone', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('start'));
+    tracker.observe(dockerEvent('stop'));
+    tracker.observe(dockerEvent('start'));
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    tracker.observe(dockerEvent('start'));
+    expect(vi.getTimerCount()).toBe(1);
+    await settle();
+    expect(emit.mock.calls.map(([payload]) => payload.kind)).toEqual(['container-exited']);
+  });
+
   test('a lone stop does not hide a crash after the settle window', async () => {
     const { tracker, emit } = build();
     tracker.observe(dockerEvent('stop'));
@@ -349,6 +378,15 @@ describe('ContainerStateAlertTracker event time (catch-up events)', () => {
     expect(emit).toHaveBeenCalledTimes(1);
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'container-oom-killed' }));
     tracker.dispose();
+  });
+
+  test('a start from before the stop does not close it', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('stop'), { eventTimeMs: 2000 });
+    tracker.observe(dockerEvent('start'), { eventTimeMs: 1000 });
+    tracker.observe(dockerEvent('die', { exitCode: '143' }), { eventTimeMs: 2010 });
+    await settle();
+    expect(emit.mock.calls.map(([payload]) => payload.kind)).toEqual(['container-stopped']);
   });
 
   test('a stop after its crash was already flushed is ignored', async () => {
