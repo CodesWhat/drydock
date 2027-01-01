@@ -944,6 +944,93 @@ describe('audit log', () => {
     ).toBe(true);
   });
 
+  test('downloads matching JSON rows with the same list filters and no pagination', async () => {
+    const matches = [
+      {
+        id: 'test-older',
+        timestamp: '2026-08-15T11:00:00.000Z',
+        action: 'update-applied',
+        containerName: 'test-audit',
+        actor: 'Demo Operator',
+        status: 'success' as const,
+      },
+      {
+        id: 'test-newer',
+        timestamp: '2026-08-15T18:00:00.000Z',
+        action: 'update-applied',
+        containerName: 'test-audit',
+        actor: 'Demo Operator',
+        status: 'success' as const,
+      },
+    ];
+    auditEntries.push(
+      ...matches,
+      { ...matches[0], id: 'other-action', action: 'update-available' },
+      { ...matches[0], id: 'other-actor', actor: 'Another Operator' },
+      { ...matches[0], id: 'other-container', containerName: 'another-container' },
+      { ...matches[0], id: 'too-early', timestamp: '2026-08-15T09:59:59.999Z' },
+      { ...matches[0], id: 'too-late', timestamp: '2026-08-16T00:00:00.000Z' },
+    );
+    const filters = new URLSearchParams({
+      action: 'update-applied',
+      actions: 'update-available',
+      container: 'test-audit',
+      actor: 'Demo Operator',
+      from: '2026-08-15T12:00:00.000+02:00',
+      to: '2026-08-15',
+    });
+
+    const list = await getJson(`/api/v1/audit?${filters}&limit=1`);
+    expect(list).toMatchObject({ data: [matches[1]], total: 2, hasMore: true });
+
+    const response = await fetch(
+      `${base}/api/v1/audit/export?${filters}&format=json&limit=1&offset=1`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(response.headers.get('content-disposition')).toMatch(
+      /^attachment; filename="drydock-audit-\d[\dTZ-]+\.json"$/,
+    );
+    expect(response.headers.get('x-total-count')).toBe('2');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(await response.json()).toEqual([matches[1], matches[0]]);
+  });
+
+  test('downloads CSV by default with the API column order and safe cells', async () => {
+    auditEntries.push({
+      id: 'test-csv',
+      timestamp: '2026-08-15T18:00:00.000Z',
+      action: 'update-applied',
+      containerName: 'test-audit',
+      status: 'success',
+      details: '=HYPERLINK("demo","line\nnext")',
+    });
+
+    const response = await fetch(
+      `${base}/api/v1/audit/export?container=test-audit&actions=update-applied,rollback&actor=system`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+    expect(response.headers.get('content-disposition')).toMatch(
+      /^attachment; filename="drydock-audit-\d[\dTZ-]+\.csv"$/,
+    );
+    expect(response.headers.get('x-total-count')).toBe('1');
+    expect(await response.text()).toBe(
+      'id,timestamp,actor,actorRole,action,containerName,containerIdentityKey,containerImage,fromVersion,toVersion,updateKind,semverDiff,triggerName,status,details\r\n' +
+        'test-csv,2026-08-15T18:00:00.000Z,,,update-applied,test-audit,,,,,,,,success,"\'=HYPERLINK(""demo"",""line\nnext"")"\r\n',
+    );
+  });
+
+  test.each([
+    ['format=xml', 'Invalid format query parameter'],
+    ['from=invalid', 'Invalid from query parameter'],
+    ['from=2026-08-16&to=2026-08-15', 'Invalid date range: from must not be after to'],
+  ])('rejects an invalid audit export query (%s)', async (query, error) => {
+    const response = await fetch(`${base}/api/v1/audit/export?${query}`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error, code: 'bad-request' });
+  });
+
   test('pages through the list with offset and limit', async () => {
     const first = await getJson('/api/v1/audit?limit=10&offset=0');
     const second = await getJson('/api/v1/audit?limit=10&offset=10');
