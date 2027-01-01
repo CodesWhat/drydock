@@ -14,8 +14,8 @@ const DEFAULT_RESTART_LOOP_THRESHOLD = 3;
 const DEFAULT_RESTART_LOOP_WINDOW_SECONDS = 300;
 /**
  * Docker emits `oom`, `die` and (for an explicit stop) `stop` within milliseconds of each
- * other, in that order. Wait this long after the first of them before classifying, so one
- * crash produces one alert whichever of the three arrives first.
+ * other, and `stop` can come before `die`. Wait this long after the first of them before
+ * classifying, so one crash produces one alert whichever of the three arrives first.
  */
 export const STATE_ALERT_SETTLE_MS = 1500;
 /** Updates and rollbacks keep stopping and recreating containers shortly after they end. */
@@ -42,6 +42,8 @@ interface PendingStateEvent {
   exitCode?: number;
   oom: boolean;
   stopped: boolean;
+  /** A `die` or `oom` was seen. A `stop` on its own is not a state change to report. */
+  exited: boolean;
   /** Latest Docker event time seen for this crash, when the source supplies one. */
   eventTimeMs?: number;
   replayed: boolean;
@@ -164,13 +166,10 @@ export class ContainerStateAlertTracker {
       entry = undefined;
     }
     if (!entry) {
-      if (action === 'stop') {
-        // A `stop` with no `die` ahead of it is not a state change we have not seen.
-        return;
-      }
       entry = {
         oom: false,
         stopped: false,
+        exited: false,
         replayed: false,
         timer: setTimeout(() => {
           void this.settle(containerId);
@@ -186,10 +185,13 @@ export class ContainerStateAlertTracker {
       entry.replayed = true;
     }
 
+    if (action === 'stop') {
+      entry.stopped = true;
+      return;
+    }
+    entry.exited = true;
     if (action === 'oom') {
       entry.oom = true;
-    } else if (action === 'stop') {
-      entry.stopped = true;
     } else {
       const attributes = asRecord(asRecord(record.Actor)?.Attributes);
       entry.exitCode = parseExitCode(attributes?.exitCode);
@@ -210,6 +212,9 @@ export class ContainerStateAlertTracker {
     // The timer only exists while the entry does, and dispose() clears every timer.
     const entry = this.pending.get(containerId) as PendingStateEvent;
     this.pending.delete(containerId);
+    if (!entry.exited) {
+      return;
+    }
     try {
       await this.classify(containerId, entry);
     } catch (e: unknown) {

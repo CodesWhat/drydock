@@ -8,6 +8,10 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopping a container yourself with `docker stop` no longer sends a `container-exited` alert when Docker reports the `stop` event before `die`. It is now reported as `container-stopped`, and does not count toward a restart loop ([#2067](https://github.com/CodesWhat/drydock/issues/2067)).
+
 ## [1.10.0-rc.2] - 2026-12-30
 
 > [!WARNING]

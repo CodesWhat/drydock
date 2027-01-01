@@ -86,6 +86,32 @@ describe('ContainerStateAlertTracker', () => {
     );
   });
 
+  test('a stop that arrives before its die is still container-stopped, and is not a crash', async () => {
+    const { tracker, emit } = build({}, { restartLoopThreshold: 2 });
+    for (let i = 0; i < 2; i += 1) {
+      tracker.observe(dockerEvent('stop'));
+      await vi.advanceTimersByTimeAsync(20);
+      tracker.observe(dockerEvent('die', { exitCode: '143' }));
+      await settle();
+    }
+    expect(emit.mock.calls.map(([payload]) => [payload.kind, payload.exitCode])).toEqual([
+      ['container-stopped', 143],
+      ['container-stopped', 143],
+    ]);
+  });
+
+  test('a lone stop does not hide a crash after the settle window', async () => {
+    const { tracker, emit } = build();
+    tracker.observe(dockerEvent('stop'));
+    await settle();
+    tracker.observe(dockerEvent('die', { exitCode: '1' }));
+    await settle();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'container-exited', exitCode: 1 }),
+    );
+  });
+
   test('oom and die for one crash produce a single container-oom-killed alert', async () => {
     const { tracker, emit } = build();
     tracker.observe(dockerEvent('oom'));
