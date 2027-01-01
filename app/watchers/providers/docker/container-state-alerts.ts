@@ -151,15 +151,13 @@ export class ContainerStateAlertTracker {
       return;
     }
 
-    const { eventTimeMs } = context;
-    let entry = this.pending.get(containerId);
     if (action === 'start') {
-      if (entry?.stopped) {
-        clearTimeout(entry.timer);
-        void this.settle(containerId);
-      }
+      this.closeStopped(containerId, context.eventTimeMs);
       return;
     }
+
+    const { eventTimeMs } = context;
+    let entry = this.pending.get(containerId);
     if (
       entry?.eventTimeMs !== undefined &&
       eventTimeMs !== undefined &&
@@ -199,6 +197,15 @@ export class ContainerStateAlertTracker {
       const attributes = asRecord(asRecord(record.Actor)?.Attributes);
       entry.died = true;
       entry.exitCode = parseExitCode(attributes?.exitCode);
+    }
+  }
+
+  /** A new run began, so a pending stop must not be read as the reason the new run exits. */
+  private closeStopped(containerId: string, startedAtMs = Number.POSITIVE_INFINITY): void {
+    const entry = this.pending.get(containerId);
+    if (entry?.stopped && startedAtMs >= (entry.eventTimeMs ?? 0)) {
+      clearTimeout(entry.timer);
+      void this.settle(containerId);
     }
   }
 
