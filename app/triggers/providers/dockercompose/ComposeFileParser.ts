@@ -270,6 +270,92 @@ export function updateComposeServiceImagesInText(
   return applyComposeTextEdits(composeFileText, composeTextEdits);
 }
 
+type ImagePair = Pair<ParsedNode | null, ParsedNode | null>;
+
+function imagePairs(doc: ComposeDocument) {
+  const services = doc.get('services', true);
+  const pairs = new Map<string, ImagePair>();
+  if (yaml.isMap(services)) {
+    for (const { key, value } of services.items) {
+      if (yaml.isScalar(key) && typeof key.value === 'string' && yaml.isMap(value)) {
+        const image = getMapPairByKey(value, 'image');
+        if (image) pairs.set(key.value, image);
+      }
+    }
+  }
+  return pairs;
+}
+
+function imageValueText(text: string, pair: ImagePair | undefined) {
+  const range = pair?.value?.range;
+  return range ? text.slice(range[0], range[1]) : undefined;
+}
+
+function imageLine(text: string, pair: ImagePair) {
+  const start = getLineStartOffset(text, pair.key!.range![0]);
+  const newline = text.indexOf('\n', pair.key!.range![0]);
+  const end = newline === -1 ? text.length : newline + 1;
+  return { start, end, text: text.slice(start, end) };
+}
+
+function restoreImageEntry(
+  service: string,
+  texts: { original: string; updated: string; current: string },
+  pairs: { before?: ImagePair; written: ImagePair; live?: ImagePair },
+): ComposeTextEdit | string | undefined {
+  const oldValue = imageValueText(texts.original, pairs.before);
+  const writtenValue = imageValueText(texts.updated, pairs.written);
+  const liveValue = imageValueText(texts.current, pairs.live);
+  // A value already undone by the operator needs no further change.
+  if (oldValue === writtenValue || (liveValue === oldValue && !!pairs.before === !!pairs.live)) {
+    return undefined;
+  }
+  if (!pairs.live || liveValue !== writtenValue) {
+    return `Cannot restore image for compose service ${service}: its image changed after Drydock wrote the file`;
+  }
+  if (pairs.before) {
+    const [start, end] = pairs.live.value!.range!;
+    return { start, end, text: oldValue ?? '' };
+  }
+  const line = imageLine(texts.current, pairs.live);
+  // Only delete a whole line when it is still the single entry Drydock inserted.
+  if (line.text !== imageLine(texts.updated, pairs.written).text) {
+    return `Cannot remove inserted image for compose service ${service}: its image entry changed after Drydock wrote the file`;
+  }
+  return { ...line, text: '' };
+}
+
+export function restoreComposeServiceImagesInText(
+  original: string,
+  updated: string,
+  current: string,
+  preserve: ReadonlySet<string>,
+) {
+  if (current === original) return { text: current, conflicts: [] };
+  if (current === updated && preserve.size === 0) return { text: original, conflicts: [] };
+
+  const before = imagePairs(parseComposeDocument(original));
+  const written = imagePairs(parseComposeDocument(updated));
+  const live = imagePairs(parseComposeDocument(current));
+  const edits: ComposeTextEdit[] = [];
+  const conflicts: string[] = [];
+  for (const [service, writtenPair] of written) {
+    if (preserve.has(service)) continue;
+    const result = restoreImageEntry(
+      service,
+      { original, updated, current },
+      {
+        before: before.get(service),
+        written: writtenPair,
+        live: live.get(service),
+      },
+    );
+    if (typeof result === 'string') conflicts.push(result);
+    else if (result) edits.push(result);
+  }
+  return { text: applyComposeTextEdits(current, edits), conflicts };
+}
+
 class ComposeFileParser {
   _composeCacheMaxEntries = COMPOSE_CACHE_MAX_ENTRIES;
   _composeObjectCache = new Map<string, { mtimeMs: number; compose: unknown }>();

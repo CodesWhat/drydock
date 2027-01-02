@@ -2,8 +2,56 @@ import fs from 'node:fs/promises';
 import yaml from 'yaml';
 import ComposeFileParser, {
   getComposeServiceImageFromText,
+  restoreComposeServiceImagesInText,
   updateComposeServiceImageInText,
 } from './ComposeFileParser.js';
+
+describe('restoring compose image edits', () => {
+  const original = 'services:\n  web:\n    restart: always\n';
+  const written = updateComposeServiceImageInText(original, 'web', 'nginx:2');
+
+  test('removes an inserted image override while keeping new settings', () => {
+    const current = written.replace('restart: always', 'restart: unless-stopped');
+    expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
+      text: original.replace('restart: always', 'restart: unless-stopped'),
+      conflicts: [],
+    });
+  });
+
+  test('keeps an inserted override that the operator has changed', () => {
+    const current = written.replace('image: nginx:2', 'image: nginx:2 # operator override');
+    expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
+      text: current,
+      conflicts: [expect.stringContaining('Cannot remove inserted image for compose service web')],
+    });
+  });
+
+  test('undoes changes it still owns when another service image was edited', () => {
+    const before =
+      'services:\n  web:\n    image: "nginx:1"\n  db:\n    image: redis:7\n  worker:\n    image: worker:1\n';
+    const updated = before.replace('nginx:1', 'nginx:2').replace('redis:7', 'redis:8');
+    const current = updated.replace('redis:8', 'redis:custom').replace('worker:1', 'worker:2');
+    expect(restoreComposeServiceImagesInText(before, updated, current, new Set())).toEqual({
+      text: current.replace('nginx:2', 'nginx:1'),
+      conflicts: [expect.stringContaining('Cannot restore image for compose service db')],
+    });
+  });
+
+  test('leaves a file alone when its images were already restored', () => {
+    expect(restoreComposeServiceImagesInText(original, written, original, new Set())).toEqual({
+      text: original,
+      conflicts: [],
+    });
+  });
+
+  test('does not recreate services removed by the operator', () => {
+    const current = 'name: renamed\n';
+    expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
+      text: current,
+      conflicts: [],
+    });
+  });
+});
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal();

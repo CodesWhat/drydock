@@ -581,12 +581,12 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
 
     test.each([
       [
-        { filePath: '/srv/c.yml', originalText: 'old' },
-        { filePath: '/srv/c.yml', originalText: 'old' },
+        { filePath: '/srv/c.yml', originalText: 'old', updatedText: 'updated' },
+        { filePath: '/srv/c.yml', originalText: 'old', updatedText: 'updated' },
       ],
       [{ filePath: '/srv/c.yml', originalText: 5 }, undefined],
-      [{ filePath: 5, originalText: 'old' }, undefined],
-      [{ originalText: 'old' }, undefined],
+      [{ filePath: 5, originalText: 'old', updatedText: 'updated' }, undefined],
+      [{ originalText: 'old', updatedText: 'updated' }, undefined],
       [true, undefined],
       [false, undefined],
       [null, undefined],
@@ -646,7 +646,7 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
         ]),
       );
       vi.spyOn(trigger, 'applyComposeFileMutationsByWritableFile')
-        .mockResolvedValueOnce({ filePath: '/a.yml', originalText: 'orig' })
+        .mockResolvedValueOnce({ filePath: '/a.yml', originalText: 'orig', updatedText: 'updated' })
         .mockResolvedValueOnce(undefined);
 
       await expect(
@@ -654,7 +654,7 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
           { service: 'a' },
           { service: 'b' },
         ]),
-      ).resolves.toEqual([{ filePath: '/a.yml', originalText: 'orig' }]);
+      ).resolves.toEqual([{ filePath: '/a.yml', originalText: 'orig', updatedText: 'updated' }]);
     });
   });
 
@@ -664,14 +664,19 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
         operation(file),
       );
       vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+      vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from('updated'));
     });
 
     test('puts back the exact original text, newest snapshot first, without re-serialising it', async () => {
       const groupSpy = vi.spyOn(trigger, 'groupComposeUpdatesByWritableFile');
       await trigger.restoreComposeFileMutations(
         [
-          { filePath: '/a.yml', originalText: 'services: [unclosed' },
-          { filePath: '/b.yml', originalText: '# keep  my   comments\nservices:   {}\n' },
+          { filePath: '/a.yml', originalText: 'services: [unclosed', updatedText: 'updated' },
+          {
+            filePath: '/b.yml',
+            originalText: '# keep  my   comments\nservices:   {}\n',
+            updatedText: 'updated',
+          },
         ],
         { mappingsToPreserve: [] },
       );
@@ -683,44 +688,19 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
       expect(groupSpy).not.toHaveBeenCalled();
     });
 
-    test('keeps the preserved service updates when restoring, grouped over the given chain', async () => {
-      const groupSpy = vi
-        .spyOn(trigger, 'groupComposeUpdatesByWritableFile')
-        .mockResolvedValue(new Map([['/b.yml', [{ service: 'web', update: 'nginx:1.1.0' }]]]));
-      const composeByFile = new Map();
-
+    test('leaves the completed service image and restores the remaining image', async () => {
+      const originalText =
+        'services:\n  web:\n    image: nginx:1.0.0\n  db:\n    image: redis:7.0.0\n';
+      const updatedText = originalText.replace('1.0.0', '1.1.0').replace('7.0.0', '7.1.0');
+      vi.mocked(trigger.getComposeFile).mockResolvedValue(Buffer.from(updatedText));
       await trigger.restoreComposeFileMutations(
-        [{ filePath: '/b.yml', originalText: 'services:\n  web:\n    image: nginx:1.0.0\n' }],
-        {
-          composeFileChain: ['/a.yml', '/b.yml'],
-          composeByFile,
-          mappingsToPreserve: [{ service: 'web' }],
-        },
-      );
-
-      expect(groupSpy).toHaveBeenCalledWith(
-        ['/a.yml', '/b.yml'],
-        [{ service: 'web' }],
-        composeByFile,
+        [{ filePath: '/b.yml', originalText, updatedText }],
+        { mappingsToPreserve: [{ service: 'web' }] },
       );
       expect(trigger.writeComposeFile).toHaveBeenCalledWith(
         '/b.yml',
-        'services:\n  web:\n    image: nginx:1.1.0\n',
+        originalText.replace('1.0.0', '1.1.0'),
       );
-    });
-
-    test('groups over the snapshot files when no chain is given', async () => {
-      const groupSpy = vi
-        .spyOn(trigger, 'groupComposeUpdatesByWritableFile')
-        .mockResolvedValue(new Map());
-      await trigger.restoreComposeFileMutations(
-        [
-          { filePath: '/a.yml', originalText: 'a' },
-          { filePath: '/b.yml', originalText: 'b' },
-        ],
-        { mappingsToPreserve: [{ service: 'web' }] },
-      );
-      expect(groupSpy).toHaveBeenCalledWith(['/a.yml', '/b.yml'], [{ service: 'web' }], undefined);
     });
 
     test('keeps restoring after a failure and reports every failed file in restore order', async () => {
@@ -730,8 +710,8 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
 
       await expect(
         trigger.restoreComposeFileMutations([
-          { filePath: '/a.yml', originalText: 'a' },
-          { filePath: '/b.yml', originalText: 'b' },
+          { filePath: '/a.yml', originalText: 'a', updatedText: 'updated' },
+          { filePath: '/b.yml', originalText: 'b', updatedText: 'updated' },
         ]),
       ).rejects.toThrow(
         'Failed to restore compose file mutations (/b.yml: boom /b.yml; /a.yml: boom /a.yml)',
@@ -745,7 +725,9 @@ describe('Dockercompose mutation hardening: compose file mutation pipeline', () 
 
     test('resolves quietly when every restore succeeds', async () => {
       await expect(
-        trigger.restoreComposeFileMutations([{ filePath: '/a.yml', originalText: 'a' }]),
+        trigger.restoreComposeFileMutations([
+          { filePath: '/a.yml', originalText: 'a', updatedText: 'updated' },
+        ]),
       ).resolves.toBeUndefined();
       expect(mockLog.warn).not.toHaveBeenCalled();
     });

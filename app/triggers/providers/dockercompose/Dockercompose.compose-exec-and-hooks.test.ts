@@ -2355,8 +2355,13 @@ describe('Dockercompose Trigger', () => {
       },
     });
     const composeFileContent = ['services:', '  nginx:', '    image: nginx:1.1.0', ''].join('\n');
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
-    const writeComposeFileSpy = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
+    const writeComposeFileSpy = vi
+      .spyOn(trigger, 'writeComposeFile')
+      .mockImplementation(async (_file, text) => {
+        currentText = text;
+      });
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.1.0' } }),
     );
@@ -2570,11 +2575,16 @@ describe('Dockercompose Trigger', () => {
       remove: vi.fn().mockResolvedValue(undefined),
     };
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.1.0' } }),
     );
-    const writeComposeFileSpy = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+    const writeComposeFileSpy = vi
+      .spyOn(trigger, 'writeComposeFile')
+      .mockImplementation(async (_file, text) => {
+        currentText = text;
+      });
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
     vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
@@ -2625,11 +2635,16 @@ describe('Dockercompose Trigger', () => {
       },
     });
     const composeFileContent = ['services:', '  nginx:', '    image: nginx:1.1.0', ''].join('\n');
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.1.0' } }),
     );
-    const writeComposeFileSpy = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+    const writeComposeFileSpy = vi
+      .spyOn(trigger, 'writeComposeFile')
+      .mockImplementation(async (_file, text) => {
+        currentText = text;
+      });
     vi.spyOn(trigger, 'inspectContainer').mockResolvedValue({
       Id: 'replacement-id',
       State: { Running: true },
@@ -2685,12 +2700,15 @@ describe('Dockercompose Trigger', () => {
       start: vi.fn().mockResolvedValue(undefined),
     };
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.1.0' } }),
     );
     vi.spyOn(trigger, 'writeComposeFile')
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_file, text) => {
+        currentText = text;
+      })
       .mockRejectedValueOnce(new Error('compose restore write failed'));
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();
@@ -2719,12 +2737,13 @@ describe('Dockercompose Trigger', () => {
     }
 
     expect(thrownError).toBeInstanceOf(Error);
-    expect(thrownError.message).toBe('runtime refresh failed');
+    expect(thrownError.message).toContain('runtime refresh failed (compose file restore failed:');
+    expect(thrownError.message).toContain('compose restore write failed');
     expect(thrownError.composeRollbackOutcome).toEqual({
       status: 'rollback-failed',
       phase: 'rollback-failed',
       rollbackReason: 'compose_runtime_refresh_failed',
-      lastError: 'runtime refresh failed',
+      lastError: thrownError.message,
     });
   });
 
@@ -2734,9 +2753,14 @@ describe('Dockercompose Trigger', () => {
     const composeFileContent = ['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n');
     const compose = makeCompose({ nginx: { image: 'nginx:1.0.0' } });
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(compose);
-    const writeComposeFileSpy = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+    const writeComposeFileSpy = vi
+      .spyOn(trigger, 'writeComposeFile')
+      .mockImplementation(async (_file, text) => {
+        currentText = text;
+      });
     vi.spyOn(trigger, 'runContainerUpdateLifecycle').mockRejectedValue(
       new Error('runtime refresh failed'),
     );
@@ -2761,12 +2785,15 @@ describe('Dockercompose Trigger', () => {
     const container = makeContainer({ name: 'nginx', updateAvailable: true });
     const composeFileContent = ['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n');
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.0.0' } }),
     );
     vi.spyOn(trigger, 'writeComposeFile')
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_file, text) => {
+        currentText = text;
+      })
       .mockRejectedValueOnce(new Error('compose restore write failed'));
     vi.spyOn(trigger, 'runContainerUpdateLifecycle').mockRejectedValue(
       new Error('runtime refresh failed'),
@@ -2788,12 +2815,15 @@ describe('Dockercompose Trigger', () => {
     const container = makeContainer({ name: 'nginx', updateAvailable: true });
     const composeFileContent = ['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n');
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.0.0' } }),
     );
     vi.spyOn(trigger, 'writeComposeFile')
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_file, text) => {
+        currentText = text;
+      })
       .mockRejectedValueOnce(new Error('compose restore write failed'));
     vi.spyOn(trigger, 'runContainerUpdateLifecycle').mockRejectedValue('runtime refresh exploded');
 
@@ -2817,12 +2847,15 @@ describe('Dockercompose Trigger', () => {
       lastError: 'runtime refresh failed',
     };
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.0.0' } }),
     );
     vi.spyOn(trigger, 'writeComposeFile')
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_file, text) => {
+        currentText = text;
+      })
       .mockRejectedValueOnce(new Error('compose restore write failed'));
     const runtimeFailure = { message: 'runtime refresh failed', composeRollbackOutcome };
     vi.spyOn(trigger, 'runContainerUpdateLifecycle').mockRejectedValue(runtimeFailure);
@@ -2861,7 +2894,8 @@ describe('Dockercompose Trigger', () => {
       '',
     ].join('\n');
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({
         nginx: { image: 'nginx:1.0.0' },
@@ -2869,7 +2903,9 @@ describe('Dockercompose Trigger', () => {
       }),
     );
     vi.spyOn(trigger, 'writeComposeFile')
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_file, text) => {
+        currentText = text;
+      })
       .mockRejectedValueOnce(new Error('compose restore write failed'));
     vi.spyOn(trigger, 'runContainerUpdateLifecycle')
       .mockResolvedValueOnce(true)
@@ -2912,9 +2948,14 @@ describe('Dockercompose Trigger', () => {
       redis: { image: 'redis:7.0.0' },
     });
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(compose);
-    const writeComposeFileSpy = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue();
+    const writeComposeFileSpy = vi
+      .spyOn(trigger, 'writeComposeFile')
+      .mockImplementation(async (_file, text) => {
+        currentText = text;
+      });
     vi.spyOn(trigger, 'runContainerUpdateLifecycle')
       .mockResolvedValueOnce(true)
       .mockRejectedValueOnce(new Error('redis runtime refresh failed'));

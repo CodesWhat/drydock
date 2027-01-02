@@ -3526,7 +3526,6 @@ class ContainerUpdateExecutor {
   async cleanupRenamedContainer(
     preparedExecution: ContainerReplacement,
     logContainer: ContainerUpdateLogger,
-    bounded = true,
   ) {
     const { currentContainer, currentContainerSpec, tempName } = preparedExecution;
     try {
@@ -3539,11 +3538,7 @@ class ContainerUpdateExecutor {
               logContainer,
             )
           : this.removeContainer(currentContainer, tempName, currentContainerSpec.Id, logContainer);
-      if (bounded) {
-        await readWithDeadline(removal, `Removal of ${tempName}`, DOCKER_CLEANUP_TIMEOUT_MS);
-      } else {
-        await removal;
-      }
+      await readWithDeadline(removal, `Removal of ${tempName}`, DOCKER_CLEANUP_TIMEOUT_MS);
     } catch (cleanupError: unknown) {
       if (this.isContainerNotFoundError(cleanupError)) {
         logContainer.info(

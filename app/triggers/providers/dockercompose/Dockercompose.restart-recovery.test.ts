@@ -1489,6 +1489,46 @@ describe('Dockercompose compose refresh operation records', () => {
     expect(docker.containers).toMatchObject([{ id: 'new-1' }]);
   });
 
+  test('a restoring refresh rebinds borrowers when removal of the stopped original stalls', async () => {
+    const { docker, trigger } = arrange();
+    vi.useFakeTimers();
+    try {
+      const remove = vi
+        .spyOn(trigger, 'removeContainer')
+        .mockImplementation(() => new Promise(() => {}));
+      const rebind = vi.spyOn(trigger, 'recreateSharedNamespaceDependents').mockResolvedValue([]);
+      const restored = trigger.refreshComposeServiceWithDockerApi(
+        COMPOSE_FILE,
+        'nginx',
+        composeContainer(),
+        {
+          restoring: true,
+          runtimeContext: { dockerApi: docker.dockerApi, auth: {}, newImage: NEW_IMAGE },
+        },
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(remove).toHaveBeenCalledOnce();
+      expect(rebind).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(300_000);
+      await expect(restored).resolves.toBeUndefined();
+      expect(rebind).toHaveBeenCalledWith(
+        docker.dockerApi,
+        'old-id',
+        'nginx',
+        expect.anything(),
+        expect.objectContaining({ restored: true }),
+      );
+      expect(docker.containers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'old-id', running: false }),
+          expect.objectContaining({ id: 'new-1', running: true }),
+        ]),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('writes no phase on an operation a cancel already closed', () => {
     const { trigger } = arrange();
     queueOperation();
@@ -1646,21 +1686,25 @@ describe('Dockercompose compose refresh operation records', () => {
       const images = Object.fromEntries(
         services.map((service) => [service, { image: `${service}:1.0.0` }]),
       );
-      vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(
-        Buffer.from(
-          `services:\n${services.map((service) => `  ${service}:\n    image: ${service}:1.0.0\n`).join('')}`,
-        ),
-      );
+      let file = `services:\n${services.map((service) => `  ${service}:\n    image: ${service}:1.0.0\n`).join('')}`;
+      vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(file));
       vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(makeCompose(images));
-      const writes = vi.spyOn(trigger, 'writeComposeFile').mockResolvedValue(undefined);
+      const writes = vi
+        .spyOn(trigger, 'writeComposeFile')
+        .mockImplementation(async (_path, text) => {
+          file = text;
+        });
       const monitor = vi
         .spyOn(trigger, 'maybeStartAutoRollbackMonitor')
         .mockResolvedValue(undefined);
       scheduler.mockReset();
       trigger.containerUpdateExecutor.scheduleDeferredReconciliation = scheduler;
-      const lastFile = () => writes.mock.calls.at(-1)?.[1] as string;
+      const lastFile = () => file;
+      const editFile = (edit: (text: string) => string) => {
+        file = edit(file);
+      };
       const mockLog = trigger.log;
-      return { docker, trigger, writes, monitor, lastFile, mockLog };
+      return { docker, trigger, writes, monitor, lastFile, editFile, mockLog };
     }
 
     const member = (service = 'nginx', name = service, id = 'old-id') =>
@@ -1794,6 +1838,33 @@ describe('Dockercompose compose refresh operation records', () => {
       }
     });
 
+    test.each([false, true])(
+      'preserves operator edits made during the health gate (image conflict: %s)',
+      async (conflict) => {
+        const { docker, trigger, editFile, lastFile } = arrangeBatch();
+        docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'starting' });
+        vi.spyOn(trigger, 'waitForContainerHealthy').mockImplementation(async () => {
+          expect(operation().phase).toBe('health-gate');
+          editFile(
+            (text) =>
+              (conflict ? text.replace(NEW_IMAGE, 'nginx:operator-choice') : text) +
+              '  redis:\n    image: redis:7\n',
+          );
+          throw new Error('reported unhealthy');
+        });
+
+        await expect(update(trigger)).rejects.toThrow(
+          conflict ? 'its image changed after Drydock wrote the file' : 'reported unhealthy',
+        );
+        expect(docker.containers).toEqual([oldContainer(true)]);
+        expect(lastFile()).toContain('image: redis:7');
+        expect(lastFile()).toContain(
+          conflict ? 'image: nginx:operator-choice' : `image: ${OLD_IMAGE}`,
+        );
+        expect(operation().phase).toBe(conflict ? 'rollback-failed' : 'rolled-back');
+      },
+    );
+
     test('reports when the previous container cannot be restored after a health failure', async () => {
       const { docker, trigger } = arrangeBatch();
       docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
@@ -1818,7 +1889,9 @@ describe('Dockercompose compose refresh operation records', () => {
     test('keeps the health failure reason if the runtime restores but writing the file fails', async () => {
       const { docker, trigger, writes } = arrangeBatch();
       docker.imageHealth.set(NEW_IMAGE, { healthcheck: ['CMD', 'probe'], health: 'unhealthy' });
-      writes.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('file is read-only'));
+      writes
+        .mockImplementationOnce(writes.getMockImplementation()!)
+        .mockRejectedValueOnce(new Error('file is read-only'));
 
       await expect(update(trigger)).rejects.toThrow('file is read-only');
 

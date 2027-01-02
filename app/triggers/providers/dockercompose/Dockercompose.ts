@@ -87,6 +87,7 @@ import ComposeFileLockManager from './ComposeFileLockManager.js';
 import { copyComposeFileMetadata } from './ComposeFileMetadata.js';
 import ComposeFileParser, {
   COMPOSE_CACHE_MAX_ENTRIES,
+  restoreComposeServiceImagesInText,
   updateComposeServiceImageInText,
   updateComposeServiceImagesInText,
   YAML_MAX_ALIAS_COUNT,
@@ -673,6 +674,7 @@ type MutateComposeFileOptions = ValidateComposeConfigurationOptions & {
 type ComposeFileMutationSnapshot = {
   filePath: string;
   originalText: string;
+  updatedText: string;
 };
 
 type ComposeRuntimeUpdateCompletion = {
@@ -681,9 +683,7 @@ type ComposeRuntimeUpdateCompletion = {
 };
 
 type RestoreComposeFileMutationOptions = {
-  composeFileChain?: string[];
-  composeByFile?: Map<string, unknown>;
-  mappingsToPreserve?: unknown[];
+  mappingsToPreserve?: { service: string }[];
 };
 
 type ComposeFileWithServices = {
@@ -2364,6 +2364,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         return {
           filePath,
           originalText: composeFileText,
+          updatedText: updatedComposeFileText,
         };
       }
       return true;
@@ -3553,7 +3554,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     );
     return isPlainObject(mutationResult) &&
       typeof mutationResult.filePath === 'string' &&
-      typeof mutationResult.originalText === 'string'
+      typeof mutationResult.originalText === 'string' &&
+      typeof mutationResult.updatedText === 'string'
       ? (mutationResult as ComposeFileMutationSnapshot)
       : undefined;
   }
@@ -3601,34 +3603,25 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     mutationSnapshots: ComposeFileMutationSnapshot[],
     options: RestoreComposeFileMutationOptions = {},
   ): Promise<void> {
-    /* v8 ignore next 7 -- preserve mappings are covered through compose mutation grouping tests. */
-    const preservedUpdatesByWritableFile =
-      options.mappingsToPreserve && options.mappingsToPreserve.length > 0
-        ? await this.groupComposeUpdatesByWritableFile(
-            options.composeFileChain ?? mutationSnapshots.map((snapshot) => snapshot.filePath),
-            options.mappingsToPreserve,
-            options.composeByFile,
-          )
-        : new Map<string, unknown[]>();
+    const preservedServices = new Set(options.mappingsToPreserve?.map(({ service }) => service));
     const restoreErrors: string[] = [];
 
     for (const mutationSnapshot of [...mutationSnapshots].reverse()) {
       try {
         await this.withComposeFileLock(mutationSnapshot.filePath, async (filePath) => {
-          const preservedUpdates = preservedUpdatesByWritableFile.get(filePath) ?? [];
-          const restoreText =
-            preservedUpdates.length > 0
-              ? updateComposeServiceImagesInText(
-                  mutationSnapshot.originalText,
-                  this.buildComposeServiceImageUpdates(preservedUpdates),
-                  this.getCachedComposeDocument(
-                    filePath,
-                    Date.now(),
-                    mutationSnapshot.originalText,
-                  ),
-                )
-              : mutationSnapshot.originalText;
-          await this.writeComposeFile(filePath, restoreText);
+          const currentText = (await this.getComposeFile(filePath)).toString();
+          const { text, conflicts } = restoreComposeServiceImagesInText(
+            mutationSnapshot.originalText,
+            mutationSnapshot.updatedText,
+            currentText,
+            preservedServices,
+          );
+          if (text !== currentText) {
+            await this.writeComposeFile(filePath, text);
+          }
+          if (conflicts.length > 0) {
+            throw new Error(conflicts.join('; '));
+          }
           // Stryker disable next-line BooleanLiteral: equivalent, restoreComposeFileMutations ignores the lock callback's result
           return true;
         });
@@ -3983,8 +3976,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
         );
         try {
           await this.restoreComposeFileMutations(mutationSnapshots, {
-            composeFileChain,
-            composeByFile,
             mappingsToPreserve: mappingsNeedingComposeUpdate.filter(({ service }) =>
               completedServiceNames.has(service),
             ),
@@ -4011,8 +4002,6 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       // A cancelled service goes back to the image it still runs.
       const completed = new Set(completedRuntimeUpdates.map((update) => update.service));
       await this.restoreComposeFileMutations(mutationSnapshots, {
-        composeFileChain,
-        composeByFile,
         mappingsToPreserve: mappingsNeedingComposeUpdate.filter(
           ({ service }) => completed.has(service) || !cancelledServices.has(service),
         ),
@@ -5395,7 +5384,7 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       }
       throw error;
     }
-    await executor.cleanupRenamedContainer(replacement, logContainer, !replacement.restoring);
+    await executor.cleanupRenamedContainer(replacement, logContainer);
     return keptMovedTagAudit;
   }
 
@@ -6037,7 +6026,8 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     const mutationSnapshots =
       isPlainObject(mutationResult) &&
       typeof mutationResult.filePath === 'string' &&
-      typeof mutationResult.originalText === 'string'
+      typeof mutationResult.originalText === 'string' &&
+      typeof mutationResult.updatedText === 'string'
         ? [mutationResult as ComposeFileMutationSnapshot]
         : [];
 
@@ -6083,13 +6073,15 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     } catch (runtimeError: unknown) {
       try {
         await this.restoreComposeFileMutations(mutationSnapshots);
-      } catch {
-        Dockercompose.attachComposeRollbackOutcome(runtimeError, {
+      } catch (restoreError: unknown) {
+        const failure = withComposeRestoreFailure(runtimeError, restoreError);
+        Dockercompose.attachComposeRollbackOutcome(failure, {
           status: 'rollback-failed',
           phase: 'rollback-failed',
           rollbackReason: COMPOSE_RUNTIME_REFRESH_ROLLBACK_REASON,
-          lastError: getErrorMessage(runtimeError),
+          lastError: getErrorMessage(failure),
         });
+        throw failure;
       }
       throw runtimeError;
     }

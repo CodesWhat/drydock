@@ -2439,10 +2439,12 @@ describe('Dockercompose Trigger', () => {
         redis: { image: 'redis:7.0.0' },
       }),
     );
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(originalCompose));
+    let currentText = originalCompose;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     const writeComposeFileSpy = vi
       .spyOn(trigger, 'writeComposeFile')
-      .mockImplementation(async () => {
+      .mockImplementation(async (_file, text) => {
+        currentText = text;
         callOrder.push('write');
       });
     vi.spyOn(trigger, 'pullImage').mockImplementation(async () => {

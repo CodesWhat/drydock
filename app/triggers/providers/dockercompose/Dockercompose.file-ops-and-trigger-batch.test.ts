@@ -508,6 +508,7 @@ describe('Dockercompose Trigger', () => {
   test('restoreComposeFileMutations should keep restoring the remaining files when one restore write fails', async () => {
     const baseFile = '/opt/drydock/test/compose.yml';
     const overrideFile = '/opt/drydock/test/compose.override.yml';
+    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from('updated'));
     // Restore runs newest first, so the override file is attempted before the base file.
     const writeSpy = vi
       .spyOn(trigger, 'writeComposeFile')
@@ -516,8 +517,8 @@ describe('Dockercompose Trigger', () => {
 
     await expect(
       trigger.restoreComposeFileMutations([
-        { filePath: baseFile, originalText: 'base-original' },
-        { filePath: overrideFile, originalText: 'override-original' },
+        { filePath: baseFile, originalText: 'base-original', updatedText: 'updated' },
+        { filePath: overrideFile, originalText: 'override-original', updatedText: 'updated' },
       ]),
     ).rejects.toThrow(
       `Failed to restore compose file mutations (${overrideFile}: EACCES: permission denied)`,
