@@ -1,16 +1,22 @@
 import logger from '../log/index.js';
-import type { Container } from '../model/container.js';
 import { getDockerWatcherRegistryId } from '../watchers/providers/docker/container-init.js';
 import type { DockerContainerStats } from './calculation.js';
 import { calculateContainerStatsSnapshot } from './calculation.js';
 import { getStatsIntervalSeconds } from './config.js';
+
+import {
+  type ContainerResourceAlerts,
+  hasResourceAlertRules,
+  type ResourceAlertSample,
+  type ResourceAlertTarget,
+} from './resource-alerts.js';
 
 const log = logger.child({ component: 'stats.aggregator' });
 
 const DEFAULT_TOP_N = 5;
 
 // Only the fields the tick reads, so the store's stats projection satisfies it.
-type StatsContainer = Pick<Container, 'id' | 'name' | 'watcher' | 'agent'>;
+type StatsContainer = ResourceAlertTarget;
 
 interface ContainerStatsSummaryRow {
   id: string;
@@ -42,7 +48,11 @@ export interface ContainerStatsAggregator {
 }
 
 interface DockerStatsSingleContainerApi {
-  stats: (options: { stream: false }) => Promise<DockerContainerStats>;
+  stats: (options: { stream: false; abortSignal: AbortSignal }) => Promise<DockerContainerStats>;
+  inspect: (options: { abortSignal: AbortSignal }) => Promise<{
+    Id?: string;
+    State?: { Running?: boolean; StartedAt?: string };
+  }>;
 }
 
 interface DockerStatsWatcherApi {
@@ -64,12 +74,14 @@ export interface ContainerStatsAggregatorDependencies {
   getWatchers: () => Record<string, unknown>;
   intervalSeconds?: number;
   topN?: number;
+  resourceAlerts?: ContainerResourceAlerts;
   now?: () => number;
   setIntervalFn?: typeof globalThis.setInterval;
   clearIntervalFn?: typeof globalThis.clearInterval;
   fetchSnapshot?: (
     watcher: DockerStatsWatcherApi,
     containerName: string,
+    signal: AbortSignal,
   ) => Promise<DockerContainerStats | null>;
 }
 
@@ -102,15 +114,12 @@ function sortDesc(
   return a.name.localeCompare(b.name);
 }
 
-async function defaultFetchSnapshot(
+function defaultFetchSnapshot(
   watcher: DockerStatsWatcherApi,
   containerName: string,
-): Promise<DockerContainerStats | null> {
-  try {
-    return await watcher.dockerApi.getContainer(containerName).stats({ stream: false });
-  } catch {
-    return null;
-  }
+  abortSignal: AbortSignal,
+): Promise<DockerContainerStats> {
+  return watcher.dockerApi.getContainer(containerName).stats({ stream: false, abortSignal });
 }
 
 interface AggregatorRuntime {
@@ -118,69 +127,185 @@ interface AggregatorRuntime {
   getWatchers: () => Record<string, unknown>;
   intervalMs: number;
   topN: number;
+  resourceAlerts?: ContainerResourceAlerts;
   now: () => number;
   setIntervalFn: typeof globalThis.setInterval;
   clearIntervalFn: typeof globalThis.clearInterval;
   fetchSnapshot: (
     watcher: DockerStatsWatcherApi,
     containerName: string,
+    signal: AbortSignal,
   ) => Promise<DockerContainerStats | null>;
-  previousPayloads: Map<string, DockerContainerStats>;
+  previousPayloads: Map<
+    string,
+    { payload: DockerContainerStats; startedAt?: string; verified: boolean }
+  >;
   current: ContainerStatsSummary;
   listeners: Set<SummaryListener>;
   timer?: ReturnType<typeof globalThis.setInterval>;
-  stopped: boolean;
-  ticking: boolean;
+  activeTick?: Set<AbortController>;
+}
+
+async function pollContainer(
+  runtime: AggregatorRuntime,
+  pending: Set<AbortController>,
+  container: StatsContainer,
+  watcher: DockerStatsWatcherApi,
+) {
+  const request = new AbortController();
+  pending.add(request);
+  const cancelled = new Promise<void>((resolve) => {
+    request.signal.onabort = () => resolve();
+  });
+  const canAlert = runtime.resourceAlerts !== undefined && hasResourceAlertRules(container);
+  let payload: DockerContainerStats | null = null;
+  let observedAt = runtime.now();
+  let verifiedRun: string | null | undefined = canAlert ? null : undefined;
+  const read = async () => {
+    const stats = await runtime.fetchSnapshot(watcher, container.name, request.signal);
+    if (request.signal.aborted) {
+      return;
+    }
+    payload = stats;
+    observedAt = runtime.now();
+    if (canAlert && stats) {
+      verifiedRun = await verifyAlertRun(container.id, stats, watcher, request.signal);
+    }
+  };
+  // A non-streaming Docker sample may itself take more than a second. Both
+  // reads share this deadline so checking a run never extends the tick.
+  const deadline = setTimeout(() => request.abort(), cap(runtime.intervalMs * 0.8, 2500, 10000));
+  try {
+    await Promise.race([read(), cancelled]);
+  } catch {
+    // Keep a usable summary sample if only the alert's inspect failed.
+  } finally {
+    clearTimeout(deadline);
+    pending.delete(request);
+  }
+  return { container, payload, observedAt, verifiedRun };
+}
+
+type PollResult = Awaited<ReturnType<typeof pollContainer>>;
+
+async function verifyAlertRun(
+  containerId: string,
+  payload: DockerContainerStats,
+  watcher: DockerStatsWatcherApi,
+  abortSignal: AbortSignal,
+): Promise<string | null> {
+  if (payload.id !== undefined && payload.id !== containerId) {
+    return null;
+  }
+  const readAt = Date.parse(payload.read ?? '');
+  if (!Number.isFinite(readAt)) {
+    return null;
+  }
+  const inspection = await watcher.dockerApi.getContainer(containerId).inspect({ abortSignal });
+  if (inspection.Id !== containerId || inspection.State?.Running !== true) {
+    return null;
+  }
+  const startedAt = inspection.State.StartedAt;
+  if (!startedAt || startedAt.startsWith('0001-')) {
+    return null;
+  }
+  // Docker timestamps share the daemon's clock. A sample in the same millisecond
+  // as the start has no reliably established ordering.
+  return readAt > Date.parse(startedAt) ? startedAt : null;
+}
+
+function buildSample(runtime: AggregatorRuntime, result: PollResult): ResourceAlertSample | null {
+  const { container, payload, observedAt, verifiedRun } = result;
+  // A by-name request can return a replacement between discovery and sampling.
+  if (payload === null || (payload.id !== undefined && payload.id !== container.id)) {
+    return null;
+  }
+  const last = runtime.previousPayloads.get(container.id);
+  const startedAt = verifiedRun ?? container.details?.startedAt ?? last?.startedAt;
+  const previousFromVerifiedRun =
+    !verifiedRun || Date.parse(last?.payload.read ?? '') > Date.parse(verifiedRun);
+  const previous =
+    (last?.startedAt && last.startedAt !== startedAt) || !previousFromVerifiedRun
+      ? undefined
+      : last?.payload;
+  const snapshot = calculateContainerStatsSnapshot(container.id, payload, previous, observedAt);
+  // Summary deltas only need two valid stats reads. Alert deltas also need
+  // consecutive inspections of the same run.
+  runtime.previousPayloads.set(container.id, {
+    payload,
+    startedAt,
+    verified: Boolean(verifiedRun),
+  });
+  return {
+    snapshot,
+    raw: payload,
+    previous: verifiedRun && !last?.verified ? undefined : previous,
+    verifiedRun: verifiedRun ?? undefined,
+  };
+}
+
+function collectTargets(runtime: AggregatorRuntime) {
+  const containers = runtime.getContainers();
+  const watchers = runtime.getWatchers();
+  runtime.resourceAlerts?.retainTargets(containers);
+
+  const targets: Array<{ container: StatsContainer; watcher: DockerStatsWatcherApi }> = [];
+  for (const container of containers) {
+    const watcherId = getDockerWatcherRegistryId(container.watcher, container.agent ?? undefined); // #386
+    const watcher = watchers[watcherId];
+    if (isDockerStatsWatcherApi(watcher)) {
+      targets.push({ container, watcher });
+    } else {
+      runtime.resourceAlerts?.evaluate(container, undefined, runtime.now(), runtime.intervalMs);
+    }
+  }
+
+  return targets;
+}
+
+async function pollAndEvaluate(
+  runtime: AggregatorRuntime,
+  pending: Set<AbortController>,
+  container: StatsContainer,
+  watcher: DockerStatsWatcherApi,
+) {
+  const result = await pollContainer(runtime, pending, container, watcher);
+  if (runtime.activeTick !== pending) {
+    return undefined;
+  }
+  const sample = buildSample(runtime, result);
+  const alertSample = result.verifiedRun === null ? undefined : (sample ?? undefined);
+  runtime.resourceAlerts?.evaluate(container, alertSample, runtime.now(), runtime.intervalMs);
+  if (!sample) {
+    runtime.previousPayloads.delete(container.id);
+  }
+  return sample ? { container, snapshot: sample.snapshot } : undefined;
 }
 
 async function runTick(runtime: AggregatorRuntime): Promise<void> {
-  if (runtime.ticking) {
+  if (runtime.activeTick) {
     return;
   }
 
-  runtime.ticking = true;
+  const pending = new Set<AbortController>();
+  runtime.activeTick = pending;
   try {
-    const containers = runtime.getContainers();
-    const watchers = runtime.getWatchers();
-
-    const targets: Array<{ container: StatsContainer; watcher: DockerStatsWatcherApi }> = [];
-    for (const container of containers) {
-      const watcherId = getDockerWatcherRegistryId(container.watcher, container.agent ?? undefined); // #386
-      const watcher = watchers[watcherId];
-      if (isDockerStatsWatcherApi(watcher)) {
-        targets.push({ container, watcher });
-      }
-    }
-
-    const results = await Promise.allSettled(
-      targets.map(async ({ container, watcher }) => {
-        const payload = await runtime.fetchSnapshot(watcher, container.name);
-        if (payload === null) {
-          return null;
-        }
-        if (runtime.stopped) {
-          return null;
-        }
-        const previous = runtime.previousPayloads.get(container.id);
-        const snapshot = calculateContainerStatsSnapshot(
-          container.id,
-          payload,
-          previous,
-          runtime.now(),
-        );
-        runtime.previousPayloads.set(container.id, payload);
-        return { container, snapshot };
-      }),
+    const reports = await Promise.all(
+      collectTargets(runtime).map(({ container, watcher }) =>
+        pollAndEvaluate(runtime, pending, container, watcher),
+      ),
     );
 
-    if (runtime.stopped) {
+    if (runtime.activeTick !== pending) {
       return;
     }
 
     const rows: ContainerStatsSummaryRow[] = [];
-    for (const result of results) {
-      if (result.status === 'fulfilled' && result.value !== null) {
-        const { container, snapshot } = result.value;
+    const sampledIds = new Set<string>();
+    for (const report of reports) {
+      if (report) {
+        const { container, snapshot } = report;
+        sampledIds.add(container.id);
         rows.push({
           id: container.id,
           name: container.name,
@@ -230,14 +355,13 @@ async function runTick(runtime: AggregatorRuntime): Promise<void> {
       }
     }
 
-    const currentIds = new Set(containers.map((c) => c.id));
     for (const id of runtime.previousPayloads.keys()) {
-      if (!currentIds.has(id)) {
+      if (!sampledIds.has(id)) {
         runtime.previousPayloads.delete(id);
       }
     }
   } finally {
-    runtime.ticking = false;
+    if (runtime.activeTick === pending) runtime.activeTick = undefined;
   }
 }
 
@@ -257,6 +381,7 @@ export function createContainerStatsAggregator(
     getWatchers: deps.getWatchers,
     intervalMs: Math.max(1, deps.intervalSeconds ?? getStatsIntervalSeconds()) * 1000,
     topN: deps.topN ?? DEFAULT_TOP_N,
+    resourceAlerts: deps.resourceAlerts,
     now,
     setIntervalFn: deps.setIntervalFn ?? globalThis.setInterval,
     clearIntervalFn: deps.clearIntervalFn ?? globalThis.clearInterval,
@@ -264,8 +389,6 @@ export function createContainerStatsAggregator(
     previousPayloads: new Map(),
     current: emptyContainerStatsSummary(new Date(now()).toISOString()),
     listeners: new Set(),
-    stopped: false,
-    ticking: false,
   };
 
   return {
@@ -273,7 +396,6 @@ export function createContainerStatsAggregator(
       if (runtime.timer !== undefined) {
         return;
       }
-      runtime.stopped = false;
       runtime.timer = runtime.setIntervalFn(() => {
         void runTick(runtime).catch((err: unknown) => {
           log.warn({ err }, 'Stats aggregator tick failed');
@@ -287,9 +409,11 @@ export function createContainerStatsAggregator(
         runtime.clearIntervalFn(runtime.timer);
         runtime.timer = undefined;
       }
-      runtime.stopped = true;
+      for (const request of runtime.activeTick ?? []) request.abort();
+      runtime.activeTick = undefined;
       runtime.listeners.clear();
       runtime.previousPayloads.clear();
+      runtime.resourceAlerts?.clear();
     },
 
     getCurrent() {

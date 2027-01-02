@@ -15,7 +15,7 @@ test("a newer candidate does not change stable provider totals or grant stable r
   assert.match(split.roleDescription, /single operator on v1\.8/);
   assert.match(split.roleNote, /v1\.9 release candidate/);
 
-  const promoted = stableCapabilities({ stableVersion: "1.9.0", version: "1.10.0-rc.2" });
+  const promoted = stableCapabilities({ stableVersion: "1.9.0", version: "1.10.0-rc.3" });
   assert.deepEqual(
     [promoted.registries, promoted.triggers, promoted.notifications, promoted.actions],
     [27, 34, 28, 4],

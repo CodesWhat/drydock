@@ -3,15 +3,19 @@ import {
   isTriggerCompatibleWithContainer,
 } from '../api/docker-trigger.js';
 import { getCrossHostOrderingEnabled } from '../configuration/index.js';
-import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
+import { buildDependencyGraph, type DependencyEdge } from '../dependencies/dependency-graph.js';
 import log from '../log/index.js';
-import type { Container } from '../model/container.js';
+import { type Container, deriveContainerIdentityKey } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as containerStore from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
-import type { AcceptedContainerUpdateRequest } from './request-update.js';
+import { dockerHostKey } from './docker-host-activity.js';
+import type {
+  AcceptedContainerUpdateRequest,
+  AcceptedUpdateDispatchGroup,
+} from './request-update.js';
 import { dispatchAcceptedGroups } from './request-update.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
 
@@ -40,6 +44,15 @@ type RecoveryDockerTrigger = AcceptedContainerUpdateRequest['trigger'] & {
 };
 
 type RecoveryTriggerRegistry = Parameters<typeof findDockerTriggerForContainer>[0];
+type RecoveryOperation = ReturnType<typeof updateOperationStore.listAgentOperations>[number];
+type BlockingUpstreamOperation = { containerId: string; operation: RecoveryOperation };
+
+const COMPLETED_UPSTREAM_STATUSES = new Set<RecoveryOperation['status']>([
+  'succeeded',
+  'expired',
+  'failed',
+  'rolled-back',
+]);
 
 /**
  * Thrown when a persisted in-progress operation can't be resolved before any
@@ -111,9 +124,7 @@ function isRecoveryDockerTrigger(
   );
 }
 
-function resolvePersistedOperationContainer(
-  operation: ReturnType<typeof updateOperationStore.listActiveOperations>[number],
-): Container | undefined {
+function resolvePersistedOperationContainer(operation: RecoveryOperation): Container | undefined {
   const originalContainer = operation.containerId
     ? (containerStore.getContainer(operation.containerId) as Container | undefined)
     : undefined;
@@ -128,101 +139,170 @@ function resolvePersistedOperationContainer(
     : undefined;
 }
 
-/** Reconcile Docker-mutating operations only after registry and watcher startup. */
-export async function recoverInProgressOperationsOnStartup(): Promise<InProgressRecoveryResult> {
-  const inProgress = updateOperationStore.listActiveOperations().filter(
-    (operation) =>
-      operation.status === 'in-progress' &&
-      operation.kind !== 'self-update' &&
-      // A rollback has no update to finish. One interrupted by a restart is
-      // left to the active-operation TTL sweep, which expires it quietly.
-      operation.kind !== 'rollback',
+function findAgentRecoveryTrigger(container: Container, triggerId: string | undefined) {
+  if (container.agent || !container.watcher || !triggerId) {
+    return undefined;
+  }
+  const trigger = getRecoveryTriggerRegistry()?.[triggerId];
+  if (!trigger || trigger.agent) {
+    return undefined;
+  }
+  return trigger.type === 'docker' || trigger.type === 'dockercompose' ? trigger : undefined;
+}
+
+async function reconcileStartupOperation(
+  operation: RecoveryOperation,
+  recoveryLog: Parameters<RecoveryDockerTrigger['reconcileInProgressContainerUpdateOperation']>[2],
+  agent: boolean,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const container =
+    agent || operation.rollbackRecovery
+      ? operation.container
+      : resolvePersistedOperationContainer(operation);
+  if (!container) {
+    throw new RecoveryUnresolvedOperationError(
+      `container ${operation.containerId || operation.containerName} not found in store or persisted operation`,
+    );
+  }
+  const trigger = agent
+    ? findAgentRecoveryTrigger(container, operation.triggerName)
+    : findRecoveryUpdateTrigger(container, operation.triggerName);
+  const isPortainer =
+    trigger?.type === 'portainer' ||
+    operation.triggerName?.split('.').at(-2)?.toLowerCase() === 'portainer';
+  if (isPortainer && container.agent) {
+    throw new RecoveryUnresolvedOperationError(
+      `Portainer update operation ${operation.id} is agent-owned and cannot be recovered`,
+    );
+  }
+  if (!isRecoveryDockerTrigger(trigger)) {
+    throw new RecoveryUnresolvedOperationError(
+      `no compatible recovery trigger for ${container.name}`,
+    );
+  }
+  if (isPortainer && !operation.portainerRecovery) {
+    throw new RecoveryUnresolvedOperationError(
+      `Portainer recovery descriptor is missing for operation ${operation.id}`,
+    );
+  }
+  const watcher = trigger.getWatcher(container);
+  if (!watcher?.dockerApi) {
+    throw new Error(`watcher for ${container.name} has no Docker API`);
+  }
+  // Watchers are already running, so an automatic update of this container
+  // can arrive while it is being recovered.
+  const outcome = await withContainerUpdateLocks(
+    trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
+    async () => {
+      if (!isCurrent()) return 'deferred';
+      return trigger.reconcileInProgressContainerUpdateOperation(
+        watcher.dockerApi,
+        container,
+        recoveryLog,
+        operation.id,
+      );
+    },
+    // A self-update can hold the lifecycle gate until the API is up to end
+    // it, and the API only starts after this.
+    {
+      skipLifecycleGate: true,
+      dockerHostKeys: [dockerHostKey(container.watcher, container.agent)],
+    },
   );
-  if (inProgress.length === 0) {
+  // A deferred attempt leaves the row open. A retired connection leaves it to the next one.
+  if (outcome === 'deferred' || !isCurrent()) {
+    return false;
+  }
+  const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
+  if (
+    operationAfterRecovery?.status === 'queued' ||
+    operationAfterRecovery?.status === 'in-progress'
+  ) {
+    throw new Error(`Docker reconciliation left operation ${operation.id} active`);
+  }
+  return true;
+}
+
+function isNativeRollback(operation: RecoveryOperation): boolean {
+  return operation.kind === 'rollback' && operation.rollbackRecovery !== undefined;
+}
+
+function shouldRecoverOnStartup(operation: RecoveryOperation, agent: boolean): boolean {
+  if (operation.status !== 'in-progress' || operation.agentOperationId) {
+    return false;
+  }
+  if ((agent && operation.recoveredAt === undefined) || operation.kind === 'self-update') {
+    return false;
+  }
+  // Controller-proxied rollbacks wait for their agent's components to register.
+  return (
+    operation.kind !== 'rollback' || (isNativeRollback(operation) && operation.agent === undefined)
+  );
+}
+
+function abandonRecovery(operation: RecoveryOperation, error: unknown): void {
+  const unresolved =
+    error instanceof RecoveryUnresolvedOperationError ||
+    (typeof error === 'object' &&
+      error !== null &&
+      (error as { recoveryUnresolved?: unknown }).recoveryUnresolved === true);
+  const lastError = `Recovery abandoned: ${getErrorMessage(error)}`;
+  updateOperationStore.markOperationTerminal(
+    operation.id,
+    unresolved
+      ? { status: 'expired', phase: 'expired', lastError }
+      : { status: 'failed', phase: 'failed', lastError },
+  );
+}
+
+/** Reconcile Docker-mutating operations only after registry and watcher startup. */
+export async function recoverInProgressOperationsOnStartup({
+  agent = false,
+}: {
+  agent?: boolean;
+} = {}): Promise<InProgressRecoveryResult> {
+  const inProgress = updateOperationStore
+    .listActiveOperations({ startup: true })
+    .filter((operation) => shouldRecoverOnStartup(operation, agent));
+  return recoverInProgressOperations(inProgress, agent);
+}
+
+export async function recoverAgentNativeRollbacks(
+  agentName: string,
+  dockerWatchers: ReadonlySet<string>,
+  isCurrent: () => boolean,
+): Promise<void> {
+  const operations = updateOperationStore.listAgentOperations(agentName).filter((operation) => {
+    if (!isNativeRollback(operation) || operation.status !== 'in-progress') {
+      return false;
+    }
+    return operation.watcher !== undefined && dockerWatchers.has(operation.watcher);
+  });
+  await recoverInProgressOperations(operations, false, isCurrent);
+}
+
+async function recoverInProgressOperations(
+  operations: RecoveryOperation[],
+  agent: boolean,
+  isCurrent: () => boolean = () => true,
+): Promise<InProgressRecoveryResult> {
+  if (operations.length === 0) {
     return { reconciled: 0, abandoned: 0 };
   }
 
   const recoveryLog = log.child({ component: 'updates.recovery' });
   let reconciled = 0;
   let abandoned = 0;
-  for (const operation of inProgress) {
+  for (const operation of operations) {
+    if (!isCurrent()) break;
     try {
-      const container = resolvePersistedOperationContainer(operation);
-      if (!container) {
-        throw new RecoveryUnresolvedOperationError(
-          `container ${operation.containerId || operation.containerName} not found in store or persisted operation`,
-        );
+      if (await reconcileStartupOperation(operation, recoveryLog, agent, isCurrent)) {
+        reconciled++;
       }
-      const trigger = findRecoveryUpdateTrigger(container, operation.triggerName);
-      const isPortainer =
-        trigger?.type === 'portainer' ||
-        operation.triggerName?.split('.').at(-2)?.toLowerCase() === 'portainer';
-      if (isPortainer && container.agent) {
-        throw new RecoveryUnresolvedOperationError(
-          `Portainer update operation ${operation.id} is agent-owned and cannot be recovered`,
-        );
-      }
-      if (!isRecoveryDockerTrigger(trigger)) {
-        throw new RecoveryUnresolvedOperationError(
-          `no compatible recovery trigger for ${container.name}`,
-        );
-      }
-      if (isPortainer && !operation.portainerRecovery) {
-        throw new RecoveryUnresolvedOperationError(
-          `Portainer recovery descriptor is missing for operation ${operation.id}`,
-        );
-      }
-      const watcher = trigger.getWatcher(container);
-      if (!watcher?.dockerApi) {
-        throw new Error(`watcher for ${container.name} has no Docker API`);
-      }
-      // Watchers are already running, so an automatic update of this container
-      // can arrive while it is being recovered.
-      const outcome = await withContainerUpdateLocks(
-        trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)],
-        () =>
-          trigger.reconcileInProgressContainerUpdateOperation(
-            watcher.dockerApi,
-            container,
-            recoveryLog,
-            operation.id,
-          ),
-        // A self-update can hold the lifecycle gate until the API is up to end
-        // it, and the API only starts after this.
-        { skipLifecycleGate: true },
-      );
-      // Docker could not be read: the trigger scheduled another attempt and the row stays open.
-      if (outcome === 'deferred') {
-        continue;
-      }
-      const operationAfterRecovery = updateOperationStore.getOperationById(operation.id);
-      if (
-        operationAfterRecovery?.status === 'queued' ||
-        operationAfterRecovery?.status === 'in-progress'
-      ) {
-        throw new Error(`Docker reconciliation left operation ${operation.id} active`);
-      }
-      reconciled++;
     } catch (error: unknown) {
-      const lastError = `Recovery abandoned: ${getErrorMessage(error)}`;
-      if (
-        error instanceof RecoveryUnresolvedOperationError ||
-        (typeof error === 'object' &&
-          error !== null &&
-          (error as { recoveryUnresolved?: unknown }).recoveryUnresolved === true)
-      ) {
-        updateOperationStore.markOperationTerminal(operation.id, {
-          status: 'expired',
-          phase: 'expired',
-          lastError,
-        });
-      } else {
-        updateOperationStore.markOperationTerminal(operation.id, {
-          status: 'failed',
-          phase: 'failed',
-          lastError,
-        });
-      }
+      if (!isCurrent()) break;
+      abandonRecovery(operation, error);
       abandoned++;
     }
   }
@@ -251,41 +331,92 @@ function withApprovedDigest(container: Container, persisted: Container | undefin
   };
 }
 
-/**
- * The first expired or failed operation, in the same batch, of any container
- * the given container transitively depends on.
- */
-function findLostUpstreamOperation(
-  containerId: string,
-  batchId: string | undefined,
-  edges: ReturnType<typeof buildDependencyGraph>['edges'],
-): { containerId: string; operation: { id: string; status: string } } | undefined {
-  if (!batchId) {
+function findCompletedUpstreamOperation(
+  container: Container,
+  batchId: string,
+): RecoveryOperation | undefined {
+  const isCompletedBatchMember = (operation: RecoveryOperation) =>
+    operation.batchId === batchId && COMPLETED_UPSTREAM_STATUSES.has(operation.status);
+  const byId = updateOperationStore
+    .getOperationsByContainerId(container.id)
+    .find(isCompletedBatchMember);
+  if (byId) {
+    return byId;
+  }
+  // A Compose rollback can restore the workload under a third ID.
+  // Its name distinguishes replicas of the same service.
+  const identity = container.identityKey ?? deriveContainerIdentityKey(container);
+  return updateOperationStore
+    .getOperationsByContainerIdentity(identity)
+    .find(
+      (operation) =>
+        operation.containerName === container.name && isCompletedBatchMember(operation),
+    );
+}
+
+function indexUpstreamContainers(edges: DependencyEdge[]): Map<string, string[]> {
+  const upstreamsByContainer = new Map<string, string[]>();
+  for (const { from, to } of edges) {
+    const upstreams = upstreamsByContainer.get(from) ?? [];
+    upstreams.push(to);
+    upstreamsByContainer.set(from, upstreams);
+  }
+  return upstreamsByContainer;
+}
+
+function getBlockingUpstreamOperation(
+  operation: RecoveryOperation | undefined,
+): RecoveryOperation | undefined {
+  if (!operation || operation.status === 'succeeded') {
     return undefined;
   }
+  // The live dispatcher bypasses a queued operator cancellation without blocking dependents.
+  const wasCancelledByOperator =
+    operation.status === 'failed' &&
+    operation.cancelRequested &&
+    operation.lastError === 'Cancelled by operator';
+  return wasCancelledByOperator ? undefined : operation;
+}
+
+/** The first unsuccessful update in this batch that the container transitively depends on. */
+function findLostUpstreamOperation(
+  containerId: string,
+  upstreamsByContainer: ReadonlyMap<string, string[]>,
+  getCompletedOperation: (id: string) => RecoveryOperation | undefined,
+): BlockingUpstreamOperation | undefined {
   const seen = new Set<string>([containerId]);
   const queue = [containerId];
-  while (queue.length > 0) {
-    const current = queue.shift() as string;
-    for (const edge of edges) {
-      if (edge.from !== current || seen.has(edge.to)) {
+  for (let index = 0; index < queue.length; index += 1) {
+    for (const upstreamId of upstreamsByContainer.get(queue[index]) ?? []) {
+      if (seen.has(upstreamId)) {
         continue;
       }
-      seen.add(edge.to);
-      queue.push(edge.to);
-      const lost = updateOperationStore
-        .getOperationsByContainerId(edge.to)
-        .find(
-          (operation) =>
-            operation.batchId === batchId &&
-            (operation.status === 'expired' || operation.status === 'failed'),
-        );
-      if (lost) {
-        return { containerId: edge.to, operation: lost };
+      seen.add(upstreamId);
+      queue.push(upstreamId);
+      const operation = getBlockingUpstreamOperation(getCompletedOperation(upstreamId));
+      if (operation) {
+        return { containerId: upstreamId, operation };
       }
     }
   }
   return undefined;
+}
+
+function markRecoveryDependencySkipped(
+  operationId: string,
+  { containerId, operation }: BlockingUpstreamOperation,
+): void {
+  const unconfirmed = operation.status === 'expired';
+  updateOperationStore.markOperationTerminal(operationId, {
+    status: 'skipped-dependency',
+    phase: 'skipped-dependency',
+    skippedDependencyReason: unconfirmed ? 'upstream-unconfirmed' : 'upstream-failed',
+    blockingContainerId: containerId,
+    blockingOperationId: operation.id,
+    lastError: unconfirmed
+      ? `Skipped: upstream dependency ${containerId} was lost to a restart before reporting an outcome (operation ${operation.id})`
+      : `Skipped: upstream dependency ${containerId} failed (operation ${operation.id})`,
+  });
 }
 
 /**
@@ -301,9 +432,13 @@ function findLostUpstreamOperation(
  * touches operations currently in `status: queued`.
  */
 export function recoverQueuedOperationsOnStartup(): RecoveryResult {
-  const queued = updateOperationStore
-    .listActiveOperations()
-    .filter((operation) => operation.status === 'queued' && operation.kind !== 'self-update');
+  const active = updateOperationStore.listActiveOperations({ startup: true });
+  const queued = active.filter(
+    (operation) =>
+      operation.status === 'queued' &&
+      !operation.agentOperationId &&
+      operation.kind !== 'self-update',
+  );
 
   if (queued.length === 0) {
     return { resumed: 0, abandoned: 0 };
@@ -365,30 +500,67 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     });
   }
 
-  if (getCrossHostOrderingEnabled() && accepted.length > 0) {
-    // An upstream operation lost to the restart (expired, or failed) never
-    // reports an outcome to a waiter, and recovery has no entry for it, so its
-    // dependents would dispatch on an unknown result. Skip them instead.
-    const { edges } = buildDependencyGraph(containerStore.getContainers() as Container[], {
-      crossHostOrdering: true,
-    });
+  const crossHostOrdering = getCrossHostOrderingEnabled();
+  const pendingByBatch = new Map<
+    string,
+    NonNullable<AcceptedUpdateDispatchGroup['pendingAgentUpdates']>
+  >();
+  const liveContainers = accepted.length > 0 ? (containerStore.getContainers() as Container[]) : [];
+  if (crossHostOrdering && accepted.length > 0) {
+    const containersByIdentity = new Map(
+      liveContainers.map((container) => [
+        container.identityKey ?? deriveContainerIdentityKey(container),
+        container,
+      ]),
+    );
+    for (const operation of active) {
+      const agentName = operation.agent ?? operation.container?.agent;
+      if (!operation.agentOperationId || !operation.batchId || !operation.container || !agentName) {
+        continue;
+      }
+      // A fresh inventory can already show the replacement under a new Docker ID.
+      const current = operation.containerIdentityKey
+        ? containersByIdentity.get(operation.containerIdentityKey)
+        : undefined;
+      const container = current ?? operation.container;
+      const pending = pendingByBatch.get(operation.batchId) ?? [];
+      pending.push({ operationId: operation.id, agentName, container });
+      pendingByBatch.set(operation.batchId, pending);
+    }
+  }
+
+  const completedByBatch = new Map<string, Map<string, RecoveryOperation | undefined>>();
+  if (accepted.length > 0) {
+    // Terminal upstream operations have no dispatch entry or waiter after restart.
+    // Use their outcomes to skip failed chains and to preserve dry-run and staged phases.
+    const { edges } = buildDependencyGraph(liveContainers, { crossHostOrdering });
+    const containersById = new Map(liveContainers.map((container) => [container.id, container]));
+    const upstreamsByContainer = indexUpstreamContainers(edges);
     for (let index = accepted.length - 1; index >= 0; index -= 1) {
       const { request, batchId } = accepted[index];
-      const blocking = findLostUpstreamOperation(request.container.id, batchId, edges);
+      if (!batchId) {
+        continue;
+      }
+      const completed =
+        completedByBatch.get(batchId) ?? new Map<string, RecoveryOperation | undefined>();
+      completedByBatch.set(batchId, completed);
+      const blocking = findLostUpstreamOperation(
+        request.container.id,
+        upstreamsByContainer,
+        (id) => {
+          if (!completed.has(id)) {
+            completed.set(
+              id,
+              findCompletedUpstreamOperation(containersById.get(id) as Container, batchId),
+            );
+          }
+          return completed.get(id);
+        },
+      );
       if (!blocking) {
         continue;
       }
-      const unconfirmed = blocking.operation.status === 'expired';
-      updateOperationStore.markOperationTerminal(request.operationId, {
-        status: 'skipped-dependency',
-        phase: 'skipped-dependency',
-        skippedDependencyReason: unconfirmed ? 'upstream-unconfirmed' : 'upstream-failed',
-        blockingContainerId: blocking.containerId,
-        blockingOperationId: blocking.operation.id,
-        lastError: unconfirmed
-          ? `Skipped: upstream dependency ${blocking.containerId} was lost to a restart before reporting an outcome (operation ${blocking.operation.id})`
-          : `Skipped: upstream dependency ${blocking.containerId} failed (operation ${blocking.operation.id})`,
-      });
+      markRecoveryDependencySkipped(request.operationId, blocking);
       accepted.splice(index, 1);
       abandoned++;
     }
@@ -401,7 +573,6 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     recoveryLog.info(
       `Recovering ${accepted.length} queued update operation${accepted.length === 1 ? '' : 's'} after restart`,
     );
-    const liveContainers = containerStore.getContainers() as Container[];
     const grouped = new Map<string, AcceptedContainerUpdateRequest[]>();
     for (const { request, batchId } of accepted) {
       const groupId = batchId || '__legacy_recovery_batch__';
@@ -410,10 +581,31 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
       grouped.set(groupId, requests);
     }
     dispatchAcceptedGroups(
-      Array.from(grouped.values(), (requests) => ({
-        accepted: requests,
-        dependencyContext: liveContainers,
-      })),
+      Array.from(grouped, ([batchId, requests]) => {
+        const pendingAgentUpdates = pendingByBatch.get(batchId);
+        const completedUpstreamUpdates = new Map<string, RecoveryOperation>();
+        for (const [id, operation] of completedByBatch.get(batchId) ?? []) {
+          if (operation) {
+            completedUpstreamUpdates.set(id, operation);
+          }
+        }
+        const group = {
+          accepted: requests,
+          ...(completedUpstreamUpdates.size > 0 ? { completedUpstreamUpdates } : {}),
+        };
+        if (!pendingAgentUpdates) {
+          return { ...group, dependencyContext: liveContainers };
+        }
+        const contextById = new Map(liveContainers.map((container) => [container.id, container]));
+        for (const { container } of pendingAgentUpdates) {
+          contextById.set(container.id, container);
+        }
+        return {
+          ...group,
+          dependencyContext: [...contextById.values()],
+          pendingAgentUpdates,
+        };
+      }),
       { concurrency: bootConcurrency },
     );
   }

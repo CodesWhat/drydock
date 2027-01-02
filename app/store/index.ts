@@ -5,7 +5,14 @@ import logger from '../log/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../runtime/paths.js';
 import { migrateInlineSboms } from '../security/sbom-migration.js';
 import { createSbomStorage } from '../security/sbom-storage.js';
-import { type Database, MEMORY_DATABASE_LOCATION, openDatabase, type Row } from './db/driver.js';
+import { getErrorMessage } from '../util/error.js';
+import {
+  applyJournalMode,
+  type Database,
+  MEMORY_DATABASE_LOCATION,
+  openDatabase,
+  type Row,
+} from './db/driver.js';
 import { readStoreMetadata, runFirstStartImport, writeStoreMetadata } from './db/import.js';
 import { COLLECTION_IMPORTERS } from './db/importers/index.js';
 import { migrate } from './db/migrations.js';
@@ -21,6 +28,7 @@ import * as apiKey from './api-key.js';
 import * as app from './app.js';
 import * as approval from './approval.js';
 import * as audit from './audit.js';
+import * as autohealEpisode from './autoheal-episode.js';
 import * as backup from './backup.js';
 import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
@@ -61,12 +69,12 @@ if (configurationToValidate.error) {
 }
 const configuration = configurationToValidate.value;
 
-// The single SQLite database every collection reads and writes (roadmap
-// 7-STORE, slice 11 removed the LokiJS instance that used to sit alongside
-// it). `configuration.file` (`dd.json`) is read once, on first start, by the
+// The main database. On an agent, only update operations use a separate file.
+// `configuration.file` (`dd.json`) is read once, on first start, by the
 // importer below, then renamed to `dd.json.pre-1.8.bak` and never touched
 // again.
 let sqliteDb: Database | undefined;
+let agentUpdatesDb: Database | undefined;
 let isMemoryMode = false;
 let storePathResolved: string | undefined;
 let dbPathResolved: string | undefined;
@@ -92,7 +100,7 @@ const DEBUG_SNAPSHOT_EXCLUDED_TABLES = new Set(['schema_migrations', 'store_meta
 // with the real cause instead.
 const RECOVERABLE_CHMOD_ERROR_CODES = new Set(['EPERM', 'EACCES', 'ENOTSUP']);
 
-function enforceStorePermissions(storeDirectory: string, storePath: string): void {
+function enforceStoreDirectoryPermissions(storeDirectory: string): void {
   try {
     fs.chmodSync(storeDirectory, STORE_DIRECTORY_MODE);
   } catch (error: unknown) {
@@ -104,6 +112,10 @@ function enforceStorePermissions(storeDirectory: string, storePath: string): voi
       `Could not tighten permissions on store directory (${storeDirectory}): ${code}; continuing without enforced permissions`,
     );
   }
+}
+
+function enforceStorePermissions(storeDirectory: string, storePath: string): void {
+  enforceStoreDirectoryPermissions(storeDirectory);
   try {
     fs.chmodSync(storePath, STORE_FILE_MODE);
   } catch (error: unknown) {
@@ -242,7 +254,45 @@ function redactStoredRegistryUrlCredentials(): void {
   }
 }
 
-function createCollections(): void {
+function createAgentUpdateCollections(storeDirectory: string): void {
+  const databasePath = path.join(storeDirectory, 'agent-updates.sqlite');
+  const previousUmask = process.umask(0o077);
+  let database: Database | undefined;
+  try {
+    fs.mkdirSync(storeDirectory, { mode: STORE_DIRECTORY_MODE, recursive: true });
+    // Setting WAL can rewrite a file header. Prove the journal can be read
+    // and migrated before changing its journal mode.
+    database = openDatabase(databasePath, { configureJournalMode: false });
+    fs.accessSync(databasePath, fs.constants.W_OK);
+    if (database.pragma('quick_check') !== 'ok') {
+      throw new Error('SQLite integrity check failed');
+    }
+    database.pragma('synchronous', 'FULL');
+    prepareDatabaseForMigration(database, databasePath);
+    migrate(database);
+    applyJournalMode(database, databasePath);
+    enforceStoreDirectoryPermissions(storeDirectory);
+    enforceSqliteFilePermissions(databasePath);
+    updateOperation.createCollections(database, { agent: true });
+    agentUpdatesDb = database;
+    return;
+  } catch (error: unknown) {
+    let reason = getErrorMessage(error);
+    try {
+      database?.close();
+    } catch (closeError: unknown) {
+      reason += `. Closing the database also failed with ${getErrorMessage(closeError)}`;
+    }
+    log.warn(
+      `Could not open the agent update store at ${databasePath} (${reason}). Using memory, so an update interrupted by an agent restart will not be recovered.`,
+    );
+  } finally {
+    process.umask(previousUmask);
+  }
+  updateOperation.createCollections(sqliteDb as Database, { agent: true });
+}
+
+function createCollections(agentStoreDirectory?: string): void {
   agentEnrollmentCodes.createCollections(sqliteDb as Database);
   users.createCollections(sqliteDb as Database);
   agentKeys.createCollections(sqliteDb as Database);
@@ -250,6 +300,7 @@ function createCollections(): void {
   app.createCollections(sqliteDb as Database);
   approval.createCollections(sqliteDb as Database);
   audit.createCollections(sqliteDb as Database);
+  autohealEpisode.createCollections(sqliteDb);
   backup.createCollections(sqliteDb as Database);
   // COMM-558-HISTORY: digest history behind floating tags, written by the watcher scan.
   channelDigestHistory.createCollections(sqliteDb as Database);
@@ -281,7 +332,11 @@ function createCollections(): void {
   totp.createCollections(sqliteDb as Database);
   uiPreferences.createCollections(sqliteDb as Database);
   settings.createCollections(sqliteDb as Database);
-  updateOperation.createCollections(sqliteDb as Database);
+  if (agentStoreDirectory) {
+    createAgentUpdateCollections(agentStoreDirectory);
+  } else {
+    updateOperation.createCollections(sqliteDb as Database);
+  }
   // roadmap 7-STORE slice 10 — MQTT identity cut one-shot marker.
   mqttHass.createCollections(sqliteDb as Database);
   credentialFingerprint.createCollections(sqliteDb as Database);
@@ -342,7 +397,7 @@ function loadAuthorizedKeysIfConfigured() {
  * @param options
  * @returns {Promise<unknown>}
  */
-export async function init(options: { memory?: boolean } = {}) {
+export async function init(options: { memory?: boolean; agentUpdates?: boolean } = {}) {
   isMemoryMode = options.memory || false;
   const storeDirectory = resolveConfiguredPath(configuration.path, {
     label: 'DD_STORE_PATH',
@@ -367,10 +422,12 @@ export async function init(options: { memory?: boolean } = {}) {
   }
 
   if (isMemoryMode) {
+    agentUpdatesDb?.close();
+    agentUpdatesDb = undefined;
     log.info('Init store in memory mode');
     sqliteDb = openDatabase(MEMORY_DATABASE_LOCATION);
     migrate(sqliteDb);
-    createCollections();
+    createCollections(options.agentUpdates ? storeDirectory : undefined);
     loadAuthorizedKeysIfConfigured();
     return;
   }

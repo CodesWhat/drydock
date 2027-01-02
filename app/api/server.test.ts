@@ -5,6 +5,7 @@ vi.mock('../configuration', () => ({
     cors: {},
     enabled: true,
     feature: { delete: true },
+    ui: { enabled: true, instancename: 'Home Lab' },
     tls: {},
   })),
   getWebhookConfiguration: vi.fn(() => ({
@@ -12,6 +13,7 @@ vi.mock('../configuration', () => ({
   })),
   getLogLevel: vi.fn(() => 'info'),
   getLogFormat: vi.fn(() => 'json'),
+  getLogTimestampsEnabled: vi.fn(() => true),
   getLogBufferEnabled: vi.fn(() => true),
 }));
 
@@ -115,6 +117,7 @@ describe('Server Router', () => {
         cors: {},
         enabled: true,
         feature: { delete: true },
+        ui: { enabled: true, instancename: 'Home Lab' },
         tls: {},
         webhook: { enabled: false },
       },

@@ -3705,6 +3705,31 @@ const softwareVersionContainer = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   }) as any;
 
+test('default digest notices retain both parts of compound image versions', () => {
+  const { simplebody: _simplebody, ...withoutBody } = configurationValid;
+  trigger.configuration = trigger.validateConfiguration(withoutBody);
+  const container = softwareVersionContainer({
+    image: { tag: { value: 'latest' }, softwareVersion: '5.1.4_v2.0.11' },
+    result: { softwareVersion: '5.1.4_v2.0.12', link: 'https://example.org' },
+  });
+  expect(trigger.renderSimpleBody(container)).toBe(
+    'Container grafana running tag latest has a newer image available (5.1.4_v2.0.11 → 5.1.4_v2.0.12)\nhttps://example.org',
+  );
+  expect(trigger.renderBatchBody([container])).toContain('(5.1.4_v2.0.11 → 5.1.4_v2.0.12)');
+});
+
+test.each([undefined, '', '2.8.0', 'build notes', '2.9.1\nmore', '1'.repeat(129)])(
+  'default digest notices omit unchanged, missing or non-version labels (%s)',
+  (softwareVersion) => {
+    const { simplebody: _simplebody, ...withoutBody } = configurationValid;
+    trigger.configuration = trigger.validateConfiguration(withoutBody);
+    const container = softwareVersionContainer({ result: { softwareVersion } });
+    expect(trigger.renderSimpleBody(container)).toBe(
+      'Container grafana running tag latest has a newer image available',
+    );
+  },
+);
+
 test('renderSimpleBody should expose image and result softwareVersion on a digest update', () => {
   trigger.configuration.simplebody =
     '${container.displayName}: ${container.image.softwareVersion} → ${container.result.softwareVersion}';
@@ -17490,6 +17515,65 @@ describe('separateupdatetypes', () => {
     await trigger.handleContainerReport({ changed: true, container: majorPrimaryContainer() });
     expect(spy.mock.calls[0][0].result?.tag).toBe('3.0.0');
   });
+
+  test.each([
+    ['simple', 8, true],
+    ['simple', 1, false],
+    ['batch', 8, true],
+    ['digest', 8, true],
+  ] as const)(
+    '%s mode applies the patch age when the major is held (%s days)',
+    async (mode, days, dispatch) => {
+      await register({ threshold: 'patch', separateupdatetypes: true, mode });
+      const spy = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+      const batchSpy = vi.fn().mockResolvedValue(undefined);
+      trigger.triggerBatch = batchSpy;
+      const original = majorPrimaryContainer();
+      const container = validateContainer({
+        ...original,
+        labels: {
+          'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+          'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+        },
+        updatePolicy: { maturityMode: 'mature' },
+        updateDetectedAt: new Date(Date.now() - 8 * 86_400_000).toISOString(),
+        result: {
+          ...original.result,
+          updateCandidates: {
+            ...candidates,
+            patch: {
+              ...candidates.patch,
+              firstSeenAt: new Date(Date.now() - days * 86_400_000).toISOString(),
+            },
+          },
+        },
+      });
+      expect(container.updateAvailable).toBe(false);
+      const report = { changed: true, container };
+      if (mode === 'digest') {
+        await trigger.handleContainerReportDigest(report);
+        expect(trigger.digestBuffer.get(container.id)?.result?.tag).toBe('1.2.9');
+        storeContainer.getContainersRaw.mockReturnValue([container]);
+        await trigger.flushDigestBuffer();
+        expect(batchSpy.mock.calls[0]?.[0][0].result.tag).toBe('1.2.9');
+      } else if (mode === 'batch') {
+        batchSpy.mockRejectedValueOnce(new Error('network timeout'));
+        await trigger.handleContainerReports([report]);
+        expect(trigger.batchRetryBuffer.size).toBe(1);
+
+        storeContainer.getContainersRaw.mockReturnValue([container]);
+        await trigger.handleContainerReports([]);
+        expect(batchSpy.mock.calls.map(([entries]) => entries[0].result.tag)).toEqual([
+          '1.2.9',
+          '1.2.9',
+        ]);
+        expect(trigger.batchRetryBuffer.size).toBe(0);
+      } else {
+        await trigger.handleContainerReport(report);
+        expect(spy.mock.calls[0]?.[0].result?.tag).toBe(dispatch ? '1.2.9' : undefined);
+      }
+    },
+  );
 
   test('batch mode sends the chosen candidate', async () => {
     await register({ threshold: 'patch', separateupdatetypes: true, mode: 'batch' });

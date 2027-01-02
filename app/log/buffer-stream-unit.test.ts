@@ -4,6 +4,7 @@ import { addEntry } from './buffer.js';
 vi.mock('../configuration', () => ({
   getLogLevel: vi.fn(() => 'info'),
   getLogFormat: vi.fn(() => 'json'),
+  getLogTimestampsEnabled: vi.fn(() => true),
   getLogBufferEnabled: vi.fn(() => true),
 }));
 

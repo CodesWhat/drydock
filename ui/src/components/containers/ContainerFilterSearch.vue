@@ -110,8 +110,8 @@ function focus() {
   activeIndex.value = -1;
 }
 
-function reset() {
-  draft.value = '';
+function reset(text = '') {
+  draft.value = text;
   pickedField.value = false;
   focus();
 }

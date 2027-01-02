@@ -12,6 +12,7 @@ export type SseBusEvent =
   | 'container-removed'
   | 'container-unhealthy'
   | 'container-state-alert'
+  | 'resource-alert'
   | 'gpu-alert'
   | 'update-operation-changed'
   | 'update-applied'
@@ -398,6 +399,9 @@ export const useEventStreamStore = defineStore('eventStream', () => {
       );
     });
 
+    source.addEventListener('dd:resource-alert', (event: MessageEvent) => {
+      emit('resource-alert', undefined, event?.lastEventId || undefined);
+    });
     source.addEventListener('dd:gpu-alert', (event: MessageEvent) => {
       emit('gpu-alert', undefined, event?.lastEventId || undefined);
     });

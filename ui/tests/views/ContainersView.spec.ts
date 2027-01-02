@@ -10,6 +10,7 @@ import { resetDependencyGraphState, useDependencyGraph } from '@/composables/use
 import { useToast } from '@/composables/useToast';
 import { preferences } from '@/preferences/store';
 import { getAgents } from '@/services/agent';
+import { getSecurityRuntime } from '@/services/server';
 import { getAllWatchers } from '@/services/watcher';
 import { type SseBusEvent, useEventStreamStore } from '@/stores/eventStream';
 import type { Container } from '@/types/container';
@@ -68,6 +69,10 @@ vi.mock('@/composables/useServerFeatures', () => ({
 vi.mock('@/services/agent', () => ({
   getAgents: vi.fn().mockResolvedValue([]),
   getAgentRoster: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('@/services/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/server')>()),
+  getSecurityRuntime: vi.fn(),
 }));
 vi.mock('@/services/watcher', () => ({
   getAllWatchers: vi.fn().mockResolvedValue([]),
@@ -1162,6 +1167,7 @@ describe('ContainersView', () => {
     mockStoreOperations.clear();
     useToast().toasts.value = [];
     vi.mocked(getAgents).mockResolvedValue([]);
+    vi.mocked(getSecurityRuntime).mockResolvedValue({ sbom: { enabled: true } });
     vi.mocked(getAllWatchers).mockResolvedValue([]);
     mockRouterReplace.mockResolvedValue(undefined);
     mockContainerActionsEnabled.value = true;
@@ -1746,6 +1752,68 @@ describe('ContainersView', () => {
         expect(vm.containers[0].id).toBe('c2');
       });
     });
+  });
+
+  it('saves and applies search chips while retaining the view, sort and unrelated query values', async () => {
+    mockRoute.query = {
+      view: 'network',
+      sharedNetworks: 'true',
+      q: 'nginx',
+      filterKind: 'minor,patch',
+      filterStatus: 'running',
+      filterNetwork: 'frontend',
+      filterNetworkScope: '["edge","primary"]',
+      filterLabel: '"com.example=team"=a+b',
+      sort: 'status-desc',
+      unrelated: 'keep',
+    };
+    const wrapper = await mountContainersView();
+    const vm = wrapper.vm as any;
+    vm.fleet.agent.value = '["agent","edge"]';
+    vm.fleet.tagType.value = 'digest';
+    mockFilterHidePinned.value = true;
+    const search = wrapper.get('[data-test="saved-container-searches"]');
+    await search.trigger('click');
+    await wrapper.get('[data-test="container-search-name"]').setValue('Media updates');
+    await wrapper.get('form:has([data-test="container-search-name"])').trigger('submit');
+    await flushPromises();
+    expect(JSON.parse(localStorage.getItem('dd-containers-saved-searches-v1')!)[0].name).toBe(
+      'Media updates',
+    );
+    mockRoute.query = {
+      view: 'network',
+      sharedNetworks: 'true',
+      containerIds: 'direct-link',
+      sort: 'status-desc',
+      unrelated: 'keep',
+      q: 'other',
+      filterRegistry: 'ghcr',
+    };
+    await flushPromises();
+    await wrapper.get('[data-test="apply-container-search"]').trigger('click');
+    await flushPromises();
+    expect(mockFilterSearch.value).toBe('nginx');
+    expect(mockFilterKinds.value).toEqual(['minor', 'patch']);
+    expect(mockFilterHidePinned.value).toBe(true);
+    expect(mockFilterRegistry.value).toBe('all');
+    expect(vm.fleet.agent.value).toBe('["agent","edge"]');
+    expect(vm.fleet.tagType.value).toBe('digest');
+    expect(vm.filterContainerIds.size).toBe(0);
+    expect(mockRouterReplace).toHaveBeenLastCalledWith({
+      query: {
+        view: 'network',
+        sharedNetworks: 'true',
+        q: 'nginx',
+        filterKind: 'minor,patch',
+        filterStatus: 'running',
+        filterNetwork: 'frontend',
+        filterNetworkScope: '["edge","primary"]',
+        filterLabel: '"com.example=team"=a+b',
+        sort: 'status-desc',
+        unrelated: 'keep',
+      },
+    });
+    expect(wrapper.get('input[role="combobox"]').element).toHaveProperty('value', 'nginx');
   });
 
   describe('route query filters', () => {
@@ -2970,6 +3038,44 @@ describe('ContainersView', () => {
       expect(mockGetContainerVulnerabilities).toHaveBeenCalledWith('container-1');
       expect(mockGetContainerSbom).toHaveBeenCalledWith('container-1', 'spdx-json');
 
+      wrapper.unmount();
+    });
+
+    it('omits SBOM controls and reads while runtime is pending and disabled', async () => {
+      const runtime = Promise.withResolvers<unknown>();
+      vi.mocked(getSecurityRuntime).mockReturnValueOnce(runtime.promise);
+      const c = makeContainer({ id: 'container-1', name: 'nginx' });
+      const wrapper = await mountContainersView([c]);
+      expect(getSecurityRuntime).not.toHaveBeenCalled();
+
+      mockSelectedContainer.value = c;
+      mockDetailPanelOpen.value = true;
+      await flushPromises();
+      expect(getSecurityRuntime).toHaveBeenCalledTimes(1);
+      expect(mockGetContainerVulnerabilities).toHaveBeenCalledWith('container-1');
+      expect(wrapper.find('option[value="spdx-json"]').exists()).toBe(false);
+      expect(mockGetContainerSbom).not.toHaveBeenCalled();
+
+      runtime.resolve({ sbom: { enabled: false } });
+      await flushPromises();
+      expect(wrapper.find('option[value="spdx-json"]').exists()).toBe(false);
+      expect(mockGetContainerSbom).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('rechecks an unavailable security runtime on the next container selection', async () => {
+      vi.mocked(getSecurityRuntime).mockRejectedValueOnce(new Error('runtime unavailable'));
+      const first = makeContainer({ id: 'container-1', name: 'nginx' });
+      const second = makeContainer({ id: 'container-2', name: 'redis' });
+      const wrapper = await mountContainersView([first, second]);
+
+      mockSelectedContainer.value = first;
+      await flushPromises();
+      expect(mockGetContainerSbom).not.toHaveBeenCalled();
+
+      mockSelectedContainer.value = second;
+      await flushPromises();
+      expect(mockGetContainerSbom).toHaveBeenCalledExactlyOnceWith('container-2', 'spdx-json');
       wrapper.unmount();
     });
 

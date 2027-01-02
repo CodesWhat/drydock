@@ -16,7 +16,7 @@ vi.mock('node-cron', () => ({ default: { schedule: mockSchedule } }));
 vi.mock('./config.js', () => ({ getCleanupPolicies: mockPolicies }));
 vi.mock('./engine.js', () => ({ executeCleanup: mockExecute }));
 vi.mock('./run.js', () => ({
-  isHostBusy: mockBusy,
+  reserveEstimate: () => (mockBusy() ? undefined : vi.fn()),
   resolvePolicyHosts: mockResolve,
   runCleanupOnHost: mockRun,
 }));
@@ -83,7 +83,10 @@ describe('cleanup scheduler', () => {
     mockExecute.mockResolvedValue({ totalReclaimedBytes: 100 });
     jobFor('*/10 * * * *')();
     await flush();
-    expect(mockExecute).toHaveBeenCalledWith(host, policy, { dryRun: true });
+    expect(mockExecute).toHaveBeenCalledWith(host, policy, {
+      dryRun: true,
+      signal: expect.any(AbortSignal),
+    });
     expect(mockRun).toHaveBeenCalledTimes(1);
     expect(mockRun).toHaveBeenCalledWith(resolved, policy, 'threshold');
   });
@@ -96,6 +99,87 @@ describe('cleanup scheduler', () => {
     await flush();
     expect(mockExecute).not.toHaveBeenCalled();
     expect(mockRun).not.toHaveBeenCalled();
+  });
+
+  test('a stalled host cannot accumulate requests or block healthy hosts', async () => {
+    const slow = Promise.withResolvers<{ totalReclaimedBytes: number }>();
+    const other = makeHost(makeApi().api, { id: 'docker.other', name: 'other' });
+    mockResolve.mockReturnValue([resolved, { id: other.id, host: other }]);
+    mockExecute.mockResolvedValue({ totalReclaimedBytes: 100 }).mockReturnValueOnce(slow.promise);
+    mockPolicies.mockReturnValue([makePolicy({ cron: '', thresholdBytes: 100 })]);
+    init();
+    const tick = jobFor('*/15 * * * *');
+    tick();
+    await flush();
+    tick();
+    await flush();
+    expect(mockExecute.mock.calls.map(([h]) => h.id)).toEqual([host.id, other.id, other.id]);
+    expect(mockRun).toHaveBeenCalledTimes(2);
+    slow.resolve({ totalReclaimedBytes: 0 });
+    await flush();
+  });
+
+  test('serializes distinct policies for one host and drops duplicate ticks', async () => {
+    const slow = Promise.withResolvers<{ totalReclaimedBytes: number }>();
+    mockExecute.mockResolvedValue({ totalReclaimedBytes: 1 }).mockReturnValueOnce(slow.promise);
+    const policies = ['one', 'two'].map((name) =>
+      makePolicy({ name, cron: '', thresholdBytes: 100 }),
+    );
+    mockPolicies.mockReturnValue(policies);
+    init();
+    for (const [, job] of mockSchedule.mock.calls) {
+      job();
+      job();
+    }
+    await flush();
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    slow.resolve({ totalReclaimedBytes: 0 });
+    await flush();
+    expect(mockExecute.mock.calls.map(([, p]) => p.name)).toEqual(['one', 'two']);
+    expect(mockRun).not.toHaveBeenCalled();
+  });
+
+  test('cancels pending estimates at shutdown without promoting a late result', async () => {
+    const slow = Promise.withResolvers<{ totalReclaimedBytes: number }>();
+    mockExecute.mockReturnValueOnce(slow.promise);
+    mockPolicies.mockReturnValue([makePolicy({ cron: '', thresholdBytes: 1 })]);
+    init();
+    jobFor('*/15 * * * *')();
+    await flush();
+    shutdown();
+    slow.resolve({ totalReclaimedBytes: 50 });
+    await flush();
+    expect(mockExecute.mock.calls[0][2].signal.aborted).toBe(true);
+    expect(mockRun).not.toHaveBeenCalled();
+  });
+
+  test('a timed out inventory releases the host for a later tick', async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+    mockExecute
+      .mockImplementationOnce(
+        (_host, _policy, { signal }) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+      )
+      .mockResolvedValue({ totalReclaimedBytes: 1 });
+    try {
+      mockPolicies.mockReturnValue([makePolicy({ cron: '', thresholdBytes: 1 })]);
+      init();
+      const tick = jobFor('*/15 * * * *');
+      tick();
+      expect(timeout).toHaveBeenCalledWith(60_000);
+      deadline.abort();
+      await flush();
+      expect(mockRun).not.toHaveBeenCalled();
+      tick();
+      await flush();
+      expect(mockExecute).toHaveBeenCalledTimes(2);
+      expect(mockRun).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   test('a policy with both schedules both jobs', () => {

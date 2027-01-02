@@ -55,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "container-resource-threshold": "Ressourcengrenzwert des Containers",
       "gpu-threshold": "GPU-Grenzwert",
       "webhook-watch": "Überprüfung per Webhook",
       "webhook-watch-container": "Containerüberprüfung per Webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Container im Neustart-Loop",
         "description": "Wenn ein überwachter Container immer wieder abstürzt und neu startet"
+      },
+      "container-resource-threshold": {
+        "name": "Ressourcengrenzwert des Containers",
+        "description": "Wenn die CPU- oder Speicherauslastung eines Containers den Grenzwert erreicht oder wieder darunter fällt"
       },
       "gpu-threshold": {
         "name": "GPU-Grenzwert",

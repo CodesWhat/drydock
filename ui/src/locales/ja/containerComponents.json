@@ -411,6 +411,15 @@
       "imageAge": "イメージの経過時間",
       "revealFailed": "値の表示に失敗しました"
     },
+    "savedSearches": {
+      "title": "保存済みの検索",
+      "name": "検索名",
+      "empty": "保存済みの検索はまだありません。",
+      "addFilters": "保存するには検索語を入力するか、フィルターを追加してください。",
+      "invalid": "80 文字以内の名前を入力してください。",
+      "duplicate": "この名前の検索はすでに保存されています。",
+      "delete": "保存済みの検索を削除：{name}"
+    },
     "listContent": {
       "loadingContainers": "コンテナを読み込み中...",
       "fleetUpdateProgress": "コンテナの更新：{total} 件中 {done} 件",

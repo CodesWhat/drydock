@@ -6,7 +6,9 @@ import path from 'node:path';
 import express from 'express';
 
 const { mockGetServerConfiguration, uiDirectoryRef } = vi.hoisted(() => ({
-  mockGetServerConfiguration: vi.fn(() => ({ basepath: '/drydock' })),
+  mockGetServerConfiguration: vi.fn<() => { basepath: string; ui?: { instancename?: string } }>(
+    () => ({ basepath: '/drydock' }),
+  ),
   uiDirectoryRef: { value: '' },
 }));
 
@@ -30,6 +32,7 @@ import {
 const INDEX_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
+  <title>drydock</title>
   <link rel="icon" href="/favicon.ico?v=2" sizes="any" />
   <script type="module" crossorigin src="/assets/index-abc.js"></script>
   <link rel="stylesheet" crossorigin href="/assets/index-abc.css">
@@ -57,8 +60,11 @@ async function get(pathname: string) {
   return { status: response.status, headers: response.headers, body: await response.text() };
 }
 
-async function startApp(basePath: string) {
-  mockGetServerConfiguration.mockReturnValue({ basepath: basePath });
+async function startApp(basePath: string, instanceName?: string) {
+  mockGetServerConfiguration.mockReturnValue({
+    basepath: basePath,
+    ui: { instancename: instanceName },
+  });
   const app = express();
   if (basePath) {
     app.use(createBasePathMiddleware(basePath));
@@ -208,8 +214,38 @@ describe('UI under DD_SERVER_BASEPATH', () => {
     await startApp('');
     const response = await get('/');
     expect(response.body).not.toContain('dd-base-path');
+    expect(response.body).toContain('<title>drydock</title>');
     expect(response.body).toContain('src="/assets/index-abc.js"');
     expect((await get('/registerSW.js')).body).toBe(REGISTER_SW);
+  });
+});
+
+describe('UI instance name', () => {
+  test.each(['', '/drydock'])(
+    'sets the title for root and deep links under %j',
+    async (basePath) => {
+      await startApp(basePath, 'Home Lab');
+      for (const url of ['/', '/index.html', '/containers/my-container/logs', '/login']) {
+        const response = await get(`${basePath}${url}`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(response.body).toContain(
+          '<title data-dd-base-title="drydock">drydock · Home Lab</title>',
+        );
+        expect(response.body).toContain(`src="${basePath}/assets/index-abc.js"`);
+      }
+      expect((await get(`${basePath}/registerSW.js`)).body).toContain(
+        `register('${basePath}/sw.js'`,
+      );
+    },
+  );
+
+  test('escapes markup and preserves literal replacement sequences in the name', () => {
+    expect(
+      rewriteIndexHtml('<title>Containers · drydock</title>', '', '$& "</title><script>'),
+    ).toBe(
+      '<title data-dd-base-title="Containers · drydock">Containers · drydock · $&amp; &quot;&lt;/title>&lt;script></title>',
+    );
   });
 });
 

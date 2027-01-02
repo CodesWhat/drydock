@@ -13,6 +13,7 @@ const mockDeleteContainer = vi.hoisted(() => vi.fn());
 vi.mock('../configuration/index.js', () => ({
   getLogLevel: vi.fn(() => 'info'),
   getLogFormat: vi.fn(() => 'json'),
+  getLogTimestampsEnabled: vi.fn(() => true),
   getLogBufferEnabled: vi.fn(() => true),
   getLocalWatcherEnabled: vi.fn(() => configured.localWatcherEnabled),
   getRegistryConfigurations: vi.fn(() => configured.registries),

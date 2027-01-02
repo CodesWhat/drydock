@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Tài nguyên",
+        "hostMetricsUnavailable": "Không có số liệu hệ thống trên máy chủ này.",
         "system": "Hệ thống",
         "containers": "Container",
         "containerTotal": "Tổng cộng",

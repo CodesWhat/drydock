@@ -61,6 +61,7 @@ function createDockerTrigger(overrides: Record<string, unknown> = {}) {
       type: 'docker',
       getWatcher: vi.fn(() => ({
         dockerApi: {
+          listContainers: vi.fn().mockResolvedValue([]),
           getContainer: vi.fn(() => mockDockerContainer),
         },
       })),
@@ -92,6 +93,52 @@ describe('restartDependentContainer', () => {
     );
   });
 
+  test('restarts the identified replacement after the stored ID disappears', async () => {
+    const { trigger, dockerContainer } = createDockerTrigger();
+    const stale = {
+      ...dockerContainer,
+      inspect: vi.fn().mockRejectedValue(Object.assign(new Error('gone'), { statusCode: 404 })),
+      restart: vi.fn().mockRejectedValue(Object.assign(new Error('gone'), { statusCode: 404 })),
+    };
+    const getContainer = vi.fn((id: string) => (id === 'c1' ? stale : dockerContainer));
+    trigger.getWatcher.mockReturnValue({
+      dockerApi: { listContainers: vi.fn().mockResolvedValue([]), getContainer },
+    });
+    Object.assign(trigger, { getCurrentContainer: vi.fn().mockResolvedValue(dockerContainer) });
+    dockerContainer.inspect.mockResolvedValue({
+      Id: 'c2',
+      Name: '/tdarr-node',
+      State: { Status: 'running' },
+    });
+    mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
+
+    await restartDependentContainer(createContainer() as never);
+
+    expect(getContainer).toHaveBeenCalledWith('c2');
+    expect(stale.restart).not.toHaveBeenCalled();
+    expect(dockerContainer.restart).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    { Name: '/tdarr-node' },
+    { Id: 'c1', Name: '/tdarr-node' },
+    { Id: 'c2', Name: '/another-app' },
+  ])('refuses an unproven replacement %j', async (replacement) => {
+    const { trigger, dockerContainer } = createDockerTrigger();
+    const gone = Object.assign(new Error('gone'), { statusCode: 404 });
+    dockerContainer.inspect.mockRejectedValue(gone);
+    const candidate = {
+      inspect: vi.fn().mockResolvedValue(replacement),
+      restart: vi.fn(),
+    };
+    Object.assign(trigger, { getCurrentContainer: vi.fn().mockResolvedValue(candidate) });
+    mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
+
+    await expect(restartDependentContainer(createContainer() as never)).rejects.toBe(gone);
+    expect(dockerContainer.restart).not.toHaveBeenCalled();
+    expect(candidate.restart).not.toHaveBeenCalled();
+  });
+
   test('passes the container StopTimeout as t so a slow stop is not cut off', async () => {
     const { trigger, dockerContainer } = createDockerTrigger();
     dockerContainer.inspect.mockResolvedValue({
@@ -107,16 +154,16 @@ describe('restartDependentContainer', () => {
     expect(dockerContainer.restart).toHaveBeenCalledWith({ t: 90 });
   });
 
-  test('restarts with no argument when the pre-restart inspect fails', async () => {
+  test('refuses to restart when the pre-restart inspect fails', async () => {
     const { trigger, dockerContainer } = createDockerTrigger();
     dockerContainer.inspect.mockRejectedValueOnce(new Error('inspect failed'));
     mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
     const container = createContainer();
     mockGetContainer.mockReturnValue(container);
 
-    await restartDependentContainer(container as never);
+    await expect(restartDependentContainer(container as never)).rejects.toThrow('inspect failed');
 
-    expect(dockerContainer.restart).toHaveBeenCalledWith();
+    expect(dockerContainer.restart).not.toHaveBeenCalled();
   });
 
   test('refreshes the stored container status from the post-restart inspect result', async () => {
@@ -165,7 +212,9 @@ describe('restartDependentContainer', () => {
 
   test('does not fail the restart when the post-restart status refresh throws', async () => {
     const { trigger, dockerContainer } = createDockerTrigger();
-    dockerContainer.inspect.mockRejectedValue(new Error('inspect failed'));
+    dockerContainer.restart.mockImplementationOnce(async () => {
+      dockerContainer.inspect.mockRejectedValue(new Error('inspect failed'));
+    });
     mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
     const container = createContainer();
     mockGetContainer.mockReturnValue(container);
@@ -178,7 +227,9 @@ describe('restartDependentContainer', () => {
 
   test('does not fail the restart when the post-restart status refresh throws a non-Error value', async () => {
     const { trigger, dockerContainer } = createDockerTrigger();
-    dockerContainer.inspect.mockRejectedValue('boom');
+    dockerContainer.restart.mockImplementationOnce(async () => {
+      dockerContainer.inspect.mockRejectedValue('boom');
+    });
     mockGetState.mockReturnValue({ trigger: { docker1: trigger } });
     const container = createContainer();
     mockGetContainer.mockReturnValue(container);

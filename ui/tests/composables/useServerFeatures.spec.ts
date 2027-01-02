@@ -43,6 +43,30 @@ describe('useServerFeatures', () => {
     expect(features.loaded.value).toBe(true);
   });
 
+  it.each([
+    ['<title>drydock</title>', 'Home Lab', 'drydock · Home Lab'],
+    [
+      '<title data-dd-base-title="drydock">drydock · Old Lab</title>',
+      'New Lab',
+      'drydock · New Lab',
+    ],
+    ['<title data-dd-base-title="drydock">drydock · Old Lab</title>', undefined, 'drydock'],
+    ['<title>Containers · drydock</title>', '', 'Containers · drydock'],
+  ])('applies the server instance name %j to the browser title', async (shell, name, expected) => {
+    const template = document.createElement('template');
+    template.innerHTML = shell;
+    const title = template.content.firstElementChild!;
+    document.head.append(title);
+    mockGetServer.mockResolvedValueOnce({ configuration: { ui: { instancename: name } } });
+    try {
+      const { loadServerFeatures } = await loadComposable();
+      await loadServerFeatures();
+      expect(document.title).toBe(expected);
+    } finally {
+      title.remove();
+    }
+  });
+
   it('fails closed when feature configuration cannot be loaded', async () => {
     mockGetServer.mockRejectedValueOnce(new Error('server unavailable'));
 

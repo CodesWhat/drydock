@@ -55,6 +55,7 @@
       "info": "Bilgi"
     },
     "actions": {
+      "container-resource-threshold": "Konteyner kaynak eşiği",
       "gpu-threshold": "GPU eşiği",
       "webhook-watch": "Webhook ile kontrol",
       "webhook-watch-container": "Webhook ile konteyner kontrolü",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Konteyner yeniden başlatma döngüsünde",
         "description": "İzlenen bir konteyner sürekli çöküp yeniden başladığında"
+      },
+      "container-resource-threshold": {
+        "name": "Konteyner kaynak eşiği",
+        "description": "Konteynerin işlemci veya bellek kullanımı eşiğe ulaştığında ya da tekrar eşiğin altına düştüğünde"
       },
       "gpu-threshold": {
         "name": "GPU eşiği",

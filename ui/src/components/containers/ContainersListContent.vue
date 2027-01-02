@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { ContainerSearchFilters } from '../../composables/useContainerSavedSearches';
 import type { PickerColumn } from '../../composables/useViewColumnVisibility';
 import { FLEET_TAG_TYPES } from '../../preferences/schema';
 import { preferences } from '../../preferences/store';
@@ -11,6 +12,7 @@ import DataSortControl from '../DataSortControl.vue';
 import DataTableColumnPicker from '../DataTableColumnPicker.vue';
 import ContainerFilterSearch from './ContainerFilterSearch.vue';
 import ContainerKindFilter from './ContainerKindFilter.vue';
+import ContainerSavedSearches from './ContainerSavedSearches.vue';
 import ContainerSelectionBar from './ContainerSelectionBar.vue';
 import ContainersGroupedViews from './ContainersGroupedViews.vue';
 import FleetUpdateProgressBanner from './FleetUpdateProgressBanner.vue';
@@ -21,6 +23,8 @@ import {
   useContainersViewTemplateContext,
 } from './containersViewTemplateContext';
 
+const props = defineProps<{ readSavedSearch?: () => ContainerSearchFilters }>();
+const emit = defineEmits<{ applySavedSearch: [filters: ContainerSearchFilters] }>();
 const templateContext: ContainersViewTemplateContext = useContainersViewTemplateContext();
 const { t } = useI18n();
 
@@ -126,7 +130,7 @@ const kindOptions = computed(() =>
   Object.keys(kindKeyMap).map((value) => ({ value, label: kindLabel(value) })),
 );
 
-const searchBox = ref<{ focus(): void; reset(): void }>();
+const searchBox = ref<{ focus(): void; reset(text?: string): void }>();
 const content = (key: string) => t(`containerComponents.listContent.${key}`);
 const dimension = (key: string) => t(`containerComponents.fleetDimensions.${key}`);
 
@@ -338,6 +342,11 @@ function removeChip(chip: FilterChip) {
   searchBox.value?.focus();
 }
 
+function applySavedSearch(filters: ContainerSearchFilters) {
+  emit('applySavedSearch', filters);
+  searchBox.value?.reset(filters.search);
+}
+
 function clearSearch() {
   clearFilters();
   searchBox.value?.reset();
@@ -397,40 +406,44 @@ function clearSearch() {
         </label>
       </template>
       <template #extra-buttons>
-        <ContainerFilterSearch
-          ref="searchBox"
-          v-model="filterSearch"
-          :fields="searchFields"
-          :placeholder="content(activeFilterChips.length ? 'searchMore' : 'searchPlaceholder')"
-          class="grow basis-full max-md:order-first md:basis-[calc(100%-3.5rem)]"
-          @select="selectFilter">
-          <span
-            v-for="chip in activeFilterChips"
-            :key="chip.key"
-            class="inline-flex items-center gap-1 ps-2 dd-rounded text-2xs font-medium whitespace-nowrap dd-bg-elevated dd-text max-w-full min-w-0"
-            data-test="active-filter-chip"
-            :title="chip.label">
-            <span class="truncate">{{ chip.label }}</span>
-            <AppIconButton
-              icon="xmark"
-              size="toolbar"
-              variant="plain"
-              class="shrink-0"
-              :aria-label="t('containerComponents.listContent.removeFilter', { value: chip.label })"
-              data-test="active-filter-chip-remove"
-              @click="removeChip(chip)" />
-          </span>
-          <template #clear>
-            <AppButton
-              v-if="activeFilterCount > 0 || filterSearch"
-              size="xs"
-              variant="muted"
-              weight="medium"
-              @click="clearSearch">
-              {{ t('containerComponents.listContent.clearAll') }}
-            </AppButton>
-          </template>
-        </ContainerFilterSearch>
+        <div class="flex min-w-0 grow basis-full flex-wrap items-center gap-2 max-md:order-first md:basis-[calc(100%-3.5rem)] md:flex-nowrap">
+          <ContainerFilterSearch
+            ref="searchBox"
+            v-model="filterSearch"
+            :fields="searchFields"
+            :placeholder="content(activeFilterChips.length ? 'searchMore' : 'searchPlaceholder')"
+            class="grow max-md:basis-full md:w-auto"
+            @select="selectFilter">
+            <span
+              v-for="chip in activeFilterChips"
+              :key="chip.key"
+              class="inline-flex items-center gap-1 ps-2 dd-rounded text-2xs font-medium whitespace-nowrap dd-bg-elevated dd-text max-w-full min-w-0"
+              data-test="active-filter-chip"
+              :title="chip.label">
+              <span class="truncate">{{ chip.label }}</span>
+              <AppIconButton
+                icon="xmark"
+                size="toolbar"
+                variant="plain"
+                class="shrink-0"
+                :aria-label="t('containerComponents.listContent.removeFilter', { value: chip.label })"
+                data-test="active-filter-chip-remove"
+                @click="removeChip(chip)" />
+            </span>
+            <template #clear>
+              <AppButton
+                v-if="activeFilterCount > 0 || filterSearch"
+                size="xs"
+                variant="muted"
+                weight="medium"
+                @click="clearSearch">
+                {{ t('containerComponents.listContent.clearAll') }}
+              </AppButton>
+            </template>
+          </ContainerFilterSearch>
+          <ContainerSavedSearches v-if="props.readSavedSearch" :read-search="props.readSavedSearch"
+            :can-save="activeFilterCount > 0 || !!filterSearch.trim()" @apply="applySavedSearch" />
+        </div>
         <DataTableColumnPicker
           v-if="!$slots.alternate && containerViewMode === 'table'"
           :columns="pickerColumns"

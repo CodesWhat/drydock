@@ -350,6 +350,17 @@ function safeInterpolate(template: string | undefined, vars: TemplateVars): stri
   });
 }
 
+function digestVersionNote(container: Container): string {
+  const local = container.image?.softwareVersion;
+  const remote = container.result?.softwareVersion;
+  if (!local || !remote || local === remote) {
+    return '';
+  }
+  // OCI labels are free text. Only include version-like values in default messages.
+  const version = /^v?[0-9][a-zA-Z0-9._+-]{0,127}$/;
+  return version.test(local) && version.test(remote) ? ` (${local} → ${remote})` : '';
+}
+
 /**
  * Render body or title simple template.
  */
@@ -364,6 +375,7 @@ export function renderSimple(template: string, container: Container): string {
     suggestedTag: container.result?.suggestedTag ?? container.result?.tag ?? '',
     currentTag: container.image?.tag?.value ?? '',
     isDigestUpdate: isDigest,
+    digestVersionNote: isDigest ? digestVersionNote(container) : '',
     updateKindLabel: container.updateKind?.baseImage
       ? 'base image update'
       : (container.updateKind?.kind ?? ''),

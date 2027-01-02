@@ -585,7 +585,10 @@ describe('cleanupOldImages', () => {
     vi.mocked(backupStore.getBackupsForContainer).mockReturnValue(undefined as never);
     const container = base({ kind: 'tag' }, { image: { name: 'x', tag: { value: undefined } } });
     await docker.cleanupOldImages({}, registry, container, logs());
-    expect(remove).toHaveBeenCalledWith({}, 'reg/x:undefined', expect.anything());
+    expect(remove).not.toHaveBeenCalled();
+
+    await docker.cleanupOldImages({}, registry, base({ kind: 'tag' }), logs());
+    expect(remove).toHaveBeenCalledExactlyOnceWith({}, 'reg/x:1.0', expect.anything());
 
     remove.mockClear();
     vi.mocked(backupStore.getBackupsForContainer).mockReturnValue([{ imageTag: '1.0' }] as never);

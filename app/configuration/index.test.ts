@@ -78,6 +78,19 @@ test('getLogBufferEnabled should default to true', async () => {
   expect(configuration.getLogBufferEnabled()).toStrictEqual(true);
 });
 
+test.each([
+  [undefined, true],
+  ['true', true],
+  [' FALSE ', false],
+])('getLogTimestampsEnabled uses DD_LOG_TIMESTAMPS=%s', (configured, enabled) => {
+  try {
+    configuration.ddEnvVars.DD_LOG_TIMESTAMPS = configured;
+    expect(configuration.getLogTimestampsEnabled()).toBe(enabled);
+  } finally {
+    delete configuration.ddEnvVars.DD_LOG_TIMESTAMPS;
+  }
+});
+
 test('getLogBufferEnabled should return false when disabled via env', async () => {
   configuration.ddEnvVars.DD_LOG_BUFFER_ENABLED = 'false';
   expect(configuration.getLogBufferEnabled()).toStrictEqual(false);
@@ -664,6 +677,19 @@ test('getServerConfiguration should allow disabling the UI router', async () => 
     enabled: false,
   });
   delete configuration.ddEnvVars.DD_SERVER_UI_ENABLED;
+});
+
+test.each([
+  [' Home Lab ', 'Home Lab'],
+  ['  ', undefined],
+  ['', undefined],
+])('getServerConfiguration normalizes the UI instance name %j', (name, expected) => {
+  configuration.ddEnvVars.DD_SERVER_UI_INSTANCENAME = name;
+  try {
+    expect(configuration.getServerConfiguration().ui.instancename).toBe(expected);
+  } finally {
+    delete configuration.ddEnvVars.DD_SERVER_UI_INSTANCENAME;
+  }
 });
 
 test('getServerConfiguration should allow tuning compression', async () => {

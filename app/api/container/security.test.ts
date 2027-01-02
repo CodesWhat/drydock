@@ -178,6 +178,18 @@ function createHarness(
   };
 }
 
+function createGenerationEnabledHarness(options: { container?: Record<string, unknown> } = {}) {
+  return createHarness({
+    ...options,
+    securityConfiguration: {
+      enabled: true,
+      scanner: 'trivy',
+      signature: { verify: false },
+      sbom: { enabled: true, formats: ['spdx-json'] },
+    },
+  });
+}
+
 function apiKeyPrincipal(scopes: string[]) {
   return { kind: 'api-key', keyId: 'k1', scopes };
 }
@@ -449,9 +461,80 @@ describe('api/container/security', () => {
       );
     });
 
+    test.each([false, true])(
+      'returns service unavailable with generation disabled and another format cached=%s',
+      async (cached) => {
+        const harness = createHarness({
+          container: createContainer({
+            security: cached ? { sbom: createSbomResult(CURRENT_IMAGE) } : undefined,
+          }),
+        });
+        const res = await callGetContainerSbom(harness.handlers, { format: 'cyclonedx-json' });
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(res.json).toHaveBeenCalledWith({
+          error: 'SBOM generation is disabled',
+          code: 'service-unavailable',
+        });
+        expect(harness.deps.getContainerRegistryAuth).not.toHaveBeenCalled();
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+        expect(harness.deps.sbomStorage.writeDocument).not.toHaveBeenCalled();
+        expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      },
+    );
+
+    test('disabled generation never waits for an on-demand slot after a stored document disappears', async () => {
+      const documentRef = {
+        key: `sbom/${'a'.repeat(64)}/spdx-json.json`,
+        sha256: 'b'.repeat(64),
+        bytes: 123,
+      };
+      const cachedSbom = createSbomResult(CURRENT_IMAGE, {
+        documents: undefined,
+        documentRefs: { 'spdx-json': documentRef },
+      });
+      const harness = createHarness({
+        container: createContainer({ agent: 'remote', security: { sbom: cachedSbom } }),
+      });
+      harness.deps.sbomStorage.readDocument.mockRejectedValueOnce(new Error('missing'));
+      const scanResult = Promise.withResolvers<ReturnType<typeof createScanResult>>();
+      harness.deps.scanImageForVulnerabilities.mockReturnValueOnce(scanResult.promise);
+      const scan = callScanContainer(harness.handlers);
+      await vi.waitFor(() => expect(harness.deps.scanImageForVulnerabilities).toHaveBeenCalled());
+      harness.deps.getContainerRegistryAuth.mockClear();
+
+      const response = createClientResponse();
+      const listen = vi.spyOn(response, 'once');
+      const request = harness.handlers.getContainerSbom(
+        {
+          params: { id: 'c1' },
+          query: {},
+          principal: apiKeyPrincipal(['read', 'containers:watch']),
+        } as any,
+        response as any,
+      );
+      try {
+        await vi.waitFor(() => expect(response.status).toHaveBeenCalledWith(503));
+        expect(harness.deps.sbomStorage.readDocument).toHaveBeenCalledWith(
+          documentRef,
+          'spdx-json',
+        );
+        expect(listen).not.toHaveBeenCalled();
+        expect(harness.deps.getContainerRegistryAuth).not.toHaveBeenCalled();
+        expect(harness.deps.generateImageSbom).not.toHaveBeenCalled();
+        expect(harness.deps.sbomStorage.writeDocument).not.toHaveBeenCalled();
+        expect(harness.storeContainer.updateContainer).not.toHaveBeenCalled();
+      } finally {
+        scanResult.resolve(createScanResult());
+        await Promise.all([scan, request]);
+      }
+    });
+
     describe('scope and budget on a cache miss', () => {
       test('a read-only API key cannot start generation or persist state for a missing document', async () => {
-        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        const harness = createGenerationEnabledHarness({
+          container: createContainer({ security: undefined }),
+        });
 
         const res = await callGetContainerSbom(harness.handlers, {
           format: 'spdx-json',
@@ -471,7 +554,7 @@ describe('api/container/security', () => {
           sha256: 'b'.repeat(64),
           bytes: 123,
         };
-        const harness = createHarness({
+        const harness = createGenerationEnabledHarness({
           container: createContainer({
             security: {
               sbom: createSbomResult(CURRENT_IMAGE, {
@@ -517,7 +600,9 @@ describe('api/container/security', () => {
         ['a session', { kind: 'session', username: 'alice' }],
         ['no principal', undefined],
       ])('%s can generate and persist a missing document', async (_name, principal) => {
-        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        const harness = createGenerationEnabledHarness({
+          container: createContainer({ security: undefined }),
+        });
         harness.deps.generateImageSbom.mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
 
         const res = await callGetContainerSbom(harness.handlers, {
@@ -531,7 +616,9 @@ describe('api/container/security', () => {
       });
 
       test('generation counts against the on-demand work budget and is released afterwards', async () => {
-        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        const harness = createGenerationEnabledHarness({
+          container: createContainer({ security: undefined }),
+        });
         let releaseFirst: (() => void) | undefined;
         harness.deps.generateImageSbom
           .mockImplementationOnce(
@@ -562,7 +649,9 @@ describe('api/container/security', () => {
       });
 
       test('a queued SBOM request whose client disconnects never runs and the next waiter gets the slot', async () => {
-        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        const harness = createGenerationEnabledHarness({
+          container: createContainer({ security: undefined }),
+        });
         let releaseFirst: (() => void) | undefined;
         harness.deps.generateImageSbom
           .mockImplementationOnce(
@@ -600,7 +689,9 @@ describe('api/container/security', () => {
       test('returns 429 once a queued SBOM request waits past the slot timeout', async () => {
         vi.useFakeTimers();
         try {
-          const harness = createHarness({ container: createContainer({ security: undefined }) });
+          const harness = createGenerationEnabledHarness({
+            container: createContainer({ security: undefined }),
+          });
           harness.deps.generateImageSbom.mockImplementationOnce(() => new Promise(() => {}));
 
           void callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
@@ -622,7 +713,9 @@ describe('api/container/security', () => {
       });
 
       test('a failed generation releases the budget', async () => {
-        const harness = createHarness({ container: createContainer({ security: undefined }) });
+        const harness = createGenerationEnabledHarness({
+          container: createContainer({ security: undefined }),
+        });
         harness.deps.generateImageSbom
           .mockRejectedValueOnce(new Error('boom'))
           .mockResolvedValueOnce(createSbomResult(CURRENT_IMAGE));
@@ -661,7 +754,7 @@ describe('api/container/security', () => {
         documentRefs: { 'spdx-json': documentRef },
       });
       const generatedSbom = createSbomResult(CURRENT_IMAGE);
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({ security: { sbom: cachedSbom } }),
       });
       harness.deps.sbomStorage.readDocument.mockRejectedValueOnce(
@@ -672,7 +765,7 @@ describe('api/container/security', () => {
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
 
       expect(harness.deps.log.info).toHaveBeenCalledWith(
-        'Cached SBOM document is unavailable; regenerating (SBOM document checksum mismatch)',
+        'Cached SBOM document is unavailable (SBOM document checksum mismatch)',
       );
       expect(harness.deps.generateImageSbom).toHaveBeenCalledWith({
         image: PINNED_IMAGE,
@@ -697,7 +790,7 @@ describe('api/container/security', () => {
 
     test('writes newly generated SBOM documents off-heap before persisting metadata', async () => {
       const generatedSbom = createSbomResult(CURRENT_IMAGE);
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({
           security: undefined,
           image: {
@@ -726,7 +819,7 @@ describe('api/container/security', () => {
     });
 
     test('scans the pinned running digest for SBOM generation but stores the tag-form image', async () => {
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({
           security: undefined,
           image: {
@@ -752,7 +845,9 @@ describe('api/container/security', () => {
     });
 
     test('skips SBOM persistence but still answers when the container was removed during generation', async () => {
-      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      const harness = createGenerationEnabledHarness({
+        container: createContainer({ security: undefined }),
+      });
       harness.deps.generateImageSbom.mockImplementationOnce(async () => {
         harness.storeContainer.getContainerRaw.mockReturnValue(undefined as never);
         return createSbomResult(CURRENT_IMAGE);
@@ -768,7 +863,9 @@ describe('api/container/security', () => {
     });
 
     test('merges only security.sbom onto the live record when it changed during generation', async () => {
-      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      const harness = createGenerationEnabledHarness({
+        container: createContainer({ security: undefined }),
+      });
       harness.deps.generateImageSbom.mockImplementationOnce(async () => {
         harness.storeContainer.getContainerRaw.mockReturnValue(
           createContainer({
@@ -804,7 +901,7 @@ describe('api/container/security', () => {
           'cyclonedx-json': { bomFormat: 'CycloneDX', specVersion: '1.6' },
         },
       });
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({ security: { sbom: existingSbom } }),
       });
       harness.deps.generateImageSbom.mockResolvedValueOnce(generatedSbom);
@@ -849,7 +946,7 @@ describe('api/container/security', () => {
     test.each([{}, undefined])(
       'returns 500 when sbom generation succeeds without requested document (%j)',
       async (documents) => {
-        const harness = createHarness();
+        const harness = createGenerationEnabledHarness();
         harness.deps.generateImageSbom.mockResolvedValueOnce(
           createSbomResult(CURRENT_IMAGE, {
             status: 'generated',
@@ -868,7 +965,7 @@ describe('api/container/security', () => {
     );
 
     test('returns 500 when sbom generation throws', async () => {
-      const harness = createHarness();
+      const harness = createGenerationEnabledHarness();
       harness.deps.generateImageSbom.mockRejectedValueOnce(new Error('generator crashed'));
 
       const res = await callGetContainerSbom(harness.handlers);
@@ -3283,7 +3380,9 @@ describe('api/container/security mutation guards', () => {
     const unavailableLog = expect.stringContaining('Cached SBOM document is unavailable');
 
     test('generating without any stored SBOM is not reported as an unreadable cache', async () => {
-      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      const harness = createGenerationEnabledHarness({
+        container: createContainer({ security: undefined }),
+      });
       harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
 
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });
@@ -3293,7 +3392,7 @@ describe('api/container/security mutation guards', () => {
     });
 
     test('a stored SBOM without documents or document refs is regenerated quietly', async () => {
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({
           security: {
             sbom: createSbomResult(CURRENT_IMAGE, { documents: undefined, formats: [] }),
@@ -3310,7 +3409,7 @@ describe('api/container/security mutation guards', () => {
     });
 
     test('a stored document is not served unless its SBOM finished generating', async () => {
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({
           security: {
             sbom: createSbomResult(CURRENT_IMAGE, {
@@ -3339,7 +3438,7 @@ describe('api/container/security mutation guards', () => {
         sha256: 'd'.repeat(64),
         bytes: 9,
       };
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({
           security: {
             sbom: createSbomResult(CURRENT_IMAGE, {
@@ -3362,7 +3461,7 @@ describe('api/container/security mutation guards', () => {
     });
 
     test('generates for a container whose image has no digest record', async () => {
-      const harness = createHarness({
+      const harness = createGenerationEnabledHarness({
         container: createContainer({ security: undefined, image: imageWithoutDigest }),
       });
       harness.deps.generateImageSbom.mockResolvedValue(createSbomResult(CURRENT_IMAGE));
@@ -3393,7 +3492,9 @@ describe('api/container/security mutation guards', () => {
         'unknown SBOM error',
       ],
     ])('answers 500 and logs the reason when %s', async (_label, overrides, reason) => {
-      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      const harness = createGenerationEnabledHarness({
+        container: createContainer({ security: undefined }),
+      });
       harness.deps.generateImageSbom.mockResolvedValue(
         createSbomResult(CURRENT_IMAGE, overrides as Record<string, unknown>),
       );
@@ -3411,7 +3512,9 @@ describe('api/container/security mutation guards', () => {
     });
 
     test('logs a generator that throws and answers 500', async () => {
-      const harness = createHarness({ container: createContainer({ security: undefined }) });
+      const harness = createGenerationEnabledHarness({
+        container: createContainer({ security: undefined }),
+      });
       harness.deps.generateImageSbom.mockRejectedValue(new Error('syft crashed'));
 
       const res = await callGetContainerSbom(harness.handlers, { format: 'spdx-json' });

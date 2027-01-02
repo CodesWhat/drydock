@@ -5,10 +5,12 @@ const {
   mockMarkOperationTerminal,
   mockUpdateOperation,
   mockGetInProgress,
+  mockGetOperation,
   mockWarn,
 } = vi.hoisted(() => ({
   mockUpdateOperation: vi.fn(),
   mockGetInProgress: vi.fn(),
+  mockGetOperation: vi.fn(),
   mockInsertOperation: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
   mockWarn: vi.fn(),
@@ -19,6 +21,7 @@ vi.mock('../../../store/update-operation.js', () => ({
   markOperationTerminal: mockMarkOperationTerminal,
   updateOperation: mockUpdateOperation,
   getInProgressOperationByContainerId: mockGetInProgress,
+  getOperationById: mockGetOperation,
 }));
 vi.mock('../../../log/index.js', () => ({
   default: { child: () => ({ warn: mockWarn }) },
@@ -34,6 +37,8 @@ const container = { id: 'c1', name: 'web', watcher: 'local', agent: 'edge' };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockGetInProgress.mockReset();
+  mockGetOperation.mockReset();
 });
 
 describe('startRollbackOperation', () => {
@@ -124,6 +129,18 @@ describe('recordDependentFailures', () => {
     recordDependentFailures(operationId, failures);
 
     expect(mockUpdateOperation).not.toHaveBeenCalled();
+  });
+
+  test.each([undefined, 'op-open'])('keeps the earlier diagnostic for operation %s', (id) => {
+    const operation = { id: 'op-open', lastError: 'owner restore failed' };
+    mockGetInProgress.mockReturnValueOnce(operation);
+    mockGetOperation.mockReturnValueOnce(operation);
+
+    recordDependentFailures(id, ['db: boom'], 'c1');
+
+    expect(mockUpdateOperation).toHaveBeenCalledWith('op-open', {
+      lastError: 'owner restore failed; dependents_recreate_failed: db: boom',
+    });
   });
 
   test('finds the open operation of the container when it has no id', () => {

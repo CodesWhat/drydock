@@ -69,6 +69,7 @@ function makeContext() {
     severityStyle: () => ({}),
     normalizeSeverity: (severity: string) => severity,
     getVulnerabilityPackage: () => '',
+    sbomEnabled: ref(true),
     selectedSbomFormat: ref('spdx-json'),
     loadDetailSbom: vi.fn(),
     detailSbomError: ref(null),

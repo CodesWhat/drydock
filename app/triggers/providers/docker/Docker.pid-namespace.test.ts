@@ -10,8 +10,8 @@ vi.mock('../../../store/update-operation.js', async (importOriginal) => ({
 }));
 
 const REFUSAL =
-  "web can't be updated by Drydock because drydock shares its PID namespace and would be killed. " +
-  'Update it by hand, or remove pid: container:... from Drydock.';
+  "web can't be stopped or replaced by Drydock because drydock shares its PID namespace and would be killed. " +
+  'Do it by hand, or remove pid: container:... from Drydock.';
 
 const containers = [
   { Id: 'web-1', Name: '/web', State: { Running: true }, HostConfig: {} },

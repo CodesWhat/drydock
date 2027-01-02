@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "资源",
+        "hostMetricsUnavailable": "此主机无法提供系统指标。",
         "system": "系统",
         "containers": "容器",
         "containerTotal": "总计",

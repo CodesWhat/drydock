@@ -64,6 +64,8 @@ An episode starts when a container becomes unhealthy and ends when it becomes he
 
 A failed restart (the Docker call errored) counts as an attempt, so a container that can't be restarted doesn't loop forever.
 
+With a persistent store, Drydock remembers the next check, restart count and whether it has already given up. After a controller restart it checks the container identity and live Docker health before resuming a pending restart. Restarting Drydock doesn't give an exhausted episode another set of attempts. A temporary failure reading the store delays the next check without using a restart attempt.
+
 ## Global caps
 
 Across every container, at most 2 auto-heal restarts run at once and at most 10 start per minute. This keeps a mass failure, such as a host losing its network, from hammering the Docker daemon. A restart that hits a cap is held back and checked again every 10 seconds. It isn't dropped and it doesn't count as an attempt.

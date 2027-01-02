@@ -46,6 +46,7 @@ const {
   loadDetailSbom,
   detailSbomError,
   sbomDocument,
+  sbomEnabled,
   sbomComponentCount,
   sbomGeneratedAt,
   registryColorBg,
@@ -399,7 +400,7 @@ const enrichedPorts = computed(() =>
           <p v-else class="text-xs dd-text-muted italic">{{ t('containerComponents.fullPageOverview.noVulnerabilities') }}</p>
         </template>
 
-        <div class="pt-1 space-y-1.5"
+        <div v-if="sbomEnabled" class="pt-1 space-y-1.5"
               :style="{ borderTop: '1px solid var(--dd-border)' }">
           <div class="flex items-center gap-2">
             <select v-model="selectedSbomFormat"

@@ -1,5 +1,5 @@
-import type { Container } from './container.js';
-import { isMaturityGatePending } from './maturity-policy.js';
+import { type Container, validate } from './container.js';
+import { daysToMs, isMaturityGatePending } from './maturity-policy.js';
 import {
   BLOCKER_SEVERITY,
   computeUpdateEligibility,
@@ -1005,6 +1005,59 @@ describe('computeUpdateEligibility', () => {
       expect(blocker?.details?.remainingMs).toBeGreaterThan(0);
       expect(blocker?.liftableAt).toBeDefined();
     });
+
+    test.each([
+      ['1.0.1', 'patch', 2],
+      ['1.1.0', 'minor', 10],
+      ['2.0.0', 'major', 30],
+    ] as const)(
+      'derives the %s tag countdown and suppression from the same age',
+      (tag, kind, days) => {
+        vi.useFakeTimers();
+        const now = new Date(FIXED_NOW);
+        vi.setSystemTime(now);
+        try {
+          const detectedAt = new Date(FIXED_NOW - daysToMs(1)).toISOString();
+          const container = validate({
+            ...makeContainer(),
+            result: { tag },
+            labels: {
+              'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+              'dd.updatePolicy.maturityMinAgeDaysMinor': '10',
+              'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+            },
+            updatePolicy: { maturityMode: 'mature', maturityMinAgeDays: 1 },
+            updatePolicySources: { maturityMode: 'group', maturityMinAgeDays: 'group' },
+            updateDetectedAt: detectedAt,
+          });
+
+          expect(container.updateKind.semverDiff).toBe(kind);
+          expect(container.updateAvailable).toBe(false);
+          const liftsAt = FIXED_NOW + daysToMs(days - 1);
+          const before = computeUpdateEligibility(container, makeContext({ now: FIXED_NOW }));
+          expect(before.blockers).toContainEqual(
+            expect.objectContaining({
+              reason: 'maturity-not-reached',
+              liftableAt: new Date(liftsAt).toISOString(),
+              details: expect.objectContaining({
+                minAgeDays: days,
+                remainingMs: daysToMs(days - 1),
+                policySource: 'label',
+              }),
+            }),
+          );
+
+          vi.setSystemTime(liftsAt);
+          expect(container.updateAvailable).toBe(true);
+          const after = computeUpdateEligibility(container, makeContext({ now: liftsAt }));
+          expect(after.blockers).not.toContainEqual(
+            expect.objectContaining({ reason: 'maturity-not-reached' }),
+          );
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
 
     test('maturity blocker identifies the declarative source tier', () => {
       const container = makeContainerWithTagUpdate({

@@ -401,7 +401,7 @@ export const roadmap: Milestone[] = [
     ],
   },
   {
-    version: "v1.10.0-rc.2",
+    version: "v1.10.0-rc.3",
     title: "Workload tools (RC, testing only)",
     status: "next",
     dotColor:
@@ -412,6 +412,8 @@ export const roadmap: Milestone[] = [
       "Landed: experimental cross-host dependency updates and restarts (opt-in)",
       "Landed: preview and stage shared Compose image tags in an env file without redeploying",
       "Landed: Containers search with autocomplete and removable filter chips",
+      "Landed: saved searches, CPU and memory alerts, and update delays by release type",
+      "Landed: Compose health checks and rollback recovery",
     ],
   },
   {

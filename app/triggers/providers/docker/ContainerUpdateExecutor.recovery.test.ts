@@ -52,6 +52,7 @@ type State = {
   Status: string;
   Running: boolean;
   Restarting?: boolean;
+  StartedAt?: string;
   Health?: { Status: string };
 };
 
@@ -61,6 +62,7 @@ type FakeContainer = {
   id: string;
   name: string;
   image: string;
+  labels?: Record<string, string>;
   state: State;
   restarts?: number;
   stopTimeout?: number;
@@ -115,8 +117,9 @@ function createDaemon(...containers: FakeContainer[]) {
         const target = act(ref, 'inspect');
         return {
           Id: target.id,
+          Image: target.image,
           Name: `/${target.name}`,
-          Config: { Image: target.image, StopTimeout: target.stopTimeout },
+          Config: { Image: target.image, StopTimeout: target.stopTimeout, Labels: target.labels },
           State: { ...target.state },
           RestartCount: target.restarts ?? 0,
         };
@@ -236,6 +239,533 @@ async function reconcile(
 
 const terminalPatch = () => mockMarkOperationTerminal.mock.calls[0][1];
 
+describe('startup recovery of a native rollback', () => {
+  const image = `sha256:${'b'.repeat(64)}`;
+  test.each([
+    ['before rename', 'prepare', 'web', 'running', undefined, false],
+    ['after rename, before create', 'renamed', 'web-old-1', 'running', undefined, false],
+    ['after create, before stop', 'new-created', 'web-old-1', 'running', 'created', true],
+    [
+      'after stop, before recording the stop',
+      'new-created',
+      'web-old-1',
+      'exited',
+      'created',
+      true,
+    ],
+    ['after stop, before start', 'old-stopped', 'web-old-1', 'exited', 'created', true],
+    [
+      'after start, before recording the start',
+      'old-stopped',
+      'web-old-1',
+      'exited',
+      'running',
+      true,
+    ],
+    ['after start, before verification', 'new-started', 'web-old-1', 'exited', 'running', true],
+    [
+      'after verification, before removal',
+      'health-gate-passed',
+      'web-old-1',
+      'exited',
+      'running',
+      true,
+    ],
+    [
+      'after removal, before terminal write',
+      'health-gate-passed',
+      undefined,
+      undefined,
+      'running',
+      true,
+    ],
+  ] as const)('%s', async (_point, phase, oldName, oldStatus, newStatus, recordedId) => {
+    const old = oldName
+      ? [
+          oldContainer({
+            name: oldName,
+            state: oldStatus === 'running' ? running() : exited(),
+          }),
+        ]
+      : [];
+    const candidate = newStatus
+      ? [
+          replacement({
+            image,
+            state: newStatus === 'running' ? running() : created(),
+          }),
+        ]
+      : [];
+    const daemon = createDaemon(...old, ...candidate);
+    const restartSharedNamespaceSharers = vi.fn(async () => {
+      expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: running() });
+      return [];
+    });
+    const executor = createExecutor({
+      removeContainer: vi.fn(async (handle) => handle.remove()),
+      restartSharedNamespaceSharers,
+    });
+    executor.postStartLivenessGraceMs = 0;
+    const pending = pendingOperation({
+      kind: 'rollback',
+      phase,
+      targetImage: image,
+      newContainerId: recordedId ? 'new-id' : undefined,
+      rollbackRecovery: { shouldRun: true },
+      oldContainerStopped:
+        phase === 'old-stopped' || phase === 'new-started' || phase === 'health-gate-passed',
+    });
+    const first = await reconcile(daemon, pending, executor);
+    if (phase === 'new-created' && oldStatus === 'running') {
+      expect(first.outcome).toBe('deferred');
+      expect(daemon.calls).toEqual([]);
+      await reconcile(daemon, pending, executor);
+    }
+
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledTimes(
+      oldStatus === 'exited' && phase !== 'health-gate-passed' ? 1 : 0,
+    );
+    if (phase === 'health-gate-passed') {
+      expect(daemon.find('old-id')).toBeUndefined();
+      expect(daemon.find('web')?.id).toBe('new-id');
+      expect(terminalPatch()).toMatchObject({ status: 'rolled-back', phase: 'rolled-back' });
+    } else {
+      expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: { Running: true } });
+      expect(daemon.find('new-id')).toBeUndefined();
+      expect(terminalPatch()).toMatchObject({
+        status: 'failed',
+        lastError: expect.stringContaining('prior container web'),
+      });
+    }
+  });
+
+  test('keeps the verified stopped backup and completes its gate, sharers, and resync', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ image, state: created() }));
+    const resyncRecoveredRollback = vi.fn();
+    const recreateSharedNamespaceDependents = vi.fn().mockResolvedValue(['vpn failed']);
+    mockGetOperationById.mockReturnValue({ lastError: 'cleanup_old_failed: timed out earlier' });
+    const executor = createExecutor({
+      removeContainer: vi.fn(async (handle) => handle.remove()),
+      resyncRecoveredRollback,
+      recreateSharedNamespaceDependents,
+    });
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'health-gate-passed',
+        oldContainerWasRunning: false,
+        targetImage: image,
+        rollbackRecovery: { shouldRun: false, gate: { targetDigest: 'sha256:bad' } },
+      }),
+      executor,
+    );
+
+    expect(daemon.find('new-id')?.state.Running).toBe(false);
+    expect(daemon.calls).toEqual(['remove old-id']);
+    expect(recreateSharedNamespaceDependents).toHaveBeenCalledWith(
+      daemon,
+      'old-id',
+      'web',
+      expect.anything(),
+      { container, restored: true },
+    );
+    expect(mockUpdateOperation).toHaveBeenCalledWith('op-1', {
+      lastError: 'cleanup_old_failed: timed out earlier; dependents_recreate_failed: vpn failed',
+    });
+    expect(resyncRecoveredRollback).toHaveBeenCalledWith(container);
+    expect(terminalPatch()).toMatchObject({ status: 'rolled-back' });
+  });
+
+  test('puts back an originally stopped container without starting it before commit', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ image, state: running() }));
+    const restartSharedNamespaceSharers = vi.fn();
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        oldContainerWasRunning: false,
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true },
+      }),
+      createExecutor({ restartSharedNamespaceSharers }),
+    );
+    expect(restartSharedNamespaceSharers).not.toHaveBeenCalled();
+    expect(daemon.calls).toEqual(['stop new-id', 'remove new-id', 'rename old-id']);
+    expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: { Running: false } });
+  });
+
+  test('restarts an original whose name was restored just before restart', async () => {
+    const daemon = createDaemon(oldContainer({ name: 'web' }));
+    const executor = createExecutor();
+    executor.postStartLivenessGraceMs = 0;
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'rollback-started',
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true },
+      }),
+      executor,
+    );
+    expect(daemon.calls).toEqual(['start old-id']);
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'rollback-failed' });
+  });
+
+  test('repairs borrowers if interrupted after starting the restored original', async () => {
+    const daemon = createDaemon(
+      oldContainer({
+        name: 'web',
+        state: { ...running(), StartedAt: '2026-12-28T00:00:10.000Z' },
+      }),
+    );
+    const restartSharedNamespaceSharers = vi.fn().mockResolvedValue(['borrower still stopped']);
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'renamed',
+        newContainerId: undefined,
+        oldContainerStopped: false,
+        createdAt: '2026-12-28T00:00:00.000Z',
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true },
+      }),
+      createExecutor({ restartSharedNamespaceSharers }),
+    );
+
+    expect(daemon.calls).toEqual([]);
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledWith(
+      daemon,
+      'old-id',
+      'web',
+      expect.anything(),
+      { container, record: undefined },
+    );
+    expect(terminalPatch().lastError).toContain('borrower still stopped');
+  });
+
+  test('waits for a stop sent before retrying a refused rollback create', async () => {
+    const daemon = createDaemon(oldContainer({ state: running(), stopTimeout: 30 }));
+    const restartSharedNamespaceSharers = vi.fn().mockResolvedValue([]);
+    const executor = createExecutor({ restartSharedNamespaceSharers });
+    const pending = pendingOperation({
+      kind: 'rollback',
+      phase: 'renamed',
+      newContainerId: undefined,
+      oldContainerStopped: false,
+      targetImage: image,
+      rollbackRecovery: { shouldRun: true, stopBeforeCreateRetry: true },
+    });
+
+    const first = await reconcile(daemon, pending, executor);
+
+    expect(first.outcome).toBe('deferred');
+    expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledWith('web', 'op-1', 40_000);
+    expect(daemon.calls).toEqual([]);
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+
+    daemon.find('old-id')!.state = exited();
+    await reconcile(daemon, pending, executor);
+
+    expect(daemon.calls).toEqual(['rename old-id', 'start old-id']);
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledOnce();
+  });
+
+  test('repairs borrowers if the stop lands while recovery removes the candidate', async () => {
+    const original = oldContainer({ state: running() });
+    const daemon = createDaemon(original, replacement({ image, state: created() }));
+    const restartSharedNamespaceSharers = vi.fn().mockResolvedValue([]);
+    const getContainer = daemon.getContainer;
+    vi.spyOn(daemon, 'getContainer').mockImplementation((ref) => {
+      const handle = getContainer(ref);
+      return {
+        ...handle,
+        remove: async () => {
+          await handle.remove();
+          original.state = exited();
+        },
+      };
+    });
+    const executor = createExecutor({ restartSharedNamespaceSharers });
+    const pending = pendingOperation({
+      kind: 'rollback',
+      phase: 'new-created',
+      oldContainerStopped: false,
+      targetImage: image,
+      rollbackRecovery: { shouldRun: true },
+    });
+
+    expect((await reconcile(daemon, pending, executor)).outcome).toBe('deferred');
+    await reconcile(daemon, pending, executor);
+
+    expect(daemon.calls).toEqual(['remove new-id', 'rename old-id', 'start old-id']);
+    expect(restartSharedNamespaceSharers).toHaveBeenCalledOnce();
+  });
+
+  test('defers removing an uncommitted replacement when Docker lost its answer', async () => {
+    const error = Object.assign(new Error('remove did not answer'), { statusCode: 504 });
+    const daemon = createDaemon(
+      oldContainer(),
+      replacement({ image, errors: { remove: [error] } }),
+    );
+    const result = await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true },
+      }),
+    );
+    expect(result.outcome).toBe('deferred');
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
+  test('leaves both containers alone when the rollback journal lacks the target image', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ image }));
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        targetImage: undefined,
+        rollbackRecovery: { shouldRun: true },
+      }),
+    );
+    expect(daemon.calls).toEqual([]);
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+  });
+
+  test('leaves an unrelated container under the original name untouched', async () => {
+    const daemon = createDaemon(oldContainer(), replacement({ id: 'foreign-id', image }));
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true },
+      }),
+    );
+    expect(daemon.calls).toEqual([]);
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+  });
+
+  test('restores the original after create returned but its container ID was never recorded', async () => {
+    const recreateId = 'c1d71c4f-1210-4b02-bcd8-be244827e95a';
+    const daemon = createDaemon(
+      oldContainer({ state: running() }),
+      replacement({ image, state: created(), labels: { 'dd.runtime.recreate-id': recreateId } }),
+    );
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'renamed',
+        newContainerId: undefined,
+        oldContainerStopped: false,
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true, recreateId },
+      }),
+    );
+
+    expect(daemon.calls).toEqual(['remove new-id', 'rename old-id']);
+    expect(daemon.find('web')).toMatchObject({ id: 'old-id', state: running() });
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'rollback-failed' });
+  });
+
+  test.each([
+    ['same image without a label', image, undefined, undefined],
+    ['same image with an older attempt label', image, 'older-attempt', undefined],
+    ['copy of the attempt label on a different image', 'sha256:wrong', 'this-attempt', undefined],
+    ['copy of the attempt label after the Docker ID was recorded', image, 'this-attempt', 'new-id'],
+  ])('leaves a user-recreated container with the %s untouched', async (_case, tag, marker, id) => {
+    const daemon = createDaemon(
+      oldContainer({ state: running() }),
+      replacement({
+        id: 'user-id',
+        image: tag,
+        state: created(),
+        labels: marker === undefined ? undefined : { 'dd.runtime.recreate-id': marker },
+      }),
+    );
+
+    await reconcile(
+      daemon,
+      pendingOperation({
+        kind: 'rollback',
+        phase: 'renamed',
+        newContainerId: id,
+        targetImage: image,
+        rollbackRecovery: { shouldRun: true, recreateId: 'this-attempt' },
+      }),
+    );
+
+    expect(daemon.calls).toEqual([]);
+    expect(daemon.find('web')).toMatchObject({ id: 'user-id', state: created() });
+    expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+  });
+
+  test.each([
+    [
+      'recreated from the same image with a different id',
+      'new-id',
+      [oldContainer()],
+      'user-id',
+      'web',
+    ],
+    ['recreated before Drydock recorded an id', undefined, [oldContainer()], 'user-id', 'web'],
+    ['created before Drydock recorded its id', undefined, [oldContainer()], 'new-id', 'web'],
+    ['recreated after the original was removed', 'new-id', [], 'user-id', 'web'],
+    [
+      'matched by id instead of its renamed Docker name',
+      'web',
+      [oldContainer()],
+      'web',
+      'user-renamed',
+    ],
+  ] as const)(
+    'leaves a replacement %s untouched',
+    async (_case, newContainerId, originals, id, name) => {
+      const daemon = createDaemon(...originals, replacement({ id, name, image, state: created() }));
+
+      await reconcile(
+        daemon,
+        pendingOperation({
+          kind: 'rollback',
+          phase: 'renamed',
+          newContainerId,
+          targetImage: image,
+          rollbackRecovery: { shouldRun: true },
+        }),
+      );
+
+      expect(daemon.calls).toEqual([]);
+      expect(daemon.find(id)).toMatchObject({ name, state: created() });
+      expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+    },
+  );
+
+  test.each([
+    ['user-id', 'web-old-1'],
+    ['web-old-1', 'user-renamed'],
+  ])(
+    'leaves a different or renamed container in the old slot untouched (%s, %s)',
+    async (id, name) => {
+      const daemon = createDaemon(oldContainer({ id, name }), replacement({ image }));
+      await reconcile(
+        daemon,
+        pendingOperation({
+          kind: 'rollback',
+          phase: 'health-gate-passed',
+          oldContainerId: 'web-old-1',
+          targetImage: image,
+          rollbackRecovery: { shouldRun: true },
+        }),
+      );
+      expect(daemon.calls).toEqual([]);
+      expect(daemon.find(id)).toMatchObject({ name });
+      expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+    },
+  );
+
+  test.each([500, 504])(
+    'reports or defers an original-name restore refusal (%s)',
+    async (statusCode) => {
+      const error = Object.assign(new Error('rename refused'), { statusCode });
+      const daemon = createDaemon(
+        oldContainer({ errors: { rename: [error] } }),
+        replacement({ image }),
+      );
+      const executor = createExecutor();
+      executor.postStartLivenessGraceMs = 0;
+      const result = await reconcile(
+        daemon,
+        pendingOperation({
+          kind: 'rollback',
+          targetImage: image,
+          rollbackRecovery: { shouldRun: true },
+        }),
+        executor,
+      );
+      if (statusCode === 504) {
+        expect(result.outcome).toBe('deferred');
+        expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+      } else {
+        expect(terminalPatch()).toMatchObject({ status: 'failed', phase: 'recovery-failed' });
+      }
+    },
+  );
+
+  test.each([undefined, 500, 504])(
+    'checks a committed backup that is stopped at startup (%s)',
+    async (statusCode) => {
+      const daemon = createDaemon(
+        replacement({
+          image,
+          state: exited(),
+          errors: statusCode
+            ? { start: [Object.assign(new Error('start refused'), { statusCode })] }
+            : {},
+        }),
+      );
+      const executor = createExecutor();
+      executor.postStartLivenessGraceMs = 0;
+      const result = await reconcile(
+        daemon,
+        pendingOperation({
+          kind: 'rollback',
+          phase: 'health-gate-passed',
+          targetImage: image,
+          rollbackRecovery: { shouldRun: true },
+        }),
+        executor,
+      );
+      expect(daemon.calls).toEqual(['start new-id']);
+      if (statusCode === 504) {
+        expect(result.outcome).toBe('deferred');
+      } else {
+        expect(terminalPatch()).toMatchObject({ status: statusCode ? 'failed' : 'rolled-back' });
+      }
+    },
+  );
+});
+
+test('startup gives a verified update a cleanup budget even when removal never answers', async () => {
+  vi.useFakeTimers();
+  try {
+    const daemon = createDaemon(oldContainer(), replacement());
+    const getContainer = daemon.getContainer;
+    const remove = vi.fn(() => new Promise<void>(() => {}));
+    daemon.getContainer = (id) => {
+      const handle = getContainer(id);
+      return id === 'old-id' ? { ...handle, remove } : handle;
+    };
+    const executor = createExecutor();
+    executor.postStartLivenessGraceMs = 0;
+    const finished = vi.fn();
+    const run = reconcile(daemon, pendingOperation(), executor).then(finished);
+
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(finished).toHaveBeenCalledOnce();
+    await run;
+
+    expect(mockUpdateOperation).toHaveBeenCalledWith('op-1', {
+      lastError: 'cleanup_old_failed: Removal of web-old-1 did not answer within 300000ms',
+    });
+    expect(daemon.find('old-id')).toBeDefined();
+    expect(daemon.find('web')?.id).toBe('new-id');
+    expect(terminalPatch()).toMatchObject({ status: 'succeeded', phase: 'recovered-cleanup-temp' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 /** The old container was removed and the replacement kept. */
 function expectWentForward(daemon: ReturnType<typeof createDaemon>) {
   expect(daemon.find('old-id')).toBeUndefined();
@@ -298,6 +828,27 @@ describe('recovery when Docker cannot be read', () => {
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('leaving it in progress'));
   });
 
+  test('names the network sharer when the replacement cannot be read during recovery', async () => {
+    const daemon = {
+      ...createDaemon(oldContainer(), replacement({ errors: { inspect: [serverError()] } })),
+      listContainers: vi.fn().mockResolvedValue([
+        {
+          Id: 'sidecar-id',
+          Names: ['/sidecar'],
+          HostConfig: { NetworkMode: 'container:old-id' },
+        },
+      ]),
+    };
+
+    const { outcome, log } = await reconcile(daemon);
+
+    expect(outcome).toBe('deferred');
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('containers still referencing the old network namespace: sidecar'),
+    );
+    expect(daemon.calls).toEqual([]);
+  });
+
   test('stops rescheduling after a bounded number of attempts', async () => {
     const executor = createExecutor();
     const daemon = createDaemon(oldContainer(), replacement());
@@ -309,6 +860,96 @@ describe('recovery when Docker cannot be read', () => {
 
     expect(executor.scheduleDeferredReconciliation).toHaveBeenCalledTimes(180);
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+  });
+
+  test('an agent can update again after Docker answers a slow reconciliation retry', async () => {
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--agent'];
+    vi.useFakeTimers();
+    try {
+      const pending = pendingOperation();
+      const daemon = createDaemon(oldContainer(), replacement());
+      const getContainer = daemon.getContainer;
+      let dockerAvailable = false;
+      const noAnswer = new Promise<never>(() => {});
+      daemon.getContainer = (ref) => {
+        const handle = getContainer(ref);
+        return {
+          ...handle,
+          inspect: () => (dockerAvailable || ref !== 'web' ? handle.inspect() : noAnswer),
+        };
+      };
+      const log = createLog();
+      const schedule = vi.fn((_name, id: string, delay: number) => {
+        setTimeout(() => runRecovery(id), delay);
+      });
+      const executor = createExecutor({
+        scheduleDeferredReconciliation: schedule,
+        createContainer: vi.fn(async () => {
+          daemon.all.set('next-id', replacement({ id: 'next-id', state: created() }));
+          return daemon.getContainer('next-id');
+        }),
+      });
+      const runRecovery = (id?: string) =>
+        executor.reconcileInProgressContainerUpdateOperation(daemon, container, log, id);
+      const update = () =>
+        executor.execute(
+          {
+            dockerApi: daemon,
+            auth: {},
+            newImage: 'ghcr.io/acme/web:1.0.2',
+            currentContainer: daemon.getContainer('new-id'),
+            currentContainerSpec: {
+              Name: '/web',
+              Id: 'new-id',
+              Config: {},
+              HostConfig: {},
+              State: { Running: false },
+            },
+          },
+          container,
+          log,
+        );
+      mockGetInProgressOperationByContainerId.mockReturnValue(pending);
+      mockGetOperationById.mockReturnValue({ ...pending, status: 'in-progress' });
+      mockMarkOperationTerminal.mockImplementation((id) => {
+        if (id === pending.id) {
+          mockGetInProgressOperationByContainerId.mockReturnValue(undefined);
+          mockGetOperationById.mockReturnValue(undefined);
+        }
+      });
+      mockUpdateOperation.mockReturnValue({ id: 'op-new' });
+
+      const initialRecovery = runRecovery();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await initialRecovery).toBe('deferred');
+      await vi.advanceTimersByTimeAsync(179 * (10_000 + 30_000));
+      expect(schedule).toHaveBeenCalledTimes(180);
+      expect(schedule).toHaveBeenLastCalledWith('web', 'op-1', 10_000);
+      await vi.advanceTimersByTimeAsync(10_000 + 30_000);
+      await vi.advanceTimersByTimeAsync(2 * (300_000 + 30_000));
+      await expect(update()).rejects.toThrow('Container update already in progress');
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+
+      dockerAvailable = true;
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      expectWentForward(daemon);
+      expect(schedule.mock.calls.slice(180)).toEqual(Array(3).fill(['web', 'op-1', 300_000]));
+      expect(
+        log.warn.mock.calls.filter(([message]) => message.includes('every 5 minutes')),
+      ).toHaveLength(1);
+      await expect(update()).resolves.toBe(true);
+      expect(mockInsertOperation).toHaveBeenCalledWith(
+        expect.objectContaining({ oldContainerId: 'new-id' }),
+      );
+    } finally {
+      mockMarkOperationTerminal.mockReset();
+      vi.useRealTimers();
+      process.argv = originalArgv;
+    }
   });
 
   test('stays in progress without a deferred scheduler', async () => {
@@ -354,6 +995,50 @@ describe('recovery when Docker cannot be read', () => {
     expect(daemon.calls).toEqual([]);
   });
 });
+
+test.each([false, true])(
+  'an agent reaches Docker rename only if the prepare checkpoint exists (%s)',
+  async (recorded) => {
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--agent'];
+    const daemon = createDaemon(oldContainer({ name: 'web' }));
+    const source = daemon.getContainer('old-id');
+    const rename = vi.spyOn(source, 'rename').mockRejectedValue(new Error('rename was reached'));
+    const executor = createExecutor({ cloneContainer: vi.fn(() => ({ name: 'web' })) });
+    mockUpdateOperation.mockImplementation((_id, patch) =>
+      recorded && patch.phase === 'prepare' ? { id: 'op-new' } : undefined,
+    );
+
+    try {
+      const result = executor.execute(
+        {
+          dockerApi: daemon,
+          auth: {},
+          newImage: 'ghcr.io/acme/web:1.0.2',
+          currentContainer: source,
+          currentContainerSpec: {
+            Name: '/web',
+            Id: 'old-id',
+            Config: {},
+            HostConfig: {},
+            State: { Running: false },
+          },
+        },
+        container,
+        createLog(),
+      );
+      await expect(result).rejects.toThrow(
+        recorded ? 'rename was reached' : 'Could not record the update before renaming web',
+      );
+      expect(rename).toHaveBeenCalledTimes(recorded ? 1 : 0);
+      if (recorded) {
+        expect(mockUpdateOperation).toHaveBeenCalledBefore(rename);
+      }
+    } finally {
+      process.argv = originalArgv;
+    }
+  },
+);
 
 describe('recovery identity checks', () => {
   test.each([
@@ -1662,6 +2347,63 @@ describe('recovery with only the replacement', () => {
     await reconcile(daemon, pendingOperation({ phase: 'health-gate' }));
 
     expectKept(daemon, 'unhealthy');
+  });
+
+  test('names each network sharer left behind with an unhealthy replacement', async () => {
+    const oldId = 'a'.repeat(64);
+    const daemon = alone({ state: running('unhealthy') });
+    const listContainers = vi.fn().mockResolvedValue([
+      { Id: 'sidecar-id', Names: ['/sidecar'], HostConfig: { NetworkMode: `container:${oldId}` } },
+      {
+        Id: 'metrics-id',
+        Names: ['/metrics'],
+        HostConfig: { NetworkMode: `container:${oldId.slice(0, 12)}` },
+      },
+      { Id: 'logger-id', Names: ['/logger'], HostConfig: { PidMode: `container:${oldId}` } },
+      { Id: 'worker-id', Names: ['/worker'], HostConfig: { NetworkMode: 'container:new-id' } },
+      { Id: 'unknown-id', Names: ['/unknown'] },
+      { Id: 'b'.repeat(64), HostConfig: { NetworkMode: `container:${oldId}` } },
+      { Id: 'c'.repeat(64), Names: [], HostConfig: { NetworkMode: `container:${oldId}` } },
+    ]);
+    const dockerApi = { ...daemon, listContainers };
+
+    await reconcile(dockerApi, pendingOperation({ phase: 'health-gate', oldContainerId: oldId }));
+
+    expectKept(daemon, 'unhealthy');
+    expect(daemon.calls).toEqual([]);
+    expect(terminalPatch().lastError).toMatch(
+      /containers still referencing the old network namespace: sidecar, metrics, bbbbbbbbbbbb, cccccccccccc$/,
+    );
+    expect(listContainers).toHaveBeenCalledWith({ all: true });
+  });
+
+  test('does not look for network sharers without an old container ID', async () => {
+    const daemon = alone({ state: running('unhealthy') });
+    const listContainers = vi.fn();
+
+    await reconcile(
+      { ...daemon, listContainers },
+      pendingOperation({ phase: 'health-gate', oldContainerId: undefined }),
+    );
+
+    expectKept(daemon, 'unhealthy');
+    expect(listContainers).not.toHaveBeenCalled();
+  });
+
+  test('reports the unhealthy replacement when a network sharer listing stalls', async () => {
+    const daemon = alone({ state: running('unhealthy') });
+    const listContainers = vi.fn(() => new Promise<never>(() => {}));
+    vi.useFakeTimers();
+    try {
+      const recovering = reconcile({ ...daemon, listContainers });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await recovering;
+
+      expectKept(daemon, 'unhealthy');
+      expect(terminalPatch().lastError).not.toContain('old network namespace');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test.each(['rollback-started', 'rollback-deferred'])(

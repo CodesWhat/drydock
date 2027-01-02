@@ -17,11 +17,13 @@ describe('Docker Watcher discovery settling (#156)', () => {
   beforeEach(async () => {
     hStoreContainer = await import('../../../store/container.js');
     vi.useFakeTimers();
-    docker.addImageDetailsToContainer = vi
-      .fn()
-      .mockImplementation((container) =>
-        Promise.resolve({ id: container.Id, name: container.Names?.[0]?.replace(/^\//, '') }),
-      );
+    docker.addImageDetailsToContainer = vi.fn().mockImplementation((container) =>
+      Promise.resolve({
+        watcher: 'test',
+        id: container.Id,
+        name: container.Names?.[0]?.replace(/^\//, ''),
+      }),
+    );
   });
 
   afterEach(() => {
@@ -56,6 +58,44 @@ describe('Docker Watcher discovery settling (#156)', () => {
     expect(secondPass[0]).toMatchObject({ id: 'new-container', name: 'app' });
     expect(docker.pendingDiscoveries.has('new-container')).toBe(false);
   });
+
+  test.each(['settled', 'gone', 'failed'])(
+    'keeps the predecessor during discovery until replacement is %s',
+    async (outcome) => {
+      const old = { id: 'old', name: 'app', watcher: 'test' };
+      hStoreContainer.getContainers.mockReturnValue([old]);
+      hStoreContainer.getContainersRaw.mockReturnValue([old]);
+      mockDockerApi.listContainers.mockResolvedValue([
+        { Id: 'new', Labels: { 'dd.watch': 'true' }, Names: ['/app'] },
+      ]);
+      mockDockerApi.getContainer.mockReturnValue({
+        inspect: vi.fn().mockRejectedValue({ statusCode: 404 }),
+      });
+      await docker.register('watcher', 'docker', 'test', {
+        discoverysettlems: 30_000,
+        watchevents: false,
+      });
+      clearTimeout(docker.watchCronTimeout);
+      vi.spyOn(docker, 'watchFromCron').mockResolvedValue([]);
+      const diagnostics = { enrichmentErrors: 0 };
+      await docker.getContainers(diagnostics);
+      expect(hStoreContainer.deleteContainer).not.toHaveBeenCalled();
+      expect(diagnostics).toMatchObject({ retainedContainers: [old] });
+      vi.advanceTimersByTime(30_000);
+      if (outcome === 'gone') mockDockerApi.listContainers.mockResolvedValue([]);
+      if (outcome === 'failed')
+        docker.addImageDetailsToContainer.mockRejectedValueOnce(new Error('inspect failed'));
+      await docker.getContainers();
+      if (outcome === 'failed') {
+        expect(hStoreContainer.deleteContainer).not.toHaveBeenCalled();
+      } else {
+        expect(hStoreContainer.deleteContainer).toHaveBeenCalledExactlyOnceWith(
+          'old',
+          outcome === 'settled' ? { replacementExpected: true } : { retainLifecycle: true },
+        );
+      }
+    },
+  );
 
   test('registers under the final name when the container is renamed mid-window', async () => {
     mockDockerApi.listContainers.mockResolvedValue([

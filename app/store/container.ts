@@ -51,7 +51,7 @@ import {
   parseLabelOwnedState,
   pickLabelOwnedFlat,
 } from '../model/label-owned.js';
-import { isMaturityGatePending } from '../model/maturity-policy.js';
+import { getMaturityLabelAges, isMaturityGatePending } from '../model/maturity-policy.js';
 import {
   applyDeclarativeUpdatePolicy,
   applyGroupUpdatePolicyLayer,
@@ -843,6 +843,7 @@ function getUpdatePolicyComparisonKey(containerToCompare: container.Container): 
   const groupPolicy = containerToCompare.groupPolicy;
   return JSON.stringify({
     effective: normalizePolicy(containerToCompare.updatePolicy),
+    tagMinimumAges: getMaturityLabelAges(containerToCompare.labels),
     // Stryker disable next-line EqualityOperator: the key is only compared for equality between two containers, and negating the flag consistently on both sides keeps every pair's verdict
     hasDeclarative: containerToCompare.updatePolicyDeclarative !== undefined,
     declarative: {
@@ -2992,6 +2993,8 @@ interface DeleteContainerOptions {
   context?: ContainerLifecycleEventContext;
   /** A recreate: same identity, new Docker id. */
   replacementExpected?: boolean;
+  /** Keep policy, rollback and timing data for a possible late recreate without announcing one. */
+  retainLifecycle?: boolean;
   /**
    * DR-112: an identity change. Same Docker id, new identity — the record is being
    * deleted because another watcher or an agent is about to report the very same
@@ -3003,13 +3006,13 @@ interface DeleteContainerOptions {
   /**
    * DR-147: Docker id of the removed row, recorded on the stash. A re-insert of that id
    * leaves the stash in place for the replacement, and any other id may still take it
-   * (see UpdatePolicyRetentionCacheEntry). Only read with `replacementExpected`.
+   * (see UpdatePolicyRetentionCacheEntry). Only used when retaining recreation state.
    */
   excludedContainerId?: string;
   /**
    * DR-147: Docker id of the replacement whose discovery caused this delete. Recorded
    * against the removed id so the old container, if it is still listed, is not stored
-   * again while that replacement is stored. Only read with `replacementExpected`.
+   * again while that replacement is stored. Only used when retaining recreation state.
    */
   supersededByContainerId?: string;
   /**
@@ -3027,6 +3030,10 @@ interface DeleteContainerOptions {
    * misapplying it.
    */
   retainUpdatePolicy?: boolean;
+}
+
+function retainRecreateState(options: DeleteContainerOptions): boolean {
+  return options.replacementExpected === true || options.retainLifecycle === true;
 }
 
 /**
@@ -3053,7 +3060,7 @@ function shouldStashUpdatePolicyForReplacement(
     // Stryker disable next-line BooleanLiteral: stashUpdatePolicyUnderKey returns early on empty overrides, so `true` stashes nothing either; the early return only saves the sibling lookups
     return false;
   }
-  if (options.replacementExpected === true) {
+  if (retainRecreateState(options)) {
     return !(isAgentOwnedContainer(containerRaw) && findIdentitySiblings(containerRaw).length > 0);
   }
   return (
@@ -3135,13 +3142,13 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
     db.prepare(CONTAINER_DELETE_BY_ID_SQL).run(id);
     invalidateContainersCacheForMutation(containerRaw, undefined);
     containerSecurityStateHashCache.delete(id);
-    if (options.replacementExpected === true && options.supersededByContainerId !== undefined) {
+    if (retainRecreateState(options) && options.supersededByContainerId !== undefined) {
       recordSupersededPredecessor(id, options.supersededByContainerId);
     }
     if (shouldStashUpdatePolicyForReplacement(containerRaw, options)) {
       stashUpdatePolicyForReplacement(
         containerRaw,
-        options.replacementExpected === true ? options.excludedContainerId : undefined,
+        retainRecreateState(options) ? options.excludedContainerId : undefined,
       );
     }
     if (options.identityChangeExpected === true) {
@@ -3149,7 +3156,7 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
     }
     // Held again here for a restart between the rollback and the replacement being seen.
     if (
-      options.replacementExpected === true &&
+      retainRecreateState(options) &&
       containerRaw.updateRollback &&
       !isRollbackContainerName(containerRaw.name) &&
       findIdentitySiblings(containerRaw).length === 0
@@ -3157,7 +3164,7 @@ export function deleteContainer(id, options: DeleteContainerOptions = {}) {
       retainUpdateRollback(containerRaw, containerRaw.updateRollback);
     }
     if (
-      options.replacementExpected === true &&
+      retainRecreateState(options) &&
       !isAgentOwnedContainer(containerRaw) &&
       !isRollbackContainerName(containerRaw.name) &&
       typeof containerRaw.updateDetectedAt === 'string'

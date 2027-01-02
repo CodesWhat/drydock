@@ -176,10 +176,15 @@ export function spyOnProcessComposeHelpers(
     '',
   ].join('\n'),
 ) {
+  let currentText = composeFileContent;
   const getComposeFileSpy = vi
     .spyOn(triggerInstance, 'getComposeFile')
-    .mockResolvedValue(Buffer.from(composeFileContent));
-  const writeComposeFileSpy = vi.spyOn(triggerInstance, 'writeComposeFile').mockResolvedValue();
+    .mockImplementation(async () => Buffer.from(currentText));
+  const writeComposeFileSpy = vi
+    .spyOn(triggerInstance, 'writeComposeFile')
+    .mockImplementation(async (_file, text) => {
+      currentText = text;
+    });
   const composeUpdateSpy = vi
     .spyOn(triggerInstance, 'updateContainerWithCompose')
     .mockImplementation(async (_composeFile, _service, container, options = {}) => {

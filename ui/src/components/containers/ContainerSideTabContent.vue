@@ -109,6 +109,7 @@ const {
   loadDetailSbom,
   detailSbomError,
   sbomDocument,
+  sbomEnabled,
   sbomComponentCount,
   sbomGeneratedAt,
   previewLoading,
@@ -621,7 +622,7 @@ function getUpdateKindLabel(kind: Container['updateKind']) {
                 </div>
               </div>
 
-              <div class="mt-2 space-y-1.5">
+              <div v-if="sbomEnabled" class="mt-2 space-y-1.5">
                 <div class="flex items-center gap-2">
                   <select v-model="selectedSbomFormat"
                           class="px-2 py-1 dd-rounded text-2xs font-semibold uppercase tracking-wide outline-none cursor-pointer dd-bg dd-text">

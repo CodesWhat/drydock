@@ -167,7 +167,7 @@ describe('action-policy OpenAPI schemas (spec-6.0.1-action-policy.md)', () => {
 
   test('documents the dd.action.auto label on ContainerResource', () => {
     expect(openApiSchemas.ContainerResource.properties.actionTriggerAuto).toMatchObject({
-      type: 'string',
+      type: ['string', 'null'],
     });
   });
 

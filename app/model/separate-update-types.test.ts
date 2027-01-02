@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { recordScannerProvenance, resetScannerProvenance } from '../security/provenance.js';
+import { computeUpdateCandidates, stampCandidateFirstSeen } from '../tag/update-candidates.js';
+import { getTagCandidates } from '../watchers/providers/docker/tag-candidates.js';
 import { validate } from './container.js';
 import {
   applySeparateUpdateTypes,
@@ -115,6 +117,102 @@ describe('selectCandidateWithinThreshold', () => {
     );
     expect(digestOnly.updateKind.kind).toBe('digest');
     expect(selectCandidateWithinThreshold(digestOnly, 'minor')).toBe(digestOnly);
+  });
+
+  describe('a primary held by its version-specific minimum age', () => {
+    const age = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
+    function agingPrimary(patchDays: number, policy: object = {}, patch: object = {}) {
+      return createContainer(
+        {
+          labels: {
+            'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+            'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+          },
+          updatePolicy: { maturityMode: 'mature', ...policy },
+          updateDetectedAt: age(8),
+        },
+        {
+          updateCandidates: {
+            ...allCandidates,
+            patch: { ...allCandidates.patch, firstSeenAt: age(patchDays), ...patch },
+          },
+        },
+      );
+    }
+
+    test('selects a mature patch and keeps the original primary held', () => {
+      const container = agingPrimary(8);
+      expect(container.updateAvailable).toBe(false);
+      expect(selectCandidateWithinThreshold(container, 'patch').result?.tag).toBe('1.2.9');
+      expect(selectCandidateWithinThreshold(container, 'all')).toBe(container);
+      expect(container.result?.tag).toBe('3.0.0');
+    });
+
+    test('keeps a young patch held on its own clock', () => {
+      const container = agingPrimary(1);
+      expect(selectCandidateWithinThreshold(container, 'patch')).toBe(container);
+    });
+
+    test.each([
+      ['release-1.2.3-rc.2', 3, 'release-2.0.0-rc.1', 'major'],
+      ['release-1.2.3-rc.2', 14, 'release-1.2.3-rc.2', 'prerelease'],
+      ['release-1.2.4-rc.1', 2, 'release-1.2.4-rc.1', 'patch'],
+    ])('evaluates watcher candidate %s at age %i', (tag, days, selectedTag, diff) => {
+      const image = createContainer().image;
+      const major = 'release-2.0.0-rc.1';
+      const overrides = {
+        image: { ...image, tag: { ...image.tag, value: 'release-1.2.3-rc.1' } },
+        transformTags: '^release-(.*)$ => $1',
+        tagFamily: 'loose',
+        labels: {
+          'dd.updatePolicy.maturityMinAgeDaysMajor': '30',
+          'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+        },
+        updatePolicy: { maturityMode: 'mature', maturityMinAgeDays: 14 },
+        updatePolicySources: { maturityMinAgeDays: 'label' },
+        updateDetectedAt: age(days),
+      };
+      const running = createContainer(overrides);
+      const { tags } = getTagCandidates(running, [running.image.tag.value, tag, major], {
+        warn: () => {},
+      });
+      expect(tags).toEqual([major, tag]);
+      const candidates = computeUpdateCandidates(
+        tags,
+        running.image.tag.value,
+        running.transformTags,
+      );
+      expect(candidates?.patch?.tag).toBe(tag);
+      const report = createContainer(overrides, {
+        tag: tags[0],
+        updateCandidates: stampCandidateFirstSeen(undefined, candidates ?? {}, age(days)),
+      });
+      expect(report.updateAvailable).toBe(false);
+      const selected = selectCandidateWithinThreshold(report, 'patch');
+      expect(selected.result?.tag).toBe(selectedTag);
+      expect(selected.updateKind.semverDiff).toBe(diff);
+      expect(selected.updateAvailable).toBe(selectedTag !== major);
+    });
+
+    test.each([
+      { snoozeUntil: '2999-01-01T00:00:00.000Z' },
+      { skipTags: ['3.0.0'] },
+      { skipTags: ['1.2.9'] },
+      { maturitySkipReleases: 1 },
+      { maturityMinAgeDays: 15 },
+    ])('keeps the primary with another policy restriction %j', (policy) => {
+      const container = agingPrimary(40, policy, {
+        releaseMaturity: { version: '1.2.9', family: '1', earlierReleases: 1 },
+      });
+      expect(selectCandidateWithinThreshold(container, 'patch')).toBe(container);
+    });
+
+    test('keeps a patch with the same delay as the withheld primary', () => {
+      const container = agingPrimary(40);
+      container.labels!['dd.updatePolicy.maturityMinAgeDaysPatch'] = '30';
+      expect(selectCandidateWithinThreshold(container, 'patch')).toBe(container);
+    });
   });
 
   test('keeps a container whose update is suppressed', () => {
@@ -428,6 +526,31 @@ describe('security fast lane on a selected candidate', () => {
         'minor',
       );
       expect(selected.result?.tag).toBe('1.5.0');
+      expect(selected.updateAvailable).toBe(true);
+    });
+
+    test('applies the alternative tag type’s age when the primary is mature', () => {
+      const container = createContainer(
+        {
+          updatePolicy: { maturityMode: 'mature' },
+          updateDetectedAt: daysAgo(8),
+          labels: {
+            'dd.updatePolicy.maturityMinAgeDaysMinor': '10',
+            'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+          },
+        },
+        {
+          updateCandidates: {
+            ...allCandidates,
+            minor: { ...allCandidates.minor, firstSeenAt: daysAgo(8) },
+            patch: { ...allCandidates.patch, firstSeenAt: daysAgo(2) },
+          },
+        },
+      );
+
+      expect(container.updateAvailable).toBe(true);
+      const selected = selectCandidateWithinThreshold(container, 'minor');
+      expect(selected.result?.tag).toBe(allCandidates.patch.tag);
       expect(selected.updateAvailable).toBe(true);
     });
 

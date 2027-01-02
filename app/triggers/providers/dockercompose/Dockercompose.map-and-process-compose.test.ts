@@ -1487,12 +1487,15 @@ describe('Dockercompose Trigger', () => {
         ? makeCompose({ nginx: { image: 'nginx:1.0.0' } })
         : makeCompose({ redis: { image: 'redis:1.0.0' } }),
     );
-    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async (file) =>
-      Buffer.from(
-        file.includes('first')
-          ? ['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n')
-          : ['services:', '  redis:', '    image: redis:1.0.0', ''].join('\n'),
-      ),
+    const files = new Map<string, Buffer>();
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(
+      async (file) =>
+        files.get(file) ??
+        Buffer.from(
+          file.includes('first')
+            ? ['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n')
+            : ['services:', '  redis:', '    image: redis:1.0.0', ''].join('\n'),
+        ),
     );
     let rejectFirstLifecycle!: (error: Error) => void;
     const lifecycleFinished = new Promise<never>((_resolve, reject) => {
@@ -1503,7 +1506,8 @@ describe('Dockercompose Trigger', () => {
       .mockImplementationOnce(() => lifecycleFinished)
       .mockResolvedValueOnce(undefined);
     const writes: string[] = [];
-    vi.spyOn(trigger, 'writeComposeFile').mockImplementation(async (_file, text) => {
+    vi.spyOn(trigger, 'writeComposeFile').mockImplementation(async (file, text) => {
+      files.set(file, Buffer.from(text));
       writes.push(text);
     });
 
@@ -1551,17 +1555,20 @@ describe('Dockercompose Trigger', () => {
       redis: { image: 'redis:1.0.0' },
     });
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(compose);
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(
-      Buffer.from(
-        [
-          'services:',
-          '  nginx:',
-          '    image: nginx:1.0.0',
-          '  redis:',
-          '    image: redis:1.0.0',
-          '',
-        ].join('\n'),
-      ),
+    const files = new Map<string, Buffer>();
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(
+      async (file) =>
+        files.get(file) ??
+        Buffer.from(
+          [
+            'services:',
+            '  nginx:',
+            '    image: nginx:1.0.0',
+            '  redis:',
+            '    image: redis:1.0.0',
+            '',
+          ].join('\n'),
+        ),
     );
     let rejectFirstLifecycle!: (error: Error) => void;
     const lifecycleFinished = new Promise<never>((_resolve, reject) => {
@@ -1572,7 +1579,8 @@ describe('Dockercompose Trigger', () => {
       .mockImplementationOnce(() => lifecycleFinished)
       .mockResolvedValueOnce(undefined);
     const writes: string[] = [];
-    vi.spyOn(trigger, 'writeComposeFile').mockImplementation(async (_file, text) => {
+    vi.spyOn(trigger, 'writeComposeFile').mockImplementation(async (file, text) => {
+      files.set(file, Buffer.from(text));
       writes.push(text);
     });
 
@@ -1604,8 +1612,11 @@ describe('Dockercompose Trigger', () => {
     vi.spyOn(trigger, 'getComposeFileAsObject').mockImplementation(async (file) =>
       String(file).endsWith('/base.yml') ? compose : makeCompose({}),
     );
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(
-      Buffer.from(['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n')),
+    const files = new Map<string, Buffer>();
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(
+      async (file) =>
+        files.get(file) ??
+        Buffer.from(['services:', '  nginx:', '    image: nginx:1.0.0', ''].join('\n')),
     );
     let rejectFirstLifecycle!: (error: Error) => void;
     const lifecycleFinished = new Promise<never>((_resolve, reject) => {
@@ -1616,7 +1627,8 @@ describe('Dockercompose Trigger', () => {
       .mockImplementationOnce(() => lifecycleFinished)
       .mockResolvedValueOnce(undefined);
     const writes: string[] = [];
-    vi.spyOn(trigger, 'writeComposeFile').mockImplementation(async (_file, text) => {
+    vi.spyOn(trigger, 'writeComposeFile').mockImplementation(async (file, text) => {
+      files.set(file, Buffer.from(text));
       writes.push(text);
     });
 

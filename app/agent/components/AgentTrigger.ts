@@ -95,6 +95,20 @@ class AgentTrigger extends Trigger {
     return this.requireControllerTrigger('recreateContainer').recreateContainer(...args);
   }
 
+  rollbackNativeContainer(...args: Parameters<DockerTrigger['rollbackNativeContainer']>) {
+    return this.requireControllerTrigger('rollbackNativeContainer').rollbackNativeContainer(
+      ...args,
+    );
+  }
+
+  recreateSharedNamespaceDependents(
+    ...args: Parameters<DockerTrigger['recreateSharedNamespaceDependents']>
+  ) {
+    return this.requireControllerTrigger(
+      'recreateSharedNamespaceDependents',
+    ).recreateSharedNamespaceDependents(...args);
+  }
+
   reconcileInProgressContainerUpdateOperation(
     ...args: Parameters<DockerTrigger['reconcileInProgressContainerUpdateOperation']>
   ) {

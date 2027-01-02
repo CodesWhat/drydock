@@ -25,6 +25,8 @@ interface DockerBlockIoEntry {
 }
 
 export interface DockerContainerStats {
+  id?: string;
+  read?: string;
   cpu_stats?: DockerCpuStats;
   memory_stats?: DockerMemoryStats;
   networks?: Record<string, DockerNetworkStats | undefined>;

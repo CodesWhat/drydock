@@ -12,7 +12,7 @@ The `docker` watcher lets you configure the Docker hosts you want to watch. Set 
 
 ## Edit a watcher schedule in the UI
 
-This editor was introduced in v1.8.0-rc.1 and remains available in v1.10.0-rc.2 test builds. It requires a writable [configuration file](/docs/configuration/config-file).
+This editor was introduced in v1.8.0-rc.1 and remains available in v1.10.0-rc.3 test builds. It requires a writable [configuration file](/docs/configuration/config-file).
 
 Open **Watchers**, select a watcher, then choose **Edit schedule** in its detail
 panel. This editor changes four settings for existing controller-local watchers:
@@ -198,7 +198,7 @@ Set `DD_WATCHER_{watcher_name}_REGISTRYMIRRORS=false` to ignore the daemon's mir
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         - DD_WATCHER_LOCAL_CRON=0 1 * * *
@@ -210,7 +210,7 @@ services:
 docker run \
     -e DD_WATCHER_LOCAL_CRON="0 1 * * *" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -223,7 +223,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         - DD_WATCHER_LOCAL_WATCHALL=true
@@ -235,7 +235,7 @@ services:
 docker run \
     -e DD_WATCHER_LOCAL_WATCHALL="true" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -266,7 +266,7 @@ These two variables are **orthogonal**. They filter at different stages of the c
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -278,7 +278,7 @@ services:
 docker run \
     -e DD_WATCHER_MYREMOTEHOST_HOST="myremotehost" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -291,7 +291,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -311,7 +311,7 @@ docker run \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_TYPE="BEARER" \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_BEARER="my-secret-token" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -324,7 +324,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -348,7 +348,7 @@ docker run \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_OIDC_CLIENTID="my-client-id" \
     -e DD_WATCHER_MYREMOTEHOST_AUTH_OIDC_CLIENTSECRET="my-client-secret" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -363,7 +363,7 @@ Drydock requests a `client_credentials` token from `AUTH_OIDC_TOKENURL` and refr
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         - DD_WATCHER_MYREMOTEHOST_HOST=myremotehost
@@ -390,7 +390,7 @@ docker run \
     -v /my-host/my-certs/cert.pem:/certs/cert.pem:ro \
     -v /my-host/my-certs/key.pem:/certs/key.pem:ro \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -416,7 +416,7 @@ Requirements on the Drydock side:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_WATCHER_MYREMOTEHOST_HOST=remote-host
@@ -459,7 +459,7 @@ This is the **recommended approach** for all deployments. It provides a strict s
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     depends_on:
       socket-proxy:
         condition: service_healthy
@@ -541,7 +541,7 @@ Configure Drydock with the client certificates:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_WATCHER_REMOTE_HOST=docker-host.example.com
       - DD_WATCHER_REMOTE_PORT=2376
@@ -578,7 +578,7 @@ echo $XDG_RUNTIME_DIR/docker.sock
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     volumes:
       - /run/user/1000/docker.sock:/var/run/docker.sock
     ports:
@@ -598,7 +598,7 @@ Mount the Docker socket directly. This is the simplest approach. Drydock runs as
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
@@ -614,7 +614,7 @@ If the non-root user cannot connect to the socket (common with `:ro` mounts), yo
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -703,7 +703,7 @@ Use Podman's host socket path, but mount it inside the Drydock container at `/va
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     volumes:
       - /run/podman/podman.sock:/var/run/docker.sock
     environment:
@@ -719,7 +719,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     volumes:
       - ${XDG_RUNTIME_DIR}/podman/podman.sock:/var/run/docker.sock
     environment:
@@ -735,7 +735,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     depends_on:
       socket-proxy:
         condition: service_healthy
@@ -808,7 +808,7 @@ For common Podman troubleshooting, see [FAQ Podman entries](/docs/faq#selinux-bl
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
         -  DD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
@@ -824,7 +824,7 @@ docker run \
     -e  DD_WATCHER_MYREMOTEHOST1_HOST="myremotehost1" \
     -e  DD_WATCHER_MYREMOTEHOST2_HOST="myremotehost2" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -858,7 +858,7 @@ Only allow automatic updates between 2 AM and 4 AM in Europe/Berlin:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_WATCHER_LOCAL_CRON=0 * * * *
@@ -874,7 +874,7 @@ docker run \
     -e DD_WATCHER_LOCAL_MAINTENANCE_WINDOW="* 2-3 * * *" \
     -e DD_WATCHER_LOCAL_MAINTENANCE_WINDOW_TZ="Europe/Berlin" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -939,7 +939,7 @@ Looking for ready-to-copy presets for common containers? See [Popular IMGSET Pre
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_WATCHER_LOCAL_IMGSET_HOMEASSISTANT_IMAGE=ghcr.io/home-assistant/home-assistant
       - DD_WATCHER_LOCAL_IMGSET_HOMEASSISTANT_TAG_INCLUDE=^\\d+\\.\\d+\\.\\d+$$
@@ -973,11 +973,14 @@ To fine-tune the behaviour of drydock _per container_, you can add labels on the
 | `dd.tag.transform` | ⚪ | Transform function to apply to the tag | `$valid_regex => $valid_string_with_placeholders`, see the [tag transform grammar](#transform-the-tags-before-performing-the-analysis) | |
 | `dd.tag.family` | ⚪ | Actionable tag-family policy. Overrides matching imgset and watcher defaults; `loose` allows cross-tag semver moves such as `16-alpine` → `17-alpine` and can fire action triggers. Suffix variants must still match exactly, digit runs excepted. | `strict` or `loose` | Matching imgset → watcher default → `strict` |
 | `dd.tag.ceiling` | ⚪ | Never offer a tag outside the running major (`major`) or running major.minor (`minor`). Overrides matching imgset and watcher defaults. An invalid value logs a warning and is ignored. See [Cap updates at the running major or minor](#cap-updates-at-the-running-major-or-minor) | `major`, `minor` | Matching imgset → watcher default → none |
-| `dd.tag.stops` | ⚪ | Required upgrade stops: a comma-separated list of versions the update path must pass through one at a time. Never offer a tag beyond the next stop the running version hasn't reached. Overrides the matching imgset. Invalid entries log a warning and are skipped. See [Required upgrade stops](#required-upgrade-stops) | Dotted versions, for example `27,28,29` or `13.8.8,13.12.15` | Matching imgset → none |
+| `dd.tag.stops` | ⚪ | Limit updates to the next major or the next [required upgrade stop](#required-upgrade-stops). Overrides the matching imgset. | `major` or a list such as `27,28,29` or `13.8.8,13.12.15` | Matching imgset → none |
 | `dd.tag.suggest` | ⚪ | Show the suggested version for `latest`. Set to `false` to skip tag lists used only for suggestions on routine polls. | `true`, `false` | `true` |
 | `dd.tag.pin.info` | ⚪ | Whether to compute informational newer-tag insight for a pinned tag. This never makes an update actionable. | `true`, `false` | Matching imgset → watcher default → `true` |
 | `dd.updatePolicy.maturityMode` | ⚪ | Declarative maturity gate for this container | `all`, `mature` | Watcher default → `all` |
 | `dd.updatePolicy.maturityMinAgeDays` | ⚪ | Declarative minimum image age for mature-only updates | integer (`1` to `365`) | Watcher default → `7` |
+| `dd.updatePolicy.maturityMinAgeDaysPatch` | ⚪ | Minimum age for a patch tag update | integer (`1` to `365`) | General minimum age |
+| `dd.updatePolicy.maturityMinAgeDaysMinor` | ⚪ | Minimum age for a minor tag update | integer (`1` to `365`) | General minimum age |
+| `dd.updatePolicy.maturityMinAgeDaysMajor` | ⚪ | Minimum age for a major tag update | integer (`1` to `365`) | General minimum age |
 | `dd.updatePolicy.maturitySkipReleases` | ⚪ | v1.8.0-rc.1: distinct earlier stable releases required in the candidate family. v1.9.0: a floating tag with no version counts newer digests instead, see [channel digest counting](/docs/api/container#channel-digest-counting) | integer (`0` to `100`) | Watcher default → `0` |
 | `dd.updatePolicy.maturityReleaseFallbackDays` | ⚪ | v1.8.0-rc.1: explicit age fallback for the release-count gate | integer (`0` to `365`) | Watcher default → `0` |
 | `dd.channel.lag` | ⚪ | v1.9.0: on a floating tag with no concrete version, follow the newest digest that is old enough and has `maturitySkipReleases` digests after it instead of holding the head. Ignored for agent containers. See [run N digests behind the head](/docs/api/container#channel-lag) | `true` | Off |
@@ -1024,6 +1027,8 @@ For the Tdarr setup in [discussion #219](https://github.com/CodesWhat/drydock/di
 
 `dd.depends_on` and `dd.depends_on.action` don't just record a relationship. They change dispatch order. Any bulk update (a manual multi-select, a group update, a maintenance-window batch) is partitioned into topological "waves" before dispatch: a container never starts updating until every container it depends on has finished. Dependents configured with `dd.depends_on.action=restart` are restarted (not re-pulled) once their dependency's update completes. If the dependency was only previewed (dry run) or staged, no container was replaced, so the dependent is not restarted and its operation ends the same way; if an earlier wave fails outright, dependents that never got a chance to run land in a `skipped-dependency` status rather than silently vanishing from the operations list. A dependency cycle is never a deadlock. Cycle members are grouped into one unordered wave and dispatched together.
 
+When Drydock resumes a batch after a controller restart, it checks the stored results of earlier updates in that batch. A failed same-host dependency still blocks its dependents with cross-host ordering off. If all participating dependencies were previewed or staged, a restart-only dependent stays up.
+
 Inspect the resolved graph with `GET /api/v1/containers/dependencies`, dry-run the wave order for one container's chain with `POST /api/v1/containers/{id}/update-chain-preview`, or bulk-accept that whole chain with `POST /api/v1/dependency-groups/{rootId}/update`. In the UI, the "Update dependency chain" action previews the same wave order, including any cycle or unresolved-target warnings, before you confirm.
 
 The container list shows the graph too. A container that depends on another, or that another depends on, gets a chevron next to its name; expanding it lists what it depends on, what requires it, a cycle marker when it sits in one, and an "Update dependency group" button that dispatches the whole connected set in wave order after the same preview. Updating a single container whose dependency also has a pending update warns you first, since updating the child on its own leaves it running against an outdated parent; you can still go ahead.
@@ -1056,7 +1061,7 @@ A restart-only dependent (`dd.depends_on.action=restart`) on another agent is re
 
 `DD_UPDATE_CROSS_HOST_WAIT_TIMEOUT` sets how long to wait, in milliseconds. It defaults to the active-operation TTL (`DD_UPDATE_OPERATION_ACTIVE_TTL_MS`, 30 minutes). If the remote update hasn't reported an outcome by then, its dependents are skipped with reason `upstream-unconfirmed` instead of running on an unknown result, and the remote operation is left to finish or expire on its own. A value that isn't a positive integer logs a warning and uses the default. `dd.depends_on` overrides saved through the API still take plain names only.
 
-With the flag on, a batch checks each agent-hosted container before anything starts. If its agent is offline or unknown, the container is rejected with 503 and the containers that depend on it, directly or through a chain, are rejected with 409. Nothing from that part of the batch is dispatched. If an agent drops while a container the controller is waiting on is updating, behavior depends on the connection type. A standard agent keeps being waited on through the reconnect backoff, and once it reconnects the controller asks it for the state of each operation it's waiting on, so an outcome reported during the gap isn't lost. An edge (Portwing) agent can't report after its connection closes, so the operation is marked `failed` with reason `agent-disconnected` and its dependents are skipped. A controller restart doesn't resume a wait: an agent update that was in progress is expired on startup. Queued entries that depend on an upstream in the same batch that expired or failed are skipped (`upstream-unconfirmed` for an expired one, `upstream-failed` for a failed one) instead of running on an unknown result, and the rest are re-dispatched on their own.
+With the flag on, a batch checks each agent-hosted container before anything starts. If its agent is offline or unknown, the container is rejected with 503 and the containers that depend on it, directly or through a chain, are rejected with 409. Nothing from that part of the batch is dispatched. If an agent drops while a container the controller is waiting on is updating, behavior depends on the connection type. The controller keeps waiting for a Drydock agent through the reconnect backoff and reads its outstanding operations after it reconnects. These reads also happen when cross-host ordering is off. An edge (Portwing) agent can't report after its connection closes, so the operation is marked `failed` with reason `agent-disconnected` and its dependents are skipped. After a controller restart, queued dependents wait for the result of a Docker or Docker Compose update already sent to a Drydock agent. Queued entries that depend on an upstream in the same batch that expired or failed are skipped (`upstream-unconfirmed` for an expired one, `upstream-failed` for a failed one), and the other queued entries resume.
 
 The preview shows the cross-host chain before you confirm it. With the flag on, `GET /api/v1/containers/dependencies` and `POST /api/v1/containers/{id}/update-chain-preview` add `fromAgent`, `toAgent` and `crossHost` to each edge (a controller container has no agent, so its side is left out), and the preview also returns the chain's `edges` and the `agent` of each container in its waves. The "Update dependency chain" dialog then writes each container as `name @ agent-name` (`name @ controller` for the controller's own), and a reference that matches more than one container on that host is listed as a warning that tells you to give the containers distinct names. The expanded dependency row in the container list does the same: a dependency on another host reads `api @ agent-2`, and an ambiguous reference gets a warning badge. With the flag off, none of these fields are sent and the UI is unchanged.
 
@@ -1085,13 +1090,11 @@ The preview shows the cross-host chain before you confirm it. With the flag on, 
 Portainer is an action trigger, so `dd.action.include` and `dd.action.exclude` apply to it like Docker and Docker Compose actions. Portainer still requires its local Compose identity and is never routed through an agent.
 
 <Callout type="warn" title="AUTO also sets the baseline access default, not just automatic execution">
-An action trigger's `AUTO` value (`all` / `oninclude` / `onauto` / `none`) is not only about whether an update fires automatically. Under `all` and `none`, it _also_ decides whether `dd.action.include` is consulted at all:
+The action trigger's `AUTO` setting controls how labels affect access.
 
-- **`AUTO=none`** opens **manual** access to **every** watched container for that trigger, regardless of `dd.action.include`. Reading the name, you'd expect `none` to mean "closed," but it means "no automatic execution," not "no access." Automatic execution never fires either way.
-- **`AUTO=all`** (the historical default before v1.5.0) likewise opens both manual and automatic access to every container, ignoring `dd.action.include`.
-- **`AUTO=oninclude`** and **`AUTO=onauto`** are the modes where `dd.action.include` (and, under `onauto`, `dd.action.auto`) actually gate access. Access is closed by default. On v1.8, an action's [`MANUAL=all`](/docs/configuration/triggers#manual-updates-by-default) opens manual access for containers without an explicit include list, while automatic execution still requires the matching label and explicit exclusions still win.
-
-If you're trying to restrict which containers a trigger can touch at all, set `AUTO=oninclude` or `AUTO=onauto` and use `dd.action.include` / `dd.action.auto`. `AUTO=none` will not do that.
+- **`AUTO=none`** allows manual updates through compatible Docker, Docker Compose and Portainer actions. If several allowed actions apply, Drydock prefers an `AUTO=none` action that matches `dd.action.include`.
+- **`AUTO=all`** opens both manual and automatic access regardless of `dd.action.include`.
+- **`AUTO=oninclude`** and **`AUTO=onauto`** use `dd.action.include` and, under `onauto`, `dd.action.auto` to grant access. An action's [`MANUAL=all`](/docs/configuration/triggers#manual-updates-by-default) opens manual access for containers without an explicit include list. Automatic execution still requires a matching label and explicit exclusions still win.
 
 `dd.action.include` and `dd.action.auto` only count when they are set on the container itself (Compose `labels:`, `docker run --label`, a swarm service). Docker also merges an image's own `LABEL` instructions into the container, and Drydock ignores a grant whose value matches the one baked into the image, so an image publisher can't opt your deployment into automatic updates. If Drydock can't inspect the image it ignores both labels until it can. A label baked into your own image has to be re-granted another way, because the same value on the container is still ignored: give the container a value that differs from the image's (for example the full trigger ID `docker.local` where the image says `local`, or the reverse), set it with an [override](#override-labels-with-the-api), or rebuild the image without the label. `dd.action.exclude` and `dd.notification.*` labels are honored wherever they come from.
 </Callout>
@@ -1102,7 +1105,7 @@ If you're trying to restrict which containers a trigger can touch at all, set `A
 
 <Callout type="info">**Infrastructure update mode** (`dd.update.mode=infrastructure`) is for containers that Drydock depends on for its Docker API connection, such as a socket proxy. When set, the container is updated through a helper-container path that connects directly to `/var/run/docker.sock`, bypassing the proxy so the connection isn't severed mid-update. See [Infrastructure Update Mode](/docs/configuration/triggers/docker#infrastructure-update-mode) for details.</Callout>
 
-<Callout type="info">**Declarative per-container update policy** is supported through the six `dd.updatePolicy.*` labels above. The same six fields can also be set for a whole group of containers with a [group policy](/docs/configuration/groups), which sits between the labels and the watcher environment. Watcher environment defaults are available for the four maturity fields. `snoozeUntil` remains UI/API-only because it is an operational timer rather than deployment configuration. When a policy gate fires, it surfaces as a pill on the container row. See [Update Eligibility & Blockers](/docs/configuration/actions/update-eligibility) for the full reason reference.</Callout>
+<Callout type="info">**Declarative per-container update policy** uses the `dd.updatePolicy.*` labels above. A [group policy](/docs/configuration/groups) sets the general maturity fields and skip lists for a whole group. Its values sit between the labels and watcher environment. Watcher environment defaults are available for the four maturity fields. `snoozeUntil` remains UI/API-only because it is an operational timer rather than deployment configuration. When a policy gate fires, it surfaces as a pill on the container row. See [Update Eligibility & Blockers](/docs/configuration/actions/update-eligibility) for the full reason reference.</Callout>
 
 ### Override labels with the API
 
@@ -1139,6 +1142,20 @@ Each field resolves independently. A missing value falls through to the next tie
 
 UI/API overrides persist across Drydock restarts, container recreation, and later label changes. Removing a label does not silently remove an override. The policy editor shows an **Overridden** badge when an override materially differs from the declarative value; **Revert** clears the selected override and immediately reveals the current label, group, watcher, or built-in value. Empty skip-list overrides are intentional: **Clear Skips** can suppress a declarative skip list without deleting the declaration, while **Revert** restores it.
 
+### Delay updates by version change
+
+In mature mode, the matching patch, minor or major label replaces the general minimum age. For example, you can wait 2 days for patch updates, 7 days for minor updates and 30 days for major updates.
+
+```yaml
+labels:
+  dd.updatePolicy.maturityMode: mature
+  dd.updatePolicy.maturityMinAgeDaysPatch: "2"
+  dd.updatePolicy.maturityMinAgeDaysMinor: "7"
+  dd.updatePolicy.maturityMinAgeDaysMajor: "30"
+```
+
+A missing or invalid label falls back to the general minimum age. Digest updates use the general age even when image metadata identifies a software version. The general age also applies when Drydock cannot classify a tag change as patch, minor or major. A prerelease-only change such as `1.2.3-rc.1` to `1.2.3-rc.2` uses the general age, even when a separate patch trigger selects it. An explicit minimum age in the UI or API overrides these labels. Changing only the mode through the API leaves the minimum age unchanged. The release-count gate still applies independently when configured.
+
 ## Label examples
 
 ### Include specific containers to watch
@@ -1150,7 +1167,7 @@ Set `WATCHBYDEFAULT=false` so that only containers with an explicit `dd.watch=tr
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_WATCHER_LOCAL_WATCHBYDEFAULT=false
@@ -1162,7 +1179,7 @@ services:
 docker run \
     -e DD_WATCHER_LOCAL_WATCHBYDEFAULT="false" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -1348,22 +1365,24 @@ A ceiling never suggests an intermediate version to visit first. For software th
 
 ### Required upgrade stops {#required-upgrade-stops}
 
-Some software can't jump straight to the latest release. Nextcloud upgrades one major at a time, and GitLab has required stops you have to install on the way. `dd.tag.stops` lists those versions. Drydock offers nothing beyond the next stop the running version hasn't reached, and once you're on that stop it opens up the range up to the one after.
-
-A stop only compares to the depth it names. `27` is reached by any `27.x.y` and allows every `27.x.y` tag. `13.8.8` is only reached by `13.8.8` or later and caps candidates at exactly `13.8.8`. Stops are sorted for you, so the order in the label doesn't matter, and a leading `v` is ignored.
+Starting in v1.10.0-rc.3, use `dd.tag.stops=major` when an application needs to upgrade one major version at a time. You can also set `TAG_STOPS=major` in an imgset.
 
 ```yaml
 services:
   nextcloud:
-    image: nextcloud:26.0.5
+    image: nextcloud:29.0.5
     labels:
       - dd.tag.family=loose
-      - dd.tag.stops=27,28,29
+      - dd.tag.stops=major
 ```
 
-With that label, `26.0.5` is offered the newest `26.x` or `27.x` tag (never `28`). Once the container runs `27.1.11`, the next update is the newest `27.x` or `28.x` tag, and so on. After `29`, nothing is held back. For GitLab, `dd.tag.stops=13.8.8,13.12.15` takes `13.5.0` up to `13.8.8`, then to `13.12.15`.
+On `29.0.5`, Drydock offers the newest eligible tag up to and including `30.x`. If the registry has no matching `30.x` tag, you can still get updates within `29.x`. Drydock won't skip to `31.x`. Once the container runs `30.x`, the limit moves to `31.x`.
 
-Stops and `dd.tag.ceiling` compose: a tag has to satisfy both. Stops only narrow candidates, like the ceiling, so a fully-pinned tag still needs `dd.tag.family=loose` or `dd.tag.include` to climb. Stops are read from the transformed tag, and they apply to semver tags only: if the running tag isn't semver, they're ignored with one debug log line per container. Entries that aren't dotted numbers (such as `latest` or `1.x`) log a warning and are skipped. Stops aren't regexes, and there's no watcher-level default; set them per container with the label or per image with an imgset.
+If an application requires a specific point release before the next major, use an explicit list instead. With `dd.tag.stops=13.8.8,13.12.15`, a container on `13.5.0` must reach `13.8.8` before Drydock offers `13.12.15`. A stop like `27` allows any `27.x` release. Drydock sorts the list and ignores a leading `v`. After the last listed stop, the list no longer limits updates.
+
+Stops apply to the transformed tag. Include and exclude filters, tag family rules and `dd.tag.ceiling` still apply. For example, `dd.tag.ceiling=major` keeps the container on its current major even with `dd.tag.stops=major`. A fully pinned tag still needs `dd.tag.family=loose` or an appropriate `dd.tag.include` to move.
+
+Use `major` on its own. In a version list, Drydock warns and skips invalid entries such as `latest` or `1.x`. If the running tag isn't a semantic version, Drydock ignores stops and logs a debug message once per container.
 
 ### Running-version variables in include and exclude {#running-version-variables-in-include-and-exclude}
 
@@ -1414,6 +1433,8 @@ Each entry carries its tag and `semverDiff`, plus a digest when the lookup resol
 Every candidate goes through the same rules as the main update: `dd.tag.include` and `dd.tag.exclude` (including the running-version variables), `dd.tag.family`, `dd.tag.ceiling`, `dd.tag.transform` and rejected release lines. `result.tag` and the update kind are still the highest allowed candidate, so nothing changes unless you opt in. The container detail view lists the candidates when more than one kind exists. Digest-only and non-semver updates have no kinds, so only the main update applies.
 
 By default a trigger whose `THRESHOLD` rules out the main update does nothing. For example, with `THRESHOLD=minor` and a new major out, a pending minor or patch is ignored. Set `SEPARATEUPDATETYPES=true` on the trigger (`DD_ACTION_DOCKER_{trigger_name}_SEPARATEUPDATETYPES` or the notification equivalent) and it acts on the best candidate inside the threshold instead, largest change first. The notification names that candidate's tag, and the approval item and the update itself target it too. If the main update already meets the threshold, nothing changes.
+
+With separate update types enabled, a patch trigger can act on a mature patch while a major update is still waiting out a longer minimum age. The patch uses its own age and release evidence. Other holds, such as snoozing the container or skipping the main tag, still apply.
 
 An approval item is for the candidate the trigger chose. There is one item per container, not a queue per update type, and the manual Update button still offers the main update only.
 

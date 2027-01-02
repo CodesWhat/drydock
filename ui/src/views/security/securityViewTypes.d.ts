@@ -28,6 +28,7 @@ export interface SbomState {
   componentCount?: number;
   document: unknown;
   documentJson: string;
+  enabled: boolean;
   error: string | null;
   generatedAt?: string | null;
   loading: boolean;

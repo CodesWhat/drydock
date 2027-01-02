@@ -16,13 +16,18 @@ vi.mock('@/services/container', () => ({
 const mountedWrappers: VueWrapper[] = [];
 
 interface SecurityHarnessState {
+  sbomEnabled: Ref<boolean>;
   selectedContainerId: Ref<string | undefined>;
   selectedContainerMeta: Ref<Record<string, unknown> | undefined>;
   composable: ReturnType<typeof useContainerSecurity>;
 }
 
 async function mountSecurityHarness(
-  options: { selectedContainerId?: string; selectedContainerMeta?: Record<string, unknown> } = {},
+  options: {
+    sbomEnabled?: boolean;
+    selectedContainerId?: string;
+    selectedContainerMeta?: Record<string, unknown>;
+  } = {},
 ) {
   let state: SecurityHarnessState | undefined;
 
@@ -30,11 +35,14 @@ async function mountSecurityHarness(
     setup() {
       const selectedContainerId = ref(options.selectedContainerId);
       const selectedContainerMeta = ref(options.selectedContainerMeta);
+      const sbomEnabled = ref(options.sbomEnabled ?? true);
       const composable = useContainerSecurity({
+        sbomEnabled,
         selectedContainerId,
         selectedContainerMeta,
       });
       state = {
+        sbomEnabled,
         selectedContainerId,
         selectedContainerMeta,
         composable,
@@ -490,6 +498,47 @@ describe('useContainerSecurity', () => {
     expect(composable.sbomComponentCount.value).toBe(3);
     expect(composable.sbomGeneratedAt.value).toBe('2026-03-05T10:00:00.000Z');
     expect(composable.getVulnerabilityPackage({})).toBe('unknown');
+  });
+
+  it('keeps vulnerability reads available while SBOM generation is disabled', async () => {
+    const { composable } = await mountSecurityHarness({
+      selectedContainerId: 'container-1',
+      sbomEnabled: false,
+    });
+
+    composable.selectedSbomFormat.value = 'cyclonedx-json';
+    await composable.loadDetailSbom();
+    await composable.loadDetailSecurityData();
+
+    expect(mocks.getContainerSbom).not.toHaveBeenCalled();
+    expect(mocks.getContainerVulnerabilities).toHaveBeenCalledTimes(2);
+    expect(composable.vulnerabilityTotal.value).toBe(15);
+    expect(composable.sbomDocument.value).toBeUndefined();
+    expect(composable.detailSbomLoading.value).toBe(false);
+    expect(composable.detailSbomError.value).toBeNull();
+  });
+
+  it('loads when runtime enables SBOMs and ignores results after disabling', async () => {
+    const pending = Promise.withResolvers<Record<string, unknown>>();
+    mocks.getContainerSbom.mockReturnValueOnce(pending.promise);
+    const { composable, sbomEnabled } = await mountSecurityHarness({
+      selectedContainerId: 'container-1',
+      sbomEnabled: false,
+    });
+    composable.selectedSbomFormat.value = 'cyclonedx-json';
+
+    sbomEnabled.value = true;
+    await nextTick();
+    expect(mocks.getContainerSbom).toHaveBeenCalledExactlyOnceWith('container-1', 'cyclonedx-json');
+    expect(composable.detailSbomLoading.value).toBe(true);
+    expect(mocks.getContainerVulnerabilities).toHaveBeenCalledTimes(1);
+
+    sbomEnabled.value = false;
+    await nextTick();
+    pending.reject(new Error('stale request'));
+    await flushPromises();
+    expect(composable.detailSbomError.value).toBeNull();
+    expect(composable.detailSbomLoading.value).toBe(false);
   });
 
   it('defaults missing vulnerability summary buckets to zero', async () => {

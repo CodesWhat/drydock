@@ -313,6 +313,8 @@ describe('outages', () => {
   });
 
   test('logs why the cache was not written, once and sanitised', async () => {
+    const previous = { url: URL_A, fetchedAt: 'x', ids: ['CVE-2022-0001'] };
+    writeCacheFile(previous);
     const rename = vi
       .spyOn(fs.promises, 'rename')
       .mockRejectedValueOnce(new Error('EROFS: read-only\nfile system'));
@@ -326,6 +328,50 @@ describe('outages', () => {
 
     const causes = mocks.logger.debug.mock.calls.filter(([message]) => message.includes('EROFS'));
     expect(causes).toEqual([[expect.stringContaining('EROFS: read-onlyfile system')]]);
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(JSON.parse(fs.readFileSync(cachePath(), 'utf8'))).toEqual(previous);
+    expect(fs.readdirSync(path.dirname(cachePath()))).toEqual([path.basename(cachePath())]);
+  });
+
+  test('cleans up a partial cache write and keeps the existing copy', async () => {
+    const previous = { url: URL_A, fetchedAt: 'x', ids: ['CVE-2022-0001'] };
+    writeCacheFile(previous);
+    const originalWrite = fs.promises.writeFile;
+    const write = vi
+      .spyOn(fs.promises, 'writeFile')
+      .mockImplementationOnce(async (file, _data, options) => {
+        await originalWrite(file, 'partial write', options);
+        throw new Error('ENOSPC: disk full');
+      });
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+
+    try {
+      await initKevFeed();
+    } finally {
+      write.mockRestore();
+    }
+
+    expect(mocks.logger.debug).toHaveBeenCalledWith(expect.stringContaining('ENOSPC'));
+    expect(isKevListed('CVE-2021-44228')).toBe(true);
+    expect(JSON.parse(fs.readFileSync(cachePath(), 'utf8'))).toEqual(previous);
+    expect(fs.readdirSync(path.dirname(cachePath()))).toEqual([path.basename(cachePath())]);
+  });
+
+  test('logs the original cache error when cleanup also fails', async () => {
+    const rename = vi
+      .spyOn(fs.promises, 'rename')
+      .mockRejectedValueOnce(new Error('rename failed'));
+    const cleanup = vi.spyOn(fs.promises, 'rm').mockRejectedValueOnce(new Error('cleanup failed'));
+    mocks.get.mockResolvedValue({ data: feed('CVE-2021-44228') });
+
+    try {
+      await initKevFeed();
+    } finally {
+      cleanup.mockRestore();
+      rename.mockRestore();
+    }
+
+    expect(mocks.logger.debug).toHaveBeenCalledWith('KEV cache not written (rename failed)');
     expect(isKevListed('CVE-2021-44228')).toBe(true);
   });
 
@@ -582,6 +628,38 @@ describe('shutdown', () => {
     } finally {
       write.rename.mockRestore();
     }
+  });
+
+  test('overlapping feed generations stage independent cache files', async () => {
+    const URL_B = 'https://mirror.example/feed.json';
+    mocks.get
+      .mockResolvedValueOnce({ data: feed('CVE-2021-44228') })
+      .mockResolvedValueOnce({ data: feed('CVE-2022-0001') });
+    const oldRename = Promise.withResolvers<void>();
+    const rename = vi.spyOn(fs.promises, 'rename').mockImplementationOnce(() => oldRename.promise);
+    const first = initKevFeed();
+
+    try {
+      await vi.waitFor(() => expect(rename).toHaveBeenCalledTimes(1));
+      configure({ url: URL_B });
+      await initKevFeed();
+
+      const [[oldTemporary], [newTemporary]] = rename.mock.calls;
+      expect(oldTemporary).not.toBe(newTemporary);
+      expect(fs.existsSync(oldTemporary)).toBe(true);
+      expect(fs.existsSync(newTemporary)).toBe(false);
+    } finally {
+      oldRename.reject(new Error('stale write failed'));
+      await first;
+      rename.mockRestore();
+    }
+
+    expect(isKevListed('CVE-2022-0001')).toBe(true);
+    expect(JSON.parse(fs.readFileSync(cachePath(), 'utf8'))).toMatchObject({
+      url: URL_B,
+      ids: ['CVE-2022-0001'],
+    });
+    expect(fs.readdirSync(path.dirname(cachePath()))).toEqual([path.basename(cachePath())]);
   });
 
   test('a stale cache write does not reset the outage state of the new feed', async () => {

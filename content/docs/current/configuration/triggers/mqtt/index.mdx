@@ -104,7 +104,7 @@ the pre-v1.8.0 layout, where every entity sits on the single `drydock` device.
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_MQTT_MOSQUITTO_URL=mqtt://localhost:1883
@@ -116,7 +116,7 @@ services:
 docker run \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_URL="mqtt://localhost:1883" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -129,7 +129,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_MQTT_MOSQUITTO_URL=mqtts://localhost:8883
@@ -151,7 +151,7 @@ docker run \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_TLS_CLIENTCERT="/drydock/mqtt/client-cert.pem" \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_TLS_CACHAIN="/drydock/mqtt/ca.pem" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -164,7 +164,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_MQTT_MAQIATTO_URL=tcp://maqiatto.com:1883
@@ -182,7 +182,7 @@ docker run \
     -e DD_NOTIFICATION_MQTT_MAQIATTO_PASSWORD="mysecretpassword" \
     -e DD_NOTIFICATION_MQTT_MAQIATTO_TOPIC="john@doe.com/drydock/image" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -223,7 +223,7 @@ Drydock integrates with [Home Assistant](https://www.home-assistant.io/) via [MQ
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_MQTT_MOSQUITTO_URL=mqtt://localhost:1883
@@ -239,7 +239,7 @@ docker run \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_HASS_ENABLED="true" \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_HASS_DISCOVERY="true" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -261,6 +261,10 @@ Entities are [binary_sensors](https://www.home-assistant.io/integrations/binary_
 <Callout type="info">**Discovery entities follow the same include/exclude scope as this trigger.** A discovery entity is only created for a container this mqtt trigger actually covers. The `dd.notification.include`/`dd.notification.exclude` labels (and rollback/agent scoping) apply to entity creation, state publishes, and the Install button's commands alike. If a container is excluded, drydock does not create an entity for it, so it never sits stuck on "Unknown" in HA; if a previously-created entity's container becomes excluded later, its discovery config is removed automatically the next time the container is seen.</Callout>
 
 ### Entities
+
+When Docker confirms a container is gone, Drydock clears the retained discovery messages for its update entity and buttons. If an update is running or a same-name replacement is still being discovered, the entities stay in place. The next full scan checks again. This also works for containers still in Drydock's database when it restarts.
+
+If an older version already removed a container from Drydock but left its entity in Home Assistant, clear that entity's retained discovery configuration on the broker. Check `state_topic` for an update entity or `command_topic` for a button. Only clear the discovery configuration that belongs to the missing container.
 
 ![image](/docs/assets/configuration/triggers/mqtt/hass_04.png)
 
@@ -284,7 +288,7 @@ Set `DD_NOTIFICATION_MQTT_{trigger_name}_HASS_COMMANDS=true` to let Home Assista
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_MQTT_MOSQUITTO_URL=mqtt://localhost:1883
@@ -302,7 +306,7 @@ docker run \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_HASS_DISCOVERY="true" \
     -e DD_NOTIFICATION_MQTT_MOSQUITTO_HASS_COMMANDS="true" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>

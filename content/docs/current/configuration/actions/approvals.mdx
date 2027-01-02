@@ -41,6 +41,8 @@ Select several rows in the queue to approve or reject them in one go; bulk appro
 
 Every decision writes one audit entry (`update-approved`, `update-rejected`, or `update-deferred`) carrying the approval id, the decided-by identity, and an optional note, and pushes a `dd:approval-decided` SSE event to any open client.
 
+If an approved update fails while Drydock is recovering from a restart, the same eligible candidate returns to the queue on its next report. A completed rollback keeps the decision in place.
+
 ## Where it appears
 
 - **Sidebar.** The **Approvals** nav item carries a count badge for pending rows, live over SSE.

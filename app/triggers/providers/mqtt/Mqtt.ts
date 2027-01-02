@@ -13,7 +13,7 @@ import { resolveConfiguredPath } from '../../../runtime/paths.js';
 import * as containerStore from '../../../store/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { getErrorMessage } from '../../../util/error.js';
-import Trigger, { type TriggerConfiguration } from '../Trigger.js';
+import Trigger, { getNotificationEvent, type TriggerConfiguration } from '../Trigger.js';
 import {
   filterContainer,
   filterContainerInclude,
@@ -625,7 +625,12 @@ class Mqtt extends Trigger<MqttConfiguration> {
     if (!current) {
       return this.publishContainer(snapshot, false);
     }
-    return super.dispatchOutboxEntry({ ...entry, payload: { container: current } });
+    const event = getNotificationEvent(snapshot);
+    const container =
+      event?.kind === 'container-resource-threshold'
+        ? { ...current, notificationEvent: event }
+        : current;
+    return super.dispatchOutboxEntry({ ...entry, payload: { container } });
   }
 
   private async publishContainer(container, retain: boolean): Promise<void> {

@@ -411,6 +411,15 @@
       "imageAge": "Âge de l'image",
       "revealFailed": "Impossible de révéler la valeur"
     },
+    "savedSearches": {
+      "title": "Recherches enregistrées",
+      "name": "Nom de la recherche",
+      "empty": "Aucune recherche enregistrée pour le moment.",
+      "addFilters": "Saisissez une recherche ou ajoutez des filtres pour l’enregistrer.",
+      "invalid": "Saisissez un nom de 80 caractères maximum.",
+      "duplicate": "Une recherche enregistrée porte déjà ce nom.",
+      "delete": "Supprimer la recherche enregistrée : {name}"
+    },
     "listContent": {
       "loadingContainers": "Chargement des conteneurs...",
       "fleetUpdateProgress": "Mise à jour : {done} conteneurs sur {total}",

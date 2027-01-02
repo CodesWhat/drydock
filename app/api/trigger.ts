@@ -1,12 +1,14 @@
 import type { Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import joi from 'joi';
+import { toAgentOperationSummary } from '../agent/api/operation.js';
 import * as agent from '../agent/index.js';
 import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import { type Container, isFileSourcedContainer } from '../model/container.js';
 import * as registry from '../registry/index.js';
 import * as storeContainer from '../store/container.js';
+import { getOperationById } from '../store/update-operation.js';
 import { clearNotificationSkip } from '../triggers/notification-skips.js';
 import { parseDispatchedDigest } from '../triggers/providers/docker/dispatched-digest.js';
 import { parseMaturityAdmission } from '../triggers/providers/docker/maturity-admission.js';
@@ -311,6 +313,22 @@ async function runLocalTrigger(
   if (requestBody.agent) {
     refuseRemoteContainer(res, triggerType, triggerName, requestBody.agent, requestBody.id);
     return;
+  }
+
+  if (
+    options.trustNotificationPayload &&
+    requestBody.operationId &&
+    (triggerType === 'docker' || triggerType === 'dockercompose')
+  ) {
+    const operation = getOperationById(requestBody.operationId);
+    if (operation) {
+      if (operation.containerId !== requestBody.id) {
+        sendErrorResponse(res, 409, 'Update operation id already exists');
+        return;
+      }
+      res.status(202).json(toAgentOperationSummary(operation));
+      return;
+    }
   }
 
   const resolvedTrigger = registry.getState().trigger[`${triggerType}.${triggerName}`];

@@ -1,3 +1,4 @@
+import { validateHeaderName, validateHeaderValue } from 'node:http';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { getOutboundHttpTimeoutMs } from '../../../configuration/runtime-defaults.js';
 import type { Container } from '../../../model/container.js';
@@ -13,7 +14,7 @@ import { renderSimple } from '../trigger-expression-parser.js';
  * The per-event keys `topics`/`priorities`/action templates can be keyed on.
  * Derived from the notification rule ids the base `Trigger` class dispatches
  * (`update-available`, `update-applied`, `update-failed`, `security-alert`,
- * `container-unhealthy`, `maturity-cleared`, `agent-disconnect`,
+ * `container-unhealthy`, `container-resource-threshold`, `maturity-cleared`, `agent-disconnect`,
  * `agent-reconnect`, `gpu-threshold`), stripped of hyphens so each is a single flat env-var
  * segment (`DD_..._TOPICS_UPDATEAVAILABLE` unambiguously maps to
  * `topics.updateavailable`; a hyphen would collide with the underscore used
@@ -25,6 +26,7 @@ const NTFY_EVENT_KEYS = [
   'updatefailed',
   'securityalert',
   'containerunhealthy',
+  'containerresourcethreshold',
   'maturitycleared',
   'agentdisconnect',
   'agentreconnect',
@@ -77,6 +79,73 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+const RESERVED_HEADERS = new Set([
+  '__proto__',
+  'authorization',
+  'common',
+  'connection',
+  'constructor',
+  'content-encoding',
+  'content-length',
+  'content-type',
+  'cookie',
+  'delete',
+  'expect',
+  'get',
+  'head',
+  'host',
+  'http2-settings',
+  'keep-alive',
+  'options',
+  'patch',
+  'post',
+  'prototype',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'put',
+  'set-cookie',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function parseCustomHeaders(raw: string): Record<string, string> | undefined {
+  try {
+    const headers: unknown = JSON.parse(raw);
+    if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+      return undefined;
+    }
+    const usedNames = new Set(RESERVED_HEADERS);
+    for (const [name, value] of Object.entries(headers)) {
+      const lowerName = name.toLowerCase();
+      if (usedNames.has(lowerName) || typeof value !== 'string') {
+        return undefined;
+      }
+      validateHeaderName(name);
+      validateHeaderValue(name, value);
+      usedNames.add(lowerName);
+    }
+    return headers as Record<string, string>;
+  } catch {
+    return undefined;
+  }
+}
+
+const rejectNtfyHeaderRedirect: NonNullable<AxiosRequestConfig['beforeRedirect']> = (
+  options,
+  response,
+  request,
+) => {
+  rejectBodyDroppingRedirect(options, response, request);
+  if (new URL(request.url).origin !== new URL(String(options.href)).origin) {
+    throw new Error(
+      `HTTP ${response.statusCode} redirect would send ntfy headers to another origin; set the URL to the final address`,
+    );
+  }
+};
+
 interface NtfyAction {
   action: 'view' | 'http';
   label: string;
@@ -101,6 +170,7 @@ interface NtfyConfiguration extends TriggerConfiguration {
     user?: string;
     password?: string;
     token?: string;
+    headers?: Record<string, string>;
   };
 }
 
@@ -157,6 +227,9 @@ class Ntfy extends Trigger<NtfyConfiguration> {
         user: this.joi.string(),
         password: this.joi.string(),
         token: this.joi.string(),
+        headers: this.joi
+          .string()
+          .custom((value, helpers) => parseCustomHeaders(value) ?? helpers.error('any.invalid')),
       }),
     });
   }
@@ -173,6 +246,7 @@ class Ntfy extends Trigger<NtfyConfiguration> {
             user: Ntfy.mask(this.configuration.auth.user),
             password: Ntfy.mask(this.configuration.auth.password),
             token: Ntfy.mask(this.configuration.auth.token),
+            ...(this.configuration.auth.headers ? { headers: '[REDACTED]' } : {}),
           }
         : undefined,
     };
@@ -299,15 +373,17 @@ class Ntfy extends Trigger<NtfyConfiguration> {
    */
   async sendHttpRequest(body) {
     const auth = this.configuration.auth;
+    const customHeaders = auth?.headers;
     const options: AxiosRequestConfig = {
       method: 'POST',
       url: this.configuration.url,
       headers: {
+        ...customHeaders,
         'Content-Type': 'application/json',
       },
       data: body,
       timeout: getOutboundHttpTimeoutMs(),
-      beforeRedirect: rejectBodyDroppingRedirect,
+      beforeRedirect: customHeaders ? rejectNtfyHeaderRedirect : rejectBodyDroppingRedirect,
     };
     if (auth?.user && auth.password) {
       options.auth = {

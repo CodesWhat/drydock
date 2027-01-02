@@ -98,6 +98,7 @@ const { MockAgentClient } = vi.hoisted(() => {
     handleEvent = vi.fn().mockResolvedValue(undefined);
     handleContainerSync = vi.fn().mockResolvedValue(undefined);
     handleComponentSync = vi.fn().mockResolvedValue(undefined);
+    recoverControllerRollbacks = vi.fn().mockResolvedValue(undefined);
     scheduleStatsChangedPublic = vi.fn();
     stop = vi.fn();
 
@@ -488,6 +489,31 @@ describe('EdgeAgentAdapter — frame dispatch', () => {
     finishComponentSync();
   });
 
+  test('a failed background rollback recovery leaves later state frames usable', async () => {
+    const { adapter, ws, client } = createAdapter();
+    const recover = vi.mocked(client.recoverControllerRollbacks);
+    recover.mockRejectedValueOnce(new Error('rollback lookup failed'));
+    adapter.activate();
+
+    try {
+      sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+      sendFrame(ws, 'dd:container_sync', { containers: [] });
+      await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce());
+
+      sendFrame(ws, 'dd:component_sync', { watchers: [], triggers: [] });
+      sendFrame(ws, 'dd:container_sync', { containers: [] });
+      const container = { id: 'current' };
+      sendFrame(ws, 'dd:container_added', { container });
+      await vi.waitFor(() =>
+        expect(client.handleEvent).toHaveBeenCalledWith('dd:container-added', container),
+      );
+      expect(recover).toHaveBeenCalledTimes(2);
+      expect(ws.close).not.toHaveBeenCalled();
+    } finally {
+      await adapter.onDisconnect();
+    }
+  });
+
   test('a failed ordered state frame does not poison the following frame or escape unhandled', async () => {
     const { adapter, ws, client } = createAdapter();
     adapter.activate();
@@ -584,6 +610,34 @@ describe('EdgeAgentAdapter — frame dispatch', () => {
     expect(
       (client as unknown as { handleEvent: ReturnType<typeof vi.fn> }).handleEvent,
     ).toHaveBeenCalledWith('dd:container-removed', { id: 'c1', name: 'test' });
+  });
+
+  test('marks unavailable host metrics until a metrics frame or a new connection', async () => {
+    const { adapter, ws, client } = createAdapter();
+    const other = createAdapter();
+    adapter.activate();
+    other.adapter.activate();
+
+    sendFrame(ws, 'error', { code: 'other-error' });
+    sendFrame(ws, 'error', { code: 'host-metrics-unavailable', requestId: 'other-request' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.info.hostMetricsUnavailable).toBeUndefined();
+
+    sendFrame(ws, 'error', { code: 'host-metrics-unavailable' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.info.hostMetricsUnavailable).toBe(true);
+    expect(client.scheduleStatsChangedPublic).toHaveBeenCalled();
+    expect(other.client.info.hostMetricsUnavailable).toBeUndefined();
+
+    sendFrame(ws, 'metrics', { uptime: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.info.hostMetricsUnavailable).toBeUndefined();
+
+    sendFrame(ws, 'error', { code: 'host-metrics-unavailable' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const reconnected = createAdapter(undefined, { reconnected: true });
+    reconnected.adapter.activate();
+    expect(reconnected.client.info.hostMetricsUnavailable).toBeUndefined();
   });
 
   test('metrics frame updates client.info', async () => {

@@ -2638,6 +2638,47 @@ describe('required upgrade stops (dd.tag.stops)', () => {
     expect(result.tags).toEqual(['30.0.4']);
   });
 
+  test.each([
+    ['29.0.0', ['30.1.1', '30.0.9', '29.1.0']],
+    ['30.0.0', ['31.1.0', '30.1.1', '30.0.9']],
+  ])('rolling major advances one major from %s', (tag, expected) => {
+    const log = makeLog();
+    const result = getTagCandidates(
+      stopsContainer({
+        image: { name: 'stops/nextcloud', tag: { value: tag, semver: true } },
+        tagStops: 'major',
+      }),
+      ['31.1.0', '30.0.9', '28.2.0', '32.1.0', '29.1.0', '30.1.1'],
+      log,
+    );
+    expect(result.tags).toEqual(expected);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  test('rolling major never skips a missing next major', () => {
+    const container = stopsContainer({
+      image: { name: 'stops/nextcloud', tag: { value: '29.0.0', semver: true } },
+      tagStops: 'major',
+    });
+    expect(getTagCandidates(container, ['31.0.0', '29.1.0'], makeLog()).tags).toEqual(['29.1.0']);
+    expect(getTagCandidates(container, ['31.0.0'], makeLog()).tags).toEqual([]);
+  });
+
+  test('rolling major respects filters, transforms and ceilings', () => {
+    const container = stopsContainer({
+      image: { name: 'stops/nextcloud', tag: { value: 'rel-29.0.0', semver: true } },
+      tagStops: 'major',
+      transformTags: '^rel-(.*)$ => $1',
+      includeTags: '^rel-',
+      excludeTags: '^rel-30[.]2[.]0$',
+    });
+    const tags = ['rel-31.0.0', '30.3.0', 'rel-30.2.0', 'rel-30.1.0', 'rel-29.0.1'];
+    expect(getTagCandidates(container, tags, makeLog()).tags).toEqual(['rel-30.1.0', 'rel-29.0.1']);
+    expect(getTagCandidates({ ...container, tagCeiling: 'minor' }, tags, makeLog()).tags).toEqual([
+      'rel-29.0.1',
+    ]);
+  });
+
   test('full-version stops cap at that exact version', () => {
     const gitlabTags = ['13.5.1', '13.8.7', '13.8.8', '13.8.9', '13.9.0', '13.12.15'];
     const result = getTagCandidates(

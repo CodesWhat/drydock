@@ -124,6 +124,28 @@ describe('useContainerPolicy', () => {
     );
     harness.wrapper.unmount();
   });
+  it.each([
+    [1, '1 day'],
+    [21, '21 days'],
+    [0, '7 days'],
+  ])('shows the server candidate age of %i days and falls back on invalid data', (days, text) => {
+    const harness = createPolicyHarness({
+      containerMetaMap: {
+        'container-1': {
+          updatePolicy: { maturityMode: 'mature', maturityMinAgeDays: 7 },
+          updateEligibility: {
+            blockers: [
+              { reason: 'maturity-not-reached', message: 'Waiting', details: { minAgeDays: days } },
+            ],
+          },
+        },
+      },
+    });
+    expect(harness.composable.containerPolicyTooltip('container-1', 'maturity')).toBe(
+      `Mature-only policy blocks updates younger than ${text}`,
+    );
+    harness.wrapper.unmount();
+  });
   it('adds the remaining time and local unlock date to the maturity tooltip', () => {
     const liftableAt = new Date(Date.now() + 90 * 60_000).toISOString();
     const harness = createPolicyHarness({

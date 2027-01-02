@@ -78,6 +78,59 @@ describe('maturity gate across a controller restart', () => {
     expect(event.emitMaturityGateCleared).toHaveBeenCalledTimes(1);
   });
 
+  test('retains a tag-specific hold across restart and announces the selected age once it clears', async () => {
+    const now = new Date('2026-12-20T12:00:00Z');
+    const pendingSince = new Date(now.getTime() - 8 * DAY_MS).toISOString();
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    try {
+      const container = soakingContainer('major-delay', pendingSince);
+      storeContainer.insertContainer({
+        ...container,
+        image: { ...container.image, tag: { ...container.image.tag, semver: true } },
+        maturityGatePendingSince: undefined,
+        updatePolicySources: { maturityMode: 'env', maturityMinAgeDays: 'env' },
+        labels: { 'dd.updatePolicy.maturityMinAgeDaysMajor': '10' },
+      });
+      const stored = storeContainer.getContainerRaw('major-delay');
+      const storedMarker = stored?.maturityGatePendingSince;
+      expect(storedMarker).toBe(now.toISOString());
+
+      storeContainer.updateContainer({
+        ...stored,
+        labels: { 'dd.updatePolicy.maturityMinAgeDaysMajor': '11' },
+      });
+      expect(event.emitContainerUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'major-delay',
+          labels: { 'dd.updatePolicy.maturityMinAgeDaysMajor': '11' },
+        }),
+      );
+
+      restartController();
+      await runMaturitySweep();
+      expect(event.emitMaturityGateCleared).not.toHaveBeenCalled();
+      expect(storeContainer.getContainerRaw('major-delay')?.maturityGatePendingSince).toBe(
+        storedMarker,
+      );
+
+      vi.setSystemTime(now.getTime() + 3 * DAY_MS);
+      await runMaturitySweep();
+      expect(event.emitMaturityGateCleared).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          container: expect.objectContaining({ id: 'major-delay' }),
+          minAgeDays: 11,
+          pendingSince: storedMarker,
+        }),
+      );
+      expect(
+        storeContainer.getContainerRaw('major-delay')?.maturityGatePendingSince,
+      ).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('a gate still soaking after restart keeps its marker and stays quiet until it expires', async () => {
     const pendingSince = new Date(Date.now() - 2 * DAY_MS).toISOString();
     seed(soakingContainer('still-soaking', pendingSince));

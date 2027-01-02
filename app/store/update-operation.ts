@@ -37,6 +37,13 @@ import { getErrorMessage } from '../util/error.js';
 import { toPositiveInteger } from '../util/parse.js';
 import type { Database, Row } from './db/driver.js';
 
+interface RollbackRecovery {
+  shouldRun: boolean;
+  gate?: { targetDigest: string; targetTag?: string };
+  recreateId?: string;
+  stopBeforeCreateRetry?: true;
+}
+
 interface UpdateOperationBase {
   id: string;
   kind?: ContainerUpdateOperationKind;
@@ -61,11 +68,14 @@ interface UpdateOperationBase {
   replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
+  /** Raw agent ID while awaiting an authoritative outcome, including after TTL expiry. */
+  agentOperationId?: string;
   watcher?: string;
   fromVersion?: string;
   toVersion?: string;
   targetImage?: string;
   rollbackReason?: string;
+  rollbackRecovery?: RollbackRecovery;
   lastError?: string;
   recoveredAt?: string;
   completedAt?: string;
@@ -217,11 +227,13 @@ type MutableUpdateOperationFields = Pick<
   | 'replacementNeverStarted'
   | 'newContainerId'
   | 'agent'
+  | 'agentOperationId'
   | 'watcher'
   | 'fromVersion'
   | 'toVersion'
   | 'targetImage'
   | 'rollbackReason'
+  | 'rollbackRecovery'
   | 'lastError'
   | 'recoveredAt'
   | 'cancelRequested'
@@ -248,11 +260,13 @@ interface InsertUpdateOperationInput
   replacementNeverStarted?: boolean;
   newContainerId?: string;
   agent?: string;
+  agentOperationId?: string;
   watcher?: string;
   fromVersion?: string;
   toVersion?: string;
   targetImage?: string;
   rollbackReason?: string;
+  rollbackRecovery?: RollbackRecovery;
   lastError?: string;
   recoveredAt?: string;
   completedAt?: string;
@@ -333,6 +347,7 @@ type TerminalUpdateOperationPatch =
 const log = logger.child({ component: 'store.update-operation' });
 
 let db: Database | undefined;
+let agentOperations = false;
 // In-memory registry: batchId → Set of operationIds. Populated on insert or startup
 // rehydration and cleared when the batch completes.
 const batchMemberRegistry = new Map<string, Set<string>>();
@@ -369,7 +384,7 @@ export function getUpdateOperationActiveTtlMs(): number {
  * first because it is also the row-identity WHERE-clause parameter; the
  * UPDATE statement slices it off before appending it back at the end.
  */
-const UPDATE_OPERATION_COLUMNS = [
+const CONTAINER_IDENTITY_COLUMNS = [
   'id',
   'container_identity_key',
   'container_id',
@@ -378,6 +393,9 @@ const UPDATE_OPERATION_COLUMNS = [
   'old_container_id',
   'old_name',
   'temp_name',
+] as const;
+
+const OPERATION_DISPATCH_COLUMNS = [
   'status',
   'phase',
   'kind',
@@ -386,7 +404,11 @@ const UPDATE_OPERATION_COLUMNS = [
   'queue_total',
   'trigger_name',
   'agent',
+  'agent_operation_id',
   'watcher',
+] as const;
+
+const OPERATION_RESULT_COLUMNS = [
   'from_version',
   'to_version',
   'target_image',
@@ -397,6 +419,9 @@ const UPDATE_OPERATION_COLUMNS = [
   'blocking_operation_id',
   'cancel_requested',
   'old_container_was_running',
+] as const;
+
+const OPERATION_RECOVERY_COLUMNS = [
   'old_container_stopped',
   'replacement_never_started',
   'helper_lifecycle_owner',
@@ -407,6 +432,14 @@ const UPDATE_OPERATION_COLUMNS = [
   'recovered_at',
   'container_snapshot',
   'portainer_recovery',
+  'rollback_recovery',
+] as const;
+
+const UPDATE_OPERATION_COLUMNS = [
+  ...CONTAINER_IDENTITY_COLUMNS,
+  ...OPERATION_DISPATCH_COLUMNS,
+  ...OPERATION_RESULT_COLUMNS,
+  ...OPERATION_RECOVERY_COLUMNS,
 ] as const;
 
 type UpdateOperationColumn = (typeof UPDATE_OPERATION_COLUMNS)[number];
@@ -543,6 +576,7 @@ function operationToRow(op: UpdateOperation): UpdateOperationRow {
     queue_total: withBatch.queueTotal ?? null,
     trigger_name: op.triggerName ?? null,
     agent: op.agent ?? null,
+    agent_operation_id: op.agentOperationId ?? null,
     watcher: op.watcher ?? null,
     from_version: op.fromVersion ?? null,
     to_version: op.toVersion ?? null,
@@ -564,6 +598,7 @@ function operationToRow(op: UpdateOperation): UpdateOperationRow {
     recovered_at: op.recoveredAt ?? null,
     container_snapshot: toStoredContainerSnapshot(op.container),
     portainer_recovery: toStoredJson(op.portainerRecovery),
+    rollback_recovery: toStoredJson(op.rollbackRecovery),
   };
 }
 
@@ -586,6 +621,7 @@ function rowToOperation(row: Row): UpdateOperation {
     queueTotal: optionalNumber(typedRow.queue_total),
     triggerName: optionalString(typedRow.trigger_name),
     agent: optionalString(typedRow.agent),
+    agentOperationId: optionalString(typedRow.agent_operation_id),
     watcher: optionalString(typedRow.watcher),
     fromVersion: optionalString(typedRow.from_version),
     toVersion: optionalString(typedRow.to_version),
@@ -608,6 +644,7 @@ function rowToOperation(row: Row): UpdateOperation {
     recoveredAt: optionalString(typedRow.recovered_at),
     container: fromStoredJson<Container>(typedRow.container_snapshot),
     portainerRecovery: fromStoredJson<unknown>(typedRow.portainer_recovery),
+    rollbackRecovery: fromStoredJson<RollbackRecovery>(typedRow.rollback_recovery),
   };
   return raw as unknown as UpdateOperation;
 }
@@ -789,6 +826,10 @@ export function releaseRecreation(operationId: string): void {
 }
 
 function isStaleActiveOperation(operation: UpdateOperation, nowMs = Date.now()): boolean {
+  // A controller can only settle a native rollback after its agent reconnects.
+  if (operation.agent && operation.rollbackRecovery) {
+    return false;
+  }
   // Expiring a queued row the dispatcher holds would record a result, and the dispatcher
   // would then run it anyway.
   if (operation.status === 'queued' && heldRecreations.has(operation.id)) {
@@ -968,6 +1009,7 @@ function expireActiveOperationWithMessage(
 
   return markOperationTerminal(existing.id, {
     status: 'expired',
+    agentOperationId: existing.agentOperationId,
     lastError: existing.lastError ? `${existing.lastError}; ${message}` : message,
   });
 }
@@ -995,7 +1037,10 @@ function getFreshActiveOperation(
   if (!isActiveUpdateOperation(operation)) {
     return undefined;
   }
-  if (!isStaleActiveOperation(operation, nowMs)) {
+  if (
+    (agentOperations && isAgentDockerRecoveryCandidate(operation)) ||
+    !isStaleActiveOperation(operation, nowMs)
+  ) {
     return operation;
   }
   expireStaleActiveOperation(operation);
@@ -1071,6 +1116,43 @@ function maybePruneOperationsForRetention(): void {
   }
 }
 
+const PRE_DOCKER_RECOVERY_PHASES = new Set(['pulling', 'scanning', 'sbom-generating']);
+
+function isAgentDockerRecoveryCandidate(operation: ActiveUpdateOperation): boolean {
+  if (operation.status !== 'in-progress' || operation.kind === 'self-update') {
+    return false;
+  }
+  if (operation.kind === 'rollback' && operation.rollbackRecovery === undefined) {
+    return false;
+  }
+  if (PRE_DOCKER_RECOVERY_PHASES.has(operation.phase)) {
+    return false;
+  }
+  return operation.phase !== 'prepare' || Boolean(operation.oldName && operation.tempName);
+}
+
+function reconcileAgentOperationsOnStartup(database: Database): void {
+  for (const status of ACTIVE_STATUSES) {
+    for (const operation of selectOperationsByStatus(database, status) as ActiveUpdateOperation[]) {
+      if (isAgentDockerRecoveryCandidate(operation)) {
+        refreshInProgressOperationForStartupRecovery(
+          database,
+          operation as InProgressUpdateOperation,
+        );
+        continue;
+      }
+      const unsupported = operation.kind === 'self-update' || operation.kind === 'rollback';
+      markOperationTerminal(operation.id, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: unsupported
+          ? 'The agent restarted during this operation. Its outcome could not be confirmed.'
+          : 'The agent restarted before the update started. No containers were changed.',
+      });
+    }
+  }
+}
+
 function isResumableActiveOperationOnStartup(operation: ActiveUpdateOperation): boolean {
   if (operation.kind === 'self-update') {
     return false;
@@ -1131,6 +1213,9 @@ function reconcileStaleActiveOperationsOnStartup(): number {
   // ActiveUpdateOperation (queued or in-progress).
   for (const operationRow of operations) {
     const operation = operationRow as ActiveUpdateOperation;
+    if (operation.agentOperationId) {
+      continue;
+    }
     // A fresh self-update in-progress op (past the pull phase) is still being
     // finalized by the helper container; skip it so the new process does not
     // expire the operation before the helper POSTs to /internal/self-update/finalize.
@@ -1212,8 +1297,9 @@ function rehydrateActiveBatchMembership(): void {
  * collection used to run on `addCollection`.
  * @param database
  */
-export function createCollections(database: Database): void {
+export function createCollections(database: Database, options: { agent?: boolean } = {}): void {
   db = database;
+  agentOperations = options.agent === true;
   updateOperationMutationsSincePrune = 0;
   batchMemberRegistry.clear();
   incompleteRehydratedBatchIds.clear();
@@ -1221,9 +1307,15 @@ export function createCollections(database: Database): void {
   // initialization has registered subscribers. That is acceptable because the
   // UI reloads state over HTTP on connect instead of depending on replay of
   // startup reconciliation events.
-  reconcileStaleActiveOperationsOnStartup();
-  tryPruneOperationsForRetention();
-  rehydrateActiveBatchMembership();
+  if (agentOperations) {
+    rehydrateActiveBatchMembership();
+    reconcileAgentOperationsOnStartup(database);
+    tryPruneOperationsForRetention();
+  } else {
+    reconcileStaleActiveOperationsOnStartup();
+    tryPruneOperationsForRetention();
+    rehydrateActiveBatchMembership();
+  }
   updateOperationMutationsSincePrune = 0;
 }
 
@@ -1336,6 +1428,7 @@ export function getFreshSelfUpdateOperationById(id: string): UpdateOperation | u
 function persistOperationPatch(
   id: string,
   patch: PersistedUpdateOperationPatch = {},
+  preserveUpdatedAt = false,
 ): UpdateOperation | undefined {
   // Stryker disable ConditionalExpression,BlockStatement: unreachable, see the c8 note below
   // c8 ignore next 3 -- callers only reach here after getOperationById confirmed db is set.
@@ -1353,7 +1446,7 @@ function persistOperationPatch(
     ...existing,
     ...patch,
     id: existing.id,
-    updatedAt: new Date().toISOString(),
+    updatedAt: preserveUpdatedAt ? existing.updatedAt : new Date().toISOString(),
   } as UpdateOperation;
   if (Object.hasOwn(patch, 'portainerRecovery') && patch.portainerRecovery === undefined) {
     delete (updated as unknown as Record<string, unknown>).portainerRecovery;
@@ -1543,15 +1636,49 @@ function emitBatchCompletion(
   });
 }
 
+function completeBatchIfFinished(batchId: string, completedAt: string): void {
+  // Stryker disable ArrayDeclaration: unreachable, see the c8 note below
+  // c8 ignore next: db is always set when a persisted batch ID is available
+  /* c8 ignore next */
+  const remainingActive = db
+    ? db
+        .prepare(UPDATE_OPERATION_SELECT_BY_BATCH_SQL)
+        .all(batchId)
+        .map(rowToOperation)
+        .filter((operation) => isActiveOperationStatus(operation.status))
+    : [];
+  // Stryker restore ArrayDeclaration
+
+  if (remainingActive.length !== 0) {
+    return;
+  }
+  // Use the in-memory registry to reconstruct full batch membership.
+  const memberIds = batchMemberRegistry.get(batchId);
+  if (!memberIds) {
+    return;
+  }
+  batchMemberRegistry.delete(batchId);
+  const incomplete = incompleteRehydratedBatchIds.delete(batchId);
+  if (!incomplete) {
+    emitBatchCompletion(batchId, memberIds, completedAt);
+  }
+}
+
 export function markOperationTerminal(
   id: string,
   patch: TerminalUpdateOperationPatch,
+  confirmAgentResult = false,
 ): UpdateOperation | undefined {
   const existing = getOperationById(id);
   if (!existing) {
     return undefined;
   }
-  if (!isActiveOperationStatus(existing.status)) {
+  const correctingMirror =
+    confirmAgentResult &&
+    existing.status === 'expired' &&
+    Boolean(existing.agentOperationId) &&
+    !existing.cancelRequested;
+  if (!isActiveOperationStatus(existing.status) && !correctingMirror) {
     return existing;
   }
 
@@ -1564,48 +1691,26 @@ export function markOperationTerminal(
       : new Date().toISOString();
 
   const updated = persistOperationPatch(id, {
+    agentOperationId: undefined,
     ...patch,
     portainerRecovery: undefined,
     phase: resolveTerminalContainerUpdateOperationPhase(patch.status, patch.phase),
     completedAt,
   });
 
+  // A history correction publishes the row change only. Any notification or
+  // batch outcome sent at the earlier end belongs to that original transition.
+  if (correctingMirror) {
+    return updated;
+  }
+
   if (updated) {
     emitTerminalLifecycleEvent(updated, preBatchId);
     auditBuildRecreateResult(updated);
   }
 
-  // After writing terminal state, check if this was the last active operation in the batch.
   if (preBatchId) {
-    // Check remaining active ops in batch (active ops still have batchId set).
-    // Stryker disable ArrayDeclaration: unreachable, see the c8 note below
-    // c8 ignore next: db is always set when preBatchId is truthy
-    /* c8 ignore next */
-    const remainingActive = db
-      ? db
-          .prepare(UPDATE_OPERATION_SELECT_BY_BATCH_SQL)
-          .all(preBatchId)
-          .map(rowToOperation)
-          .filter((operation) => isActiveOperationStatus(operation.status))
-      : [];
-    // Stryker restore ArrayDeclaration
-
-    if (remainingActive.length === 0) {
-      // All operations in this batch have reached a terminal state.
-      // Use the in-memory registry to reconstruct full batch membership.
-      const memberIds = batchMemberRegistry.get(preBatchId);
-      // A registered batch always holds at least the operation that registered it.
-      if (memberIds) {
-        batchMemberRegistry.delete(preBatchId);
-        const incomplete = incompleteRehydratedBatchIds.delete(preBatchId);
-
-        if (incomplete) {
-          return updated;
-        }
-
-        emitBatchCompletion(preBatchId, memberIds, completedAt);
-      }
-    }
+    completeBatchIfFinished(preBatchId, completedAt);
   }
 
   return updated;
@@ -1785,17 +1890,66 @@ export function getActiveOperationByContainerId(
   return operations.at(0);
 }
 
-export function listActiveOperations(): ActiveUpdateOperation[] {
+export function listActiveOperations({ startup = false } = {}): ActiveUpdateOperation[] {
   if (!db) {
     return [];
   }
   const database = db;
 
   const nowMs = Date.now();
-  return ACTIVE_STATUSES.flatMap((status) => selectOperationsByStatus(database, status))
-    .map((operation) => getFreshActiveOperation(operation, nowMs))
+  return ACTIVE_STATUSES.flatMap(
+    (status) => selectOperationsByStatus(database, status) as ActiveUpdateOperation[],
+  )
+    .map((operation) =>
+      startup && operation.agentOperationId ? operation : getFreshActiveOperation(operation, nowMs),
+    )
     .filter((item): item is ActiveUpdateOperation => Boolean(item))
     .sort((a, b) => getOperationTimestamp(b) - getOperationTimestamp(a));
+}
+
+/** Record uncertainty without postponing the operation's expiry or changing its outcome. */
+export function noteUnconfirmedAgentOperation(id: string, reason: string): void {
+  const operation = getOperationById(id);
+  if (!operation || operation.cancelRequested) {
+    return;
+  }
+  if (isActiveOperationStatus(operation.status)) {
+    if (operation.lastError !== reason) {
+      persistOperationPatch(id, { lastError: reason }, true);
+    }
+  } else if (
+    operation.status === 'expired' &&
+    operation.agentOperationId &&
+    !operation.lastError?.includes(reason)
+  ) {
+    const lastError = operation.lastError ? `${operation.lastError}; ${reason}` : reason;
+    persistOperationPatch(id, { lastError }, true);
+  }
+}
+
+/** Add a cleanup warning without changing the result or emitting another terminal event. */
+export function noteCommittedImageCleanupFailure(id: string, reason: string): void {
+  const operation = getOperationById(id);
+  if (operation?.status === 'succeeded') {
+    const warning = `cleanup_image_failed: ${reason}`;
+    const lastError = [operation.lastError, warning].filter(Boolean).join('; ');
+    persistOperationPatch(id, { lastError }, true);
+  }
+}
+
+/** List handed-off mirrors and legacy in-progress rows without sweeping their TTL. */
+export function listAgentOperations(agent: string): UpdateOperation[] {
+  if (!db) {
+    return [];
+  }
+  return db
+    .prepare(`SELECT ${UPDATE_OPERATION_COLUMNS.join(', ')} FROM update_operations
+      WHERE (agent = ? OR agent IS NULL)
+      AND (status = 'in-progress' OR (status IN ('queued', 'expired') AND agent_operation_id IS NOT NULL))
+      AND cancel_requested = 0`)
+    .all(agent)
+    .map(rowToOperation)
+    .filter((operation) => (operation.agent ?? operation.container?.agent) === agent);
 }
 
 /** Every operation for a container's durable identity key, newest first. */
@@ -2004,12 +2158,25 @@ export function isOperationCancelRequested(id: string | undefined): boolean {
  * used by the finalize endpoint and must never be exposed.
  */
 export function toApiUpdateOperation<
-  T extends { container?: unknown; finalizeSecretHash?: unknown; portainerRecovery?: unknown },
->(op: T): Omit<T, 'container' | 'finalizeSecretHash' | 'portainerRecovery'> {
+  T extends {
+    container?: unknown;
+    finalizeSecretHash?: unknown;
+    portainerRecovery?: unknown;
+    rollbackRecovery?: unknown;
+    agentOperationId?: unknown;
+  },
+>(
+  op: T,
+): Omit<
+  T,
+  'container' | 'finalizeSecretHash' | 'portainerRecovery' | 'agentOperationId' | 'rollbackRecovery'
+> {
   const {
     container: _container,
     finalizeSecretHash: _finalizeSecretHash,
     portainerRecovery: _portainerRecovery,
+    rollbackRecovery: _rollbackRecovery,
+    agentOperationId: _agentOperationId,
     ...rest
   } = op;
   return rest;

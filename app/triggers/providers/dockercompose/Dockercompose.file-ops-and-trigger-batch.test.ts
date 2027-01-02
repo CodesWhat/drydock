@@ -172,20 +172,24 @@ describe('Dockercompose Trigger', () => {
     expect(mockLog.error).toHaveBeenCalledWith(expect.stringContaining('write failed'));
   });
 
-  test('writeComposeFile should propagate and leave the compose file untouched when the temp file write fails', async () => {
+  test('writeComposeFile cleans up the staged file and preserves the original write error', async () => {
     const composeFilePath = '/opt/drydock/test/compose.yml';
     const temporaryWriteError = new Error('temp write failed');
     // First fs.writeFile call is the lock file (wx flag); it must succeed so
     // the failure below is attributed to the temp-file write, not the lock.
     fs.writeFile.mockResolvedValueOnce(undefined).mockRejectedValueOnce(temporaryWriteError);
 
-    await expect(trigger.writeComposeFile(composeFilePath, 'data')).rejects.toThrow(
-      'temp write failed',
+    fs.unlink.mockRejectedValueOnce(new Error('cleanup failed'));
+
+    await expect(trigger.writeComposeFile(composeFilePath, 'data')).rejects.toBe(
+      temporaryWriteError,
     );
 
     // The rejected write must be the temp file, not a direct write to the
     // final compose path that happened to fail before the rename.
-    expect(fs.writeFile.mock.calls[1]![0]).not.toBe(composeFilePath);
+    const [temporaryPath] = fs.writeFile.mock.calls[1]!;
+    expect(temporaryPath).toEqual(expect.stringContaining('/.compose.yml.tmp-'));
+    expect(fs.unlink).toHaveBeenCalledWith(temporaryPath);
     expect(fs.rename).not.toHaveBeenCalled();
     expect(mockLog.error).toHaveBeenCalledWith(expect.stringContaining('temp write failed'));
   });
@@ -504,6 +508,7 @@ describe('Dockercompose Trigger', () => {
   test('restoreComposeFileMutations should keep restoring the remaining files when one restore write fails', async () => {
     const baseFile = '/opt/drydock/test/compose.yml';
     const overrideFile = '/opt/drydock/test/compose.override.yml';
+    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from('updated'));
     // Restore runs newest first, so the override file is attempted before the base file.
     const writeSpy = vi
       .spyOn(trigger, 'writeComposeFile')
@@ -512,8 +517,8 @@ describe('Dockercompose Trigger', () => {
 
     await expect(
       trigger.restoreComposeFileMutations([
-        { filePath: baseFile, originalText: 'base-original' },
-        { filePath: overrideFile, originalText: 'override-original' },
+        { filePath: baseFile, originalText: 'base-original', updatedText: 'updated' },
+        { filePath: overrideFile, originalText: 'override-original', updatedText: 'updated' },
       ]),
     ).rejects.toThrow(
       `Failed to restore compose file mutations (${overrideFile}: EACCES: permission denied)`,
@@ -1035,6 +1040,35 @@ describe('Dockercompose Trigger', () => {
     expect(processComposeFileSpy).toHaveBeenCalledTimes(2);
     expect(processComposeFileSpy).toHaveBeenCalledWith('/opt/drydock/test/a.yml', [container1]);
     expect(processComposeFileSpy).toHaveBeenCalledWith('/opt/drydock/test/b.yml', [container2]);
+  });
+
+  test('triggerBatch can wait for other Compose groups after one group fails', async () => {
+    trigger.configuration.file = undefined;
+    fs.access.mockResolvedValue(undefined);
+    const containers = [
+      { name: 'local', image: { isLocalImage: true } },
+      { name: 'app1', watcher: 'local', labels: { 'dd.compose.file': '/opt/drydock/test/a.yml' } },
+      { name: 'app2', watcher: 'local', labels: { 'dd.compose.file': '/opt/drydock/test/b.yml' } },
+    ];
+    const sibling = Promise.withResolvers<boolean>();
+    vi.spyOn(trigger, 'processComposeFile').mockImplementation(async (file) => {
+      if (file === '/opt/drydock/test/a.yml') {
+        throw new Error('Compose update failed');
+      }
+      return sibling.promise;
+    });
+    const batch = trigger.triggerBatch(containers, undefined, true);
+    const rejected = vi.fn();
+    const result = batch.catch(rejected);
+
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(rejected).not.toHaveBeenCalled();
+    } finally {
+      sibling.resolve(true);
+      await result;
+    }
+    expect(rejected).toHaveBeenCalledWith(new Error('Compose update failed'));
   });
 
   test('triggerBatch should group multiple containers under the same compose file', async () => {

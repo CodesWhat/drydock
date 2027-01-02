@@ -3,7 +3,7 @@ import { emitMaturityGateCleared } from '../event/index.js';
 import log from '../log/index.js';
 import type { Container } from '../model/container.js';
 import { hasRawUpdate } from '../model/container.js';
-import { resolveMaturityClock, resolveMaturityMinAgeDays } from '../model/maturity-policy.js';
+import { resolveCandidateMaturityAge, resolveMaturityClock } from '../model/maturity-policy.js';
 import { clearMaturityGatePendingSince } from '../store/container.js';
 import { getErrorMessage } from '../util/error.js';
 
@@ -42,7 +42,7 @@ export async function maybeEmitMaturityGateCleared(container: Container): Promis
 
   const pendingSince = container.maturityGatePendingSince;
   const clock = resolveMaturityClock(container);
-  const minAgeDays = resolveMaturityMinAgeDays(container.updatePolicy?.maturityMinAgeDays);
+  const { minAgeDays } = resolveCandidateMaturityAge(container);
 
   if (!clearMaturityGatePendingSince(container.id)) {
     return false;

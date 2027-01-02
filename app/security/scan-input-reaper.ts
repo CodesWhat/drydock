@@ -2,8 +2,7 @@ import { getSecurityConfiguration } from '../configuration/index.js';
 import log from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import { getErrorMessage } from '../util/error.js';
-import { resolveProviderExecution } from './backend-resolution.js';
-import { getDefaultScannerRuntime } from './scanner-runtime.js';
+import { configuredWorkerProviders, getDefaultScannerRuntime } from './scanner-runtime.js';
 
 const logReaper = log.child({ component: 'security.scan-input-reaper' });
 
@@ -44,13 +43,7 @@ export async function reapStaleScanInputs({
 } = {}): Promise<void> {
   try {
     const configuration = getSecurityConfiguration();
-    const usesWorker =
-      (['trivy', 'grype', 'syft'] as const).some(
-        (provider) => resolveProviderExecution(provider, configuration) === 'worker',
-      ) ||
-      (configuration.signature?.verify === true &&
-        resolveProviderExecution('cosign', configuration) === 'worker');
-    if (!configuration.enabled || !usesWorker) {
+    if (!configuration.enabled || configuredWorkerProviders(configuration).length === 0) {
       return;
     }
     const runtime = getDefaultScannerRuntime();

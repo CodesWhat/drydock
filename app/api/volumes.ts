@@ -20,7 +20,7 @@ import { assertControllerOnDaemon, type HelperDockerApi } from '../volumes/helpe
 import { normalizeVolumePath } from '../volumes/path.js';
 import { assertUploadFilename } from '../volumes/tar.js';
 import { recordAuditEvent } from './audit-events.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
   isIdentityAwareRateLimitKeyingEnabled,
@@ -352,6 +352,7 @@ export function init() {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: sendRateLimitResponse,
       message: `Volume browser rate limit exceeded. Max ${max} per 60 seconds.`,
       ...identityAwareRateLimitOptions,
     });

@@ -102,11 +102,25 @@ export function findReadyForDelivery(
   if (!db) {
     return [];
   }
+  // Use insertion order even when several transitions share a timestamp. The
+  // oldest pending transition blocks its stream while in flight or backing off.
   return db
     .prepare(
       `SELECT * FROM notification_outbox
        WHERE status = 'pending' AND next_attempt_at <= ?
-       ORDER BY next_attempt_at ASC`,
+         AND (
+           event_name <> 'container-resource-threshold'
+           OR rowid IN (
+             SELECT MIN(rowid) FROM notification_outbox
+             WHERE status = 'pending' AND event_name = 'container-resource-threshold'
+               AND json_valid(payload)
+             GROUP BY trigger_id, container_id,
+               json_extract(payload, '$.container.watcher'),
+               json_extract(payload, '$.container.agent'),
+               json_extract(payload, '$.container.notificationEvent.metric')
+           )
+         )
+       ORDER BY next_attempt_at ASC, rowid ASC`,
     )
     .all(nowIso)
     .map(rowToEntry);

@@ -509,37 +509,89 @@ describe('Trigger Router', () => {
       });
     });
 
-    test('should honor caller-supplied operationId in body (#289)', async () => {
-      const mockTrigger = {
-        type: 'docker',
-        name: 'update',
-        trigger: vi.fn().mockResolvedValue(undefined),
-        getId: () => 'docker.update',
-      };
-      registry.getState.mockReturnValue({
-        trigger: { 'docker.update': mockTrigger },
-      });
-      mockGetContainer.mockReturnValue({
-        id: 'c1',
-        name: 'nginx',
-        image: { name: 'nginx' },
-        updateAvailable: true,
-      });
-      const spy = vi.spyOn(requestUpdate, 'requestContainerUpdate');
+    test.each([runTrigger, runTriggerFromController])(
+      'honors a new caller-supplied operationId in %p',
+      async (run) => {
+        const mockTrigger = {
+          type: 'docker',
+          name: 'update',
+          trigger: vi.fn().mockResolvedValue(undefined),
+          getId: () => 'docker.update',
+        };
+        registry.getState.mockReturnValue({
+          trigger: { 'docker.update': mockTrigger },
+        });
+        mockGetContainer.mockReturnValue({
+          id: 'c1',
+          name: 'nginx',
+          image: { name: 'nginx' },
+          updateAvailable: true,
+        });
+        const spy = vi.spyOn(requestUpdate, 'requestContainerUpdate');
 
-      const req = {
-        params: { type: 'docker', name: 'update' },
-        body: { id: 'c1', operationId: 'caller-op-uuid' },
-      };
-      const res = createMockResponse();
+        const req = {
+          params: { type: 'docker', name: 'update' },
+          body: { id: 'c1', operationId: 'caller-op-uuid' },
+        };
+        const res = createMockResponse();
 
-      await runTrigger(req, res);
-      spy.mockRestore();
+        await run(req, res);
+        spy.mockRestore();
 
-      expect(res.status).toHaveBeenCalledWith(202);
-      // Response operationId should match what was provided
-      expect(res.json).toHaveBeenCalledWith({ operationId: 'caller-op-uuid' });
-    });
+        expect(res.status).toHaveBeenCalledWith(202);
+        // Response operationId should match what was provided
+        expect(res.json).toHaveBeenCalledWith({ operationId: 'caller-op-uuid' });
+      },
+    );
+
+    test.each([
+      ['docker', 'in-progress'],
+      ['dockercompose', 'succeeded'],
+    ])(
+      'returns a stored %s agent operation in state %s without looking up inventory',
+      async (type, status) => {
+        const trigger = { type, name: 'update', trigger: vi.fn() };
+        registry.getState.mockReturnValue({ trigger: { [`${type}.update`]: trigger } });
+        const lookup = vi.spyOn(updateOperationStore, 'getOperationById').mockReturnValue({
+          id: 'retained-update',
+          containerId: 'original-id',
+          containerName: 'web',
+          status,
+        } as never);
+        try {
+          const res = createMockResponse();
+          await runTriggerFromController(
+            {
+              params: { type, name: 'update' },
+              body: { id: 'original-id', operationId: 'retained-update' },
+            },
+            res,
+          );
+          expect(res.status).toHaveBeenCalledWith(202);
+          expect(res.json).toHaveBeenCalledWith({
+            operationId: 'retained-update',
+            containerId: 'original-id',
+            containerName: 'web',
+            status,
+          });
+          expect(mockGetContainer).not.toHaveBeenCalled();
+          expect(trigger.trigger).not.toHaveBeenCalled();
+
+          const conflicting = createMockResponse();
+          await runTriggerFromController(
+            {
+              params: { type, name: 'update' },
+              body: { id: 'other-id', operationId: 'retained-update' },
+            },
+            conflicting,
+          );
+          expect(conflicting.status).toHaveBeenCalledWith(409);
+          expect(trigger.trigger).not.toHaveBeenCalled();
+        } finally {
+          lookup.mockRestore();
+        }
+      },
+    );
 
     test('should reject a caller-supplied operationId that already exists with 409', async () => {
       const mockTrigger = {

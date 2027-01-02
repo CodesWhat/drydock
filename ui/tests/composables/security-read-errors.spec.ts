@@ -68,7 +68,10 @@ describe.each(['fr', 'ar'] as const)('security read consumers in %s', (locale) =
   });
 
   it('preserves image selection and SBOM format through failure and explicit recovery', async () => {
-    const state = useSbomDetail({ containerIdsByImage: ref({ nginx: ['container-1'] }) });
+    const state = useSbomDetail({
+      sbomEnabled: ref(true),
+      containerIdsByImage: ref({ nginx: ['container-1'] }),
+    });
     state.selectedSbomFormat.value = 'cyclonedx-json';
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(null, { status: 502, statusText: 'Upstream unavailable' }),
@@ -103,6 +106,7 @@ describe.each(['fr', 'ar'] as const)('security read consumers in %s', (locale) =
       defineComponent({
         setup() {
           state = useContainerSecurity({
+            sbomEnabled: ref(true),
             selectedContainerId,
             selectedContainerMeta: ref(undefined),
           });

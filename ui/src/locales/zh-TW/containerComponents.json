@@ -411,6 +411,15 @@
       "imageAge": "映像檔存在時間",
       "revealFailed": "無法顯示值"
     },
+    "savedSearches": {
+      "title": "已儲存的搜尋",
+      "name": "搜尋名稱",
+      "empty": "尚無已儲存的搜尋。",
+      "addFilters": "輸入搜尋詞或新增篩選條件後即可儲存。",
+      "invalid": "請輸入不超過 80 個字元的名稱。",
+      "duplicate": "已有使用此名稱的搜尋。",
+      "delete": "刪除已儲存的搜尋：{name}"
+    },
     "listContent": {
       "loadingContainers": "正在載入容器……",
       "fleetUpdateProgress": "容器更新：{done} / {total}",

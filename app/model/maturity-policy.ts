@@ -1,3 +1,10 @@
+import {
+  ddUpdatePolicyMaturityMinAgeDaysMajor,
+  ddUpdatePolicyMaturityMinAgeDaysMinor,
+  ddUpdatePolicyMaturityMinAgeDaysPatch,
+} from '../watchers/providers/docker/label.js';
+import type { Container, ContainerUpdateKind, ContainerUpdatePolicySource } from './container.js';
+
 export const DEFAULT_MATURITY_MIN_AGE_DAYS = 7;
 export const MATURITY_MIN_AGE_DAYS_MIN = 1;
 export const MATURITY_MIN_AGE_DAYS_MAX = 365;
@@ -60,6 +67,80 @@ export function resolveMaturityMinAgeDays(
   return parseMaturityMinAgeDays(value) ?? normalizedFallback;
 }
 
+export function getMaturityLabelAges(labels?: Container['labels']) {
+  return {
+    patch: parseMaturityMinAgeDays(labels?.[ddUpdatePolicyMaturityMinAgeDaysPatch]),
+    minor: parseMaturityMinAgeDays(labels?.[ddUpdatePolicyMaturityMinAgeDaysMinor]),
+    major: parseMaturityMinAgeDays(labels?.[ddUpdatePolicyMaturityMinAgeDaysMajor]),
+  };
+}
+
+type MaturityAgeSubject = Partial<
+  Pick<
+    Container,
+    | 'labels'
+    | 'updateKind'
+    | 'updatePolicy'
+    | 'updatePolicySources'
+    | 'updatePolicyDeclarative'
+    | 'updatePolicyOverrides'
+  >
+>;
+
+function hasMaturityAgeOverride(container: MaturityAgeSubject): boolean {
+  const source = container.updatePolicySources?.maturityMinAgeDays;
+  if (source !== undefined) {
+    return source === 'override';
+  }
+  if (container.updatePolicyOverrides !== undefined) {
+    return container.updatePolicyOverrides.maturityMinAgeDays !== undefined;
+  }
+  // A flat policy from before declarative layers is treated as an override by the store.
+  return (
+    container.updatePolicyDeclarative === undefined &&
+    container.updatePolicy?.maturityMinAgeDays !== undefined
+  );
+}
+
+function getVersionedTagAge(
+  container: MaturityAgeSubject,
+  candidateKind: ContainerUpdateKind | undefined,
+): number | undefined {
+  const ages = getMaturityLabelAges(container.labels);
+  if (Object.values(ages).every((age) => age === undefined)) {
+    return undefined;
+  }
+  const kind = candidateKind ?? container.updateKind;
+  if (kind?.kind !== 'tag') {
+    return undefined;
+  }
+  switch (kind.semverDiff) {
+    case 'patch':
+    case 'minor':
+    case 'major':
+      return ages[kind.semverDiff];
+    default:
+      return undefined;
+  }
+}
+
+export function resolveCandidateMaturityAge(
+  container: MaturityAgeSubject,
+  options: { fallbackDays?: number; candidateKind?: ContainerUpdateKind } = {},
+): { minAgeDays: number; source: ContainerUpdatePolicySource | undefined } {
+  const { updatePolicy, updatePolicySources } = container;
+  const versionedDays = hasMaturityAgeOverride(container)
+    ? undefined
+    : getVersionedTagAge(container, options.candidateKind);
+  if (versionedDays !== undefined) {
+    return { minAgeDays: versionedDays, source: 'label' };
+  }
+  return {
+    minAgeDays: resolveMaturityMinAgeDays(updatePolicy?.maturityMinAgeDays, options.fallbackDays),
+    source: updatePolicySources?.maturityMinAgeDays ?? updatePolicySources?.maturityMode,
+  };
+}
+
 export function daysToMs(days: number): number {
   return days * MS_PER_DAY;
 }
@@ -70,7 +151,7 @@ export function maturityMinAgeDaysToMilliseconds(days: number): number {
 
 type MaturityClockSource = 'publishedAt' | 'detectedAt';
 
-interface MaturityPolicyContainer {
+interface MaturityPolicyContainer extends MaturityAgeSubject {
   updateDetectedAt?: string;
   firstSeenAt?: string;
   result?: {
@@ -78,12 +159,6 @@ interface MaturityPolicyContainer {
     publishedAtTrusted?: boolean;
     releaseMaturity?: { earlierReleases: number };
     channelMaturity?: { successors: number };
-  };
-  updatePolicy?: {
-    maturityMode?: MaturityMode;
-    maturityMinAgeDays?: number;
-    maturitySkipReleases?: number;
-    maturityReleaseFallbackDays?: number;
   };
 }
 
@@ -181,6 +256,22 @@ export function getUpdateAgeMs(
   return startMs === undefined ? undefined : Math.max(0, nowMs - startMs);
 }
 
+export function isMaturityAgeGatePending(
+  container: MaturityPolicyContainer,
+  nowMs: number = Date.now(),
+  candidateKind?: ContainerUpdateKind,
+): boolean {
+  if (container.updatePolicy?.maturityMode !== MATURITY_MODE_MATURE_VALUE) {
+    return false;
+  }
+  const maturityStartMs = getMaturityStartMs(container, nowMs);
+  if (maturityStartMs === undefined) {
+    return true;
+  }
+  const { minAgeDays } = resolveCandidateMaturityAge(container, { candidateKind });
+  return nowMs - maturityStartMs < maturityMinAgeDaysToMilliseconds(minAgeDays);
+}
+
 /**
  * Whether an update is currently withheld by an active maturity gate, i.e.
  * `updatePolicy.maturityMode === 'mature'` and the resolved clock has not yet
@@ -194,21 +285,12 @@ export function getUpdateAgeMs(
 export function isMaturityGatePending(
   container: MaturityPolicyContainer,
   nowMs: number = Date.now(),
+  candidateKind?: ContainerUpdateKind,
 ): boolean {
-  if (container.updatePolicy?.maturityMode !== MATURITY_MODE_MATURE_VALUE) {
-    return false;
-  }
-  const maturityStartMs = getMaturityStartMs(container, nowMs);
-  if (maturityStartMs === undefined) {
-    return true;
-  }
-  // Stryker disable next-line OptionalChaining: the `maturityMode` check at the top returned unless `updatePolicy` exists.
-  const maturityMinAgeDays = resolveMaturityMinAgeDays(container.updatePolicy?.maturityMinAgeDays);
-  const ageMs = nowMs - maturityStartMs;
-  if (ageMs < maturityMinAgeDaysToMilliseconds(maturityMinAgeDays)) {
-    return true;
-  }
-  return isReleaseMaturityGatePending(container, nowMs);
+  return (
+    isMaturityAgeGatePending(container, nowMs, candidateKind) ||
+    isReleaseMaturityGatePending(container, nowMs)
+  );
 }
 
 export function isReleaseMaturityGatePending(

@@ -8,6 +8,87 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.10.0-rc.3] - 2027-01-02
+
+> [!WARNING]
+> **Stop Drydock and back up the complete store directory before upgrading, including from RC1 or RC2.** RC3 adds migrations 29 and 30 for update and rollback recovery. Earlier candidates and v1.9 cannot open the upgraded database. Restore the backup to go back.
+
+### Added
+
+- Save a Containers search with its filters and reuse it across tabs in the same browser ([#1502](https://github.com/CodesWhat/drydock/discussions/1502)).
+- Set different minimum ages for patch, minor and major tag updates with `dd.updatePolicy.maturityMinAgeDaysPatch`, `dd.updatePolicy.maturityMinAgeDaysMinor` and `dd.updatePolicy.maturityMinAgeDaysMajor`. With separate update types enabled, a patch can become eligible while a major update is still waiting.
+- Set `dd.alert.cpu` or `dd.alert.memory` on containers monitored by the controller. Enable the container resource threshold rule to get alerts and recoveries.
+- Send custom headers to ntfy with `DD_NOTIFICATION_NTFY_{name}_AUTH_HEADERS`.
+- Set `DD_LOG_TIMESTAMPS=false` when your log collector adds timestamps. The viewer and API still show the original times.
+- Set `DD_SERVER_UI_INSTANCENAME` to distinguish Drydock installations in browser tabs. The name is visible on the sign-in page.
+- Drydock recognizes public images on `docker.gitea.com` without configuration. An explicit registry for that host takes precedence.
+- Set `DD_NOTIFICATION_TELEGRAM_{trigger_name}_DISABLELINKPREVIEW=true` to keep links in Telegram messages without generating preview cards.
+- Set `dd.tag.stops=major` to upgrade one major version at a time without maintaining a list of stops ([#1496](https://github.com/CodesWhat/drydock/issues/1496)).
+
+### Changed
+
+- Digest update notifications show the installed and available software versions when both images supply distinct version labels. Custom message templates keep their existing format.
+- The changelog opens on the latest release line. Older versions have their own pages, and existing links still open the matching entry with JavaScript enabled.
+- Docker Compose updates wait for a new container with a healthcheck to become healthy. If it doesn't, the old container and the Compose file change are restored. The wait is the rollback window, 5 minutes by default and at least 120 seconds.
+
+### Fixed
+
+- Compose rollback keeps unrelated edits made during a health check and reports a conflict if you changed the same image. Cleanup after a backup restore now times out if Docker stops responding.
+- Changing only the maturity mode keeps inherited age rules. Updates between prereleases of the same version use the general minimum age.
+- CPU readings stay visible when Docker returns stats but can't confirm the container start time. Alerts still require verified samples.
+- Automatic notification retries keep resource alerts and recoveries in order for each destination, container and metric.
+- Switching SBOM formats no longer lets you download the previous document under the new format's filename.
+- After a controller restart, queued updates still respect failed dependencies. Drydock skips a dependent restart when all its prerequisites were only previewed or staged.
+- Auto-heal resumes pending checks after a controller restart with persistent storage. It keeps retry limits and cooldowns and retries a failed store read.
+- An approved update that fails during startup recovery returns to the queue when the same candidate is still eligible. Completed rollbacks keep their decision. A dry run no longer appears as an applied update after the next check.
+- Cleanup can continue with other resource types when one Docker inventory request fails. Slow threshold checks no longer pile up or block other hosts, and rollback checks scale better on large image inventories.
+- Updates and cleanup on the same watcher now coordinate so cleanup cannot remove an image between pull and replacement.
+- Drydock now removes temporary files after failed writes to Compose files, the KEV cache and Portwing audience pins. If cleanup also fails, Drydock reports the original error.
+- Before updating the Grype database, Drydock checks for old partial downloads left by interrupted workers and local commands. It keeps the installed database and recent downloads ([#1969](https://github.com/CodesWhat/drydock/issues/1969)).
+- Opening Security or Containers details with SBOM generation off no longer starts Syft or Trivy or shows a failed SBOM request. Local scans skip staging images for disabled generators, and the UI hides SBOM controls when no scanner is configured. The API still serves cached documents with a configured scanner ([#2069](https://github.com/CodesWhat/drydock/issues/2069)).
+- Home Assistant removes the MQTT update entity and buttons when a watched container disappears. Drydock keeps them during an update and removes the old entries if a replacement changes watcher, Compose project or service ([#2066](https://github.com/CodesWhat/drydock/issues/2066)).
+- A manual Docker stop with exit code 137 or 143 now counts as a stop even when Docker sends the stop event first ([#2067](https://github.com/CodesWhat/drydock/issues/2067)).
+- Update previews and manual updates use the named manual action when a default automatic action also matches.
+- Resource alerts use samples from the current container run, even with Docker events disabled.
+- Portwing agents can keep reporting inventory while rollback recovery waits for a workload lock.
+- After an interrupted rollback, containers sharing the original container’s network or IPC namespace rejoin it when it restarts. Queued dependents stay skipped if Compose restored the previous image under a new container ID.
+- Agents now clean up old scanner containers and input volumes left behind after a crash. Running workers and mounted volumes stay in place.
+- Docker rollback recovery recognizes a backup container created just before Drydock exited and restores the previous container without touching unrelated containers.
+- Rolling back a running auto-remove container handles Docker removing it before the wait begins and works through proxies that block the wait endpoint.
+- When a backup fails to run and Drydock restores the previous container, the rollback API returns a conflict with an explanation.
+- Docker rollbacks keep the current container until the backup container is verified. Drydock can recover an interrupted rollback on restart.
+- After a verified update, Drydock waits up to five minutes each for old-container removal and optional image cleanup. Unfinished cleanup is reported without failing the update.
+- Manual rollbacks through a compatible agent recreate namespace and volume sharers and report follow-up failures. Rollback errors name agents that lack the required transport.
+- Manual, dependency and auto-heal restarts follow a stale container ID to a replacement recorded by Drydock on the same watcher.
+- Compose pre-update hooks receive the current container ID after Drydock recreates a sharer.
+- Sharer failures during rollback preserve the earlier operation error.
+- Separate sharer chains wait for their own liveness checks in parallel.
+- Updates, rollbacks, stops and restarts refuse actions that would kill Drydock through a direct or indirect shared PID namespace.
+- Auto-rollback does not count a restart that rejoins a restarted namespace owner as a failure of the new version.
+- PID sharers stopped by the operator before their immediate owner is stopped stay stopped.
+- Manual, dependency and auto-heal restarts bring running namespace sharers back in dependency order. Stop names the affected sharers without restarting them.
+- The agent detail page reports when an edge host cannot provide metrics.
+- Containers restored by a manual or automatic rollback reappear without waiting for discovery settling.
+- Fatal startup errors give queued logs time to reach stdout before exiting.
+- Slow registry checks preserve newer tag suggestions from manual checks.
+- Urgent Trivy scans run ahead of scheduled scans waiting for an SBOM.
+- Manual rollback records leave the previous version blank when a replacement was created from an unrecognized image ID.
+- Automatic rollback refuses a tag-only backup when it cannot verify the previous image.
+- New dashboards give the GPUs card a full row and size it to fit its content.
+- Manual updates prefer a compatible `AUTO=false` action named in `dd.action.include`. Manual actions omitted from the label remain available. Without a matching preference, standalone containers use Docker before a configured Compose file fallback.
+- Docker and Docker Compose keep the previous container until the replacement has been seen running, and use the existing rollback path if inspection fails after retries.
+- Update and recovery messages name network sharers that may be left behind when Docker reads fail.
+- Updates and rollbacks name missing namespace sharers, including containers without AutoRemove.
+- The controller recovers Docker and Docker Compose update results when a Drydock agent reconnects after either side restarts.
+- Drydock agents recover interrupted Docker and Docker Compose container updates after a restart.
+- Startup recovery continues if checking the restored service's Compose file takes longer than 60 seconds.
+- Compose rollback restores a deleted `--rm` container from its original image if the tag moves during creation.
+- Recovery errors name containers still using the old network namespace when a failed replacement is left in place.
+- The OpenAPI document allows nulls in container, component, vulnerability, dependency graph and notification outbox responses.
+- API rate limits return JSON errors with a `rate-limited` code.
+- Build requests return 403 before body validation when image builds are disabled.
+- Infrastructure updates explain when the controller image repository needs to be named `drydock`.
+
 ## [1.10.0-rc.2] - 2026-12-30
 
 > [!WARNING]
@@ -4735,7 +4816,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.3...HEAD
+[1.10.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.2...v1.10.0-rc.3
 [1.10.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.1...v1.10.0-rc.2
 [1.10.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.9.0...v1.10.0-rc.1
 [1.9.0]: https://github.com/CodesWhat/drydock/compare/v1.8.2...v1.9.0

@@ -411,7 +411,8 @@ describe('configuration API responses', () => {
 
       expect(allowed).not.toContain(429);
       expect(limited.status).toBe(429);
-      expect(await limited.text()).toBe(message);
+      expect(limited.headers.get('content-type')).toMatch(/^application\/json/);
+      expect(await limited.json()).toEqual({ error: message, code: 'rate-limited' });
       expect(limited.headers.get('ratelimit-limit')).toBe('5');
       expect(limited.headers.get('x-ratelimit-limit')).toBeNull();
     },

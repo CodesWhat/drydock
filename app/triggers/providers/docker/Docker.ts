@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import type { ContainerInfo, ImageInfo } from 'dockerode';
+import { getAgent } from '../../../agent/manager.js';
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import { getSelfUpdateFinalizeSecretForOperation } from '../../../api/internal-self-update.js';
 import {
@@ -55,6 +56,7 @@ import { cacheSecurityState } from '../../../store/container.js';
 import { isMemoryStore, save as saveStore } from '../../../store/index.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
+import { acquireDockerHostUpdates, dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
 import {
@@ -63,7 +65,7 @@ import {
 } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { createContainerBackupScope } from '../../../util/backup.js';
-import { getErrorMessage } from '../../../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../../../util/error.js';
 import parse from '../../../util/parse-image-name.js';
 import { sleep } from '../../../util/sleep.js';
 import { getDockerWatcherSourceKey } from '../../../watchers/providers/docker/container-init.js';
@@ -79,6 +81,7 @@ import ContainerUpdateExecutor, {
 } from './ContainerUpdateExecutor.js';
 import { syncComposeFileTag } from './compose-file-sync.js';
 import {
+  captureInlineConfigsFromLabels,
   type InlineConfigSnapshot,
   mayHaveInlineConfigs,
   restoreInlineConfigs,
@@ -90,6 +93,7 @@ import {
 } from './created-container-candidate.js';
 import { assertDispatchedDigest } from './dispatched-digest.js';
 import {
+  DOCKER_CLEANUP_TIMEOUT_MS,
   HealthGateUnansweredError,
   isDockerReadTimeout,
   readWithDeadline,
@@ -119,6 +123,12 @@ import {
   markContainerRecreating,
   notifyContainerRecreated,
 } from './rollback-monitor-registry.js';
+import {
+  finishRollbackOperation,
+  NativeRollbackRecoveryDeferredError,
+  resyncAfterRollback,
+  startRollbackOperation,
+} from './rollback-operation.js';
 import {
   clearUpdateRollback,
   getRollbackCandidateTarget,
@@ -200,6 +210,19 @@ export interface DockerTriggerConfiguration extends TriggerConfiguration {
 }
 
 export type DockerContainerHandle = Awaited<ReturnType<ContainerUpdateExecutor['createContainer']>>;
+
+export interface NativeRollbackOptions {
+  dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
+  image: string;
+  expectedImageId?: string;
+  shouldRun: boolean;
+  fromVersion?: string;
+  toVersion?: string;
+  reason: string;
+  gate?: ReturnType<typeof getRollbackCandidateTarget>;
+  sharerRecord?: SharerRecord;
+  onStop: () => void;
+}
 
 type ContainerFullNameReference = {
   name: string;
@@ -781,6 +804,20 @@ class Docker<
     return this.updateSemaphore;
   }
 
+  protected async acquireHostUpdatePermit(
+    containers: readonly Partial<Pick<Container, 'watcher' | 'agent'>>[],
+  ): Promise<() => void> {
+    const semaphore = this.getUpdateSemaphore();
+    const releaseHosts = await acquireDockerHostUpdates(
+      containers.flatMap(({ watcher, agent }) => (watcher ? [dockerHostKey(watcher, agent)] : [])),
+    );
+    const releasePermit = await semaphore.acquire();
+    return () => {
+      releasePermit();
+      releaseHosts();
+    };
+  }
+
   protected readonly imagePreloader: ImagePreloader = new ImagePreloader(this);
 
   async init() {
@@ -879,6 +916,7 @@ class Docker<
     this.containerUpdateExecutor = new ContainerUpdateExecutor({
       getConfiguration: () => this.configuration,
       getTriggerId: () => this.getId(),
+      resyncRecoveredRollback: (container) => resyncAfterRollback(this, container),
       ...pickOrchestratorCallbacks(this, CONTAINER_UPDATE_ORCHESTRATOR_METHODS),
       getCloneRuntimeConfigOptions,
       buildRuntimeConfigCompatibilityError,
@@ -914,22 +952,18 @@ class Docker<
       scheduleDeferredReconciliation: (containerName, operationId, delayMs) => {
         setTimeout(async () => {
           try {
-            // Resolve by operation ID first — avoids cross-agent name collision
-            // when both agents share the same default watcher name ('local') (#386).
             const persistedOperation = updateOperationStore.getOperationById(operationId);
-            const operationContainerId = persistedOperation?.containerId;
-            const container =
-              (operationContainerId
-                ? storeContainer.getContainer(operationContainerId)
-                : undefined) ??
-              storeContainer
-                .getContainers()
-                .find(
-                  (c) =>
-                    c.name === containerName &&
-                    (c.agent ?? undefined) === (this.agent ?? undefined),
-                ) ??
-              persistedOperation?.container;
+            if (
+              persistedOperation?.rollbackRecovery &&
+              persistedOperation.agent &&
+              !getAgent(persistedOperation.agent)?.isConnected
+            ) {
+              return; // The agent handshake retries the rollback when the proxy is ready.
+            }
+            const container = this.getDeferredReconciliationContainer(
+              containerName,
+              persistedOperation,
+            );
             if (!container) {
               return;
             }
@@ -944,35 +978,22 @@ class Docker<
             };
             // Under the update lock, and only for the scheduled operation, so
             // the timer never acts on an update that started meanwhile.
-            await withContainerUpdateLocks(this.getUpdateLockKeys(container), () =>
-              this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
-                dockerApi,
-                container,
-                logContainer,
-                operationId,
-              ),
+            await withContainerUpdateLocks(
+              this.getUpdateLockKeys(container),
+              () =>
+                this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+                  dockerApi,
+                  container,
+                  logContainer,
+                  operationId,
+                ),
+              { dockerHostKeys: [dockerHostKey(container.watcher, container.agent)] },
             );
           } catch (e: unknown) {
             this.log?.warn?.(
               `Deferred reconciliation failed for ${containerName}: ${String((e as Error)?.message ?? e)}`,
             );
-            // Prevent the operation from being permanently stuck in-progress:
-            // if the reconciliation callback itself throws, mark the operation
-            // terminal as failed — unless it has already been terminalized by
-            // another path or is a self-update (whose termination is owned by
-            // the finalize callback, with startup reconciliation as the fallback).
-            const deferredOperation = updateOperationStore.getOperationById(operationId);
-            if (
-              deferredOperation &&
-              deferredOperation.kind !== 'self-update' &&
-              (deferredOperation.status === 'queued' || deferredOperation.status === 'in-progress')
-            ) {
-              updateOperationStore.markOperationTerminal(operationId, {
-                status: 'failed',
-                phase: 'failed',
-                lastError: getErrorMessage(e),
-              });
-            }
+            this.failDeferredReconciliation(operationId, e);
           }
         }, delayMs);
       },
@@ -1038,6 +1059,48 @@ class Docker<
         emitContainerUpdateFailed,
       },
     });
+  }
+
+  private getDeferredReconciliationContainer(
+    containerName: string,
+    operation: ReturnType<typeof updateOperationStore.getOperationById>,
+  ) {
+    if (process.argv.includes('--agent')) {
+      // The inventory may already contain a replacement. Use the operation's saved watcher and name.
+      return operation?.container;
+    }
+    const containerId = operation?.containerId;
+    return (
+      (containerId ? storeContainer.getContainer(containerId) : undefined) ??
+      storeContainer
+        .getContainers()
+        .find(
+          (container) =>
+            container.name === containerName &&
+            (container.agent ?? undefined) === (this.agent ?? undefined),
+        ) ??
+      operation?.container
+    );
+  }
+
+  private failDeferredReconciliation(operationId: string, error: unknown): void {
+    // Prevent the operation from being permanently stuck in-progress:
+    // if the reconciliation callback itself throws, mark the operation
+    // terminal as failed — unless it has already been terminalized by
+    // another path or is a self-update (whose termination is owned by
+    // the finalize callback, with startup reconciliation as the fallback).
+    const deferredOperation = updateOperationStore.getOperationById(operationId);
+    if (
+      deferredOperation &&
+      deferredOperation.kind !== 'self-update' &&
+      (deferredOperation.status === 'queued' || deferredOperation.status === 'in-progress')
+    ) {
+      updateOperationStore.markOperationTerminal(operationId, {
+        status: 'failed',
+        phase: 'failed',
+        lastError: getErrorMessage(error),
+      });
+    }
   }
 
   getSecurityGate() {
@@ -1620,21 +1683,45 @@ class Docker<
    */
   async waitContainerRemoved(container, containerName, containerId, logContainer) {
     logContainer.info(`Wait container ${containerName} with id ${containerId}`);
+    const timeout = this.configuration.autoremovetimeout;
+    const deadline = Date.now() + timeout;
     try {
-      await container.wait({
-        condition: 'removed',
-        abortSignal: AbortSignal.timeout(this.configuration.autoremovetimeout),
-      });
-      logContainer.info(
-        `Container ${containerName} with id ${containerId} auto-removed successfully`,
-      );
+      try {
+        await container.wait({ condition: 'removed', abortSignal: AbortSignal.timeout(timeout) });
+      } catch (error: unknown) {
+        if (getErrorStatusCode(error) !== 403) {
+          throw error;
+        }
+        // Some Docker proxies block POST /wait. Inspect the old ID until it disappears.
+        for (
+          let remaining = deadline - Date.now();
+          remaining > 0;
+          remaining = deadline - Date.now()
+        ) {
+          await readWithDeadline(
+            container.inspect(),
+            `Auto-removal of ${containerName}`,
+            remaining,
+          );
+          await sleep(Math.min(100, Math.max(0, deadline - Date.now())));
+        }
+        throw new Error(`Docker did not remove ${containerName} within ${timeout}ms`, {
+          cause: error,
+        });
+      }
     } catch (e: unknown) {
-      logContainer.warn(
-        e,
-        `Error while waiting for container ${containerName} with id ${containerId}`,
-      );
-      throw e;
+      // Docker can finish auto-removal before the wait is registered.
+      if (getErrorStatusCode(e) !== 404) {
+        logContainer.warn(
+          e,
+          `Error while waiting for container ${containerName} with id ${containerId}`,
+        );
+        throw e;
+      }
     }
+    logContainer.info(
+      `Container ${containerName} with id ${containerId} auto-removed successfully`,
+    );
   }
 
   /**
@@ -2257,24 +2344,18 @@ class Docker<
     rollback?: {
       dockerApi: Parameters<ContainerRuntimeConfigManager['getCloneRuntimeConfigOptions']>[0];
       image: string;
+      expectedImageId?: string;
       /** Called once the checks pass, before anything is stopped or removed. */
       onStop?: () => void;
     },
   ): Promise<RuntimeConfigOptions | undefined> {
-    // Resolve provenance before removing the only running copy, then reuse it for recreation.
     let rollbackRuntimeConfig: RuntimeConfigOptions | undefined;
     if (rollback) {
-      const pinRollbackImage = !rollback.image.includes('@');
-      rollbackRuntimeConfig = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
-        rollback.dockerApi,
+      rollbackRuntimeConfig = await this.getRollbackRuntimeConfig(
         currentContainerSpec,
-        rollback.image,
+        rollback,
         logContainer,
-        { pinTargetImage: pinRollbackImage },
       );
-      if (pinRollbackImage && !rollbackRuntimeConfig.targetImageId) {
-        throw new Error(`Cannot resolve a local image ID for rollback image ${rollback.image}`);
-      }
       // The container is removed before the create, so check what will be created now.
       assertVisibleCreateConfig(
         this.cloneContainer(
@@ -2302,6 +2383,144 @@ class Docker<
       await this.waitContainerRemoved(currentContainer, container.name, container.id, logContainer);
     }
     return rollbackRuntimeConfig;
+  }
+
+  private async getRollbackRuntimeConfig(
+    spec,
+    {
+      dockerApi,
+      image,
+      expectedImageId,
+    }: Pick<NativeRollbackOptions, 'dockerApi' | 'image' | 'expectedImageId'>,
+    logContainer,
+    pinTargetImage = expectedImageId !== undefined || !image.includes('@'),
+  ): Promise<RuntimeConfigOptions> {
+    const config = await this.runtimeConfigManager.getCloneRuntimeConfigOptions(
+      dockerApi,
+      spec,
+      image,
+      logContainer,
+      { pinTargetImage },
+    );
+    if (expectedImageId && config.targetImageId !== expectedImageId) {
+      throw new Error(`Cannot roll back ${image}: the tag no longer points to the previous image`);
+    }
+    if (pinTargetImage && !config.targetImageId) {
+      throw new Error(`Cannot resolve a local image ID for rollback image ${image}`);
+    }
+    return config;
+  }
+
+  async rollbackNativeContainer(
+    currentContainer,
+    currentContainerSpec,
+    container,
+    logContainer,
+    options: NativeRollbackOptions,
+  ): Promise<string> {
+    const { dockerApi, image, shouldRun, onStop, gate, fromVersion, toVersion, reason } = options;
+    const oldName = container.name;
+    const runtime = await this.getRollbackRuntimeConfig(
+      currentContainerSpec,
+      options,
+      logContainer,
+      true,
+    );
+    const targetImage = runtime.targetImageId!;
+    const createSpec = this.cloneRollbackContainer(
+      currentContainerSpec,
+      image,
+      runtime,
+      image.includes('@') ? undefined : targetImage,
+    );
+    assertVisibleCreateConfig(createSpec, oldName);
+    const labels = currentContainerSpec.Config?.Labels;
+    const imageLabels =
+      !container.agent && mayHaveInlineConfigs(labels)
+        ? await this.inspectImageLabels(dockerApi, currentContainerSpec.Image, logContainer, true)
+        : undefined;
+    const inlineConfigs = container.agent
+      ? undefined
+      : await captureInlineConfigsFromLabels({
+          oldContainer: currentContainer,
+          labels,
+          imageLabels,
+          dockerApi: dockerApi as unknown as Parameters<
+            typeof captureInlineConfigsFromLabels
+          >[0]['dockerApi'],
+          log: logContainer,
+        });
+
+    const wasRunning = currentContainerSpec.State.Running;
+    const tempName = `${oldName}-old-${Date.now()}`;
+    const rollbackRecovery = { shouldRun, gate };
+    const operationId = startRollbackOperation(
+      container,
+      { fromVersion, toVersion, reason, triggerName: this.getId() },
+      {
+        oldContainerId: currentContainerSpec.Id,
+        oldName,
+        tempName,
+        oldContainerWasRunning: wasRunning,
+        oldContainerStopped: false,
+        targetImage,
+        container,
+        rollbackRecovery,
+      },
+    );
+    if (!operationId || !updateOperationStore.getOperationById(operationId)) {
+      throw new Error(`Cannot record rollback recovery for ${oldName}`);
+    }
+    try {
+      onStop();
+      this.containerUpdateExecutor.postStartLivenessGraceMs = this.postStartLivenessGraceMs;
+      await this.containerUpdateExecutor.executeNativeRollback(
+        {
+          dockerApi: dockerApi as Parameters<
+            ContainerUpdateExecutor['executeNativeRollback']
+          >[0]['dockerApi'],
+          currentContainer,
+          currentContainerSpec,
+          oldName,
+          tempName,
+          wasRunning,
+          operationId,
+          createSpec,
+          targetImage,
+          rollbackRecovery,
+          container,
+          sharerRecord: options.sharerRecord,
+          inlineConfigs,
+        },
+        logContainer,
+      );
+    } catch (error: unknown) {
+      if (error instanceof NativeRollbackRecoveryDeferredError) {
+        throw error;
+      }
+      if (updateOperationStore.getOperationById(operationId)?.phase === 'rollback-deferred') {
+        throw new NativeRollbackRecoveryDeferredError(oldName, error);
+      }
+      finishRollbackOperation(operationId, { error: getErrorMessage(error) });
+      throw error;
+    }
+    return operationId;
+  }
+
+  private cloneRollbackContainer(
+    spec,
+    image: string,
+    config: RuntimeConfigOptions,
+    imageId?: string,
+  ) {
+    const clone = this.cloneContainer(spec, imageId ?? image, config);
+    if (imageId) {
+      clone.Labels = {
+        ...(clone.Labels as Record<string, string> | undefined),
+        [ddRuntimeRollbackImage]: `${imageId} ${image}`,
+      };
+    }
+    return clone;
   }
 
   /**
@@ -2340,19 +2559,14 @@ class Docker<
         { tolerateReadTimeout: true },
       ));
     const rollbackImageId = rollbackRuntimeConfig?.targetImageId;
-    const containerToCreateInspect = this.cloneContainer(
+    const containerToCreateInspect = this.cloneRollbackContainer(
       currentContainerSpec,
-      rollbackImageId ?? newImage,
+      newImage,
       explicitEndpointMacAddresses
         ? { ...cloneRuntimeConfigOptions, explicitEndpointMacAddresses }
         : cloneRuntimeConfigOptions,
+      rollbackImageId,
     );
-    if (rollbackImageId) {
-      containerToCreateInspect.Labels = {
-        ...(containerToCreateInspect.Labels as Record<string, string> | undefined),
-        [ddRuntimeRollbackImage]: `${rollbackImageId} ${newImage}`,
-      };
-    }
 
     const newContainer = await this.createContainer(
       dockerApi,
@@ -2422,7 +2636,7 @@ class Docker<
   /**
    * Remove old images after a container update when pruning is enabled.
    */
-  async cleanupOldImages(dockerApi, registry, container, logContainer) {
+  async cleanupOldImages(dockerApi, registry, container, logContainer, operationId?: string) {
     if (!this.configuration.prune) return;
 
     // Don't prune images that are retained as backups — they're needed for rollback,
@@ -2441,29 +2655,43 @@ class Docker<
         .map((d) => d.substring(d.indexOf('@') + 1)),
     );
 
-    if (container.updateKind.kind === 'tag') {
-      if (retainedTags.has(container.image.tag.value)) {
-        logContainer.info(`Skipping prune of ${container.image.tag.value} — retained for rollback`);
-        return;
-      }
+    const kind = container.updateKind.kind;
+    const oldReference =
+      kind === 'tag'
+        ? container.image.tag.value
+        : kind === 'digest'
+          ? container.image.digest.repo || undefined
+          : undefined;
+    if (oldReference === undefined) {
+      return;
+    }
+    const retained = kind === 'tag' ? retainedTags : retainedDigests;
+    if (retained.has(oldReference)) {
+      const label = kind === 'tag' ? oldReference : `digest ${oldReference}`;
+      logContainer.info(`Skipping prune of ${label} — retained for rollback`);
+      return;
+    }
+    try {
+      const oldImage = registry.getImageFullName(container.image, oldReference);
+      await readWithDeadline(
+        this.removeImage(dockerApi, oldImage, logContainer),
+        `Removal of image ${oldImage}`,
+        DOCKER_CLEANUP_TIMEOUT_MS,
+      );
+    } catch (error: unknown) {
+      logContainer.warn(`Unable to remove previous ${kind} image (${getErrorMessage(error)})`);
+      this.recordImageCleanupTimeout(operationId, error, logContainer);
+    }
+  }
+
+  private recordImageCleanupTimeout(operationId: string | undefined, error: unknown, logContainer) {
+    if (operationId && isDockerReadTimeout(error)) {
       try {
-        const oldImage = registry.getImageFullName(container.image, container.image.tag.value);
-        await this.removeImage(dockerApi, oldImage, logContainer);
-      } catch (e: unknown) {
-        logContainer.warn(`Unable to remove previous tag image (${getErrorMessage(e)})`);
-      }
-    } else if (container.updateKind.kind === 'digest' && container.image.digest.repo) {
-      if (retainedDigests.has(container.image.digest.repo)) {
-        logContainer.info(
-          `Skipping prune of digest ${container.image.digest.repo} — retained for rollback`,
+        updateOperationStore.noteCommittedImageCleanupFailure(operationId, getErrorMessage(error));
+      } catch (error: unknown) {
+        logContainer.warn(
+          `Unable to record image cleanup on operation ${operationId} (${getErrorMessage(error)})`,
         );
-        return;
-      }
-      try {
-        const oldImage = registry.getImageFullName(container.image, container.image.digest.repo);
-        await this.removeImage(dockerApi, oldImage, logContainer);
-      } catch (e: unknown) {
-        logContainer.warn(`Unable to remove previous digest image (${getErrorMessage(e)})`);
       }
     }
   }
@@ -2870,7 +3098,13 @@ class Docker<
       watcher.dockerApi as SelfUpdateDockerApi,
       probe.identity.id,
     ).catch(() => undefined);
-    if (!isDrydockImageReference(controller?.Config?.Image)) {
+    const image = controller?.Config?.Image;
+    if (!isDrydockImageReference(image)) {
+      if (typeof image === 'string' && !/^sha256:[0-9a-f]{64}$/i.test(image) && parse(image).path) {
+        throw new Error(
+          "Drydock could not recognize its own container because the image repository isn't named drydock. Use an image whose repository is named drydock, or update this container with Docker Compose",
+        );
+      }
       throw new Error(CONTROLLER_NOT_FOUND_MESSAGE);
     }
     return {
@@ -3736,22 +3970,23 @@ class Docker<
     return { ...runtimeConfig, targetImageId: originalImageId };
   }
 
-  /**
-   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec, on
-   * the image it ran, check that it stays up and point what shares its namespace at it.
-   * Returns the containers that could not follow.
-   */
-  async rebuildRemovedContainer(
+  /** Recreate a removed container on its original image even if the tag moves during the create. */
+  protected async recreateRemovedContainerOnOriginalImage(
     dockerApi,
-    spec,
     container,
     logContainer,
     {
+      spec,
+      image,
+      explicitEndpointMacAddresses,
       inlineConfigs,
-      sharerRecord,
-    }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
-  ) {
-    const image: string = spec.Config.Image;
+    }: {
+      spec: Parameters<Docker['recreateContainer']>[1];
+      image: string;
+      explicitEndpointMacAddresses?: Record<string, string>;
+      inlineConfigs?: InlineConfigSnapshot;
+    },
+  ): Promise<void> {
     // The Docker recreate: Dockercompose.recreateContainer rewrites the compose file.
     const recreate = (runtimeConfig?: RuntimeConfigOptions, requiredImageId?: string) =>
       Docker.prototype.recreateContainer.call(
@@ -3761,7 +3996,7 @@ class Docker<
         image,
         container,
         logContainer,
-        undefined,
+        explicitEndpointMacAddresses,
         runtimeConfig,
         inlineConfigs,
         requiredImageId,
@@ -3786,6 +4021,28 @@ class Docker<
       }
       await recreate(await this.pinRestoreRuntimeConfig(dockerApi, spec, spec.Image, logContainer));
     }
+  }
+
+  /**
+   * Create a container Docker deleted when it stopped (AutoRemove) again from its spec, on
+   * the image it ran, check that it stays up and point what shares its namespace at it.
+   * Returns the containers that could not follow.
+   */
+  async rebuildRemovedContainer(
+    dockerApi,
+    spec,
+    container,
+    logContainer,
+    {
+      inlineConfigs,
+      sharerRecord,
+    }: { inlineConfigs?: InlineConfigSnapshot; sharerRecord?: SharerRecord },
+  ) {
+    await this.recreateRemovedContainerOnOriginalImage(dockerApi, container, logContainer, {
+      spec,
+      image: spec.Config.Image,
+      inlineConfigs,
+    });
     await verifyContainerStillRunning({
       container: dockerApi.getContainer(container.name),
       containerName: container.name,
@@ -4096,6 +4353,7 @@ class Docker<
       {
         bypassGlobalCap: exclusiveUpdate,
         exclusive: exclusiveUpdate,
+        dockerHostKeys: [dockerHostKey(container.watcher, container.agent)],
         skipLifecycleGate: options?.lifecycleAlreadyAcquired === true,
         // Stryker disable next-line ConditionalExpression: skipUpdateLocks is only read when skipLifecycleGate is true, which is the same condition.
         skipUpdateLocks: options?.lifecycleAlreadyAcquired === true,
@@ -4142,7 +4400,7 @@ class Docker<
     runtimeContext: unknown,
     update: () => Promise<unknown>,
   ): Promise<void> {
-    const release = await this.getUpdateSemaphore().acquire();
+    const release = await this.acquireHostUpdatePermit([container]);
     try {
       // An operator can cancel while this update waits for a permit. The
       // cancel API already closed the operation, so just give the permit back.
@@ -4308,14 +4566,35 @@ class Docker<
    * @param containers
    * @returns {Promise<unknown[]>}
    */
-  async triggerBatch(containers, runtimeContext?: unknown): Promise<unknown[]> {
-    return Promise.all(
+  async triggerBatch(
+    containers,
+    runtimeContext?: unknown,
+    waitForAllOnError = false,
+  ): Promise<unknown[]> {
+    return this.finishUpdateBatch(
       containers.map((container) =>
         runtimeContext === undefined
           ? this.trigger(container)
           : this.trigger(container, runtimeContext),
       ),
+      waitForAllOnError,
     );
+  }
+
+  protected async finishUpdateBatch<T>(
+    updates: Promise<T>[],
+    waitForAllOnError: boolean,
+  ): Promise<T[]> {
+    const batch = Promise.all(updates);
+    if (!waitForAllOnError) {
+      return batch;
+    }
+    try {
+      return await batch;
+    } catch (error) {
+      await Promise.allSettled(updates);
+      throw error;
+    }
   }
 }
 

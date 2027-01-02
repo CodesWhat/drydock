@@ -47,6 +47,7 @@ export function createMockClient(name = 'portwing-edge-test') {
     handleEvent: vi.fn().mockResolvedValue(undefined),
     handleContainerSync: vi.fn().mockResolvedValue(undefined),
     handleComponentSync: vi.fn().mockResolvedValue(undefined),
+    recoverControllerRollbacks: vi.fn().mockResolvedValue(undefined),
     scheduleStatsChangedPublic: vi.fn(),
   };
 }

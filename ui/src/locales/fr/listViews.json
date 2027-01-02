@@ -55,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "container-resource-threshold": "Seuil de ressources du conteneur",
       "gpu-threshold": "Seuil GPU",
       "webhook-watch": "Surveillance par webhook",
       "webhook-watch-container": "Surveillance du conteneur par webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Conteneur en boucle de redémarrage",
         "description": "Lorsqu'un conteneur surveillé plante et redémarre en boucle"
+      },
+      "container-resource-threshold": {
+        "name": "Seuil de ressources du conteneur",
+        "description": "Lorsque l’utilisation du processeur ou de la mémoire du conteneur atteint le seuil ou repasse en dessous"
       },
       "gpu-threshold": {
         "name": "Seuil GPU",

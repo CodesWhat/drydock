@@ -365,15 +365,19 @@ environment:
 ```yaml
 services:
   drydock-agent:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     command: --agent
     ports:
       - "3000:3000"  # agent API, the controller connects to this port
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - drydock-quickstart-agent-store:/store
     environment:
       - DD_AGENT_SECRET=a-secure-shared-token
       - DD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
+
+volumes:
+  drydock-quickstart-agent-store:
 ```
 
 Agents forward container state to the controller. The controller connects outbound to agents; agents do not call back to the controller. Notification triggers (Slack, SMTP, etc.) run on the controller; Docker update triggers run on the agent.
@@ -390,7 +394,7 @@ Here's a complete single-host setup with notifications, auto-updates, and safety
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     container_name: drydock
     depends_on:
       socket-proxy:

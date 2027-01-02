@@ -15,6 +15,11 @@ vi.mock('../store/update-operation.js', () => ({ listActiveOperations: mockListA
 vi.mock('../registry/index.js', () => ({ getState: mockGetState }));
 vi.mock('./engine.js', () => ({ executeCleanup: mockExecute }));
 
+import {
+  dockerHostKey,
+  tryAcquireDockerHostCleanup,
+  withDockerHostUpdates,
+} from '../updates/docker-host-activity.js';
 import { makeApi, makeHost, makePolicy } from './cleanup.test.helpers.js';
 import {
   _resetCleanupStateForTesting,
@@ -22,6 +27,7 @@ import {
   hasActiveUpdate,
   isCleanupDockerApi,
   isHostBusy,
+  reserveEstimate,
   resolvePolicyHosts,
   runCleanupOnHost,
 } from './run.js';
@@ -205,6 +211,49 @@ describe('cleanup run', () => {
       details: 'nightly (schedule): boom',
     });
     expect(isHostBusy(host)).toBe(false);
+  });
+
+  test('an estimate reserves the host without blocking an update and rechecks it before cleanup', async () => {
+    const release = reserveEstimate(host);
+    expect(reserveEstimate(host)).toBeUndefined();
+    expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+    expect((await runCleanupOnHost({ id: host.id, host }, policy, 'manual')).reason).toBe(
+      'already-running',
+    );
+    await withDockerHostUpdates([dockerHostKey(host.name, host.agent)], async () => {
+      release?.();
+      expect(reserveEstimate(host)).toBeUndefined();
+      const result = await runCleanupOnHost({ id: host.id, host }, policy, 'threshold');
+      expect(result.reason).toBe('update-in-progress');
+    });
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(isHostBusy(host)).toBe(false);
+  });
+
+  test('a destructive cleanup holds off same-host updates until the engine settles', async () => {
+    const done = Promise.withResolvers<typeof completed>();
+    mockExecute.mockReturnValueOnce(done.promise);
+    const cleanup = runCleanupOnHost({ id: host.id, host }, policy, 'schedule');
+    const update = vi.fn(async () => undefined);
+    const pending = withDockerHostUpdates([dockerHostKey(host.name)], update);
+    await withDockerHostUpdates([dockerHostKey(host.name, 'other')], async () => undefined);
+    expect(update).not.toHaveBeenCalled();
+    done.reject(new Error('offline'));
+    expect((await cleanup).status).toBe('error');
+    await pending;
+    expect(update).toHaveBeenCalledOnce();
+    expect(isHostBusy(host)).toBe(false);
+  });
+
+  test('a second cleanup reservation on the same watcher is skipped', async () => {
+    const release = tryAcquireDockerHostCleanup(dockerHostKey(host.name));
+    try {
+      expect((await runCleanupOnHost({ id: host.id, host }, policy, 'manual')).reason).toBe(
+        'already-running',
+      );
+    } finally {
+      release?.();
+    }
   });
 
   test('lists the latest results newest first', async () => {

@@ -1132,9 +1132,12 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         (c.name === containerName || `${c.watcher}_${c.name}` === containerName) &&
         normalizeAgentValue(c.agent) === currentWatcherAgent,
     );
-    if (!matched) {
-      return;
+    if (matched) {
+      await this.resyncRecreatedContainer(matched);
     }
+  }
+
+  async resyncRecreatedContainer(matched: Container): Promise<void> {
     // Gate the fast resync by the maintenance window — if the window is closed, skip
     // the resync scan just as watchFromCron does. Scan scope only: the install scope keeps
     // every detection path running so container state never goes stale.
@@ -1612,6 +1615,9 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       onlyContainerIds,
     );
     this.schedulePendingDiscoverySettleWatch();
+    const unresolvedNames = new Set(
+      Array.from(this.pendingDiscoveries.values(), (entry) => entry.name),
+    );
     const enrichmentResults = await mapWithDockerWatchConcurrency(settled, (container) =>
       this.addImageDetailsToContainer(container, {
         includeTags: getLabel(container.Labels, ddTagInclude),
@@ -1629,6 +1635,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         registryLookupImage: getLabel(container.Labels, ddRegistryLookupImage),
         registryLookupUrl: getLabel(container.Labels, ddRegistryLookupUrl),
       }).catch((error: unknown) => {
+        unresolvedNames.add(getContainerName(container));
         const errorMessage = getErrorMessage(error);
         this.log.warn(
           `${container.Names?.[0]?.replace(/^\//, '') || container.Id?.substring(0, 12)}: Failed to fetch image detail (${errorMessage})`,
@@ -1636,12 +1643,8 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
         return error instanceof Error ? error : new Error(String(error));
       }),
     );
-    // A thrown enrichment failure (e.g. a transient docker / socket-proxy
-    // hiccup during image inspect) drops that container from the result set.
-    // Surface the count so `watch()` can suppress the authoritative watcher
-    // snapshot rather than prune the dropped containers off the controller
-    // (issue #386). `undefined` results are intentional skips (e.g. podman
-    // pod infra containers) and are not counted as errors.
+    // #386: failed enrichments suppress the authoritative snapshot so the controller
+    // keeps those rows. Undefined results are intentional skips (e.g. Podman infra).
     if (diagnostics) {
       diagnostics.enrichmentErrors =
         unreadServiceCount + enrichmentResults.filter((result) => result instanceof Error).length;
@@ -1650,12 +1653,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
       (result): result is Container => !(result instanceof Error) && result != null,
     );
 
-    // deregisterComponent() can land while listContainers() above is still
-    // pending; pruning off a listing gathered for a scan nobody wants any
-    // more could delete or update persisted container state on its behalf.
-    // Skip the prune (and the gauge update below, scoped to this watcher's
-    // type+name and no more meaningful once it's torn down) once that
-    // happens (DR-72 review finding #2).
+    // DR-72: if deregistered during enumeration, skip both pruning and gauge updates.
     if (options.scanGeneration !== undefined && options.scanGeneration !== this.scanGeneration) {
       this.log.debug('Skipping prune - the watcher was deregistered while listing containers');
       return containersToReturn;
@@ -1677,6 +1675,7 @@ class Docker extends Watcher<DockerWatcherConfiguration> {
     try {
       await pruneOldContainers(containersToReturn, containersFromTheStore, this.dockerApi, {
         forceRemoveContainerIds: skippedContainerIds,
+        unresolvedNames,
         sameSourceContainersFromStore: sameSourceContainersFromTheStore,
         stillInWatchScopeContainerIds,
         diagnostics,

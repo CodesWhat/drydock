@@ -307,6 +307,89 @@ describe('selectActionTrigger — hybrid walk', () => {
     expect(result?.state).toBe('auto');
   });
 
+  test('an unrelated include label leaves a manual-only action available', () => {
+    const docker = makeTrigger('docker.local', { configuration: { auto: false } });
+    const container = makeContainer({ actionTriggerInclude: 'other' });
+
+    expect(resolveForTrigger(docker, container)).toEqual({ state: 'manual' });
+    expect(selectActionTrigger({ docker }, container)).toMatchObject({
+      state: 'manual',
+      triggerId: 'docker.local',
+    });
+  });
+
+  test.each([
+    ['docker.local:minor', 'docker.local'],
+    ['docker.local:major-only', 'dockercompose.stack'],
+    ['docker.local,dockercompose.stack', 'dockercompose.stack'],
+  ])('ranks eligible manual actions with include %s', (actionTriggerInclude, triggerId) => {
+    const compose = makeTrigger('dockercompose.stack', {
+      type: 'dockercompose',
+      configuration: { auto: false },
+    });
+    const docker = makeTrigger('docker.local', { configuration: { auto: 'none' } });
+
+    expect(
+      selectActionTrigger({ compose, docker }, makeContainer({ actionTriggerInclude })),
+    ).toMatchObject({ state: 'manual', triggerId });
+  });
+
+  test.each([
+    ['dockercompose.stack', 'dockercompose.stack', 'blocked'],
+    ['docker.local', 'dockercompose.stack', 'manual'],
+  ])(
+    'keeps exclusion behavior for %s when preferring a manual action',
+    (actionTriggerExclude, triggerId, state) => {
+      const compose = makeTrigger('dockercompose.stack', {
+        type: 'dockercompose',
+        configuration: { auto: false },
+      });
+      const docker = makeTrigger('docker.local', { configuration: { auto: false } });
+      const container = makeContainer({
+        actionTriggerInclude: 'docker.local',
+        actionTriggerExclude,
+      });
+
+      expect(selectActionTrigger({ compose, docker }, container)).toMatchObject({
+        state,
+        triggerId,
+      });
+    },
+  );
+
+  test('a named manual action does not hide an automatic default', () => {
+    const compose = makeTrigger('dockercompose.stack', {
+      type: 'dockercompose',
+      configuration: { auto: 'all' },
+    });
+    const docker = makeTrigger('docker.local', { configuration: { auto: false } });
+
+    expect(
+      selectActionTrigger(
+        { compose, docker },
+        makeContainer({ actionTriggerInclude: 'docker.local' }),
+      ),
+    ).toMatchObject({ state: 'auto', triggerId: 'dockercompose.stack' });
+  });
+
+  test('manual preference does not change automatic routing', () => {
+    const compose = makeTrigger('dockercompose.stack', {
+      type: 'dockercompose',
+      configuration: { auto: 'all' },
+    });
+    const docker = makeTrigger('docker.local', { configuration: { auto: false } });
+    const container = makeContainer({ actionTriggerInclude: 'docker.local' });
+    expect(
+      selectActionTrigger({ compose, docker }, container, { preferManual: true }),
+    ).toMatchObject({ state: 'manual', triggerId: 'docker.local' });
+    expect(
+      selectActionTrigger({ compose, docker }, container, {
+        requireAuto: true,
+        preferManual: true,
+      }),
+    ).toMatchObject({ state: 'auto', triggerId: 'dockercompose.stack' });
+  });
+
   test('case 9: file-matched dockercompose wins over registration order', () => {
     const container = makeContainer({
       labels: {

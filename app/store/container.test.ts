@@ -4169,6 +4169,60 @@ describe('updateLifecycleCache carry-forward', () => {
     };
   }
 
+  test.each([
+    ['Docker 404 with no replacement in the scan', undefined],
+    ['confirmed same-name replacement in the scan', true],
+  ] as const)(
+    'retains lifecycle and policy on %s with the right MQTT removal hint',
+    async (_case, replacementExpected) => {
+      const detectedAt = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
+      const firstSeenAt = new Date(Date.now() - 18 * 3600 * 1000).toISOString();
+      const policy = { maturityMode: 'mature', maturityMinAgeDays: 5 };
+      const updateRollback = {
+        recordedAt: detectedAt,
+        targetDigest: 'sha256:new',
+        reason: 'start_new_failed',
+        lastError: 'container exited',
+      };
+      seedContainer(
+        makeDigestUpdateFixture({
+          id: 'mqtt-old',
+          updateRollback,
+          updateDetectedAt: detectedAt,
+          firstSeenAt,
+          maturityGatePendingSince: detectedAt,
+          updatePolicy: policy,
+        }),
+      );
+      const old = container.getContainer('mqtt-old')!;
+      const replacement = makeDigestUpdateFixture({ id: 'mqtt-new' });
+      const missing = Object.assign(new Error('No such container: mqtt-old'), { statusCode: 404 });
+      const dockerApi = {
+        getContainer: vi.fn(() => ({ inspect: vi.fn().mockRejectedValue(missing) })),
+      };
+
+      await pruneOldContainers(
+        replacementExpected ? [replacement as typeof old] : [],
+        [old],
+        dockerApi,
+      );
+      expect(dockerApi.getContainer).toHaveBeenCalledTimes(replacementExpected ? 0 : 1);
+      expect(container.getContainer('mqtt-old')).toBeUndefined();
+      expect(event.emitContainerRemoved).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: 'mqtt-old', replacementExpected }),
+      );
+
+      const inserted = container.insertContainer(replacement);
+      expect(inserted).toMatchObject({
+        updateDetectedAt: detectedAt,
+        firstSeenAt,
+        updateRollback,
+        maturityGatePendingSince: detectedAt,
+        updatePolicy: policy,
+      });
+    },
+  );
+
   test('carries forward updateDetectedAt and firstSeenAt on container recreation', () => {
     const twelveHoursAgo = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
     const oldFixture = makeDigestUpdateFixture({
@@ -7687,7 +7741,7 @@ describe('dependency field persistence (spec 7.5 slice 1)', () => {
         .run(...columns.map((column) => row[column] as string | number | null));
 
       expect(migrate(legacyDb)).toEqual([
-        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
       ]);
       container.createCollections(legacyDb);
 

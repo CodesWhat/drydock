@@ -5,6 +5,7 @@ import type {
   AgentDisconnectedEventPayload,
   ContainerHealthTransitionEventPayload,
   ContainerLifecycleEventPayload,
+  ContainerResourceThresholdEventPayload,
   ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
   ContainerUpdateFailedEventPayload,
@@ -41,6 +42,7 @@ export interface AuditSubscriptionRegistrars {
   registerContainerHealthTransition: OrderedEventRegistrarFn<ContainerHealthTransitionEventPayload>;
   registerMaturityGateCleared: OrderedEventRegistrarFn<MaturityGateClearedEventPayload>;
   registerContainerStateAlert: OrderedEventRegistrarFn<ContainerStateAlertEventPayload>;
+  registerContainerResourceThreshold: OrderedEventRegistrarFn<ContainerResourceThresholdEventPayload>;
   registerAgentDisconnected: OrderedEventRegistrarFn<AgentDisconnectedEventPayload>;
   registerGpuThreshold: OrderedEventRegistrarFn<GpuThresholdEventPayload>;
   registerContainerAdded: EventRegistrarFn<ContainerLifecycleEventPayload>;
@@ -274,6 +276,28 @@ async function recordGpuAlertAudit(payload: GpuThresholdEventPayload): Promise<v
   getAuditCounter()?.inc({ action: 'gpu-threshold' });
 }
 
+async function recordContainerResourceThresholdAudit({
+  container,
+  containerName,
+  state,
+  metric,
+  value,
+  limit,
+  timestamp,
+}: ContainerResourceThresholdEventPayload): Promise<void> {
+  auditStore.insertAudit({
+    id: '',
+    timestamp,
+    action: 'container-resource-threshold',
+    containerName,
+    containerIdentityKey: getContainerIdentityKey(container),
+    containerImage: container.image.name,
+    status: state === 'firing' ? 'error' : 'info',
+    details: `${metric.toUpperCase()} ${value}%, limit ${limit}%, ${state}`,
+  });
+  getAuditCounter()?.inc({ action: 'container-resource-threshold' });
+}
+
 export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegistrars): void {
   registrars.registerContainerReport(async (containerReport) => {
     const updateAvailableAudit = shouldRecordUpdateAvailableAudit(containerReport);
@@ -472,6 +496,10 @@ export function registerAuditLogSubscriptions(registrars: AuditSubscriptionRegis
   }, AUDIT_HANDLER_OPTIONS);
 
   registrars.registerGpuThreshold(recordGpuAlertAudit, AUDIT_HANDLER_OPTIONS);
+  registrars.registerContainerResourceThreshold(
+    recordContainerResourceThresholdAudit,
+    AUDIT_HANDLER_OPTIONS,
+  );
 
   registrars.registerContainerAdded((containerAdded) => {
     const containerIdentityKey = getContainerLifecycleAuditIdentity(containerAdded);

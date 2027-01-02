@@ -17,6 +17,7 @@ import { constructComponent } from './component-resolution.js';
 vi.mock('../configuration/index.js', () => ({
   getLogLevel: vi.fn(() => 'info'),
   getLogFormat: vi.fn(() => 'json'),
+  getLogTimestampsEnabled: vi.fn(() => true),
   getLogBufferEnabled: vi.fn(() => true),
   getLocalWatcherEnabled: vi.fn(() => true),
   getRegistryConfigurations: vi.fn(),
@@ -53,6 +54,10 @@ vi.mock('../maturity/scheduler.js', () => ({
 vi.mock('../volumes/helper.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../volumes/helper.js')>()),
   reapVolumeBrowserHelpers: vi.fn(async () => 0),
+}));
+
+vi.mock('../cleanup/scheduler.js', () => ({
+  shutdown: vi.fn(),
 }));
 
 vi.mock('../autoheal/executor.js', () => ({
@@ -369,6 +374,7 @@ test('registerRegistries should register all registries', async () => {
     'gar.public',
     'gcr.public',
     'ghcr.public',
+    'gitea.public',
     'hub.private',
     'ibmcr.public',
     'linode.public',
@@ -393,6 +399,7 @@ test('registerRegistries should register all anonymous registries by default', a
     'gar.public',
     'gcr.public',
     'ghcr.public',
+    'gitea.public',
     'hub.public',
     'ibmcr.public',
     'linode.public',
@@ -403,6 +410,72 @@ test('registerRegistries should register all anonymous registries by default', a
     'scaleway.public',
     'trueforge.public',
   ]);
+});
+
+test('registerRegistries binds public Gitea to the hosted registry without credentials', async () => {
+  registries = {
+    gitea: {
+      private: { url: 'https://gitea.example.com', login: 'user', password: 'secret' },
+    },
+  };
+
+  await registry.testable_registerRegistries();
+
+  const state = registry.getState().registry;
+  const image = { registry: { url: 'docker.gitea.com' } } as Parameters<
+    (typeof state)[string]['match']
+  >[0];
+  expect(state['gitea.public'].match(image)).toBe(true);
+  expect(state['gitea.public'].normalizeImage(image).registry.url).toBe(
+    'https://docker.gitea.com/v2',
+  );
+  expect(registry.isCredentialedInstance(state['gitea.public'].configuration)).toBe(false);
+  expect(state['gitea.private'].match(image)).toBe(false);
+  expect(state['gitea.private'].configuration).toMatchObject({
+    url: 'https://gitea.example.com',
+    login: 'user',
+    password: 'secret',
+  });
+});
+
+test('a self-hosted Gitea called public does not shadow the hosted registry', async () => {
+  registries = {
+    gitea: {
+      public: { url: 'https://private.example.com' },
+      hosted: { url: 'https://custom.example.com' },
+    },
+  };
+  await registry.testable_registerRegistries();
+  const state = registry.getState().registry;
+  expect(state['gitea.public'].configuration.url).toBe('https://private.example.com');
+  expect(state['gitea.hosted'].configuration.url).toBe('https://custom.example.com');
+  expect(state['gitea.hosted2'].configuration.url).toBe('https://docker.gitea.com');
+});
+
+test.each([
+  ['gitea', { url: 'https://DOCKER.GITEA.COM:443/', login: 'user', password: 'secret' }],
+  ['custom', { url: 'https://docker.gitea.com' }],
+])(
+  'registerRegistries preserves an explicit %s instance for the hosted Gitea registry',
+  async (provider, configuration) => {
+    registries = { [provider]: { hosted: configuration } };
+
+    await registry.testable_registerRegistries();
+
+    const state = registry.getState().registry;
+    expect(state[`${provider}.hosted`]).toBeDefined();
+    expect(state['gitea.public']).toBeUndefined();
+  },
+);
+
+test('registerRegistries keeps both Gitea endpoints when the configured port differs', async () => {
+  registries = { gitea: { custom: { url: 'https://docker.gitea.com:8443' } } };
+
+  await registry.testable_registerRegistries();
+
+  const state = registry.getState().registry;
+  expect(state['gitea.custom']).toBeDefined();
+  expect(state['gitea.public']).toBeDefined();
 });
 
 test('registerRegistries should tolerate non-object configuration payloads', async () => {
@@ -1186,6 +1259,7 @@ test('init should register all components', async () => {
     'gar.public',
     'gcr.public',
     'ghcr.public',
+    'gitea.public',
     'hub.private',
     'ibmcr.public',
     'linode.public',
@@ -1490,6 +1564,7 @@ test('shutdown should deregister all and exit 0', async () => {
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {});
   const securityScheduler = await import('../security/scheduler.js');
   const maturityScheduler = await import('../maturity/scheduler.js');
+  const cleanupScheduler = await import('../cleanup/scheduler.js');
   const autohealExecutor = await import('../autoheal/executor.js');
   const reaper = await import('../security/scan-input-reaper.js');
   const cancelFollowUp = vi.spyOn(reaper, 'cancelStaleScanInputFollowUp');
@@ -1503,6 +1578,7 @@ test('shutdown should deregister all and exit 0', async () => {
   expect(store.save).toHaveBeenCalledTimes(1);
   expect(securityScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(maturityScheduler.shutdown).toHaveBeenCalledTimes(1);
+  expect(cleanupScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(autohealExecutor.shutdown).toHaveBeenCalledTimes(1);
   expect(exitSpy).toHaveBeenCalledWith(0);
   exitSpy.mockRestore();

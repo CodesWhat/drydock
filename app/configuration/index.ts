@@ -417,6 +417,10 @@ export function getLogFormat() {
   return ddEnvVars.DD_LOG_FORMAT?.toLowerCase() === 'json' ? 'json' : 'text';
 }
 
+export function getLogTimestampsEnabled() {
+  return ddEnvVars.DD_LOG_TIMESTAMPS?.trim().toLowerCase() !== 'false';
+}
+
 export function getLogBufferEnabled() {
   return ddEnvVars.DD_LOG_BUFFER_ENABLED?.trim().toLowerCase() !== 'false';
 }
@@ -1037,6 +1041,7 @@ export function getServerConfiguration() {
     ui: joi
       .object({
         enabled: joi.boolean().default(true),
+        instancename: joi.string().trim().empty(''),
       })
       .default({}),
     feature: joi

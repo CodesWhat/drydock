@@ -41,6 +41,7 @@ async function previewContainer(req: Request, res: Response) {
     container,
     {
       requireAuto: false,
+      preferManual: true,
       triggerTypes: ['docker', 'dockercompose', 'portainer'],
     },
   );

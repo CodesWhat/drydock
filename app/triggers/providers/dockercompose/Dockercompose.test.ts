@@ -277,6 +277,7 @@ describe('Dockercompose Trigger', () => {
     };
 
     mockDockerApi = {
+      listContainers: async () => [],
       modem: {
         socketPath: '/var/run/docker.sock',
       },
@@ -1304,6 +1305,7 @@ describe('Dockercompose Trigger', () => {
     const removeContainerSpy = vi.spyOn(trigger, 'removeContainer').mockResolvedValue();
     const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
     } as any);
     const startContainerSpy = vi.spyOn(trigger, 'startContainer').mockResolvedValue();
     const container = makeContainer({ name: 'nginx' });
@@ -1339,6 +1341,7 @@ describe('Dockercompose Trigger', () => {
     const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
     } as any);
     const container = makeContainer({ name: 'nginx' });
 
@@ -1656,6 +1659,7 @@ describe('Dockercompose Trigger', () => {
     const pullImageSpy = vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     const createContainerSpy = vi.spyOn(trigger, 'createContainer').mockResolvedValue({
       start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
     } as any);
 
     await trigger.recreateContainer(

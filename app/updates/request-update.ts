@@ -32,6 +32,7 @@ import {
   isLocalBuildContainer,
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../model/container.js';
+import type { ContainerUpdateOperationPhase } from '../model/container-update-operation.js';
 import {
   groupTriggerExcludedMessage,
   groupUpdateModeRejectionMessage,
@@ -94,14 +95,26 @@ export interface AcceptedContainerUpdateRequest {
   alwaysRecreate?: boolean;
 }
 
+type PendingAgentUpdate = Pick<AcceptedContainerUpdateRequest, 'container' | 'operationId'> & {
+  agentName: string;
+};
+
+type WaveEntry = AcceptedContainerUpdateRequest | PendingAgentUpdate;
+
 export interface AcceptedUpdateDispatchOptions {
   concurrency?: number;
   dependencyContext?: Container[];
+  pendingAgentUpdates?: PendingAgentUpdate[];
+  completedUpstreamUpdates?: CompletedUpstreamUpdates;
 }
+
+type CompletedUpstreamUpdates = ReadonlyMap<string, { phase: ContainerUpdateOperationPhase }>;
 
 export interface AcceptedUpdateDispatchGroup {
   accepted: AcceptedContainerUpdateRequest[];
   dependencyContext: Container[];
+  pendingAgentUpdates?: PendingAgentUpdate[];
+  completedUpstreamUpdates?: CompletedUpstreamUpdates;
 }
 
 export interface RejectedContainerUpdateRequest {
@@ -244,7 +257,11 @@ export function resolveUpdateTrigger(
   const selection = selectActionTrigger(
     registry.getState().trigger as unknown as Record<string, ActionPolicyTrigger> | undefined,
     container,
-    { requireAuto: false, triggerTypes: options.triggerTypes },
+    {
+      requireAuto: false,
+      preferManual: options.source === 'manual',
+      triggerTypes: options.triggerTypes,
+    },
   );
   if (!selection) {
     throw new UpdateRequestError(404, NO_DOCKER_TRIGGER_FOUND_ERROR);
@@ -866,7 +883,8 @@ export async function runAcceptedContainerUpdates(
     throw new Error(`Accepted update dispatch concurrency must be a positive integer`);
   }
 
-  const entryById = new Map(accepted.map((entry) => [entry.container.id, entry]));
+  const entries: WaveEntry[] = [...accepted, ...(options.pendingAgentUpdates ?? [])];
+  const entryById = new Map(entries.map((entry) => [entry.container.id, entry]));
   const dependencyContext = options.dependencyContext ?? accepted.map((entry) => entry.container);
   const { nodes, edges, unresolved, ambiguous, crossHostIgnored } = buildDependencyGraph(
     dependencyContext,
@@ -901,10 +919,18 @@ export async function runAcceptedContainerUpdates(
       unreplaced.set(containerId, operation.phase);
     }
   };
+  const completedUpstreamUpdates = options.completedUpstreamUpdates;
+  for (const [id, operation] of completedUpstreamUpdates ?? []) {
+    recordUnreplaced(id, operation);
+  }
   // The phase to close a restart-only entry in, when none of its upstreams here changed.
   const getUnreplacedUpstreamPhase = (containerId: string) => {
     const upstreamIds = edges
-      .filter((edge) => edge.from === containerId && entryById.has(edge.to))
+      .filter(
+        (edge) =>
+          edge.from === containerId &&
+          (entryById.has(edge.to) || completedUpstreamUpdates?.has(edge.to)),
+      )
       .map((edge) => edge.to);
     return upstreamIds.every((id) => unreplaced.has(id))
       ? unreplaced.get(upstreamIds[0])
@@ -928,7 +954,7 @@ export async function runAcceptedContainerUpdates(
     );
 
   for (const wave of waves) {
-    const waveEntries: AcceptedContainerUpdateRequest[] = [];
+    const waveEntries: WaveEntry[] = [];
     for (const id of wave) {
       const entry = entryById.get(id);
       /* The dependency context can include entries rejected during admission,
@@ -937,7 +963,7 @@ export async function runAcceptedContainerUpdates(
         continue;
       }
       const skipInfo = toSkip.get(id);
-      if (skipInfo) {
+      if (skipInfo && 'trigger' in entry) {
         markEntrySkippedDependency(entry, skipInfo);
         continue;
       }
@@ -948,15 +974,12 @@ export async function runAcceptedContainerUpdates(
       continue;
     }
 
-    const failedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
-    const unconfirmedEntriesThisWave: AcceptedContainerUpdateRequest[] = [];
+    const failedEntriesThisWave: WaveEntry[] = [];
+    const unconfirmedEntriesThisWave: WaveEntry[] = [];
     const remoteOutcomeWaits: Promise<void>[] = [];
     let nextIndex = 0;
 
-    async function awaitRemoteOutcome(
-      entry: AcceptedContainerUpdateRequest,
-      agentName: string,
-    ): Promise<void> {
+    async function awaitRemoteOutcome(entry: WaveEntry, agentName: string): Promise<void> {
       // Registered for the whole wait so a reconnecting SSE agent can be asked
       // for this operation's state, and a disconnecting edge agent can fail it.
       const untrack = trackInFlightRemoteOperation(agentName, entry.operationId);
@@ -1010,10 +1033,20 @@ export async function runAcceptedContainerUpdates(
       }
     }
 
+    function trackRemoteDependency(entry: PendingAgentUpdate): void {
+      if (hasAcceptedDependent(entry.container.id)) {
+        remoteOutcomeWaits.push(awaitRemoteOutcome(entry, entry.agentName));
+      }
+    }
+
     async function runNextWaveEntry(): Promise<void> {
       while (nextIndex < waveEntries.length) {
         const entry = waveEntries[nextIndex];
         nextIndex++;
+        if ('agentName' in entry) {
+          trackRemoteDependency(entry);
+          continue;
+        }
         const queuedOperation = updateOperationStore.getOperationById(entry.operationId);
         if (queuedOperation?.cancelRequested) {
           // Cancelled by the operator while queued: do not start it, and do
@@ -1024,11 +1057,8 @@ export async function runAcceptedContainerUpdates(
           ? 'update'
           : resolveDependencyActionKind(entry.container, containerIdsWithResolvedDependsOn);
         try {
-          if (actionKind === 'restart') {
-            await runRestartEntry(entry);
-          } else {
-            await runUpdateEntry(entry);
-          }
+          const runEntry = actionKind === 'restart' ? runRestartEntry : runUpdateEntry;
+          await runEntry(entry);
         } catch (error: unknown) {
           markAcceptedQueuedOperationFailed(entry.operationId, error);
           failedEntriesThisWave.push(entry);
@@ -1111,6 +1141,8 @@ export function dispatchAcceptedGroups(
         await runAcceptedContainerUpdates(group.accepted, {
           ...options,
           dependencyContext: group.dependencyContext,
+          pendingAgentUpdates: group.pendingAgentUpdates,
+          completedUpstreamUpdates: group.completedUpstreamUpdates,
         });
       } catch (error: unknown) {
         log.warn(

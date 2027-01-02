@@ -34,6 +34,29 @@ describe('api/container/maturity-filter', () => {
     expect(applyContainerMaturityFilter(containers, undefined)).toBe(containers);
   });
 
+  test('uses the matching age label when no cached maturity level is available', () => {
+    const common = {
+      updateAvailable: true,
+      updateAge: 4 * 24 * 60 * 60 * 1000,
+      labels: {
+        'dd.updatePolicy.maturityMinAgeDaysPatch': '2',
+        'dd.updatePolicy.maturityMinAgeDaysMinor': '8',
+      },
+    };
+    const patch = {
+      ...common,
+      id: 'patch',
+      updateKind: { kind: 'tag', semverDiff: 'patch' },
+    } as Container;
+    const minor = {
+      ...common,
+      id: 'minor',
+      updateKind: { kind: 'tag', semverDiff: 'minor' },
+    } as Container;
+    expect(applyContainerMaturityFilter([patch, minor], 'hot')).toEqual([minor]);
+    expect(applyContainerMaturityFilter([patch, minor], 'mature')).toEqual([patch]);
+  });
+
   test('applyContainerMaturityFilter uses per-container updatePolicy.maturityMinAgeDays over the global threshold on the uncached fallback path', () => {
     const previousThreshold = process.env.DD_UI_MATURITY_THRESHOLD_DAYS;
     process.env.DD_UI_MATURITY_THRESHOLD_DAYS = '7';

@@ -1,5 +1,8 @@
 import { API_ERROR_CODES, type ApiErrorCode } from '../api/error-codes.js';
 
+export const IMAGE_BUILDS_DISABLED_MESSAGE =
+  'Image builds are disabled. Set DD_SERVER_FEATURE_IMAGEBUILDS=true to enable them';
+
 /** A refusal with the HTTP status and code the API answers with. */
 export class BuildError extends Error {
   constructor(

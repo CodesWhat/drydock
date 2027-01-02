@@ -1144,6 +1144,74 @@ describe('Update Operation Store', () => {
     },
   );
 
+  test.each([false, true])(
+    'rehydrates native rollback recovery on startup (agent: %s)',
+    (agent) => {
+      const database = createDb();
+      updateOperation.createCollections(database);
+      const rollbackRecovery = { shouldRun: true, gate: { targetDigest: 'sha256:bad' } };
+      const native = insertOp(updateOperation, {
+        kind: 'rollback',
+        containerName: 'web',
+        containerId: 'old-id',
+        oldContainerId: 'old-id',
+        oldName: 'web',
+        tempName: 'web-old-1',
+        targetImage: 'sha256:backup',
+        rollbackReason: 'liveness-failure',
+        oldContainerWasRunning: false,
+        rollbackRecovery,
+      });
+      const legacy = insertOp(updateOperation, {
+        kind: 'rollback',
+        phase: 'rollback-started',
+        containerName: 'legacy',
+      });
+      const recreateId = 'c1d71c4f-1210-4b02-bcd8-be244827e95a';
+      updateOperation.updateOperation(native.id, {
+        phase: 'renamed',
+        rollbackRecovery: { ...rollbackRecovery, recreateId },
+      });
+
+      updateOperation.createCollections(database, { agent });
+
+      const rehydrated = updateOperation.getOperationById(native.id)!;
+      expect(rehydrated).toMatchObject({
+        status: 'in-progress',
+        phase: 'renamed',
+        recoveredAt: expect.any(String),
+        rollbackReason: 'liveness-failure',
+        rollbackRecovery: { ...rollbackRecovery, recreateId },
+        oldContainerWasRunning: false,
+        oldName: 'web',
+        tempName: 'web-old-1',
+        oldContainerId: 'old-id',
+        targetImage: 'sha256:backup',
+      });
+      expect(updateOperation.toApiUpdateOperation(rehydrated)).not.toHaveProperty(
+        'rollbackRecovery',
+      );
+      expect(updateOperation.getOperationById(legacy.id)?.status).toBe(
+        agent ? 'failed' : 'in-progress',
+      );
+    },
+  );
+
+  test('records an image cleanup timeout on a succeeded operation without changing its outcome', () => {
+    const operation = insertOp(updateOperation, { containerName: 'web' });
+    updateOperation.noteCommittedImageCleanupFailure(operation.id, 'before commit');
+    expect(updateOperation.getOperationById(operation.id)?.lastError).toBeUndefined();
+    updateOperation.markOperationTerminal(operation.id, {
+      status: 'succeeded',
+      lastError: 'cleanup_old_failed: timeout',
+    });
+    updateOperation.noteCommittedImageCleanupFailure(operation.id, 'old image timed out');
+    expect(updateOperation.getOperationById(operation.id)).toMatchObject({
+      status: 'succeeded',
+      lastError: 'cleanup_old_failed: timeout; cleanup_image_failed: old image timed out',
+    });
+  });
+
   test('markOperationTerminal emits update-failed with stored container snapshot (issue #385)', async () => {
     const containerSnapshot = {
       id: 'ctr-2',
@@ -2186,7 +2254,9 @@ describe('Update Operation Store', () => {
     process.env.DD_UPDATE_OPERATION_MAX_ENTRIES = '1';
     process.env.DD_UPDATE_OPERATION_RETENTION_DAYS = '365';
 
+    vi.useFakeTimers();
     try {
+      vi.setSystemTime(new Date('2026-02-01T00:00:00.000Z'));
       const fresh = await import('./update-operation.js');
       const database = createDb();
       fresh.createCollections(database);
@@ -2222,6 +2292,7 @@ describe('Update Operation Store', () => {
       expect(fresh.getOperationById(fallsBackToCreatedAt.id)).toBeDefined();
       expect(fresh.getOperationById(invalidTimestamp.id)).toBeUndefined();
     } finally {
+      vi.useRealTimers();
       if (previousMaxEntries === undefined) {
         delete process.env.DD_UPDATE_OPERATION_MAX_ENTRIES;
       } else {

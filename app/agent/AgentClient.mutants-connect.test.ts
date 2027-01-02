@@ -36,6 +36,7 @@ vi.mock('../store/container.js', () => ({
 vi.mock('../store/update-operation.js', () => ({
   getOperationById: vi.fn(),
   insertOperation: vi.fn(),
+  listAgentOperations: vi.fn(() => []),
   markOperationTerminal: vi.fn(),
   updateOperation: vi.fn(),
 }));
@@ -417,21 +418,19 @@ describe('request signing', () => {
     expectSigned(headers, 'POST', '/v1.44/build', Buffer.from(body));
   });
 
-  test('signs every handshake and resync request for its own method and path', async () => {
+  test('signs Portwing handshake requests without reading the controller-owned update', async () => {
     const client = signedClient();
-    vi.mocked(axios.get).mockImplementation(async (url) => ({
-      data: url.includes('/api/operations/') ? {} : [],
-    }));
+    vi.mocked(axios.get).mockResolvedValue({ data: [] });
     const release = trackInFlightRemoteOperation('a1', 'op 1');
 
     try {
       await client.handshake();
 
-      await vi.waitFor(() => expect(axios.get).toHaveBeenCalledTimes(4));
+      expect(axios.get).toHaveBeenCalledTimes(3);
     } finally {
       release();
     }
-    const targets = ['/api/containers', '/api/watchers', '/api/triggers', '/api/operations/op%201'];
+    const targets = ['/api/containers', '/api/watchers', '/api/triggers'];
     for (const [index, target] of targets.entries()) {
       expect(vi.mocked(axios.get).mock.calls[index][0]).toBe(`${BASE_URL}${target}`);
       expectSigned(headersOfGet(index), 'GET', target);
@@ -453,6 +452,19 @@ describe('request signing', () => {
         enabled: true,
         root_key_id: keyId,
         current_key_id: keyId,
+      });
+    });
+
+    test('keeps a pending rotation when the signed transport cannot reach the agent', async () => {
+      pinStore.get.mockReturnValue(AGENT_ID);
+      const { client, keyId } = rotatingClient();
+      vi.mocked(axios.request).mockRejectedValueOnce(new Error('Agent offline'));
+
+      await expect(client.rotateSigningKey('rotate')).rejects.toThrow('Agent offline');
+      expect(client.getSigningKeyRotationStatus()).toMatchObject({
+        enabled: true,
+        current_key_id: keyId,
+        pending_key_id: expect.any(String),
       });
     });
 

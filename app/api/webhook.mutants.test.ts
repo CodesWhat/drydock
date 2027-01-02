@@ -118,6 +118,7 @@ describe('module wiring', () => {
       standardHeaders: true,
       legacyHeaders: false,
       validate: { xForwardedForHeader: false },
+      handler: expect.any(Function),
     });
   });
 });

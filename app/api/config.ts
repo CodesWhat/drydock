@@ -27,7 +27,7 @@ import { recordAuditEvent } from './audit-events.js';
 import { patchWatcherImages, readWatcherImages } from './config-images.js';
 import { validateCandidateConfiguration } from './config-validate.js';
 import { API_ERROR_CODES, defaultErrorCodeForStatus } from './error-codes.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import type { PrincipalCarrier } from './principal.js';
 import {
   createAuthenticatedRouteRateLimitKeyGenerator,
@@ -541,6 +541,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     message: 'Config read rate limit exceeded. Max 5 per 60 seconds.',
     ...identityAwareRateLimitOptions,
   });
@@ -554,6 +555,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     message: 'Config validate rate limit exceeded. Max 5 per 60 seconds.',
     ...identityAwareRateLimitOptions,
   });
@@ -567,6 +569,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     message: 'Config reload rate limit exceeded. Max 5 per 60 seconds.',
     ...identityAwareRateLimitOptions,
   });
@@ -578,6 +581,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     message: 'Config write rate limit exceeded. Max 5 per 60 seconds.',
     ...identityAwareRateLimitOptions,
   });

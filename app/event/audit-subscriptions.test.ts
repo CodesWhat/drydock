@@ -9,6 +9,7 @@ import type {
   AgentDisconnectedEventPayload,
   ContainerHealthTransitionEventPayload,
   ContainerLifecycleEventPayload,
+  ContainerResourceThresholdEventPayload,
   ContainerStateAlertEventPayload,
   ContainerUpdateAppliedEvent,
   ContainerUpdateFailedEventPayload,
@@ -42,6 +43,7 @@ function setupAuditSubscriptions(): {
   containerStateAlertHandler: OrderedEventHandlerFn<ContainerStateAlertEventPayload>;
   agentDisconnectedHandler: OrderedEventHandlerFn<AgentDisconnectedEventPayload>;
   gpuThresholdHandler: OrderedEventHandlerFn<GpuThresholdEventPayload>;
+  resourceThresholdHandler: OrderedEventHandlerFn<ContainerResourceThresholdEventPayload>;
   containerAddedHandler: (payload: ContainerLifecycleEventPayload) => void;
   containerUpdatedHandler: (payload: ContainerLifecycleEventPayload) => void;
   containerRemovedHandler: (payload: ContainerLifecycleEventPayload) => void;
@@ -55,6 +57,7 @@ function setupAuditSubscriptions(): {
     containerStateAlert?: OrderedEventHandlerFn<ContainerStateAlertEventPayload>;
     agentDisconnected?: OrderedEventHandlerFn<AgentDisconnectedEventPayload>;
     gpuThreshold?: OrderedEventHandlerFn<GpuThresholdEventPayload>;
+    resourceThreshold?: OrderedEventHandlerFn<ContainerResourceThresholdEventPayload>;
     containerAdded?: (payload: ContainerLifecycleEventPayload) => void;
     containerUpdated?: (payload: ContainerLifecycleEventPayload) => void;
     containerRemoved?: (payload: ContainerLifecycleEventPayload) => void;
@@ -101,6 +104,11 @@ function setupAuditSubscriptions(): {
     registerGpuThreshold: registerOrdered<GpuThresholdEventPayload>((handler) => {
       handlers.gpuThreshold = handler;
     }),
+    registerContainerResourceThreshold: registerOrdered<ContainerResourceThresholdEventPayload>(
+      (handler) => {
+        handlers.resourceThreshold = handler;
+      },
+    ),
     registerContainerAdded: registerEvent<ContainerLifecycleEventPayload>((handler) => {
       handlers.containerAdded = handler;
     }),
@@ -123,6 +131,7 @@ function setupAuditSubscriptions(): {
     !handlers.containerStateAlert ||
     !handlers.agentDisconnected ||
     !handlers.gpuThreshold ||
+    !handlers.resourceThreshold ||
     !handlers.containerAdded ||
     !handlers.containerUpdated ||
     !handlers.containerRemoved
@@ -139,6 +148,7 @@ function setupAuditSubscriptions(): {
     containerStateAlertHandler: handlers.containerStateAlert,
     agentDisconnectedHandler: handlers.agentDisconnected,
     gpuThresholdHandler: handlers.gpuThreshold,
+    resourceThresholdHandler: handlers.resourceThreshold,
     containerAddedHandler: handlers.containerAdded,
     containerUpdatedHandler: handlers.containerUpdated,
     containerRemovedHandler: handlers.containerRemoved,

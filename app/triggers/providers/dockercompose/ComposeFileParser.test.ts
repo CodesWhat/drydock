@@ -2,8 +2,91 @@ import fs from 'node:fs/promises';
 import yaml from 'yaml';
 import ComposeFileParser, {
   getComposeServiceImageFromText,
+  restoreComposeServiceImagesInText,
   updateComposeServiceImageInText,
 } from './ComposeFileParser.js';
+
+describe('restoring compose image edits', () => {
+  const original = 'services:\n  web:\n    restart: always\n';
+  const written = updateComposeServiceImageInText(original, 'web', 'nginx:2');
+
+  test('removes an inserted image override while keeping new settings', () => {
+    const current = written.replace('restart: always', 'restart: unless-stopped');
+    expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
+      text: original.replace('restart: always', 'restart: unless-stopped'),
+      conflicts: [],
+    });
+  });
+
+  test('keeps an inserted override that the operator has changed', () => {
+    const current = written.replace('image: nginx:2', 'image: nginx:2 # operator override');
+    expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
+      text: current,
+      conflicts: [expect.stringContaining('Cannot remove inserted image for compose service web')],
+    });
+  });
+
+  test('undoes changes it still owns when another service image was edited', () => {
+    const before =
+      'services:\n  web:\n    image: "nginx:1"\n  db:\n    image: redis:7\n  worker:\n    image: worker:1\n';
+    const updated = before.replace('nginx:1', 'nginx:2').replace('redis:7', 'redis:8');
+    const current = updated.replace('redis:8', 'redis:custom').replace('worker:1', 'worker:2');
+    expect(restoreComposeServiceImagesInText(before, updated, current, new Set())).toEqual({
+      text: current.replace('nginx:2', 'nginx:1'),
+      conflicts: [expect.stringContaining('Cannot restore image for compose service db')],
+    });
+  });
+
+  test('leaves a file alone when its images were already restored', () => {
+    expect(restoreComposeServiceImagesInText(original, written, original, new Set())).toEqual({
+      text: original,
+      conflicts: [],
+    });
+  });
+
+  test('does not recreate services removed by the operator', () => {
+    const current = 'services:\n  other:\n';
+    expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
+      text: current,
+      conflicts: [],
+    });
+  });
+
+  test('restores an inserted image at end of file without removing a comment added elsewhere', () => {
+    const before = 'services:\n  web:';
+    const updated = updateComposeServiceImageInText(before, 'web', 'nginx:2');
+    expect(
+      restoreComposeServiceImagesInText(before, updated, `# operator\n${updated}`, new Set()),
+    ).toEqual({
+      text: '# operator\nservices:\n  web:\n',
+      conflicts: [],
+    });
+  });
+
+  test.each(['image:', '? image', 'image: !reset nginx:2'])(
+    'reports an operator changing the image entry to %s',
+    (entry) => {
+      const before = 'services:\n  web:\n    image: nginx:1\n';
+      const updated = updateComposeServiceImageInText(before, 'web', 'nginx:2');
+      const current = `services:\n  web:\n    ${entry}\n`;
+      expect(restoreComposeServiceImagesInText(before, updated, current, new Set())).toEqual({
+        text: current,
+        conflicts: [expect.stringContaining('Cannot restore image for compose service web')],
+      });
+    },
+  );
+
+  test('reports an operator removing the services section', () => {
+    const before = 'services:\n  web:\n    image: nginx:1\n';
+    const updated = updateComposeServiceImageInText(before, 'web', 'nginx:2');
+    expect(
+      restoreComposeServiceImagesInText(before, updated, 'name: renamed\n', new Set()),
+    ).toEqual({
+      text: 'name: renamed\n',
+      conflicts: [expect.stringContaining('Cannot restore image for compose service web')],
+    });
+  });
+});
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal();

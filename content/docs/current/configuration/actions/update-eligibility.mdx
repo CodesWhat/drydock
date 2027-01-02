@@ -200,7 +200,7 @@ For maturity blockers, the UI treats `liftableAt` as the **gate eligibility time
 The same resolved state is also attached per-trigger as `resolvedState` on `GET /api/v1/containers/{id}/triggers`, so a container's full trigger list can be rendered with each candidate's individual verdict rather than only the single winning trigger.
 
 <Callout type="warn" title="AUTO also sets the baseline access default, not just automatic execution">
-A trigger's `AUTO` mode doesn't only decide whether `actionPolicy.state` can become `'auto'`. Under `AUTO=all` and `AUTO=none`, it also decides whether `dd.action.include` is consulted for `'manual'` access at all. `AUTO=none` resolves to `'manual'` for every watched container it's compatible with, regardless of `dd.action.include`; `AUTO=all` resolves to `'auto'` for every one of them the same way. Only `AUTO=oninclude` and `AUTO=onauto` make `dd.action.include` (and, under `onauto`, `dd.action.auto`) the deciding factor. See [Triggers: `_AUTO`](/docs/configuration/triggers#common-trigger-configuration) and [Watchers: Labels](/docs/configuration/watchers#labels).
+With `AUTO=none`, a Docker, Docker Compose or Portainer action offers manual updates for compatible containers regardless of `dd.action.include`. When several allowed actions apply, one set to `AUTO=none` and named in that label takes priority over the default choice. `AUTO=all` grants automatic and manual access regardless of the list. `AUTO=oninclude` and `AUTO=onauto` use `dd.action.include` and, for `onauto`, `dd.action.auto` to decide access. See [Triggers: `_AUTO`](/docs/configuration/triggers#common-trigger-configuration) and [Watchers: Labels](/docs/configuration/watchers#labels).
 </Callout>
 
 ## Related

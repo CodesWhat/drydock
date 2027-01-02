@@ -49,7 +49,7 @@ import {
   wereVerifiedCredentialsDeclined,
 } from './authenticator-chain.js';
 import { requireSameOriginForMutations } from './csrf.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import { requireJsonContentTypeForMutations, shouldParseJsonBody } from './json-content-type.js';
 import {
   ANONYMOUS_USERNAME,
@@ -524,6 +524,7 @@ export function createAuthRateLimiter(
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     ...(keyGenerator ? { keyGenerator } : {}),
   });
 }

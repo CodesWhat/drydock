@@ -26,7 +26,9 @@ If **any step fails**, the trigger automatically rolls back:
 2. Rename the old container back to the original name
 3. Restart the old container (if it was previously running)
 
-A rollback is recorded as `rolled-back` only after the old container is confirmed running. This also covers a stop request whose response was lost, where Docker may have stopped the container anyway. In that case the operation stays in progress until the container has had its stop grace period, then Drydock checks it again.
+After verification, Drydock gives old-container cleanup and optional image cleanup up to five minutes each. A timeout leaves a warning and the update succeeds.
+
+An update-time restore is recorded as `rolled-back` only after the old container is confirmed running. This also covers a stop request whose response was lost, where Docker may have stopped the container anyway. In that case the operation stays in progress until the container has had its stop grace period, then Drydock checks it again.
 
 If Drydock restarts while an update is in progress, it checks the interrupted operation on startup and either keeps the working replacement or restores the old container. See [Restart recovery](/docs/configuration/self-update#restart-recovery). When [Update Bouncer](/docs/configuration/security) is configured, candidate images are scanned for vulnerabilities before the update proceeds. If the scan finds blocking issues, the update is aborted and recorded in the audit log; a `security-alert` notification is sent whenever the scan finds critical or high vulnerabilities, whether or not they block. If the daemon can't bind a pulled image to a digest, `block` mode and signature verification fail closed; `DD_SECURITY_AVAILABILITY_POLICY=warn` instead records a `security-scan-skipped` audit entry and proceeds without scanning the mutable tag, and only while signature verification is off: with verification enabled the update fails closed whatever the availability policy says.
 
@@ -104,7 +106,7 @@ Optionally pass a specific backup ID in the request body:
 { "backupId": "uuid" }
 ```
 
-If omitted, the most recent backup is used. Rollback pulls the backup image, stops the current container, recreates it with the backup image, and starts it. Rollback pulls and creates from an immutable `repo:tag@sha256:...` reference whenever a digest can be established, so a registry retag between the backup and the rollback can't change what gets deployed. See [Backup & Rollback](/docs/configuration/rollback) for how older backups without a recorded digest are handled.
+If omitted, the most recent backup is used. Drydock pulls and verifies the backup image, then renames the current container and creates its replacement. It removes the renamed container only after verifying the replacement. A manual rollback of a stopped container leaves the replacement stopped. AutoRemove containers still use stop and recreate. See [Backup & Rollback](/docs/configuration/rollback) for how older backups without a recorded digest are handled.
 
 ## Auto-Rollback
 
@@ -237,7 +239,7 @@ If the Docker socket belongs to group 0 (root), the helper needs `DD_RUN_AS_ROOT
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_ACTION_DOCKER_EXAMPLE_PRUNE=true
@@ -249,7 +251,7 @@ services:
 docker run \
   -e "DD_ACTION_DOCKER_EXAMPLE_PRUNE=true" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>

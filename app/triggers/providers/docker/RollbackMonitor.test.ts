@@ -318,7 +318,12 @@ describe('RollbackMonitor', () => {
   });
 
   describe('liveness watch', () => {
-    const noHealthcheckSpec = { Id: 'new-container-id', RestartCount: 2, State: { Running: true } };
+    const startedAt = '2026-01-01T00:00:00Z';
+    const noHealthcheckSpec = {
+      Id: 'new-container-id',
+      RestartCount: 2,
+      State: { Running: true, StartedAt: startedAt },
+    };
 
     function createLivenessMonitor(spec: unknown) {
       const startHealthMonitor = vi.fn();
@@ -383,6 +388,7 @@ describe('RollbackMonitor', () => {
           interval: 5_000,
           mode: 'liveness',
           baselineRestartCount: 2,
+          baselineStartedAt: startedAt,
         }),
       );
       expect(info).toHaveBeenCalledWith(expect.stringContaining('liveness watch (window=30000ms'));

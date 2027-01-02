@@ -8,7 +8,7 @@ import { formatGpuMemory, gpuHostLabel, gpuMemoryPercent } from '../../../utils/
 import DashboardMeter from './DashboardMeter.vue';
 import DashboardWidgetHeader from './DashboardWidgetHeader.vue';
 
-const props = defineProps<{ view: GpuView; editMode: boolean }>();
+const props = defineProps<{ view: GpuView; editMode: boolean; fitContent?: boolean }>();
 const { t, locale } = useI18n();
 const exceeded = computed(
   () => props.view.data.filter((gpu) => gpu.over.length && !gpu.stale).length,
@@ -84,7 +84,7 @@ function readings(gpu: GpuDevice) {
 </script>
 
 <template>
-  <section class="h-full min-w-0 flex flex-col overflow-hidden dd-rounded-lg @container/widget" style="background: var(--dd-bg-card)">
+  <section class="min-w-0 flex flex-col overflow-hidden dd-rounded-lg @container/widget" :class="{ 'h-full': !fitContent }" style="background: var(--dd-bg-card)">
     <DashboardWidgetHeader :title="t('gpuView.title')" icon="gpu" :edit-mode="editMode">
       <span v-if="exceeded" class="inline-flex items-center gap-1 text-2xs-plus" style="color: var(--dd-danger-badge)">
         <AppIcon name="warning" :size="14" />

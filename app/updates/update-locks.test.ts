@@ -709,6 +709,35 @@ describe('withContainerUpdateLocks (global semaphore — via dynamic module impo
   // a dynamic import so the module-level semaphore is constructed with the
   // correct process.env value.
 
+  test('a host waiting on cleanup does not take the global update permit', async () => {
+    vi.stubEnv('DD_UPDATE_MAX_CONCURRENT', '1');
+    vi.resetModules();
+    const { withContainerUpdateLocks: withLocks, getUpdateLockSnapshot: getSnap } = await import(
+      './update-locks.js'
+    );
+    const { dockerHostKey, tryAcquireDockerHostCleanup } = await import(
+      './docker-host-activity.js'
+    );
+    const key = dockerHostKey('busy');
+    const finishCleanup = tryAcquireDockerHostCleanup(key)!;
+    const start = vi.fn(async () => 'complete');
+    const waiting = withLocks(['container:busy:app'], start, { dockerHostKeys: [key] });
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(getSnap().semaphore?.available).toBe(1);
+      await expect(
+        withLocks(['container:peer:app'], start, { dockerHostKeys: [dockerHostKey('peer')] }),
+      ).resolves.toBe('complete');
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      finishCleanup();
+      await waiting;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
   test('cap=1 serialises two disjoint-key callers globally', async () => {
     const prev = process.env.DD_UPDATE_MAX_CONCURRENT;
     process.env.DD_UPDATE_MAX_CONCURRENT = '1';

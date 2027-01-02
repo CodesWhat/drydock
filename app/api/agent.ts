@@ -146,6 +146,7 @@ function getAgentsList(req: Request, res: Response) {
       arch: agent.info?.arch,
       cpus: agent.info?.cpus,
       memoryGb: agent.info?.memoryGb,
+      hostMetricsUnavailable: agent.info?.hostMetricsUnavailable,
       uptimeSeconds: agent.info?.uptimeSeconds,
       lastSeen: agent.info?.lastSeen,
       logLevel: agent.info?.logLevel,

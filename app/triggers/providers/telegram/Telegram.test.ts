@@ -243,6 +243,33 @@ test('sendMessage should post to telegram API and return data', async () => {
   expect(result).toEqual({ ok: true });
 });
 
+test.each(['Markdown', 'HTML'])(
+  'can disable link previews in %s messages',
+  async (messageformat) => {
+    const tg = new Telegram();
+    tg.configuration = tg.validateConfiguration({
+      ...configurationValid,
+      messageformat,
+      disablelinkpreview: 'true',
+    });
+    tg.initTrigger();
+    vi.mocked(axios.post).mockResolvedValue({ data: { ok: true } });
+    await tg.sendMessage('https://example.org');
+    expect(vi.mocked(axios.post).mock.calls[0][1]).toMatchObject({
+      text: 'https://example.org',
+      link_preview_options: { is_disabled: true },
+    });
+  },
+);
+
+test('explicit false preserves Telegram defaults and invalid preview settings are rejected', () => {
+  const input = { ...configurationValid, disablelinkpreview: 'false' };
+  expect(telegram.validateConfiguration(input).disablelinkpreview).toBe(false);
+  expect(() => telegram.validateConfiguration({ ...input, disablelinkpreview: 'never' })).toThrow(
+    joi.ValidationError,
+  );
+});
+
 test('sendMessage should reject when Telegram API returns 429', async () => {
   const tg = new Telegram();
   tg.configuration = { ...configurationValid };

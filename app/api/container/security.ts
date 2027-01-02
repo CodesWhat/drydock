@@ -387,9 +387,7 @@ async function handleGetContainerSbom(
   try {
     existingSbomDocument = await readStoredSbomDocument(context, existingSbom, sbomFormat);
   } catch (error: unknown) {
-    context.log.info(
-      `Cached SBOM document is unavailable; regenerating (${context.getErrorMessage(error)})`,
-    );
+    context.log.info(`Cached SBOM document is unavailable (${context.getErrorMessage(error)})`);
   }
   if (existingSbom?.status === 'generated' && existingSbomDocument) {
     res.status(200).json({
@@ -407,6 +405,10 @@ async function handleGetContainerSbom(
   // it needs the same authority as the on-demand scan route. The route itself
   // is declared `read` so a read-only key can still fetch a stored document.
   if (!enforceApiKeyScope(req, res, 'containers:watch')) {
+    return;
+  }
+  if (!securityConfiguration.sbom.enabled) {
+    sendErrorResponse(res, 503, 'SBOM generation is disabled');
     return;
   }
   const sbomSlot = await acquireOnDemandSlot(scanState, res);

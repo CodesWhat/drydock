@@ -23,7 +23,11 @@ async function mountSecurity(
   const wrapper = mount(
     defineComponent({
       setup() {
-        composable = useContainerSecurity({ selectedContainerId, selectedContainerMeta });
+        composable = useContainerSecurity({
+          selectedContainerId,
+          selectedContainerMeta,
+          sbomEnabled: ref(true),
+        });
         return () => h('div');
       },
     }),

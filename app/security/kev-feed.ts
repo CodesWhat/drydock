@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import axios from 'axios';
@@ -82,10 +83,15 @@ async function writeCache(url: string, ids: string[]): Promise<void> {
   try {
     const cachePath = resolveCachePath();
     const document: KevCacheDocument = { url, fetchedAt: new Date().toISOString(), ids };
-    const temporaryPath = `${cachePath}.${process.pid}.tmp`;
+    const temporaryPath = `${cachePath}.${randomUUID()}.tmp`;
     await fs.promises.mkdir(path.dirname(cachePath), { recursive: true });
-    await fs.promises.writeFile(temporaryPath, JSON.stringify(document), 'utf8');
-    await fs.promises.rename(temporaryPath, cachePath);
+    try {
+      await fs.promises.writeFile(temporaryPath, JSON.stringify(document), 'utf8');
+      await fs.promises.rename(temporaryPath, cachePath);
+    } catch (error: unknown) {
+      await fs.promises.rm(temporaryPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
   } catch (error: unknown) {
     logKev.debug(`KEV cache not written (${sanitizeLogParam(getErrorMessage(error))})`);
   }

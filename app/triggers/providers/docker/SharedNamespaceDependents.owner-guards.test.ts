@@ -4,6 +4,7 @@ import {
   describeNamespaceOwnerOutage,
   findNamespaceOwnerOutage,
   getDrydockPidNamespaceRefusal,
+  type SharerRecord,
 } from './SharedNamespaceDependents.js';
 
 vi.mock('node:os', async (importOriginal) => ({
@@ -180,8 +181,8 @@ describe('getDrydockPidNamespaceRefusal', () => {
     );
 
     expect(refusal?.message).toBe(
-      "db can't be updated by Drydock because drydock shares its PID namespace and would be killed. " +
-        'Update it by hand, or remove pid: container:... from Drydock.',
+      "db can't be stopped or replaced by Drydock because drydock shares its PID namespace and would be killed. " +
+        'Do it by hand, or remove pid: container:... from Drydock.',
     );
   });
 
@@ -191,6 +192,46 @@ describe('getDrydockPidNamespaceRefusal', () => {
     await expect(
       getDrydockPidNamespaceRefusal(listingApi([db, middle, drydock(middle)]), '/db', createLog()),
     ).resolves.toBeDefined();
+  });
+
+  test.each(['NetworkMode', 'IpcMode', 'VolumesFrom'])(
+    'protects Drydock when its PID owner joins another container through %s',
+    async (mode) => {
+      const reference = mode === 'VolumesFrom' ? [db.Id] : BORROWED;
+      const middle = spec('middle', 'b', { HostConfig: { [mode]: reference } });
+
+      await expect(
+        getDrydockPidNamespaceRefusal(listingApi([db, middle, drydock(middle)]), 'db', createLog()),
+      ).resolves.toMatchObject({ message: expect.stringContaining('middle') });
+    },
+  );
+
+  test.each([
+    ['owner', 'NetworkMode', false],
+    ['namespace-sharers', 'NetworkMode', true],
+    ['namespace-sharers', 'VolumesFrom', false],
+  ] as const)(
+    'only checks what stopping the %s reaches through %s',
+    async (stops, mode, refused) => {
+      const reference = mode === 'VolumesFrom' ? [db.Id] : BORROWED;
+      const middle = spec('middle', 'b', { HostConfig: { [mode]: reference } });
+      const refusal = await getDrydockPidNamespaceRefusal(
+        listingApi([db, middle, drydock(middle)]),
+        'db',
+        createLog(),
+        { stops },
+      );
+
+      expect(refusal !== undefined).toBe(refused);
+    },
+  );
+
+  test('refuses to stop only the owner when Drydock is in its PID namespace', async () => {
+    await expect(
+      getDrydockPidNamespaceRefusal(listingApi([db, drydock(db)]), 'db', createLog(), {
+        stops: 'owner',
+      }),
+    ).resolves.toBeInstanceOf(DrydockPidNamespaceError);
   });
 
   test('recognises a renamed Drydock by what its image sets', async () => {
@@ -252,6 +293,41 @@ describe('getDrydockPidNamespaceRefusal', () => {
     );
   });
 
+  test('checks restart sharers concurrently within the Docker read limit and keeps listing order', async () => {
+    const sharers = [...'0123456789bc'].map((id) =>
+      spec(`sharer-${id}`, id, { HostConfig: { IpcMode: BORROWED } }),
+    );
+    const specs = [db, ...sharers];
+    const api = listingApi(specs);
+    const release = Promise.withResolvers<void>();
+    const releaseOwner = Promise.withResolvers<void>();
+    api.getContainer.mockImplementation((id) => ({
+      inspect: async () => {
+        await (id === db.Id ? releaseOwner.promise : release.promise);
+        return specs.find((candidate) => candidate.Id === id);
+      },
+    }));
+    const onChecked = vi.fn<(record: SharerRecord) => void>();
+    const refusal = getDrydockPidNamespaceRefusal(api, 'db', createLog(), {
+      stops: 'namespace-sharers',
+      onChecked,
+    });
+
+    try {
+      await vi.waitFor(() => expect(api.getContainer).toHaveBeenCalledTimes(10));
+      release.resolve();
+      await vi.waitFor(() => expect(api.getContainer).toHaveBeenCalledTimes(specs.length));
+      expect(onChecked).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      releaseOwner.resolve();
+      await refusal;
+    }
+
+    await expect(refusal).resolves.toBeUndefined();
+    expect([...onChecked.mock.calls[0][0].sharers.keys()]).toEqual(sharers.map(({ Id }) => Id));
+  });
+
   const unchecked =
     "db wasn't stopped: Drydock couldn't check whether stopping it would kill Drydock, because Docker didn't answer in time. Try again.";
   const silent = () => new DockerReadTimeoutError('timed out');
@@ -268,6 +344,40 @@ describe('getDrydockPidNamespaceRefusal', () => {
     expect(log.warn).toHaveBeenCalledWith(
       'Unable to check whether a Drydock shares the PID namespace of db (timed out)',
     );
+  });
+
+  test('an unanswered restart inspect refuses without starting the queued reads', async () => {
+    const specs = [db, ...[...'0123456789bc'].map((id) => spec(`other-${id}`, id))];
+    const api = listingApi(specs);
+    const releaseOwner = Promise.withResolvers<void>();
+    const releaseOthers = Promise.withResolvers<void>();
+    api.getContainer.mockImplementation((id) => ({
+      inspect: async () => {
+        if (id === db.Id) {
+          await releaseOwner.promise;
+          throw silent();
+        }
+        await releaseOthers.promise;
+        return specs.find((candidate) => candidate.Id === id);
+      },
+    }));
+    const onChecked = vi.fn();
+    const refusal = getDrydockPidNamespaceRefusal(api, 'db', createLog(), {
+      stops: 'namespace-sharers',
+      onChecked,
+    });
+
+    try {
+      await vi.waitFor(() => expect(api.getContainer).toHaveBeenCalledTimes(10));
+      releaseOwner.resolve();
+      await expect(refusal).resolves.toMatchObject({ message: unchecked });
+      expect(onChecked).not.toHaveBeenCalled();
+      expect(api.getContainer).toHaveBeenCalledTimes(10);
+    } finally {
+      releaseOwner.resolve();
+      releaseOthers.resolve();
+      await refusal;
+    }
   });
 
   test('asks an unanswered listing once more, then refuses', async () => {

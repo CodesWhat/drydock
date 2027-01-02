@@ -84,6 +84,13 @@ const EXPECTED_DEFAULTS: [string, string, boolean, boolean, string][] = [
     'When failed logins lock out an account or a source address',
   ],
   [
+    'container-resource-threshold',
+    'Container Resource Threshold',
+    false,
+    false,
+    'When container CPU or memory usage reaches its limit or recovers',
+  ],
+  [
     'gpu-threshold',
     'GPU Threshold',
     false,

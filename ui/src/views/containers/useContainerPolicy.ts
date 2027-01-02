@@ -212,7 +212,6 @@ function buildContainerListPolicyStateFromPolicy(
     normalizePolicyEntries(policy.skipTags).length +
     normalizePolicyEntries(policy.skipDigests).length;
   const maturityMode = normalizeMaturityMode(policy.maturityMode);
-  const maturityMinAgeDays = resolveMaturityMinAgeDays(policy.maturityMinAgeDays);
   const updateDetectedAt = normalizeUpdateDetectedAt(metaRecord.updateDetectedAt);
   const rawSnoozeUntil = typeof policy.snoozeUntil === 'string' ? policy.snoozeUntil : undefined;
   const snoozeUntilMs = rawSnoozeUntil ? new Date(rawSnoozeUntil).getTime() : Number.NaN;
@@ -220,9 +219,14 @@ function buildContainerListPolicyStateFromPolicy(
   const backendMaturityBlocked = findBackendMaturityBlocked(metaRecord);
   const releaseMaturityBlocker = findBackendReleaseMaturityBlocker(metaRecord);
   const blockers = asRecord(metaRecord.updateEligibility)?.blockers;
-  const ageMaturityBlocked =
-    Array.isArray(blockers) &&
-    blockers.some((blocker) => asRecord(blocker)?.reason === 'maturity-not-reached');
+  const ageBlocker = Array.isArray(blockers)
+    ? blockers.find((blocker) => asRecord(blocker)?.reason === 'maturity-not-reached')
+    : undefined;
+  const ageMaturityBlocked = ageBlocker !== undefined;
+  const maturityMinAgeDays = resolveMaturityMinAgeDays(
+    asRecord(ageBlocker?.details)?.minAgeDays,
+    resolveMaturityMinAgeDays(policy.maturityMinAgeDays),
+  );
   const liftableAt = backendMaturityBlocked ? findMaturityLiftableAt(metaRecord) : undefined;
   const fallbackMaturityStartMs = resolveFallbackMaturityClockStartMs(metaRecord, updateDetectedAt);
   const maturityBlocked =

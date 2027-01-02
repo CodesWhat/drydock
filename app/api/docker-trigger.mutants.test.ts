@@ -68,7 +68,7 @@ describe('configured compose file resolution', () => {
   test('a whitespace-only compose file path from the container is ignored, not compared', () => {
     const trigger = compose('/srv/a/compose.yaml', ['   ']);
     expect(isTriggerCompatibleWithContainer(trigger, container)).toBe(true);
-    expect(getDockerTriggerSpecificity(trigger, container)).toBe('compose-catch-all');
+    expect(getDockerTriggerSpecificity(trigger, container)).toBe('compose-file-fallback');
   });
 
   test('blank entries are dropped and the rest still matched', () => {
@@ -110,9 +110,9 @@ describe('configured compose file resolution', () => {
 });
 
 describe('specificity', () => {
-  test('a configured file with no path from the container is a catch-all', () => {
+  test('a configured file without Compose provenance is a fallback', () => {
     expect(getDockerTriggerSpecificity(compose('/srv/a/compose.yaml', []), container)).toBe(
-      'compose-catch-all',
+      'compose-file-fallback',
     );
   });
 

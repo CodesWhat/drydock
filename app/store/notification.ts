@@ -198,6 +198,16 @@ export const DEFAULT_NOTIFICATION_RULES: NotificationRule[] = [
     description: 'When failed logins lock out an account or a source address',
   },
   {
+    id: 'container-resource-threshold',
+    name: 'Container Resource Threshold',
+    enabled: false,
+    triggers: [],
+    bellEnabled: false,
+    bellThreshold: 'all',
+    templates: {},
+    description: 'When container CPU or memory usage reaches its limit or recovers',
+  },
+  {
     id: 'gpu-threshold',
     name: 'GPU Threshold',
     enabled: false,

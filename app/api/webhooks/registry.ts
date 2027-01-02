@@ -14,7 +14,7 @@ import {
   consumeFreshContainerScheduledPollSkip,
   markContainerFreshForScheduledPollSkip,
 } from '../../watchers/registry-webhook-fresh.js';
-import { sendErrorResponse } from '../error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from '../error-response.js';
 import { getFirstHeaderValue } from '../header-value.js';
 import { ROLE_FLOOR_EXEMPT, SESSION_ONLY, scoped } from '../route-scopes.js';
 import { parseRegistryWebhookPayload } from './parsers/index.js';
@@ -177,6 +177,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
   });
 
   // Failed authentication attempts get a tighter budget than the shared one,
@@ -188,6 +189,7 @@ export function init() {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
   });
 
   router.use(webhookLimiter);

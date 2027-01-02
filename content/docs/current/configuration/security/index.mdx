@@ -25,7 +25,7 @@ Grype is the recommended scanner. The image ships no scanner binaries, so with t
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -96,7 +96,7 @@ Each worker runs with a read-only root filesystem, all Linux capabilities droppe
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_AVAILABILITY_POLICY=block
@@ -110,6 +110,15 @@ volumes:
 
 The Security toolbar shows each worker's digest and version and offers touch-friendly **Pull** and **Warm** actions. The equivalent API is `POST /api/v1/server/security/assets/{provider}/{operation}`, with `provider=trivy|grype|syft|cosign` and `operation=pull|warm`. Pull/warm start, success, and failure are written to the audit log.
 
+### Interrupted Grype downloads
+
+Grype unpacks each database update in its cache. A timeout or process kill can leave several gigabytes in a directory named `grype-db-download` followed by digits. Before a database update, Drydock checks these directories for abandoned downloads. It keeps the installed database and skips recent files. The default age threshold is 15 minutes. For a longer worker timeout, Drydock waits until the files are older than that timeout plus five minutes.
+
+- **Workers** use the Grype cache volume on the scanner engine (by default `drydock-scanner-cache-grype`). A short-lived, network-disabled Alpine helper mounts only this cache. The engine needs the pinned image `alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` locally or access to pull it. If the helper fails, Drydock logs a warning and still tries the update.
+- **Local commands** use `GRYPE_DB_CACHE_DIR` or the platform default. If a Grype configuration file controls the cache location, set `GRYPE_DB_CACHE_DIR` explicitly so Drydock can identify it. Drydock skips automatic warm-up and cleanup when you manage updates yourself with `GRYPE_DB_AUTO_UPDATE=false`.
+
+Cleanup runs before an update, so it may take another retry to remove a recent partial download. If the host is short on disk space, pause scans and check the cache before retrying. Keep a separate cache for each independently managed scanner.
+
 ## Locally built images
 
 A registry scan needs a registry copy of the image. An image you built on the Docker host (or loaded with `docker load`) and never pushed has none, so Drydock scans it from the Docker engine that runs the container: it exports the image with `docker save` to a private temporary directory, points Grype, Syft and Trivy at that archive (`docker-archive:` for Grype and Syft, `--input` for Trivy) and deletes it when the scan ends. One scan click exports the image once, and the vulnerability scan (every scanner) and the SBOM read the same archive. A bulk scan exports and scans a local image once per watcher and image ID and shares the result with every container running it. Registry credentials are not used, and the scan result is cached by image ID, so containers sharing one local image share one scan. Signature verification is skipped for a local image, since there is no registry copy to verify.
@@ -117,7 +126,7 @@ A registry scan needs a registry copy of the image. An image you built on the Do
 Drydock treats an image as local when the watcher reports no pull origin for it: no `RepoDigests` on the classic image store, or no pull identity on the containerd image store (where every named image carries a `name@digest` entry whether it was pulled or not). A digest in the reference does not make an image a registry image.
 
 - **Local command:** the archive is written under the process temporary directory (`TMPDIR`, usually `/tmp`), which needs free space for one image.
-- **Scanner worker:** the worker has no Docker socket and keeps none. Drydock exports the image once, uploads it once into a new Docker volume labelled `dd.scan-input=<scan id>` (using `PUT /containers/{id}/archive` on the scanner Docker API, through a short-lived container that is never started), and every Trivy, Grype and Syft worker of that scan mounts the volume read-only at `/scratch`, where the command lines already look for `local-image.tar`. A scan with `both` scanners and several SBOM formats still uploads the image once. The worker's own temporary files move to `/work` for that run. The volume is removed when the scan ends, whether it passed, failed or timed out, after its workers are gone. If Drydock is killed mid-scan, a cleanup at startup and at the start of each scheduled scan removes leftover scanner containers (labelled `dd.scan-worker`, whether they scanned an exported image or a registry one) with their anonymous volumes, and `dd.scan-input` volumes, once they're more than two hours old (or twice the longest scanner timeout, if that is longer). A container that is still running and a volume a container still mounts are left for a later pass, since they may belong to another Drydock on the same engine with a longer timeout. Because a leftover from just before a restart is younger than that, one more pass runs that long after startup, plus a minute, so it's removed without a scan schedule too. A socket proxy in front of the scanner Docker API must allow the calls listed in the [socket proxy guide](/docs/guides/socket-proxy#optional-add-ons). A failure names the staging step rather than the registry.
+- **Scanner worker:** the worker has no Docker socket and keeps none. Drydock exports the image once, uploads it once into a new Docker volume labelled `dd.scan-input=<scan id>` (using `PUT /containers/{id}/archive` on the scanner Docker API, through a short-lived container that is never started), and every Trivy, Grype and Syft worker of that scan mounts the volume read-only at `/scratch`, where the command lines already look for `local-image.tar`. A scan with `both` scanners and several SBOM formats still uploads the image once. The worker's own temporary files move to `/work` for that run. The volume is removed when the scan ends, whether it passed, failed or timed out, after its workers are gone. If Drydock stops mid-scan, both controllers and agents check their scanner engine for leftovers at startup. Controllers also check before each scheduled scan. Cleanup removes leftover scanner containers (labelled `dd.scan-worker`, whether they scanned an exported image or a registry one) with their anonymous volumes, and `dd.scan-input` volumes, once they're more than two hours old (or twice the longest scanner timeout, if that is longer). A container that is still running and a volume a container still mounts are left for a later pass, since they may belong to another Drydock on the same engine with a longer timeout. Because a leftover from just before a restart is younger than that, one more pass runs that long after startup, plus a minute, so it's removed without a scan schedule too. A socket proxy in front of the scanner Docker API must allow the calls listed in the [socket proxy guide](/docs/guides/socket-proxy#optional-add-ons). A failure names the staging step rather than the registry.
 - **Disk sizing for a worker scan:** the tar is written to the process temporary directory first, because Docker's archive upload needs the file size up front, and that copy is deleted as soon as the upload finishes. So the peak is two copies for the length of the upload, then one copy in the Docker volume plus the scanner's own cache. It no longer grows with the number of scanners or SBOM formats. Docker's data root needs free space for one image, and the temporary directory for one image during the upload.
 - **Remote agents:** a controller can't export an image from an agent's engine, so a locally built image on an agent reports that scanning it is not supported. Push it to a registry to scan it.
 
@@ -142,7 +151,7 @@ Use this when you supply a `trivy` binary inside the Drydock container.
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=trivy
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH
@@ -167,7 +176,7 @@ services:
     command: server --listen 0.0.0.0:4954
 
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     depends_on:
       - trivy
     environment:
@@ -193,7 +202,7 @@ Set `DD_SECURITY_BLOCK_SEVERITY=NONE` to run vulnerability scans without blockin
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=NONE
@@ -318,7 +327,7 @@ Docker copies an image's `LABEL` instructions into every container created from 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -352,7 +361,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -367,7 +376,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_VERIFY_SIGNATURES=true
@@ -394,7 +403,7 @@ When enabled, Trivy or Syft generates Software Bill of Materials (SBOM) document
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SBOM_ENABLED=true
@@ -430,7 +439,7 @@ Transient scanner failures (daemon timeout, registry outage) no longer overwrite
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_SCAN_CRON=0 3 * * *   # every day at 3 AM
@@ -528,10 +537,12 @@ Vulnerability data is also available programmatically:
 
 ## SBOM download
 
-SBOM documents can be downloaded from the Security detail panel or via the API:
+The Security and Containers views request SBOMs only when a scanner is configured and SBOM generation is enabled. With generation off, vulnerability reports remain available and the UI hides SBOM controls.
 
-- **UI:** Open the Security detail panel → click **Download SBOM** (works regardless of whether the SBOM viewer toggle is active)
+- **UI:** Open the Security detail panel and click **Download** in the SBOM section.
 - **API:** `GET /api/v1/containers/:id/sbom?format={format}` where `format` is `spdx-json` or `cyclonedx-json`
+
+With a configured scanner, the API can return a cached document in the requested format even when generation is off. On a cache miss, an authorized generation request returns `503 SBOM generation is disabled` without starting a generator or saving an error.
 
 <Callout type="info">When the security scanner is disabled or misconfigured, `GET /api/v1/containers/:id/sbom` returns `503 Service Unavailable` with the message `"Security scanner is not configured"`. This distinguishes "feature intentionally off" from a real server error.</Callout>
 
@@ -573,7 +584,7 @@ Digest templates use the same safe `${…}` interpolation as every other trigger
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     environment:
       - DD_SECURITY_SCANNER=grype
       - DD_SECURITY_BLOCK_SEVERITY=CRITICAL,HIGH

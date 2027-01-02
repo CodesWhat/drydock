@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { mapComponentsToList } from '../../api/component.js';
 import * as apiTrigger from '../../api/trigger.js';
 import * as registry from '../../registry/index.js';
 import * as storeContainer from '../../store/container.js';
+import type { Database } from '../../store/db/driver.js';
+import * as updateOperationStore from '../../store/update-operation.js';
+import { createMigratedMemoryDatabase } from '../../test/sqlite-db.js';
+import { UpdateRequestError } from '../../updates/request-update.js';
 import * as triggerApi from './trigger.js';
 
 const { mockLoggerChild, mockLogError, mockLogWarn } = vi.hoisted(() => ({
@@ -184,6 +188,7 @@ describe('agent API trigger', () => {
       expect(mockTrigger.triggerBatch).toHaveBeenCalledWith(
         [stored('c1'), stored('c2')],
         undefined,
+        true,
       );
       expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -397,6 +402,144 @@ describe('agent API trigger', () => {
       });
     });
 
+    test('rejects a batch that assigns one update id to two containers', async () => {
+      req.params = { type: 'docker', name: 'update' };
+      req.body = [
+        { id: 'c1', operationId: 'shared' },
+        { id: 'c2', operationId: 'shared' },
+      ];
+      const trigger = mockTriggerWith();
+      await triggerApi.runTriggerBatch(req, res);
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(trigger.triggerBatch).not.toHaveBeenCalled();
+    });
+
+    test('accepts one copy of an identical container and operation in a batch', async () => {
+      req.params = { type: 'docker', name: 'update' };
+      req.body = [
+        { id: 'c1', operationId: 'same' },
+        { id: 'c1', operationId: 'same' },
+      ];
+      const trigger = mockTriggerWith();
+      await triggerApi.runTriggerBatch(req, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(trigger.triggerBatch).toHaveBeenCalledWith(
+        [stored('c1')],
+        {
+          operationIds: new Map([['c1', 'same']]),
+        },
+        true,
+      );
+    });
+
+    test('rejects two different operation ids for a container in the same batch', async () => {
+      req.params = { type: 'docker', name: 'update' };
+      req.body = [
+        { id: 'c1', operationId: 'first' },
+        { id: 'c1', operationId: 'second' },
+      ];
+      const trigger = mockTriggerWith();
+      await triggerApi.runTriggerBatch(req, res);
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(trigger.triggerBatch).not.toHaveBeenCalled();
+    });
+
+    test('reserves a fresh batch id before dispatch and returns the skipped row on retry', async () => {
+      req.params = { type: 'docker', name: 'update' };
+      req.body = [
+        { id: 'c1', operationId: 'fresh' },
+        { id: 'c2', operationId: 'retained' },
+      ];
+      const trigger = mockTriggerWith();
+      const retained = { id: 'retained', containerId: 'c2', status: 'succeeded' };
+      let fresh: Record<string, unknown> | undefined;
+      const lookup = vi
+        .spyOn(updateOperationStore, 'getOperationById')
+        .mockImplementation((id) => (id === 'retained' ? retained : fresh) as never);
+      const insert = vi.spyOn(updateOperationStore, 'insertOperation').mockImplementation((row) => {
+        fresh = { ...row };
+        return fresh as never;
+      });
+      const terminal = vi
+        .spyOn(updateOperationStore, 'markOperationTerminal')
+        .mockImplementation((_id, patch) => {
+          fresh = { ...fresh, ...patch };
+          return fresh as never;
+        });
+      const retry = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+      trigger.triggerBatch.mockImplementation(async () => {
+        expect(fresh).toMatchObject({ id: 'fresh', status: 'queued', containerId: 'c1' });
+        await triggerApi.runTriggerBatch({ ...req, body: [req.body[0]] }, retry);
+        return [];
+      });
+      try {
+        await triggerApi.runTriggerBatch(req, res);
+        expect(trigger.triggerBatch).toHaveBeenCalledOnce();
+        expect(retry.json).toHaveBeenCalledWith({
+          operations: [expect.objectContaining({ operationId: 'fresh', status: 'queued' })],
+        });
+        expect(res.json).toHaveBeenCalledWith({
+          operations: [expect.objectContaining({ operationId: 'retained', status: 'succeeded' })],
+        });
+        expect(terminal).toHaveBeenCalledWith(
+          'fresh',
+          expect.objectContaining({ status: 'failed' }),
+        );
+      } finally {
+        lookup.mockRestore();
+        insert.mockRestore();
+        terminal.mockRestore();
+      }
+    });
+
+    test('returns the stored operation on an agent batch retry after the container is gone', async () => {
+      req.params = { type: 'docker', name: 'update' };
+      req.body = [{ id: 'c1', operationId: 'finished' }];
+      const trigger = mockTriggerWith();
+      vi.mocked(storeContainer.getContainer).mockReturnValue(undefined);
+      const lookup = vi.spyOn(updateOperationStore, 'getOperationById').mockReturnValue({
+        id: 'finished',
+        containerId: 'c1',
+        containerName: 'web',
+        status: 'succeeded',
+        phase: 'succeeded',
+      } as never);
+      try {
+        await triggerApi.runTriggerBatch(req, res);
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json).toHaveBeenCalledWith({
+          operations: [expect.objectContaining({ operationId: 'finished', status: 'succeeded' })],
+        });
+        expect(trigger.triggerBatch).not.toHaveBeenCalled();
+      } finally {
+        lookup.mockRestore();
+      }
+    });
+
+    test.each(['queued', 'in-progress'])(
+      'refuses a batch update while a %s operation holds the container',
+      async (status) => {
+        req.params = { type: 'docker', name: 'update' };
+        req.body = [{ id: 'c1', operationId: 'another' }];
+        const trigger = mockTriggerWith();
+        const lookup = vi
+          .spyOn(updateOperationStore, 'getActiveOperationByContainerId')
+          .mockReturnValue({ id: 'recovering', status } as never);
+        try {
+          await triggerApi.runTriggerBatch(req, res);
+          expect(res.status).toHaveBeenCalledWith(409);
+          expect(res.json).toHaveBeenCalledWith(
+            expect.objectContaining({
+              error: `Container update already ${status === 'queued' ? 'queued' : 'in progress'}`,
+            }),
+          );
+          expect(trigger.triggerBatch).not.toHaveBeenCalled();
+        } finally {
+          lookup.mockRestore();
+        }
+      },
+    );
+
     test('should extract operationId fields and pass as runtimeContext (#289)', async () => {
       req.params = { type: 'docker', name: 'update' };
       req.body = [
@@ -405,12 +548,16 @@ describe('agent API trigger', () => {
       ];
       const mockTrigger = mockTriggerWith();
       await triggerApi.runTriggerBatch(req, res);
-      expect(mockTrigger.triggerBatch).toHaveBeenCalledWith([stored('c1'), stored('c2')], {
-        operationIds: new Map([
-          ['c1', 'op-uuid-1'],
-          ['c2', 'op-uuid-2'],
-        ]),
-      });
+      expect(mockTrigger.triggerBatch).toHaveBeenCalledWith(
+        [stored('c1'), stored('c2')],
+        {
+          operationIds: new Map([
+            ['c1', 'op-uuid-1'],
+            ['c2', 'op-uuid-2'],
+          ]),
+        },
+        true,
+      );
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
@@ -422,6 +569,7 @@ describe('agent API trigger', () => {
       expect(mockTrigger.triggerBatch).toHaveBeenCalledWith(
         [stored('c1'), stored('c2')],
         undefined,
+        true,
       );
       expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -434,9 +582,13 @@ describe('agent API trigger', () => {
       ];
       const mockTrigger = mockTriggerWith();
       await triggerApi.runTriggerBatch(req, res);
-      expect(mockTrigger.triggerBatch).toHaveBeenCalledWith([stored('c1'), stored('c2')], {
-        operationIds: new Map([['c2', 'op-uuid-2']]),
-      });
+      expect(mockTrigger.triggerBatch).toHaveBeenCalledWith(
+        [stored('c1'), stored('c2')],
+        {
+          operationIds: new Map([['c2', 'op-uuid-2']]),
+        },
+        true,
+      );
       expect(res.status).toHaveBeenCalledWith(200);
     });
 
@@ -721,6 +873,157 @@ describe('agent API trigger', () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({ error: 'Internal Server Error' }),
       );
+    });
+  });
+
+  describe('persisted batch reservations', () => {
+    const container = (id: string) => ({ id, name: id, watcher: 'local', labels: {} });
+    let database: Database;
+    let triggerBatch: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      database = createMigratedMemoryDatabase();
+      updateOperationStore.createCollections(database, { agent: true });
+      storeContainer.getContainer.mockImplementation(container);
+      req.params = { type: 'docker', name: 'update' };
+      triggerBatch = vi.fn();
+      registry.getState.mockReturnValue({ trigger: { 'docker.update': { triggerBatch } } });
+    });
+
+    afterEach(() => database.close());
+
+    function addBlockingOperation(status: 'queued' | 'in-progress') {
+      return updateOperationStore.insertOperation({
+        id: 'blocking-operation',
+        containerId: 'busy',
+        containerName: 'busy',
+        status,
+      });
+    }
+
+    test.each([Error, UpdateRequestError])(
+      'fails only reservations still queued when the provider rejects with %p',
+      async (ErrorType) => {
+        req.body = [
+          { id: 'waiting', operationId: 'waiting-operation' },
+          { id: 'started', operationId: 'started-operation' },
+          { id: 'finished', operationId: 'finished-operation' },
+        ];
+        const message = 'Could not read https://user:secret@compose.example.com/compose.yml';
+        const error =
+          ErrorType === UpdateRequestError
+            ? new UpdateRequestError(422, message)
+            : new Error(message);
+        triggerBatch.mockImplementation(async () => {
+          updateOperationStore.updateOperation('started-operation', {
+            status: 'in-progress',
+            phase: 'prepare',
+          });
+          updateOperationStore.markOperationTerminal('finished-operation', { status: 'succeeded' });
+          throw error;
+        });
+
+        await triggerApi.runTriggerBatch(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(ErrorType === UpdateRequestError ? 422 : 500);
+        expect(updateOperationStore.getOperationById('waiting-operation')).toMatchObject({
+          status: 'failed',
+          phase: 'failed',
+          lastError: 'Could not read https://[REDACTED]@compose.example.com/compose.yml',
+        });
+        expect(updateOperationStore.getActiveOperationByContainerId('waiting')).toBeUndefined();
+        expect(updateOperationStore.getOperationById('started-operation')?.status).toBe(
+          'in-progress',
+        );
+        expect(updateOperationStore.getOperationById('finished-operation')?.status).toBe(
+          'succeeded',
+        );
+      },
+    );
+
+    test.each([
+      ['queued', 'Container update already queued'],
+      ['in-progress', 'Container update already in progress'],
+    ] as const)(
+      'reports a %s conflict after the eligible sibling settles',
+      async (status, error) => {
+        const blocking = addBlockingOperation(status);
+        req.body = [
+          { id: 'busy', operationId: 'refused-operation' },
+          { id: 'free', operationId: 'free-operation' },
+        ];
+        const sibling = Promise.withResolvers<void>();
+        triggerBatch.mockImplementation(async () => {
+          await sibling.promise;
+          updateOperationStore.markOperationTerminal('free-operation', { status: 'succeeded' });
+        });
+
+        const response = triggerApi.runTriggerBatch(req, res);
+        try {
+          expect(triggerBatch).toHaveBeenCalledExactlyOnceWith(
+            [container('free')],
+            { operationIds: new Map([['free', 'free-operation']]) },
+            true,
+          );
+          expect(res.status).not.toHaveBeenCalled();
+        } finally {
+          sibling.resolve();
+          await response;
+        }
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error }));
+        expect(updateOperationStore.getOperationById('free-operation')?.status).toBe('succeeded');
+        expect(updateOperationStore.getOperationById('refused-operation')).toMatchObject({
+          containerId: 'busy',
+          status: 'failed',
+          phase: 'failed',
+          lastError: error,
+        });
+        expect(updateOperationStore.getOperationById(blocking.id)).toMatchObject(blocking);
+      },
+    );
+
+    test('skips the provider when every container is busy', async () => {
+      const blocking = addBlockingOperation('queued');
+      updateOperationStore.insertOperation({
+        id: 'other-blocking-operation',
+        containerId: 'other-busy',
+        containerName: 'other-busy',
+        status: 'in-progress',
+      });
+      req.body = [{ id: 'busy' }, { id: 'other-busy', operationId: 'refused-operation' }];
+
+      await triggerApi.runTriggerBatch(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: 'Container update already queued' }),
+      );
+      expect(triggerBatch).not.toHaveBeenCalled();
+      expect(updateOperationStore.getOperationsByContainerId('busy')).toHaveLength(1);
+      expect(updateOperationStore.getOperationById(blocking.id)).toMatchObject(blocking);
+      expect(updateOperationStore.getOperationById('refused-operation')).toMatchObject({
+        status: 'failed',
+        lastError: 'Container update already in progress',
+      });
+    });
+
+    test('reports the conflict and closes an eligible reservation when batch setup fails', async () => {
+      addBlockingOperation('in-progress');
+      req.body = [{ id: 'busy' }, { id: 'free', operationId: 'free-operation' }];
+      triggerBatch.mockRejectedValue(new Error('Could not read Compose file'));
+
+      await triggerApi.runTriggerBatch(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: 'Container update already in progress' }),
+      );
+      expect(updateOperationStore.getOperationById('free-operation')).toMatchObject({
+        status: 'failed',
+        lastError: 'Could not read Compose file',
+      });
     });
   });
 });

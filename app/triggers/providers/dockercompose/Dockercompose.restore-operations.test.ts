@@ -140,13 +140,16 @@ describe('Dockercompose compose restore operation records', () => {
       labels: { 'com.docker.compose.service': 'nginx' },
     });
 
-    vi.spyOn(trigger, 'getComposeFile').mockResolvedValue(Buffer.from(composeFileContent));
+    let currentText = composeFileContent;
+    vi.spyOn(trigger, 'getComposeFile').mockImplementation(async () => Buffer.from(currentText));
     vi.spyOn(trigger, 'getComposeFileAsObject').mockResolvedValue(
       makeCompose({ nginx: { image: 'nginx:1.0.0' } }),
     );
     // First write is the compose mutation, second is the restore that fails.
     vi.spyOn(trigger, 'writeComposeFile')
-      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async (_file, text) => {
+        currentText = text;
+      })
       .mockRejectedValueOnce(new Error('compose restore write failed'));
     vi.spyOn(trigger, 'pullImage').mockResolvedValue();
     vi.spyOn(trigger, 'stopContainer').mockResolvedValue();

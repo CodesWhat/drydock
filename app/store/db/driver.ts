@@ -84,6 +84,7 @@ export interface Database {
 export interface OpenDatabaseOptions {
   readOnly?: boolean;
   busyTimeoutMs?: number;
+  configureJournalMode?: boolean;
 }
 
 export const MEMORY_DATABASE_LOCATION = ':memory:';
@@ -363,7 +364,8 @@ export function applyOpenPragmas(db: Database, busyTimeoutMs: number, journalMod
  * `location` is either an absolute file path or `:memory:`. Memory databases
  * cannot journal, so the WAL probe is skipped for them rather than warning on
  * every agent-mode start; a read-only connection cannot change journal mode at
- * all, so it is skipped there too.
+ * all, so it is skipped there too. Callers that defer the journal change
+ * must set durability before writing and apply the journal mode themselves.
  */
 export function openDatabase(location: string, options: OpenDatabaseOptions = {}): Database {
   const readOnly = options.readOnly === true;
@@ -456,10 +458,15 @@ export function openDatabase(location: string, options: OpenDatabaseOptions = {}
     },
   };
 
-  let journalMode: string | undefined;
-  if (!readOnly && location !== MEMORY_DATABASE_LOCATION) {
-    journalMode = applyJournalMode(database, location);
+  try {
+    const journalMode =
+      !readOnly && location !== MEMORY_DATABASE_LOCATION && options.configureJournalMode !== false
+        ? applyJournalMode(database, location)
+        : undefined;
+    applyOpenPragmas(database, busyTimeoutMs, journalMode);
+    return database;
+  } catch (error: unknown) {
+    database.close();
+    throw error;
   }
-  applyOpenPragmas(database, busyTimeoutMs, journalMode);
-  return database;
 }

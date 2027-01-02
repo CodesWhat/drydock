@@ -3,6 +3,8 @@ import type { ContainerInfo, ImageInfo, NetworkInspectInfo, PruneNetworksInfo } 
 /** Label that exempts a container, image, volume or network from every cleanup run. */
 export const CLEANUP_EXCLUDE_LABEL = 'dd.cleanup.exclude';
 
+export const CLEANUP_INVENTORY_TIMEOUT_MS = 60_000;
+
 export const CLEANUP_TYPES = [
   'danglingImages',
   'unusedImages',
@@ -41,7 +43,7 @@ export interface CleanupDockerApi {
   getVolume(name: string): { remove(options?: Record<string, unknown>): Promise<unknown> };
   pruneNetworks(options?: Record<string, unknown>): Promise<PruneNetworksInfo>;
   pruneBuilder(options?: Record<string, unknown>): Promise<{ SpaceReclaimed?: number }>;
-  df(): Promise<DockerDiskUsage>;
+  df(options?: Record<string, unknown>): Promise<DockerDiskUsage>;
 }
 
 interface DockerDiskUsage {

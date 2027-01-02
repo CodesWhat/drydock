@@ -107,6 +107,10 @@ export const GPU_MONITORING_MIGRATION_VERSION = 27;
 /** update_operations.replacement_never_started, so recovery keeps it across a restart. */
 export const REPLACEMENT_NEVER_STARTED_MIGRATION_VERSION = 28;
 
+export const AGENT_OPERATION_ID_MIGRATION_VERSION = 29;
+
+export const ROLLBACK_RECOVERY_MIGRATION_VERSION = 30;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -366,6 +370,16 @@ ALTER TABLE containers ADD COLUMN label_owned TEXT;
     // Nullable: only recovery sets it, and an older row reads back as not known.
     note: 'add update_operations.replacement_never_started',
     sql: 'ALTER TABLE update_operations ADD COLUMN replacement_never_started INTEGER;',
+  },
+  {
+    version: AGENT_OPERATION_ID_MIGRATION_VERSION,
+    note: 'add update_operations.agent_operation_id for remote handoff recovery',
+    sql: 'ALTER TABLE update_operations ADD COLUMN agent_operation_id TEXT;',
+  },
+  {
+    version: ROLLBACK_RECOVERY_MIGRATION_VERSION,
+    note: 'add update_operations.rollback_recovery for native rollback restart recovery',
+    sql: 'ALTER TABLE update_operations ADD COLUMN rollback_recovery TEXT;',
   },
 ];
 

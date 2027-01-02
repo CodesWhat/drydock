@@ -1,5 +1,6 @@
 import type { Server } from 'node:net';
 import { getErrorMessage } from './error.js';
+import { exitAfterLog } from './exit-after-log.js';
 
 interface ListenContext {
   log: { info: (message: string) => void; error: (message: string) => void };
@@ -23,7 +24,7 @@ export function listenOrExit<T>(
   const server = listen((error) => {
     if (error) {
       log.error(`${label} cannot listen on port ${port} (${protocol}): ${getErrorMessage(error)}`);
-      process.exit(1);
+      void exitAfterLog(1);
     } else {
       log.info(`${label} listening on port ${port} (${protocol})`);
       resolve();

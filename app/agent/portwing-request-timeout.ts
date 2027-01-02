@@ -101,14 +101,3 @@ export function containerStopArgs(inspection: unknown): [] | [{ t: number }] {
     ? [{ t: stopTimeout }]
     : [];
 }
-
-/** containerStopArgs for a handle that still needs inspecting; a failed inspect sends no argument. */
-export async function containerStopArgsBestEffort(handle: {
-  inspect: () => Promise<unknown>;
-}): Promise<[] | [{ t: number }]> {
-  try {
-    return containerStopArgs(await handle.inspect());
-  } catch {
-    return [];
-  }
-}

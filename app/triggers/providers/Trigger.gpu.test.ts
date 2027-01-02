@@ -1,9 +1,11 @@
 import * as event from '../../event/index.js';
 import * as notificationStore from '../../store/notification.js';
+import { enqueueOutboxEntry } from '../../store/notification-outbox.js';
 import Trigger, { getNotificationEvent } from './Trigger.js';
 
 vi.mock('../../log');
 vi.mock('../../event');
+vi.mock('../../store/notification-outbox.js', () => ({ enqueueOutboxEntry: vi.fn() }));
 vi.mock('../../registry/index.js', () => ({
   getState: () => ({ watcher: {}, trigger: {}, registry: {}, authentication: {}, agent: {} }),
 }));
@@ -175,5 +177,101 @@ describe('GPU threshold notifications', () => {
     expect(handle).toHaveBeenCalledWith(payload);
     await trigger.deregisterComponent();
     expect(unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('container resource notifications', () => {
+  const sample: event.ContainerResourceThresholdEventPayload = {
+    state: 'firing',
+    metric: 'cpu',
+    value: 95,
+    limit: 90,
+    forSeconds: 60,
+    timestamp: '2026-12-31T12:00:00Z',
+    containerName: 'web',
+    container: {
+      id: 'web-1',
+      name: 'web',
+      watcher: 'local',
+      image: { tag: { value: '1.0' } },
+    } as never,
+  };
+  beforeEach(() => {
+    vi.mocked(enqueueOutboxEntry).mockClear();
+    vi.mocked(notificationStore.isTriggerEnabledForRule).mockReturnValue(true);
+  });
+  test('queues both rendered transitions for individual delivery in batch mode', async () => {
+    const trigger = createTrigger();
+    const send = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    await trigger.handleContainerResourceThreshold(sample);
+    await trigger.handleContainerResourceThreshold({
+      ...sample,
+      state: 'recovered',
+      metric: 'memory',
+      value: 45,
+      forSeconds: 0,
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(enqueueOutboxEntry).toHaveBeenCalledTimes(2);
+    const [high, low] = vi.mocked(enqueueOutboxEntry).mock.calls.map(([entry]) => {
+      expect(entry).toMatchObject({
+        eventName: 'container-resource-threshold',
+        containerId: 'web-1',
+      });
+      return entry.payload.container as typeof sample.container;
+    });
+    expect(trigger.renderSimpleTitle(high)).toContain('web - High CPU usage');
+    expect(trigger.renderSimpleBody(high)).toContain('95%, at or above 90% for 60 seconds.');
+    expect(trigger.renderSimpleTitle(low)).toContain('Memory usage back to normal');
+    expect(trigger.renderSimpleBody(low)).toContain('back below 90% at 45%.');
+    expect(getNotificationEvent(high)).toMatchObject({
+      metric: 'cpu',
+      state: 'firing',
+      value: 95,
+      limit: 90,
+      forSeconds: 60,
+    });
+    expect(sample.container).not.toHaveProperty('notificationEvent');
+  });
+  test('respects disabled rules and never dispatches an action', async () => {
+    const trigger = createTrigger('simple');
+    const send = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
+    vi.mocked(notificationStore.isTriggerEnabledForRule).mockReturnValue(false);
+    await trigger.handleContainerResourceThreshold(sample);
+    vi.mocked(notificationStore.isTriggerEnabledForRule).mockReturnValue(true);
+    trigger.type = 'command';
+    await trigger.handleContainerResourceThreshold(sample);
+    expect(send).not.toHaveBeenCalled();
+    expect(enqueueOutboxEntry).not.toHaveBeenCalled();
+  });
+  test('previews an alert and tolerates incomplete events', () => {
+    expect(
+      createTrigger().previewNotificationTemplates('container-resource-threshold'),
+    ).toMatchObject({
+      simpleTitle: expect.stringContaining('High CPU usage'),
+      simpleBody: expect.stringContaining('95%'),
+    });
+    expect(
+      getNotificationEvent({
+        notificationEvent: { kind: 'container-resource-threshold' },
+      } as never),
+    ).toMatchObject({ state: 'firing', metric: 'cpu', value: 0, limit: 0, forSeconds: 0 });
+  });
+  test('subscribes once and unsubscribes on deregistration', async () => {
+    const stop = vi.fn();
+    let notify: ((p: event.ContainerResourceThresholdEventPayload) => unknown) | undefined;
+    vi.mocked(event.registerContainerResourceThreshold).mockImplementation((handler) => {
+      notify = handler;
+      return stop;
+    });
+    const trigger = createTrigger('simple');
+    const handle = vi
+      .spyOn(trigger, 'handleContainerResourceThreshold')
+      .mockResolvedValue(undefined);
+    await trigger.init();
+    await notify?.(sample);
+    expect(handle).toHaveBeenCalledWith(sample);
+    await trigger.deregisterComponent();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

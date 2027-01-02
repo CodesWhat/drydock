@@ -416,6 +416,7 @@ describe('Container Router', () => {
         standardHeaders: true,
         legacyHeaders: false,
         validate: { xForwardedForHeader: false },
+        handler: expect.any(Function),
         ...limit,
       });
     });
@@ -1312,12 +1313,11 @@ describe('Container Router', () => {
 
   describe('getContainerSbom', () => {
     beforeEach(() => {
-      // SBOM endpoint requires enabled scanner; individual tests override as needed.
       getSecurityConfiguration.mockReturnValue({
         enabled: true,
         scanner: 'trivy',
         signature: { verify: false },
-        sbom: { enabled: false, formats: [] },
+        sbom: { enabled: true, formats: ['spdx-json'] },
       });
     });
 

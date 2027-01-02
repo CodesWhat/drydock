@@ -39,6 +39,7 @@ type UnknownRecord = Record<string, unknown>;
 const CAUGHT_UP_SUFFIX = ' (caught up after reconnect)';
 
 interface PendingStateEvent {
+  died: boolean;
   exitCode?: number;
   oom: boolean;
   stopped: boolean;
@@ -142,11 +143,16 @@ export class ContainerStateAlertTracker {
       return;
     }
     const action = record.Action ?? record.status;
-    if (action !== 'die' && action !== 'oom' && action !== 'stop') {
+    if (action !== 'die' && action !== 'oom' && action !== 'stop' && action !== 'start') {
       return;
     }
     const containerId = resolveContainerId(record);
     if (!containerId) {
+      return;
+    }
+
+    if (action === 'start') {
+      this.closeStopped(containerId, context.eventTimeMs);
       return;
     }
 
@@ -164,11 +170,8 @@ export class ContainerStateAlertTracker {
       entry = undefined;
     }
     if (!entry) {
-      if (action === 'stop') {
-        // A `stop` with no `die` ahead of it is not a state change we have not seen.
-        return;
-      }
       entry = {
+        died: false,
         oom: false,
         stopped: false,
         replayed: false,
@@ -192,7 +195,17 @@ export class ContainerStateAlertTracker {
       entry.stopped = true;
     } else {
       const attributes = asRecord(asRecord(record.Actor)?.Attributes);
+      entry.died = true;
       entry.exitCode = parseExitCode(attributes?.exitCode);
+    }
+  }
+
+  /** A new run began, so a pending stop must not be read as the reason the new run exits. */
+  private closeStopped(containerId: string, startedAtMs = Number.POSITIVE_INFINITY): void {
+    const entry = this.pending.get(containerId);
+    if (entry?.stopped && startedAtMs >= (entry.eventTimeMs ?? 0)) {
+      clearTimeout(entry.timer);
+      void this.settle(containerId);
     }
   }
 
@@ -210,6 +223,8 @@ export class ContainerStateAlertTracker {
     // The timer only exists while the entry does, and dispose() clears every timer.
     const entry = this.pending.get(containerId) as PendingStateEvent;
     this.pending.delete(containerId);
+    // Docker may report stop before die. A lone stop is still not an exit.
+    if (!entry.died && !entry.oom) return;
     try {
       await this.classify(containerId, entry);
     } catch (e: unknown) {

@@ -1,5 +1,6 @@
 import { STATUS_CODES } from 'node:http';
 import type { Response } from 'express';
+import type { RateLimitExceededEventHandler } from 'express-rate-limit';
 import { type ApiErrorCode, defaultErrorCodeForStatus } from './error-codes.js';
 
 type ErrorDetails = Record<string, unknown>;
@@ -32,3 +33,7 @@ export function sendErrorResponse(
     ...(details ? { details } : {}),
   });
 }
+
+export const sendRateLimitResponse: RateLimitExceededEventHandler = (_req, res, _next, options) => {
+  sendErrorResponse(res, options.statusCode, options.message);
+};

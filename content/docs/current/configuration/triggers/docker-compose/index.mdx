@@ -65,6 +65,8 @@ For every update, Drydock resolves the active compose-file chain in this order, 
 3. **Docker inspect fallback** re-reads those standard Compose project labels from the live container when they were absent from the watcher snapshot.
 4. **Trigger-level `FILE` configuration**. `DD_ACTION_DOCKERCOMPOSE_{trigger_name}_FILE` is the last-resort default. If it names a directory, Drydock probes `compose.yaml`, `compose.yml`, `docker-compose.yaml`, then `docker-compose.yml`. A configured `FILE` also limits the action: a container whose resolved compose files don't include it is skipped with a warning.
 
+By default, when both Docker and Docker Compose actions apply, Drydock prefers Compose for a container with Compose labels and Docker for a standalone container. A compatible `AUTO=false` action named in `dd.action.include` takes priority. A local Compose action without `FILE` needs a Compose project or file label in the watcher snapshot before it can be selected.
+
 Most Docker Compose users do not need to configure the file path at all. As long as containers were started with `docker compose up`, the `config_files` label is present and Drydock resolves the path automatically.
 
 The removed `wud.compose.file` label is not part of this chain and is ignored in v1.6.
@@ -200,11 +202,15 @@ Starting with v1.9.0-rc.12, Drydock tries to preserve inline Compose configs whe
 
 ## Failure safety
 
-Before removing the running container, Drydock verifies that the target image can run on the daemon architecture. The old container is kept under its temporary name until the replacement has started and passed the check. If the replacement fails, Drydock removes it, renames the old container back and starts it if it was running. Docker deletes an `--rm` (`AutoRemove`) container when it stops, so that one is created again from its captured specification instead. This does not replace a service-level health check, but it prevents common compose update failures from leaving the service absent.
+Before replacing the container, Drydock verifies that the target image can run on the daemon architecture. It keeps the old container under its temporary name while the replacement starts, runs its `post_start` hooks and passes the [liveness check](/docs/configuration/actions#post-start-liveness-check). If the replacement has a healthcheck, it must also pass the [health gate](/docs/configuration/actions#health-gate). An unhealthy result or a timeout uses the same rollback as a liveness failure. Drydock removes the replacement, restores the old container and restores the Compose file changes for the failed service. Later services aren't recreated, and completed services keep their file changes. Compose-file-once mode runs the same checks on each replacement.
 
-If Drydock restarts during a Compose update, it finishes or undoes the update on startup, as described in [Restart recovery](/docs/configuration/self-update#restart-recovery). The compose file is written before the container is replaced and recovery doesn't change it back. Recovery runs the service's [`post_start` hooks](/docs/configuration/actions#post_start-hooks-after-a-restart) on the container it leaves. When the old container is restored, the operation's last error names the file and the image it still refers to. Edit the file before your next `docker compose up`, or Compose applies the update.
+If you edit the Compose file while a health check is running, Drydock preserves unrelated edits during rollback. If the same image entry has changed, Drydock reports the conflict and leaves the file for you to reconcile before the next `docker compose up`.
 
-A manual or automatic rollback keeps the old container the same way, but Drydock doesn't resume a rollback after a restart. If one is interrupted, look for a `{name}-old-{timestamp}` container and either remove the new container and rename the old one back, or keep the new one. Both containers can be stopped at this point. After renaming the old one back, start it with `docker start <name>` if it was running before. If you keep the new one, start it and check it before you remove the old one.
+Docker deletes an `--rm` (`AutoRemove`) container when it stops, so Drydock recreates it from its captured specification. If its tag moves during creation, Drydock retries the restore by the original image ID.
+
+If Drydock restarts during a Compose update, it finishes or undoes the update on startup, as described in [Restart recovery](/docs/configuration/self-update#restart-recovery). The compose file is written before the container is replaced and recovery doesn't change it back. Recovery runs the service's [`post_start` hooks](/docs/configuration/actions#post_start-hooks-after-a-restart) on the container it leaves. When the old container is restored, the operation's last error names the file if it still refers to the new image. If the check takes longer than 60 seconds, recovery continues and reports that the file couldn't be checked. Check the file before your next `docker compose up`, and edit it if it still refers to the new image.
+
+A manual or automatic rollback keeps the old container through the liveness check and skips the health gate. Drydock doesn't resume a Compose rollback after a restart. If one is interrupted, look for a `{name}-old-{timestamp}` container and either remove the new container and rename the old one back, or keep the new one. Both containers can be stopped at this point. After renaming the old one back, start it with `docker start <name>` if it was running before. If you keep the new one, start it and check it before you remove the old one.
 
 Drydock also checks what the container it just created actually came up on, but only when it has something to check. A container created from a `repo:tag@sha256:...` reference can resolve to one image and nothing else, so nothing is compared.
 
@@ -244,7 +250,7 @@ When Drydock rewrites a compose file it keeps the file's permissions and owner, 
 
 ### Image Backup & Rollback
 
-Image backups are retained per container (controlled by the `BACKUPCOUNT` variable). You can roll back to any retained backup via the API. See [Image Backup & Rollback on the Docker trigger](/docs/configuration/triggers/docker#image-backup--rollback).
+Image backups are retained per container (controlled by the `BACKUPCOUNT` variable). You can roll back to any retained backup via the API. After the restored container passes its checks, Drydock waits up to five minutes for Docker to remove the old container. If removal times out, Drydock logs a warning and keeps the restored container running. See [Image Backup & Rollback on the Docker trigger](/docs/configuration/triggers/docker#image-backup--rollback).
 
 ### Security Gate (Update Bouncer)
 
@@ -299,7 +305,7 @@ Example using `group_add`:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     group_add:
       - "${COMPOSE_FILES_GID}"
     volumes:
@@ -320,7 +326,7 @@ services:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     volumes:
     - /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml
@@ -335,7 +341,7 @@ docker run \
   -v /etc/my-services/docker-compose.yml:/drydock/docker-compose.yml \
   -e "DD_ACTION_DOCKERCOMPOSE_EXAMPLE_FILE=/drydock/docker-compose.yml" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 <Tab value="Label">

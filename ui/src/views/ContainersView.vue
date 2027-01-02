@@ -11,6 +11,11 @@ import { containersViewTemplateContextKey } from '../components/containers/conta
 import { useBreakpoints } from '../composables/useBreakpoints';
 import { useColumnVisibility } from '../composables/useColumnVisibility';
 import { useContainerFilters } from '../composables/useContainerFilters';
+import {
+  applyContainerSearch,
+  type ContainerSearchFilters,
+  readContainerSearch,
+} from '../composables/useContainerSavedSearches';
 import { useDependencyGraph } from '../composables/useDependencyGraph';
 import { useDetailPanel, useDetailPanelStorage } from '../composables/useDetailPanel';
 import { LOG_AUTO_FETCH_INTERVALS } from '../composables/useLogViewerBehavior';
@@ -26,6 +31,7 @@ import { usePreference } from '../preferences/usePreference';
 import { useViewMode } from '../preferences/useViewMode';
 import type { ContainerGroup } from '../services/container';
 import { getAllContainers, getContainerGroups, refreshAllContainers } from '../services/container';
+import { getSecurityRuntime } from '../services/server';
 import type { Container, ContainerUpdateOperation } from '../types/container';
 import { getContainerActionIdentityKey } from '../utils/container-action-key';
 import { buildDependencyTrees } from '../utils/dependency-tree';
@@ -412,6 +418,24 @@ watch([() => containers.value, () => containers.value.length], () => {
 });
 
 const selectedContainerId = computed(() => selectedContainer.value?.id);
+const sbomEnabled = ref(false);
+let sbomStatusRequested = false;
+watch(
+  selectedContainerId,
+  async (containerId) => {
+    if (!containerId || sbomStatusRequested) {
+      return;
+    }
+    sbomStatusRequested = true;
+    try {
+      const runtime = await getSecurityRuntime();
+      sbomEnabled.value = runtime?.sbom?.enabled === true;
+    } catch {
+      sbomStatusRequested = false;
+    }
+  },
+  { immediate: true },
+);
 const selectedContainerMeta = computed<Record<string, unknown> | undefined>(() => {
   if (!selectedContainer.value) {
     return undefined;
@@ -462,6 +486,7 @@ const {
   vulnerabilitySummary,
   vulnerabilityTotal,
 } = useContainerSecurity({
+  sbomEnabled,
   selectedContainerId,
   selectedContainerMeta,
 });
@@ -583,6 +608,7 @@ const tableActionStyle = usePreference(
   },
 );
 
+const searchState = useContainerFilters(containers);
 const {
   fleet,
   filterSearch,
@@ -600,7 +626,7 @@ const {
   activeFilterCount,
   filteredContainers,
   clearFilters,
-} = useContainerFilters(containers);
+} = searchState;
 const route = useRoute();
 const router = useRouter();
 
@@ -1080,6 +1106,16 @@ function areQueriesEqual(left: Record<string, string>, right: Record<string, str
     return false;
   }
   return leftKeys.every((key) => left[key] === right[key]);
+}
+
+function readSavedSearch() {
+  return readContainerSearch(searchState);
+}
+
+function applySavedSearch(filters: ContainerSearchFilters) {
+  filterContainerIds.value = new Set();
+  applyContainerSearch(searchState, filters);
+  void syncRouteQueryFromState();
 }
 
 async function syncRouteQueryFromState() {
@@ -1930,6 +1966,7 @@ provide(containersViewTemplateContextKey, {
   loadDetailSbom,
   detailSbomError,
   sbomDocument,
+  sbomEnabled,
   sbomComponentCount,
   sbomGeneratedAt,
   LOG_AUTO_FETCH_INTERVALS,
@@ -2012,7 +2049,7 @@ provide(containersViewTemplateContextKey, {
 
 <template>
   <DataViewLayout v-if="!containerFullPage" @content-width="handleContentWidth">
-    <ContainersListContent>
+    <ContainersListContent :read-saved-search="readSavedSearch" @apply-saved-search="applySavedSearch">
       <template #view-switch>
         <div
           class="flex items-center dd-rounded overflow-hidden shrink-0"

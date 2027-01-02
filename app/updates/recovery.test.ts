@@ -5,6 +5,7 @@ const {
   mockGetOperationById,
   mockMarkOperationTerminal,
   mockGetOperationsByContainerId,
+  mockGetOperationsByContainerIdentity,
   mockGetContainer,
   mockGetContainers,
   mockGetState,
@@ -16,6 +17,7 @@ const {
   mockGetOperationById: vi.fn(),
   mockMarkOperationTerminal: vi.fn(),
   mockGetOperationsByContainerId: vi.fn(() => []),
+  mockGetOperationsByContainerIdentity: vi.fn(() => []),
   mockGetContainer: vi.fn(),
   mockGetContainers: vi.fn(),
   mockGetState: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock('../store/update-operation.js', () => ({
   getOperationById: mockGetOperationById,
   markOperationTerminal: mockMarkOperationTerminal,
   getOperationsByContainerId: mockGetOperationsByContainerId,
+  getOperationsByContainerIdentity: mockGetOperationsByContainerIdentity,
 }));
 
 vi.mock('../store/container.js', () => ({
@@ -68,6 +71,65 @@ import {
   recoverQueuedOperationsOnStartup,
 } from './recovery.js';
 import { withContainerUpdateLocks } from './update-locks.js';
+
+describe('agent recovery trigger selection', () => {
+  const container = { id: 'web-id', name: 'web', watcher: 'local' };
+  const trigger = {
+    type: 'docker',
+    getWatcher: vi.fn(),
+    reconcileInProgressContainerUpdateOperation: vi.fn(),
+  };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  test.each([
+    { container: { ...container, agent: 'another-host' }, trigger },
+    { container: { ...container, watcher: undefined }, trigger },
+    { container, trigger, triggerName: undefined },
+    { container, trigger: { ...trigger, agent: 'another-host' } },
+    { container, trigger: { ...trigger, type: 'portainer' } },
+  ])('does not recover with an unqualified local selection %#', async (entry) => {
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'interrupted',
+        status: 'in-progress',
+        phase: 'renamed',
+        recoveredAt: '2026-12-30T12:00:00Z',
+        triggerName: 'docker.local',
+        ...entry,
+      },
+    ]);
+    mockGetState.mockReturnValue({ trigger: { 'docker.local': entry.trigger } });
+
+    await expect(recoverInProgressOperationsOnStartup({ agent: true })).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 1,
+    });
+    expect(trigger.getWatcher).not.toHaveBeenCalled();
+    expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
+      'interrupted',
+      expect.objectContaining({ status: 'expired' }),
+    );
+  });
+
+  test('does not pick up an update that began during registry initialization', async () => {
+    mockListActiveOperations.mockReturnValue([
+      {
+        id: 'just-started',
+        status: 'in-progress',
+        phase: 'prepare',
+        triggerName: 'docker.local',
+        container,
+      },
+    ]);
+    await expect(recoverInProgressOperationsOnStartup({ agent: true })).resolves.toEqual({
+      reconciled: 0,
+      abandoned: 0,
+    });
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    expect(mockGetState).not.toHaveBeenCalled();
+  });
+});
 
 describe('recoverQueuedOperationsOnStartup', () => {
   beforeEach(() => {
@@ -116,7 +178,7 @@ describe('recoverQueuedOperationsOnStartup', () => {
     expect(mockFindDockerTriggerForContainer).not.toHaveBeenCalled();
   });
 
-  test('leaves an interrupted rollback operation to the TTL sweep', async () => {
+  test('leaves a legacy rollback with no recovery fields to the TTL sweep', async () => {
     mockListActiveOperations.mockReturnValue([
       {
         id: 'op-rollback',
@@ -133,6 +195,48 @@ describe('recoverQueuedOperationsOnStartup', () => {
     });
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
   });
+
+  test.each([false, true])(
+    'dispatches a native rollback for recovery (agent: %s)',
+    async (agent) => {
+      const container = { id: 'old', name: 'web', watcher: 'local' };
+      const dockerApi = {};
+      const reconcile = vi.fn().mockResolvedValue(undefined);
+      mockGetContainer.mockReturnValue(container);
+      mockGetState.mockReturnValue({
+        trigger: {
+          'docker.local': {
+            type: 'docker',
+            getWatcher: () => ({ dockerApi }),
+            reconcileInProgressContainerUpdateOperation: reconcile,
+          },
+        },
+      });
+      mockListActiveOperations.mockReturnValue([
+        {
+          id: 'op-rollback',
+          kind: 'rollback',
+          status: 'in-progress',
+          phase: 'renamed',
+          triggerName: 'docker.local',
+          containerId: 'old',
+          container,
+          rollbackRecovery: { shouldRun: true },
+          recoveredAt: '2026-12-30T00:00:00Z',
+        },
+      ]);
+      await expect(recoverInProgressOperationsOnStartup({ agent })).resolves.toEqual({
+        reconciled: 1,
+        abandoned: 0,
+      });
+      expect(reconcile).toHaveBeenCalledWith(
+        dockerApi,
+        container,
+        expect.anything(),
+        'op-rollback',
+      );
+    },
+  );
 
   test('skips self-update operations entirely', () => {
     mockListActiveOperations.mockReturnValue([
@@ -1223,6 +1327,7 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
     );
     mockFindDockerTriggerForContainer.mockReturnValue(trigger);
     mockGetOperationsByContainerId.mockReturnValue([]);
+    mockGetOperationsByContainerIdentity.mockReturnValue([]);
   });
 
   afterEach(() => {
@@ -1269,6 +1374,7 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
 
     expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 0, abandoned: 1 });
 
+    expect(mockGetOperationsByContainerIdentity).not.toHaveBeenCalled();
     expect(mockMarkOperationTerminal).toHaveBeenCalledWith(
       'op-api',
       expect.objectContaining({
@@ -1289,6 +1395,21 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
 
     expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
 
+    expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+    expect(mockDispatchAcceptedGroups).toHaveBeenCalledTimes(1);
+  });
+
+  test('a succeeded upstream found through its stored identity lets its dependents proceed', () => {
+    const identityKey = 'edge-1::local::db';
+    mockGetContainers.mockReturnValue([{ ...db, identityKey }, api, proxy]);
+    mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
+    mockGetOperationsByContainerIdentity.mockReturnValue([
+      { id: 'op-db', containerName: db.name, status: 'succeeded', batchId: 'batch-1' },
+    ]);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+
+    expect(mockGetOperationsByContainerIdentity).toHaveBeenCalledWith(identityKey);
     expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
     expect(mockDispatchAcceptedGroups).toHaveBeenCalledTimes(1);
   });
@@ -1359,7 +1480,7 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
     expect(mockGetContainers).not.toHaveBeenCalled();
   });
 
-  test('flag off: an expired upstream does not change recovery', () => {
+  test('flag off: a qualified remote upstream does not change recovery', () => {
     delete configuration.ddEnvVars[flag];
     mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
     mockGetOperationsByContainerId.mockReturnValue([

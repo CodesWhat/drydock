@@ -60,6 +60,105 @@ afterEach(() => {
 });
 
 describe('validateOpenApiJsonResponse', () => {
+  // The server serializes explicitly undefined response fields as null.
+  const localContainer = {
+    id: 'container-1',
+    name: 'web',
+    agent: null,
+    updatePolicy: null,
+    updatePolicyDeclarative: null,
+    updatePolicyOverrides: null,
+    updatePolicySources: null,
+    actionTriggerInclude: null,
+    actionTriggerExclude: null,
+    actionTriggerAuto: null,
+    notificationTriggerInclude: null,
+    notificationTriggerExclude: null,
+    triggerInclude: null,
+    triggerExclude: null,
+  };
+  const localTrigger = { id: 'docker.local', type: 'docker', name: 'local', agent: null };
+
+  test.each([
+    [
+      '/api/v1/containers',
+      { data: [localContainer], total: 1, limit: 50, offset: 0, hasMore: false },
+    ],
+    ['/api/v1/containers/{id}', localContainer],
+    [
+      '/api/v1/containers/{id}/triggers',
+      {
+        data: [localTrigger],
+        total: 1,
+        unassociatedTriggers: [
+          { id: 'docker.other', type: 'docker', name: 'other', agent: null, reason: 'labelScope' },
+        ],
+      },
+    ],
+    [
+      '/api/v1/containers/{id}/vulnerabilities',
+      {
+        scanner: null,
+        scannedAt: null,
+        status: 'not-scanned',
+        blockSeverities: [],
+        blockingCount: 0,
+        summary: { unknown: 0, low: 0, medium: 0, high: 0, critical: 0 },
+        vulnerabilities: [],
+      },
+    ],
+    [
+      '/api/v1/containers/dependencies',
+      {
+        nodes: [{ id: 'container-1', name: 'web', displayName: 'web', agent: null }],
+        edges: [],
+        cycles: [],
+        unresolved: [],
+        ambiguous: [],
+        crossHostIgnored: [],
+      },
+    ],
+    [
+      '/api/v1/notifications/outbox',
+      {
+        data: [
+          {
+            id: 'entry-1',
+            eventName: 'container-update',
+            payload: {},
+            triggerId: 'smtp.local',
+            containerId: null,
+            attempts: 0,
+            maxAttempts: 5,
+            nextAttemptAt: '2026-12-29T00:00:00.000Z',
+            createdAt: '2026-12-29T00:00:00.000Z',
+            status: 'pending',
+            lastError: null,
+            deliveredAt: null,
+            failedAt: null,
+          },
+        ],
+        total: 1,
+        counts: { pending: 1, delivered: 0, deadLetter: 0 },
+      },
+    ],
+    ...[
+      'triggers',
+      'actions',
+      'notification-triggers',
+      'watchers',
+      'registries',
+      'authentications',
+    ].map((category) => [`/api/v1/${category}/{type}/{name}`, localTrigger] as const),
+  ] as const)('accepts runtime nulls for GET %s', (path, payload) => {
+    expect(
+      validateOpenApiJsonResponse({ path, method: 'get', statusCode: '200', payload }),
+    ).toEqual({
+      valid: true,
+      errors: [],
+    });
+  });
+
   test('accepts runtime error-response payload against ErrorResponse schema', () => {
     setJsonContractSchema(
       { $ref: '#/components/schemas/ErrorResponse' },

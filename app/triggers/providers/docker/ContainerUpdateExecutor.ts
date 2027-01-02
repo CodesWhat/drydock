@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { containerStopArgs } from '../../../agent/portwing-request-timeout.js';
 import type { ContainerRollbackTrigger } from '../../../event/index.js';
 import { withDeadline } from '../../../image-builds/deadline.js';
@@ -15,16 +16,19 @@ import {
 } from '../../../model/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { OperationCancelledError } from '../../../store/update-operation.js';
+import { dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { startHealthGateHeartbeat } from '../../../updates/health-gate-heartbeat.js';
 import {
   POST_START_LIVENESS_GRACE_MS,
   PostStartLivenessFailedError,
   verifyContainerStillRunning,
+  verifyReplacementStillRunning,
 } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import { getErrorMessage } from '../../../util/error.js';
 import { sleep as defaultSleep } from '../../../util/sleep.js';
+import { ddRuntimeRecreateId } from '../../../watchers/providers/docker/label.js';
 import type { DockerApiBindMountInspector } from '../dockercompose/ComposePathBindMounts.js';
 import {
   captureInlineConfigsFromLabels,
@@ -34,7 +38,9 @@ import {
 import { getCreatedContainerCandidate } from './created-container-candidate.js';
 import { resolveFunctionDependencies } from './dependency-constructor.js';
 import {
+  DOCKER_CLEANUP_TIMEOUT_MS,
   HealthGateUnansweredError,
+  isDockerReadTimeout,
   readWithDeadline,
   retryStalledRead,
 } from './docker-read-deadline.js';
@@ -42,9 +48,19 @@ import { assertVisibleCreateConfig } from './redacted-create-config.js';
 import { buildRollbackCascadeGuardError } from './rollback-cascade-guard.js';
 import { announceRollbackOutcome, type RollbackEventContainer } from './rollback-events.js';
 import { cancelRollbackMonitor } from './rollback-monitor-registry.js';
-import type { RollbackCandidateSource, StoredContainerReference } from './rollback-state.js';
+import {
+  finishRollbackOperation,
+  NativeRollbackOriginalRestoredError,
+  NativeRollbackRecoveryDeferredError,
+} from './rollback-operation.js';
+import {
+  type RollbackCandidateSource,
+  recordUpdateRollback,
+  type StoredContainerReference,
+} from './rollback-state.js';
 import {
   assertNoSharedNamespaceDependents,
+  describeNetworkSharers,
   recordSharedNamespaceSharers,
   type SharerFollowUp,
   type SharerRecord,
@@ -67,10 +83,12 @@ type ContainerHostConfig = {
 
 type ContainerInspection = {
   Id?: string;
+  Name?: string;
   Image?: string;
   HostConfig?: ContainerHostConfig;
   Config?: {
     Image?: string;
+    Labels?: Record<string, string>;
     [key: string]: unknown;
   };
   State?: {
@@ -84,6 +102,7 @@ type ContainerInspection = {
 };
 
 type DockerContainerHandle = {
+  id?: string;
   inspect: () => Promise<ContainerInspection>;
   stop: (options?: { t: number }) => Promise<void>;
   remove: (options?: { force?: boolean }) => Promise<void>;
@@ -95,7 +114,11 @@ type DockerContainerHandle = {
 
 type DockerApiLike = {
   getContainer: (identifier: string) => DockerContainerHandle;
-  listContainers?: (options: { all: boolean }) => Promise<Array<{ Id: string; Names?: string[] }>>;
+  listContainers?: (options: {
+    all: boolean;
+  }) => Promise<
+    Array<{ Id: string; Names?: string[]; HostConfig?: Pick<ContainerHostConfig, 'NetworkMode'> }>
+  >;
 };
 
 type ContainerSpecLike = {
@@ -433,6 +456,19 @@ type RestoreOptions = {
   whenAlreadyRunning?: () => Promise<void>;
 };
 
+type NativeRollbackReplacement = ContainerReplacement & {
+  operationId: string;
+  dockerApi: DockerApiLike;
+  createSpec: Record<string, unknown> & { Labels?: Record<string, string> };
+  targetImage: string;
+  rollbackRecovery: NonNullable<PendingContainerUpdateOperation['rollbackRecovery']>;
+  inlineConfigs?: InlineConfigSnapshot;
+  container: ContainerForUpdate;
+  sharerRecord?: SharerRecord;
+};
+
+type NativeRollbackAttempt = ReplacementProgress & { candidate?: DockerContainerHandle };
+
 type PreparedContainerUpdateExecution = {
   dockerApi: DockerApiLike;
   newImage: string;
@@ -673,6 +709,7 @@ type ContainerUpdateExecutorDependencies = {
     operationId: string,
     delayMs: number,
   ) => void;
+  resyncRecoveredRollback?: (container: ContainerForUpdate) => Promise<void>;
   /**
    * Persist rollback state onto the container record when an update rolls back, or clear
    * it on success. Optional — omitting it skips state persistence (e.g. in tests that
@@ -729,7 +766,8 @@ const REQUIRED_CONTAINER_UPDATE_EXECUTOR_DEPENDENCY_KEYS = [
 ] as const;
 
 const DEFERRED_RECONCILIATION_DELAY_MS = 10_000;
-/** About 30 minutes of retries; after that the active-operation TTL closes the row. */
+const AGENT_DEFERRED_RECONCILIATION_DELAY_MS = 300_000;
+/** About 30 minutes of fast retries. The controller then relies on the active-operation TTL. */
 const MAX_DEFERRED_RECONCILIATION_ATTEMPTS = 180;
 const ROLLBACK_SETTLE_MS = 2_000;
 /** Docker's stop grace period when the container sets none. */
@@ -746,9 +784,11 @@ const NEVER_STARTED_PHASES = new Set([...BEFORE_START_PHASES, 'old-stopped']);
  */
 const RESUMABLE_PHASES = new Set(['new-created', 'old-stopped', 'health-gate-passed']);
 const ROLLBACK_PHASES = new Set(['rollback-started', 'rollback-deferred']);
+const NATIVE_ROLLBACK_COMMITTED = 'health-gate-passed';
 /** Phases in which the old container's stop may have been sent and not yet heard back about. */
 const STOP_UNCONFIRMED_PHASES = new Set(['new-created', ...ROLLBACK_PHASES]);
-const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
+export const HEALTH_GATE_ROLLBACK_REASON = 'health_gate_failed';
+const COMPOSE_POST_START_FAILURE_PREFIX = 'Compose post_start hook failed: ';
 /**
  * Recorded when startup recovery finds the original container untouched and
  * running. The operation still ends in `recovery-failed`, but no restore was
@@ -766,10 +806,26 @@ function isConnectionError(error: unknown): boolean {
   );
 }
 
-function getHealthGateTimeoutMs(rollbackConfig: RollbackConfig): number {
+export function getHealthGateTimeoutMs(rollbackConfig: RollbackConfig): number {
   return Number.isFinite(rollbackConfig.rollbackWindow) && rollbackConfig.rollbackWindow > 0
     ? rollbackConfig.rollbackWindow
     : DEFAULT_HEALTH_GATE_TIMEOUT_MS;
+}
+
+export function healthGateRollbackNotice(
+  error: unknown,
+  rollbackSucceeded: boolean,
+  rollbackDeferred: boolean,
+) {
+  const reason = getErrorMessage(error);
+  return {
+    trigger: 'health-gate' as const,
+    reason: rollbackSucceeded
+      ? reason
+      : rollbackDeferred
+        ? `${reason}; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation`
+        : `${reason}; the previous container could not be restored`,
+  };
 }
 
 /** The old container was running and the row never heard that its stop, if sent, was done. */
@@ -777,7 +833,8 @@ function isStopUnrecorded(pending: PendingContainerUpdateOperation): boolean {
   return (
     pending.oldContainerWasRunning === true &&
     pending.oldContainerStopped === false &&
-    STOP_UNCONFIRMED_PHASES.has(pending.phase)
+    (STOP_UNCONFIRMED_PHASES.has(pending.phase) ||
+      pending.rollbackRecovery?.stopBeforeCreateRetry === true)
   );
 }
 
@@ -832,6 +889,8 @@ class ContainerUpdateExecutor {
   rebuildRemovedContainer?: ContainerUpdateExecutorDependencies['rebuildRemovedContainer'];
 
   scheduleDeferredReconciliation?: ContainerUpdateExecutorDependencies['scheduleDeferredReconciliation'];
+
+  resyncRecoveredRollback?: ContainerUpdateExecutorDependencies['resyncRecoveredRollback'];
 
   persistRollbackState?: ContainerUpdateExecutorDependencies['persistRollbackState'];
 
@@ -894,6 +953,7 @@ class ContainerUpdateExecutor {
     dockerApi: DockerApiLike,
     identifier: string,
     logContainer: ContainerUpdateLogger,
+    operation?: PendingContainerUpdateOperation,
   ) {
     const inspected = await this.inspectContainerByIdentifier(dockerApi, identifier, logContainer);
     if (!inspected || isUnknownLookup(inspected)) {
@@ -908,10 +968,18 @@ class ContainerUpdateExecutor {
         `Failed to stop stale container ${identifier} during recovery (${getErrorMessage(e)})`,
       );
     }
+    const name = operation?.tempName ?? identifier;
     try {
-      await inspected.container.remove({ force: true });
+      await readWithDeadline(
+        inspected.container.remove({ force: true }),
+        `Removal of ${name}`,
+        DOCKER_CLEANUP_TIMEOUT_MS,
+      );
       return true;
     } catch (e: unknown) {
+      if (operation && isDockerReadTimeout(e)) {
+        this.recordOldCleanupFailure(operation.id, name, e.message, logContainer);
+      }
       logContainer.warn(
         `Failed to remove stale container ${identifier} during recovery (${getErrorMessage(e)})`,
       );
@@ -1022,10 +1090,10 @@ class ContainerUpdateExecutor {
     );
 
     if (isUnknownLookup(activeByOriginalName)) {
-      return this.deferReconciliation(pending, logContainer, activeByOriginalName.unknownError);
+      return this.deferRecoveryRead(context, activeByOriginalName.unknownError);
     }
     if (isUnknownLookup(tempByRenamedName)) {
-      return this.deferReconciliation(pending, logContainer, tempByRenamedName.unknownError);
+      return this.deferRecoveryRead(context, tempByRenamedName.unknownError);
     }
 
     const stopGraceMs = this.getUnwaitedStopGraceMs(
@@ -1040,6 +1108,10 @@ class ContainerUpdateExecutor {
         'the old container may still be stopping',
         stopGraceMs,
       );
+    }
+
+    if (pending.rollbackRecovery) {
+      return this.reconcileNativeRollback(context, activeByOriginalName, tempByRenamedName);
     }
 
     if (activeByOriginalName && tempByRenamedName) {
@@ -1111,6 +1183,21 @@ class ContainerUpdateExecutor {
       : undefined;
   }
 
+  private async deferRecoveryRead(
+    { dockerApi, pending, logContainer }: RecoveryContext,
+    reason: string,
+  ): Promise<'deferred'> {
+    const sharers =
+      pending.oldContainerStopped && pending.oldContainerId
+        ? await describeNetworkSharers(
+            dockerApi,
+            { Id: pending.oldContainerId, Name: pending.oldName! },
+            this.deferredSharerRecords.get(pending.id),
+          )
+        : '';
+    return this.deferReconciliation(pending, logContainer, reason + sharers);
+  }
+
   private deferReconciliation(
     pending: PendingContainerUpdateOperation,
     logContainer: ContainerUpdateLogger,
@@ -1121,14 +1208,22 @@ class ContainerUpdateExecutor {
       `Unable to settle update operation ${pending.id} yet; leaving it in progress (${reason})`,
     );
     const attempts = this.deferredReconciliationAttempts.get(pending.id) ?? 0;
+    let delayMs = DEFERRED_RECONCILIATION_DELAY_MS;
     if (attempts < MAX_DEFERRED_RECONCILIATION_ATTEMPTS) {
       this.deferredReconciliationAttempts.set(pending.id, attempts + 1);
-      this.scheduleDeferredReconciliation?.(
-        pending.oldName,
-        pending.id,
-        DEFERRED_RECONCILIATION_DELAY_MS + extraDelayMs,
-      );
+    } else {
+      if (!process.argv.includes('--agent')) {
+        return 'deferred';
+      }
+      if (attempts === MAX_DEFERRED_RECONCILIATION_ATTEMPTS) {
+        this.deferredReconciliationAttempts.set(pending.id, attempts + 1);
+        logContainer.warn(
+          `Update operation ${pending.id} is still in progress; retrying reconciliation every 5 minutes`,
+        );
+      }
+      delayMs = AGENT_DEFERRED_RECONCILIATION_DELAY_MS;
     }
+    this.scheduleDeferredReconciliation?.(pending.oldName, pending.id, delayMs + extraDelayMs);
     return 'deferred';
   }
 
@@ -1172,7 +1267,7 @@ class ContainerUpdateExecutor {
     );
 
     if (verdict.action === 'unknown') {
-      return this.deferReconciliation(pending, logContainer, verdict.reason);
+      return this.deferRecoveryRead(context, verdict.reason);
     }
     if (verdict.action === 'reject') {
       // A start is only recorded once it answered, so Docker is asked too. A rollback can
@@ -1197,7 +1292,12 @@ class ContainerUpdateExecutor {
       );
     }
 
-    const removedTemp = await this.stopAndRemoveContainerBestEffort(dockerApi, oldId, logContainer);
+    const removedTemp = await this.stopAndRemoveContainerBestEffort(
+      dockerApi,
+      oldId,
+      logContainer,
+      pending,
+    );
 
     const dependentFailures = await this.recreateRecoveredDependents(
       dockerApi,
@@ -1250,6 +1350,214 @@ class ContainerUpdateExecutor {
     );
   }
 
+  private isNativeRollbackCandidate(
+    pending: PendingContainerUpdateOperation,
+    candidate: InspectedContainer | undefined,
+  ): candidate is InspectedContainer {
+    if (!candidate?.inspection.Id || candidate.inspection.Image !== pending.targetImage) {
+      return false;
+    }
+    if (pending.newContainerId) {
+      return candidate.inspection.Id === pending.newContainerId;
+    }
+    // A container created by the user can have the same name and image.
+    const recreateId = pending.rollbackRecovery?.recreateId;
+    return (
+      Boolean(recreateId) &&
+      candidate.inspection.Config?.Labels?.[ddRuntimeRecreateId] === recreateId
+    );
+  }
+
+  private nativeRollbackNamesMatch(
+    pending: PendingContainerUpdateOperation,
+    active: InspectedContainer | undefined,
+    temp: InspectedContainer | undefined,
+  ): boolean {
+    if (active && active.inspection.Name !== `/${pending.oldName}`) {
+      return false;
+    }
+    if (!temp) {
+      return true;
+    }
+    return (
+      temp.inspection.Name === `/${pending.tempName}` &&
+      temp.inspection.Id === pending.oldContainerId &&
+      active?.inspection.Id !== pending.oldContainerId
+    );
+  }
+
+  private async reconcileNativeRollback(
+    context: RecoveryContext,
+    active: InspectedContainer | undefined,
+    temp: InspectedContainer | undefined,
+  ): Promise<RecoveryOutcome> {
+    const { dockerApi, pending, container } = context;
+    const { oldName, tempName, oldContainerId, targetImage } = pending;
+    const committed = pending.phase === NATIVE_ROLLBACK_COMMITTED;
+    const atOriginalName = active?.inspection.Id === oldContainerId;
+    const original = atOriginalName ? active : temp;
+    const candidate = atOriginalName ? undefined : active;
+    const candidateMatches = this.isNativeRollbackCandidate(pending, candidate);
+    const identified = committed ? candidateMatches : Boolean(original);
+    const namesMatch = this.nativeRollbackNamesMatch(pending, active, temp);
+    const foreignCandidate = candidate !== undefined && !candidateMatches;
+
+    const refuse = (): undefined => {
+      this.failRecovery(
+        pending,
+        container,
+        `Cannot identify the containers for rollback of ${container.name}; check ${container.name} and ${tempName} by hand`,
+        'startup_reconcile_identity_mismatch',
+      );
+      return undefined;
+    };
+    if (!oldName || !tempName || !oldContainerId || !targetImage) {
+      return refuse();
+    }
+    if (!identified || !namesMatch || foreignCandidate) {
+      return refuse();
+    }
+
+    const wasRunning = pending.oldContainerWasRunning === true;
+    const replacement: ContainerReplacement = {
+      currentContainer: dockerApi.getContainer(oldContainerId),
+      currentContainerSpec: { Id: oldContainerId, Name: oldName, State: { Running: wasRunning } },
+      oldName,
+      tempName,
+      wasRunning,
+      operationId: pending.id,
+    };
+    if (committed) {
+      return this.finishRecoveredNativeRollback(context, replacement, candidate!, temp);
+    }
+    return this.undoRecoveredNativeRollback(context, replacement, {
+      original: original!,
+      candidate,
+      atOriginalName,
+    });
+  }
+
+  private async finishRecoveredNativeRollback(
+    context: RecoveryContext,
+    replacement: ContainerReplacement,
+    candidate: InspectedContainer,
+    temp: InspectedContainer | undefined,
+  ): Promise<RecoveryOutcome> {
+    const { dockerApi, pending, container, logContainer } = context;
+    const { oldName } = replacement;
+    const oldContainerId = replacement.currentContainerSpec.Id;
+    const recovery = pending.rollbackRecovery!;
+    if (recovery.shouldRun && !isReplacementUp(candidate.inspection.State)) {
+      const handle = dockerApi.getContainer(candidate.inspection.Id!);
+      try {
+        await this.ensureContainerRunning(handle, oldName, () => handle.start(), logContainer);
+      } catch (error: unknown) {
+        if (isOutcomeUnknown(error)) {
+          return this.deferRecoveryRead(context, getErrorMessage(error));
+        }
+        this.recordFailedRestore(context, getErrorMessage(error));
+        return;
+      }
+    }
+    if (temp) {
+      await this.cleanupRenamedContainer(replacement, logContainer);
+    }
+    const failures = await this.recreateSharedNamespaceDependentsBestEffort(
+      dockerApi,
+      oldContainerId,
+      oldName,
+      logContainer,
+      { container, restored: true },
+    );
+    if (failures) {
+      this.recordDependentFailures(pending.id, failures);
+    }
+    if (recovery.gate) {
+      recordUpdateRollback(container, { ...recovery.gate, reason: pending.rollbackReason ?? '' });
+    }
+    finishRollbackOperation(pending.id, {});
+    await this.resyncRecoveredRollback?.(container);
+    return 'restored';
+  }
+
+  private async undoRecoveredNativeRollback(
+    context: RecoveryContext,
+    replacement: ContainerReplacement,
+    {
+      original,
+      candidate,
+      atOriginalName,
+    }: {
+      original: InspectedContainer;
+      candidate: InspectedContainer | undefined;
+      atOriginalName: boolean;
+    },
+  ): Promise<RecoveryOutcome> {
+    const { dockerApi, pending, container, logContainer } = context;
+    const { oldName, wasRunning } = replacement;
+    const oldContainerId = replacement.currentContainerSpec.Id;
+    const needsStart = !isReplacementUp(original.inspection.State);
+    let originalRestarted = needsStart || wasStartedAgain(pending, original.inspection);
+    const restoreOptions: RestoreOptions = {
+      afterStart: async () => {
+        originalRestarted = true;
+      },
+    };
+
+    try {
+      if (candidate) {
+        await this.removeRecoveredReplacement(
+          dockerApi.getContainer(candidate.inspection.Id!),
+          candidate.inspection,
+          oldName,
+          logContainer,
+        );
+      }
+      if (atOriginalName) {
+        if (wasRunning && needsStart) {
+          const handle = replacement.currentContainer;
+          await this.ensureContainerRunning(handle, oldName, () => handle.start(), logContainer);
+        }
+      } else {
+        const restored = await this.restoreOriginalContainerState(
+          replacement,
+          true,
+          logContainer,
+          restoreOptions,
+        );
+        const message = `the prior container ${oldName} could not be restored`;
+        if (restored === 'unknown') {
+          return this.deferRecoveryRead(context, message);
+        }
+        if (restored === 'failed') {
+          throw new Error(message);
+        }
+      }
+    } catch (error: unknown) {
+      if (isOutcomeUnknown(error)) {
+        return this.deferRecoveryRead(context, getErrorMessage(error));
+      }
+      this.recordFailedRestore(context, getErrorMessage(error));
+      return;
+    }
+    const sharerFailures =
+      wasRunning && originalRestarted
+        ? await this.restartSharedNamespaceSharersBestEffort(
+            dockerApi,
+            oldContainerId,
+            oldName,
+            logContainer,
+            { container, record: this.deferredSharerRecords.get(pending.id) },
+          )
+        : undefined;
+    finishRollbackOperation(pending.id, {
+      error: [`Rollback interrupted; the prior container ${oldName} was restored`, sharerFailures]
+        .filter(Boolean)
+        .join('; '),
+    });
+    return 'restored';
+  }
+
   /** Close an operation recovery will not act on, leaving its containers as they are. */
   private failRecovery(
     pending: PendingContainerUpdateOperation,
@@ -1286,14 +1594,19 @@ class ContainerUpdateExecutor {
     dependentFailures: string | undefined,
   ): boolean {
     const postStart = this.replacementPostStarts.get(pending.id);
-    const lastError = [postStart?.failure, postStart?.note, dependentFailures]
+    const postStartFailure =
+      postStart?.failure ??
+      (pending.lastError?.startsWith(COMPOSE_POST_START_FAILURE_PREFIX)
+        ? pending.lastError.slice(COMPOSE_POST_START_FAILURE_PREFIX.length)
+        : undefined);
+    const lastError = [postStartFailure, postStart?.note, dependentFailures]
       .filter(Boolean)
       .join('; ');
     const recorded = {
       ...(lastError ? { lastError } : {}),
       recoveredAt: new Date().toISOString(),
     };
-    if (!postStart?.failure) {
+    if (!postStartFailure) {
       updateOperationStore.markOperationTerminal(pending.id, {
         status: 'succeeded',
         phase,
@@ -1310,7 +1623,7 @@ class ContainerUpdateExecutor {
       container,
       outcome: 'error',
       reason: 'startup_reconcile_post_start_failed',
-      details: postStart.failure,
+      details: postStartFailure,
       fromVersion: pending.fromVersion,
       toVersion: pending.toVersion,
     });
@@ -1843,7 +2156,7 @@ class ContainerUpdateExecutor {
       }
     } catch (error: unknown) {
       if (isOutcomeUnknown(error)) {
-        return this.deferReconciliation(pending, logContainer, getErrorMessage(error));
+        return this.deferRecoveryRead(context, getErrorMessage(error));
       }
       this.recordFailedRestore(context, getErrorMessage(error));
       return undefined;
@@ -1874,7 +2187,11 @@ class ContainerUpdateExecutor {
     container: ContainerForUpdate,
     old: ContainerInspection,
   ): Promise<string | undefined> {
-    return this.describeComposeFileLeftover?.(container, pending.targetImage, old.Config?.Image);
+    return withDeadline(RECOVERY_POST_START_WAIT_MS, async () =>
+      this.describeComposeFileLeftover?.(container, pending.targetImage, old.Config?.Image),
+    ).catch(
+      () => 'the compose file could not be checked; check it before the next docker compose up',
+    );
   }
 
   private recordRestored(
@@ -2051,13 +2368,22 @@ class ContainerUpdateExecutor {
       logContainer,
     );
     if (verdict.action === 'unknown') {
-      return this.deferReconciliation(pending, logContainer, verdict.reason);
+      return this.deferRecoveryRead(
+        { dockerApi, pending, container, logContainer },
+        verdict.reason,
+      );
     }
     if (verdict.action === 'reject') {
+      const sharerNote = pending.oldContainerId
+        ? await describeNetworkSharers(dockerApi, {
+            Id: pending.oldContainerId,
+            Name: pending.oldName!,
+          })
+        : '';
       this.failRecovery(
         pending,
         container,
-        `Only container ${pending.oldName} (${activeContainerId}) was found and ${verdict.reason}; it was left in place, check it by hand`,
+        `Only container ${pending.oldName} (${activeContainerId}) was found and ${verdict.reason}; it was left in place, check it by hand${sharerNote}`,
         'startup_reconcile_replacement_rejected',
       );
       return;
@@ -2132,7 +2458,7 @@ class ContainerUpdateExecutor {
     request: BuiltImageUpdateRequest,
     runtimeContext?: unknown,
   ): Promise<boolean> {
-    return withContainerUpdateLocks([buildContainerLockKey(container)], async () => {
+    const recreate = async () => {
       const { buildId, hostId, tag, imageId } = request.plan;
       const selected = request.plan.targets.find(({ id }) => id === container.id);
       if (!selected || selected.name !== container.name || container.agent) {
@@ -2204,6 +2530,9 @@ class ContainerUpdateExecutor {
         await request.afterReplace(builtImage.replacementId!);
       }
       return updated;
+    };
+    return withContainerUpdateLocks([buildContainerLockKey(container)], recreate, {
+      dockerHostKeys: [dockerHostKey(container.watcher, container.agent)],
     });
   }
 
@@ -2237,24 +2566,6 @@ class ContainerUpdateExecutor {
         logContainer,
         attemptState,
       );
-      await this.cleanupRenamedContainer(preparedExecution, logContainer);
-      if (preparedExecution.wasRunning && !builtImage) {
-        const failures = await this.recreateSharedNamespaceDependentsBestEffort(
-          preparedExecution.dockerApi,
-          preparedExecution.currentContainerSpec.Id,
-          preparedExecution.oldName,
-          logContainer,
-          { container, record: preparedExecution.sharerRecord },
-        );
-        if (failures) {
-          this.recordDependentFailures(preparedExecution.operationId, failures);
-        }
-      }
-      this.markOperationSucceeded(preparedExecution.operationId);
-      if (!builtImage) {
-        this.persistRollbackState?.(container, 'succeeded');
-      }
-      return true;
     } catch (e: unknown) {
       return this.rollbackFailedContainerUpdate(
         e,
@@ -2264,6 +2575,24 @@ class ContainerUpdateExecutor {
         logContainer,
       );
     }
+    await this.cleanupRenamedContainer(preparedExecution, logContainer);
+    if (preparedExecution.wasRunning && !builtImage) {
+      const failures = await this.recreateSharedNamespaceDependentsBestEffort(
+        preparedExecution.dockerApi,
+        preparedExecution.currentContainerSpec.Id,
+        preparedExecution.oldName,
+        logContainer,
+        { container, record: preparedExecution.sharerRecord },
+      );
+      if (failures) {
+        this.recordDependentFailures(preparedExecution.operationId, failures);
+      }
+    }
+    this.markOperationSucceeded(preparedExecution.operationId);
+    if (!builtImage) {
+      this.persistRollbackState?.(container, 'succeeded');
+    }
+    return true;
   }
 
   resolveOrCreateOperation(
@@ -2275,6 +2604,13 @@ class ContainerUpdateExecutor {
     }
 
     const existingOperation = updateOperationStore.getOperationById(requestedOperationId);
+    if (
+      process.argv.includes('--agent') &&
+      existingOperation?.containerId &&
+      existingOperation.containerId !== operationFields.containerId
+    ) {
+      throw new Error('Update operation id already exists');
+    }
     if (!existingOperation) {
       return updateOperationStore.insertOperation({
         id: requestedOperationId,
@@ -2307,6 +2643,16 @@ class ContainerUpdateExecutor {
     })!;
   }
 
+  assertNoPendingAgentUpdate(container: ContainerForUpdate): void {
+    if (
+      process.argv.includes('--agent') &&
+      (updateOperationStore.getInProgressOperationByContainerId(container.id) ||
+        updateOperationStore.getInProgressOperationByContainerIdentity(container.identityKey))
+    ) {
+      throw new Error('Container update already in progress');
+    }
+  }
+
   private async prepareContainerUpdateExecution(
     context: ContainerUpdateContext,
     container: ContainerForUpdate,
@@ -2319,6 +2665,7 @@ class ContainerUpdateExecutor {
     const configuration = this.getConfiguration();
     const requestedOperationId = getRequestedOperationId(container, runtimeContext);
 
+    this.assertNoPendingAgentUpdate(container);
     const recovery = await this.reconcileInProgressContainerUpdateOperation(
       dockerApi,
       container,
@@ -2523,7 +2870,10 @@ class ContainerUpdateExecutor {
         });
         return undefined;
       }
-      updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
+      const checkpoint = updateOperationStore.updateOperation(operation.id, { phase: 'prepare' });
+      if (process.argv.includes('--agent') && !checkpoint) {
+        throw new Error(`Could not record the update before renaming ${oldName}`);
+      }
 
       await this.renameForReplacement(
         { currentContainer, oldName, tempName, operationId: operation.id, sharerRecord },
@@ -2591,7 +2941,7 @@ class ContainerUpdateExecutor {
     patch: Parameters<typeof updateOperationStore.updateOperation>[1],
   ) {
     if (operationId) {
-      updateOperationStore.updateOperation(operationId, patch);
+      return updateOperationStore.updateOperation(operationId, patch);
     }
   }
 
@@ -2734,7 +3084,7 @@ class ContainerUpdateExecutor {
       newImage?: string;
       afterStart?: () => Promise<void>;
     },
-    patch: { oldContainerStopped: boolean; rollbackReason: string; lastError: string },
+    patch: { oldContainerStopped: boolean; rollbackReason?: string; lastError: string },
     extraDelayMs = 0,
   ): boolean {
     if (!operationId || !this.scheduleDeferredReconciliation) {
@@ -2771,14 +3121,18 @@ class ContainerUpdateExecutor {
   /** Recorded once the replacement is complete, so recovery may start it. */
   async recordReplacementCreated(
     { operationId, oldName }: Pick<ContainerReplacement, 'operationId' | 'oldName'>,
-    newContainer: DockerContainerHandle,
+    newContainer: Pick<DockerContainerHandle, 'inspect'>,
     logContainer: ContainerUpdateLogger,
+    onConfig?: (config: unknown) => void,
   ) {
-    if (operationId) {
-      this.recordPhase(operationId, {
-        phase: 'new-created',
-        newContainerId: await this.getContainerIdBestEffort(newContainer, oldName, logContainer),
-      });
+    if (operationId || onConfig) {
+      const newContainerId = await this.getContainerIdBestEffort(
+        newContainer,
+        oldName,
+        logContainer,
+        onConfig,
+      );
+      this.recordPhase(operationId, { phase: 'new-created', newContainerId });
     }
   }
 
@@ -2809,6 +3163,180 @@ class ContainerUpdateExecutor {
   ) {
     await this.startContainer(newContainer, oldName, logContainer);
     this.recordPhase(operationId, { phase: 'new-started' });
+  }
+
+  async executeNativeRollback(
+    replacement: NativeRollbackReplacement,
+    logContainer: ContainerUpdateLogger,
+  ) {
+    const attempt: NativeRollbackAttempt = {
+      oldContainerStopped: false,
+      oldContainerStopAttempted: false,
+    };
+    await this.renameForReplacement(replacement, logContainer);
+    try {
+      const created = await this.createNativeRollbackReplacement(
+        replacement,
+        attempt,
+        logContainer,
+      );
+      await this.commitNativeRollbackReplacement(replacement, attempt, created, logContainer);
+    } catch (error: unknown) {
+      await this.restoreInterruptedNativeRollback(replacement, attempt, error, logContainer);
+    }
+    await this.cleanupRenamedContainer(replacement, logContainer);
+  }
+
+  private async createNativeRollbackReplacement(
+    replacement: NativeRollbackReplacement,
+    attempt: NativeRollbackAttempt,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<DockerContainerHandle> {
+    const { dockerApi, oldName, operationId, rollbackRecovery, wasRunning } = replacement;
+    let recovery = rollbackRecovery;
+    const create = async () => {
+      // Each create, including a retry, owns just one candidate. Save its marker
+      // before Docker can create it, even if Drydock never sees the response.
+      const recreateId = randomUUID();
+      recovery = { ...recovery, recreateId };
+      if (!this.recordPhase(operationId, { rollbackRecovery: recovery })) {
+        throw new Error(`Cannot record the rollback create for ${oldName}`);
+      }
+      const createSpec = {
+        ...replacement.createSpec,
+        Labels: { ...replacement.createSpec.Labels, [ddRuntimeRecreateId]: recreateId },
+      };
+      try {
+        attempt.candidate = await this.createContainer(
+          dockerApi,
+          createSpec,
+          oldName,
+          logContainer,
+        );
+        return attempt.candidate;
+      } catch (error: unknown) {
+        attempt.candidate = getCreatedContainerCandidate<DockerContainerHandle>(error);
+        throw error;
+      }
+    };
+
+    try {
+      return await create();
+    } catch (error: unknown) {
+      if (
+        !wasRunning ||
+        !isDaemonRefusal(error) ||
+        !/address already in use|ip address .+already (?:in use|allocated)|endpoint with name .+already exists/i.test(
+          getErrorMessage(error),
+        )
+      ) {
+        throw error;
+      }
+      if (attempt.candidate) {
+        await this.removeRecoveredReplacement(attempt.candidate, {}, oldName, logContainer);
+        attempt.candidate = undefined;
+      }
+      // A retry can stop the original while the operation is still in the renamed phase.
+      recovery = { ...recovery, stopBeforeCreateRetry: true };
+      if (!this.recordPhase(operationId, { rollbackRecovery: recovery })) {
+        throw new Error(`Cannot record the rollback stop for ${oldName}`);
+      }
+      await this.stopReplacedContainer(replacement, attempt, logContainer);
+      return create();
+    }
+  }
+
+  private async commitNativeRollbackReplacement(
+    replacement: NativeRollbackReplacement,
+    attempt: NativeRollbackAttempt,
+    created: DockerContainerHandle,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<void> {
+    const { dockerApi, oldName, operationId, rollbackRecovery, targetImage, wasRunning } =
+      replacement;
+    const inspection = await inspectWithDeadline(created);
+    if (!inspection.Id || inspection.Image !== targetImage) {
+      throw new Error(`${oldName} was not shown to be on rollback image ${targetImage}`);
+    }
+    const handle = dockerApi.getContainer(inspection.Id);
+    attempt.candidate = handle;
+    this.recordPhase(operationId, { phase: 'new-created', newContainerId: inspection.Id });
+    await restoreInlineConfigs({
+      newContainer: handle,
+      snapshot: replacement.inlineConfigs,
+      log: logContainer,
+    });
+
+    if (wasRunning && !attempt.oldContainerStopped) {
+      await this.stopReplacedContainer(replacement, attempt, logContainer);
+    }
+    if (rollbackRecovery.shouldRun) {
+      await this.startReplacement(replacement, handle, logContainer);
+      const started = await inspectWithDeadline(handle);
+      if (started.State?.Running !== true) {
+        throw new Error(`restored container ${oldName} is not running after the rollback`);
+      }
+      await verifyReplacementStillRunning({
+        container: handle,
+        containerName: oldName,
+        graceMs: this.postStartLivenessGraceMs,
+        logger: logContainer,
+      });
+    }
+    const committed = this.recordPhase(operationId, { phase: NATIVE_ROLLBACK_COMMITTED });
+    if (!committed) {
+      throw new Error(`Cannot commit rollback of ${oldName}: the recovery record is missing`);
+    }
+  }
+
+  private async restoreInterruptedNativeRollback(
+    replacement: NativeRollbackReplacement,
+    attempt: NativeRollbackAttempt,
+    error: unknown,
+    logContainer: ContainerUpdateLogger,
+  ): Promise<never> {
+    const { dockerApi, oldName, operationId, wasRunning } = replacement;
+    this.recordRollbackStarted(operationId, getErrorMessage(error));
+    const candidateHandle = attempt.candidate;
+    await this.cleanupNewContainerBestEffort(
+      candidateHandle?.id ? dockerApi.getContainer(candidateHandle.id) : candidateHandle,
+      oldName,
+      logContainer,
+    );
+    const restored = await this.restoreOriginalContainerState(
+      replacement,
+      attempt.oldContainerStopAttempted,
+      logContainer,
+      this.isStopUnanswered(wasRunning, attempt, error)
+        ? { stopWaitMs: getStopGraceMs(replacement.currentContainerSpec) }
+        : undefined,
+    );
+    if (restored === 'unknown') {
+      this.deferRollbackReconciliation(replacement, {
+        oldContainerStopped: attempt.oldContainerStopped,
+        lastError: getErrorMessage(error),
+      });
+      throw new NativeRollbackRecoveryDeferredError(oldName, error);
+    }
+    const outcome =
+      restored === 'restored'
+        ? `the previous container ${oldName} was restored`
+        : `the previous container ${oldName} could not be restored; check ${replacement.tempName}`;
+    const sharerFailures =
+      restored === 'restored' && wasRunning && attempt.oldContainerStopAttempted
+        ? await this.restartSharedNamespaceSharersBestEffort(
+            dockerApi,
+            replacement.currentContainerSpec.Id,
+            oldName,
+            logContainer,
+            { container: replacement.container, record: replacement.sharerRecord },
+          )
+        : undefined;
+    const message = [getErrorMessage(error), outcome, sharerFailures].filter(Boolean).join('; ');
+    if (restored === 'restored') {
+      throw new NativeRollbackOriginalRestoredError(message, outcome, error);
+    }
+    throw new Error(message, { cause: error });
   }
 
   /** Written before anything is undone, so recovery finishes the undoing. */
@@ -2897,19 +3425,19 @@ class ContainerUpdateExecutor {
   }
 
   /** A new image can add or drop a healthcheck. Unread, the old container's answer stands. */
-  private decideHealthGate(
-    preparedExecution: PreparedContainerUpdateExecution,
+  decideHealthGate(
+    state: Pick<PreparedContainerUpdateExecution, 'wasRunning' | 'shouldHealthGate'>,
     replacementConfig: unknown,
   ) {
     if (replacementConfig) {
-      preparedExecution.shouldHealthGate =
-        preparedExecution.wasRunning &&
+      state.shouldHealthGate =
+        state.wasRunning &&
         this.hasHealthcheckConfigured({ Config: replacementConfig } as ContainerSpecLike);
     }
   }
 
   private async getContainerIdBestEffort(
-    container: DockerContainerHandle,
+    container: Pick<DockerContainerHandle, 'inspect'>,
     containerName: string,
     logContainer: ContainerUpdateLogger,
     onConfig?: (config: unknown) => void,
@@ -2942,7 +3470,7 @@ class ContainerUpdateExecutor {
     await this.startReplacement(preparedExecution, newContainer, logContainer);
 
     let started: ContainerInspection | undefined;
-    await verifyContainerStillRunning({
+    await verifyReplacementStillRunning({
       container: {
         inspect: async () => {
           started = await newContainer.inspect();
@@ -2960,52 +3488,57 @@ class ContainerUpdateExecutor {
       return;
     }
 
-    attemptState.failureReason = 'health_gate_failed';
-    updateOperationStore.updateOperation(preparedExecution.operationId, { phase: 'health-gate' });
-    const cancelHeartbeat = startHealthGateHeartbeat(
-      preparedExecution.operationId,
-      (operationId) => {
-        updateOperationStore.updateOperation(operationId, { phase: 'health-gate' });
-      },
+    attemptState.failureReason = HEALTH_GATE_ROLLBACK_REASON;
+    await this.runHealthGate(
+      preparedExecution,
+      newContainer,
+      logContainer,
+      preparedExecution.healthGateTimeoutMs,
     );
-    try {
-      await this.waitForContainerHealthy(
-        newContainer,
-        preparedExecution.oldName,
-        logContainer,
-        preparedExecution.healthGateTimeoutMs,
-      );
-    } finally {
-      cancelHeartbeat();
-    }
-    updateOperationStore.updateOperation(preparedExecution.operationId, {
-      phase: 'health-gate-passed',
+  }
+
+  async runHealthGate(
+    { operationId, oldName }: Pick<ContainerReplacement, 'operationId' | 'oldName'>,
+    newContainer: DockerContainerHandle,
+    logContainer: ContainerUpdateLogger,
+    timeoutMs: number,
+    postStartFailure?: string,
+  ) {
+    const markWaiting = (id: string) => this.recordPhase(id, { phase: 'health-gate' });
+    // While waiting or after the gate passes, startup won't run the hooks again.
+    this.recordPhase(operationId, {
+      phase: 'health-gate',
+      ...(postStartFailure === undefined
+        ? {}
+        : { lastError: COMPOSE_POST_START_FAILURE_PREFIX + postStartFailure }),
     });
+    const cancelHeartbeat = operationId && startHealthGateHeartbeat(operationId, markWaiting);
+    try {
+      await this.waitForContainerHealthy(newContainer, oldName, logContainer, timeoutMs);
+    } finally {
+      if (cancelHeartbeat) {
+        cancelHeartbeat();
+      }
+    }
+    this.recordPhase(operationId, { phase: 'health-gate-passed' });
   }
 
   async cleanupRenamedContainer(
     preparedExecution: ContainerReplacement,
     logContainer: ContainerUpdateLogger,
   ) {
+    const { currentContainer, currentContainerSpec, tempName } = preparedExecution;
     try {
-      if (
-        preparedExecution.currentContainerSpec.HostConfig?.AutoRemove === true &&
-        preparedExecution.wasRunning
-      ) {
-        await this.waitContainerRemoved(
-          preparedExecution.currentContainer,
-          preparedExecution.tempName,
-          preparedExecution.currentContainerSpec.Id,
-          logContainer,
-        );
-      } else {
-        await this.removeContainer(
-          preparedExecution.currentContainer,
-          preparedExecution.tempName,
-          preparedExecution.currentContainerSpec.Id,
-          logContainer,
-        );
-      }
+      const removal =
+        currentContainerSpec.HostConfig?.AutoRemove === true && preparedExecution.wasRunning
+          ? this.waitContainerRemoved(
+              currentContainer,
+              tempName,
+              currentContainerSpec.Id,
+              logContainer,
+            )
+          : this.removeContainer(currentContainer, tempName, currentContainerSpec.Id, logContainer);
+      await readWithDeadline(removal, `Removal of ${tempName}`, DOCKER_CLEANUP_TIMEOUT_MS);
     } catch (cleanupError: unknown) {
       if (this.isContainerNotFoundError(cleanupError)) {
         logContainer.info(
@@ -3024,24 +3557,37 @@ class ContainerUpdateExecutor {
       logContainer.warn(
         `Unable to remove previous container ${preparedExecution.tempName} with id ${preparedExecution.currentContainerSpec.Id} after the update completed (${cleanupErrorMessage}); it is left stopped for manual removal or prune`,
       );
-      try {
-        this.recordPhase(preparedExecution.operationId, {
-          lastError: `cleanup_old_failed: ${cleanupErrorMessage}`,
-        });
-      } catch {
-        // The operation row is only a record of what happened. If the active-TTL
-        // sweep already terminalised it, updateOperation() throws, and letting that
-        // escape would undo the update for exactly the reason this branch avoids.
-        logContainer.warn(
-          `Unable to record the failed cleanup of ${preparedExecution.tempName} on operation ${preparedExecution.operationId}`,
-        );
-      }
+      this.recordOldCleanupFailure(
+        preparedExecution.operationId,
+        tempName,
+        cleanupErrorMessage,
+        logContainer,
+      );
+    }
+  }
+
+  private recordOldCleanupFailure(
+    operationId: string | undefined,
+    tempName: string,
+    message: string,
+    logContainer: ContainerUpdateLogger,
+  ) {
+    try {
+      this.recordPhase(operationId, { lastError: `cleanup_old_failed: ${message}` });
+    } catch {
+      // The operation's TTL sweep can close the row while cleanup is waiting.
+      logContainer.warn(
+        `Unable to record the failed cleanup of ${tempName} on operation ${operationId}`,
+      );
     }
   }
 
   private recordDependentFailures(operationId: string, failures: string) {
     try {
-      updateOperationStore.updateOperation(operationId, { lastError: failures });
+      const previous = updateOperationStore.getOperationById(operationId)?.lastError;
+      updateOperationStore.updateOperation(operationId, {
+        lastError: previous ? `${previous}; ${failures}` : failures,
+      });
     } catch {
       // Only a record of what happened; the active-TTL sweep may have closed the row.
     }
@@ -3239,17 +3785,8 @@ class ContainerUpdateExecutor {
           }),
       // The health gate is the only update-time failure a health check causes,
       // so it is the only one announced as a health rollback.
-      ...(attemptState.failureReason === 'health_gate_failed'
-        ? {
-            notify: {
-              trigger: 'health-gate' as const,
-              reason: rollbackSucceeded
-                ? getErrorMessage(error)
-                : shouldDeferReconciliation
-                  ? `${getErrorMessage(error)}; the Docker API was unavailable, so the rollback is deferred to a scheduled reconciliation`
-                  : `${getErrorMessage(error)}; the previous container could not be restored`,
-            },
-          }
+      ...(attemptState.failureReason === HEALTH_GATE_ROLLBACK_REASON
+        ? { notify: healthGateRollbackNotice(error, rollbackSucceeded, shouldDeferReconciliation) }
         : {}),
     });
 

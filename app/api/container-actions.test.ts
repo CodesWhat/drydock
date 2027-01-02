@@ -89,6 +89,7 @@ vi.mock('../log', () => ({
   default: { child: vi.fn(() => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() })) },
 }));
 
+import { getUpdateLockSnapshot } from '../updates/update-locks.js';
 import * as containerActionsRouter from './container-actions.js';
 
 function getHandler(method, path) {
@@ -114,6 +115,7 @@ function createDockerTrigger(overrides = {}) {
       type: 'docker',
       getWatcher: vi.fn(() => ({
         dockerApi: {
+          listContainers: vi.fn().mockResolvedValue([]),
           getContainer: vi.fn(() => mockDockerContainer),
         },
       })),
@@ -491,7 +493,7 @@ describe('Container Actions Router', () => {
       ['stop', '/:id/stop'],
       ['restart', '/:id/restart'],
     ] as const)(
-      '%s sends no argument when the container has no StopTimeout or inspect fails',
+      '%s sends no argument without a StopTimeout and refuses if inspection fails',
       async (method, route) => {
         mockGetContainer.mockReturnValue({ id: 'c1', name: 'db', image: { name: 'db' } });
         const { trigger, dockerContainer } = createDockerTrigger();
@@ -508,7 +510,7 @@ describe('Container Actions Router', () => {
           createMockRequest({ params: { id: 'c1' } }),
           createMockResponse(),
         );
-        expect(dockerContainer[method]).toHaveBeenLastCalledWith();
+        expect(dockerContainer[method]).toHaveBeenCalledTimes(1);
       },
     );
 
@@ -526,6 +528,183 @@ describe('Container Actions Router', () => {
       expect(dockerContainer.inspect).toHaveBeenCalledOnce();
     });
   });
+
+  function createOwnerWithSharers() {
+    const { trigger, dockerContainer } = createDockerTrigger();
+    const ownerId = 'c1';
+    const before = '2026-01-01T00:00:00Z';
+    const after = '2026-01-01T00:00:01Z';
+    const order: string[] = [];
+    const spec = (id: string, name: string, startedAt: string, HostConfig = {}) => ({
+      Id: id,
+      Name: `/${name}`,
+      State: { Running: true, Status: 'running', StartedAt: startedAt },
+      HostConfig,
+    });
+    let owner = spec(ownerId, 'nginx', before);
+    dockerContainer.inspect.mockImplementation(async () => owner);
+    dockerContainer.restart.mockImplementation(async () => {
+      order.push(ownerId);
+      owner = spec(ownerId, 'nginx', after);
+    });
+    const makeSharer = (id: string, name: string, source: string) => {
+      const config = { NetworkMode: `container:${source}` };
+      let snapshot = spec(id, name, before, config);
+      return {
+        inspect: vi.fn(async () => snapshot),
+        restart: vi.fn(async () => {
+          order.push(id);
+          snapshot = spec(id, name, after, config);
+        }),
+      };
+    };
+    const sidecar = makeSharer('c2', 'sidecar', ownerId);
+    const leaf = makeSharer('c3', 'leaf', 'c2');
+    const byId = { c1: dockerContainer, c2: sidecar, c3: leaf };
+    const dockerApi = {
+      listContainers: vi.fn().mockResolvedValue([{ Id: 'c3' }, { Id: 'c2' }, { Id: ownerId }]),
+      getContainer: vi.fn((id: string) => byId[id]),
+    };
+    trigger.getWatcher.mockReturnValue({ dockerApi });
+    mockGetState.mockReturnValue({ trigger: { 'docker.default': trigger } });
+    mockGetContainer.mockReturnValue({
+      id: ownerId,
+      name: 'nginx',
+      watcher: 'local',
+      image: { name: 'nginx' },
+    });
+    return { dockerApi, dockerContainer, sidecar, leaf, order };
+  }
+
+  test('restarts running sharers after the owner in namespace order', async () => {
+    const { dockerContainer, sidecar, leaf, order } = createOwnerWithSharers();
+    const heldDuringWrites: string[][] = [];
+    for (const handle of [dockerContainer, sidecar, leaf]) {
+      const restart = handle.restart.getMockImplementation()!;
+      handle.restart.mockImplementation(async () => {
+        heldDuringWrites.push(getUpdateLockSnapshot().held.sort());
+        await restart();
+      });
+    }
+    const res = createMockResponse();
+
+    await getHandler('post', '/:id/restart')(createMockRequest({ params: { id: 'c1' } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(order).toEqual(['c1', 'c2', 'c3']);
+    const expectedLocks = [
+      'container:local:leaf',
+      'container:local:nginx',
+      'container:local:sidecar',
+    ];
+    expect(heldDuringWrites).toEqual([expectedLocks, expectedLocks, expectedLocks]);
+    expect(getUpdateLockSnapshot().held).toEqual([]);
+  });
+
+  test('refuses a restart if a new running sharer appears before acquiring its lock', async () => {
+    const { dockerApi, dockerContainer } = createOwnerWithSharers();
+    dockerApi.listContainers.mockResolvedValueOnce([{ Id: 'c1' }]);
+    const res = createMockResponse();
+
+    await getHandler('post', '/:id/restart')(createMockRequest({ params: { id: 'c1' } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(dockerContainer.restart).not.toHaveBeenCalled();
+  });
+
+  test('does not restart a sharer that was already stopped', async () => {
+    const { sidecar, leaf, order } = createOwnerWithSharers();
+    leaf.inspect.mockResolvedValue({
+      ...(await leaf.inspect()),
+      State: { Running: false, Status: 'exited', StartedAt: '2026-01-01T00:00:00Z' },
+    });
+    const res = createMockResponse();
+
+    await getHandler('post', '/:id/restart')(createMockRequest({ params: { id: 'c1' } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(order).toEqual(['c1', 'c2']);
+    expect(sidecar.restart).toHaveBeenCalledOnce();
+    expect(leaf.restart).not.toHaveBeenCalled();
+  });
+
+  test('names failed sharer restarts in the response and audit', async () => {
+    const { sidecar, leaf } = createOwnerWithSharers();
+    sidecar.restart.mockRejectedValue(new Error('namespace unavailable'));
+    const res = createMockResponse();
+
+    await getHandler('post', '/:id/restart')(createMockRequest({ params: { id: 'c1' } }), res);
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('Unable to restart sidecar (namespace unavailable)'),
+      }),
+    );
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.stringContaining('Skipped leaf'),
+      }),
+    );
+    expect(leaf.restart).not.toHaveBeenCalled();
+  });
+
+  test('names running sharers in the response and audit when stopping their owner', async () => {
+    const { order } = createOwnerWithSharers();
+    const res = createMockResponse();
+
+    await getHandler('post', '/:id/stop')(createMockRequest({ params: { id: 'c1' } }), res);
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringMatching(/sharing its network, PID or IPC namespace:.*sidecar.*leaf/),
+      }),
+    );
+    expect(mockInsertAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        details: expect.stringMatching(/sharing its network, PID or IPC namespace:.*sidecar.*leaf/),
+      }),
+    );
+    expect(order).toEqual([]);
+  });
+
+  test.each(['stop', 'restart'])(
+    'refuses to %s a container whose PID namespace Drydock is in',
+    async (method) => {
+      const { dockerContainer, sidecar } = createOwnerWithSharers();
+      sidecar.inspect.mockResolvedValue({
+        ...(await sidecar.inspect()),
+        Name: '/drydock',
+        Config: { Image: 'ghcr.io/codeswhat/drydock:latest' },
+        HostConfig: { PidMode: 'container:c1' },
+      });
+      const res = createMockResponse();
+
+      await getHandler('post', `/:id/${method}`)(createMockRequest({ params: { id: 'c1' } }), res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: expect.stringContaining("nginx can't be stopped or replaced by Drydock"),
+        }),
+      );
+      expect(mockInsertAudit).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+      expect(dockerContainer[method]).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['stop', 'restart'])(
+    'goes on with %s when a possible sharer cannot be inspected',
+    async (method) => {
+      const { dockerContainer, sidecar } = createOwnerWithSharers();
+      sidecar.inspect.mockRejectedValue(new Error('access denied'));
+      const res = createMockResponse();
+
+      await getHandler('post', `/:id/${method}`)(createMockRequest({ params: { id: 'c1' } }), res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(dockerContainer[method]).toHaveBeenCalledTimes(1);
+    },
+  );
 
   describe('stopContainer', () => {
     test('should stop container successfully', async () => {
@@ -681,9 +860,11 @@ describe('Container Actions Router', () => {
       const latestContainer = { ...container, status: 'running' };
       mockGetContainer.mockReturnValueOnce(container).mockReturnValue(latestContainer);
       const { trigger, dockerContainer } = createDockerTrigger();
-      dockerContainer.inspect.mockRejectedValue(
-        method === 'stop' ? 'inspect unavailable' : new Error('inspect unavailable'),
-      );
+      dockerContainer[method].mockImplementationOnce(async () => {
+        dockerContainer.inspect.mockRejectedValue(
+          method === 'stop' ? 'inspect unavailable' : new Error('inspect unavailable'),
+        );
+      });
       mockGetState.mockReturnValue({ trigger: { 'docker.default': trigger } });
       const actionCounter = vi.fn();
       mockGetContainerActionsCounter.mockReturnValue({ inc: actionCounter });
@@ -736,7 +917,9 @@ describe('Container Actions Router', () => {
       mockGetState.mockReturnValue({ trigger: { 'docker.default': trigger } });
       for (const inspect of ['resolves', 'rejects'] as const) {
         if (inspect === 'rejects') {
-          dockerContainer.inspect.mockRejectedValue(new Error('inspect unavailable'));
+          dockerContainer[method].mockImplementationOnce(async () => {
+            dockerContainer.inspect.mockRejectedValue(new Error('inspect unavailable'));
+          });
         }
         const res = createMockResponse();
         await getHandler('post', route)(createMockRequest({ params: { id: 'c1' } }), res);

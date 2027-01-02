@@ -1,11 +1,17 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import * as configuration from '../configuration/index.js';
 import { computeDependencyGraph } from '../dependencies/dependency-graph.js';
 import * as event from '../event/index.js';
 import type { Container } from '../model/container.js';
+import type { SucceededContainerUpdateOperationPhase } from '../model/container-update-operation.js';
+import * as registry from '../registry/index.js';
 import * as containerStore from '../store/container.js';
 import type { Database } from '../store/db/driver.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
+import * as dependencyRestart from './dependency-restart.js';
+import { awaitOperationTerminal } from './operation-terminal-wait.js';
+import { recoverQueuedOperationsOnStartup } from './recovery.js';
 import {
   type AcceptedContainerUpdateRequest,
   runAcceptedContainerUpdates,
@@ -41,8 +47,10 @@ function createContainer(id: string, overrides: Partial<Container> = {}): Contai
 }
 
 class RecordingAction {
-  readonly type = 'recording';
+  readonly type = 'docker';
   readonly log: string[] = [];
+
+  constructor(private readonly phase: SucceededContainerUpdateOperationPhase = 'succeeded') {}
 
   async trigger(container: Container, runtimeContext?: unknown): Promise<void> {
     const operationId = (runtimeContext as { operationId: string }).operationId;
@@ -50,7 +58,7 @@ class RecordingAction {
     await Promise.resolve();
     updateOperationStore.markOperationTerminal(operationId, {
       status: 'succeeded',
-      phase: 'succeeded',
+      phase: this.phase,
     });
     this.log.push(`end:${container.name}`);
   }
@@ -67,6 +75,7 @@ describe('dependency ordering after a store round trip (spec 7.5 slice 1)', () =
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     event.clearAllListenersForTests();
     db.close();
   });
@@ -107,4 +116,145 @@ describe('dependency ordering after a store round trip (spec 7.5 slice 1)', () =
 
     expect(action.log).toEqual(['start:db', 'end:db', 'start:api', 'end:api']);
   });
+
+  function seedInterruptedBatch(inventory: Container[], action = new RecordingAction()) {
+    vi.spyOn(configuration, 'getCrossHostOrderingEnabled').mockReturnValue(false);
+    vi.spyOn(registry, 'getState').mockReturnValue({
+      ...registry.getState(),
+      trigger: { 'docker.local': action as never },
+    });
+    for (const [index, container] of inventory.entries()) {
+      containerStore.insertContainer(container);
+      updateOperationStore.insertOperation({
+        id: `op-${container.id}`,
+        containerId: container.id,
+        containerName: container.name,
+        container,
+        triggerName: 'docker.local',
+        batchId: 'batch',
+        queuePosition: index + 1,
+        queueTotal: inventory.length,
+        status: 'queued',
+        phase: 'queued',
+      });
+    }
+    return action;
+  }
+
+  test('skips a same-host dependent after restart when its upstream pull failed', async () => {
+    const action = seedInterruptedBatch([
+      createContainer('db'),
+      createContainer('cache'),
+      createContainer('api', { dependsOn: ['db'] }),
+    ]);
+    updateOperationStore.updateOperation('op-cache', { status: 'in-progress', phase: 'pulling' });
+    updateOperationStore.markOperationTerminal('op-db', { status: 'failed', phase: 'pull-failed' });
+    updateOperationStore.createCollections(db);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 1 });
+    expect(updateOperationStore.getOperationById('op-api')).toMatchObject({
+      status: 'skipped-dependency',
+      skippedDependencyReason: 'upstream-failed',
+      blockingContainerId: 'db',
+      blockingOperationId: 'op-db',
+    });
+    await expect(awaitOperationTerminal('op-cache', { timeoutMs: 1000 })).resolves.toMatchObject({
+      operation: { status: 'succeeded' },
+    });
+    expect(action.log).toEqual(['start:cache', 'end:cache']);
+  });
+
+  test('resumes a same-host dependent when its queued upstream was cancelled', async () => {
+    const action = seedInterruptedBatch([
+      createContainer('db'),
+      createContainer('api', { dependsOn: ['db'] }),
+    ]);
+    expect(updateOperationStore.requestOperationCancellation('op-db')).toMatchObject({
+      outcome: 'cancelled',
+    });
+    updateOperationStore.createCollections(db);
+
+    expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 1, abandoned: 0 });
+    await expect(awaitOperationTerminal('op-api', { timeoutMs: 1000 })).resolves.toMatchObject({
+      operation: { status: 'succeeded' },
+    });
+    expect(action.log).toEqual(['start:api', 'end:api']);
+  });
+
+  test.each(['dryrun', 'staged'] as const)(
+    'preserves a persisted %s phase for restart-only dependents',
+    async (phase) => {
+      const restart = vi.spyOn(dependencyRestart, 'restartDependentContainer').mockResolvedValue();
+      const action = seedInterruptedBatch([
+        createContainer('db'),
+        createContainer('api', {
+          dependsOn: ['db', 'unrelated'],
+          dependsOnAction: 'restart',
+          updateAvailable: false,
+          result: undefined,
+        }),
+        createContainer('proxy', {
+          dependsOn: ['api'],
+          dependsOnAction: 'restart',
+          updateAvailable: false,
+          result: undefined,
+        }),
+      ]);
+      containerStore.insertContainer(createContainer('unrelated'));
+      updateOperationStore.markOperationTerminal('op-db', { status: 'succeeded', phase });
+      updateOperationStore.createCollections(db);
+
+      expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed: 2, abandoned: 0 });
+      await expect(awaitOperationTerminal('op-proxy', { timeoutMs: 1000 })).resolves.toMatchObject({
+        operation: { status: 'succeeded', phase },
+      });
+      expect(updateOperationStore.getOperationById('op-api')).toMatchObject({
+        status: 'succeeded',
+        phase,
+      });
+      expect(restart).not.toHaveBeenCalled();
+      expect(action.log).toEqual([]);
+    },
+  );
+
+  test.each([
+    { cache: 'persisted', resumed: 1 },
+    { cache: 'resumed', resumed: 2 },
+  ])(
+    'restarts for a persisted replacement with a $cache staged upstream',
+    async ({ cache, resumed }) => {
+      const restart = vi.spyOn(dependencyRestart, 'restartDependentContainer').mockResolvedValue();
+      const action = seedInterruptedBatch(
+        [
+          createContainer('db'),
+          createContainer('cache'),
+          createContainer('api', {
+            dependsOn: ['db', 'cache'],
+            dependsOnAction: 'restart',
+            updateAvailable: false,
+            result: undefined,
+          }),
+        ],
+        new RecordingAction('staged'),
+      );
+      updateOperationStore.markOperationTerminal('op-db', {
+        status: 'succeeded',
+        phase: 'succeeded',
+      });
+      if (cache === 'persisted') {
+        updateOperationStore.markOperationTerminal('op-cache', {
+          status: 'succeeded',
+          phase: 'staged',
+        });
+      }
+      updateOperationStore.createCollections(db);
+
+      expect(recoverQueuedOperationsOnStartup()).toEqual({ resumed, abandoned: 0 });
+      await expect(awaitOperationTerminal('op-api', { timeoutMs: 1000 })).resolves.toMatchObject({
+        operation: { status: 'succeeded', phase: 'succeeded' },
+      });
+      expect(restart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'api' }));
+      expect(action.log).toEqual(cache === 'persisted' ? [] : ['start:cache', 'end:cache']);
+    },
+  );
 });

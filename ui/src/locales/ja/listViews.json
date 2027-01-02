@@ -55,6 +55,7 @@
       "info": "情報"
     },
     "actions": {
+      "container-resource-threshold": "コンテナのリソースしきい値",
       "gpu-threshold": "GPU しきい値",
       "webhook-watch": "Webhookによる確認",
       "webhook-watch-container": "Webhookによるコンテナ確認",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "コンテナの再起動ループ",
         "description": "監視対象のコンテナがクラッシュと再起動を繰り返しているとき"
+      },
+      "container-resource-threshold": {
+        "name": "コンテナのリソースしきい値",
+        "description": "コンテナの CPU またはメモリ使用率がしきい値に達したとき、またはしきい値を下回ったとき"
       },
       "gpu-threshold": {
         "name": "GPU しきい値",

@@ -50,6 +50,9 @@ export const ddTagSuggest = 'dd.tag.suggest';
 
 export const ddUpdatePolicyMaturityMode = 'dd.updatePolicy.maturityMode';
 export const ddUpdatePolicyMaturityMinAgeDays = 'dd.updatePolicy.maturityMinAgeDays';
+export const ddUpdatePolicyMaturityMinAgeDaysPatch = 'dd.updatePolicy.maturityMinAgeDaysPatch';
+export const ddUpdatePolicyMaturityMinAgeDaysMinor = 'dd.updatePolicy.maturityMinAgeDaysMinor';
+export const ddUpdatePolicyMaturityMinAgeDaysMajor = 'dd.updatePolicy.maturityMinAgeDaysMajor';
 export const ddUpdatePolicyMaturitySkipReleases = 'dd.updatePolicy.maturitySkipReleases';
 export const ddUpdatePolicyMaturityReleaseFallbackDays =
   'dd.updatePolicy.maturityReleaseFallbackDays';
@@ -92,6 +95,9 @@ export const ddWatchDigest = 'dd.watch.digest';
 
 /** Drydock records the original tag alongside the local image ID for tag-only rollbacks. */
 export const ddRuntimeRollbackImage = 'dd.runtime.rollback.image';
+
+/** Identifies a native rollback create until Drydock has recorded the Docker ID. */
+export const ddRuntimeRecreateId = 'dd.runtime.recreate-id';
 
 /**
  * Optional templated string pointing to a browsable link.

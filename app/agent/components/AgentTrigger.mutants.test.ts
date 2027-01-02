@@ -17,6 +17,7 @@ vi.mock('../../event/index.js', () => ({
   registerSecurityAlert: vi.fn(() => vi.fn()),
   registerContainerStateAlert: vi.fn(() => vi.fn()),
   registerAuthAbuse: vi.fn(() => vi.fn()),
+  registerContainerResourceThreshold: vi.fn(() => vi.fn()),
   registerGpuThreshold: vi.fn(() => vi.fn()),
   registerAgentVersionMismatch: vi.fn(() => vi.fn()),
   registerSecurityScanCycleComplete: vi.fn(() => vi.fn()),

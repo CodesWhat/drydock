@@ -31,8 +31,8 @@ import {
   daysToMs,
   isReleaseMaturityGatePending,
   maturityMinAgeDaysToMilliseconds,
+  resolveCandidateMaturityAge,
   resolveMaturityClock,
-  resolveMaturityMinAgeDays,
 } from './maturity-policy.js';
 import { isTagSkipped } from './skip-scope.js';
 
@@ -571,13 +571,11 @@ export function computeUpdateEligibility(
   if (container.updatePolicy?.maturityMode === 'mature') {
     const maturityClock = resolveMaturityClock(container, now);
     const maturityStartMs = maturityClock.startMs;
-    const maturityMinAgeDays = resolveMaturityMinAgeDays(container.updatePolicy.maturityMinAgeDays);
+    const { minAgeDays: maturityMinAgeDays, source: policySource } =
+      resolveCandidateMaturityAge(container);
     const maturityMinAgeMs = maturityMinAgeDaysToMilliseconds(maturityMinAgeDays);
 
     if (maturityStartMs === undefined || now - maturityStartMs < maturityMinAgeMs) {
-      const policySource =
-        container.updatePolicySources?.maturityMinAgeDays ??
-        container.updatePolicySources?.maturityMode;
       const remainingMs =
         maturityStartMs !== undefined
           ? Math.max(0, maturityMinAgeMs - (now - maturityStartMs))

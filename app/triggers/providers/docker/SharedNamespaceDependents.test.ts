@@ -749,6 +749,104 @@ describe('sharers recorded before the owner is stopped', () => {
     ]);
   });
 
+  test.each([
+    [borrowed, 'containers still referencing the old network namespace'],
+    ['container:vpn', 'containers that may still use the old network namespace'],
+  ])(
+    'names the network sharer with %s when reading the replacement stalls',
+    async (mode, message) => {
+      vi.useFakeTimers();
+      try {
+        const api = createSharerApi({ sidecar: sharer('sidecar', { NetworkMode: mode }) });
+        const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+        api.listContainers.mockImplementation(async () =>
+          [...api.specs.values()].map(({ Id, Name, HostConfig }) => ({
+            Id,
+            Names: [Name],
+            HostConfig,
+          })),
+        );
+        api.getContainer.mockReturnValueOnce({ inspect: () => new Promise(() => {}) } as never);
+        const result = follow(api, createStartingRecreate(api), record);
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect((await result).unchecked).toEqual([expect.stringContaining(`${message}: sidecar`)]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test.each(['replacement', 'rollback'])(
+    'names recorded network sharers when listing stalls after %s',
+    async (direction) => {
+      vi.useFakeTimers();
+      try {
+        const api = createSharerApi({
+          sidecar: sharer('sidecar', { NetworkMode: borrowed }),
+          pid: sharer('pid', { PidMode: borrowed }),
+        });
+        const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+        api.specs.set(NEW_ID, owner);
+        api.specs.set(OLD_ID, oldOwner({ State: { Running: true, StartedAt: '2026-01-02' } }));
+        api.listContainers.mockImplementation(() => new Promise(() => {}));
+        const result =
+          direction === 'replacement'
+            ? follow(api, createStartingRecreate(api), record).then(({ unchecked }) => unchecked)
+            : rejoin(api, record);
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(await result).toEqual([
+          expect.stringContaining(
+            'containers that may still use the old network namespace: sidecar',
+          ),
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test('names missing sharers that Docker did not remove with AutoRemove', async () => {
+    const api = createSharerApi({
+      sidecar: sharer('sidecar', { NetworkMode: borrowed }),
+      stopped: sharer('stopped', { NetworkMode: borrowed }, killed),
+    });
+    const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+    api.specs.clear();
+    api.specs.set(NEW_ID, owner);
+    api.specs.set(OLD_ID, oldOwner({ State: { Running: true, StartedAt: '2026-01-02' } }));
+    const recreate = createStartingRecreate(api);
+    const messages = [
+      'sidecar was present before vpn stopped but is now missing',
+      'stopped was present before vpn stopped but is now missing',
+    ];
+
+    expect((await follow(api, recreate, record)).failures).toEqual(messages);
+    expect(await rejoin(api, record)).toEqual(messages);
+    expect(recreate).not.toHaveBeenCalled();
+  });
+
+  test('does not report a listed but unreadable sharer as missing', async () => {
+    const api = createSharerApi({ sidecar: sharer('sidecar', { NetworkMode: borrowed }) });
+    const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
+    api.specs.set(NEW_ID, owner);
+    api.specs.set(OLD_ID, oldOwner({ State: { Running: true, StartedAt: '2026-01-02' } }));
+    const getContainer = api.getContainer.getMockImplementation()!;
+    api.getContainer.mockImplementation((id) =>
+      id === 'sidecar'
+        ? { inspect: vi.fn().mockRejectedValue(new Error('daemon busy')) }
+        : getContainer(id),
+    );
+
+    const result = await follow(api, createStartingRecreate(api), record);
+    expect(result.failures).toEqual([]);
+    expect(result.unchecked).toEqual([expect.stringContaining('daemon busy')]);
+    expect(await rejoin(api, record)).toEqual([expect.stringContaining('daemon busy')]);
+  });
+
   test('reports an AutoRemove sharer that the stop removed', async () => {
     const api = createSharerApi({ pid: sharer('pid', { PidMode: borrowed, AutoRemove: true }) });
     const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
@@ -1179,6 +1277,76 @@ describe('a chain of sharers, and sharers stopped during the update', () => {
     off: sharer('off', { PidMode: 'container:net' }, killed),
   });
 
+  test.each(['recreate', 'restart'])(
+    'preserves a user stop after listing a dynamic PID sharer on %s',
+    async (action) => {
+      const needsRestart = action === 'restart';
+      const api = createSharerApi({
+        [needsRestart ? OLD_ID : NEW_ID]: needsRestart
+          ? oldOwner({ State: { Running: true, StartedAt: AFTER } })
+          : owner,
+        net: sharer('net', { NetworkMode: borrowed }),
+        pid: sharer('pid', { PidMode: 'container:net' }),
+      });
+      const original = api.getContainer.getMockImplementation()!;
+      let sawPid = false;
+      api.getContainer.mockImplementation((id: string) => {
+        const handle = original(id);
+        if (id !== 'pid') return handle;
+        return {
+          ...handle,
+          inspect: vi.fn(async () => {
+            const snapshot = await handle.inspect();
+            if (!sawPid) {
+              sawPid = true;
+              // The first read returned running. The user stopped it before its owner.
+              stopOwner(api, 'pid');
+            }
+            return snapshot;
+          }),
+        };
+      });
+      if (needsRestart) {
+        await rejoin(api);
+        expect(api.restarted).toEqual(['net']);
+      } else {
+        const recreate = createStartingRecreate(api);
+        await follow(api, recreate);
+        expect(startFlags(recreate)).toEqual({ net: false, pid: false });
+      }
+    },
+  );
+
+  test('names a PID sharer whose running state cannot be refreshed before its owner stops', async () => {
+    const api = createSharerApi({
+      [NEW_ID]: owner,
+      net: sharer('net', { NetworkMode: borrowed }),
+      pid: sharer('pid', { PidMode: 'container:net' }),
+    });
+    const original = api.getContainer.getMockImplementation()!;
+    const readPid = vi
+      .fn()
+      .mockImplementationOnce(() => original('pid').inspect())
+      .mockRejectedValueOnce(new Error('daemon unavailable'))
+      .mockRejectedValueOnce(new Error('daemon unavailable'))
+      .mockImplementation(() => original('pid').inspect());
+    api.getContainer.mockImplementation((id) =>
+      id === 'pid' ? { inspect: readPid } : original(id),
+    );
+    const recreate = createStartingRecreate(api);
+    recreate.mockImplementationOnce(async (spec, hostConfig) => {
+      stopOwner(api, 'pid');
+      return createStartingRecreate(api)(spec, hostConfig);
+    });
+
+    const result = await follow(api, recreate);
+
+    expect(result.failures).toContain(
+      'Unable to check whether pid was still running before its PID owner stopped (daemon unavailable)',
+    );
+    expect(startFlags(recreate)).toEqual({ net: false, pid: false });
+  });
+
   test('starts again what shared the PID namespace of a borrower it recreates', async () => {
     const api = createSharerApi(mixed());
     const record = await recordSharedNamespaceSharers(api, oldOwner(), createLog());
@@ -1464,6 +1632,25 @@ describe('sharers watched after they are started', () => {
     expect(startFlags(recreate)).toEqual({ net: false, deep: false });
     expect(recreate.mock.calls[1][0].State).toMatchObject({ Running: false });
   });
+
+  test.each(['recreate', 'restart'])(
+    'does not serialize independent grace periods on %s',
+    async (action) => {
+      const api = createSharerApi({
+        [action === 'recreate' ? NEW_ID : OLD_ID]: action === 'recreate' ? owner : restartedOwner,
+        a: sharer('a', { NetworkMode: borrowed }),
+        aLeaf: sharer('aLeaf', { NetworkMode: 'container:a' }),
+        b: sharer('b', { NetworkMode: borrowed }),
+        bLeaf: sharer('bLeaf', { NetworkMode: 'container:b' }),
+      });
+      const recreate = createStartingRecreate(api);
+      const run = action === 'recreate' ? watch(api, recreate) : rewatch(api);
+
+      expect(await settle<unknown>(run, 2000)).toEqual(
+        action === 'recreate' ? { failures: [], unchecked: [] } : [],
+      );
+    },
+  );
 
   test('reads again the sharers that are reached after a wait', async () => {
     const api = createSharerApi({

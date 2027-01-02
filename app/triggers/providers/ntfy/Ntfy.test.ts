@@ -1,5 +1,6 @@
 import axios from 'axios';
 import joi from 'joi';
+import { redactConfigurationTree } from '../../../debug/redact.js';
 import { rejectOnceWithHttpStatus } from '../../../test/notification-provider-mocks.js';
 import { rejectBodyDroppingRedirect } from '../post-redirect-guard.js';
 import Ntfy from './Ntfy.js';
@@ -67,6 +68,62 @@ test('maskConfiguration should mask sensitive data', async () => {
 test('maskConfiguration should leave auth undefined when it is not configured', async () => {
   ntfy.configuration = { ...configurationValid };
   expect(ntfy.maskConfiguration()).toEqual({ ...configurationValid, auth: undefined });
+});
+
+test('sends custom ntfy headers alongside JSON and bearer authentication, but redacts their values', async () => {
+  const headers = '{"X-Access-Client":"fixture-credential","X-Destination":"test"}';
+  ntfy.configuration = ntfy.validateConfiguration({
+    ...configurationValid,
+    auth: { headers, token: 'fixture-bearer' },
+  });
+  axios.mockResolvedValue({ data: { id: 'msg1' } });
+
+  await ntfy.sendHttpRequest({ topic: 'xxx', message: 'hello' });
+
+  expect(axios).toHaveBeenCalledWith(
+    expect.objectContaining({
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer fixture-bearer',
+        'X-Access-Client': 'fixture-credential',
+        'X-Destination': 'test',
+      },
+    }),
+  );
+  expect(ntfy.maskConfiguration()).toMatchObject({
+    auth: { headers: '[REDACTED]', token: '[REDACTED]' },
+  });
+  expect(redactConfigurationTree({ DD_NOTIFICATION_NTFY_TEST_AUTH_HEADERS: headers })).toEqual({
+    DD_NOTIFICATION_NTFY_TEST_AUTH_HEADERS: '[REDACTED]',
+  });
+});
+
+test.each([
+  '{bad-json}',
+  '["header","fixture-value"]',
+  '{"X-Service":42}',
+  '{"X Service":"fixture-value"}',
+  '{"X-Service":"fixture-value\\r\\nsecond-header"}',
+  '{"X-Service":"fixture-value","x-service":"another-fixture"}',
+  '{"aUtHoRiZaTiOn":"fixture-value"}',
+  '{"Content-Type":"fixture-value"}',
+  '{"Transfer-Encoding":"fixture-value"}',
+  '{"Host":"fixture-value"}',
+  '{"__proto__":"fixture-value"}',
+])('rejects invalid header map %s with a redacted validation message', (headers) => {
+  expect(() => ntfy.validateConfiguration({ ...configurationValid, auth: { headers } })).toThrow(
+    '"auth.headers" contains an invalid value',
+  );
+});
+
+test('supports per-event topic and priority for container resource thresholds', () => {
+  ntfy.configuration = ntfy.validateConfiguration({
+    ...configurationValid,
+    topics: { containerresourcethreshold: 'resource-alerts' },
+    priorities: { containerresourcethreshold: 4 },
+  });
+  expect(ntfy.resolveTopic('container-resource-threshold')).toBe('resource-alerts');
+  expect(ntfy.resolvePriority('container-resource-threshold')).toBe(4);
 });
 
 test('trigger should call http client', async () => {

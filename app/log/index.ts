@@ -1,7 +1,12 @@
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import pinoPretty from 'pino-pretty';
-import { getLogBufferEnabled, getLogFormat, getLogLevel } from '../configuration/index.js';
+import {
+  getLogBufferEnabled,
+  getLogFormat,
+  getLogLevel,
+  getLogTimestampsEnabled,
+} from '../configuration/index.js';
 import { isObservationMode } from '../runtime/observation-mode.js';
 import { addEntry } from './buffer.js';
 import { TEXT_LOG_TIMESTAMP_TRANSLATE_TIME } from './display-timestamp.js';
@@ -33,21 +38,34 @@ function createMainLogStream() {
   // The one-shot `scan` command keeps stdout for its own output.
   const observing = isObservationMode();
   const target = observing ? process.stderr : process.stdout;
+  const timestamps = getLogTimestampsEnabled();
   if (getLogFormat() === 'json') {
-    return target;
+    return timestamps ? target : createUndatedJsonLogStream(target);
   }
   return pinoPretty({
     colorize: Boolean(target.isTTY),
     ...(observing ? { destination: process.stderr.fd } : {}),
     sync: true,
     singleLine: true,
-    translateTime: TEXT_LOG_TIMESTAMP_TRANSLATE_TIME,
+    ...(timestamps
+      ? { translateTime: TEXT_LOG_TIMESTAMP_TRANSLATE_TIME }
+      : { ignore: 'hostname,time' }),
   });
+}
+
+function createUndatedJsonLogStream(target: Writable): pino.DestinationStream {
+  return {
+    write(line) {
+      // Queue directly on the console stream so its exit marker waits for every record.
+      const { time: _timestamp, ...entry } = JSON.parse(line);
+      target.write(`${JSON.stringify(entry)}\n`);
+    },
+  };
 }
 
 function createLogStreams() {
   const level = getLogLevel();
-  const streams: { stream: Writable; level: string }[] = [{ stream: createMainLogStream(), level }];
+  const streams: pino.StreamEntry<string>[] = [{ stream: createMainLogStream(), level }];
   if (getLogBufferEnabled()) {
     streams.push({ stream: bufferStream, level });
   }

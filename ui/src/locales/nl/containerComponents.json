@@ -411,6 +411,15 @@
       "imageAge": "Leeftijd image",
       "revealFailed": "Kan waarde niet onthullen"
     },
+    "savedSearches": {
+      "title": "Opgeslagen zoekopdrachten",
+      "name": "Naam van de zoekopdracht",
+      "empty": "Nog geen opgeslagen zoekopdrachten.",
+      "addFilters": "Voer een zoekopdracht in of voeg filters toe om die op te slaan.",
+      "invalid": "Voer een naam van maximaal 80 tekens in.",
+      "duplicate": "Er is al een opgeslagen zoekopdracht met deze naam.",
+      "delete": "Opgeslagen zoekopdracht verwijderen: {name}"
+    },
     "listContent": {
       "loadingContainers": "Containers laden...",
       "fleetUpdateProgress": "Containers bijwerken: {done} van {total}",

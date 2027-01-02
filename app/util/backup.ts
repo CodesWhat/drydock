@@ -72,6 +72,48 @@ interface RollbackLocalImageInspectApi {
   getImage?: (imageReference: string) => { inspect: () => Promise<{ Id?: string } | undefined> };
 }
 
+async function getLocalRollbackImageId(
+  dockerApi: unknown,
+  localImageReference: string,
+): Promise<string | undefined> {
+  try {
+    const inspectApi = dockerApi as RollbackLocalImageInspectApi;
+    if (typeof inspectApi.getImage === 'function') {
+      const localImageInspect = await readWithDeadline(
+        inspectApi.getImage(localImageReference).inspect(),
+        `Inspect of image ${localImageReference}`,
+      );
+      return localImageInspect?.Id?.trim();
+    }
+  } catch (error: unknown) {
+    if (isDockerReadTimeout(error)) {
+      throw error;
+    }
+  }
+
+  return undefined;
+}
+
+/** A tag-only backup must still resolve to the image the update replaced. */
+export async function requirePreviousRollbackImage(
+  dockerApi: unknown,
+  reference: string,
+  previousImageId: string | undefined,
+  failedImageId: unknown,
+): Promise<string> {
+  const knowsFailedImage = typeof failedImageId === 'string' && failedImageId !== '';
+  const distinctImages = previousImageId && knowsFailedImage && previousImageId !== failedImageId;
+  if (
+    !distinctImages ||
+    (await getLocalRollbackImageId(dockerApi, reference)) !== previousImageId
+  ) {
+    throw new RollbackDigestRequiredError(
+      `Cannot roll back ${reference}: unable to verify that it points to the previous image`,
+    );
+  }
+  return previousImageId;
+}
+
 /**
  * Resolve the reference a rollback should pull and recreate from.
  *
@@ -115,23 +157,7 @@ export async function resolveRollbackImageReference(
 
   const localImageReference = `${backup.imageName}:${backup.imageTag}`;
   const runningImageId = (container as { image?: { id?: string } } | undefined)?.image?.id;
-  let localImageId: string | undefined;
-  try {
-    const inspectApi = dockerApi as RollbackLocalImageInspectApi;
-    if (typeof inspectApi.getImage === 'function') {
-      const localImageInspect = await readWithDeadline(
-        inspectApi.getImage(localImageReference).inspect(),
-        `Inspect of image ${localImageReference}`,
-      );
-      localImageId = localImageInspect?.Id?.trim();
-    }
-  } catch (error: unknown) {
-    // Unread, the tag could name the running image and pin the rollback to it.
-    if (isDockerReadTimeout(error)) {
-      throw error;
-    }
-    localImageId = undefined;
-  }
+  const localImageId = await getLocalRollbackImageId(dockerApi, localImageReference);
 
   if (localImageId && runningImageId && localImageId === runningImageId) {
     const policy =

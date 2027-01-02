@@ -58,7 +58,11 @@ type RollbackMonitorDependencies = {
     container: unknown,
     logContainer: RollbackMonitorLogger,
   ) => Promise<
-    | { Id: string; RestartCount?: number; State?: { Health?: unknown; Running?: boolean } }
+    | {
+        Id: string;
+        RestartCount?: number;
+        State?: { Health?: unknown; Running?: boolean; StartedAt?: string };
+      }
     | undefined
   >;
   startHealthMonitor: (options: {
@@ -294,7 +298,7 @@ class RollbackMonitor {
   private startLivenessWatch(
     dockerApi: unknown,
     container: RollbackContainer,
-    newContainerSpec: { Id: string; RestartCount?: number },
+    newContainerSpec: { Id: string; RestartCount?: number; State?: { StartedAt?: string } },
     rollbackConfig: RollbackConfig,
     livenessWindow: number,
     logContainer: RollbackMonitorLogger,
@@ -305,7 +309,10 @@ class RollbackMonitor {
     this.startMonitor(dockerApi, container, newContainerSpec.Id, rollbackConfig, {
       window: livenessWindow,
       logContainer,
-      liveness: { baselineRestartCount: newContainerSpec.RestartCount ?? 0 },
+      liveness: {
+        baselineRestartCount: newContainerSpec.RestartCount ?? 0,
+        baselineStartedAt: newContainerSpec.State?.StartedAt,
+      },
     });
   }
 
@@ -317,7 +324,7 @@ class RollbackMonitor {
     options: {
       window: number;
       logContainer: RollbackMonitorLogger;
-      liveness?: { baselineRestartCount: number };
+      liveness?: { baselineRestartCount: number; baselineStartedAt?: string };
     },
   ) {
     const failingImageTag = container.updateKind?.remoteValue ?? container.image.tag.value;
@@ -335,9 +342,7 @@ class RollbackMonitor {
       backupScope: this.resolveContainerBackupScope(container),
       window: options.window,
       interval: rollbackConfig.rollbackInterval,
-      ...(options.liveness
-        ? { mode: 'liveness' as const, baselineRestartCount: options.liveness.baselineRestartCount }
-        : {}),
+      ...(options.liveness ? { mode: 'liveness' as const, ...options.liveness } : {}),
       // Only a running container is monitored, and a rollback puts it back
       // the way it was.
       wasRunning: true,

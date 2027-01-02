@@ -33,6 +33,13 @@ const mockStoreContainer = vi.hoisted(() => ({
 
 vi.mock('../../../store/container.js', () => mockStoreContainer);
 
+const mockGetActiveOperation = vi.hoisted(() => vi.fn());
+
+vi.mock('../../../store/update-operation.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../store/update-operation.js')>()),
+  getActiveOperationByContainerId: mockGetActiveOperation,
+}));
+
 vi.mock('../../../prometheus/compatibility.js', () => ({
   recordLegacyInput: vi.fn(),
 }));
@@ -46,6 +53,7 @@ vi.mock('../../../registry/index.js', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetState.mockReturnValue({ trigger: {} });
+  mockGetActiveOperation.mockReset();
 });
 
 const ID_A = 'aaaaaaaaaaaa00000000000000000000000000000000000000000000000000aa';
@@ -211,7 +219,35 @@ describe('pruneOldContainers', () => {
     expect(mockStoreContainer.updateContainer).not.toHaveBeenCalled();
   });
 
-  test('deletes a record whose container is gone and expects it back', async () => {
+  test.each(['in-progress', 'queued'] as const)(
+    'a %s update controls whether a missing container keeps its record',
+    async (status) => {
+      const stale = { id: 's1', name: 'web', agent: 'remote' } as Container;
+      const diagnostics: { enrichmentErrors: number; retainedContainers?: Container[] } = {
+        enrichmentErrors: 0,
+      };
+      mockGetActiveOperation.mockReturnValue({ status });
+      const api = createApi(async () => {
+        throw new Error('No such container: s1');
+      });
+
+      await pruneOldContainers([], [stale], api, { diagnostics });
+
+      expect(mockGetActiveOperation).toHaveBeenCalledExactlyOnceWith('s1', { agent: 'remote' });
+      if (status === 'in-progress') {
+        expect(diagnostics).toEqual({ enrichmentErrors: 0, retainedContainers: [stale] });
+        expect(mockStoreContainer.deleteContainer).not.toHaveBeenCalled();
+      } else {
+        expect(diagnostics).toEqual({ enrichmentErrors: 0 });
+        expect(mockStoreContainer.deleteContainer).toHaveBeenCalledExactlyOnceWith('s1', {
+          retainLifecycle: true,
+        });
+      }
+      expect(mockStoreContainer.updateContainer).not.toHaveBeenCalled();
+    },
+  );
+
+  test('deletes a missing record and retains its lifecycle', async () => {
     const api = createApi(async () => {
       throw new Error('no such container');
     });
@@ -219,7 +255,7 @@ describe('pruneOldContainers', () => {
     await pruneOldContainers([], [{ id: 's1', name: 'web' } as Container], api);
 
     expect(mockStoreContainer.deleteContainer).toHaveBeenCalledWith('s1', {
-      replacementExpected: true,
+      retainLifecycle: true,
     });
   });
 });

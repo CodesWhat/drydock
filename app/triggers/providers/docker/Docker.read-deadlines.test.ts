@@ -14,14 +14,15 @@ import {
 } from './docker-read-deadline.js';
 
 registerCommonDockerBeforeEach();
-const { mockGetSecurityConfiguration, mockInsertOperation } = getDockerTestMocks();
+const { mockGetSecurityConfiguration, mockInsertOperation, mockNoteCommittedImageCleanupFailure } =
+  getDockerTestMocks();
 
 const IMAGE = `sha256:${'a'.repeat(64)}`;
 const PREVIOUS = `sha256:${'b'.repeat(64)}`;
 const STALLED = 'did not answer within 30000ms';
 
 const stalled = () => new Promise<never>(() => {});
-const after = <T>(ms: number, value: T) =>
+const answerAfter = <T>(ms: number, value: T) =>
   new Promise<T>((resolve) => {
     setTimeout(() => resolve(value), ms);
   });
@@ -62,7 +63,7 @@ describe('readWithDeadline', () => {
   });
 
   test('accepts a read that answers after 29 seconds and leaves no timer', async () => {
-    const read = readWithDeadline(after(29_000, 'answer'), 'Inspect of web');
+    const read = readWithDeadline(answerAfter(29_000, 'answer'), 'Inspect of web');
 
     await expect(settleAfter(read, 29_000)).resolves.toBe('answer');
     expect(vi.getTimerCount()).toBe(0);
@@ -77,6 +78,65 @@ describe('readWithDeadline', () => {
 });
 
 describe('reads of an ordinary update', () => {
+  test('optional image cleanup releases the lock and permit after five minutes', async () => {
+    docker.configuration = { ...configurationValid, prune: true, concurrency: 1 };
+    vi.spyOn(docker, 'pruneImages').mockResolvedValue(undefined);
+    const remove = vi.spyOn(docker, 'removeImage').mockImplementationOnce(stalled);
+    const done = vi.fn();
+    const run = docker.trigger(createTriggerContainer()).then(done);
+
+    await vi.advanceTimersByTimeAsync(docker.containerUpdateExecutor.postStartLivenessGraceMs);
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledOnce();
+    await run;
+    expect(mockNoteCommittedImageCleanupFailure).toHaveBeenCalledWith(
+      'op-1',
+      expect.stringMatching(/Removal of image .* did not answer within 300000ms/),
+    );
+    await expect(
+      settleAfter(docker.trigger(createTriggerContainer()), 30_000),
+    ).resolves.toBeUndefined();
+  });
+
+  test('a late digest cleanup and a rejected warning write leave the committed update alone', async () => {
+    docker.configuration = { ...configurationValid, prune: true };
+    const log = logger();
+    const container = createTriggerContainer({
+      updateKind: { kind: 'digest' },
+      image: {
+        ...createTriggerContainer().image,
+        digest: { repo: PREVIOUS },
+      },
+    });
+    const remove = vi
+      .spyOn(docker, 'removeImage')
+      .mockImplementation(() => answerAfter(301_000, undefined));
+    mockNoteCommittedImageCleanupFailure.mockImplementationOnce(() => {
+      throw new Error('store offline');
+    });
+
+    const cleanup = docker.cleanupOldImages(
+      {},
+      { getImageFullName: (_image, digest) => `web@${digest}` },
+      container,
+      log,
+      'op-digest',
+    );
+    await expect(settleAfter(cleanup, 300_000)).resolves.toBeUndefined();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`Removal of image web@${PREVIOUS}`),
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      'Unable to record image cleanup on operation op-digest (store offline)',
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(mockNoteCommittedImageCleanupFailure).toHaveBeenCalledOnce();
+  });
+
   test('a stalled container inspect frees the lock and the permit', async () => {
     docker.configuration = { ...configurationValid, concurrency: 1 };
     const getCurrentContainer = vi
@@ -100,7 +160,7 @@ describe('reads of an ordinary update', () => {
     const rename = vi.spyOn(real, 'rename');
     vi.spyOn(docker, 'getCurrentContainer').mockResolvedValue({
       ...real,
-      inspect: () => after(29_000, spec),
+      inspect: () => answerAfter(29_000, spec),
     } as never);
 
     await settleAfter(docker.trigger(createTriggerContainer()), 90_000);

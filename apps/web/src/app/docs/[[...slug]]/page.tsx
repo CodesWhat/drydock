@@ -5,6 +5,7 @@ import type { StaticImageData } from "next/image";
 import NextImage from "next/image";
 import { notFound } from "next/navigation";
 import type React from "react";
+import { ChangelogAnchorRedirect } from "@/components/changelog-anchor-redirect";
 import { docsMdxHeadings, tocLabel } from "@/components/docs-mdx-headings";
 import { docsMdxScrollRegions } from "@/components/docs-mdx-scroll";
 import { JsonLd } from "@/components/json-ld";
@@ -97,6 +98,7 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
             ...defaultMdxComponents,
             ...docsMdxHeadings,
             ...docsMdxScrollRegions,
+            ChangelogAnchorRedirect,
             img: MdxImage,
           }}
         />

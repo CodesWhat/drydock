@@ -3462,7 +3462,7 @@ describe('docker image details orchestration module', () => {
       supersededByContainerId: 'new-container-id',
     });
     expect(deleteContainerSpy).toHaveBeenCalledWith('old-container-same-source-different-watcher', {
-      replacementExpected: true,
+      retainLifecycle: true,
       excludedContainerId: 'old-container-same-source-different-watcher',
       supersededByContainerId: 'new-container-id',
     });

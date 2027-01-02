@@ -302,7 +302,9 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
         onceSpy: vi.spyOn(trigger, 'runComposeFileOncePreflight').mockResolvedValue(new Map()),
         mutate: vi
           .spyOn(trigger, 'maybeApplyComposeFileMutations')
-          .mockResolvedValue([{ filePath: '/x/c.yml', originalText: 'orig' }]),
+          .mockResolvedValue([
+            { filePath: '/x/c.yml', originalText: 'orig', updatedText: 'updated' },
+          ]),
         runtime: vi.spyOn(trigger, 'runRuntimeUpdatesForComposeMappings').mockResolvedValue(),
         restore: vi.spyOn(trigger, 'restoreComposeFileMutations').mockResolvedValue(),
         correct: vi
@@ -363,7 +365,7 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
 
       expect(spies.restore).toHaveBeenCalledTimes(1);
       expect(spies.restore.mock.calls[0]).toEqual([
-        [{ filePath: '/x/c.yml', originalText: 'orig' }],
+        [{ filePath: '/x/c.yml', originalText: 'orig', updatedText: 'updated' }],
       ]);
       expect(mockLog.warn).not.toHaveBeenCalledWith(
         expect.stringContaining('preserving completed'),
@@ -391,11 +393,12 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
         ),
       ).rejects.toBe(runtimeError);
 
-      expect(spies.restore).toHaveBeenCalledWith([{ filePath: '/x/c.yml', originalText: 'orig' }], {
-        composeFileChain: ['/x/c.yml'],
-        composeByFile,
-        mappingsToPreserve: [{ service: 'web' }, { service: 'db' }],
-      });
+      expect(spies.restore).toHaveBeenCalledWith(
+        [{ filePath: '/x/c.yml', originalText: 'orig', updatedText: 'updated' }],
+        {
+          mappingsToPreserve: [{ service: 'web' }, { service: 'db' }],
+        },
+      );
       expect(mockLog.warn).toHaveBeenCalledWith(
         'Restored compose file mutations for /x/c.yml after failed runtime refresh while preserving completed services (web-1, db). Manual intervention may be required.',
       );
@@ -801,7 +804,11 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
     });
 
     test('rewrites the compose image, then recreates the stopped or running service from it', async () => {
-      mutateSpy.mockResolvedValue({ filePath: '/x/c.yml', originalText: 'orig' });
+      mutateSpy.mockResolvedValue({
+        filePath: '/x/c.yml',
+        originalText: 'orig',
+        updatedText: 'updated',
+      });
 
       await trigger.recreateContainer(
         mockDockerApi,
@@ -861,9 +868,9 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
     });
 
     test.each([
-      [{ filePath: '/x/c.yml', originalText: 'orig' }, 1],
+      [{ filePath: '/x/c.yml', originalText: 'orig', updatedText: 'updated' }, 1],
       [{ filePath: '/x/c.yml', originalText: 5 }, 0],
-      [{ filePath: 5, originalText: 'orig' }, 0],
+      [{ filePath: 5, originalText: 'orig', updatedText: 'updated' }, 0],
       [true, 0],
       [null, 0],
     ])(
@@ -894,7 +901,7 @@ describe('Dockercompose mutation hardening: runtime updates and compose processi
         status: 'rollback-failed',
         phase: 'rollback-failed',
         rollbackReason: 'compose_runtime_refresh_failed',
-        lastError: 'refresh failed',
+        lastError: 'refresh failed (compose file restore failed: disk full)',
       });
     });
   });

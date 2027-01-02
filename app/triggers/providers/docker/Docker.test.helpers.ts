@@ -104,6 +104,7 @@ vi.mock('../../../store/container.js', () => ({
   getContainers: vi.fn(() => []),
   updateContainer: vi.fn((container) => container),
   cacheSecurityState: vi.fn(),
+  discardUpdateRollback: vi.fn(),
 }));
 
 vi.mock('../../../store/backup', () => ({
@@ -148,11 +149,13 @@ const mockGetInProgressOperationByContainerId = vi.hoisted(() => vi.fn());
 const mockGetActiveOperationByContainerIdentity = vi.hoisted(() => vi.fn());
 const mockGetActiveOperationByContainerId = vi.hoisted(() => vi.fn());
 const mockIsOperationCancelRequested = vi.hoisted(() => vi.fn(() => false));
+const mockNoteCommittedImageCleanupFailure = vi.hoisted(() => vi.fn());
 vi.mock('../../../store/update-operation.js', () => ({
   insertOperation: (...args: any[]) => mockInsertOperation(...args),
   updateOperation: (...args: any[]) => mockUpdateOperation(...args),
   getOperationById: (...args: any[]) => mockGetOperationById(...args),
   markOperationTerminal: (...args: any[]) => mockMarkOperationTerminal(...args),
+  noteCommittedImageCleanupFailure: mockNoteCommittedImageCleanupFailure,
   emitSelfUpdateTerminalLifecycleEvent: vi.fn(),
   getUpdateOperationActiveTtlMs: () => 1_800_000,
   getInProgressOperationByContainerIdentity: (...args: any[]) =>
@@ -190,6 +193,7 @@ function createDefaultRegistryState() {
         getId: () => 'docker.test',
         watch: () => Promise.resolve(),
         dockerApi: {
+          listContainers: async () => [],
           getContainer: (id) => {
             if (id === '123456789') {
               return Promise.resolve({
@@ -223,7 +227,7 @@ function createDefaultRegistryState() {
                 inspect: () =>
                   Promise.resolve({
                     Id: 'new-container-id',
-                    State: { Health: { Status: 'healthy' } },
+                    State: { Running: true, Health: { Status: 'healthy' } },
                   }),
                 stop: () => Promise.resolve(),
                 remove: () => Promise.resolve(),
@@ -425,7 +429,7 @@ export function stubTriggerFlow(opts = {}) {
     start: vi.fn(),
     inspect: vi.fn().mockResolvedValue({
       Id: 'new-container-id',
-      State: { Health: { Status: 'healthy' } },
+      State: { Running: true, Health: { Status: 'healthy' } },
     }),
     stop: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined),
@@ -544,6 +548,7 @@ export function getDockerTestMocks() {
     mockUpdateOperation,
     mockGetOperationById,
     mockMarkOperationTerminal,
+    mockNoteCommittedImageCleanupFailure,
     mockGetInProgressOperationByContainerIdentity,
     mockGetInProgressOperationByContainerId,
     mockGetActiveOperationByContainerIdentity,

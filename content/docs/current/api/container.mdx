@@ -890,7 +890,7 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 
 ## Stop a container
 
-This operation stops a running container. Requires `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled.
+This operation stops a running container. Requires `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled. The response and audit entry name any running containers that share its network, PID or IPC namespace.
 
 For a container on a Portwing agent, the call returns `504` with `details.reason` set to `request-timeout` when the agent ran out of time on the Docker call. The container may still have stopped, so check its state before retrying. If no response arrives in time, or the connection to the agent drops after the request was sent (a dropped link during a restart, for example), the call returns `504` with `details.reason` set to `response-timeout` and a message that no response came back in time. Check the container's state before retrying in that case too. A request that never reached the agent, such as one made while the agent is already disconnected, still returns `500`. See [Long Docker operations over Portwing](/docs/configuration/agents#long-docker-operations-over-portwing). The same applies to start, restart and rollback.
 
@@ -900,7 +900,7 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
 
 ## Restart a container
 
-This operation restarts a container. Requires `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled.
+This operation restarts a container, then restarts the containers that were running and share its network, PID or IPC namespace in dependency order. The response and audit entry name any sharers that Drydock could not restart. Requires `DD_SERVER_FEATURE_CONTAINERACTIONS` to be enabled.
 
 ```bash
 curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d7ec88b28e32303bbc4a5f192e851165b816/restart
@@ -999,7 +999,7 @@ curl -X POST http://drydock:3000/api/v1/containers/31a61a8305ef1fc9a71fa4f20a68d
   -d '{"backupId": "abc123"}'
 ```
 
-Returns 200 on success, 403 if container actions are disabled, 404 if the container, the requested backup, or a matching Docker/Docker Compose trigger is not found, 409 if the backup was recorded by a Portainer action trigger (manual rollback needs a Docker or Docker Compose action instead), every Docker or Docker Compose action that matches the container is in dry-run mode, the rollback would otherwise require an immutable digest reference that cannot be established, the container was replaced or removed (by an update, for example) while the rollback was being prepared, a container it joins (`network_mode`, `pid` or `ipc`) is stopped or gone, stopping it would kill a Drydock container that shares its PID namespace (also when Docker doesn't answer in time to check that), or a Docker socket proxy hides settings needed to recreate it (the message names the fields). Nothing is rolled back in those cases. It returns 428 if confirmation is missing, 501 if the container's agent connection does not support lifecycle actions, or 500 if the rollback fails.
+Returns 200 on success, 403 if container actions are disabled, 404 if the container, the requested backup, or a matching Docker/Docker Compose trigger is not found, 409 if the backup was recorded by a Portainer action trigger (manual rollback needs a Docker or Docker Compose action instead), every Docker or Docker Compose action that matches the container is in dry-run mode, the rollback would otherwise require an immutable digest reference that cannot be established, the container was replaced or removed (by an update, for example) while the rollback was being prepared, a container it joins (`network_mode`, `pid` or `ipc`) is stopped or gone, stopping or recreating it or a sharer would kill a Drydock container that shares a PID namespace (also when Docker doesn't answer in time to check that), or a Docker socket proxy hides settings needed to recreate it (the message names the fields). Nothing is rolled back in those cases. It returns 428 if confirmation is missing, 501 if the named agent does not support lifecycle actions, or 500 if the rollback fails. A successful rollback response names any namespace or volume sharers that Drydock could not check or recreate.
 
 ## Get update/rollback history
 

@@ -55,6 +55,7 @@
       "info": "Info"
     },
     "actions": {
+      "container-resource-threshold": "Resourcedrempel voor containers",
       "gpu-threshold": "GPU-drempel",
       "webhook-watch": "Controle via webhook",
       "webhook-watch-container": "Containercontrole via webhook",
@@ -214,6 +215,10 @@
       "container-restart-loop": {
         "name": "Container in herstartlus",
         "description": "Wanneer een bewaakte container steeds crasht en opnieuw start"
+      },
+      "container-resource-threshold": {
+        "name": "Resourcedrempel voor containers",
+        "description": "Wanneer het CPU- of geheugengebruik van een container de drempel bereikt of er weer onder zakt"
       },
       "gpu-threshold": {
         "name": "GPU-drempel",

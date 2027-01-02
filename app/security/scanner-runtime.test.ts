@@ -1,3 +1,16 @@
+import { execFileSync } from 'node:child_process';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, vi } from 'vitest';
 
 const mockGetSecurityConfiguration = vi.hoisted(() => vi.fn());
@@ -623,6 +636,24 @@ test('honors explicit SBOM generators and requires every selected provider backe
   ).toThrow('Docker scanner backend for trivy is not configured');
 });
 
+test('does not select an SBOM worker without a scanner and keeps the Cosign worker', async () => {
+  const configuration = createConfiguration({
+    scanner: '',
+    sbom: { enabled: true, generator: 'syft' },
+  });
+  const runtime = createScannerRuntime({
+    configuration: {
+      ...configuration,
+      signature: { ...configuration.signature, verify: true },
+    },
+    backends: { cosign: createBackend() },
+  });
+
+  await expect(runtime.assets.status()).resolves.toEqual([
+    expect.objectContaining({ provider: 'cosign', state: 'ready' }),
+  ]);
+});
+
 test('handles missing worker images, inspection failures, and providers without warmup commands', async () => {
   const trivy = createBackend();
   trivy.inspectImage
@@ -845,3 +876,97 @@ test('default runtime passes the configured worker memory limit to every worker 
     expect(options.hardening.memoryBytes).toBe(1536 * 1024 * 1024);
   }
 });
+
+test('prunes old Grype downloads once before a shared update on the configured worker engine', async () => {
+  const config = createConfiguration({ scanner: 'grype', sbom: { enabled: false } });
+  config.docker.cacheVolumePrefix = 'custom';
+  config.grype.timeout = 1200000;
+  mockGetSecurityConfiguration.mockReturnValue(config);
+  const grype = createBackend();
+  const cleaner = createBackend();
+  mockCreateDockerScannerBackend.mockImplementation(({ hardening }) =>
+    hardening.networkMode === 'none' ? cleaner : grype,
+  );
+  const runtime = getDefaultScannerRuntime();
+  await Promise.all([runtime.assets.warm('grype'), runtime.assets.warm('grype')]);
+  expect(mockCreateDockerScannerBackend).toHaveBeenCalledWith(
+    expect.objectContaining({
+      client: mockDockerClient,
+      cacheDir: 'volume:custom-grype',
+      hardening: expect.objectContaining({ networkMode: 'none' }),
+    }),
+  );
+  expect(cleaner.run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      image: expect.stringMatching(/^alpine@sha256:[a-f0-9]{64}$/),
+      args: ['sh', '-ec', expect.stringContaining('grype-db-download'), 'cleanup', '25'],
+      timeoutMs: 30000,
+    }),
+  );
+  expect(cleaner.run).toHaveBeenCalledBefore(grype.run);
+  expect(grype.run).toHaveBeenCalledOnce();
+});
+
+test('an unavailable cache helper does not block the configured Grype worker', async () => {
+  const cleaner = createBackend();
+  cleaner.run.mockRejectedValue(new Error('image unavailable'));
+  const grype = createBackend();
+  mockCreateDockerScannerBackend.mockImplementation(({ hardening }) =>
+    hardening.networkMode === 'none' ? cleaner : grype,
+  );
+  const runtime = getDefaultScannerRuntime();
+  await runtime.assets.warm('grype');
+  expect(cleaner.run).toHaveBeenCalledWith(
+    expect.objectContaining({ args: expect.arrayContaining(['15']) }),
+  );
+  expect(grype.run).toHaveBeenCalledWith(expect.objectContaining({ args: ['db', 'update'] }));
+});
+
+test.skipIf(process.platform === 'win32')(
+  'the worker script preserves current downloads, siblings and the installed database',
+  async () => {
+    const cleaner = createBackend();
+    mockCreateDockerScannerBackend.mockImplementation(() => cleaner);
+    await getDefaultScannerRuntime().assets.warm('grype');
+    const { args } = cleaner.run.mock.calls[0][0] as unknown as { args: string[] };
+    const root = await mkdtemp(join(tmpdir(), 'dd-grype-'));
+    const old = new Date(Date.now() - 3600000);
+    const prefix = 'grype-db-download';
+    try {
+      for (const name of [
+        '6',
+        `${prefix}123`,
+        `${prefix}456`,
+        `${prefix}other`,
+        `${prefix}12345678901`,
+      ]) {
+        const dir = join(root, name);
+        await mkdir(dir);
+        const file = join(dir, 'vulnerability.db');
+        await writeFile(file, 'sample');
+        if (name !== `${prefix}456`) await utimes(file, old, old);
+        await utimes(dir, old, old);
+      }
+      await symlink('6', join(root, `${prefix}789`));
+      await mkdir(join(root, `${prefix}222`));
+      // Run the worker command against a private fixture with no absolute cache mount.
+      const script = args[2].replaceAll('/cache/', './');
+      expect(script).not.toContain('/cache');
+      execFileSync('sh', [args[1], script, ...args.slice(3)], {
+        cwd: root,
+        env: { PATH: '/bin:/usr/bin' },
+      });
+      expect((await readdir(root)).sort()).toEqual([
+        '6',
+        `${prefix}12345678901`,
+        `${prefix}222`,
+        `${prefix}456`,
+        `${prefix}789`,
+        `${prefix}other`,
+      ]);
+      expect(await readFile(join(root, '6', 'vulnerability.db'), 'utf8')).toBe('sample');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

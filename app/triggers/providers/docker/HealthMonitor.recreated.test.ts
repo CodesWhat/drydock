@@ -34,7 +34,8 @@ vi.mock('./rollback-events.js', () => ({
   announceRollbackOutcome: (outcome: string, details: unknown) =>
     outcome === 'failed' ? mockRollbackFailed(details) : mockRolledBack(details),
 }));
-vi.mock('./rollback-operation.js', () => ({
+vi.mock('./rollback-operation.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./rollback-operation.js')>()),
   startRollbackOperation: vi.fn(() => 'op-1'),
   finishRollbackOperation: vi.fn(),
   recordDependentFailures: vi.fn(),
@@ -137,7 +138,9 @@ const inspected = (dockerApi: { getContainer: { mock: { calls: string[][] } } })
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  mockGetBackups.mockReturnValue([{ imageName: 'library/nginx', imageTag: '1.0.0' }]);
+  mockGetBackups.mockReturnValue([
+    { imageName: 'library/nginx', imageTag: '1.0.0', imageDigest: 'sha256:kept' },
+  ]);
 });
 
 afterEach(() => {

@@ -15,6 +15,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 | `DD_SERVER_NAME` | ⚪ | Server name used in notifications to identify this instance (useful in multi-server setups with agents) | Any string | `os.hostname()` |
 | `DD_SERVER_ENABLED` | ⚪ | If REST API must be exposed | `true`, `false` | `true` |
 | `DD_SERVER_UI_ENABLED` | ⚪ | Serve the web UI (set to `false` for headless/API-only mode). When disabled, UI paths answer with a JSON 404 body instead of Express's default HTML 404; `/api/*`, `/health`, and `/metrics` are unaffected. | `true`, `false` | `true` |
+| `DD_SERVER_UI_INSTANCENAME` | ⚪ | Append a public instance name to the browser tab title, for example `drydock · Home Lab`. In `drydock.yml`, use `server.ui.instancename`. Unset or blank keeps the default title. | String | |
 | `DD_SERVER_PORT` | ⚪ | Http listener port | from `0` to `65535` | `3000` |
 | `DD_SERVER_BASEPATH` | ⚪ | Serve the UI and API under a sub-path of the host (e.g. behind a reverse proxy at `/drydock`). See [Serving under a sub-path](#serving-under-a-sub-path). | Path made of letters, digits, `.`, `_`, `~`, `-` and `/` (e.g. `/drydock`); `/` or empty means the root | empty (served at `/`) |
 | `DD_SERVER_TRUSTPROXY` | ⚪ | Trust X-Forwarded-For headers when behind a reverse proxy | `true`, `false`, or hop count (`1`, `2`, etc.) | `false` |
@@ -139,7 +140,7 @@ panel_iframe:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_SERVER_ENABLED=false
@@ -151,7 +152,7 @@ services:
 docker run \
   -e DD_SERVER_ENABLED=false \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -164,7 +165,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_SERVER_PORT=8080
@@ -176,7 +177,7 @@ services:
 docker run \
   -e DD_SERVER_PORT=8080 \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -189,7 +190,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_SERVER_TLS_ENABLED=true
@@ -205,7 +206,7 @@ docker run \
   -e "DD_SERVER_TLS_KEY=/drydock_certs/server.key" \
   -e "DD_SERVER_TLS_CERT=/drydock_certs/server.crt" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -227,7 +228,7 @@ Set `DD_SERVER_TRUSTPROXY=1` to trust one proxy hop. Use a higher number if you 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_SERVER_TRUSTPROXY=1
@@ -239,7 +240,7 @@ services:
 docker run \
   -e DD_SERVER_TRUSTPROXY=1 \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -364,7 +365,7 @@ Any `DD_*` environment variable can be loaded from a file by appending `__FILE` 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_SERVER_WEBHOOK_TOKEN__FILE=/run/secrets/webhook_token
@@ -389,7 +390,7 @@ docker run \
   -v ./webhook_token.txt:/run/secrets/webhook_token:ro \
   -v ./session_secret.txt:/run/secrets/session_secret:ro \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>

@@ -196,6 +196,7 @@ vi.mock('@/components/containers/containersViewTemplateContext', () => ({
     severityStyle: () => ({}),
     normalizeSeverity: (s: string) => s,
     getVulnerabilityPackage: () => '',
+    sbomEnabled: ref(true),
     selectedSbomFormat,
     loadDetailSbom,
     detailSbomError,

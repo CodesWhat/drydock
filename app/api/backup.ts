@@ -16,7 +16,10 @@ import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted
 import { cancelRollbackMonitor } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   finishRollbackOperation,
+  NativeRollbackOriginalRestoredError,
+  NativeRollbackRecoveryDeferredError,
   recordDependentFailures,
+  resyncAfterRollback,
   startRollbackOperation,
 } from '../triggers/providers/docker/rollback-operation.js';
 import {
@@ -30,6 +33,7 @@ import {
   type NamespaceOwnerOutage,
   recordSharedNamespaceSharers,
 } from '../triggers/providers/docker/SharedNamespaceDependents.js';
+import { acquireDockerHostUpdates, dockerHostKey } from '../updates/docker-host-activity.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import {
   createContainerBackupScope,
@@ -41,7 +45,6 @@ import parseImageName from '../util/parse-image-name.js';
 import { recordAuditEvent } from './audit-events.js';
 import { requireDestructiveActionConfirmation } from './destructive-confirmation.js';
 import {
-  AGENT_LIFECYCLE_UNSUPPORTED_ERROR,
   findDockerTriggerForContainer,
   isAgentLifecycleUnsupported,
   NO_DOCKER_TRIGGER_FOUND_ERROR,
@@ -163,14 +166,17 @@ function isImageIdReference(reference: string, imageId: string | undefined): boo
 function getUndoneVersion(
   container: StoredContainer,
   running: { Id?: string; Image?: string; Config?: { Image?: string } },
-): Parameters<typeof getRunningVersionTarget>[0] {
-  const reference = running.Config?.Image;
-  if (running.Id === container.id || !reference || isImageIdReference(reference, running.Image)) {
+): Parameters<typeof getRunningVersionTarget>[0] | undefined {
+  if (running.Id === container.id) {
     return container;
+  }
+  const reference = running.Config?.Image;
+  if (!reference || isImageIdReference(reference, running.Image)) {
+    return undefined;
   }
   const { path, tag, digest } = parseImageName(reference);
   if (!path) {
-    return container;
+    return undefined;
   }
   return {
     image: {
@@ -259,7 +265,11 @@ async function rollbackContainer(req: Request, res: Response) {
   }
 
   if (isAgentLifecycleUnsupported(container)) {
-    sendErrorResponse(res, 501, AGENT_LIFECYCLE_UNSUPPORTED_ERROR);
+    sendErrorResponse(
+      res,
+      501,
+      `Manual rollback is not supported over this container's agent connection (${container.agent}). The agent must advertise controller Docker transport.`,
+    );
     return;
   }
 
@@ -299,6 +309,9 @@ async function rollbackContainer(req: Request, res: Response) {
 
   const latestBackup = backup;
   let operationId: string | undefined;
+  let sharerFailures: string[] | undefined;
+  let autoRemoveRollback = false;
+  let releaseHost: (() => void) | undefined;
 
   try {
     const watcher = trigger.getWatcher(container);
@@ -382,13 +395,15 @@ async function rollbackContainer(req: Request, res: Response) {
       backupImage,
     );
 
-    // Pull the backup image
+    releaseHost = await acquireDockerHostUpdates([
+      dockerHostKey(container.watcher, container.agent),
+    ]);
     await trigger.pullImage(dockerApi, auth, backupImage, log);
 
     // Same per-container lock updates take, so the rollback can't interleave
     // with an update.
     await inspectUnreplaced();
-    let undone: Parameters<typeof getRunningVersionTarget>[0] = container;
+    let undone: ReturnType<typeof getUndoneVersion>;
     const lockKeys = trigger.getUpdateLockKeys?.(container) ?? [buildContainerLockKey(container)];
     const restored = await withContainerUpdateLocks(
       lockKeys,
@@ -417,15 +432,6 @@ async function rollbackContainer(req: Request, res: Response) {
           throw new NamespaceOwnerDownError(outage);
         }
 
-        // Recorded like an update so container state alerts hold off while the
-        // container is stopped and recreated on purpose.
-        operationId = startRollbackOperation(container, {
-          fromVersion: undone.image?.tag?.value,
-          toVersion: latestBackup.imageTag,
-          triggerName: trigger.getId?.(),
-          reason: 'manual-rollback',
-        });
-
         // A health or liveness monitor still watching would roll back again once
         // the lock is released, so it is cancelled. Not before the trigger's own
         // checks: a refusal leaves it watching.
@@ -433,28 +439,58 @@ async function rollbackContainer(req: Request, res: Response) {
           cancelRollbackMonitor(container);
         };
 
-        // Stop and remove current container
-        const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
-          currentContainer,
-          currentContainerSpec,
-          target,
-          log,
-          { dockerApi, image: backupImage, onStop: cancelMonitor },
-        );
-
-        // Recreate with backup image
-        await trigger.recreateContainer(
-          dockerApi,
-          currentContainerSpec,
-          backupImage,
-          target,
-          log,
-          undefined,
-          rollbackRuntimeConfig,
-        );
+        const operation = {
+          fromVersion: undone?.image?.tag?.value,
+          toVersion: latestBackup.imageTag,
+          reason: 'manual-rollback',
+        };
+        if (
+          trigger.type === 'docker' &&
+          typeof trigger.rollbackNativeContainer === 'function' &&
+          currentContainerSpec.HostConfig?.AutoRemove !== true
+        ) {
+          operationId = await trigger.rollbackNativeContainer(
+            currentContainer,
+            currentContainerSpec,
+            target,
+            log,
+            {
+              ...operation,
+              dockerApi,
+              image: backupImage,
+              shouldRun: currentContainerSpec.State.Running,
+              gate: undone && getRunningVersionTarget(undone),
+              sharerRecord,
+              onStop: cancelMonitor,
+            },
+          );
+        } else {
+          autoRemoveRollback =
+            trigger.type === 'docker' && currentContainerSpec.HostConfig?.AutoRemove === true;
+          operationId = startRollbackOperation(container, {
+            ...operation,
+            triggerName: trigger.getId?.(),
+          });
+          const rollbackRuntimeConfig = await trigger.stopAndRemoveContainer(
+            currentContainer,
+            currentContainerSpec,
+            target,
+            log,
+            { dockerApi, image: backupImage, onStop: cancelMonitor },
+          );
+          await trigger.recreateContainer(
+            dockerApi,
+            currentContainerSpec,
+            backupImage,
+            target,
+            log,
+            undefined,
+            rollbackRuntimeConfig,
+          );
+        }
         // Whatever the trigger did, what the monitor watched has been replaced.
         cancelMonitor();
-        const sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
+        sharerFailures = await trigger.recreateSharedNamespaceDependents?.(
           dockerApi,
           currentContainerSpec.Id,
           container.name,
@@ -475,24 +511,41 @@ async function rollbackContainer(req: Request, res: Response) {
     // The gate blocks re-applying the version this rollback undid, the same as an
     // in-update rollback does. That is the version that was running, not a newer
     // one that may be pending.
-    recordUpdateRollback(container, {
-      ...getRunningVersionTarget(undone),
-      reason: 'manual-rollback',
-    });
+    if (undone) {
+      recordUpdateRollback(container, {
+        ...getRunningVersionTarget(undone),
+        reason: 'manual-rollback',
+      });
+    }
+    void resyncAfterRollback(trigger, container);
 
     recordAuditEvent({
       action: 'rollback',
       container,
-      fromVersion: undone.image?.tag?.value,
+      fromVersion: undone?.image?.tag?.value,
       toVersion: latestBackup.imageTag,
       status: 'success',
     });
 
     res.status(200).json({
-      message: 'Container rolled back successfully',
+      message: sharerFailures?.length
+        ? `Container rolled back successfully. ${sharerFailures.join('; ')}`
+        : 'Container rolled back successfully',
       backup: latestBackup,
     });
   } catch (e: unknown) {
+    if (e instanceof NativeRollbackRecoveryDeferredError) {
+      log.warn(
+        `Rollback recovery pending for container ${sanitizeLogParam(id)} (${sanitizeLogParam(e.message)})`,
+      );
+      recordAuditEvent({ action: 'rollback', container, status: 'error', details: e.message });
+      sendErrorResponse(res, 504, {
+        message:
+          'Docker did not confirm restoration of the previous container. Rollback recovery is pending.',
+        details: { reason: 'rollback-recovery-pending' },
+      });
+      return;
+    }
     finishRollbackOperation(operationId, { error: getErrorMessage(e) });
     const refused =
       e instanceof RollbackDigestRequiredError ||
@@ -509,6 +562,23 @@ async function rollbackContainer(req: Request, res: Response) {
     // already stopped/removed above, so reclaim the orphan so it doesn't
     // squat the container name.
     await cleanupCreatedContainerCandidate(getCreatedContainerCandidate(e), container.name, log);
+    if (e instanceof NativeRollbackOriginalRestoredError || autoRemoveRollback) {
+      const message = getErrorMessage(e);
+      log.warn(
+        `Error rolling back container ${sanitizeLogParam(id)} (${sanitizeLogParam(message)})`,
+      );
+      recordAuditEvent({ action: 'rollback', container, status: 'error', details: message });
+      if (e instanceof NativeRollbackOriginalRestoredError) {
+        sendErrorResponse(res, 409, `Rollback failed, ${e.restoreMessage}.`);
+      } else {
+        sendErrorResponse(
+          res,
+          502,
+          `Docker could not complete rollback of the auto-remove container ${container.name}. Check the container in Docker.`,
+        );
+      }
+      return;
+    }
     handleContainerActionError({
       error: e,
       action: 'rollback',
@@ -518,6 +588,8 @@ async function rollbackContainer(req: Request, res: Response) {
       log,
       res,
     });
+  } finally {
+    releaseHost?.();
   }
 }
 

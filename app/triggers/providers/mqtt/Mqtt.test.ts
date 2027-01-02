@@ -62,7 +62,7 @@ const configurationValid = {
     '${isDigestUpdate ? container.notificationAgentPrefix + "New image available for container " + container.name + container.notificationWatcherSuffix + " (tag " + currentTag + ")" : container.notificationAgentPrefix + "New " + updateKindLabel + " found for container " + container.name + container.notificationWatcherSuffix}',
 
   simplebody:
-    '${isDigestUpdate ? container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running tag " + currentTag + " has a newer image available" : container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running with " + container.updateKind.kind + " " + container.updateKind.localValue + " can be updated to " + container.updateKind.kind + " " + container.updateKind.remoteValue + updateKindNote}${container.securityFastLane ? " (security fast lane: fixes " + container.securityFastLane.fixedCount + " critical or high vulnerabilities)" : ""}${container.result && container.result.link ? "\\n" + container.result.link : ""}',
+    '${isDigestUpdate ? container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running tag " + currentTag + " has a newer image available" + digestVersionNote : container.notificationAgentPrefix + "Container " + container.name + container.notificationWatcherSuffix + " running with " + container.updateKind.kind + " " + container.updateKind.localValue + " can be updated to " + container.updateKind.kind + " " + container.updateKind.remoteValue + updateKindNote}${container.securityFastLane ? " (security fast lane: fixes " + container.securityFastLane.fixedCount + " critical or high vulnerabilities)" : ""}${container.result && container.result.link ? "\\n" + container.result.link : ""}',
 
   batchtitle: '${containers.length} updates available',
   resolvenotifications: false,
@@ -2537,6 +2537,33 @@ describe('publish delivery', () => {
       expect(topic).toBe('dd/container/local/web');
       expect(JSON.parse(payload)).toMatchObject({ update_kind_remote_value: 'new' });
       expect(options).toStrictEqual({ qos: 1, retain: true });
+    });
+
+    test('publishes the queued resource transition alongside current container state', async () => {
+      const broker = replayBroker([{ ...container, updateKind: { remoteValue: 'new' } }]);
+      await mqtt.dispatchOutboxEntry({
+        payload: {
+          container: {
+            ...snapshot,
+            notificationEvent: {
+              kind: 'container-resource-threshold',
+              metric: 'cpu',
+              state: 'recovered',
+              value: 40,
+              limit: 85,
+              forSeconds: 60,
+            },
+          },
+        },
+      } as never);
+
+      const [, payload] = broker.publishAsync.mock.calls[0];
+      expect(JSON.parse(payload)).toMatchObject({
+        update_kind_remote_value: 'new',
+        notification_event_kind: 'container-resource-threshold',
+        notification_event_metric: 'cpu',
+        notification_event_state: 'recovered',
+      });
     });
 
     test('sends a container the store no longer holds without retaining it', async () => {

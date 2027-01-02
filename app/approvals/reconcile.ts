@@ -60,6 +60,7 @@ import {
 } from '../store/approval.js';
 import { withCurrentGroupPolicy } from '../store/group-policy.js';
 import { getUpdateMode } from '../store/settings.js';
+import { getOperationById } from '../store/update-operation.js';
 import { isSelfUpdateAvailable } from '../triggers/providers/docker/self-update-availability.js';
 import { getErrorMessage } from '../util/error.js';
 import { announceApprovalEvent } from './events.js';
@@ -169,7 +170,9 @@ function reconcileContainer(reported: Container | undefined): void {
       isSameApprovalCandidate(row, input),
   );
   const failedApproval =
-    decidedRow?.decision === 'approved' && decidedRow.outcome === 'failed' ? decidedRow : undefined;
+    decidedRow?.decision === 'approved' && reconcileOperationOutcome(decidedRow) === 'failed'
+      ? decidedRow
+      : undefined;
   if (decidedRow !== undefined && failedApproval === undefined) {
     resolveRows(currentRows, 'superseded');
     return;
@@ -222,6 +225,40 @@ function notifyApprovalPending(container: Container, record: ApprovalRecord): vo
   });
 }
 
+function outcomeFromOperation(
+  operation: NonNullable<ReturnType<typeof getOperationById>>,
+): ApprovalOutcome | undefined {
+  switch (operation.status) {
+    case 'failed':
+    case 'rolled-back':
+      return operation.status;
+    case 'succeeded':
+      return operation.phase === 'staged' || operation.phase === 'dryrun' ? undefined : 'applied';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * An operation can finish before the listeners are installed during startup recovery.
+ * Its status also distinguishes a completed rollback from a failure with diagnostic
+ * rollback metadata. Retain the recorded outcome if history has already been pruned.
+ */
+function reconcileOperationOutcome(
+  record: ApprovalRecord,
+  fallback = record.outcome,
+): ApprovalOutcome | undefined {
+  if (record.operationId === undefined) {
+    return record.outcome;
+  }
+  const operation = getOperationById(record.operationId);
+  const outcome = operation === undefined ? fallback : outcomeFromOperation(operation);
+  if (outcome !== record.outcome) {
+    updateApproval(record.id, { outcome });
+  }
+  return outcome;
+}
+
 function stampOutcome(operationId: string | undefined, outcome: ApprovalOutcome): void {
   if (operationId === undefined) {
     return;
@@ -230,7 +267,7 @@ function stampOutcome(operationId: string | undefined, outcome: ApprovalOutcome)
   if (record === undefined) {
     return;
   }
-  updateApproval(record.id, { outcome });
+  reconcileOperationOutcome(record, outcome);
 }
 
 /**

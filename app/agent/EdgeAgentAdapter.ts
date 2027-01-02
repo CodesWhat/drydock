@@ -294,6 +294,8 @@ export class EdgeAgentAdapter {
   private readonly closeListener: () => void;
   private readonly errorListener: (err: unknown) => void;
   private orderedStateFrameChain: Promise<void> = Promise.resolve();
+  private rollbackRecoveryComponents?: { hasInventory: boolean; started: boolean };
+  private rollbackRecovery?: Promise<void>;
   private readonly stateFrameBudget: StateFrameBudget;
   private readonly pendingStateFrames = new Set<PendingStateFrame>();
   private pendingStateBytes = 0;
@@ -739,20 +741,52 @@ export class EdgeAgentAdapter {
       );
       // No version check: an edge connection is always Portwing, which versions on its own line.
     }
+    if (this.rollbackRecoveryComponents) {
+      this.rollbackRecoveryComponents.hasInventory = true;
+      this.startRollbackRecovery();
+    }
   }
 
+  private ownsSession = (): boolean =>
+    !this.disconnected && getAgent(this.agentName) === this.client;
+
   private async handleComponentSync(data: Record<string, unknown>): Promise<void> {
+    this.rollbackRecoveryComponents = undefined;
     const watchers = Array.isArray(data.watchers)
       ? (data.watchers as AgentComponentDescriptor[])
       : [];
     const triggers = Array.isArray(data.triggers)
       ? (data.triggers as AgentComponentDescriptor[])
       : [];
-    await this.client.handleComponentSync(
-      watchers,
-      triggers,
-      () => !this.disconnected && getAgent(this.agentName) === this.client,
-    );
+    await this.client.handleComponentSync(watchers, triggers, this.ownsSession);
+    if (this.ownsSession()) {
+      this.rollbackRecoveryComponents = { hasInventory: false, started: false };
+    }
+  }
+
+  private startRollbackRecovery(): void {
+    const components = this.rollbackRecoveryComponents;
+    if (
+      !components?.hasInventory ||
+      components.started ||
+      this.rollbackRecovery ||
+      !this.ownsSession()
+    ) {
+      return;
+    }
+    components.started = true;
+    // Component registration and inventory stay in frame order. Docker recovery can wait
+    // for an update lock and must leave the FIFO free to apply live inventory events.
+    const isCurrent = () => this.rollbackRecoveryComponents === components && this.ownsSession();
+    this.rollbackRecovery = this.client
+      .recoverControllerRollbacks(isCurrent)
+      .catch((error: unknown) => {
+        log.warn(`Rollback recovery failed for ${this.agentName}: ${getErrorMessage(error)}`);
+      })
+      .finally(() => {
+        this.rollbackRecovery = undefined;
+        this.startRollbackRecovery();
+      });
   }
 
   private handleMetrics(data: Record<string, unknown>): void {
@@ -784,6 +818,7 @@ export class EdgeAgentAdapter {
       lastSeen: new Date().toISOString(),
       ...metrics,
     };
+    delete this.client.info.hostMetricsUnavailable;
     this.client.scheduleStatsChangedPublic();
   }
 
@@ -1153,6 +1188,10 @@ export class EdgeAgentAdapter {
   private handleErrorFrame(data: Record<string, unknown>): void {
     const requestId = typeof data.requestId === 'string' ? data.requestId : undefined;
     if (!requestId) {
+      if (data.code === 'host-metrics-unavailable') {
+        this.client.info.hostMetricsUnavailable = true;
+        this.client.scheduleStatsChangedPublic();
+      }
       return;
     }
     // Check bare key first (non-stream requests); fall back to stream: prefix for streaming requests.

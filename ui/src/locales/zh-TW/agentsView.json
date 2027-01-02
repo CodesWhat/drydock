@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "資源",
+        "hostMetricsUnavailable": "此主機無法提供系統指標。",
         "system": "系統",
         "containers": "容器",
         "containerTotal": "總計",

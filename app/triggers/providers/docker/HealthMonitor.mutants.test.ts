@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { buildContainerLockKey } from '../../../updates/update-locks.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import {
@@ -34,7 +35,8 @@ vi.mock('../../../store/backup.js', () => ({
   pruneOldBackups: vi.fn(),
 }));
 vi.mock('../../../prometheus/audit.js', () => ({ getAuditCounter: mockGetAuditCounter }));
-vi.mock('./rollback-operation.js', () => ({
+vi.mock('./rollback-operation.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./rollback-operation.js')>()),
   startRollbackOperation: mockStartOperation,
   finishRollbackOperation: mockFinishOperation,
   recordDependentFailures: mockRecordDependentFailures,
@@ -50,6 +52,7 @@ const BACKUP = {
   containerName: 'web',
   imageName: 'registry/web',
   imageTag: '1.0.0',
+  imageDigest: 'sha256:kept',
   timestamp: '2026-01-01T00:00:00.000Z',
   triggerName: 'docker.update',
 };
@@ -249,6 +252,7 @@ describe('HealthMonitor rollback locking', () => {
     const expectedKey = buildContainerLockKey({ watcher: 'local', name: 'web' } as never);
     expect(mockWithLocks).toHaveBeenCalledWith([expectedKey], expect.any(Function), {
       bypassGlobalCap: true,
+      dockerHostKeys: [dockerHostKey('local')],
     });
     abortController.abort();
   });
@@ -267,7 +271,7 @@ describe('HealthMonitor rollback locking', () => {
     expect(mockWithLocks).toHaveBeenCalledWith(
       ['compose:project', 'container:web'],
       expect.any(Function),
-      { bypassGlobalCap: true },
+      { bypassGlobalCap: true, dockerHostKeys: [dockerHostKey('local')] },
     );
     abortController.abort();
   });

@@ -175,22 +175,23 @@ async function writeComposeFileAtomic(
     `.${base}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
   );
 
-  await fs.writeFile(tmpPath, data);
-  await copyComposeFileMetadata(filePath, tmpPath, logContainer);
-
+  let renamed = false;
   try {
-    await fs.rename(tmpPath, filePath);
-  } catch {
-    // Rename can fail on Docker bind mounts (EBUSY); fall back to direct overwrite
-    logContainer.debug(`Atomic rename failed for ${filePath}; falling back to direct overwrite`);
+    await fs.writeFile(tmpPath, data);
+    await copyComposeFileMetadata(filePath, tmpPath, logContainer);
+
     try {
+      await fs.rename(tmpPath, filePath);
+      renamed = true;
+    } catch {
+      // Rename can fail on Docker bind mounts (EBUSY); fall back to direct overwrite
+      logContainer.debug(`Atomic rename failed for ${filePath}; falling back to direct overwrite`);
       await fs.writeFile(filePath, data);
-    } catch (writeError: unknown) {
-      // Clean up temp file before propagating
-      await fs.unlink(tmpPath).catch(() => {});
-      throw writeError;
     }
-    await fs.unlink(tmpPath).catch(() => {});
+  } finally {
+    if (!renamed) {
+      await fs.unlink(tmpPath).catch(() => {});
+    }
   }
 }
 

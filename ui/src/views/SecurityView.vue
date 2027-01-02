@@ -148,6 +148,7 @@ async function fetchContainers() {
 const runtimeLoading = ref(true);
 const runtimeError = ref<string | null>(null);
 const runtimeStatus = ref<SecurityRuntimeStatus | null>(null);
+const sbomEnabled = computed(() => runtimeStatus.value?.sbom?.enabled === true);
 const assetOperation = ref<string | null>(null);
 
 async function runAssetOperation(
@@ -297,12 +298,14 @@ const {
   showSbomDocument,
 } = useSbomDetail({
   containerIdsByImage,
+  sbomEnabled,
 });
 
 const sbomState = computed<SbomState>(() => ({
   componentCount: detailSbomComponentCount.value,
   document: detailSbomDocument.value,
   documentJson: detailSbomDocumentJson.value,
+  enabled: sbomEnabled.value,
   error: detailSbomError.value,
   generatedAt: detailSbomGeneratedAt.value,
   loading: detailSbomLoading.value,

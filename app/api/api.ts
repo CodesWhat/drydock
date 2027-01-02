@@ -20,7 +20,7 @@ import * as containerDependenciesRouter from './container-dependencies.js';
 import { requireSameOriginForMutations } from './csrf.js';
 import * as debugRouter from './debug.js';
 import * as dependencyGroupsRouter from './dependency-groups.js';
-import { sendErrorResponse } from './error-response.js';
+import { sendErrorResponse, sendRateLimitResponse } from './error-response.js';
 import * as gpuRouter from './gpu.js';
 import * as groupRouter from './group.js';
 import * as groupPolicyRouter from './group-policy.js';
@@ -97,6 +97,7 @@ export function init(): express.Router {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     // Always supplied, unlike before: identity-aware keying stays behind
     // DD_SERVER_RATELIMIT_IDENTITYKEYING, but splitting a presented key onto
     // its own bucket is not optional, because with it off every integration
@@ -184,6 +185,7 @@ export function init(): express.Router {
     standardHeaders: true,
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
+    handler: sendRateLimitResponse,
     requestPropertyName: 'apiKeyRateLimit',
   });
 

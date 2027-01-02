@@ -29,6 +29,7 @@ const selectedImage = {
 };
 
 const sbomState: SbomState = {
+  enabled: true,
   componentCount: 1,
   document: { bomFormat: 'CycloneDX' },
   documentJson: '{}',

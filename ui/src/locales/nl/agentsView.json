@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Hulpbronnen",
+        "hostMetricsUnavailable": "Hoststatistieken zijn niet beschikbaar op deze host.",
         "system": "Systeem",
         "containers": "Containers",
         "containerTotal": "Totaal",

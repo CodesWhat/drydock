@@ -220,6 +220,20 @@ describe('maturity/channel-observer', () => {
       });
     });
 
+    test('semver delay labels leave digest channel retention on the general minimum age', () => {
+      observeChannelDigest(
+        createChannelContainer({
+          labels: { 'dd.updatePolicy.maturityMinAgeDaysMajor': '90' },
+          image: { softwareVersion: '1.0.0' },
+          result: { digest: 'sha256:new', softwareVersion: '2.0.0' },
+          updatePolicy: { maturityMinAgeDays: 12, maturityReleaseFallbackDays: 0 },
+          updatePolicySources: { maturityMinAgeDays: 'env' },
+        }),
+        T0,
+      );
+      expect(db.prepare('SELECT needs_days FROM channel_observers').get()?.needs_days).toBe(42);
+    });
+
     test('falls back to the container id when no identity key can be derived', () => {
       const container = { ...createChannelContainer(), watcher: '' } as Container;
 

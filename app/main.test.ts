@@ -14,6 +14,7 @@ interface EntryPointOptions {
   configurationValidationErrors?: Array<{ path: string; envKey: string; message: string }>;
   storeInitError?: 'schema-too-new' | 'snapshot' | 'other';
   gpuInitError?: string;
+  scanInputCleanup?: Promise<void>;
 }
 
 async function loadEntryPoint({
@@ -25,6 +26,7 @@ async function loadEntryPoint({
   configurationValidationErrors = [],
   storeInitError,
   gpuInitError,
+  scanInputCleanup,
 }: EntryPointOptions = {}) {
   vi.resetModules();
   vi.clearAllMocks();
@@ -90,7 +92,7 @@ async function loadEntryPoint({
   const approvalReconcilerInit = vi.fn();
   const autohealExecutorInit = vi.fn();
   const warmTrivyDatabase = vi.fn(async () => 'ready');
-  const reapStaleScanInputs = vi.fn(async () => undefined);
+  const reapStaleScanInputs = vi.fn(async () => scanInputCleanup);
   const startOutboxWorker = vi.fn();
   const recoverInProgressOperationsOnStartup = vi.fn(async () => ({
     reconciled: 0,
@@ -301,16 +303,21 @@ describe('entrypoint', () => {
     );
   });
 
-  test('starts the agent runtime without controller services', async () => {
-    const harness = await loadEntryPoint({ argv: ['node', 'main.js', '--agent'] });
+  test('starts the agent runtime without controller services or waiting for scanner cleanup', async () => {
+    const scanInputCleanup = new Promise<void>(() => {});
+    const harness = await loadEntryPoint({
+      argv: ['node', 'main.js', '--agent'],
+      scanInputCleanup,
+    });
 
     await harness.imported;
 
     expect(harness.renderBanner).toHaveBeenCalledWith({ mode: 'agent' });
-    expect(harness.storeInit).toHaveBeenCalledWith({ memory: true });
+    expect(harness.storeInit).toHaveBeenCalledWith({ memory: true, agentUpdates: true });
     expect(harness.prometheusInit).not.toHaveBeenCalled();
     expect(harness.registryInit).toHaveBeenCalledWith({ agent: true });
     expect(harness.agentServerInit).toHaveBeenCalledOnce();
+    expect(harness.securitySchedulerInit).not.toHaveBeenCalled();
     expect(harness.initKevFeed).not.toHaveBeenCalled();
     expect(harness.initGpuMonitoring).not.toHaveBeenCalled();
     expect(harness.agentManagerInit).not.toHaveBeenCalled();
@@ -318,9 +325,16 @@ describe('entrypoint', () => {
     expect(harness.approvalReconcilerInit).not.toHaveBeenCalled();
     expect(harness.autohealExecutorInit).not.toHaveBeenCalled();
     expect(harness.warmTrivyDatabase).toHaveBeenCalledOnce();
-    expect(harness.reapStaleScanInputs).not.toHaveBeenCalled();
+    expect(harness.reapStaleScanInputs).toHaveBeenCalledExactlyOnceWith({ onceMoreWhenAged: true });
+    expect(harness.agentServerInit).toHaveBeenCalledBefore(harness.reapStaleScanInputs);
     expect(harness.startOutboxWorker).not.toHaveBeenCalled();
-    expect(harness.recoverInProgressOperationsOnStartup).not.toHaveBeenCalled();
+    expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledWith({ agent: true });
+    expect(harness.registryInit).toHaveBeenCalledBefore(
+      harness.recoverInProgressOperationsOnStartup,
+    );
+    expect(harness.recoverInProgressOperationsOnStartup).toHaveBeenCalledBefore(
+      harness.agentServerInit,
+    );
     expect(harness.recoverQueuedOperationsOnStartup).not.toHaveBeenCalled();
   });
 

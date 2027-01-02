@@ -956,7 +956,7 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       inspect: vi.fn().mockResolvedValue({
         Id: 'new-container-id',
-        State: { Health: { Status: 'healthy' } },
+        State: { Running: true, Health: { Status: 'healthy' } },
       }),
     };
     const currentContainer = {
@@ -1082,7 +1082,7 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       inspect: vi.fn().mockResolvedValue({
         Id: 'new-container-id',
-        State: { Health: { Status: 'healthy' } },
+        State: { Running: true, Health: { Status: 'healthy' } },
       }),
     };
     const createContainerSpy = vi.spyOn(docker, 'createContainer').mockResolvedValue(newContainer);
@@ -1161,7 +1161,7 @@ describe('executeContainerUpdate', () => {
       remove: vi.fn().mockResolvedValue(undefined),
       inspect: vi.fn().mockResolvedValue({
         Id: 'new-container-id',
-        State: { Health: { Status: 'healthy' } },
+        State: { Running: true, Health: { Status: 'healthy' } },
       }),
     };
     const createContainerSpy = vi.spyOn(docker, 'createContainer').mockResolvedValue(newContainer);

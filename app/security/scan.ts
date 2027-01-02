@@ -27,6 +27,7 @@ import {
 import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { pruneStaleGrypeCommandDownloads } from './grype-command-cache.js';
 import { createGrypeDatabaseWarmup } from './grype-warmup.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
 import {
@@ -636,9 +637,16 @@ const sharedGrypeDatabaseWarmup = createGrypeDatabaseWarmup({
         `Grype command "${sanitizeLogParam(command)}" is invalid; use a command name or absolute path`,
       );
     }
+    const args = buildGrypeWarmupArgs(configuration.grype.extraArgs);
+    await pruneStaleGrypeCommandDownloads({
+      env: process.env,
+      hasExplicitConfig: args.length > 2,
+      warmupTimeoutMs: GRYPE_DB_WARMUP_TIMEOUT_MS,
+      warn: (message) => logGrypeWarmup.warn(message),
+    });
     await runCommand({
       command,
-      args: buildGrypeWarmupArgs(configuration.grype.extraArgs),
+      args,
       timeout: GRYPE_DB_WARMUP_TIMEOUT_MS,
       maxBuffer: GRYPE_DB_WARMUP_MAX_BUFFER_BYTES,
       env: process.env,
@@ -920,7 +928,7 @@ function runTrivySbomCommand(
   configuration: ReturnType<typeof getSecurityConfiguration>,
   format: SecuritySbomFormat,
 ): Promise<string> {
-  return enqueueTrivy(() => {
+  const run = () => {
     // Stryker disable next-line StringLiteral: an empty or placeholder fallback is replaced by the trailing `|| 'trivy'`
     const trivyCommand = `${configuration.trivy.command || 'trivy'}`.trim() || 'trivy';
     if (!hasValidCommandPath(trivyCommand)) {
@@ -959,7 +967,17 @@ function runTrivySbomCommand(
       },
       configuration,
     );
-  }, options);
+  };
+  const scan = () => enqueueTrivy(run, options);
+  // A Trivy-only scan occupies an image slot before reaching the Trivy queue.
+  // The SBOM takes the same slot so a waiting background scan cannot block an urgent one.
+  return configuration.scanner === 'trivy'
+    ? imageScanSlots(scan, {
+        limit: 1,
+        signal: options.signal,
+        isUrgent: () => isUrgentScan(options),
+      })
+    : scan();
 }
 
 async function runTrivyVulnerabilityCommandWithRetry(
@@ -1819,7 +1837,7 @@ async function withScanTarget<T>(
       options.signal,
       resolveLocalImageStaging(configuration, [
         ...getScanProviders(configuration.scanner),
-        resolveSbomGenerator(configuration),
+        ...(configuration.sbom.enabled ? [resolveSbomGenerator(configuration)] : []),
       ]),
     );
     return scan({ ...options, auth: undefined, localImage: undefined, archive });
@@ -2043,6 +2061,10 @@ export async function generateImageSbom(
       'Security scanner is disabled or misconfigured',
       generator,
     );
+  }
+
+  if (!configuration.sbom.enabled) {
+    return mapToSbomErrorResult(options.image, formats, 'SBOM generation is disabled', generator);
   }
 
   const logSecurity = log.child({

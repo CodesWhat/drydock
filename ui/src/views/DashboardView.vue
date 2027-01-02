@@ -124,10 +124,10 @@ const {
   layout,
   responsiveLayouts,
   choosePreset: applyPreset,
-  compactLayout,
+  compactLayout: compactWidgetLayout,
   cancelEdit: restoreLayout,
   toggleEditMode,
-  toggleWidgetVisibility,
+  toggleWidgetVisibility: toggleDashboardWidgetVisibility,
 } = useDashboardWidgetOrder();
 
 const { view: gpuView } = useGpuMonitoring();
@@ -136,30 +136,64 @@ const displayHiddenWidgets = computed<DashboardWidgetId[]>(() =>
   gpuAvailable.value ? hiddenWidgets.value : [...hiddenWidgets.value, 'gpu'],
 );
 const editedGpuBreakpoints = ref(new Set<string>());
+const savedLayout = computed(() => {
+  const breakpoint = currentBreakpoint.value;
+  return (
+    preferences.dashboard.gridLayouts[breakpoint] ??
+    (breakpoint === 'lg' ? preferences.dashboard.gridLayout : undefined)
+  );
+});
+const placesGpu = computed(
+  () =>
+    !editedGpuBreakpoints.value.has(currentBreakpoint.value) &&
+    !savedLayout.value?.some((item) => item.i === 'gpu'),
+);
+const usesDefaultGpuLayout = computed(() => placesGpu.value && !savedLayout.value?.length);
+const fitGpuRow = computed(
+  () =>
+    !editMode.value && usesDefaultGpuLayout.value && !displayHiddenWidgets.value.includes('gpu'),
+);
 const displayedLayout = computed(() => {
   if (!gpuAvailable.value) {
     return collapseUnavailableGpuRows(layout.value, displayHiddenWidgets.value);
   }
-  const breakpoint = currentBreakpoint.value;
-  const columns = GRID_COLS[breakpoint]!;
-  const saved =
-    preferences.dashboard.gridLayouts[breakpoint] ??
-    (breakpoint === 'lg' ? preferences.dashboard.gridLayout : undefined);
-  if (editedGpuBreakpoints.value.has(breakpoint) || saved?.some((item) => item.i === 'gpu')) {
+  const columns = GRID_COLS[currentBreakpoint.value]!;
+  if (!placesGpu.value) {
     return restoreGpuSpace(layout.value, columns, displayHiddenWidgets.value);
   }
-  return placeGpuAfterUpdates(layout.value, columns, displayHiddenWidgets.value);
+  return placeGpuAfterUpdates(
+    layout.value,
+    columns,
+    displayHiddenWidgets.value,
+    usesDefaultGpuLayout.value,
+  );
 });
 
 function updateDashboardLayout(next: WidgetLayoutItem[]) {
-  if (gpuAvailable.value && !displayHiddenWidgets.value.includes('gpu')) {
-    editedGpuBreakpoints.value.add(currentBreakpoint.value);
-  }
+  editedGpuBreakpoints.value.add(currentBreakpoint.value);
   layout.value = next;
 }
 
+function keepEditedLayout() {
+  if (gpuAvailable.value && placesGpu.value) {
+    layout.value = [...displayedLayout.value];
+  }
+  // Visibility changes and compaction repack every breakpoint.
+  editedGpuBreakpoints.value = new Set(Object.keys(GRID_COLS));
+}
+
+function toggleWidgetVisibility(id: DashboardWidgetId) {
+  keepEditedLayout();
+  toggleDashboardWidgetVisibility(id);
+}
+
+function compactLayout() {
+  keepEditedLayout();
+  compactWidgetLayout();
+}
+
 function choosePreset(preset: Parameters<typeof applyPreset>[0]) {
-  editedGpuBreakpoints.value.clear();
+  editedGpuBreakpoints.value = new Set(preset === 'default' ? [] : Object.keys(GRID_COLS));
   applyPreset(preset);
 }
 
@@ -948,6 +982,7 @@ function confirmDashboardUpdateAll() {
           @breakpoint-changed="onBreakpointChanged"
           :columns="GRID_COLS[currentBreakpoint]"
           :row-height="24"
+          :fit-content-widget="fitGpuRow ? 'gpu' : undefined"
           :margin="gridMargin"
           :responsive-layouts="responsiveLayouts"
           :breakpoints="GRID_BREAKPOINTS"
@@ -1024,6 +1059,7 @@ function confirmDashboardUpdateAll() {
             <DashboardGpuWidget
               v-else-if="item.i === 'gpu' && gpuView && gpuAvailable"
               :view="gpuView"
+              :fit-content="fitGpuRow"
               :edit-mode="editMode" />
             <DashboardSecurityOverviewWidget
               v-else-if="item.i === 'security-overview'"

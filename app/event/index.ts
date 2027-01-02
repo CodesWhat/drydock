@@ -356,6 +356,17 @@ export interface ContainerStateAlertEventPayload {
   replayed?: boolean;
 }
 
+export interface ContainerResourceThresholdEventPayload {
+  state: 'firing' | 'recovered';
+  metric: 'cpu' | 'memory';
+  container: Container;
+  containerName: string;
+  value: number;
+  limit: number;
+  forSeconds: number;
+  timestamp: string;
+}
+
 export interface AuthAbuseEventPayload {
   /** `account`: one username crossed the lockout threshold. `ip`: one source address did. */
   scope: 'account' | 'ip';
@@ -527,6 +538,10 @@ const containerRollbackFailedHandlers = new Map<
 const containerStateAlertHandlers = new Map<
   number,
   OrderedEventHandler<ContainerStateAlertEventPayload>
+>();
+const containerResourceThresholdHandlers = new Map<
+  number,
+  OrderedEventHandler<ContainerResourceThresholdEventPayload>
 >();
 const authAbuseHandlers = new Map<number, OrderedEventHandler<AuthAbuseEventPayload>>();
 const gpuThresholdHandlers = new Map<number, OrderedEventHandler<GpuThresholdEventPayload>>();
@@ -849,6 +864,19 @@ export function registerContainerStateAlert(
   options: EventHandlerRegistrationOptions = {},
 ): () => void {
   return registerOrderedEventHandler(containerStateAlertHandlers, handler, options);
+}
+
+export async function emitContainerResourceThreshold(
+  payload: ContainerResourceThresholdEventPayload,
+): Promise<void> {
+  await emitOrderedHandlers(containerResourceThresholdHandlers, payload);
+}
+
+export function registerContainerResourceThreshold(
+  handler: OrderedEventHandlerFn<ContainerResourceThresholdEventPayload>,
+  options: EventHandlerRegistrationOptions = {},
+): () => void {
+  return registerOrderedEventHandler(containerResourceThresholdHandlers, handler, options);
 }
 
 /**
@@ -1296,6 +1324,7 @@ registerAuditLogSubscriptions({
   registerContainerHealthTransition,
   registerMaturityGateCleared,
   registerContainerStateAlert,
+  registerContainerResourceThreshold,
   registerAgentDisconnected,
   registerGpuThreshold,
   registerContainerAdded,
@@ -1330,6 +1359,7 @@ export function clearAllListenersForTests(): void {
   containerRolledBackHandlers.clear();
   containerRollbackFailedHandlers.clear();
   containerStateAlertHandlers.clear();
+  containerResourceThresholdHandlers.clear();
   authAbuseHandlers.clear();
   gpuThresholdHandlers.clear();
   agentVersionMismatchHandlers.clear();

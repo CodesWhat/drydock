@@ -29,6 +29,20 @@ function isFeatureEnabled(name: string): boolean {
   return featureFlags.value[name.toLowerCase()] === true;
 }
 
+function applyInstanceName(instanceName: unknown): void {
+  const title = document.querySelector('title');
+  if (!title) {
+    return;
+  }
+  const baseTitle = title.dataset.ddBaseTitle ?? title.textContent;
+  if (typeof instanceName === 'string' && instanceName) {
+    title.dataset.ddBaseTitle = baseTitle;
+    title.textContent = `${baseTitle} · ${instanceName}`;
+  } else if (title.dataset.ddBaseTitle !== undefined) {
+    title.textContent = baseTitle;
+  }
+}
+
 async function loadServerFeatures(): Promise<void> {
   if (loaded.value) {
     return;
@@ -45,6 +59,7 @@ async function loadServerFeatures(): Promise<void> {
     try {
       const serverData = await getServer();
       featureFlags.value = normalizeFeatureFlags(serverData?.configuration?.feature);
+      applyInstanceName(serverData?.configuration?.ui?.instancename);
       loaded.value = true;
     } catch (e: unknown) {
       featureFlags.value = {};

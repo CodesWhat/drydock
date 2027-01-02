@@ -39,6 +39,7 @@
       },
       "overview": {
         "resources": "Ressources",
+        "hostMetricsUnavailable": "Les métriques système ne sont pas disponibles sur cet hôte.",
         "system": "Système",
         "containers": "Conteneurs",
         "containerTotal": "Total",

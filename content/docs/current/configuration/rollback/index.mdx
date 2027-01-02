@@ -10,7 +10,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
 Before every container update, drydock automatically backs up the current image metadata including the image name, tag, digest, and timestamp. This ensures you always have a record of exactly which image was running prior to each update.
 
-These image-restore backup records live in the SQLite store in v1.10.0-rc.2 test builds; v1.7 and earlier use the LokiJS JSON store. The `/store` volume persists them in either case. They describe container images, rather than snapshots of Drydock's database. Each container retains its N most recent backups, with older entries pruned automatically when the limit is exceeded.
+These image-restore backup records live in the SQLite store in v1.10.0-rc.3 test builds; v1.7 and earlier use the LokiJS JSON store. The `/store` volume persists them in either case. They describe container images, rather than snapshots of Drydock's database. Each container retains its N most recent backups, with older entries pruned automatically when the limit is exceeded.
 
 ## Backup Retention
 
@@ -30,7 +30,7 @@ Rollback is available in two ways:
 - **UI** -- on the container detail page, select a previous backup and click **Rollback**. A shortcut is also available directly from the container's actions menu (the `...` menu on each row).
 - **API** -- send a `POST` request to `/api/v1/containers/:id/rollback`, where `:id` is the container ID.
 
-Rollback uses a stop-remove-recreate strategy: drydock stops the current container, removes it, and creates a new container with the original name using the backup image. The image is pulled and created from an immutable `repo:tag@sha256:...` reference whenever a digest can be established, so a registry retag between the backup and the rollback can't change what gets deployed. Backups written before digest capture existed resolve one from the retained local image at rollback time; if none can be established and the security policy requires one, the rollback is refused with an error instead of deploying the mutable tag.
+The Docker action renames the current container, creates the backup container under the original name, then stops the renamed container and starts the backup if needed. Drydock checks that a started backup keeps running. It doesn't wait for the backup's healthcheck. It keeps the renamed container until verification passes and restores it if the rollback fails before then. Containers with AutoRemove still use stop and recreate. Drydock creates the replacement from a digest-pinned reference or the inspected image ID, so a moving tag cannot change what gets deployed. For backups written before digest capture, Drydock looks for a digest on the retained local image. The security policy may require a digest. When neither the backup nor the previous image supplies a digest, automatic rollback verifies the backup against the previous image ID and refuses to run if it cannot confirm that identity.
 
 <Callout type="info">Automatic updates (via Docker trigger) use a more sophisticated rename-first strategy with health gates. See [Updates](/docs/updates) for details. Manual rollback uses the simpler approach described here.</Callout>
 
@@ -109,7 +109,7 @@ A container that was stopped before the update isn't watched. Rollbacks put the 
 
 ### Rollbacks and later updates
 
-A rollback, whether automatic or from the manual rollback action, remembers the candidate it undid. Drydock then blocks that same candidate with the "last update rolled back" reason until a different version shows up or you set `dd.update.rollback-gate=off` on the container, so the failed update isn't applied again once the recently-applied window passes.
+A rollback remembers the candidate it undid when Drydock can identify that version. Drydock then blocks that same candidate with the "last update rolled back" reason until a different version shows up or you set `dd.update.rollback-gate=off` on the container, so the failed update isn't applied again once the recently-applied window passes.
 
 Rollbacks take the same per-container lock updates do, so a rollback never runs at the same time as an update of that container. Starting an update, or a manual rollback, cancels any health or liveness watch still running for that container. An operator stopping the container by hand during a watch window still counts as an exit and triggers the rollback, the same as before.
 

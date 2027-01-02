@@ -11,7 +11,6 @@ import {
 import {
   clampTimeoutHintMs,
   containerStopArgs,
-  containerStopArgsBestEffort,
   controllerTimeoutForHint,
   longRequestTimeoutHintMs,
 } from './portwing-request-timeout.js';
@@ -179,17 +178,5 @@ describe('containerStopArgs', () => {
   test('a stop timeout above the default turns into a hint through the stop target', () => {
     const [{ t }] = containerStopArgs({ Config: { StopTimeout: 60 } }) as [{ t: number }];
     expect(longRequestTimeoutHintMs('POST', `/containers/abc/stop?t=${t}`)).toBe(75_000);
-  });
-});
-
-describe('containerStopArgsBestEffort', () => {
-  test('reads the stop timeout from an inspect', async () => {
-    const inspect = vi.fn().mockResolvedValue({ Config: { StopTimeout: 45 } });
-    await expect(containerStopArgsBestEffort({ inspect })).resolves.toEqual([{ t: 45 }]);
-  });
-
-  test('falls back to no argument when the inspect fails', async () => {
-    const inspect = vi.fn().mockRejectedValue(new Error('inspect failed'));
-    await expect(containerStopArgsBestEffort({ inspect })).resolves.toEqual([]);
   });
 });

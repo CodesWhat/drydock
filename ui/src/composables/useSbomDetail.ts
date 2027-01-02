@@ -1,4 +1,4 @@
-import { computed, type Ref, ref } from 'vue';
+import { computed, type Ref, ref, watch } from 'vue';
 import { i18n } from '../boot/i18n';
 import { getContainerSbom } from '../services/container';
 import { errorMessage } from '../utils/error';
@@ -14,16 +14,15 @@ import type { ImageSummaryWithVulns } from './useVulnerabilities';
 
 interface UseSbomDetailOptions {
   containerIdsByImage: Ref<Record<string, string[]>>;
+  sbomEnabled: Readonly<Ref<boolean>>;
 }
 
 type SbomResult = Awaited<ReturnType<typeof getContainerSbom>> | null;
 
-interface SbomDetailSelectionState {
-  selectedImage: Ref<ImageSummaryWithVulns | null>;
-  detailOpen: Ref<boolean>;
-  detailSbomResult: Ref<SbomResult>;
-  detailSbomError: Ref<string | null>;
-  showSbomDocument: Ref<boolean>;
+function getMatchingSbom(result: SbomResult, selectedFormat: SbomFormat) {
+  if (result?.format === selectedFormat) {
+    return { document: result.document, generatedAt: result.generatedAt, format: selectedFormat };
+  }
 }
 
 function resolveSelectedImageContainerId(
@@ -74,80 +73,23 @@ function toSbomDocumentJson(showSbomDocument: boolean, document: unknown): strin
   }
 }
 
-function resetDetailSbomState(
-  state: Pick<
-    SbomDetailSelectionState,
-    'showSbomDocument' | 'detailSbomResult' | 'detailSbomError'
-  >,
+function downloadSbomDocument(
+  sbom: ReturnType<typeof getMatchingSbom>,
+  selectedImage: ImageSummaryWithVulns | null,
 ): void {
-  state.showSbomDocument.value = false;
-  state.detailSbomResult.value = null;
-  state.detailSbomError.value = null;
-}
-
-function handleDetailOpenStateChange(state: SbomDetailSelectionState, open: boolean): void {
-  state.detailOpen.value = open;
-  if (!open) {
-    state.selectedImage.value = null;
-    resetDetailSbomState(state);
-  }
-}
-
-async function loadDetailSbomForContainer({
-  containerId,
-  selectedSbomFormat,
-  detailSbomResult,
-  detailSbomLoading,
-  detailSbomError,
-  t,
-}: {
-  containerId: string | undefined;
-  selectedSbomFormat: SbomFormat;
-  detailSbomResult: Ref<SbomResult>;
-  detailSbomLoading: Ref<boolean>;
-  detailSbomError: Ref<string | null>;
-  t: (key: string) => string;
-}): Promise<void> {
-  if (!containerId) {
-    detailSbomResult.value = null;
-    detailSbomError.value = t('containerComponents.sbomDetail.noContainerId');
-    return;
-  }
-
-  detailSbomLoading.value = true;
-  detailSbomError.value = null;
-  try {
-    detailSbomResult.value = await getContainerSbom(containerId, selectedSbomFormat);
-  } catch (caught: unknown) {
-    detailSbomResult.value = null;
-    detailSbomError.value = errorMessage(caught, t('containerComponents.sbomDetail.loadFailed'));
-  } finally {
-    detailSbomLoading.value = false;
-  }
-}
-
-function downloadSbomDocument({
-  detailSbomDocument,
-  selectedImage,
-  selectedSbomFormat,
-}: {
-  detailSbomDocument: unknown;
-  selectedImage: ImageSummaryWithVulns | null;
-  selectedSbomFormat: SbomFormat;
-}): void {
-  if (!detailSbomDocument || !selectedImage) {
+  if (!sbom?.document || !selectedImage) {
     return;
   }
   let json: string;
   try {
-    json = JSON.stringify(detailSbomDocument, null, 2);
+    json = JSON.stringify(sbom.document, null, 2);
   } catch {
     return;
   }
   triggerBlobDownload(
     json,
     'application/json',
-    `${toSafeFileName(selectedImage.label)}.${selectedSbomFormat}.sbom.json`,
+    `${toSafeFileName(selectedImage.label)}.${sbom.format}.sbom.json`,
   );
 }
 
@@ -176,54 +118,117 @@ function triggerBlobDownload(content: string, mimeType: string, filename: string
   }
 }
 
-export function useSbomDetail({ containerIdsByImage }: UseSbomDetailOptions) {
+function useSbomRequest(
+  selectedImageContainerId: Readonly<Ref<string | undefined>>,
+  sbomEnabled: Readonly<Ref<boolean>>,
+) {
   const t = i18n.global.t;
-  const selectedImage = ref<ImageSummaryWithVulns | null>(null);
-  const detailOpen = ref(false);
   const selectedSbomFormat = ref<SbomFormat>('spdx-json');
   const detailSbomResult = ref<SbomResult>(null);
   const detailSbomLoading = ref(false);
   const detailSbomError = ref<string | null>(null);
   const showSbomDocument = ref(false);
-  const detailState: SbomDetailSelectionState = {
-    selectedImage,
-    detailOpen,
+  let requestId = 0;
+
+  function resetDetailSbomState() {
+    requestId += 1;
+    showSbomDocument.value = false;
+    detailSbomResult.value = null;
+    detailSbomError.value = null;
+    detailSbomLoading.value = false;
+  }
+
+  async function loadDetailSbom() {
+    if (!sbomEnabled.value) {
+      return;
+    }
+    const currentRequest = ++requestId;
+    const containerId = selectedImageContainerId.value;
+    if (!containerId) {
+      resetDetailSbomState();
+      detailSbomError.value = t('containerComponents.sbomDetail.noContainerId');
+      return;
+    }
+
+    detailSbomLoading.value = true;
+    detailSbomError.value = null;
+    try {
+      const result = await getContainerSbom(containerId, selectedSbomFormat.value);
+      if (currentRequest === requestId) {
+        detailSbomResult.value = result;
+      }
+    } catch (caught: unknown) {
+      if (currentRequest === requestId) {
+        detailSbomResult.value = null;
+        detailSbomError.value = errorMessage(
+          caught,
+          t('containerComponents.sbomDetail.loadFailed'),
+        );
+      }
+    } finally {
+      if (currentRequest === requestId) {
+        detailSbomLoading.value = false;
+      }
+    }
+  }
+
+  return {
+    selectedSbomFormat,
     detailSbomResult,
+    detailSbomLoading,
     detailSbomError,
     showSbomDocument,
+    resetDetailSbomState,
+    loadDetailSbom,
   };
+}
 
+export function useSbomDetail({ containerIdsByImage, sbomEnabled }: UseSbomDetailOptions) {
+  const selectedImage = ref<ImageSummaryWithVulns | null>(null);
+  const detailOpen = ref(false);
   const selectedImageContainerId = computed(() =>
     resolveSelectedImageContainerId(selectedImage.value, containerIdsByImage.value),
   );
 
   const selectedImageVulns = computed(() => sortSelectedImageVulns(selectedImage.value));
 
-  const detailSbomDocument = computed(() => detailSbomResult.value?.document);
-  const detailSbomGeneratedAt = computed(() => detailSbomResult.value?.generatedAt);
+  const {
+    selectedSbomFormat,
+    detailSbomResult,
+    detailSbomLoading,
+    detailSbomError,
+    showSbomDocument,
+    resetDetailSbomState,
+    loadDetailSbom,
+  } = useSbomRequest(selectedImageContainerId, sbomEnabled);
+  const matchingSbom = computed(() =>
+    getMatchingSbom(detailSbomResult.value, selectedSbomFormat.value),
+  );
+  const detailSbomDocument = computed(() => matchingSbom.value?.document);
+  const detailSbomGeneratedAt = computed(() => matchingSbom.value?.generatedAt);
   const detailSbomComponentCount = computed(() => getSbomComponentCount(detailSbomDocument.value));
   const detailSbomDocumentJson = computed(() =>
     toSbomDocumentJson(showSbomDocument.value, detailSbomDocument.value),
   );
 
-  async function loadDetailSbom() {
-    await loadDetailSbomForContainer({
-      containerId: selectedImageContainerId.value,
-      selectedSbomFormat: selectedSbomFormat.value,
-      detailSbomResult,
-      detailSbomLoading,
-      detailSbomError,
-      t,
-    });
+  function downloadDetailSbom() {
+    if (!sbomEnabled.value) {
+      return;
+    }
+    downloadSbomDocument(matchingSbom.value, selectedImage.value);
   }
 
-  function downloadDetailSbom() {
-    downloadSbomDocument({
-      detailSbomDocument: detailSbomDocument.value,
-      selectedImage: selectedImage.value,
-      selectedSbomFormat: selectedSbomFormat.value,
-    });
-  }
+  watch(
+    sbomEnabled,
+    (enabled) => {
+      if (!enabled) {
+        resetDetailSbomState();
+      } else if (detailOpen.value) {
+        void loadDetailSbom();
+      }
+    },
+    { flush: 'sync' },
+  );
 
   const selectedVulnExportFormat = ref<VulnExportFormat>('csv');
 
@@ -249,12 +254,16 @@ export function useSbomDetail({ containerIdsByImage }: UseSbomDetailOptions) {
   function openDetail(summary: ImageSummaryWithVulns) {
     selectedImage.value = summary;
     detailOpen.value = true;
-    resetDetailSbomState(detailState);
+    resetDetailSbomState();
     void loadDetailSbom();
   }
 
   function handleDetailOpenChange(open: boolean) {
-    handleDetailOpenStateChange(detailState, open);
+    detailOpen.value = open;
+    if (!open) {
+      selectedImage.value = null;
+      resetDetailSbomState();
+    }
   }
 
   return {

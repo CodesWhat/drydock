@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import express from 'express';
 import * as service from '../gpu/service.js';
 import { init } from './gpu.js';
@@ -14,8 +15,15 @@ function app() {
   return server;
 }
 
+// The address fetch uses, so another suite's server can't hold the same port there.
+async function listen() {
+  const server = app().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server;
+}
+
 async function get(url: string) {
-  const server = app().listen(0);
+  const server = await listen();
   try {
     const { port } = server.address() as { port: number };
     const response = await fetch(`http://127.0.0.1:${port}${url}`);
@@ -58,7 +66,7 @@ describe('GPU API', () => {
       update = listener;
       return unsubscribe;
     });
-    const server = app().listen(0);
+    const server = await listen();
     try {
       const { port } = server.address() as { port: number };
       const controller = new AbortController();

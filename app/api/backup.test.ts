@@ -1,9 +1,16 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import * as updateOperationStore from '../store/update-operation.js';
 import { createMockRequest, createMockResponse } from '../test/helpers.js';
 import { attachCreatedContainerCandidate } from '../triggers/providers/docker/created-container-candidate.js';
 import Docker from '../triggers/providers/docker/Docker.js';
 import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted-create-config.js';
+import { NativeRollbackRecoveryDeferredError } from '../triggers/providers/docker/rollback-operation.js';
 import Dockercompose from '../triggers/providers/dockercompose/Dockercompose.js';
+import {
+  dockerHostKey,
+  getDockerHostActivity,
+  tryAcquireDockerHostCleanup,
+} from '../updates/docker-host-activity.js';
 
 const {
   mockRouter,
@@ -500,7 +507,7 @@ describe('Backup Router', () => {
       const containerSpec = { State: { Running: true } };
       const dockerTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(currentContainer),
         inspectContainer: vi.fn().mockResolvedValue(containerSpec),
@@ -655,7 +662,7 @@ describe('Backup Router', () => {
 
       expect(res.status).toHaveBeenCalledWith(501);
       expect(res.json).toHaveBeenCalledWith({
-        error: expect.stringContaining("container's agent connection"),
+        error: expect.stringContaining("container's agent connection (edge-1)"),
         code: 'not-implemented',
       });
     });
@@ -722,7 +729,7 @@ describe('Backup Router', () => {
 
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         // The automatic rollback's own pull. This route pulls for itself
         // before it calls in, so putting the fetch inside recreateContainer
@@ -747,7 +754,7 @@ describe('Backup Router', () => {
       expect(getAuthPull).toHaveBeenCalledWith({ registryUrl: 'https://registry-1.docker.io/v2' });
       expect(mockTrigger.pullImage).toHaveBeenCalledTimes(1);
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         {},
         'library/nginx:1.24@sha256:kept',
         expect.anything(),
@@ -781,7 +788,7 @@ describe('Backup Router', () => {
       const mockTrigger = {
         type: 'docker',
         agent: 'edge-1',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -891,7 +898,7 @@ describe('Backup Router', () => {
       });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith({
-        message: 'Container rolled back successfully',
+        message: 'Container rolled back successfully. no vpn',
         backup: latestBackup,
       });
     });
@@ -930,7 +937,7 @@ describe('Backup Router', () => {
       });
       const makeTrigger = () => ({
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
@@ -949,7 +956,7 @@ describe('Backup Router', () => {
         await getHandler('post', '/:id/rollback')(createMockRequest({ params: { id: 'c1' } }), res);
 
         expect(trigger.pullImage).toHaveBeenCalledWith(
-          {},
+          expect.objectContaining({ listContainers: expect.any(Function) }),
           {},
           'library/postgres:16.1@sha256:old',
           expect.anything(),
@@ -1047,10 +1054,10 @@ describe('Backup Router', () => {
         mockGetBackupsByName.mockReturnValue([latestBackup]);
         const mockTrigger = {
           type: 'docker',
-          getWatcher: vi.fn(() => ({ dockerApi: {} })),
+          getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
           pullImage: vi.fn().mockResolvedValue(undefined),
           getCurrentContainer: vi.fn().mockResolvedValue({}),
-          inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
+          inspectContainer: vi.fn().mockResolvedValue({ Id: 'c1', State: { Running: true } }),
           stopAndRemoveContainer: vi.fn().mockResolvedValue(undefined),
           recreateContainer: vi.fn().mockResolvedValue(undefined),
           recreateSharedNamespaceDependents: vi.fn().mockResolvedValue([]),
@@ -1075,6 +1082,214 @@ describe('Backup Router', () => {
         return res;
       }
 
+      test('passes the inspected id and stopped state to native rollback, then follows sharers', async () => {
+        const nativeRollback = vi.fn().mockResolvedValue('native-op');
+        const trigger = setup({
+          rollbackNativeContainer: nativeRollback,
+          inspectContainer: vi.fn().mockResolvedValue({ Id: 'c1', State: { Running: false } }),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(nativeRollback).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ Id: 'c1' }),
+          expect.objectContaining({ id: 'c1' }),
+          expect.anything(),
+          expect.objectContaining({ shouldRun: false, reason: 'manual-rollback' }),
+        );
+        expect(trigger.stopAndRemoveContainer).not.toHaveBeenCalled();
+        expect(trigger.recreateSharedNamespaceDependents).toHaveBeenCalledWith(
+          expect.anything(),
+          'c1',
+          'nginx-safety',
+          expect.anything(),
+          expect.objectContaining({ restored: true }),
+        );
+      });
+
+      function setupDockerRollback(autoRemove: boolean, waitError?: Error, removalDelay = 0) {
+        const imageId = 'sha256:backup';
+        let name = '/nginx-safety';
+        let running = true;
+        let removed = false;
+        const original = {
+          inspect: vi.fn(async () => {
+            if (removed && removalDelay-- <= 0) {
+              throw Object.assign(new Error('No such container'), { statusCode: 404 });
+            }
+            return {
+              Id: 'c1',
+              Name: name,
+              Image: 'sha256:bad',
+              State: { Running: running },
+              Config: { Image: 'nginx:2.0.0', Labels: {} },
+              HostConfig: { AutoRemove: autoRemove },
+            };
+          }),
+          rename: vi.fn(async ({ name: next }: { name: string }) => {
+            name = `/${next}`;
+          }),
+          stop: vi.fn(async () => {
+            running = false;
+            removed = autoRemove;
+          }),
+          start: vi.fn(async () => {
+            running = true;
+          }),
+          wait: vi.fn(async () => {
+            if (waitError) throw waitError;
+            if (removed) throw Object.assign(new Error('No such container'), { statusCode: 404 });
+          }),
+        };
+        const candidate = {
+          id: 'backup-id',
+          inspect: vi.fn(async () => ({
+            Id: 'backup-id',
+            Image: imageId,
+            State: { Running: false },
+          })),
+          start: vi.fn().mockResolvedValue(undefined),
+          remove: vi.fn().mockResolvedValue(undefined),
+        };
+        const dockerApi = {
+          listContainers: async () => [],
+          getContainer: vi.fn((ref: string) => (ref === candidate.id ? candidate : original)),
+          createContainer: vi.fn().mockResolvedValue(candidate),
+        };
+        const action = new Docker();
+        action.type = 'docker';
+        action.name = 'default';
+        action.configuration = { autoremovetimeout: 1000 } as never;
+        vi.spyOn(action.runtimeConfigManager, 'getCloneRuntimeConfigOptions').mockResolvedValue({
+          targetImageId: imageId,
+        });
+        setup({
+          getWatcher: vi.fn(() => ({ dockerApi })),
+          getCurrentContainer: vi.fn((_api, { id }) => dockerApi.getContainer(id)),
+          inspectContainer: vi.fn((handle) => handle.inspect()),
+          stopAndRemoveContainer: action.stopAndRemoveContainer.bind(action),
+          recreateContainer: action.recreateContainer.bind(action),
+          rollbackNativeContainer: action.rollbackNativeContainer.bind(action),
+        });
+        return { original, candidate, dockerApi };
+      }
+
+      test.each([
+        ['Docker already auto-removed the running original', undefined, 0],
+        [
+          'a Docker proxy blocks POST wait and auto-removal is still in progress',
+          Object.assign(new Error('Container mutation is not enabled'), { statusCode: 403 }),
+          1,
+        ],
+      ])('returns 200 when %s', async (_case, waitError, removalDelay) => {
+        const { original, candidate, dockerApi } = setupDockerRollback(
+          true,
+          waitError,
+          removalDelay,
+        );
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(original.stop).toHaveBeenCalledOnce();
+        expect(original.wait).toHaveBeenCalledWith(
+          expect.objectContaining({ condition: 'removed' }),
+        );
+        expect(dockerApi.createContainer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            Image: 'sha256:backup',
+            HostConfig: expect.objectContaining({ AutoRemove: true }),
+          }),
+        );
+        expect(candidate.start).toHaveBeenCalledOnce();
+        expect(mockMarkOperationTerminal).toHaveBeenCalledWith('rollback-op-1', {
+          status: 'rolled-back',
+          phase: 'rolled-back',
+        });
+      });
+
+      test.each([
+        ['wait times out', new Error('wait timed out'), 0],
+        [
+          'a proxy blocks wait and repeated inspections still find the original',
+          Object.assign(new Error('Container mutation is not enabled'), { statusCode: 403 }),
+          Infinity,
+        ],
+      ])('reports a clear auto-remove error if %s', async (_case, waitError, removalDelay) => {
+        const { dockerApi } = setupDockerRollback(true, waitError, removalDelay);
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(502);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error: expect.stringContaining('auto-remove container nginx-safety'),
+          }),
+        );
+        expect(dockerApi.createContainer).not.toHaveBeenCalled();
+      });
+
+      test('reports the restored original when the backup exits immediately', async () => {
+        const { original, candidate } = setupDockerRollback(false);
+        mockUpdateOperation
+          .mockReturnValueOnce({ id: 'rollback-op-1' })
+          .mockReturnValueOnce({ id: 'rollback-op-1' });
+        const lookup = vi
+          .spyOn(updateOperationStore, 'getOperationById')
+          .mockReturnValue({ id: 'rollback-op-1' } as never);
+        try {
+          const res = await rollback();
+
+          expect(res.status).toHaveBeenCalledWith(409);
+          expect(res.json).toHaveBeenCalledWith(
+            expect.objectContaining({
+              error: expect.stringContaining('the previous container nginx-safety was restored'),
+            }),
+          );
+          expect(candidate.start).toHaveBeenCalledOnce();
+          expect(candidate.remove).toHaveBeenCalledOnce();
+          expect(await original.inspect()).toMatchObject({
+            Name: '/nginx-safety',
+            State: { Running: true },
+          });
+          expect(mockMarkOperationTerminal).toHaveBeenCalledExactlyOnceWith('rollback-op-1', {
+            status: 'failed',
+            phase: 'rollback-failed',
+            lastError:
+              'restored container nginx-safety is not running after the rollback; the previous container nginx-safety was restored',
+          });
+        } finally {
+          lookup.mockRestore();
+        }
+      });
+
+      test('reports deferred native rollback recovery without closing the operation', async () => {
+        setup({
+          rollbackNativeContainer: vi
+            .fn()
+            .mockRejectedValue(
+              new NativeRollbackRecoveryDeferredError(
+                'nginx-safety',
+                new Error('internal Docker error'),
+              ),
+            ),
+        });
+
+        const res = await rollback();
+
+        expect(res.status).toHaveBeenCalledWith(504);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            error:
+              'Docker did not confirm restoration of the previous container. Rollback recovery is pending.',
+            details: { reason: 'rollback-recovery-pending' },
+          }),
+        );
+        expect(mockMarkOperationTerminal).not.toHaveBeenCalled();
+      });
+
       test.each([
         [
           "isn't running",
@@ -1090,7 +1305,9 @@ describe('Backup Router', () => {
         const monitor = new AbortController();
         registerRollbackMonitor(container, monitor);
         const trigger = setup({
-          getWatcher: vi.fn(() => ({ dockerApi: { getContainer: () => ({ inspect }) } })),
+          getWatcher: vi.fn(() => ({
+            dockerApi: { listContainers: async () => [], getContainer: () => ({ inspect }) },
+          })),
           inspectContainer: vi
             .fn()
             .mockResolvedValue(joiningSpec({ HostConfig: { PidMode: 'container:db' } })),
@@ -1114,6 +1331,7 @@ describe('Backup Router', () => {
         const trigger = setup({
           getWatcher: vi.fn(() => ({
             dockerApi: {
+              listContainers: async () => [],
               getContainer: () => ({
                 inspect: async () => ({
                   Name: '/db',
@@ -1342,8 +1560,8 @@ describe('Backup Router', () => {
           undefined,
           `sha256:${'b'.repeat(64)}`,
         ],
-        ['the stored row, for an image id', `sha256:${'c'.repeat(64)}`, '2.0.0', 'sha256:bad'],
-        ['the stored row, for no reference', 'NOT A REFERENCE', '2.0.0', 'sha256:bad'],
+        ['an image ID', `sha256:${'c'.repeat(64)}`, undefined, undefined],
+        ['an unreadable reference', 'NOT A REFERENCE', undefined, undefined],
       ])(
         'names the undone version of a container the store has not seen by %s',
         async (_by, reference, fromVersion, targetDigest) => {
@@ -1362,11 +1580,15 @@ describe('Backup Router', () => {
           expect(recordAuditEvent).toHaveBeenCalledWith(
             expect.objectContaining({ action: 'rollback', fromVersion }),
           );
-          expect(mockUpdateContainer).toHaveBeenCalledWith(
-            expect.objectContaining({
-              updateRollback: expect.objectContaining({ targetDigest }),
-            }),
-          );
+          if (targetDigest === undefined) {
+            expect(mockUpdateContainer).not.toHaveBeenCalled();
+          } else {
+            expect(mockUpdateContainer).toHaveBeenCalledWith(
+              expect.objectContaining({
+                updateRollback: expect.objectContaining({ targetDigest }),
+              }),
+            );
+          }
         },
       );
 
@@ -1507,7 +1729,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         // The tag was retagged to a different image between backup and
         // rollback: pulling the bare mutable tag would deploy the wrong
         // thing, so only the digest-pinned reference is accepted here.
@@ -1532,7 +1754,7 @@ describe('Backup Router', () => {
       await handler(req, res);
 
       expect(mockTrigger.recreateContainer).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         mockContainerSpec,
         'library/nginx:1.24@sha256:beforeretag',
         container,
@@ -1566,7 +1788,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -1586,20 +1808,20 @@ describe('Backup Router', () => {
       await handler(req, res);
 
       expect(mockTrigger.bindPulledImageIdentity).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         'library/nginx:1.24',
         container,
         expect.anything(),
         { preferredDigest: null },
       );
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         {},
         'library/nginx:1.24@sha256:resolved',
         expect.anything(),
       );
       expect(mockTrigger.recreateContainer).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         mockContainerSpec,
         'library/nginx:1.24@sha256:resolved',
         container,
@@ -1633,7 +1855,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -1653,7 +1875,7 @@ describe('Backup Router', () => {
         expect.stringContaining('No digest recorded for the backup of library/nginx:1.24'),
       );
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         {},
         'library/nginx:1.24',
         expect.anything(),
@@ -1684,7 +1906,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -1707,7 +1929,7 @@ describe('Backup Router', () => {
         ),
       );
       expect(mockTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         {},
         'library/nginx:1.24',
         expect.anything(),
@@ -1738,7 +1960,7 @@ describe('Backup Router', () => {
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         bindPulledImageIdentity: vi
           .fn()
@@ -1787,6 +2009,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const dockerApi = {
+        listContainers: async () => [],
         getImage: vi.fn(() => ({
           inspect: vi.fn().mockResolvedValue({ Id: 'sha256:running' }),
         })),
@@ -1840,6 +2063,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const dockerApi = {
+        listContainers: async () => [],
         getImage: vi.fn(() => ({
           inspect: vi.fn().mockResolvedValue({ Id: 'sha256:running' }),
         })),
@@ -1901,6 +2125,7 @@ describe('Backup Router', () => {
       mockGetBackupsByName.mockReturnValue([latestBackup]);
 
       const dockerApi = {
+        listContainers: async () => [],
         getImage: vi.fn(() => ({
           inspect: vi.fn().mockResolvedValue({ Id: 'sha256:retained-old' }),
         })),
@@ -1966,7 +2191,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const composeTrigger = {
         type: 'dockercompose',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -1991,13 +2216,13 @@ describe('Backup Router', () => {
         backup: latestBackup,
       });
       expect(composeTrigger.pullImage).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         {},
         'library/nginx:1.24',
         expect.anything(),
       );
       expect(composeTrigger.recreateContainer).toHaveBeenCalledWith(
-        {},
+        expect.objectContaining({ listContainers: expect.any(Function) }),
         mockContainerSpec,
         'library/nginx:1.24',
         container,
@@ -2046,6 +2271,7 @@ describe('Backup Router', () => {
           rename: vi.fn().mockResolvedValue(undefined),
         };
         const dockerApi = {
+          listContainers: async () => [],
           getContainer: vi.fn(() => containerHandle),
           getImage: vi.fn(() => ({ inspect: vi.fn().mockResolvedValue({}) })),
           info: vi.fn().mockResolvedValue({}),
@@ -2070,9 +2296,10 @@ describe('Backup Router', () => {
           service: 'web',
         } as any);
         vi.spyOn(realCompose, 'mutateComposeFile').mockResolvedValue({} as any);
-        const createContainerSpy = vi
-          .spyOn(realCompose, 'createContainer')
-          .mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) } as any);
+        const createContainerSpy = vi.spyOn(realCompose, 'createContainer').mockResolvedValue({
+          start: vi.fn().mockResolvedValue(undefined),
+          inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
+        } as any);
 
         const composeTrigger = {
           type: 'dockercompose',
@@ -2151,7 +2378,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -2201,7 +2428,7 @@ describe('Backup Router', () => {
       mockGetBackup.mockReturnValue(selectedBackup);
       const trigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
@@ -2245,7 +2472,7 @@ describe('Backup Router', () => {
       const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
@@ -2294,7 +2521,7 @@ describe('Backup Router', () => {
       const getAuthPull = vi.fn().mockResolvedValue({ username: 'u', password: 'p' });
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
@@ -2344,7 +2571,7 @@ describe('Backup Router', () => {
       const getAuthPull = vi.fn().mockResolvedValue(credential);
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ State: { Running: true } }),
@@ -2387,7 +2614,7 @@ describe('Backup Router', () => {
 
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(undefined),
       };
@@ -2426,7 +2653,7 @@ describe('Backup Router', () => {
 
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockRejectedValue(new Error('Pull failed')),
       };
       mockGetState.mockReturnValue({
@@ -2464,7 +2691,7 @@ describe('Backup Router', () => {
 
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockRejectedValue('pull failed as string'),
       };
       mockGetState.mockReturnValue({
@@ -2511,7 +2738,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -2564,7 +2791,7 @@ describe('Backup Router', () => {
       const mockContainerSpec = { Id: 'c1', State: { Running: true } };
       const mockTrigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue(mockCurrentContainer),
         inspectContainer: vi.fn().mockResolvedValue(mockContainerSpec),
@@ -2619,6 +2846,7 @@ describe('Backup Router', () => {
         remove: vi.fn().mockResolvedValue(undefined),
       };
       const dockerApi = {
+        listContainers: async () => [],
         createContainer: vi.fn().mockResolvedValue(newContainerHandle),
       };
 
@@ -2677,7 +2905,7 @@ describe('Backup Router', () => {
       mockGetBackup.mockReturnValue(edgeBackup);
       const trigger = {
         type: 'docker',
-        getWatcher: vi.fn(() => ({ dockerApi: {} })),
+        getWatcher: vi.fn(() => ({ dockerApi: { listContainers: async () => [] } })),
         pullImage: vi.fn().mockResolvedValue(undefined),
         getCurrentContainer: vi.fn().mockResolvedValue({}),
         inspectContainer: vi.fn().mockResolvedValue({ Id: 'old-id', State: { Running: true } }),
@@ -2749,7 +2977,10 @@ describe('Backup Router', () => {
         createMockResponse(),
       );
 
-      expect(trigger.getCurrentContainer).toHaveBeenCalledWith({}, { id: 'nginx-edge' });
+      expect(trigger.getCurrentContainer).toHaveBeenCalledWith(
+        expect.objectContaining({ listContainers: expect.any(Function) }),
+        { id: 'nginx-edge' },
+      );
     });
 
     test('records the manual-rollback reason on the rollback operation', async () => {
@@ -2802,6 +3033,31 @@ describe('Backup Router', () => {
       );
     });
 
+    test('reserves the Docker host before pulling a backup through replacement', async () => {
+      const key = dockerHostKey(container.watcher);
+      const finishCleanup = tryAcquireDockerHostCleanup(key)!;
+      const checkHost = vi.fn(async () => {
+        expect(getDockerHostActivity(key)).toBe('update');
+        expect(tryAcquireDockerHostCleanup(key)).toBeUndefined();
+      });
+      const trigger = setup({ pullImage: checkHost, recreateContainer: checkHost });
+      const res = createMockResponse();
+      const rollback = getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        res,
+      );
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+      } finally {
+        finishCleanup();
+        await rollback;
+      }
+      expect(checkHost).toHaveBeenCalledTimes(2);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(getDockerHostActivity(key)).toBeUndefined();
+    });
+
     test('audits a failed rollback with the rollback action', async () => {
       setup({ pullImage: vi.fn().mockRejectedValue(new Error('Pull failed')) });
       await getHandler('post', '/:id/rollback')(
@@ -2830,14 +3086,19 @@ describe('manual rollback of the container that was inspected', () => {
   };
   const spec = (Id: string) => ({ Id, State: { Running: true } });
 
-  function setup({ holder = () => 'new-id', inspect, dockerApi = {} }: any = {}) {
+  function setup({
+    holder = () => 'new-id',
+    inspect,
+    dockerApi = { listContainers: async () => [] },
+  }: any = {}) {
     mockGetContainer.mockReturnValue(row);
     mockGetBackupsByName.mockReturnValue([
       { id: 'b1', containerName: 'nginx', imageName: 'library/nginx', imageTag: '1.24' },
     ]);
+    const resyncRecreatedContainer = vi.fn().mockResolvedValue(undefined);
     const trigger = {
       type: 'docker',
-      getWatcher: vi.fn(() => ({ dockerApi })),
+      getWatcher: vi.fn(() => ({ dockerApi, resyncRecreatedContainer })),
       pullImage: vi.fn().mockResolvedValue(undefined),
       // A handle goes on naming what it was asked for.
       getCurrentContainer: vi.fn(async (_api: unknown, { id }: { id: string }) => ({ ref: id })),
@@ -2888,6 +3149,9 @@ describe('manual rollback of the container that was inspected', () => {
     );
     expect(trigger.recreateContainer.mock.calls[0][3]).toStrictEqual({ ...row, id: 'new-id' });
     expect(trigger.recreateSharedNamespaceDependents.mock.calls[0][4].container).toBe(row);
+    expect(trigger.getWatcher.mock.results[0].value.resyncRecreatedContainer).toHaveBeenCalledWith(
+      row,
+    );
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ container: row }));
     expect(mockInsertOperation).toHaveBeenCalledWith(
       expect.objectContaining({ containerId: 'c1' }),
@@ -3016,7 +3280,7 @@ describe('manual rollback of the container that was inspected', () => {
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
-  test('names the undone version by the stored row for a short image id', async () => {
+  test('records no undone version for an unseen container created from a short image ID', async () => {
     setup({
       inspect: unseen({
         Config: { Image: 'abcdef123456' },
@@ -3032,13 +3296,12 @@ describe('manual rollback of the container that was inspected', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(recordAuditEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ fromVersion: '2.0.0' }),
+      expect.objectContaining({ fromVersion: undefined }),
     );
-    expect(mockUpdateContainer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        updateRollback: expect.objectContaining({ targetDigest: 'sha256:bad' }),
-      }),
+    expect(mockInsertOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ fromVersion: undefined }),
     );
+    expect(mockUpdateContainer).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -3185,10 +3448,12 @@ describe('manual rollback of the container that was inspected', () => {
         .mockRejectedValue(Object.assign(new Error('no such container'), { statusCode: 404 })),
     };
     const dockerApi = {
+      listContainers: async () => [],
       getContainer: vi.fn((ref: string) => (ref === 'c1' ? gone : handle)),
       getImage: vi.fn(() => ({ inspect: vi.fn().mockResolvedValue({}) })),
       info: vi.fn().mockResolvedValue({}),
     };
+    const resyncRecreatedContainer = vi.fn().mockResolvedValue(undefined);
     const realCompose = new Dockercompose();
     realCompose.log = {
       info: vi.fn(),
@@ -3208,14 +3473,15 @@ describe('manual rollback of the container that was inspected', () => {
       service: 'web',
     } as any);
     vi.spyOn(realCompose, 'mutateComposeFile').mockResolvedValue({} as any);
-    const createContainerSpy = vi
-      .spyOn(realCompose, 'createContainer')
-      .mockResolvedValue({ start: vi.fn().mockResolvedValue(undefined) } as any);
+    const createContainerSpy = vi.spyOn(realCompose, 'createContainer').mockResolvedValue({
+      start: vi.fn().mockResolvedValue(undefined),
+      inspect: vi.fn().mockResolvedValue({ State: { Running: true } }),
+    } as any);
     mockGetState.mockReturnValue({
       trigger: {
         'dockercompose.default': {
           type: 'dockercompose',
-          getWatcher: vi.fn(() => ({ dockerApi })),
+          getWatcher: vi.fn(() => ({ dockerApi, resyncRecreatedContainer })),
           pullImage: vi.fn().mockResolvedValue(undefined),
           getCurrentContainer: realCompose.getCurrentContainer.bind(realCompose),
           inspectContainer: realCompose.inspectContainer.bind(realCompose),
@@ -3235,6 +3501,7 @@ describe('manual rollback of the container that was inspected', () => {
     const res = await rollback();
 
     expect(res.status).toHaveBeenCalledWith(200);
+    expect(resyncRecreatedContainer).toHaveBeenCalledWith(row);
     expect(createContainerSpy).toHaveBeenCalledWith(
       dockerApi,
       expect.objectContaining({ Image: 'library/nginx:1.24' }),
@@ -3247,10 +3514,16 @@ describe('manual rollback of the container that was inspected', () => {
 describe('rollback through a dry-run update action', () => {
   const DRY_RUN_ERROR =
     "This container's update action is in dry-run mode, so it can't be rolled back. Turn off DRYRUN on the action to roll back.";
+  const composeLabels = {
+    'com.docker.compose.project': 'stack',
+    'com.docker.compose.project.config_files': '/opt/drydock/stack.yml',
+    'com.docker.compose.service': 'web',
+  };
   const container = {
     id: 'c1',
     name: 'nginx',
     watcher: 'local',
+    labels: composeLabels,
     image: { name: 'nginx', registry: { name: 'hub' }, tag: { value: '1.25' } },
     updateKind: { kind: 'tag', remoteValue: '1.25' },
   };
@@ -3264,12 +3537,13 @@ describe('rollback through a dry-run update action', () => {
   const currentContainerSpec = {
     Id: 'c1',
     Name: '/nginx',
-    Config: { Image: 'nginx:1.25', Env: [], Labels: {} },
+    Config: { Image: 'nginx:1.25', Env: [], Labels: composeLabels },
     HostConfig: { AutoRemove: false },
     NetworkSettings: { Networks: {} },
     State: { Running: true },
   };
   const dockerApi = {
+    listContainers: async () => [],
     getContainer: vi.fn(),
     getImage: vi.fn(),
     info: vi.fn(),
@@ -3296,6 +3570,9 @@ describe('rollback through a dry-run update action', () => {
       pullImage: vi.spyOn(action, 'pullImage').mockResolvedValue(),
       stopAndRemove: vi.spyOn(action, 'stopAndRemoveContainer').mockResolvedValue(undefined as any),
       recreate: vi.spyOn(action, 'recreateContainer').mockResolvedValue(undefined as any),
+      nativeRollback: vi
+        .spyOn(action, 'rollbackNativeContainer')
+        .mockResolvedValue('rollback-op-1'),
     };
   }
 
@@ -3337,6 +3614,7 @@ describe('rollback through a dry-run update action', () => {
       expect(preview.pullImage).not.toHaveBeenCalled();
       expect(preview.stopAndRemove).not.toHaveBeenCalled();
       expect(preview.recreate).not.toHaveBeenCalled();
+      expect(preview.nativeRollback).not.toHaveBeenCalled();
       expect(mockInsertOperation).not.toHaveBeenCalled();
       expect(mockUpdateContainer).not.toHaveBeenCalled();
       expect(recordAuditEvent).not.toHaveBeenCalled();
@@ -3351,7 +3629,7 @@ describe('rollback through a dry-run update action', () => {
     const res = await rollback(preview, live);
 
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(live.recreate).toHaveBeenCalledTimes(1);
+    expect(live.nativeRollback).toHaveBeenCalledTimes(1);
     expect(preview.pullImage).not.toHaveBeenCalled();
     expect(preview.recreate).not.toHaveBeenCalled();
   });
