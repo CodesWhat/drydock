@@ -233,7 +233,7 @@ function outcomeFromOperation(
     case 'rolled-back':
       return operation.status;
     case 'succeeded':
-      return operation.phase === 'staged' ? undefined : 'applied';
+      return operation.phase === 'staged' || operation.phase === 'dryrun' ? undefined : 'applied';
     default:
       return undefined;
   }

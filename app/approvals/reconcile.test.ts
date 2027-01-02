@@ -1089,6 +1089,7 @@ describe('an approved candidate whose update failed', () => {
     [{ status: 'rolled-back' }, 'rolled-back'],
     [{ status: 'succeeded' }, 'applied'],
     [{ status: 'succeeded', phase: 'staged' }, undefined],
+    [{ status: 'succeeded', phase: 'dryrun' }, undefined],
     [{ status: 'expired' }, undefined],
   ] as const)('keeps a decided row after a missed %j outcome', async (terminal, expected) => {
     await emitContainerReport({ container: createContainer(), changed: true });

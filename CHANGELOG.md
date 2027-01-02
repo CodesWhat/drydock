@@ -40,7 +40,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 - Switching SBOM formats no longer lets you download the previous document under the new format's filename.
 - After a controller restart, queued updates still respect failed dependencies. Drydock skips a dependent restart when all its prerequisites were only previewed or staged.
 - Auto-heal resumes pending checks after a controller restart with persistent storage. It keeps retry limits and cooldowns and retries a failed store read.
-- An approved update that fails during startup recovery returns to the queue when the same candidate is still eligible. Completed rollbacks keep their decision.
+- An approved update that fails during startup recovery returns to the queue when the same candidate is still eligible. Completed rollbacks keep their decision. A dry run no longer appears as an applied update after the next check.
 - Cleanup can continue with other resource types when one Docker inventory request fails. Slow threshold checks no longer pile up or block other hosts, and rollback checks scale better on large image inventories.
 - Updates and cleanup on the same watcher now coordinate so cleanup cannot remove an image between pull and replacement.
 - Drydock now removes temporary files after failed writes to Compose files, the KEV cache and Portwing audience pins. If cleanup also fails, Drydock reports the original error.
