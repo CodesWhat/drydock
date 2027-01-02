@@ -409,10 +409,10 @@ describe('containerPaths', () => {
     });
   });
 
-  test('SBOM path documents scanner configuration failures', () => {
+  test('SBOM path documents scanner and SBOM configuration failures', () => {
     const sbomPath = containerPaths['/api/v1/containers/{id}/sbom'];
     expect(sbomPath.get.responses[503]).toStrictEqual(
-      errorResponse('Security scanner is not configured'),
+      errorResponse('Security scanner is not configured or SBOM generation is disabled'),
     );
     expect(sbomPath.get.responses[403]).toBeDefined();
     expect(sbomPath.get.responses[429]).toBeDefined();
