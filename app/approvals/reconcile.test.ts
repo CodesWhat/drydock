@@ -22,6 +22,7 @@ import type { Container } from '../model/container.js';
 import * as approvalStore from '../store/approval.js';
 import type { Database } from '../store/db/driver.js';
 import * as groupPolicyStore from '../store/group-policy.js';
+import * as operationStore from '../store/update-operation.js';
 import { createMigratedMemoryDatabase } from '../test/sqlite-db.js';
 import * as reconcile from './reconcile.js';
 
@@ -109,6 +110,7 @@ let db: Database;
 beforeEach(() => {
   db = createMigratedMemoryDatabase();
   approvalStore.createCollections(db);
+  operationStore.createCollections(db);
   getStateMock.mockReturnValue({ trigger: createTrigger('none') });
   getConfiguredPublicUrlMock.mockReturnValue(undefined);
   getServerConfigurationMock.mockReturnValue({ feature: { containeractions: true } });
@@ -953,6 +955,18 @@ describe('operation outcomes', () => {
     expect(approvalStore.getApprovalById(id)?.outcome).toBe('rolled-back');
   });
 
+  test('uses the persisted failed status when recovery includes a diagnostic rollback reason', async () => {
+    const id = seedApprovedRow();
+    operationStore.insertOperation({ id: 'op-1', containerName: 'nginx' });
+    operationStore.markOperationTerminal('op-1', {
+      status: 'failed',
+      phase: 'recovery-failed',
+      rollbackReason: 'original_container_intact',
+    });
+
+    await vi.waitFor(() => expect(approvalStore.getApprovalById(id)?.outcome).toBe('failed'));
+  });
+
   test('stamps failed when the failure carries no rollback reason', async () => {
     const id = seedApprovedRow();
 
@@ -1030,6 +1044,80 @@ describe('an approved candidate whose update failed', () => {
 
     expect(allRows()).toHaveLength(1);
     expect(notified).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([undefined, 'rolled-back'] as const)(
+    'reopens an interrupted prepare failure with a missing or stale stored outcome (%s)',
+    async (outcome) => {
+      await emitContainerReport({ container: createContainer(), changed: true });
+      const [row] = allRows();
+      approvalStore.updateApproval(row.id, {
+        decision: 'approved',
+        operationId: 'op-recovery',
+        outcome,
+      });
+      operationStore.insertOperation({
+        id: 'op-recovery',
+        containerName: 'nginx',
+        status: 'in-progress',
+        phase: 'prepare',
+      });
+
+      reconcile.deregisterForTests();
+      operationStore.markOperationTerminal('op-recovery', {
+        status: 'failed',
+        phase: 'recovery-failed',
+        rollbackReason: 'original_container_intact',
+      });
+      expect(approvalStore.getApprovalById(row.id)?.outcome).toBe(outcome);
+      reconcile.init();
+      notified.mockClear();
+
+      await emitContainerReport({ container: createContainer(), changed: false });
+      await emitContainerReport({ container: createContainer(), changed: false });
+
+      expect(allRows()).toMatchObject([{ id: row.id, decision: 'pending' }]);
+      expect(allRows()[0].outcome).toBeUndefined();
+      expect(allRows()[0].operationId).toBeUndefined();
+      expect(notified).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ approvalId: row.id }),
+      );
+    },
+  );
+
+  test.each([
+    [{ status: 'rolled-back' }, 'rolled-back'],
+    [{ status: 'succeeded' }, 'applied'],
+    [{ status: 'succeeded', phase: 'staged' }, undefined],
+    [{ status: 'expired' }, undefined],
+  ] as const)('keeps a decided row after a missed %j outcome', async (terminal, expected) => {
+    await emitContainerReport({ container: createContainer(), changed: true });
+    const [row] = allRows();
+    approvalStore.updateApproval(row.id, { decision: 'approved', operationId: 'op-recovery' });
+    operationStore.insertOperation({ id: 'op-recovery', containerName: 'nginx' });
+    reconcile.deregisterForTests();
+    operationStore.markOperationTerminal('op-recovery', terminal);
+    reconcile.init();
+    notified.mockClear();
+
+    await emitContainerReport({ container: createContainer(), changed: false });
+
+    expect(allRows()).toMatchObject([{ id: row.id, decision: 'approved' }]);
+    expect(allRows()[0].outcome).toBe(expected);
+    expect(notified).not.toHaveBeenCalled();
+  });
+
+  test('keeps a reservation decided before dispatch attaches its operation id', async () => {
+    await emitContainerReport({ container: createContainer(), changed: true });
+    const [row] = allRows();
+    approvalStore.updateApproval(row.id, { decision: 'approved' });
+    notified.mockClear();
+
+    await emitContainerReport({ container: createContainer(), changed: false });
+
+    expect(allRows()).toMatchObject([{ id: row.id, decision: 'approved' }]);
+    expect(allRows()[0].outcome).toBeUndefined();
+    expect(notified).not.toHaveBeenCalled();
   });
 
   test('stays decided while a hard blocker holds the candidate, and returns when it lifts', async () => {
