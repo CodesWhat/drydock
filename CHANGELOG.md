@@ -28,6 +28,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Drydock now removes temporary files after failed writes to Compose files, the KEV cache and Portwing audience pins. If cleanup also fails, Drydock reports the original error.
 - Before updating the Grype database, Drydock checks for old partial downloads left by interrupted workers and local commands. It keeps the installed database and recent downloads ([#1969](https://github.com/CodesWhat/drydock/issues/1969)).
 - Opening Security or Containers details with SBOM generation off no longer starts Syft or Trivy or shows a failed SBOM request. Local scans skip staging images for disabled generators, and the UI hides SBOM controls when no scanner is configured. The API still serves cached documents with a configured scanner ([#2069](https://github.com/CodesWhat/drydock/issues/2069)).
 - Home Assistant removes the MQTT update entity and buttons when a watched container disappears. Drydock keeps them during an update and removes the old entries if a replacement changes watcher, Compose project or service ([#2066](https://github.com/CodesWhat/drydock/issues/2066)).

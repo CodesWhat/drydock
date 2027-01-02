@@ -14,6 +14,7 @@
  * table on purpose. A schema migration would make a Drydock 1.8 rollback
  * refuse to open the database; a file next to it is simply ignored by 1.8.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getStoreConfiguration } from '../configuration/index.js';
@@ -110,11 +111,20 @@ export class AudiencePinStore {
 
   private write(pins: Map<string, string>): void {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const temporaryPath = `${this.filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(Object.fromEntries(pins), null, 2)}\n`, {
-      mode: 0o600,
-    });
-    fs.renameSync(temporaryPath, this.filePath);
+    const temporaryPath = `${this.filePath}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporaryPath, `${JSON.stringify(Object.fromEntries(pins), null, 2)}\n`, {
+        mode: 0o600,
+      });
+      fs.renameSync(temporaryPath, this.filePath);
+    } catch (error: unknown) {
+      try {
+        fs.rmSync(temporaryPath, { force: true });
+      } catch {
+        // Preserve the original write error if the temporary file cannot be removed.
+      }
+      throw error;
+    }
   }
 }
 

@@ -368,10 +368,11 @@ describe('syncComposeFileTag', () => {
     expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('ENOENT'));
   });
 
-  test('should handle compose file write failure gracefully', async () => {
+  test('cleans up the staged file and reports the original write error', async () => {
     const logContainer = makeLog();
     vi.mocked(fs.readFile).mockResolvedValue(COMPOSE_CONTENT);
-    vi.mocked(fs.writeFile).mockRejectedValue(new Error('EACCES: permission denied'));
+    vi.mocked(fs.writeFile).mockRejectedValue(new Error('ENOSPC: device full'));
+    vi.mocked(fs.unlink).mockRejectedValue(new Error('cleanup failed'));
 
     const result = await syncComposeFileTag({
       labels: makeLabels(),
@@ -380,7 +381,12 @@ describe('syncComposeFileTag', () => {
     });
 
     expect(result).toBe(false);
-    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('EACCES'));
+    expect(fs.writeFile).toHaveBeenCalledTimes(1);
+    const [temporaryPath] = vi.mocked(fs.writeFile).mock.calls[0];
+    expect(temporaryPath).toEqual(expect.stringContaining('/.docker-compose.yml.tmp-'));
+    expect(fs.rename).not.toHaveBeenCalled();
+    expect(fs.unlink).toHaveBeenCalledExactlyOnceWith(temporaryPath);
+    expect(logContainer.warn).toHaveBeenCalledWith(expect.stringContaining('ENOSPC'));
   });
 
   test('should stringify non-Error compose sync failures', async () => {

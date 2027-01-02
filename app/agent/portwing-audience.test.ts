@@ -102,6 +102,49 @@ describe('AudiencePinStore', () => {
     expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
   });
 
+  test.each(['write', 'rename'])('cleans up a failed %s and keeps the existing pin', (step) => {
+    const store = new AudiencePinStore(filePath);
+    store.set('edge', AGENT_ID);
+    const error = new Error('write failed');
+    const write = fs.writeFileSync;
+    const failingOperation =
+      step === 'write'
+        ? vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((file, _data, options) => {
+            write(file, 'partial write', options);
+            throw error;
+          })
+        : vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+            throw error;
+          });
+
+    try {
+      expect(() => store.set('edge', 'replacement-id')).toThrow(error);
+    } finally {
+      failingOperation.mockRestore();
+    }
+
+    expect(store.get('edge')).toBe(AGENT_ID);
+    expect(fs.readdirSync(path.dirname(filePath))).toEqual([AUDIENCE_PIN_FILE]);
+  });
+
+  test('preserves the original error when cleanup also fails', () => {
+    const store = new AudiencePinStore(filePath);
+    const error = new Error('rename failed');
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw error;
+    });
+    const cleanup = vi.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
+      throw new Error('cleanup failed');
+    });
+
+    try {
+      expect(() => store.set('edge', AGENT_ID)).toThrow(error);
+    } finally {
+      cleanup.mockRestore();
+      rename.mockRestore();
+    }
+  });
+
   test('drops entries that are not valid agent IDs and non-object files', () => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, JSON.stringify({ good: AGENT_ID, bad: 'Not Valid' }));

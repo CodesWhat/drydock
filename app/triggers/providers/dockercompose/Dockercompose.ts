@@ -2259,8 +2259,13 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       composeDirectory,
       `.${composeFileName}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
-    await fs.writeFile(temporaryFilePath, data);
-    await copyComposeFileMetadata(filePath, temporaryFilePath, this.log);
+    try {
+      await fs.writeFile(temporaryFilePath, data);
+      await copyComposeFileMetadata(filePath, temporaryFilePath, this.log);
+    } catch (error: unknown) {
+      await this.cleanupComposeTemporaryFile(temporaryFilePath);
+      throw error;
+    }
     for (let attempt = 0; ; attempt++) {
       const renameError = await this.tryRenameComposeFile(temporaryFilePath, filePath);
       if (!renameError) {
