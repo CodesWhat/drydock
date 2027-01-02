@@ -1,9 +1,11 @@
 import * as event from '../../event/index.js';
 import * as notificationStore from '../../store/notification.js';
+import { enqueueOutboxEntry } from '../../store/notification-outbox.js';
 import Trigger, { getNotificationEvent } from './Trigger.js';
 
 vi.mock('../../log');
 vi.mock('../../event');
+vi.mock('../../store/notification-outbox.js', () => ({ enqueueOutboxEntry: vi.fn() }));
 vi.mock('../../registry/index.js', () => ({
   getState: () => ({ watcher: {}, trigger: {}, registry: {}, authentication: {}, agent: {} }),
 }));
@@ -195,9 +197,10 @@ describe('container resource notifications', () => {
     } as never,
   };
   beforeEach(() => {
+    vi.mocked(enqueueOutboxEntry).mockClear();
     vi.mocked(notificationStore.isTriggerEnabledForRule).mockReturnValue(true);
   });
-  test('sends current usage immediately, including recovery in batch mode', async () => {
+  test('queues both rendered transitions for individual delivery in batch mode', async () => {
     const trigger = createTrigger();
     const send = vi.spyOn(trigger, 'trigger').mockResolvedValue(undefined);
     await trigger.handleContainerResourceThreshold(sample);
@@ -208,8 +211,15 @@ describe('container resource notifications', () => {
       value: 45,
       forSeconds: 0,
     });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    const [[high], [low]] = send.mock.calls;
+    expect(send).not.toHaveBeenCalled();
+    expect(enqueueOutboxEntry).toHaveBeenCalledTimes(2);
+    const [high, low] = vi.mocked(enqueueOutboxEntry).mock.calls.map(([entry]) => {
+      expect(entry).toMatchObject({
+        eventName: 'container-resource-threshold',
+        containerId: 'web-1',
+      });
+      return entry.payload.container as typeof sample.container;
+    });
     expect(trigger.renderSimpleTitle(high)).toContain('web - High CPU usage');
     expect(trigger.renderSimpleBody(high)).toContain('95%, at or above 90% for 60 seconds.');
     expect(trigger.renderSimpleTitle(low)).toContain('Memory usage back to normal');
@@ -232,6 +242,7 @@ describe('container resource notifications', () => {
     trigger.type = 'command';
     await trigger.handleContainerResourceThreshold(sample);
     expect(send).not.toHaveBeenCalled();
+    expect(enqueueOutboxEntry).not.toHaveBeenCalled();
   });
   test('previews an alert and tolerates incomplete events', () => {
     expect(

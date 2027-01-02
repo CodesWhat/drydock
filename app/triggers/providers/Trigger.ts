@@ -600,7 +600,6 @@ const UNBATCHED_NOTIFICATION_KINDS = new Set<TriggerNotificationEvent['kind']>([
   'agent-disconnect',
   'agent-reconnect',
   'auth-abuse',
-  'container-resource-threshold',
   'gpu-threshold',
   'agent-version-mismatch',
 ]);
@@ -1959,6 +1958,18 @@ class Trigger<
         `Outside maintenance window, deferring ${ruleId} action until the window opens`,
       );
       return false;
+    }
+
+    // Put every transition in the outbox before calling the provider. A recovery
+    // must wait while that destination's earlier firing is in flight or backing off.
+    if (ruleId === 'container-resource-threshold') {
+      enqueueOutboxEntry({
+        eventName: ruleId,
+        payload: { container },
+        triggerId: this.getId(),
+        containerId: container.id,
+      });
+      return true;
     }
 
     const notificationEvent = getNotificationEvent(container);

@@ -28,6 +28,8 @@ labels:
 
 Each metric fires once per breach and sends one recovery. Drydock measures the hold from the time it receives each sample. Slow requests time out after 80% of the polling interval, with a minimum of 2.5 seconds and a maximum of 10 seconds. For containers with alert labels, Drydock checks the sample against the running container's start time in Docker. For alerts, samples from an earlier run or samples whose run cannot be verified count as missing readings. If Docker returns stats but the inspection fails, the dashboard can still calculate CPU usage from consecutive samples. Missing readings interrupt the hold time and do not clear an active alert. CPU needs two valid readings before it can alert. Stopping, restarting or replacing a container, changing its threshold or interval labels, or restarting Drydock resets that alert's state.
 
+Drydock queues each alert and recovery for delivery. The queue normally runs every five seconds. If a destination needs a retry, later transitions for that container and metric wait their turn at that destination. Other metrics and destinations can continue. Manually replaying a failed notification can resend an older transition.
+
 Alerts use the controller's [stats polling interval](/docs/configuration/server). Keep the HTTP API enabled for polling. No dashboard needs to be open. Alerts work with Docker watchers that give the controller access to container stats, including Portwing watchers using the controller's Docker transport. Traditional agents that proxy watch results do not provide those stats.
 
 ## Health check {#healthcheck}
