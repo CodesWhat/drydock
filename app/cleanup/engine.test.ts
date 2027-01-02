@@ -62,8 +62,16 @@ describe('executeCleanup', () => {
         errors: [],
       });
       expect(result.totalReclaimedBytes).toBe(67);
-      expect(mocks.listContainers).toHaveBeenCalledWith({ all: true, size: false });
-      expect(mocks.listImages).toHaveBeenCalledWith({ all: false, 'shared-size': true });
+      expect(mocks.listContainers).toHaveBeenCalledWith({
+        all: true,
+        size: false,
+        abortSignal: expect.any(AbortSignal),
+      });
+      expect(mocks.listImages).toHaveBeenCalledWith({
+        all: false,
+        'shared-size': true,
+        abortSignal: expect.any(AbortSignal),
+      });
     });
 
     test('the unused-image age filter does not apply to dangling images', async () => {
@@ -282,7 +290,11 @@ describe('executeCleanup', () => {
         'nameless',
       ]);
       expect(containerRemove).toHaveBeenCalledWith({ v: false });
-      expect(mocks.listContainers).toHaveBeenCalledWith({ all: true, size: true });
+      expect(mocks.listContainers).toHaveBeenCalledWith({
+        all: true,
+        size: true,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(result.types.stoppedContainers).toMatchObject({
         candidates: 4,
         removed: 4,
@@ -606,8 +618,104 @@ describe('executeCleanup', () => {
     });
   });
 
+  describe('inventory cancellation', () => {
+    const policy = makePolicy({
+      types: {
+        unusedImages: true,
+        stoppedContainers: true,
+        networks: true,
+        buildCache: true,
+      } as never,
+    });
+
+    test('gives every inventory request its own options with the same abort signal', async () => {
+      const signals: unknown[] = [];
+      // Dockerode's modem removes the signal from options before encoding the query.
+      const read = (data: unknown) =>
+        vi.fn(async (options: { abortSignal?: AbortSignal }) => {
+          signals.push(options.abortSignal);
+          delete options.abortSignal;
+          return data;
+        });
+      const { api } = makeApi({
+        listContainers: read([]),
+        listImages: read([]),
+        df: read({}),
+        listNetworks: read([]),
+      });
+      const { signal } = new AbortController();
+
+      await executeCleanup(makeHost(api), policy, { dryRun: true, signal });
+
+      expect(signals).toEqual([signal, signal, signal, signal]);
+    });
+
+    test('uses separate deadlines for each listing outside threshold estimates', async () => {
+      const { api, mocks } = makeApi();
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        await executeCleanup(makeHost(api), policy, { dryRun: false });
+        const signals = [mocks.listContainers, mocks.listImages, mocks.df, mocks.listNetworks].map(
+          (fn) => fn.mock.calls[0][0].abortSignal,
+        );
+        expect(new Set(signals).size).toBe(4);
+        expect(timeout).toHaveBeenCalledWith(60_000);
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
+    test('an already aborted estimate sends no requests', async () => {
+      const { api, mocks } = makeApi();
+      const controller = new AbortController();
+      const reason = new Error('estimate canceled');
+      controller.abort(reason);
+
+      await expect(
+        executeCleanup(makeHost(api), policy, { dryRun: true, signal: controller.signal }),
+      ).rejects.toBe(reason);
+      expect(mocks.listContainers).not.toHaveBeenCalled();
+      expect(mocks.listImages).not.toHaveBeenCalled();
+      expect(mocks.df).not.toHaveBeenCalled();
+      expect(mocks.listNetworks).not.toHaveBeenCalled();
+    });
+
+    test('aborting a pending read prevents later inventory work', async () => {
+      const controller = new AbortController();
+      const reason = new Error('estimate timed out');
+      const { api, mocks } = makeApi({
+        listContainers: vi.fn(async () => {
+          controller.abort(reason);
+          throw new Error('request aborted');
+        }),
+      });
+
+      await expect(
+        executeCleanup(makeHost(api), policy, { dryRun: true, signal: controller.signal }),
+      ).rejects.toBe(reason);
+      expect(mocks.listImages).not.toHaveBeenCalled();
+      expect(mocks.df).not.toHaveBeenCalled();
+      expect(mocks.listNetworks).not.toHaveBeenCalled();
+    });
+
+    test('aborting as a non-cancelable final read finishes discards the estimate', async () => {
+      const controller = new AbortController();
+      const reason = new Error('estimate timed out');
+      const { api } = makeApi({
+        listNetworks: vi.fn(async () => {
+          controller.abort(reason);
+          return [];
+        }),
+      });
+
+      await expect(
+        executeCleanup(makeHost(api), policy, { dryRun: true, signal: controller.signal }),
+      ).rejects.toBe(reason);
+    });
+  });
+
   describe('failures', () => {
-    test('a shared listing failure is recorded on every enabled type', async () => {
+    test('a container listing failure is recorded on dependent image and container types', async () => {
       const { api } = makeApi({ listContainers: vi.fn().mockRejectedValue(new Error('down')) });
       const result = await executeCleanup(
         makeHost(api),
@@ -617,6 +725,129 @@ describe('executeCleanup', () => {
       expect(result.types.unusedImages?.errors).toEqual(['down']);
       expect(result.types.stoppedContainers?.errors).toEqual(['down']);
       expect(result.totalReclaimedBytes).toBe(0);
+    });
+
+    test('a disk usage failure still allows stopped containers to be removed', async () => {
+      const { api, mocks, containerRemove } = makeApi({
+        listContainers: vi
+          .fn()
+          .mockResolvedValue([{ Id: 'stopped', State: 'exited', Names: ['/stopped'], SizeRw: 32 }]),
+        df: vi.fn().mockRejectedValue(new Error('disk usage unavailable')),
+      });
+
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({
+          types: { stoppedContainers: true, buildCache: true, volumes: true } as never,
+        }),
+        { dryRun: false, now: NOW },
+      );
+
+      expect(mocks.df).toHaveBeenCalledTimes(1);
+      expect(mocks.getContainer).toHaveBeenCalledExactlyOnceWith('stopped');
+      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({ v: false });
+      expect(mocks.pruneBuilder).not.toHaveBeenCalled();
+      expect(mocks.getVolume).not.toHaveBeenCalled();
+      expect(result.totalReclaimedBytes).toBe(32);
+      expect(result.types.stoppedContainers).toMatchObject({ removed: 1, errors: [] });
+      expect(result.types.buildCache?.errors).toEqual(['disk usage unavailable']);
+      expect(result.types.volumes?.errors).toEqual(['disk usage unavailable']);
+    });
+
+    test('an image listing failure still allows independent container and cache cleanup', async () => {
+      const { api, mocks, containerRemove } = makeApi({
+        listContainers: vi
+          .fn()
+          .mockResolvedValue([{ Id: 'stopped', State: 'exited', Names: ['/stopped'], SizeRw: 32 }]),
+        listImages: vi.fn().mockRejectedValue(new Error('images unavailable')),
+        df: vi.fn().mockResolvedValue({ BuildCache: [{ Size: 8 }] }),
+        pruneBuilder: vi.fn().mockResolvedValue({ SpaceReclaimed: 8 }),
+      });
+
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({
+          types: {
+            stoppedContainers: true,
+            buildCache: true,
+            unusedImages: true,
+            danglingImages: true,
+          } as never,
+        }),
+        { dryRun: false, now: NOW },
+      );
+
+      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({ v: false });
+      expect(mocks.pruneBuilder).toHaveBeenCalledExactlyOnceWith({ all: true });
+      expect(mocks.getImage).not.toHaveBeenCalled();
+      expect(result.totalReclaimedBytes).toBe(40);
+      expect(result.types.unusedImages?.errors).toEqual(['images unavailable']);
+      expect(result.types.danglingImages?.errors).toEqual(['images unavailable']);
+    });
+
+    test('a container listing failure does not suppress a network or build cache estimate', async () => {
+      const { api, mocks } = makeApi({
+        listContainers: vi.fn().mockRejectedValue(new Error('containers unavailable')),
+        df: vi.fn().mockResolvedValue({ BuildCache: [{ Size: 8 }] }),
+      });
+
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({
+          types: {
+            stoppedContainers: true,
+            buildCache: true,
+            unusedImages: true,
+            networks: true,
+          } as never,
+        }),
+        { dryRun: true, now: NOW },
+      );
+
+      expect(mocks.listImages).not.toHaveBeenCalled();
+      expect(mocks.listNetworks).toHaveBeenCalledOnce();
+      expect(result.totalReclaimedBytes).toBe(8);
+      expect(result.types.stoppedContainers?.errors).toEqual(['containers unavailable']);
+      expect(result.types.unusedImages?.errors).toEqual(['containers unavailable']);
+      expect(result.types.networks?.errors).toEqual([]);
+      expect(result.types.buildCache?.errors).toEqual([]);
+    });
+
+    test('takes network and disk usage snapshots before removing stopped containers', async () => {
+      const { api, mocks, containerRemove } = makeApi({
+        listContainers: vi.fn().mockResolvedValue([{ Id: 'stopped', State: 'exited' }]),
+      });
+
+      await executeCleanup(
+        makeHost(api),
+        makePolicy({
+          types: { stoppedContainers: true, buildCache: true, networks: true } as never,
+        }),
+        { dryRun: false, now: NOW },
+      );
+
+      expect(mocks.df).toHaveBeenCalledBefore(containerRemove);
+      expect(mocks.listNetworks).toHaveBeenCalledBefore(containerRemove);
+    });
+
+    test('a failed rollback lookup leaves images alone and preserves independent cleanup', async () => {
+      mockGetAllBackups.mockImplementationOnce(() => {
+        throw new Error('backup store unavailable');
+      });
+      const { api, mocks, containerRemove } = makeApi({
+        listContainers: vi.fn().mockResolvedValue([{ Id: 'stopped', State: 'exited' }]),
+        listImages: vi.fn().mockResolvedValue([image('unused')]),
+      });
+
+      const result = await executeCleanup(
+        makeHost(api),
+        makePolicy({ types: { stoppedContainers: true, unusedImages: true } as never }),
+        { dryRun: false, now: NOW },
+      );
+
+      expect(result.types.unusedImages?.errors).toEqual(['backup store unavailable']);
+      expect(mocks.getImage).not.toHaveBeenCalled();
+      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({ v: false });
     });
 
     test('a failing type does not stop the others', async () => {

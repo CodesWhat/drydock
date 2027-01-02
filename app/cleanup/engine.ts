@@ -1,4 +1,4 @@
-import type { ContainerInfo, ImageInfo } from 'dockerode';
+import type { ContainerInfo, ImageInfo, NetworkInspectInfo } from 'dockerode';
 import { getErrorMessage } from '../util/error.js';
 import {
   buildRollbackImageProtection,
@@ -8,7 +8,7 @@ import {
   isRecentRollbackContainer,
 } from './protection.js';
 import type { CleanupHost, CleanupPolicy, CleanupType, CleanupTypeResult } from './types.js';
-import { CLEANUP_TYPES } from './types.js';
+import { CLEANUP_INVENTORY_TIMEOUT_MS, CLEANUP_TYPES } from './types.js';
 
 const MAX_RECORDED_ERRORS = 10;
 const STOPPED_STATES = new Set(['exited', 'created', 'dead']);
@@ -117,9 +117,8 @@ function planStoppedContainers(context: PlanContext): TypePlan {
   return { items, skipped };
 }
 
-async function planNetworks(context: PlanContext): Promise<TypePlan> {
+function planNetworks(context: PlanContext, networks: NetworkInspectInfo[]): TypePlan {
   const { host, now } = context;
-  const networks = await host.api.listNetworks();
   const oldestAllowed = now - hoursToMs(NETWORK_GRACE_HOURS);
   const items: PlanItem[] = [];
   let skipped = 0;
@@ -258,7 +257,7 @@ async function executePlan(plan: TypePlan, dryRun: boolean): Promise<CleanupType
 export async function executeCleanup(
   host: CleanupHost,
   policy: CleanupPolicy,
-  options: { dryRun: boolean; now?: number },
+  options: { dryRun: boolean; now?: number; signal?: AbortSignal },
 ): Promise<CleanupExecution> {
   const now = options.now ?? Date.now();
   const enabled = CLEANUP_TYPES.filter((type) => policy.types[type]);
@@ -272,35 +271,74 @@ export async function executeCleanup(
     types[type] = result;
   };
 
-  let containers: ContainerInfo[] = [];
-  let images: ImageInfo[] = [];
-  let usage: Awaited<ReturnType<CleanupHost['api']['df']>> = {};
-  let sharedError: unknown;
-  try {
-    if (needsImages || policy.types.stoppedContainers) {
-      containers = await host.api.listContainers({
-        all: true,
-        size: policy.types.stoppedContainers,
-      });
+  const { signal } = options;
+  // An estimate shares one deadline. Each listing in a real run gets its
+  // own so a timeout only affects types that depend on that inventory.
+  const readOptions = () => ({
+    abortSignal: signal ?? AbortSignal.timeout(CLEANUP_INVENTORY_TIMEOUT_MS),
+  });
+  const readInventory = async <T>(
+    read: () => Promise<T>,
+    dependentTypes: CleanupType[],
+  ): Promise<T | undefined> => {
+    signal?.throwIfAborted();
+    try {
+      const result = await read();
+      signal?.throwIfAborted();
+      return result;
+    } catch (error: unknown) {
+      signal?.throwIfAborted();
+      for (const type of dependentTypes) {
+        if (policy.types[type]) {
+          failType(type, error);
+        }
+      }
+      return undefined;
     }
-    if (needsImages) {
-      images = await host.api.listImages({ all: false, 'shared-size': true });
-    }
-    if (needsUsage) {
-      usage = await host.api.df();
-    }
-  } catch (error: unknown) {
-    sharedError = error;
-  }
+  };
 
-  const context: PlanContext = { host, policy, now, containers, images };
+  // Take every required Docker inventory before removing anything. In particular,
+  // usage must still include references from stopped containers about to be removed.
+  const containers =
+    needsImages || policy.types.stoppedContainers
+      ? await readInventory(
+          () =>
+            host.api.listContainers({
+              all: true,
+              size: policy.types.stoppedContainers,
+              ...readOptions(),
+            }),
+          ['danglingImages', 'unusedImages', 'stoppedContainers'],
+        )
+      : [];
+  const images =
+    needsImages && containers
+      ? await readInventory(
+          () => host.api.listImages({ all: false, 'shared-size': true, ...readOptions() }),
+          ['danglingImages', 'unusedImages'],
+        )
+      : [];
+  const usage = needsUsage
+    ? await readInventory(() => host.api.df(readOptions()), ['buildCache', 'volumes'])
+    : {};
+  const networks = policy.types.networks
+    ? await readInventory(() => host.api.listNetworks(readOptions()), ['networks'])
+    : [];
+
+  signal?.throwIfAborted();
+  const context: PlanContext = {
+    host,
+    policy,
+    now,
+    containers: containers ?? [],
+    images: images ?? [],
+  };
   for (const type of enabled) {
-    if (sharedError !== undefined) {
-      failType(type, sharedError);
+    if (types[type]) {
       continue;
     }
     try {
-      const plan = await planFor(type, context, usage);
+      const plan = planFor(type, context, usage ?? {}, networks ?? []);
       types[type] = await executePlan(plan, options.dryRun);
     } catch (error: unknown) {
       failType(type, error);
@@ -314,11 +352,12 @@ export async function executeCleanup(
   return { types, totalReclaimedBytes };
 }
 
-async function planFor(
+function planFor(
   type: CleanupType,
   context: PlanContext,
   usage: Awaited<ReturnType<CleanupHost['api']['df']>>,
-): Promise<TypePlan> {
+  networks: NetworkInspectInfo[],
+): TypePlan {
   switch (type) {
     case 'danglingImages':
     case 'unusedImages':
@@ -326,7 +365,7 @@ async function planFor(
     case 'stoppedContainers':
       return planStoppedContainers(context);
     case 'networks':
-      return planNetworks(context);
+      return planNetworks(context, networks);
     case 'buildCache':
       return planBuildCache(context, usage);
     case 'volumes':

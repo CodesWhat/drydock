@@ -67,4 +67,33 @@ describe('cleanup protection', () => {
     expect(protection.isProtected({ RepoDigests: ['x/old@sha256:bbb'] } as never)).toBe(false);
     expect(protection.isProtected({} as never)).toBe(false);
   });
+
+  test('matches only full refs and separator-delimited suffixes', () => {
+    mockGetAllBackups.mockReturnValue([
+      {
+        imageName: 'team/nginx',
+        imageTag: '1.0',
+        imageDigest: 'sha256:aaa',
+        timestamp: new Date(NOW - HOUR).toISOString(),
+      },
+    ]);
+
+    const protection = buildRollbackImageProtection(168, NOW);
+    expect(protection.isProtected({ RepoTags: ['host:5000/cache/team/nginx:1.0'] } as never)).toBe(
+      true,
+    );
+    expect(
+      protection.isProtected({ RepoTags: ['host:5000/cache/other-team/nginx:1.0'] } as never),
+    ).toBe(false);
+    expect(protection.isProtected({ RepoTags: ['cache/team/nginx:1.0-debug'] } as never)).toBe(
+      false,
+    );
+    expect(
+      protection.isProtected({ RepoDigests: ['host:5000/cache/nginx@sha256:aaa'] } as never),
+    ).toBe(true);
+    expect(protection.isProtected({ RepoDigests: ['sha256:aaa'] } as never)).toBe(false);
+    expect(protection.isProtected({ RepoDigests: ['cache/nginx@sha256:aaaa'] } as never)).toBe(
+      false,
+    );
+  });
 });

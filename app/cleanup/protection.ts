@@ -39,6 +39,17 @@ export interface RollbackImageProtection {
   isProtected(image: ImageInfo): boolean;
 }
 
+function hasReferenceSuffix(reference: string, separator: string, values: Set<string>): boolean {
+  let boundary = reference.indexOf(separator);
+  while (boundary !== -1) {
+    if (values.has(reference.slice(boundary + 1))) {
+      return true;
+    }
+    boundary = reference.indexOf(separator, boundary + 1);
+  }
+  return false;
+}
+
 /**
  * Images that are the rollback backup of a recent Drydock update. The backup
  * store records them by `name:tag` and registry digest; a same-tag update
@@ -64,15 +75,13 @@ export function buildRollbackImageProtection(
 
   return {
     isProtected(image) {
-      const tagged = (image.RepoTags ?? []).some((tag) =>
-        [...refs].some((ref) => tag === ref || tag.endsWith(`/${ref}`)),
+      const tagged = (image.RepoTags ?? []).some(
+        (tag) => refs.has(tag) || hasReferenceSuffix(tag, '/', refs),
       );
       if (tagged) {
         return true;
       }
-      return (image.RepoDigests ?? []).some((entry) =>
-        [...digests].some((digest) => entry.endsWith(`@${digest}`)),
-      );
+      return (image.RepoDigests ?? []).some((entry) => hasReferenceSuffix(entry, '@', digests));
     },
   };
 }
