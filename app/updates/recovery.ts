@@ -11,6 +11,7 @@ import * as containerStore from '../store/container.js';
 import * as updateOperationStore from '../store/update-operation.js';
 import { getErrorMessage } from '../util/error.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
+import { dockerHostKey } from './docker-host-activity.js';
 import type {
   AcceptedContainerUpdateRequest,
   AcceptedUpdateDispatchGroup,
@@ -196,7 +197,10 @@ async function reconcileStartupOperation(
     },
     // A self-update can hold the lifecycle gate until the API is up to end
     // it, and the API only starts after this.
-    { skipLifecycleGate: true },
+    {
+      skipLifecycleGate: true,
+      dockerHostKeys: [dockerHostKey(container.watcher, container.agent)],
+    },
   );
   // A deferred attempt leaves the row open. A retired connection leaves it to the next one.
   if (outcome === 'deferred' || !isCurrent()) {
@@ -319,47 +323,61 @@ function withApprovedDigest(container: Container, persisted: Container | undefin
   };
 }
 
-/**
- * The first expired, failed or rolled-back operation in the same batch for any container
- * the given container transitively depends on.
- */
-function findLostUpstreamOperation(
-  containerId: string,
-  batchId: string | undefined,
-  edges: ReturnType<typeof buildDependencyGraph>['edges'],
-  containersById: ReadonlyMap<string, Container>,
-): { containerId: string; operation: { id: string; status: string } } | undefined {
-  if (!batchId) {
-    return undefined;
-  }
-  const blocksBatch = (operation: RecoveryOperation) =>
+function findCompletedUpstreamOperation(
+  container: Container,
+  batchId: string,
+): RecoveryOperation | undefined {
+  const isCompletedBatchMember = (operation: RecoveryOperation) =>
     operation.batchId === batchId &&
-    (operation.status === 'expired' ||
+    (operation.status === 'succeeded' ||
+      operation.status === 'expired' ||
       operation.status === 'failed' ||
       operation.status === 'rolled-back');
+  const byId = updateOperationStore
+    .getOperationsByContainerId(container.id)
+    .find(isCompletedBatchMember);
+  if (byId) {
+    return byId;
+  }
+  // A Compose rollback can restore the workload under a third ID.
+  // Its name distinguishes replicas of the same service.
+  const identity = container.identityKey ?? deriveContainerIdentityKey(container);
+  return updateOperationStore
+    .getOperationsByContainerIdentity(identity)
+    .find(
+      (operation) =>
+        operation.containerName === container.name && isCompletedBatchMember(operation),
+    );
+}
+
+/** The first unsuccessful update in this batch that the container transitively depends on. */
+function findLostUpstreamOperation(
+  containerId: string,
+  upstreamsByContainer: ReadonlyMap<string, string[]>,
+  getCompletedOperation: (id: string) => RecoveryOperation | undefined,
+): { containerId: string; operation: RecoveryOperation } | undefined {
   const seen = new Set<string>([containerId]);
   const queue = [containerId];
-  while (queue.length > 0) {
-    const current = queue.shift() as string;
-    for (const edge of edges) {
-      if (edge.from !== current || seen.has(edge.to)) {
+  for (let index = 0; index < queue.length; index += 1) {
+    for (const upstreamId of upstreamsByContainer.get(queue[index]) ?? []) {
+      if (seen.has(upstreamId)) {
         continue;
       }
-      seen.add(edge.to);
-      queue.push(edge.to);
-      let lost = updateOperationStore.getOperationsByContainerId(edge.to).find(blocksBatch);
-      if (!lost) {
-        // The graph and the map come from the same inventory. A Compose rollback can restore
-        // the workload under a third ID. Its name distinguishes replicas of the same service.
-        const upstream = containersById.get(edge.to) as Container;
-        const identity = upstream.identityKey ?? deriveContainerIdentityKey(upstream);
-        lost = updateOperationStore
-          .getOperationsByContainerIdentity(identity)
-          .find((operation) => operation.containerName === upstream.name && blocksBatch(operation));
+      seen.add(upstreamId);
+      queue.push(upstreamId);
+      const operation = getCompletedOperation(upstreamId);
+      if (!operation || operation.status === 'succeeded') {
+        continue;
       }
-      if (lost) {
-        return { containerId: edge.to, operation: lost };
+      // The live dispatcher bypasses a queued operator cancellation without blocking dependents.
+      if (
+        operation.status === 'failed' &&
+        operation.cancelRequested &&
+        operation.lastError === 'Cancelled by operator'
+      ) {
+        continue;
       }
+      return { containerId: upstreamId, operation };
     }
   }
   return undefined;
@@ -473,19 +491,40 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
       pending.push({ operationId: operation.id, agentName, container });
       pendingByBatch.set(operation.batchId, pending);
     }
+  }
+
+  const completedByBatch = new Map<string, Map<string, RecoveryOperation | undefined>>();
+  if (accepted.length > 0) {
     // Terminal upstream operations have no dispatch entry or waiter after restart.
-    // Use their persisted outcomes to skip dependents of unsuccessful updates.
-    const { edges } = buildDependencyGraph(liveContainers, {
-      crossHostOrdering: true,
-    });
+    // Use their outcomes to skip failed chains and to preserve dry-run and staged phases.
+    const { edges } = buildDependencyGraph(liveContainers, { crossHostOrdering });
     const containersById = new Map(liveContainers.map((container) => [container.id, container]));
+    const upstreamsByContainer = new Map<string, string[]>();
+    for (const { from, to } of edges) {
+      const upstreams = upstreamsByContainer.get(from) ?? [];
+      upstreams.push(to);
+      upstreamsByContainer.set(from, upstreams);
+    }
     for (let index = accepted.length - 1; index >= 0; index -= 1) {
       const { request, batchId } = accepted[index];
+      if (!batchId) {
+        continue;
+      }
+      const completed =
+        completedByBatch.get(batchId) ?? new Map<string, RecoveryOperation | undefined>();
+      completedByBatch.set(batchId, completed);
       const blocking = findLostUpstreamOperation(
         request.container.id,
-        batchId,
-        edges,
-        containersById,
+        upstreamsByContainer,
+        (id) => {
+          if (!completed.has(id)) {
+            completed.set(
+              id,
+              findCompletedUpstreamOperation(containersById.get(id) as Container, batchId),
+            );
+          }
+          return completed.get(id);
+        },
       );
       if (!blocking) {
         continue;
@@ -523,15 +562,25 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     dispatchAcceptedGroups(
       Array.from(grouped, ([batchId, requests]) => {
         const pendingAgentUpdates = pendingByBatch.get(batchId);
+        const completedUpstreamUpdates = new Map<string, RecoveryOperation>();
+        for (const [id, operation] of completedByBatch.get(batchId) ?? []) {
+          if (operation) {
+            completedUpstreamUpdates.set(id, operation);
+          }
+        }
+        const group = {
+          accepted: requests,
+          ...(completedUpstreamUpdates.size > 0 ? { completedUpstreamUpdates } : {}),
+        };
         if (!pendingAgentUpdates) {
-          return { accepted: requests, dependencyContext: liveContainers };
+          return { ...group, dependencyContext: liveContainers };
         }
         const contextById = new Map(liveContainers.map((container) => [container.id, container]));
         for (const { container } of pendingAgentUpdates) {
           contextById.set(container.id, container);
         }
         return {
-          accepted: requests,
+          ...group,
           dependencyContext: [...contextById.values()],
           pendingAgentUpdates,
         };

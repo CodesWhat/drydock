@@ -1480,7 +1480,7 @@ describe('queued recovery with cross-host upstreams lost to a restart (COMM-219 
     expect(mockGetContainers).not.toHaveBeenCalled();
   });
 
-  test('flag off: an expired upstream does not change recovery', () => {
+  test('flag off: a qualified remote upstream does not change recovery', () => {
     delete configuration.ddEnvVars[flag];
     mockListActiveOperations.mockReturnValue([queued('op-api', 'c-api')]);
     mockGetOperationsByContainerId.mockReturnValue([

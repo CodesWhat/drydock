@@ -32,6 +32,7 @@ import {
   isLocalBuildContainer,
   LOCAL_BUILD_UPDATE_REFUSAL_MESSAGE,
 } from '../model/container.js';
+import type { ContainerUpdateOperationPhase } from '../model/container-update-operation.js';
 import {
   groupTriggerExcludedMessage,
   groupUpdateModeRejectionMessage,
@@ -104,12 +105,16 @@ export interface AcceptedUpdateDispatchOptions {
   concurrency?: number;
   dependencyContext?: Container[];
   pendingAgentUpdates?: PendingAgentUpdate[];
+  completedUpstreamUpdates?: CompletedUpstreamUpdates;
 }
+
+type CompletedUpstreamUpdates = ReadonlyMap<string, { phase: ContainerUpdateOperationPhase }>;
 
 export interface AcceptedUpdateDispatchGroup {
   accepted: AcceptedContainerUpdateRequest[];
   dependencyContext: Container[];
   pendingAgentUpdates?: PendingAgentUpdate[];
+  completedUpstreamUpdates?: CompletedUpstreamUpdates;
 }
 
 export interface RejectedContainerUpdateRequest {
@@ -914,10 +919,18 @@ export async function runAcceptedContainerUpdates(
       unreplaced.set(containerId, operation.phase);
     }
   };
+  const completedUpstreamUpdates = options.completedUpstreamUpdates;
+  for (const [id, operation] of completedUpstreamUpdates ?? []) {
+    recordUnreplaced(id, operation);
+  }
   // The phase to close a restart-only entry in, when none of its upstreams here changed.
   const getUnreplacedUpstreamPhase = (containerId: string) => {
     const upstreamIds = edges
-      .filter((edge) => edge.from === containerId && entryById.has(edge.to))
+      .filter(
+        (edge) =>
+          edge.from === containerId &&
+          (entryById.has(edge.to) || completedUpstreamUpdates?.has(edge.to)),
+      )
       .map((edge) => edge.to);
     return upstreamIds.every((id) => unreplaced.has(id))
       ? unreplaced.get(upstreamIds[0])
@@ -1129,6 +1142,7 @@ export function dispatchAcceptedGroups(
           ...options,
           dependencyContext: group.dependencyContext,
           pendingAgentUpdates: group.pendingAgentUpdates,
+          completedUpstreamUpdates: group.completedUpstreamUpdates,
         });
       } catch (error: unknown) {
         log.warn(
