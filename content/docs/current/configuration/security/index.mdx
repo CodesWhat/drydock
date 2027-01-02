@@ -110,6 +110,15 @@ volumes:
 
 The Security toolbar shows each worker's digest and version and offers touch-friendly **Pull** and **Warm** actions. The equivalent API is `POST /api/v1/server/security/assets/{provider}/{operation}`, with `provider=trivy|grype|syft|cosign` and `operation=pull|warm`. Pull/warm start, success, and failure are written to the audit log.
 
+### Interrupted Grype downloads
+
+Grype unpacks each database update in its cache. A timeout or process kill can leave several gigabytes in a directory named `grype-db-download` followed by digits. Before a database update, Drydock checks these directories for abandoned downloads. It keeps the installed database and skips recent files. The default age threshold is 15 minutes. For a longer worker timeout, Drydock waits until the files are older than that timeout plus five minutes.
+
+- **Workers** use the Grype cache volume on the scanner engine (by default `drydock-scanner-cache-grype`). A short-lived, network-disabled Alpine helper mounts only this cache. The engine needs the pinned image `alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf` locally or access to pull it. If the helper fails, Drydock logs a warning and still tries the update.
+- **Local commands** use `GRYPE_DB_CACHE_DIR` or the platform default. If a Grype configuration file controls the cache location, set `GRYPE_DB_CACHE_DIR` explicitly so Drydock can identify it. Drydock skips automatic warm-up and cleanup when you manage updates yourself with `GRYPE_DB_AUTO_UPDATE=false`.
+
+Cleanup runs before an update, so it may take another retry to remove a recent partial download. If the host is short on disk space, pause scans and check the cache before retrying. Keep a separate cache for each independently managed scanner.
+
 ## Locally built images
 
 A registry scan needs a registry copy of the image. An image you built on the Docker host (or loaded with `docker load`) and never pushed has none, so Drydock scans it from the Docker engine that runs the container: it exports the image with `docker save` to a private temporary directory, points Grype, Syft and Trivy at that archive (`docker-archive:` for Grype and Syft, `--input` for Trivy) and deletes it when the scan ends. One scan click exports the image once, and the vulnerability scan (every scanner) and the SBOM read the same archive. A bulk scan exports and scans a local image once per watcher and image ID and shares the result with every container running it. Registry credentials are not used, and the scan result is cached by image ID, so containers sharing one local image share one scan. Signature verification is skipped for a local image, since there is no registry copy to verify.
@@ -528,10 +537,12 @@ Vulnerability data is also available programmatically:
 
 ## SBOM download
 
-SBOM documents can be downloaded from the Security detail panel or via the API:
+The Security and Containers views request SBOMs only after the server confirms that generation is enabled. With generation off, vulnerability reports remain available and the UI hides SBOM controls.
 
-- **UI:** Open the Security detail panel → click **Download SBOM** (works regardless of whether the SBOM viewer toggle is active)
+- **UI:** Open the Security detail panel and click **Download** in the SBOM section.
 - **API:** `GET /api/v1/containers/:id/sbom?format={format}` where `format` is `spdx-json` or `cyclonedx-json`
+
+With a configured scanner, the API can return a cached document in the requested format even when generation is off. On a cache miss, an authorized generation request returns `503 SBOM generation is disabled` without starting a generator or saving an error.
 
 <Callout type="info">When the security scanner is disabled or misconfigured, `GET /api/v1/containers/:id/sbom` returns `503 Service Unavailable` with the message `"Security scanner is not configured"`. This distinguishes "feature intentionally off" from a real server error.</Callout>
 
