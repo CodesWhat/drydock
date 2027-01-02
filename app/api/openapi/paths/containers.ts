@@ -773,7 +773,7 @@ export const containerPaths = {
         429: errorResponse(
           'Another scan or SBOM generation held the on-demand slot for the whole wait (up to 2 minutes). The request queues for the slot first.',
         ),
-        503: errorResponse('Security scanner is not configured'),
+        503: errorResponse('Security scanner is not configured or SBOM generation is disabled'),
         500: errorResponse('SBOM generation failed'),
       },
     },
