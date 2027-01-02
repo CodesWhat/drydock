@@ -38,7 +38,7 @@ function makeSummary(overrides: Partial<ImageSummaryWithVulns> = {}): ImageSumma
 
 function setup() {
   const containerIdsByImage = ref<Record<string, string[]>>({ 'ghcr.io/acme/web': ['c1'] });
-  return useSbomDetail({ containerIdsByImage });
+  return useSbomDetail({ sbomEnabled: ref(true), containerIdsByImage });
 }
 
 const urlDescriptors = {

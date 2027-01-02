@@ -84,6 +84,7 @@ vi.mock('@/components/containers/containersViewTemplateContext', () => ({
     severityStyle: () => ({ bg: 'var(--dd-bg-inset)', text: 'var(--dd-text)' }),
     normalizeSeverity: (severity: string) => severity,
     getVulnerabilityPackage: () => 'pkg',
+    sbomEnabled: emptyRef(true),
     selectedSbomFormat: emptyRef('spdx-json'),
     loadDetailSbom: noopFn,
     detailSbomError: emptyRef<string | null>(null),

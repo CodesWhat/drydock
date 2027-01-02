@@ -1265,7 +1265,31 @@ describe('SecurityView', () => {
       );
     });
 
+    it('keeps SBOM hidden while runtime is loading and after it reports disabled', async () => {
+      mockContainers([makeContainer({ id: 'container-1', displayName: 'nginx' })]);
+      const runtime = Promise.withResolvers<ReturnType<typeof readyRuntimeStatus>>();
+      mockGetSecurityRuntime.mockReturnValueOnce(runtime.promise);
+      const w = factory();
+      await flushPromises();
+
+      const vm = w.vm as any;
+      vm.openDetail(vm.filteredSummaries[0]);
+      await nextTick();
+      expect(w.text()).toContain('Download report');
+      expect(w.find('option[value="spdx-json"]').exists()).toBe(false);
+      expect(mockGetContainerSbom).not.toHaveBeenCalled();
+
+      runtime.resolve(readyRuntimeStatus());
+      await flushPromises();
+      expect(w.find('option[value="spdx-json"]').exists()).toBe(false);
+      expect(mockGetContainerSbom).not.toHaveBeenCalled();
+    });
+
     it('loads sbom and shows view/download controls for the selected image', async () => {
+      mockGetSecurityRuntime.mockResolvedValue({
+        ...readyRuntimeStatus(),
+        sbom: { enabled: true, formats: ['spdx-json'] },
+      });
       mockContainers([makeContainer({ id: 'container-1', displayName: 'nginx' })]);
       mockGetContainerSbom.mockResolvedValue({
         format: 'spdx-json',

@@ -11,6 +11,7 @@ import { normalizeSeverity } from '../../utils/security';
 type RuntimeOrigin = 'explicit' | 'inherited' | 'unknown';
 
 interface UseContainerSecurityInput {
+  sbomEnabled: Readonly<Ref<boolean>>;
   selectedContainerId: Readonly<Ref<string | undefined>>;
   selectedContainerMeta: Readonly<Ref<Record<string, unknown> | undefined>>;
 }
@@ -433,11 +434,6 @@ function resetSbomState(state: DetailSecurityState) {
   state.detailSbomError.value = null;
 }
 
-function resetSecurityDataState(state: DetailSecurityState) {
-  resetVulnerabilityState(state);
-  resetSbomState(state);
-}
-
 function createDetailSecurityActions(
   input: UseContainerSecurityInput,
   selectedSbomFormat: Readonly<Ref<'spdx-json' | 'cyclonedx-json'>>,
@@ -479,7 +475,7 @@ function createDetailSecurityActions(
   async function loadDetailSbom() {
     const seq = ++state.sbomSeq;
     const containerId = input.selectedContainerId.value;
-    if (!containerId) {
+    if (!containerId || !input.sbomEnabled.value) {
       resetSbomState(state);
       return;
     }
@@ -516,6 +512,7 @@ function createDetailSecurityActions(
   return {
     loadDetailSbom,
     loadDetailSecurityData,
+    loadDetailVulnerabilities,
   };
 }
 
@@ -525,29 +522,27 @@ function setupDetailSecurityWatchers(
   state: DetailSecurityState,
   actions: {
     loadDetailSbom: () => Promise<void>;
-    loadDetailSecurityData: () => Promise<void>;
+    loadDetailVulnerabilities: () => Promise<void>;
   },
 ) {
   watch(
     () => input.selectedContainerId.value,
     (containerId) => {
       if (!containerId) {
-        resetSecurityDataState(state);
+        resetVulnerabilityState(state);
         return;
       }
-      void actions.loadDetailSecurityData();
+      void actions.loadDetailVulnerabilities();
     },
     { immediate: true },
   );
 
   watch(
-    () => selectedSbomFormat.value,
+    [input.selectedContainerId, selectedSbomFormat, input.sbomEnabled],
     () => {
-      if (!input.selectedContainerId.value) {
-        return;
-      }
       void actions.loadDetailSbom();
     },
+    { immediate: true },
   );
 }
 
@@ -631,16 +626,8 @@ export function useContainerSecurity(input: UseContainerSecurityInput) {
   const sbomGeneratedAt = createSbomGeneratedAt(detailSbomResult);
   const sbomComponentCount = createSbomComponentCount(sbomDocument);
 
-  const { loadDetailSbom, loadDetailSecurityData } = createDetailSecurityActions(
-    input,
-    selectedSbomFormat,
-    detailSecurityState,
-    t,
-  );
-  setupDetailSecurityWatchers(input, selectedSbomFormat, detailSecurityState, {
-    loadDetailSbom,
-    loadDetailSecurityData,
-  });
+  const actions = createDetailSecurityActions(input, selectedSbomFormat, detailSecurityState, t);
+  setupDetailSecurityWatchers(input, selectedSbomFormat, detailSecurityState, actions);
 
   return {
     detailSbomError,
@@ -649,13 +636,14 @@ export function useContainerSecurity(input: UseContainerSecurityInput) {
     detailVulnerabilityLoading,
     getVulnerabilityPackage: localizedGetVulnerabilityPackage,
     lifecycleHookTemplateVariables,
-    loadDetailSbom,
-    loadDetailSecurityData,
+    loadDetailSbom: actions.loadDetailSbom,
+    loadDetailSecurityData: actions.loadDetailSecurityData,
     normalizeSeverity,
     runtimeOriginLabel,
     runtimeOriginStyle,
     sbomComponentCount,
     sbomDocument,
+    sbomEnabled: input.sbomEnabled,
     sbomGeneratedAt,
     selectedAutoRollbackConfig,
     selectedImageMetadata,

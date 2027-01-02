@@ -1,3 +1,4 @@
+import { flushPromises } from '@vue/test-utils';
 import { ref } from 'vue';
 
 const mockGetContainerSbom = vi.fn();
@@ -60,6 +61,64 @@ describe('useSbomDetail', () => {
     vi.clearAllMocks();
   });
 
+  it('waits for enablement and discards a pending result when disabled again', async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const sbomEnabled = ref(false);
+    const state = useSbomDetail({
+      sbomEnabled,
+      containerIdsByImage: ref({ nginx: ['container-1'] }),
+    });
+    mockGetContainerSbom.mockReturnValueOnce(pending.promise);
+
+    state.openDetail(makeSummary());
+    await state.loadDetailSbom();
+    state.downloadDetailSbom();
+    expect(mockGetContainerSbom).not.toHaveBeenCalled();
+
+    sbomEnabled.value = true;
+    expect(mockGetContainerSbom).toHaveBeenCalledExactlyOnceWith('container-1', 'spdx-json');
+    expect(state.detailSbomLoading.value).toBe(true);
+
+    sbomEnabled.value = false;
+    pending.resolve({ document: { packages: [{}] } });
+    await flushPromises();
+    expect(state.detailSbomDocument.value).toBeUndefined();
+    expect(state.detailSbomLoading.value).toBe(false);
+    expect(state.detailSbomError.value).toBeNull();
+    expect(state.detailOpen.value).toBe(true);
+  });
+
+  it('ignores a superseded format error and late success after closing', async () => {
+    const first = Promise.withResolvers<unknown>();
+    const second = Promise.withResolvers<unknown>();
+    const state = useSbomDetail({
+      sbomEnabled: ref(true),
+      containerIdsByImage: ref({ nginx: ['container-1'] }),
+    });
+    mockGetContainerSbom.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    state.openDetail(makeSummary());
+    state.selectedSbomFormat.value = 'cyclonedx-json';
+    const refresh = state.loadDetailSbom();
+    first.reject(new Error('old format'));
+    await flushPromises();
+    expect(state.detailSbomError.value).toBeNull();
+    expect(state.detailSbomLoading.value).toBe(true);
+
+    state.handleDetailOpenChange(false);
+    second.resolve({ document: { components: [{}] } });
+    await refresh;
+    expect(state.detailSbomDocument.value).toBeUndefined();
+    expect(state.detailSbomLoading.value).toBe(false);
+  });
+
+  it('does not request an SBOM when runtime becomes enabled with no image detail open', () => {
+    const sbomEnabled = ref(false);
+    useSbomDetail({ sbomEnabled, containerIdsByImage: ref({ nginx: ['container-1'] }) });
+    sbomEnabled.value = true;
+    expect(mockGetContainerSbom).not.toHaveBeenCalled();
+  });
+
   it('propagates the real SBOM API timestamp and opaque document without asserting a schema', async () => {
     const { getContainerSbom } =
       await vi.importActual<typeof import('@/services/container')>('@/services/container');
@@ -81,7 +140,10 @@ describe('useSbomDetail', () => {
       globalThis.fetch = previousFetch;
     });
     mockGetContainerSbom.mockImplementationOnce(getContainerSbom);
-    const state = useSbomDetail({ containerIdsByImage: ref({ nginx: ['container-1'] }) });
+    const state = useSbomDetail({
+      sbomEnabled: ref(true),
+      containerIdsByImage: ref({ nginx: ['container-1'] }),
+    });
     state.selectedSbomFormat.value = 'cyclonedx-json';
     state.openDetail(makeSummary());
     await vi.waitFor(() => expect(state.detailSbomLoading.value).toBe(false));
@@ -108,6 +170,7 @@ describe('useSbomDetail', () => {
     });
 
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -131,6 +194,7 @@ describe('useSbomDetail', () => {
     });
 
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -154,6 +218,7 @@ describe('useSbomDetail', () => {
     });
 
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -169,6 +234,7 @@ describe('useSbomDetail', () => {
 
   it('sets a helpful error when no container id can be resolved', async () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({}),
     });
 
@@ -184,6 +250,7 @@ describe('useSbomDetail', () => {
 
   it('sets a helpful error when no image is selected and sbom is requested directly', async () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -198,6 +265,7 @@ describe('useSbomDetail', () => {
 
   it('sorts selected image vulnerabilities by severity by default', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
     state.selectedImage.value = makeSummary();
@@ -207,6 +275,7 @@ describe('useSbomDetail', () => {
 
   it('returns an empty vulnerability list when no image is selected', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -215,6 +284,7 @@ describe('useSbomDetail', () => {
 
   it('falls back to unknown severity ordering for unexpected severity values', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
     state.selectedImage.value = makeSummary({
@@ -283,6 +353,7 @@ describe('useSbomDetail', () => {
       });
 
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -308,6 +379,7 @@ describe('useSbomDetail', () => {
     mockGetContainerSbom.mockRejectedValue(new Error('network down'));
 
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
@@ -340,6 +412,7 @@ describe('useSbomDetail', () => {
 
     try {
       const state = useSbomDetail({
+        sbomEnabled: ref(true),
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
       state.selectedImage.value = makeSummary({
@@ -390,6 +463,7 @@ describe('useSbomDetail', () => {
 
     try {
       const state = useSbomDetail({
+        sbomEnabled: ref(true),
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
       state.selectedImage.value = makeSummary();
@@ -421,6 +495,7 @@ describe('useSbomDetail', () => {
 
     try {
       const state = useSbomDetail({
+        sbomEnabled: ref(true),
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
       state.detailSbomResult.value = {
@@ -457,6 +532,7 @@ describe('useSbomDetail', () => {
 
     try {
       const state = useSbomDetail({
+        sbomEnabled: ref(true),
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
       state.selectedImage.value = makeSummary();
@@ -493,6 +569,7 @@ describe('useSbomDetail', () => {
 
       try {
         const state = useSbomDetail({
+          sbomEnabled: ref(true),
           containerIdsByImage: ref({ nginx: ['container-1'] }),
         });
 
@@ -517,6 +594,7 @@ describe('useSbomDetail', () => {
 
       try {
         const state = useSbomDetail({
+          sbomEnabled: ref(true),
           containerIdsByImage: ref({ nginx: ['container-1'] }),
         });
         state.selectedImage.value = makeSummary({
@@ -558,6 +636,7 @@ describe('useSbomDetail', () => {
 
       try {
         const state = useSbomDetail({
+          sbomEnabled: ref(true),
           containerIdsByImage: ref({ 'ghcr.io/org/image:1.2.3': ['container-1'] }),
         });
         state.selectedImage.value = makeSummary({
@@ -606,6 +685,7 @@ describe('useSbomDetail', () => {
 
       try {
         const state = useSbomDetail({
+          sbomEnabled: ref(true),
           containerIdsByImage: ref({ 'ghcr.io/org/image:1.2.3': ['container-1'] }),
         });
         state.selectedImage.value = makeSummary({
@@ -640,6 +720,7 @@ describe('useSbomDetail', () => {
 
   it('clears selected detail state when panel closes', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
     state.selectedImage.value = makeSummary();
@@ -658,6 +739,7 @@ describe('useSbomDetail', () => {
 
   it('keeps selected detail state when panel remains open', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
     state.selectedImage.value = makeSummary();
@@ -676,6 +758,7 @@ describe('useSbomDetail', () => {
 
   it('serializes sbom document json only when document display is enabled', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
     state.detailSbomResult.value = { document: { name: 'nginx' } };
@@ -692,6 +775,7 @@ describe('useSbomDetail', () => {
 
   it('returns an empty json preview when document serialization throws', () => {
     const state = useSbomDetail({
+      sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
     state.showSbomDocument.value = true;
@@ -712,6 +796,7 @@ describe('useSbomDetail', () => {
 
     try {
       const state = useSbomDetail({
+        sbomEnabled: ref(true),
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
       state.selectedImage.value = makeSummary();

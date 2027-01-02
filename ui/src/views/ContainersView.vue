@@ -31,6 +31,7 @@ import { usePreference } from '../preferences/usePreference';
 import { useViewMode } from '../preferences/useViewMode';
 import type { ContainerGroup } from '../services/container';
 import { getAllContainers, getContainerGroups, refreshAllContainers } from '../services/container';
+import { getSecurityRuntime } from '../services/server';
 import type { Container, ContainerUpdateOperation } from '../types/container';
 import { getContainerActionIdentityKey } from '../utils/container-action-key';
 import { buildDependencyTrees } from '../utils/dependency-tree';
@@ -417,6 +418,24 @@ watch([() => containers.value, () => containers.value.length], () => {
 });
 
 const selectedContainerId = computed(() => selectedContainer.value?.id);
+const sbomEnabled = ref(false);
+let sbomStatusRequested = false;
+watch(
+  selectedContainerId,
+  async (containerId) => {
+    if (!containerId || sbomStatusRequested) {
+      return;
+    }
+    sbomStatusRequested = true;
+    try {
+      const runtime = await getSecurityRuntime();
+      sbomEnabled.value = runtime?.sbom?.enabled === true;
+    } catch {
+      sbomStatusRequested = false;
+    }
+  },
+  { immediate: true },
+);
 const selectedContainerMeta = computed<Record<string, unknown> | undefined>(() => {
   if (!selectedContainer.value) {
     return undefined;
@@ -467,6 +486,7 @@ const {
   vulnerabilitySummary,
   vulnerabilityTotal,
 } = useContainerSecurity({
+  sbomEnabled,
   selectedContainerId,
   selectedContainerMeta,
 });
@@ -1946,6 +1966,7 @@ provide(containersViewTemplateContextKey, {
   loadDetailSbom,
   detailSbomError,
   sbomDocument,
+  sbomEnabled,
   sbomComponentCount,
   sbomGeneratedAt,
   LOG_AUTO_FETCH_INTERVALS,

@@ -152,58 +152,60 @@ const showSbomDocumentModel = computed({
             {{ t('securityView.export.downloadReport') }}
           </AppButton>
         </div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-2xs font-semibold uppercase tracking-wide dd-text-muted">{{ t('securityView.sbom.label') }}</span>
-          <select v-model="selectedSbomFormatModel"
-                  class="px-2 py-1 dd-rounded text-2xs font-semibold uppercase tracking-wide outline-none cursor-pointer dd-bg dd-text"
-                  @change="emit('loadDetailSbom')">
-            <option value="spdx-json">spdx-json</option>
-            <option value="cyclonedx-json">cyclonedx-json</option>
-          </select>
-          <AppButton size="xs" variant="secondary" :disabled="sbomState.loading"
-                  @click="emit('loadDetailSbom')">
-            {{ sbomState.loading ? t('securityView.sbom.loadingButton') : t('securityView.sbom.refresh') }}
-          </AppButton>
-          <AppButton size="xs" variant="secondary" :disabled="!sbomState.document"
-                  @click="showSbomDocumentModel = !showSbomDocumentModel">
-            {{ showSbomDocumentModel ? t('securityView.sbom.hide') : t('securityView.sbom.view') }}
-          </AppButton>
-          <AppButton size="xs" variant="secondary" :disabled="!sbomState.document"
-                  @click="emit('downloadDetailSbom')">
-            {{ t('securityView.sbom.download') }}
-          </AppButton>
-        </div>
+        <template v-if="sbomState.enabled">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-2xs font-semibold uppercase tracking-wide dd-text-muted">{{ t('securityView.sbom.label') }}</span>
+            <select v-model="selectedSbomFormatModel"
+                    class="px-2 py-1 dd-rounded text-2xs font-semibold uppercase tracking-wide outline-none cursor-pointer dd-bg dd-text"
+                    @change="emit('loadDetailSbom')">
+              <option value="spdx-json">spdx-json</option>
+              <option value="cyclonedx-json">cyclonedx-json</option>
+            </select>
+            <AppButton size="xs" variant="secondary" :disabled="sbomState.loading"
+                    @click="emit('loadDetailSbom')">
+              {{ sbomState.loading ? t('securityView.sbom.loadingButton') : t('securityView.sbom.refresh') }}
+            </AppButton>
+            <AppButton size="xs" variant="secondary" :disabled="!sbomState.document"
+                    @click="showSbomDocumentModel = !showSbomDocumentModel">
+              {{ showSbomDocumentModel ? t('securityView.sbom.hide') : t('securityView.sbom.view') }}
+            </AppButton>
+            <AppButton size="xs" variant="secondary" :disabled="!sbomState.document"
+                    @click="emit('downloadDetailSbom')">
+              {{ t('securityView.sbom.download') }}
+            </AppButton>
+          </div>
 
-        <div v-if="sbomState.error"
-             class="px-2.5 py-1.5 dd-rounded text-2xs-plus"
-             :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
-          {{ sbomState.error }}
-        </div>
-        <div v-else-if="sbomState.loading"
-             class="px-2.5 py-1.5 dd-rounded text-2xs-plus dd-text-muted"
-             :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-          {{ t('securityView.sbom.loading') }}
-        </div>
-        <div v-else-if="sbomState.document"
-             class="px-2.5 py-1.5 dd-rounded text-2xs space-y-0.5"
-             :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
-          <div class="dd-text-muted">
-            {{ t('securityView.sbom.format') }}
-            <span class="dd-text font-mono">{{ sbomState.selectedFormat }}</span>
+          <div v-if="sbomState.error"
+               class="px-2.5 py-1.5 dd-rounded text-2xs-plus"
+               :style="{ backgroundColor: 'var(--dd-danger-muted)', color: 'var(--dd-danger-badge)' }">
+            {{ sbomState.error }}
           </div>
-          <div v-if="typeof sbomState.componentCount === 'number'" class="dd-text-muted">
-            {{ t('securityView.sbom.components') }}
-            <span class="dd-text">{{ sbomState.componentCount }}</span>
+          <div v-else-if="sbomState.loading"
+               class="px-2.5 py-1.5 dd-rounded text-2xs-plus dd-text-muted"
+               :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
+            {{ t('securityView.sbom.loading') }}
           </div>
-          <div v-if="sbomState.generatedAt" class="dd-text-muted">
-            {{ t('securityView.sbom.generated') }}
-            <span class="dd-text">{{ formatTimestamp(sbomState.generatedAt) }}</span>
+          <div v-else-if="sbomState.document"
+               class="px-2.5 py-1.5 dd-rounded text-2xs space-y-0.5"
+               :style="{ backgroundColor: 'var(--dd-bg-inset)' }">
+            <div class="dd-text-muted">
+              {{ t('securityView.sbom.format') }}
+              <span class="dd-text font-mono">{{ sbomState.selectedFormat }}</span>
+            </div>
+            <div v-if="typeof sbomState.componentCount === 'number'" class="dd-text-muted">
+              {{ t('securityView.sbom.components') }}
+              <span class="dd-text">{{ sbomState.componentCount }}</span>
+            </div>
+            <div v-if="sbomState.generatedAt" class="dd-text-muted">
+              {{ t('securityView.sbom.generated') }}
+              <span class="dd-text">{{ formatTimestamp(sbomState.generatedAt) }}</span>
+            </div>
           </div>
-        </div>
 
-        <pre v-if="sbomState.showDocument && sbomState.documentJson"
-             class="p-2 dd-rounded text-2xs overflow-auto max-h-64 font-mono dd-bg-code dd-text"
-             :style="{ backgroundColor: 'var(--dd-bg-code)' }">{{ sbomState.documentJson }}</pre>
+          <pre v-if="sbomState.showDocument && sbomState.documentJson"
+               class="p-2 dd-rounded text-2xs overflow-auto max-h-64 font-mono dd-bg-code dd-text"
+               :style="{ backgroundColor: 'var(--dd-bg-code)' }">{{ sbomState.documentJson }}</pre>
+        </template>
       </div>
 
       <div class="divide-y" :style="{ borderColor: 'var(--dd-border)' }">

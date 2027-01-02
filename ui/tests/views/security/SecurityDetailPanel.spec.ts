@@ -59,6 +59,7 @@ const vulnerabilities: Array<Vulnerability & { safePrimaryUrl: string | null }> 
 ];
 
 const sbomState: SbomState = {
+  enabled: true,
   componentCount: 42,
   document: { bomFormat: 'CycloneDX', components: [{ name: 'openssl' }] },
   documentJson: '{\n  "bomFormat": "CycloneDX"\n}',
@@ -139,6 +140,17 @@ describe('SecurityDetailPanel', () => {
     expect(wrapper.text()).toContain('42');
     expect(wrapper.text()).toContain('2026-04-05T06:07:08.000Z');
     expect(wrapper.find('pre').text()).toContain('"bomFormat": "CycloneDX"');
+  });
+
+  it('hides stale SBOM content and controls when disabled', async () => {
+    const wrapper = factory();
+    await wrapper.setProps({ sbomState: { ...sbomState, enabled: false } });
+
+    expect(wrapper.find('option[value="spdx-json"]').exists()).toBe(false);
+    expect(wrapper.find('pre').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('cyclonedx-json');
+    expect(wrapper.text()).toContain('CVE-2026-1111');
+    expect(wrapper.text()).toContain('Download report');
   });
 
   it('renders the package and version without an empty details section for a sparse row', () => {
