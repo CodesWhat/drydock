@@ -1105,6 +1105,24 @@ describe('removal and shutdown', () => {
       },
     );
 
+    test('defers a restored restart when an update starts during inspection', async () => {
+      putContainer();
+      await transition('unhealthy');
+      const currentInspect = mocks.inspect.getMockImplementation();
+      mocks.inspect.mockImplementationOnce(async () => {
+        mocks.getActiveOperationByContainerId.mockReturnValue({ id: 'update' });
+        return currentInspect?.();
+      });
+
+      restartController();
+      await advance(10_000);
+      expect(mocks.restart).not.toHaveBeenCalled();
+      expect(listEpisodes()[0]?.attempts).toBe(0);
+      mocks.getActiveOperationByContainerId.mockReturnValue(undefined);
+      await advance(AUTOHEAL_DEFER_MS);
+      expect(mocks.restart).toHaveBeenCalledTimes(1);
+    });
+
     test('honors an opt-out that arrives during a restored restart check', async () => {
       const container = putContainer();
       await transition('unhealthy');

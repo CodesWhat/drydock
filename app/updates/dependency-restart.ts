@@ -42,7 +42,7 @@ export async function restartDependentContainer(container: Container): Promise<v
     dockerApi,
     container,
     'restart',
-    log,
+    { log },
   );
 
   // Best-effort store refresh, mirroring the /:id/restart handler — never let a

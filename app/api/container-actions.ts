@@ -152,7 +152,9 @@ async function executeAction(
       await handle.start();
       dockerContainer = handle;
     } else {
-      const result = await runContainerLifecycleAction(trigger, dockerApi, container, method, log);
+      const result = await runContainerLifecycleAction(trigger, dockerApi, container, method, {
+        log,
+      });
       dockerContainer = result.handle;
       details = result.details;
     }

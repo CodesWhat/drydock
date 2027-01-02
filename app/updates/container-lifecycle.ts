@@ -11,7 +11,7 @@ import {
 import { getErrorStatusCode } from '../util/error.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
 
-type LifecycleInspection = SharedNamespaceContainerSpec & {
+export type LifecycleInspection = SharedNamespaceContainerSpec & {
   State?: { Status?: string; Health?: { Status?: string } };
 };
 
@@ -79,71 +79,99 @@ function runningSharerNames(record: SharerRecord | undefined): string[] {
     .map(({ Name }) => Name.replace(/^\//, ''));
 }
 
+type LifecycleOptions = {
+  log: LifecycleLogger;
+  beforeRestart?: (inspection: LifecycleInspection) => boolean;
+};
+
+type LifecycleRequest = {
+  trigger: Docker;
+  dockerApi: LifecycleDockerApi;
+  container: LifecycleTarget;
+  method: 'stop' | 'restart';
+  options: LifecycleOptions;
+};
+
+type LifecycleResult = { handle: Handle; details?: string; skipped?: true };
+
+async function executeLifecycleAction(
+  request: LifecycleRequest,
+  sharerKeys: ReadonlySet<string>,
+): Promise<LifecycleResult> {
+  const {
+    trigger,
+    dockerApi,
+    container,
+    method,
+    options: { log, beforeRestart },
+  } = request;
+  const keysFor = (name: string) => buildContainerLockKey({ watcher: container.watcher, name });
+  const {
+    handle: dockerContainer,
+    id,
+    spec,
+  } = await resolveTarget(dockerApi, trigger, container, method);
+  const record = await checkLifecycleNamespace(
+    dockerApi,
+    { ...spec, Id: id, Name: spec.Name ?? container.name },
+    method,
+    log,
+  );
+  const names = runningSharerNames(record);
+  if (method === 'stop') {
+    await dockerContainer.stop(...containerStopArgs(spec));
+    return {
+      handle: dockerContainer,
+      details: names.length
+        ? `Still running and sharing its network, PID or IPC namespace: ${names.join(', ')}`
+        : undefined,
+    };
+  }
+  if (names.some((name) => !sharerKeys.has(keysFor(name)))) {
+    throw new Error(
+      `The containers sharing a namespace with ${container.name} changed while preparing to restart it. Try again.`,
+    );
+  }
+  if (beforeRestart && !beforeRestart(spec)) {
+    return { handle: dockerContainer, skipped: true as const };
+  }
+  await dockerContainer.restart(...containerStopArgs(spec));
+  if (!names.length) {
+    return { handle: dockerContainer };
+  }
+  const failures = await restartSharedNamespaceSharers({
+    dockerApi,
+    ownerId: id,
+    containerName: container.name,
+    logContainer: log,
+    record,
+    onlyRecordedRunning: true,
+    graceMs: trigger.postStartLivenessGraceMs,
+  });
+  return { handle: dockerContainer, details: failures.length ? failures.join('; ') : undefined };
+}
+
 export async function runContainerLifecycleAction(
   trigger: Docker,
   dockerApi: LifecycleDockerApi,
   container: LifecycleTarget,
   method: 'stop' | 'restart',
-  log: LifecycleLogger,
-  beforeRestart?: (inspection: LifecycleInspection) => boolean,
-): Promise<{ handle: Handle; details?: string; skipped?: true }> {
+  options: LifecycleOptions,
+): Promise<LifecycleResult> {
   const keysFor = (name: string) => buildContainerLockKey({ watcher: container.watcher, name });
-  const ownerKey = keysFor(container.name);
-  const sharerKeys = new Set<string>();
-  if (method === 'restart') {
-    const record = await checkLifecycleNamespace(dockerApi, container.name, method, log);
-    for (const name of runningSharerNames(record)) {
-      sharerKeys.add(keysFor(name));
-    }
-  }
-
-  const run = async () => {
-    const {
-      handle: dockerContainer,
-      id,
-      spec,
-    } = await resolveTarget(dockerApi, trigger, container, method);
-    const record = await checkLifecycleNamespace(
-      dockerApi,
-      { ...spec, Id: id, Name: spec.Name ?? container.name },
-      method,
-      log,
-    );
-    const names = runningSharerNames(record);
-    if (method === 'stop') {
-      await dockerContainer.stop(...containerStopArgs(spec));
-      return {
-        handle: dockerContainer,
-        details: names.length
-          ? `Still running and sharing its network, PID or IPC namespace: ${names.join(', ')}`
-          : undefined,
-      };
-    }
-    if (names.some((name) => !sharerKeys.has(keysFor(name)))) {
-      throw new Error(
-        `The containers sharing a namespace with ${container.name} changed while preparing to restart it. Try again.`,
-      );
-    }
-    if (beforeRestart && !beforeRestart(spec)) {
-      return { handle: dockerContainer, skipped: true as const };
-    }
-    await dockerContainer.restart(...containerStopArgs(spec));
-    if (!names.length) {
-      return { handle: dockerContainer };
-    }
-    const failures = await restartSharedNamespaceSharers({
-      dockerApi,
-      ownerId: id,
-      containerName: container.name,
-      logContainer: log,
-      record,
-      onlyRecordedRunning: true,
-      graceMs: trigger.postStartLivenessGraceMs,
-    });
-    return { handle: dockerContainer, details: failures.length ? failures.join('; ') : undefined };
-  };
+  const names =
+    method === 'restart'
+      ? runningSharerNames(
+          await checkLifecycleNamespace(dockerApi, container.name, method, options.log),
+        )
+      : [];
+  const sharerKeys = new Set(names.map(keysFor));
+  const run = () =>
+    executeLifecycleAction({ trigger, dockerApi, container, method, options }, sharerKeys);
   // Only a restart that brings sharers back has more than this container to protect.
   return sharerKeys.size > 0
-    ? withContainerUpdateLocks([ownerKey, ...sharerKeys], run, { bypassGlobalCap: true })
+    ? withContainerUpdateLocks([keysFor(container.name), ...sharerKeys], run, {
+        bypassGlobalCap: true,
+      })
     : run();
 }

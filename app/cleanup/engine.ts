@@ -264,29 +264,15 @@ async function executePlan(
   return result;
 }
 
-/**
- * Plan and, unless `dryRun`, execute the enabled prune types on one host.
- * Every type is isolated: a failure in one is recorded on its result and the
- * rest still run. Listing failures surface as an error on the affected types.
- */
-export async function executeCleanup(
+async function readCleanupInventory(
   host: CleanupHost,
   policy: CleanupPolicy,
-  options: { dryRun: boolean; now?: number; signal?: AbortSignal },
-): Promise<CleanupExecution> {
-  const now = options.now ?? Date.now();
-  const enabled = CLEANUP_TYPES.filter((type) => policy.types[type]);
+  signal: AbortSignal | undefined,
+  failType: (type: CleanupType, error: unknown) => void,
+) {
   const needsImages = policy.types.danglingImages || policy.types.unusedImages;
   const needsUsage = policy.types.buildCache || policy.types.volumes;
 
-  const types: Partial<Record<CleanupType, CleanupTypeResult>> = {};
-  const failType = (type: CleanupType, error: unknown) => {
-    const result = emptyResult();
-    result.errors.push(getErrorMessage(error));
-    types[type] = result;
-  };
-
-  const { signal } = options;
   // An estimate shares one deadline. Each listing in a real run gets its
   // own so a timeout only affects types that depend on that inventory.
   const readOptions = () => ({
@@ -341,6 +327,34 @@ export async function executeCleanup(
     : [];
 
   signal?.throwIfAborted();
+  return { containers, images, usage, networks };
+}
+
+/**
+ * Plan and, unless `dryRun`, execute the enabled prune types on one host.
+ * Every type is isolated: a failure in one is recorded on its result and the
+ * rest still run. Listing failures surface as an error on the affected types.
+ */
+export async function executeCleanup(
+  host: CleanupHost,
+  policy: CleanupPolicy,
+  options: { dryRun: boolean; now?: number; signal?: AbortSignal },
+): Promise<CleanupExecution> {
+  const now = options.now ?? Date.now();
+  const enabled = CLEANUP_TYPES.filter((type) => policy.types[type]);
+  const types: Partial<Record<CleanupType, CleanupTypeResult>> = {};
+  const failType = (type: CleanupType, error: unknown) => {
+    const result = emptyResult();
+    result.errors.push(getErrorMessage(error));
+    types[type] = result;
+  };
+
+  const { containers, images, usage, networks } = await readCleanupInventory(
+    host,
+    policy,
+    options.signal,
+    failType,
+  );
   const context: PlanContext = {
     removalSignal: AbortSignal.timeout(REMOVAL_TIMEOUT_MS),
     host,

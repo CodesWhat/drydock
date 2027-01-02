@@ -3,7 +3,7 @@ import {
   isTriggerCompatibleWithContainer,
 } from '../api/docker-trigger.js';
 import { getCrossHostOrderingEnabled } from '../configuration/index.js';
-import { buildDependencyGraph } from '../dependencies/dependency-graph.js';
+import { buildDependencyGraph, type DependencyEdge } from '../dependencies/dependency-graph.js';
 import log from '../log/index.js';
 import { type Container, deriveContainerIdentityKey } from '../model/container.js';
 import * as registry from '../registry/index.js';
@@ -45,6 +45,14 @@ type RecoveryDockerTrigger = AcceptedContainerUpdateRequest['trigger'] & {
 
 type RecoveryTriggerRegistry = Parameters<typeof findDockerTriggerForContainer>[0];
 type RecoveryOperation = ReturnType<typeof updateOperationStore.listAgentOperations>[number];
+type BlockingUpstreamOperation = { containerId: string; operation: RecoveryOperation };
+
+const COMPLETED_UPSTREAM_STATUSES = new Set<RecoveryOperation['status']>([
+  'succeeded',
+  'expired',
+  'failed',
+  'rolled-back',
+]);
 
 /**
  * Thrown when a persisted in-progress operation can't be resolved before any
@@ -328,11 +336,7 @@ function findCompletedUpstreamOperation(
   batchId: string,
 ): RecoveryOperation | undefined {
   const isCompletedBatchMember = (operation: RecoveryOperation) =>
-    operation.batchId === batchId &&
-    (operation.status === 'succeeded' ||
-      operation.status === 'expired' ||
-      operation.status === 'failed' ||
-      operation.status === 'rolled-back');
+    operation.batchId === batchId && COMPLETED_UPSTREAM_STATUSES.has(operation.status);
   const byId = updateOperationStore
     .getOperationsByContainerId(container.id)
     .find(isCompletedBatchMember);
@@ -350,12 +354,36 @@ function findCompletedUpstreamOperation(
     );
 }
 
+function indexUpstreamContainers(edges: DependencyEdge[]): Map<string, string[]> {
+  const upstreamsByContainer = new Map<string, string[]>();
+  for (const { from, to } of edges) {
+    const upstreams = upstreamsByContainer.get(from) ?? [];
+    upstreams.push(to);
+    upstreamsByContainer.set(from, upstreams);
+  }
+  return upstreamsByContainer;
+}
+
+function getBlockingUpstreamOperation(
+  operation: RecoveryOperation | undefined,
+): RecoveryOperation | undefined {
+  if (!operation || operation.status === 'succeeded') {
+    return undefined;
+  }
+  // The live dispatcher bypasses a queued operator cancellation without blocking dependents.
+  const wasCancelledByOperator =
+    operation.status === 'failed' &&
+    operation.cancelRequested &&
+    operation.lastError === 'Cancelled by operator';
+  return wasCancelledByOperator ? undefined : operation;
+}
+
 /** The first unsuccessful update in this batch that the container transitively depends on. */
 function findLostUpstreamOperation(
   containerId: string,
   upstreamsByContainer: ReadonlyMap<string, string[]>,
   getCompletedOperation: (id: string) => RecoveryOperation | undefined,
-): { containerId: string; operation: RecoveryOperation } | undefined {
+): BlockingUpstreamOperation | undefined {
   const seen = new Set<string>([containerId]);
   const queue = [containerId];
   for (let index = 0; index < queue.length; index += 1) {
@@ -365,22 +393,30 @@ function findLostUpstreamOperation(
       }
       seen.add(upstreamId);
       queue.push(upstreamId);
-      const operation = getCompletedOperation(upstreamId);
-      if (!operation || operation.status === 'succeeded') {
-        continue;
+      const operation = getBlockingUpstreamOperation(getCompletedOperation(upstreamId));
+      if (operation) {
+        return { containerId: upstreamId, operation };
       }
-      // The live dispatcher bypasses a queued operator cancellation without blocking dependents.
-      if (
-        operation.status === 'failed' &&
-        operation.cancelRequested &&
-        operation.lastError === 'Cancelled by operator'
-      ) {
-        continue;
-      }
-      return { containerId: upstreamId, operation };
     }
   }
   return undefined;
+}
+
+function markRecoveryDependencySkipped(
+  operationId: string,
+  { containerId, operation }: BlockingUpstreamOperation,
+): void {
+  const unconfirmed = operation.status === 'expired';
+  updateOperationStore.markOperationTerminal(operationId, {
+    status: 'skipped-dependency',
+    phase: 'skipped-dependency',
+    skippedDependencyReason: unconfirmed ? 'upstream-unconfirmed' : 'upstream-failed',
+    blockingContainerId: containerId,
+    blockingOperationId: operation.id,
+    lastError: unconfirmed
+      ? `Skipped: upstream dependency ${containerId} was lost to a restart before reporting an outcome (operation ${operation.id})`
+      : `Skipped: upstream dependency ${containerId} failed (operation ${operation.id})`,
+  });
 }
 
 /**
@@ -499,12 +535,7 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
     // Use their outcomes to skip failed chains and to preserve dry-run and staged phases.
     const { edges } = buildDependencyGraph(liveContainers, { crossHostOrdering });
     const containersById = new Map(liveContainers.map((container) => [container.id, container]));
-    const upstreamsByContainer = new Map<string, string[]>();
-    for (const { from, to } of edges) {
-      const upstreams = upstreamsByContainer.get(from) ?? [];
-      upstreams.push(to);
-      upstreamsByContainer.set(from, upstreams);
-    }
+    const upstreamsByContainer = indexUpstreamContainers(edges);
     for (let index = accepted.length - 1; index >= 0; index -= 1) {
       const { request, batchId } = accepted[index];
       if (!batchId) {
@@ -529,17 +560,7 @@ export function recoverQueuedOperationsOnStartup(): RecoveryResult {
       if (!blocking) {
         continue;
       }
-      const unconfirmed = blocking.operation.status === 'expired';
-      updateOperationStore.markOperationTerminal(request.operationId, {
-        status: 'skipped-dependency',
-        phase: 'skipped-dependency',
-        skippedDependencyReason: unconfirmed ? 'upstream-unconfirmed' : 'upstream-failed',
-        blockingContainerId: blocking.containerId,
-        blockingOperationId: blocking.operation.id,
-        lastError: unconfirmed
-          ? `Skipped: upstream dependency ${blocking.containerId} was lost to a restart before reporting an outcome (operation ${blocking.operation.id})`
-          : `Skipped: upstream dependency ${blocking.containerId} failed (operation ${blocking.operation.id})`,
-      });
+      markRecoveryDependencySkipped(request.operationId, blocking);
       accepted.splice(index, 1);
       abandoned++;
     }
