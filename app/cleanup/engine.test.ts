@@ -53,7 +53,10 @@ describe('executeCleanup', () => {
         'dangling-none',
         'dangling-nosize',
       ]);
-      expect(imageRemove).toHaveBeenCalledWith({ force: false });
+      expect(imageRemove).toHaveBeenCalledWith({
+        force: false,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(result.types.danglingImages).toEqual({
         candidates: 3,
         removed: 3,
@@ -185,8 +188,14 @@ describe('executeCleanup', () => {
         'old-unused',
         'old-multi',
       ]);
-      expect(imageRemove).toHaveBeenNthCalledWith(1, { force: false });
-      expect(imageRemove).toHaveBeenNthCalledWith(2, { force: true });
+      expect(imageRemove).toHaveBeenNthCalledWith(1, {
+        force: false,
+        abortSignal: expect.any(AbortSignal),
+      });
+      expect(imageRemove).toHaveBeenNthCalledWith(2, {
+        force: true,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(result.types.unusedImages).toMatchObject({
         candidates: 2,
         removed: 2,
@@ -289,7 +298,10 @@ describe('executeCleanup', () => {
         'stale-old',
         'nameless',
       ]);
-      expect(containerRemove).toHaveBeenCalledWith({ v: false });
+      expect(containerRemove).toHaveBeenCalledWith({
+        v: false,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(mocks.listContainers).toHaveBeenCalledWith({
         all: true,
         size: true,
@@ -378,6 +390,7 @@ describe('executeCleanup', () => {
         { dryRun: false, now: NOW },
       );
       expect(mocks.pruneNetworks).toHaveBeenCalledWith({
+        abortSignal: expect.any(AbortSignal),
         filters: { 'label!': ['dd.cleanup.exclude=true'], until: ['1h'] },
       });
       expect(result.types.networks).toMatchObject({ candidates: 2, removed: 1, skipped: 1 });
@@ -445,7 +458,10 @@ describe('executeCleanup', () => {
         makePolicy({ types: { buildCache: true } as never }),
         { dryRun: false, now: NOW },
       );
-      expect(mocks.pruneBuilder).toHaveBeenCalledWith({ all: true });
+      expect(mocks.pruneBuilder).toHaveBeenCalledWith({
+        all: true,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(result.types.buildCache).toMatchObject({
         candidates: 2,
         removed: 2,
@@ -544,7 +560,7 @@ describe('executeCleanup', () => {
         anonNoSize,
         'a1'.repeat(32),
       ]);
-      expect(volumeRemove).toHaveBeenCalledWith();
+      expect(volumeRemove).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal) });
       expect(result.types.volumes).toMatchObject({
         candidates: 3,
         removed: 3,
@@ -745,7 +761,10 @@ describe('executeCleanup', () => {
 
       expect(mocks.df).toHaveBeenCalledTimes(1);
       expect(mocks.getContainer).toHaveBeenCalledExactlyOnceWith('stopped');
-      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({ v: false });
+      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({
+        v: false,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(mocks.pruneBuilder).not.toHaveBeenCalled();
       expect(mocks.getVolume).not.toHaveBeenCalled();
       expect(result.totalReclaimedBytes).toBe(32);
@@ -777,8 +796,14 @@ describe('executeCleanup', () => {
         { dryRun: false, now: NOW },
       );
 
-      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({ v: false });
-      expect(mocks.pruneBuilder).toHaveBeenCalledExactlyOnceWith({ all: true });
+      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({
+        v: false,
+        abortSignal: expect.any(AbortSignal),
+      });
+      expect(mocks.pruneBuilder).toHaveBeenCalledExactlyOnceWith({
+        all: true,
+        abortSignal: expect.any(AbortSignal),
+      });
       expect(mocks.getImage).not.toHaveBeenCalled();
       expect(result.totalReclaimedBytes).toBe(40);
       expect(result.types.unusedImages?.errors).toEqual(['images unavailable']);
@@ -847,7 +872,10 @@ describe('executeCleanup', () => {
 
       expect(result.types.unusedImages?.errors).toEqual(['backup store unavailable']);
       expect(mocks.getImage).not.toHaveBeenCalled();
-      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({ v: false });
+      expect(containerRemove).toHaveBeenCalledExactlyOnceWith({
+        v: false,
+        abortSignal: expect.any(AbortSignal),
+      });
     });
 
     test('a failing type does not stop the others', async () => {

@@ -77,3 +77,56 @@ test('a stalled Docker listing is canceled and retried without delaying a second
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('a stalled prune releases the watcher for updates when Dockerode cancels the request', async () => {
+  const { runCleanupOnHost } = await import('./run.js');
+  const { dockerHostKey, withDockerHostUpdates } = await import(
+    '../updates/docker-host-activity.js'
+  );
+  let pruning = false;
+  let closed = false;
+  const server = createServer((req, res) => {
+    if (req.url?.includes('/build/prune')) {
+      pruning = true;
+      res.on('close', () => {
+        closed = true;
+      });
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ BuildCache: [{ InUse: false, Size: 10 }] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('missing port');
+  const dockerApi = new Docker({ host: '127.0.0.1', port: address.port, protocol: 'http' });
+  watchers.mockReturnValue({
+    watcher: { 'docker.prune': { type: 'docker', name: 'prune', dockerApi } },
+  });
+  const { resolvePolicyHosts } = await import('./run.js');
+  const policy = makePolicy();
+  policy.types.buildCache = true;
+  const deadline = new AbortController();
+  const original = AbortSignal.timeout;
+  const timeout = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockImplementation((ms) => (ms === 300_000 ? deadline.signal : original(ms)));
+  try {
+    const cleanup = runCleanupOnHost(resolvePolicyHosts(policy)[0], policy, 'manual');
+    await vi.waitFor(() => expect(pruning).toBe(true));
+    const update = vi.fn(async () => undefined);
+    const pending = withDockerHostUpdates([dockerHostKey('prune')], update);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(update).not.toHaveBeenCalled();
+    deadline.abort();
+    await vi.waitFor(() => expect(closed).toBe(true));
+    expect((await cleanup).types.buildCache?.errors).toHaveLength(1);
+    await pending;
+    expect(update).toHaveBeenCalledOnce();
+  } finally {
+    timeout.mockRestore();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

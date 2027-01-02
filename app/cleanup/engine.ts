@@ -11,6 +11,7 @@ import type { CleanupHost, CleanupPolicy, CleanupType, CleanupTypeResult } from 
 import { CLEANUP_INVENTORY_TIMEOUT_MS, CLEANUP_TYPES } from './types.js';
 
 const MAX_RECORDED_ERRORS = 10;
+const REMOVAL_TIMEOUT_MS = 5 * 60_000;
 const STOPPED_STATES = new Set(['exited', 'created', 'dead']);
 const PREDEFINED_NETWORKS = new Set(['bridge', 'host', 'none']);
 const ANONYMOUS_VOLUME_NAME = /^[0-9a-f]{64}$/;
@@ -31,6 +32,7 @@ interface TypePlan {
 }
 
 interface PlanContext {
+  removalSignal: AbortSignal;
   host: CleanupHost;
   policy: CleanupPolicy;
   now: number;
@@ -84,6 +86,7 @@ function planImages(context: PlanContext, type: 'danglingImages' | 'unusedImages
       bytes: imageBytes(image),
       remove: () =>
         host.api.getImage(image.Id).remove({
+          abortSignal: context.removalSignal,
           force: namedTags(image).length > 1,
         }),
     });
@@ -111,7 +114,10 @@ function planStoppedContainers(context: PlanContext): TypePlan {
       label: (container.Names?.[0] ?? container.Id).replace(/^\//, ''),
       bytes: (container as ContainerInfo & { SizeRw?: number }).SizeRw ?? 0,
       // Never `v: true`: anonymous volumes are only ever touched by the separate volumes opt-in.
-      remove: () => host.api.getContainer(container.Id).remove({ v: false }),
+      remove: () =>
+        host.api
+          .getContainer(container.Id)
+          .remove({ v: false, abortSignal: context.removalSignal }),
     });
   }
   return { items, skipped };
@@ -145,6 +151,7 @@ function planNetworks(context: PlanContext, networks: NetworkInspectInfo[]): Typ
     skipped,
     native: async () => {
       const result = await host.api.pruneNetworks({
+        abortSignal: context.removalSignal,
         filters: { 'label!': [EXCLUDE_LABEL_FILTER], until: [`${NETWORK_GRACE_HOURS}h`] },
       });
       return { removed: (result.NetworksDeleted ?? []).length, bytes: 0 };
@@ -161,7 +168,10 @@ function planBuildCache(
     items: idle.map((entry) => ({ label: 'build cache record', bytes: entry.Size ?? 0 })),
     skipped: 0,
     native: async () => {
-      const result = await context.host.api.pruneBuilder({ all: true });
+      const result = await context.host.api.pruneBuilder({
+        all: true,
+        abortSignal: context.removalSignal,
+      });
       return { removed: idle.length, bytes: result.SpaceReclaimed ?? 0 };
     },
   };
@@ -195,7 +205,7 @@ function planVolumes(
     items.push({
       label: volume.Name,
       bytes: Math.max(0, volume.UsageData?.Size ?? 0),
-      remove: () => host.api.getVolume(volume.Name).remove(),
+      remove: () => host.api.getVolume(volume.Name).remove({ abortSignal: context.removalSignal }),
     });
   }
   return { items, skipped };
@@ -212,7 +222,11 @@ function recordError(result: CleanupTypeResult, label: string, error: unknown): 
   }
 }
 
-async function executePlan(plan: TypePlan, dryRun: boolean): Promise<CleanupTypeResult> {
+async function executePlan(
+  plan: TypePlan,
+  dryRun: boolean,
+  removalSignal: AbortSignal,
+): Promise<CleanupTypeResult> {
   const result = emptyResult();
   result.candidates = plan.items.length;
   result.skipped = plan.skipped;
@@ -239,6 +253,7 @@ async function executePlan(plan: TypePlan, dryRun: boolean): Promise<CleanupType
 
   for (const item of plan.items) {
     try {
+      removalSignal.throwIfAborted();
       await item.remove?.();
       result.removed += 1;
       result.reclaimedBytes += item.bytes;
@@ -327,6 +342,7 @@ export async function executeCleanup(
 
   signal?.throwIfAborted();
   const context: PlanContext = {
+    removalSignal: AbortSignal.timeout(REMOVAL_TIMEOUT_MS),
     host,
     policy,
     now,
@@ -338,8 +354,9 @@ export async function executeCleanup(
       continue;
     }
     try {
+      context.removalSignal.throwIfAborted();
       const plan = planFor(type, context, usage ?? {}, networks ?? []);
-      types[type] = await executePlan(plan, options.dryRun);
+      types[type] = await executePlan(plan, options.dryRun, context.removalSignal);
     } catch (error: unknown) {
       failType(type, error);
     }
