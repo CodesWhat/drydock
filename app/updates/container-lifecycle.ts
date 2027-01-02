@@ -11,11 +11,15 @@ import {
 import { getErrorStatusCode } from '../util/error.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from './update-locks.js';
 
+type LifecycleInspection = SharedNamespaceContainerSpec & {
+  State?: { Status?: string; Health?: { Status?: string } };
+};
+
 type Handle = {
   start: () => Promise<void>;
   stop: (options?: { t: number }) => Promise<void>;
   restart: (options?: { t: number }) => Promise<void>;
-  inspect: () => Promise<SharedNamespaceContainerSpec & { State?: { Status?: string } }>;
+  inspect: () => Promise<LifecycleInspection>;
 };
 
 export type LifecycleDockerApi = {
@@ -81,7 +85,8 @@ export async function runContainerLifecycleAction(
   container: LifecycleTarget,
   method: 'stop' | 'restart',
   log: LifecycleLogger,
-): Promise<{ handle: Handle; details?: string }> {
+  beforeRestart?: (inspection: LifecycleInspection) => boolean,
+): Promise<{ handle: Handle; details?: string; skipped?: true }> {
   const keysFor = (name: string) => buildContainerLockKey({ watcher: container.watcher, name });
   const ownerKey = keysFor(container.name);
   const sharerKeys = new Set<string>();
@@ -118,6 +123,9 @@ export async function runContainerLifecycleAction(
       throw new Error(
         `The containers sharing a namespace with ${container.name} changed while preparing to restart it. Try again.`,
       );
+    }
+    if (beforeRestart && !beforeRestart(spec)) {
+      return { handle: dockerContainer, skipped: true as const };
     }
     await dockerContainer.restart(...containerStopArgs(spec));
     if (!names.length) {

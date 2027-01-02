@@ -189,13 +189,13 @@ describe('module identity', () => {
 });
 
 describe('episode key', () => {
-  test('the same container id seen through two agents opens two episodes', async () => {
-    putContainer();
+  test('only the stored agent can open an episode for a container id', async () => {
+    putContainer('c1', { agent: 'a2' });
 
     await transition('unhealthy', 'c1', { agent: 'a1' });
+    expect(vi.getTimerCount()).toBe(0);
     await transition('unhealthy', 'c1', { agent: 'a2' });
-
-    expect(vi.getTimerCount()).toBe(2);
+    expect(vi.getTimerCount()).toBe(1);
   });
 
   test('a removal with an empty agent closes the episode of a container with no agent', async () => {
@@ -402,7 +402,7 @@ describe('policy and blockers', () => {
   test('the update-operation lookup is scoped to the container agent', async () => {
     putContainer('c1', { agent: 'ag1' });
 
-    await transition('unhealthy');
+    await transition('unhealthy', 'c1', { agent: 'ag1' });
     await advance(10_000);
 
     expect(mocks.getActiveOperationByContainerId).toHaveBeenCalledWith('c1', { agent: 'ag1' });

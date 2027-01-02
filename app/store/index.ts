@@ -28,6 +28,7 @@ import * as apiKey from './api-key.js';
 import * as app from './app.js';
 import * as approval from './approval.js';
 import * as audit from './audit.js';
+import * as autohealEpisode from './autoheal-episode.js';
 import * as backup from './backup.js';
 import * as channelDigestHistory from './channel-digest-history.js';
 import * as container from './container.js';
@@ -299,6 +300,7 @@ function createCollections(agentStoreDirectory?: string): void {
   app.createCollections(sqliteDb as Database);
   approval.createCollections(sqliteDb as Database);
   audit.createCollections(sqliteDb as Database);
+  autohealEpisode.createCollections(sqliteDb);
   backup.createCollections(sqliteDb as Database);
   // COMM-558-HISTORY: digest history behind floating tags, written by the watcher scan.
   channelDigestHistory.createCollections(sqliteDb as Database);

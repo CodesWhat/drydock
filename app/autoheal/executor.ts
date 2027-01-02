@@ -43,17 +43,25 @@ import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import type { Container } from '../model/container.js';
 import * as registry from '../registry/index.js';
+import {
+  type AutohealEpisodeRecord,
+  deleteEpisode,
+  episodeKey,
+  listEpisodes,
+  saveEpisode,
+} from '../store/autoheal-episode.js';
 import * as storeContainer from '../store/container.js';
 import {
   getActiveOperationByContainerId,
   getActiveOperationByContainerIdentity,
 } from '../store/update-operation.js';
+import { readWithDeadline } from '../triggers/providers/docker/docker-read-deadline.js';
 import { isRollbackMonitorActive } from '../triggers/providers/docker/rollback-monitor-registry.js';
 import {
   type LifecycleDockerApi,
   runContainerLifecycleAction,
 } from '../updates/container-lifecycle.js';
-import { getErrorMessage } from '../util/error.js';
+import { getErrorMessage, getErrorStatusCode } from '../util/error.js';
 import { type AutohealPolicy, resolveAutohealPolicy } from './policy.js';
 
 const log = logger.child({ component: 'autoheal' });
@@ -83,21 +91,11 @@ export const AUTOHEAL_DEFER_MS = 10 * 1000;
 
 const HANDLER_OPTIONS = { id: 'autoheal' };
 
-interface Episode {
+interface Episode extends AutohealEpisodeRecord {
   key: string;
-  containerId: string;
-  watcher: string;
-  agent?: string;
-  /** Restarts run in this episode, failed ones included. */
-  attempts: number;
-  /** When the last restart in this episode finished (or started, while it runs). */
-  lastRestartAt?: number;
-  /** At most one: the next check of this container. */
   timer?: ReturnType<typeof setTimeout>;
-  /** This episode's restart is running. */
-  inFlight: boolean;
-  /** The give-up has been announced; stay quiet until the container is healthy. */
-  gaveUp: boolean;
+  checking: boolean;
+  restored: boolean;
 }
 
 const episodes = new Map<string, Episode>();
@@ -107,9 +105,24 @@ const restartingKeys = new Set<string>();
 let inFlightRestarts = 0;
 let restartStartTimes: number[] = [];
 let subscriptions: Array<() => void> = [];
+let restoreTimer: ReturnType<typeof setTimeout> | undefined;
 
-function episodeKey(identity: { id: string; watcher: string; agent?: string }): string {
-  return `${identity.agent ?? ''}\u0000${identity.watcher}\u0000${identity.id}`;
+function persistEpisode(episode: Episode): void {
+  const { containerId, watcher, agent, attempts, lastRestartAt, nextCheckAt, gaveUp } = episode;
+  saveEpisode(episode.key, {
+    containerId,
+    watcher,
+    agent,
+    attempts,
+    lastRestartAt,
+    nextCheckAt,
+    gaveUp,
+  });
+}
+
+function getEpisodeContainer(episode: Episode): Container | undefined {
+  const container = storeContainer.getContainer(episode.containerId);
+  return container && episodeKey(container) === episode.key ? container : undefined;
 }
 
 function closeEpisode(key: string): void {
@@ -122,6 +135,7 @@ function closeEpisode(key: string): void {
     clearTimeout(episode.timer);
   }
   episodes.delete(key);
+  deleteEpisode(key);
 }
 
 // Callers only arm a timer on an episode with none pending: the handler skips an
@@ -138,17 +152,24 @@ function armTimer(episode: Episode, delayMs: number): void {
   episode.timer = timer;
 }
 
-/**
- * Schedule the next check: the policy delay, counted from the later of now and
- * the end of the previous restart's cooldown.
- */
-function scheduleNext(episode: Episode, policy: AutohealPolicy): void {
+function nextCheckAt(episode: Episode, policy: AutohealPolicy): number {
   const now = Date.now();
-  const earliest =
-    episode.lastRestartAt === undefined
-      ? now
-      : Math.max(now, episode.lastRestartAt + policy.cooldownMs);
-  armTimer(episode, earliest + policy.delayMs - now);
+  const cooldownThrough =
+    episode.lastRestartAt === undefined ? now : episode.lastRestartAt + policy.cooldownMs;
+  return Math.max(now, cooldownThrough) + policy.delayMs;
+}
+
+function scheduleNext(episode: Episode, policy: AutohealPolicy): void {
+  episode.nextCheckAt = nextCheckAt(episode, policy);
+  try {
+    persistEpisode(episode);
+  } finally {
+    armTimer(episode, episode.nextCheckAt - Date.now());
+  }
+}
+
+function deferCheck(episode: Episode): void {
+  armTimer(episode, Math.max(AUTOHEAL_DEFER_MS, episode.nextCheckAt - Date.now()));
 }
 
 function resolvePolicy(container: Container): AutohealPolicy {
@@ -188,7 +209,7 @@ function getRestartUnsupportedReason(container: Container): string | undefined {
   return undefined;
 }
 
-function reserveRestartSlot(): boolean {
+function reserveRestartSlot(): number | undefined {
   const now = Date.now();
   restartStartTimes = restartStartTimes.filter(
     (startedAt) => now - startedAt < AUTOHEAL_RATE_WINDOW_MS,
@@ -197,27 +218,43 @@ function reserveRestartSlot(): boolean {
     inFlightRestarts >= AUTOHEAL_MAX_CONCURRENT_RESTARTS ||
     restartStartTimes.length >= AUTOHEAL_MAX_RESTARTS_PER_MINUTE
   ) {
-    return false;
+    return undefined;
   }
   restartStartTimes.push(now);
   inFlightRestarts += 1;
-  return true;
+  return now;
 }
 
-async function restartThroughDocker(container: Container): Promise<string | undefined> {
+function getDockerContext(container: Container) {
   const trigger = findDockerTriggerForContainer(registry.getState().trigger, container);
   if (!trigger) {
     throw new Error(NO_DOCKER_TRIGGER_FOUND_ERROR);
   }
   const { dockerApi } = trigger.getWatcher(container) as { dockerApi: LifecycleDockerApi };
-  const { details } = await runContainerLifecycleAction(
-    trigger,
-    dockerApi,
-    container,
-    'restart',
-    log,
-  );
-  return details;
+  return { trigger, dockerApi };
+}
+
+/** A restored episode must confirm it still owns a live unhealthy container. */
+async function verifyRestoredHealth(episode: Episode, container: Container): Promise<boolean> {
+  try {
+    const { dockerApi } = getDockerContext(container);
+    const handle = await dockerApi.getContainer(container.id);
+    const inspection = await readWithDeadline(handle.inspect(), 'inspect for resumed auto-heal');
+    if (episodes.get(episode.key) !== episode) {
+      return false;
+    }
+    if (inspection.Id !== container.id || inspection.State?.Health?.Status === 'healthy') {
+      closeEpisode(episode.key);
+      return false;
+    }
+    return inspection.State?.Running === true && inspection.State.Health?.Status === 'unhealthy';
+  } catch (error: unknown) {
+    if (getErrorStatusCode(error) === 404 && episodes.get(episode.key) === episode) {
+      closeEpisode(episode.key);
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Run a side effect of a restart or give-up; one failing must not stop the others. */
@@ -231,6 +268,12 @@ async function bestEffort(what: string, run: () => void | Promise<void>): Promis
 
 async function giveUp(episode: Episode, container: Container): Promise<void> {
   episode.gaveUp = true;
+  try {
+    persistEpisode(episode);
+  } catch (error) {
+    episode.gaveUp = false;
+    throw error;
+  }
   const { attempts } = episode;
   log.warn(
     `Auto-heal is giving up on container ${sanitizeLogParam(container.name)} after ${attempts} restart${attempts === 1 ? '' : 's'}; it is still unhealthy`,
@@ -256,28 +299,116 @@ async function giveUp(episode: Episode, container: Container): Promise<void> {
   );
 }
 
-async function restart(episode: Episode, container: Container): Promise<void> {
-  episode.inFlight = true;
-  restartingKeys.add(episode.key);
+function beginAttempt(episode: Episode, policy: AutohealPolicy): void {
+  const { lastRestartAt, nextCheckAt: previousDeadline } = episode;
   episode.attempts += 1;
   episode.lastRestartAt = Date.now();
-  const attempt = episode.attempts;
+  episode.nextCheckAt = nextCheckAt(episode, policy);
+  try {
+    persistEpisode(episode);
+  } catch (error) {
+    episode.attempts -= 1;
+    episode.lastRestartAt = lastRestartAt;
+    episode.nextCheckAt = previousDeadline;
+    throw error;
+  }
+}
+
+async function restart(
+  episode: Episode,
+  container: Container,
+  policy: AutohealPolicy,
+  reservedAt: number,
+): Promise<void> {
+  restartingKeys.add(episode.key);
+  let attempted = false;
   let failure: string | undefined;
   let details: string | undefined;
-  log.info(
-    `Auto-heal restarting unhealthy container ${sanitizeLogParam(container.name)} (attempt ${attempt})`,
-  );
+  function begin() {
+    beginAttempt(episode, policy);
+    attempted = true;
+    log.info(
+      `Auto-heal restarting unhealthy container ${sanitizeLogParam(container.name)} (attempt ${episode.attempts})`,
+    );
+  }
   try {
-    details = await restartThroughDocker(container);
+    if (!episode.restored) {
+      begin();
+    }
+    const { trigger, dockerApi } = getDockerContext(container);
+    const result = await runContainerLifecycleAction(
+      trigger,
+      dockerApi,
+      container,
+      'restart',
+      log,
+      episode.restored
+        ? (inspection) => {
+            if (episodes.get(episode.key) !== episode) {
+              return false;
+            }
+            const current = getEpisodeContainer(episode);
+            if (
+              !current ||
+              inspection.Id !== container.id ||
+              inspection.State?.Health?.Status === 'healthy'
+            ) {
+              closeEpisode(episode.key);
+              return false;
+            }
+            if (
+              inspection.State?.Running !== true ||
+              inspection.State.Restarting === true ||
+              inspection.State.Health?.Status !== 'unhealthy' ||
+              current.health !== 'unhealthy' ||
+              getUpdateBlocker(current) !== undefined
+            ) {
+              return false;
+            }
+            const currentPolicy = resolvePolicy(current);
+            if (!currentPolicy.enabled || episode.attempts >= currentPolicy.maxRetries) {
+              return false;
+            }
+            begin();
+            episode.restored = false;
+            return true;
+          }
+        : undefined,
+    );
+    if (result.skipped) {
+      if (episodes.get(episode.key) === episode) {
+        deferCheck(episode);
+      }
+      return;
+    }
+    details = result.details;
   } catch (error: unknown) {
+    if (!attempted) {
+      if (getErrorStatusCode(error) === 404 && episodes.get(episode.key) === episode) {
+        closeEpisode(episode.key);
+        return;
+      }
+      throw error;
+    }
     failure = getErrorMessage(error);
     log.warn(
-      `Auto-heal restart ${attempt} of container ${sanitizeLogParam(container.name)} failed (${sanitizeLogParam(failure)})`,
+      `Auto-heal restart ${episode.attempts} of container ${sanitizeLogParam(container.name)} failed (${sanitizeLogParam(failure)})`,
     );
   } finally {
     inFlightRestarts -= 1;
-    episode.inFlight = false;
     restartingKeys.delete(episode.key);
+    if (!attempted) {
+      const index = restartStartTimes.lastIndexOf(reservedAt);
+      if (index !== -1) {
+        restartStartTimes.splice(index, 1);
+      }
+    }
+  }
+  const attempt = episode.attempts;
+  if (episodes.get(episode.key) === episode) {
+    episode.lastRestartAt = Date.now();
+    episode.nextCheckAt = nextCheckAt(episode, policy);
+    await bestEffort('save the restart cooldown', () => persistEpisode(episode));
   }
   const success = failure === undefined;
   await bestEffort('record the restart', () =>
@@ -307,29 +438,26 @@ async function restart(episode: Episode, container: Container): Promise<void> {
   if (episodes.get(episode.key) !== episode) {
     return;
   }
-  episode.lastRestartAt = Date.now();
-  const current = storeContainer.getContainer(episode.containerId);
-  if (!current) {
+  const current = getEpisodeContainer(episode);
+  if (!current || current.health === 'healthy') {
     closeEpisode(episode.key);
     return;
   }
-  const policy = resolvePolicy(current);
-  if (!policy.enabled) {
+  const currentPolicy = resolvePolicy(current);
+  if (!currentPolicy.enabled) {
     closeEpisode(episode.key);
     return;
   }
-  scheduleNext(episode, policy);
+  scheduleNext(episode, currentPolicy);
 }
 
 /** A timer fired: act only if the container still exists and is still unhealthy. */
 async function check(episode: Episode): Promise<void> {
+  episode.checking = true;
   try {
-    const container = storeContainer.getContainer(episode.containerId);
-    if (!container) {
+    const container = getEpisodeContainer(episode);
+    if (!container || container.health === 'healthy') {
       closeEpisode(episode.key);
-      return;
-    }
-    if (container.health !== 'unhealthy') {
       return;
     }
     const policy = resolvePolicy(container);
@@ -337,15 +465,25 @@ async function check(episode: Episode): Promise<void> {
       closeEpisode(episode.key);
       return;
     }
+    if (episode.gaveUp || container.health !== 'unhealthy') {
+      return;
+    }
     const unsupported = getRestartUnsupportedReason(container);
     if (unsupported !== undefined) {
       log.debug(
         `Auto-heal skipping container ${sanitizeLogParam(container.name)}: ${sanitizeLogParam(unsupported)}`,
       );
+      if (episode.restored) {
+        deferCheck(episode);
+      }
       return;
     }
     if (episode.attempts >= policy.maxRetries) {
-      await giveUp(episode, container);
+      if (!episode.restored || (await verifyRestoredHealth(episode, container))) {
+        await giveUp(episode, container);
+      } else if (episodes.get(episode.key) === episode) {
+        deferCheck(episode);
+      }
       return;
     }
     const blocker = restartingKeys.has(episode.key)
@@ -358,18 +496,24 @@ async function check(episode: Episode): Promise<void> {
       armTimer(episode, AUTOHEAL_DEFER_MS);
       return;
     }
-    if (!reserveRestartSlot()) {
+    const reservedAt = reserveRestartSlot();
+    if (reservedAt === undefined) {
       log.debug(
         `Auto-heal holding container ${sanitizeLogParam(container.name)}: the global restart cap is full; checking again in ${AUTOHEAL_DEFER_MS}ms`,
       );
       armTimer(episode, AUTOHEAL_DEFER_MS);
       return;
     }
-    await restart(episode, container);
+    await restart(episode, container, policy, reservedAt);
   } catch (error: unknown) {
     log.warn(
       `Auto-heal check failed for container ${sanitizeLogParam(episode.containerId)} (${sanitizeLogParam(getErrorMessage(error))})`,
     );
+    if (episodes.get(episode.key) === episode && episode.timer === undefined && !episode.gaveUp) {
+      deferCheck(episode);
+    }
+  } finally {
+    episode.checking = false;
   }
 }
 
@@ -388,7 +532,7 @@ function handleHealthStatusChange(payload: ContainerHealthStatusChangeEventPaylo
       return;
     }
     const container = storeContainer.getContainer(payload.containerId);
-    if (!container) {
+    if (!container || episodeKey(container) !== key) {
       closeEpisode(key);
       return;
     }
@@ -403,15 +547,16 @@ function handleHealthStatusChange(payload: ContainerHealthStatusChangeEventPaylo
         key,
         containerId: payload.containerId,
         watcher: payload.watcher,
-        // Stryker disable next-line ObjectLiteral: Episode.agent is write-only, nothing reads it; the agent is already part of the episode key
         ...(payload.agent ? { agent: payload.agent } : {}),
         attempts: 0,
-        inFlight: false,
+        nextCheckAt: Date.now(),
+        checking: false,
+        restored: false,
         gaveUp: false,
       };
       episodes.set(key, episode);
     }
-    if (episode.timer !== undefined || episode.inFlight || episode.gaveUp) {
+    if (episode.timer !== undefined || episode.checking || episode.gaveUp) {
       return;
     }
     scheduleNext(episode, policy);
@@ -429,6 +574,30 @@ function handleContainerRemoved(payload: ContainerLifecycleEventPayload): void {
   closeEpisode(episodeKey({ id: payload.id, watcher: payload.watcher, agent: payload.agent }));
 }
 
+function restoreEpisodes(): void {
+  restoreTimer = undefined;
+  try {
+    for (const record of listEpisodes()) {
+      const key = episodeKey({
+        id: record.containerId,
+        watcher: record.watcher,
+        agent: record.agent,
+      });
+      if (episodes.has(key)) {
+        continue;
+      }
+      const episode = { ...record, key, checking: false, restored: true };
+      episodes.set(key, episode);
+      // Even an exhausted episode gets one check so deleted or healthy rows are pruned.
+      armTimer(episode, record.gaveUp ? 0 : record.nextCheckAt - Date.now());
+    }
+  } catch (error: unknown) {
+    log.warn(`Auto-heal could not restore episodes (${sanitizeLogParam(getErrorMessage(error))})`);
+    restoreTimer = setTimeout(restoreEpisodes, AUTOHEAL_DEFER_MS);
+    restoreTimer.unref();
+  }
+}
+
 /** Start listening. Idempotent. */
 export function init(): void {
   if (subscriptions.length > 0) {
@@ -438,6 +607,7 @@ export function init(): void {
     registerContainerHealthStatusChange(handleHealthStatusChange, HANDLER_OPTIONS),
     registerContainerRemoved(handleContainerRemoved),
   ];
+  restoreEpisodes();
 }
 
 /**
@@ -449,6 +619,8 @@ export function shutdown(): void {
     unsubscribe();
   }
   subscriptions = [];
+  clearTimeout(restoreTimer);
+  restoreTimer = undefined;
   for (const episode of episodes.values()) {
     // Stryker disable next-line ConditionalExpression: clearTimeout(undefined) is a no-op, so always calling it is equivalent
     if (episode.timer !== undefined) {
