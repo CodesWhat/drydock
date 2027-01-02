@@ -45,10 +45,45 @@ describe('restoring compose image edits', () => {
   });
 
   test('does not recreate services removed by the operator', () => {
-    const current = 'name: renamed\n';
+    const current = 'services:\n  other:\n';
     expect(restoreComposeServiceImagesInText(original, written, current, new Set())).toEqual({
       text: current,
       conflicts: [],
+    });
+  });
+
+  test('restores an inserted image at end of file without removing a comment added elsewhere', () => {
+    const before = 'services:\n  web:';
+    const updated = updateComposeServiceImageInText(before, 'web', 'nginx:2');
+    expect(
+      restoreComposeServiceImagesInText(before, updated, `# operator\n${updated}`, new Set()),
+    ).toEqual({
+      text: '# operator\nservices:\n  web:\n',
+      conflicts: [],
+    });
+  });
+
+  test.each(['image:', '? image', 'image: !reset nginx:2'])(
+    'reports an operator changing the image entry to %s',
+    (entry) => {
+      const before = 'services:\n  web:\n    image: nginx:1\n';
+      const updated = updateComposeServiceImageInText(before, 'web', 'nginx:2');
+      const current = `services:\n  web:\n    ${entry}\n`;
+      expect(restoreComposeServiceImagesInText(before, updated, current, new Set())).toEqual({
+        text: current,
+        conflicts: [expect.stringContaining('Cannot restore image for compose service web')],
+      });
+    },
+  );
+
+  test('reports an operator removing the services section', () => {
+    const before = 'services:\n  web:\n    image: nginx:1\n';
+    const updated = updateComposeServiceImageInText(before, 'web', 'nginx:2');
+    expect(
+      restoreComposeServiceImagesInText(before, updated, 'name: renamed\n', new Set()),
+    ).toEqual({
+      text: 'name: renamed\n',
+      conflicts: [expect.stringContaining('Cannot restore image for compose service web')],
     });
   });
 });

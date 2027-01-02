@@ -1566,12 +1566,24 @@ describe('Dockercompose compose refresh operation records', () => {
     const active = updateOperationStore.listActiveOperations();
     const spec = await docker.dockerApi.getContainer('old-id').inspect();
 
+    const container = composeContainer();
+    const expectedImageId = await docker.dockerApi.getImage('nginx:0.9.0').inspect();
+    const rollbackConfig = await trigger.stopAndRemoveContainer(
+      docker.dockerApi.getContainer('old-id'),
+      spec,
+      container,
+      trigger.log,
+      { expectedImageId: expectedImageId.Id },
+    );
+    expect(rollbackConfig).toEqual({ targetImageId: expectedImageId.Id });
     await trigger.recreateContainer(
       docker.dockerApi,
       spec,
       'nginx:0.9.0',
-      composeContainer(),
+      container,
       trigger.log,
+      undefined,
+      rollbackConfig,
     );
 
     expect(docker.calls[0]).toMatch(/^rename nginx to nginx-old-\d+$/);

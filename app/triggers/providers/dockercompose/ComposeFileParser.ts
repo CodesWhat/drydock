@@ -287,8 +287,9 @@ function imagePairs(doc: ComposeDocument) {
 }
 
 function imageValueText(text: string, pair: ImagePair | undefined) {
-  const range = pair?.value?.range;
-  return range ? text.slice(range[0], range[1]) : undefined;
+  if (!pair) return undefined;
+  const range = pair.value?.range;
+  return range ? text.slice(range[0], range[1]) : '';
 }
 
 function imageLine(text: string, pair: ImagePair) {
@@ -307,15 +308,19 @@ function restoreImageEntry(
   const writtenValue = imageValueText(texts.updated, pairs.written);
   const liveValue = imageValueText(texts.current, pairs.live);
   // A value already undone by the operator needs no further change.
-  if (oldValue === writtenValue || (liveValue === oldValue && !!pairs.before === !!pairs.live)) {
+  if (oldValue === writtenValue || liveValue === oldValue) {
     return undefined;
   }
-  if (!pairs.live || liveValue !== writtenValue) {
+  if (
+    !pairs.live ||
+    liveValue !== writtenValue ||
+    pairs.live.value?.tag !== pairs.written.value?.tag
+  ) {
     return `Cannot restore image for compose service ${service}: its image changed after Drydock wrote the file`;
   }
-  if (pairs.before) {
+  if (oldValue !== undefined) {
     const [start, end] = pairs.live.value!.range!;
-    return { start, end, text: oldValue ?? '' };
+    return { start, end, text: oldValue };
   }
   const line = imageLine(texts.current, pairs.live);
   // Only delete a whole line when it is still the single entry Drydock inserted.
