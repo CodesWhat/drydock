@@ -28,6 +28,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- Compose rollback keeps unrelated edits made during a health check and reports a conflict if you changed the same image. Cleanup after a backup restore now times out if Docker stops responding.
+- Changing only the maturity mode keeps inherited age rules. Updates between prereleases of the same version use the general minimum age.
+- CPU readings stay visible when Docker returns stats but can't confirm the container start time. Alerts still require verified samples.
+- Automatic notification retries keep resource alerts and recoveries in order for each destination, container and metric.
+- Switching SBOM formats no longer lets you download the previous document under the new format's filename.
 - After a controller restart, queued updates still respect failed dependencies. Drydock skips a dependent restart when all its prerequisites were only previewed or staged.
 - Auto-heal resumes pending checks after a controller restart with persistent storage. It keeps retry limits and cooldowns and retries a failed store read.
 - An approved update that fails during startup recovery returns to the queue when the same candidate is still eligible. Completed rollbacks keep their decision.
