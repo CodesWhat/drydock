@@ -28,6 +28,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ### Fixed
 
+- After a controller restart, queued updates still respect failed dependencies. Drydock skips a dependent restart when all its prerequisites were only previewed or staged.
+- Auto-heal resumes pending checks after a controller restart with persistent storage. It keeps retry limits and cooldowns and retries a failed store read.
+- An approved update that fails during startup recovery returns to the queue when the same candidate is still eligible. Completed rollbacks keep their decision.
+- Cleanup can continue with other resource types when one Docker inventory request fails. Slow threshold checks no longer pile up or block other hosts, and rollback checks scale better on large image inventories.
+- Updates and cleanup on the same watcher now coordinate so cleanup cannot remove an image between pull and replacement.
 - Drydock now removes temporary files after failed writes to Compose files, the KEV cache and Portwing audience pins. If cleanup also fails, Drydock reports the original error.
 - Before updating the Grype database, Drydock checks for old partial downloads left by interrupted workers and local commands. It keeps the installed database and recent downloads ([#1969](https://github.com/CodesWhat/drydock/issues/1969)).
 - Opening Security or Containers details with SBOM generation off no longer starts Syft or Trivy or shows a failed SBOM request. Local scans skip staging images for disabled generators, and the UI hides SBOM controls when no scanner is configured. The API still serves cached documents with a configured scanner ([#2069](https://github.com/CodesWhat/drydock/issues/2069)).

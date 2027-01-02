@@ -900,23 +900,92 @@ describe('removal and shutdown', () => {
       expect(listEpisodes()).toEqual([expect.objectContaining({ containerId: 'c1' })]);
     });
 
-    test('retries loading episodes after a temporary database outage', async () => {
-      putContainer('c1', { labels: { ...BASE_LABELS, 'dd.autoheal.delay': '1m' } });
-      await transition('unhealthy');
-      shutdown();
-      database.close();
+    test.each([false, true])(
+      'preserves the saved cooldown and retry cap through a database outage (exhausted=%s)',
+      async (exhausted) => {
+        putContainer('c1', { labels: { ...BASE_LABELS, 'dd.autoheal.max-retries': '1' } });
+        await transition('unhealthy');
+        await advance(exhausted ? 80_000 : 15_000);
+        const [record] = listEpisodes();
+        shutdown();
+        database.close();
 
-      init();
-      expect(mocks.log.warn).toHaveBeenCalledWith(
-        expect.stringContaining('Auto-heal could not restore episodes'),
-      );
-      database = openDatabase(databasePath);
-      createCollections(database);
-      // A current observation arrives before the pending restore retry.
-      await transition('unhealthy');
-      await advance(60_000);
-      expect(mocks.restart).toHaveBeenCalledTimes(1);
-    });
+        init();
+        expect(mocks.log.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Auto-heal could not restore episodes'),
+        );
+        database = openDatabase(databasePath);
+        createCollections(database);
+        await transition('starting');
+        await transition('unhealthy');
+        expect(listEpisodes()).toEqual([record]);
+
+        await advance(exhausted ? 80_000 : 65_000);
+        expect(mocks.restart).toHaveBeenCalledTimes(1);
+        expect(gaveUpSpy).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test.each(['healthy', 'removed'])(
+      'closes a saved episode during startup if the container is %s',
+      async (what) => {
+        putContainer();
+        await transition('unhealthy');
+        shutdown();
+        database.close();
+        init();
+
+        if (what === 'healthy') {
+          await transition('healthy');
+          await transition('unhealthy');
+        } else {
+          containers.delete('c1');
+          await event.emitContainerRemoved({ id: 'c1', watcher: 'local' });
+        }
+
+        database = openDatabase(databasePath);
+        createCollections(database);
+        await advance(AUTOHEAL_DEFER_MS);
+        if (what === 'healthy') {
+          expect(listEpisodes()[0]?.nextCheckAt).toBe(Date.now() + 10_000);
+        } else {
+          expect(listEpisodes()).toEqual([]);
+        }
+        expect(mocks.restart).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([false, true])(
+      'uses the later of persisted completion or Docker start time (controller saw completion=%s)',
+      async (completed) => {
+        putContainer('c1', { labels: { ...BASE_LABELS, 'dd.autoheal.cooldown': '10s' } });
+        holdRestarts();
+        const startedAt = new Date(Date.now() + 25_000).toISOString();
+        await transition('unhealthy');
+        await advance(10_000);
+        if (completed) {
+          await advance(20_000);
+          pendingRestarts[0].resolve();
+          await advance(0);
+          restartController();
+        } else {
+          shutdown();
+          pendingRestarts[0].resolve();
+          await advance(20_000);
+          restartController();
+        }
+        mocks.inspect.mockResolvedValue({
+          Id: 'c1',
+          Name: '/name-c1',
+          State: { Running: true, StartedAt: startedAt, Health: { Status: 'unhealthy' } },
+        });
+
+        await advance(completed ? 19_999 : 14_999);
+        expect(mocks.restart).toHaveBeenCalledTimes(1);
+        await advance(1);
+        expect(mocks.restart).toHaveBeenCalledTimes(2);
+      },
+    );
 
     test.each(['starting', 'restarting'])(
       'defers a restored restart if Docker is %s',
@@ -964,6 +1033,19 @@ describe('removal and shutdown', () => {
       await advance(10_000);
       expect(mocks.restart).not.toHaveBeenCalled();
       await advance(AUTOHEAL_DEFER_MS);
+      expect(mocks.restart).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps the first timer if the initial episode write fails', async () => {
+      putContainer();
+      database.exec('PRAGMA query_only = ON');
+      await transition('unhealthy');
+      expect(mocks.log.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Auto-heal could not handle a health change'),
+      );
+      database.exec('PRAGMA query_only = OFF');
+
+      await advance(10_000);
       expect(mocks.restart).toHaveBeenCalledTimes(1);
     });
 
@@ -1300,6 +1382,44 @@ describe('errors stay contained', () => {
       'Auto-heal could not handle a health change (store down)',
     );
   });
+
+  test('retries the initial unhealthy read without another event', async () => {
+    putContainer();
+    mocks.getContainer.mockImplementationOnce(() => {
+      throw new Error('store down');
+    });
+
+    await transition('unhealthy');
+    await advance(AUTOHEAL_DEFER_MS + 9_999);
+    expect(mocks.restart).not.toHaveBeenCalled();
+    await advance(1);
+    expect(restartedSpy).toHaveBeenCalledWith(expect.objectContaining({ attempt: 1 }));
+  });
+
+  test.each(['healthy', 'removed', 'different agent', 'starting', 'shutdown'])(
+    'drops a deferred unhealthy read after %s',
+    async (what) => {
+      putContainer();
+      mocks.getContainer.mockImplementationOnce(() => {
+        throw new Error('store down');
+      });
+
+      await transition('unhealthy');
+      if (what === 'healthy') {
+        await transition('healthy');
+      } else if (what === 'removed') {
+        await event.emitContainerRemoved({ id: 'c1', watcher: 'local' });
+      } else if (what === 'different agent') {
+        putContainer('c1', { agent: 'other' });
+      } else if (what === 'starting') {
+        await transition('starting');
+      } else {
+        shutdown();
+      }
+      await advance(AUTOHEAL_DEFER_MS + 10_000);
+      expect(mocks.restart).not.toHaveBeenCalled();
+    },
+  );
 
   test('retries a transient store failure without waiting for a new health event', async () => {
     putContainer();
