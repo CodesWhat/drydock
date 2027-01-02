@@ -27,6 +27,7 @@ import {
 import type { ScannerInputArchive } from './backends/docker.js';
 import type { CosignTrustMaterial } from './cosign-policy.js';
 import { isImmutableDigest, isScannedRefPinnedTo } from './digest.js';
+import { pruneStaleGrypeCommandDownloads } from './grype-command-cache.js';
 import { createGrypeDatabaseWarmup } from './grype-warmup.js';
 import { type LocalImageSource, LocalImageUnsupportedError } from './local-image-source.js';
 import {
@@ -636,9 +637,16 @@ const sharedGrypeDatabaseWarmup = createGrypeDatabaseWarmup({
         `Grype command "${sanitizeLogParam(command)}" is invalid; use a command name or absolute path`,
       );
     }
+    const args = buildGrypeWarmupArgs(configuration.grype.extraArgs);
+    await pruneStaleGrypeCommandDownloads({
+      env: process.env,
+      hasExplicitConfig: args.length > 2,
+      warmupTimeoutMs: GRYPE_DB_WARMUP_TIMEOUT_MS,
+      warn: (message) => logGrypeWarmup.warn(message),
+    });
     await runCommand({
       command,
-      args: buildGrypeWarmupArgs(configuration.grype.extraArgs),
+      args,
       timeout: GRYPE_DB_WARMUP_TIMEOUT_MS,
       maxBuffer: GRYPE_DB_WARMUP_MAX_BUFFER_BYTES,
       env: process.env,

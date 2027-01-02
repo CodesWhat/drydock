@@ -125,6 +125,16 @@ function stubGrype(updateResult: 'ok' | 'fail' = 'ok') {
 const dbUpdates = () => calls.filter((call) => call.args[0] === 'db');
 const imageScans = () => calls.filter((call) => call.args[0] !== 'db');
 
+function useCacheWithAbandonedDownload() {
+  const cache = fs.mkdtempSync(path.join(fakeBin, 'grype-cache-'));
+  const download = path.join(cache, 'grype-db-download123');
+  fs.mkdirSync(download);
+  const old = new Date(Date.now() - 60 * 60 * 1000);
+  fs.utimesSync(download, old, old);
+  vi.stubEnv('GRYPE_DB_CACHE_DIR', cache);
+  return download;
+}
+
 beforeEach(async () => {
   vi.resetModules();
   vi.resetAllMocks();
@@ -145,6 +155,36 @@ afterEach(() => vi.unstubAllEnvs());
 const images = ['img:1', 'img:2', 'img:3', 'img:4'];
 
 describe('command mode', () => {
+  test('removes abandoned downloads before launching the shared database update', async () => {
+    const download = useCacheWithAbandonedDownload();
+    stubGrype();
+    const exec = execControl.impl!;
+    execControl.impl = (...args) => {
+      expect(fs.existsSync(download)).toBe(false);
+      return exec(...args);
+    };
+
+    await expect(scan.warmGrypeDatabase()).resolves.toBe('ready');
+
+    expect(dbUpdates()).toHaveLength(1);
+  });
+
+  test('logs a cache cleanup failure and still runs the shared database update', async () => {
+    const download = useCacheWithAbandonedDownload();
+    stubGrype();
+    const lstat = vi.spyOn(fs.promises, 'lstat').mockRejectedValueOnce(new Error('access denied'));
+
+    try {
+      await expect(scan.warmGrypeDatabase()).resolves.toBe('ready');
+    } finally {
+      lstat.mockRestore();
+    }
+
+    expect(mockLogWarn).toHaveBeenCalledWith(expect.stringContaining('access denied'));
+    expect(fs.existsSync(download)).toBe(true);
+    expect(dbUpdates()).toHaveLength(1);
+  });
+
   test('concurrent Grype scans share one database update', async () => {
     stubGrype();
 
@@ -350,9 +390,11 @@ describe('operator opt-out', () => {
   });
 
   test('warm-up returns skipped', async () => {
+    const download = useCacheWithAbandonedDownload();
     vi.stubEnv('GRYPE_DB_AUTO_UPDATE', '0');
 
     await expect(scan.warmGrypeDatabase()).resolves.toBe('skipped');
+    expect(fs.existsSync(download)).toBe(true);
   });
 
   test.each(['true', '1', ''])('still warms when GRYPE_DB_AUTO_UPDATE is %j', async (value) => {
