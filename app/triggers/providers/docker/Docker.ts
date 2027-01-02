@@ -56,6 +56,7 @@ import { cacheSecurityState } from '../../../store/container.js';
 import { isMemoryStore, save as saveStore } from '../../../store/index.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { resolveActionConcurrency } from '../../../updates/action-concurrency.js';
+import { acquireDockerHostUpdates, dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { Semaphore } from '../../../updates/lock-primitives.js';
 import {
@@ -803,6 +804,20 @@ class Docker<
     return this.updateSemaphore;
   }
 
+  protected async acquireHostUpdatePermit(
+    containers: readonly Partial<Pick<Container, 'watcher' | 'agent'>>[],
+  ): Promise<() => void> {
+    const semaphore = this.getUpdateSemaphore();
+    const releaseHosts = await acquireDockerHostUpdates(
+      containers.flatMap(({ watcher, agent }) => (watcher ? [dockerHostKey(watcher, agent)] : [])),
+    );
+    const releasePermit = await semaphore.acquire();
+    return () => {
+      releasePermit();
+      releaseHosts();
+    };
+  }
+
   protected readonly imagePreloader: ImagePreloader = new ImagePreloader(this);
 
   async init() {
@@ -963,13 +978,16 @@ class Docker<
             };
             // Under the update lock, and only for the scheduled operation, so
             // the timer never acts on an update that started meanwhile.
-            await withContainerUpdateLocks(this.getUpdateLockKeys(container), () =>
-              this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
-                dockerApi,
-                container,
-                logContainer,
-                operationId,
-              ),
+            await withContainerUpdateLocks(
+              this.getUpdateLockKeys(container),
+              () =>
+                this.containerUpdateExecutor.reconcileInProgressContainerUpdateOperation(
+                  dockerApi,
+                  container,
+                  logContainer,
+                  operationId,
+                ),
+              { dockerHostKeys: [dockerHostKey(container.watcher, container.agent)] },
             );
           } catch (e: unknown) {
             this.log?.warn?.(
@@ -4335,6 +4353,7 @@ class Docker<
       {
         bypassGlobalCap: exclusiveUpdate,
         exclusive: exclusiveUpdate,
+        dockerHostKeys: [dockerHostKey(container.watcher, container.agent)],
         skipLifecycleGate: options?.lifecycleAlreadyAcquired === true,
         // Stryker disable next-line ConditionalExpression: skipUpdateLocks is only read when skipLifecycleGate is true, which is the same condition.
         skipUpdateLocks: options?.lifecycleAlreadyAcquired === true,
@@ -4381,7 +4400,7 @@ class Docker<
     runtimeContext: unknown,
     update: () => Promise<unknown>,
   ): Promise<void> {
-    const release = await this.getUpdateSemaphore().acquire();
+    const release = await this.acquireHostUpdatePermit([container]);
     try {
       // An operator can cancel while this update waits for a permit. The
       // cancel API already closed the operation, so just give the permit back.

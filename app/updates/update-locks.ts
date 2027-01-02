@@ -1,5 +1,6 @@
 import log from '../log/index.js';
 import { parseEnvNonNegativeInteger } from '../util/parse.js';
+import { withDockerHostUpdates } from './docker-host-activity.js';
 import { LockManager, Semaphore } from './lock-primitives.js';
 
 export interface ContainerLockReference {
@@ -222,31 +223,34 @@ export function hasUpdateConcurrencyCap(): boolean {
   return globalSemaphore !== null;
 }
 
-export async function withContainerUpdateLocks<T>(
+interface ContainerUpdateLockOptions<T> {
+  bypassGlobalCap?: boolean;
+  exclusive?: boolean;
+  skipLifecycleGate?: boolean;
+  skipUpdateLocks?: boolean;
+  dockerHostKeys?: readonly string[];
+  retainExclusiveOnResult?: (result: T) => RetainedExclusiveLifecycle | undefined;
+  retainExclusiveOnError?: (error: unknown) => RetainedExclusiveLifecycle | undefined;
+}
+
+async function runWithUpdateLocks<T>(
   keys: readonly string[],
-  fn: () => Promise<T>,
-  options?: {
-    bypassGlobalCap?: boolean;
-    exclusive?: boolean;
-    skipLifecycleGate?: boolean;
-    skipUpdateLocks?: boolean;
-    retainExclusiveOnResult?: (result: T) => RetainedExclusiveLifecycle | undefined;
-    retainExclusiveOnError?: (error: unknown) => RetainedExclusiveLifecycle | undefined;
-  },
+  run: () => Promise<T>,
+  options?: ContainerUpdateLockOptions<T>,
 ): Promise<T> {
   if (options?.skipLifecycleGate === true) {
-    return options.skipUpdateLocks === true ? fn() : updateLockManager.withLocks(keys, fn);
+    return options.skipUpdateLocks === true ? run() : updateLockManager.withLocks(keys, run);
   }
   return updateLifecycleGate.withAccess(
     options?.exclusive === true,
     async () => {
       if (globalSemaphore === null || options?.bypassGlobalCap === true) {
-        return updateLockManager.withLocks(keys, fn);
+        return updateLockManager.withLocks(keys, run);
       }
 
       const releaseSemaphore = await globalSemaphore.acquire();
       try {
-        return await updateLockManager.withLocks(keys, fn);
+        return await updateLockManager.withLocks(keys, run);
       } finally {
         releaseSemaphore();
       }
@@ -254,6 +258,20 @@ export async function withContainerUpdateLocks<T>(
     options?.retainExclusiveOnResult,
     options?.retainExclusiveOnError,
   );
+}
+
+export async function withContainerUpdateLocks<T>(
+  keys: readonly string[],
+  run: () => Promise<T>,
+  options?: ContainerUpdateLockOptions<T>,
+): Promise<T> {
+  if (options?.dockerHostKeys) {
+    // Do not occupy a global update slot while waiting for this host's cleanup.
+    return withDockerHostUpdates(options.dockerHostKeys, () =>
+      runWithUpdateLocks(keys, run, options),
+    );
+  }
+  return runWithUpdateLocks(keys, run, options);
 }
 
 export function buildContainerLockKey(container: ContainerLockReference): string {

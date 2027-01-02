@@ -6,6 +6,11 @@ import Docker from '../triggers/providers/docker/Docker.js';
 import { RedactedCreateConfigError } from '../triggers/providers/docker/redacted-create-config.js';
 import { NativeRollbackRecoveryDeferredError } from '../triggers/providers/docker/rollback-operation.js';
 import Dockercompose from '../triggers/providers/dockercompose/Dockercompose.js';
+import {
+  dockerHostKey,
+  getDockerHostActivity,
+  tryAcquireDockerHostCleanup,
+} from '../updates/docker-host-activity.js';
 
 const {
   mockRouter,
@@ -3026,6 +3031,31 @@ describe('Backup Router', () => {
         expect.any(Function),
         { bypassGlobalCap: true },
       );
+    });
+
+    test('reserves the Docker host before pulling a backup through replacement', async () => {
+      const key = dockerHostKey(container.watcher);
+      const finishCleanup = tryAcquireDockerHostCleanup(key)!;
+      const checkHost = vi.fn(async () => {
+        expect(getDockerHostActivity(key)).toBe('update');
+        expect(tryAcquireDockerHostCleanup(key)).toBeUndefined();
+      });
+      const trigger = setup({ pullImage: checkHost, recreateContainer: checkHost });
+      const res = createMockResponse();
+      const rollback = getHandler('post', '/:id/rollback')(
+        createMockRequest({ params: { id: 'c1' } }),
+        res,
+      );
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(trigger.pullImage).not.toHaveBeenCalled();
+      } finally {
+        finishCleanup();
+        await rollback;
+      }
+      expect(checkHost).toHaveBeenCalledTimes(2);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(getDockerHostActivity(key)).toBeUndefined();
     });
 
     test('audits a failed rollback with the rollback action', async () => {

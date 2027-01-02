@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { buildContainerLockKey } from '../../../updates/update-locks.js';
 import { startHealthMonitor } from './HealthMonitor.js';
 import {
@@ -251,6 +252,7 @@ describe('HealthMonitor rollback locking', () => {
     const expectedKey = buildContainerLockKey({ watcher: 'local', name: 'web' } as never);
     expect(mockWithLocks).toHaveBeenCalledWith([expectedKey], expect.any(Function), {
       bypassGlobalCap: true,
+      dockerHostKeys: [dockerHostKey('local')],
     });
     abortController.abort();
   });
@@ -269,7 +271,7 @@ describe('HealthMonitor rollback locking', () => {
     expect(mockWithLocks).toHaveBeenCalledWith(
       ['compose:project', 'container:web'],
       expect.any(Function),
-      { bypassGlobalCap: true },
+      { bypassGlobalCap: true, dockerHostKeys: [dockerHostKey('local')] },
     );
     abortController.abort();
   });

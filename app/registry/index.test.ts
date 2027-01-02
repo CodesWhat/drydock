@@ -56,6 +56,10 @@ vi.mock('../volumes/helper.js', async (importOriginal) => ({
   reapVolumeBrowserHelpers: vi.fn(async () => 0),
 }));
 
+vi.mock('../cleanup/scheduler.js', () => ({
+  shutdown: vi.fn(),
+}));
+
 vi.mock('../autoheal/executor.js', () => ({
   shutdown: vi.fn(),
 }));
@@ -1560,6 +1564,7 @@ test('shutdown should deregister all and exit 0', async () => {
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {});
   const securityScheduler = await import('../security/scheduler.js');
   const maturityScheduler = await import('../maturity/scheduler.js');
+  const cleanupScheduler = await import('../cleanup/scheduler.js');
   const autohealExecutor = await import('../autoheal/executor.js');
   const reaper = await import('../security/scan-input-reaper.js');
   const cancelFollowUp = vi.spyOn(reaper, 'cancelStaleScanInputFollowUp');
@@ -1573,6 +1578,7 @@ test('shutdown should deregister all and exit 0', async () => {
   expect(store.save).toHaveBeenCalledTimes(1);
   expect(securityScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(maturityScheduler.shutdown).toHaveBeenCalledTimes(1);
+  expect(cleanupScheduler.shutdown).toHaveBeenCalledTimes(1);
   expect(autohealExecutor.shutdown).toHaveBeenCalledTimes(1);
   expect(exitSpy).toHaveBeenCalledWith(0);
   exitSpy.mockRestore();

@@ -1,4 +1,12 @@
-import { releaseRetainedSelfUpdateLifecycle } from '../../../updates/update-locks.js';
+import {
+  dockerHostKey,
+  tryAcquireDockerHostCleanup,
+} from '../../../updates/docker-host-activity.js';
+import {
+  buildContainerLockKey,
+  getUpdateLockSnapshot,
+  releaseRetainedSelfUpdateLifecycle,
+} from '../../../updates/update-locks.js';
 import {
   createTriggerContainer,
   docker,
@@ -32,6 +40,51 @@ const lifecycle = (container, options?, runtimeContext?) =>
   } as never);
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+describe('cleanup coordination', () => {
+  test('waits for the same host before running the update pipeline', async () => {
+    const target = createTriggerContainer({ name: 'target', agent: 'edge' });
+    const peer = createTriggerContainer({ name: 'peer', watcher: 'another' });
+    const finishCleanup = tryAcquireDockerHostCleanup(dockerHostKey(target.watcher, 'edge'))!;
+    const classification = vi.spyOn(docker, 'classifySelfUpdate').mockResolvedValue('peer');
+    const run = useRun(() => true);
+    const pending = docker.trigger(target);
+    try {
+      await settle();
+      expect(getUpdateLockSnapshot().held).not.toContain(buildContainerLockKey(target));
+      expect(run).not.toHaveBeenCalled();
+      await expect(docker.trigger(peer)).resolves.toBeUndefined();
+      expect(run.mock.calls.map(([container]) => container.name)).toEqual(['peer']);
+    } finally {
+      finishCleanup();
+      await pending;
+      classification.mockRestore();
+    }
+    expect(run.mock.calls.map(([container]) => container.name)).toEqual(['peer', 'target']);
+  });
+
+  test('keeps cleanup out until the update pipeline is done handling failure', async () => {
+    const target = createTriggerContainer();
+    const key = dockerHostKey(target.watcher);
+    const end = Promise.withResolvers<void>();
+    const error = new Error('Update rolled back');
+    const run = useRun(async () => {
+      await end.promise;
+      throw error;
+    });
+    const pending = expect(lifecycle(target)).rejects.toBe(error);
+    try {
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      expect(tryAcquireDockerHostCleanup(key)).toBeUndefined();
+    } finally {
+      end.resolve();
+      await pending;
+    }
+    const finishCleanup = tryAcquireDockerHostCleanup(key);
+    expect(finishCleanup).toBeTypeOf('function');
+    finishCleanup?.();
+  });
+});
 
 describe('lifecycle result handling', () => {
   test.each([

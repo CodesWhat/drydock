@@ -16,6 +16,7 @@ import {
 } from '../../../model/container.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
 import { OperationCancelledError } from '../../../store/update-operation.js';
+import { dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { classifyDuplicateOpTerminalStatus } from '../../../updates/duplicate-op-classification.js';
 import { startHealthGateHeartbeat } from '../../../updates/health-gate-heartbeat.js';
 import {
@@ -2457,7 +2458,7 @@ class ContainerUpdateExecutor {
     request: BuiltImageUpdateRequest,
     runtimeContext?: unknown,
   ): Promise<boolean> {
-    return withContainerUpdateLocks([buildContainerLockKey(container)], async () => {
+    const recreate = async () => {
       const { buildId, hostId, tag, imageId } = request.plan;
       const selected = request.plan.targets.find(({ id }) => id === container.id);
       if (!selected || selected.name !== container.name || container.agent) {
@@ -2529,6 +2530,9 @@ class ContainerUpdateExecutor {
         await request.afterReplace(builtImage.replacementId!);
       }
       return updated;
+    };
+    return withContainerUpdateLocks([buildContainerLockKey(container)], recreate, {
+      dockerHostKeys: [dockerHostKey(container.watcher, container.agent)],
     });
   }
 

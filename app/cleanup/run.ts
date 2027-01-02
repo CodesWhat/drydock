@@ -4,6 +4,11 @@ import logger from '../log/index.js';
 import { sanitizeLogParam } from '../log/sanitize.js';
 import * as registry from '../registry/index.js';
 import { listActiveOperations } from '../store/update-operation.js';
+import {
+  dockerHostKey,
+  getDockerHostActivity,
+  tryAcquireDockerHostCleanup,
+} from '../updates/docker-host-activity.js';
 import { getErrorMessage } from '../util/error.js';
 import { executeCleanup } from './engine.js';
 import type {
@@ -80,7 +85,17 @@ export function hasActiveUpdate(host: CleanupHost): boolean {
 }
 
 export function isHostBusy(host: CleanupHost): boolean {
-  return hostsRunning.has(host.id) || hasActiveUpdate(host);
+  return (
+    hostsRunning.has(host.id) ||
+    Boolean(getDockerHostActivity(dockerHostKey(host.name, host.agent))) ||
+    hasActiveUpdate(host)
+  );
+}
+
+export function reserveEstimate(host: CleanupHost): (() => void) | undefined {
+  if (isHostBusy(host)) return undefined;
+  hostsRunning.add(host.id);
+  return () => hostsRunning.delete(host.id);
 }
 
 function formatBytes(bytes: number): string {
@@ -165,6 +180,13 @@ export async function runCleanupOnHost(
     return skip('update-in-progress');
   }
 
+  const key = dockerHostKey(host.name, host.agent);
+  const release = dryRun ? undefined : tryAcquireDockerHostCleanup(key);
+  if (!dryRun && !release) {
+    return skip(
+      getDockerHostActivity(key) === 'cleanup' ? 'already-running' : 'update-in-progress',
+    );
+  }
   hostsRunning.add(host.id);
   try {
     const execution = await executeCleanup(host, policy, { dryRun });
@@ -186,6 +208,7 @@ export async function runCleanupOnHost(
     });
   } finally {
     hostsRunning.delete(host.id);
+    release?.();
   }
 }
 

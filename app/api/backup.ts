@@ -33,6 +33,7 @@ import {
   type NamespaceOwnerOutage,
   recordSharedNamespaceSharers,
 } from '../triggers/providers/docker/SharedNamespaceDependents.js';
+import { acquireDockerHostUpdates, dockerHostKey } from '../updates/docker-host-activity.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../updates/update-locks.js';
 import {
   createContainerBackupScope,
@@ -310,6 +311,7 @@ async function rollbackContainer(req: Request, res: Response) {
   let operationId: string | undefined;
   let sharerFailures: string[] | undefined;
   let autoRemoveRollback = false;
+  let releaseHost: (() => void) | undefined;
 
   try {
     const watcher = trigger.getWatcher(container);
@@ -393,7 +395,9 @@ async function rollbackContainer(req: Request, res: Response) {
       backupImage,
     );
 
-    // Pull the backup image
+    releaseHost = await acquireDockerHostUpdates([
+      dockerHostKey(container.watcher, container.agent),
+    ]);
     await trigger.pullImage(dockerApi, auth, backupImage, log);
 
     // Same per-container lock updates take, so the rollback can't interleave
@@ -584,6 +588,8 @@ async function rollbackContainer(req: Request, res: Response) {
       log,
       res,
     });
+  } finally {
+    releaseHost?.();
   }
 }
 

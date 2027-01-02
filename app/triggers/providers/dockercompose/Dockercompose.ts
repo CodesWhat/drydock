@@ -22,6 +22,7 @@ import { getPullAuthIfServed } from '../../../registries/registry-binding.js';
 import { getState } from '../../../registry/index.js';
 import { resolveConfiguredPath, resolveConfiguredPathWithinBase } from '../../../runtime/paths.js';
 import * as updateOperationStore from '../../../store/update-operation.js';
+import { dockerHostKey } from '../../../updates/docker-host-activity.js';
 import {
   verifyContainerStillRunning,
   verifyReplacementStillRunning,
@@ -197,7 +198,7 @@ interface DockerApiLike {
 type ContainersByComposeFileEntry = {
   composeFile: string;
   composeFiles: string[];
-  containers: unknown[];
+  containers: ComposeContainerReference[];
 };
 
 type HostToContainerBindMount = {
@@ -210,6 +211,7 @@ type ComposeContainerReference = {
   name?: string;
   labels?: Record<string, string>;
   watcher?: string;
+  agent?: string;
   // Optional dependency-ordering fields (v1.7 Phase 6.1, #219). Not declared
   // by every caller of this narrowed reference type, but the underlying
   // watcher-discovered Container objects always carry them (resolved by
@@ -2969,11 +2971,10 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
     // nothing. The shared semaphore does, because every group here, and
     // every single-container call routed through it, draws from the same
     // pool of permits.
-    const semaphore = this.getUpdateSemaphore();
     return this.finishUpdateBatch(
       Array.from(containersByComposeFile.values()).map(
         async ({ composeFile, composeFiles, containers: queuedContainersInFile }) => {
-          const release = await semaphore.acquire();
+          const release = await this.acquireHostUpdatePermit(queuedContainersInFile);
           try {
             // An operator can cancel while this group waits for a permit. The
             // cancel API already closed those operations, so leave them out.
@@ -4246,6 +4247,9 @@ class Dockercompose extends Docker<DockercomposeTriggerConfiguration> {
       {
         bypassGlobalCap,
         exclusive: exclusiveLifecycleRequired,
+        dockerHostKeys: mappingsNeedingRuntimeUpdate.map(({ container }) =>
+          dockerHostKey(container.watcher, container.agent),
+        ),
         retainExclusiveOnResult: (result) =>
           exclusiveLifecycleRequired && result === true && selfUpdateOperationId
             ? { operationId: selfUpdateOperationId }

@@ -1,6 +1,7 @@
 import { getAuditCounter } from '../../../prometheus/audit.js';
 import * as auditStore from '../../../store/audit.js';
 import * as backupStore from '../../../store/backup.js';
+import { dockerHostKey } from '../../../updates/docker-host-activity.js';
 import { verifyContainerStillRunning } from '../../../updates/post-start-liveness.js';
 import { buildContainerLockKey, withContainerUpdateLocks } from '../../../updates/update-locks.js';
 import {
@@ -333,6 +334,7 @@ async function performRollback(context: RollbackContext): Promise<DeferredRollba
   ];
   return withContainerUpdateLocks(lockKeys, () => runRollback(context), {
     bypassGlobalCap: true,
+    dockerHostKeys: [dockerHostKey(containerRef.watcher, containerRef.agent)],
   });
 }
 

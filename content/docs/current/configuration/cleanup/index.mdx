@@ -51,6 +51,8 @@ DD_CLEANUP_DISK_DANGLINGIMAGES=true
 DD_CLEANUP_DISK_BUILDCACHE=true
 ```
 
+Threshold checks run independently across hosts. On each host, Drydock checks one policy at a time and skips repeated ticks for a policy already waiting or running. A check cancels its inventory requests after 60 seconds. The next scheduled check can try again.
+
 ### Why a bytes threshold
 
 The Docker API reports how much space images, containers, volumes and build cache use, but not how full the filesystem under the Docker data root is. The threshold is therefore a number of reclaimable bytes: Drydock works out what the enabled types would free on the host and runs the policy when that reaches `THRESHOLDBYTES`. A threshold-only policy only checks every `CHECKCRON`; a dry-run policy with a threshold logs and audits on every check that crosses it.
@@ -69,7 +71,7 @@ The Docker API reports how much space images, containers, volumes and build cach
 - Anything labeled `dd.cleanup.exclude=true`: containers, images, volumes and networks. Network pruning passes this to Docker as a `label!=` filter; the other types check the label before removing. Build cache has no labels, so it can't be excluded.
 - The rollback backup of a recent Drydock update. An image whose tag or registry digest matches a backup recorded within `PROTECTHOURS` is kept, which also covers the case where a same-tag update left the backup image untagged. Backups are not recorded per host, so this protection applies on every host.
 - A container Drydock renamed to `<name>-old-<timestamp>` during an update, until `PROTECTHOURS` have passed since the rename. The image it uses is kept with it.
-- Anything on a host that has an update in progress. The run is skipped and recorded as skipped, and a scheduled policy tries again at its next run.
+- Anything on a host that has an update in progress. The run is skipped and recorded as skipped, and a scheduled policy tries again at its next run. If cleanup started first, an update on the same watcher waits for cleanup to finish before pulling its image. Configure one watcher per Docker engine so both jobs share the same host identity.
 
 ## Volumes
 
