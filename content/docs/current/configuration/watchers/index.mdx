@@ -1154,7 +1154,7 @@ labels:
   dd.updatePolicy.maturityMinAgeDaysMajor: "30"
 ```
 
-A missing or invalid label falls back to the general minimum age. Digest updates use the general age even when image metadata identifies a software version. The general age also applies when Drydock cannot classify a tag change as patch, minor or major. An explicit minimum age in the UI or API overrides these labels. The release-count gate still applies independently when configured.
+A missing or invalid label falls back to the general minimum age. Digest updates use the general age even when image metadata identifies a software version. The general age also applies when Drydock cannot classify a tag change as patch, minor or major. A prerelease-only change such as `1.2.3-rc.1` to `1.2.3-rc.2` uses the general age, even when a separate patch trigger selects it. An explicit minimum age in the UI or API overrides these labels. Changing only the mode through the API leaves the minimum age unchanged. The release-count gate still applies independently when configured.
 
 ## Label examples
 

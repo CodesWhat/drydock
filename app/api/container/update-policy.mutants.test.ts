@@ -1,4 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
+import {
+  isMaturityAgeGatePending,
+  resolveCandidateMaturityAge,
+} from '../../model/maturity-policy.js';
 import { getErrorMessage } from '../../util/error.js';
 import { uniqStrings } from '../../util/string-array.js';
 import { createUpdatePolicyHandlers } from './update-policy.js';
@@ -211,16 +215,27 @@ describe('update-policy mutants: layered authoritative empties', () => {
 });
 
 describe('update-policy mutants: maturity min age fallback', () => {
-  test('layered: an omitted minAgeDays keeps the effective value', () => {
+  test('layered: an omitted minAgeDays keeps the major label in force', () => {
     const harness = createLayeredHarness({
-      updatePolicy: { maturityMode: 'mature', maturityMinAgeDays: 14 },
-      updatePolicyDeclarative: {
-        env: { maturityMode: 'mature', maturityMinAgeDays: 14 },
-        label: {},
+      labels: { 'dd.updatePolicy.maturityMinAgeDaysMajor': '30' },
+      updateKind: {
+        kind: 'tag',
+        localValue: '1.2.3',
+        remoteValue: '2.0.0',
+        semverDiff: 'major',
       },
+      updateDetectedAt: '2026-06-01T00:00:00.000Z',
     });
-    run(harness, 'set-maturity-policy', { mode: 'mature' });
-    expect(harness.container.updatePolicyOverrides.maturityMinAgeDays).toBe(14);
+    run(harness, 'set-maturity-policy', { mode: 'mature', skipReleases: 1 });
+    expect(harness.container.updatePolicyOverrides).toEqual({
+      maturityMode: 'mature',
+      maturitySkipReleases: 1,
+    });
+    expect(resolveCandidateMaturityAge(harness.container)).toEqual({
+      minAgeDays: 30,
+      source: 'label',
+    });
+    expect(isMaturityAgeGatePending(harness.container, Date.parse('2026-06-09'))).toBe(true);
   });
 
   test('layered: an omitted minAgeDays with no effective value uses the default', () => {
@@ -230,7 +245,27 @@ describe('update-policy mutants: maturity min age fallback', () => {
       updatePolicySources: {},
     });
     run(harness, 'set-maturity-policy', { mode: 'mature' });
-    expect(harness.container.updatePolicyOverrides.maturityMinAgeDays).toBe(7);
+    expect(harness.container.updatePolicyOverrides).toEqual({ maturityMode: 'mature' });
+    expect(resolveCandidateMaturityAge(harness.container).minAgeDays).toBe(7);
+  });
+
+  test('layered: an explicit minimum stays in force after a mode-only edit', () => {
+    const harness = createLayeredHarness({
+      labels: { 'dd.updatePolicy.maturityMinAgeDaysMajor': '30' },
+      updateKind: {
+        kind: 'tag',
+        localValue: '1.2.3',
+        remoteValue: '2.0.0',
+        semverDiff: 'major',
+      },
+    });
+    run(harness, 'set-maturity-policy', { mode: 'mature', minAgeDays: 14 });
+    run(harness, 'set-maturity-policy', { mode: 'mature' });
+    expect(harness.container.updatePolicyOverrides.maturityMinAgeDays).toBe(14);
+    expect(resolveCandidateMaturityAge(harness.container)).toEqual({
+      minAgeDays: 14,
+      source: 'override',
+    });
   });
 
   test('flat: an omitted minAgeDays keeps the stored value', () => {

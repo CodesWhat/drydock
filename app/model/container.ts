@@ -995,7 +995,7 @@ function getDigestSemverDiff(container: Container): ContainerUpdateKind['semverD
   return mapSemverDiff(diffSemver(localTransformed, remoteTransformed));
 }
 
-function getRawTagUpdate(container: Container): ContainerUpdateKind {
+export function getRawTagUpdate(container: Container): ContainerUpdateKind {
   const updateKind = createUnknownUpdateKind();
   if (!container.image || !container.result) {
     return updateKind;

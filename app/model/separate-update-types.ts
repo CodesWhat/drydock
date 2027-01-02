@@ -10,7 +10,7 @@
 import { evaluateSecurityFastLane } from '../security/fast-lane.js';
 import type { UpdateCandidate, UpdateCandidateType } from '../tag/update-candidates.js';
 import { isThresholdReached } from '../triggers/providers/trigger-threshold.js';
-import { type Container, isUpdateSuppressed } from './container.js';
+import { type Container, getRawTagUpdate, isUpdateSuppressed } from './container.js';
 import { isMaturityAgeGatePending, resolveCandidateMaturityAge } from './maturity-policy.js';
 import { isTagSkipped } from './skip-scope.js';
 
@@ -45,29 +45,25 @@ function withCandidate(container: Container, candidate: UpdateCandidate, now: nu
     firstSeenAt: _primaryFirstSeenAt,
     ...rest
   } = container;
+  const result = {
+    tag: candidate.tag,
+    ...(candidate.digest === undefined ? {} : { digest: candidate.digest }),
+    ...(candidate.digest === undefined || candidate.indexDigest === undefined
+      ? {}
+      : { indexDigest: candidate.indexDigest }),
+    ...(candidate.releaseMaturity === undefined
+      ? {}
+      : { releaseMaturity: candidate.releaseMaturity }),
+    // Stryker disable next-line OptionalChaining: a candidate only exists when `selectCandidateWithinThreshold` read `container.result.updateCandidates`.
+    updateCandidates: container.result?.updateCandidates,
+  };
   const unevaluated: Container = {
     ...rest,
     ...(candidate.firstSeenAt === undefined
       ? {}
       : { updateDetectedAt: candidate.firstSeenAt, firstSeenAt: candidate.firstSeenAt }),
-    result: {
-      tag: candidate.tag,
-      ...(candidate.digest === undefined ? {} : { digest: candidate.digest }),
-      ...(candidate.digest === undefined || candidate.indexDigest === undefined
-        ? {}
-        : { indexDigest: candidate.indexDigest }),
-      ...(candidate.releaseMaturity === undefined
-        ? {}
-        : { releaseMaturity: candidate.releaseMaturity }),
-      // Stryker disable next-line OptionalChaining: a candidate only exists when `selectCandidateWithinThreshold` read `container.result.updateCandidates`.
-      updateCandidates: container.result?.updateCandidates,
-    },
-    updateKind: {
-      kind: 'tag',
-      localValue: container.image.tag.value,
-      remoteValue: candidate.tag,
-      semverDiff: candidate.semverDiff,
-    },
+    result,
+    updateKind: getRawTagUpdate({ ...rest, result }),
     // Stryker disable next-line BooleanLiteral: the final return overwrites `updateAvailable` from `isUpdateSuppressed`, and the fast lane evaluation does not read it.
     updateAvailable: true,
   };

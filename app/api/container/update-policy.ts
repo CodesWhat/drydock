@@ -163,14 +163,7 @@ function applyLayeredPolicyAction(
       delete overrides.snoozeUntil;
       return { policy: overrides };
     case 'set-maturity-policy': {
-      const mode = normalizeMaturityMode(body.mode);
-      if (!mode) throw new TypeError(INVALID_MATURITY_MODE_ERROR);
-      overrides.maturityMode = mode;
-      overrides.maturityMinAgeDays = getMaturityMinAgeDaysFromActionPayload(
-        body,
-        effective.maturityMinAgeDays ?? DEFAULT_MATURITY_MIN_AGE_DAYS,
-      );
-      applyReleaseMaturityFields(overrides, body);
+      applyMaturityPolicyFields(overrides, body);
       return { policy: overrides };
     }
     case 'clear-maturity-policy':
@@ -245,7 +238,17 @@ function getMaturityMinAgeDaysFromActionPayload(
   return minAgeDays;
 }
 
-function applyReleaseMaturityFields(policy: ContainerUpdatePolicy, body: Record<string, unknown>) {
+function applyMaturityPolicyFields(
+  policy: ContainerUpdatePolicy,
+  body: Record<string, unknown>,
+  fallbackDays?: number,
+) {
+  const mode = normalizeMaturityMode(body.mode);
+  if (!mode) throw new TypeError(INVALID_MATURITY_MODE_ERROR);
+  policy.maturityMode = mode;
+  if (body.minAgeDays !== undefined || fallbackDays !== undefined) {
+    policy.maturityMinAgeDays = getMaturityMinAgeDaysFromActionPayload(body, fallbackDays);
+  }
   if (body.skipReleases !== undefined) {
     const count = parseMaturitySkipReleases(body.skipReleases);
     if (count === undefined) throw new TypeError(INVALID_MATURITY_RELEASES_ERROR);
@@ -371,16 +374,11 @@ function applyPolicyAction(
     case 'clear':
       return { policy: {} };
     case 'set-maturity-policy': {
-      const mode = normalizeMaturityMode(body.mode);
-      if (!mode) {
-        throw new TypeError(INVALID_MATURITY_MODE_ERROR);
-      }
-      updatePolicy.maturityMode = mode;
-      updatePolicy.maturityMinAgeDays = getMaturityMinAgeDaysFromActionPayload(
+      applyMaturityPolicyFields(
+        updatePolicy,
         body,
         updatePolicy.maturityMinAgeDays ?? DEFAULT_MATURITY_MIN_AGE_DAYS,
       );
-      applyReleaseMaturityFields(updatePolicy, body);
       return { policy: updatePolicy };
     }
     case 'clear-maturity-policy':
