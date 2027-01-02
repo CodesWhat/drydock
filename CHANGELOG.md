@@ -8,6 +8,11 @@ Historical entry dates retain their original changelog headings; exact publicati
 
 ## [Unreleased]
 
+## [1.10.0-rc.3] - 2027-01-02
+
+> [!WARNING]
+> **Downgrading from 1.10 to 1.9 needs the pre-upgrade backup.** Stop Drydock and back up the complete store directory before upgrading from 1.9, and restore that backup to go back.
+
 ### Added
 
 - Save a Containers search with its filters and reuse it across tabs in the same browser ([#1502](https://github.com/CodesWhat/drydock/discussions/1502)).
@@ -4811,7 +4816,8 @@ Remaining upstream-only changes (not ported — not applicable to drydock):
 | Fix codeberg tests | Covered by drydock's own tests |
 | Update changelog | Upstream-specific |
 
-[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.3...HEAD
+[1.10.0-rc.3]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.2...v1.10.0-rc.3
 [1.10.0-rc.2]: https://github.com/CodesWhat/drydock/compare/v1.10.0-rc.1...v1.10.0-rc.2
 [1.10.0-rc.1]: https://github.com/CodesWhat/drydock/compare/v1.9.0...v1.10.0-rc.1
 [1.9.0]: https://github.com/CodesWhat/drydock/compare/v1.8.2...v1.9.0

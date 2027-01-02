@@ -125,8 +125,7 @@ The [quick start guide](https://getdrydock.com/docs/quickstart) also covers `doc
 | --- | --- | --- |
 | **v1.8** | Stable | SQLite store, approval queue, `drydock.yml`, group policies, API keys, two-factor sign-in |
 | **v1.9** | Stable | User accounts and roles, state alerts, quiet hours, WUD and Watchtower migration tools, more providers |
-| **v1.10** | Release candidate | [Image builds](https://github.com/CodesWhat/drydock/discussions/1460), volume browser, network graph, GPU monitoring, [cross-host dependencies](https://github.com/CodesWhat/drydock/discussions/219), [Compose image tags in env files](https://github.com/CodesWhat/drydock/discussions/1831), [container search filters](https://github.com/CodesWhat/drydock/discussions/1502) |
-| **v1.11** | In development | [Upgrade one major version at a time](https://github.com/CodesWhat/drydock/issues/1496), Compose health checks and rollback recovery. Saved searches, CPU and memory alerts, separate patch, minor and major update delays |
+| **v1.10** | Release candidate | [Image builds](https://github.com/CodesWhat/drydock/discussions/1460), volume browser, network graph, GPU monitoring, [cross-host dependencies](https://github.com/CodesWhat/drydock/discussions/219), [Compose image tags in env files](https://github.com/CodesWhat/drydock/discussions/1831), [container search filters](https://github.com/CodesWhat/drydock/discussions/1502). [Upgrade one major version at a time](https://github.com/CodesWhat/drydock/issues/1496), Compose health checks and rollback recovery. Saved searches, CPU and memory alerts, separate patch, minor and major update delays |
 | **v2.0+** | Planned | Swarm and Kubernetes watchers, web terminal, LDAP/AD |
 
 This covers the next year, through October 2027. Every release is in [`CHANGELOG.md`](CHANGELOG.md) and on the [releases page](https://github.com/CodesWhat/drydock/releases).

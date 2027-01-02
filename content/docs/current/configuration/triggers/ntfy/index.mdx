@@ -17,7 +17,7 @@ The `ntfy` trigger lets you send container update notifications via [Ntfy](https
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_PASSWORD` | ⚪ | Password (if basic auth is enabled) | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_TOKEN` | ⚪ | Bearer token (if bearer auth is enabled) | | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_USER` | ⚪ | User (if basic auth is enabled) | | |
-| `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_HEADERS` | ⚪ | Custom headers for requests to the ntfy server. Available starting in v1.11 | JSON object with string values, e.g. `{"X-Client-Id":"drydock"}` | |
+| `DD_NOTIFICATION_NTFY_{trigger_name}_AUTH_HEADERS` | ⚪ | Custom headers for requests to the ntfy server. Available starting in v1.10.0-rc.3 | JSON object with string values, e.g. `{"X-Client-Id":"drydock"}` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITY` | ⚪ | The Ntfy message priority | Integer between `0` and `5` [see here](https://docs.ntfy.sh/publish/#message-priority) | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_PRIORITIES_{event}` | ⚪ | Per-event priority override. Falls back to `PRIORITY` when unset for that event | `event` is one of `UPDATEAVAILABLE`, `UPDATEAPPLIED`, `UPDATEFAILED`, `SECURITYALERT`, `CONTAINERUNHEALTHY`, `CONTAINERRESOURCETHRESHOLD`, `MATURITYCLEARED`, `AGENTDISCONNECT`, `AGENTRECONNECT`, `GPUTHRESHOLD`; value is an integer between `0` and `5` | |
 | `DD_NOTIFICATION_NTFY_{trigger_name}_TOPIC` | ⚪ | The Ntfy topic name | | |
@@ -59,7 +59,7 @@ Header values are hidden in Drydock's configuration views and logs. Use the usua
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_NTFY_THRESHOLD=minor
@@ -73,7 +73,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_THRESHOLD="minor" \
   -e DD_NOTIFICATION_NTFY_SH_TOPIC="xxxxyyyyzzzz" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -86,7 +86,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_NTFY_PRIVATE_URL=http://ntfy.local
@@ -104,7 +104,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_PRIVATE_AUTH_USER="john" \
   -e DD_NOTIFICATION_NTFY_PRIVATE_AUTH_PASSWORD="doe" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -117,7 +117,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -131,7 +131,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_SH_TOPIC="xxxxyyyyzzzz" \
   -e DD_NOTIFICATION_NTFY_SH_TOPICS_UPDATEFAILED="xxxxyyyyzzzz-alerts" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -146,7 +146,7 @@ An update that succeeds still publishes to `xxxxyyyyzzzz`; only `update-failed` 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -162,7 +162,7 @@ docker run \
   -e DD_NOTIFICATION_NTFY_SH_PRIORITY="2" \
   -e DD_NOTIFICATION_NTFY_SH_PRIORITIES_SECURITYALERT="5" \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -175,7 +175,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -193,7 +193,7 @@ docker run \
   -e 'DD_NOTIFICATION_NTFY_SH_ACTIONS_0_LABEL=Open ${container.name}' \
   -e 'DD_NOTIFICATION_NTFY_SH_ACTIONS_0_URL=https://drydock.example.com/containers/${container.name}' \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>
@@ -208,7 +208,7 @@ docker run \
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     ...
     environment:
       - DD_NOTIFICATION_NTFY_SH_TOPIC=xxxxyyyyzzzz
@@ -228,7 +228,7 @@ docker run \
   -e 'DD_NOTIFICATION_NTFY_SH_ICON=https://drydock.example.com/icons/${container.name}.png' \
   -e 'DD_NOTIFICATION_NTFY_SH_CLICK=https://drydock.example.com/containers/${container.name}' \
   ...
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 </Tab>
 </Tabs>

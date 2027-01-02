@@ -234,7 +234,7 @@ test("roadmap does not claim static-image monitoring shipped and matches the REA
 
 test("v1.10 community work is the active testing candidate", async () => {
   const { getRoadmapHead, roadmap } = await import("../src/lib/site-content.ts");
-  const development = roadmap.find((row) => row.version === "v1.10.0-rc.2");
+  const development = roadmap.find((row) => row.version === "v1.10.0-rc.3");
   assert.equal(development.status, "next");
   assert.equal(getRoadmapHead(), development);
   const items = development.items.join(" ");

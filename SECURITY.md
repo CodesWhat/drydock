@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| Latest v1.10 release candidate (v1.10.0-rc.2, opt-in testing) | :white_check_mark: |
+| Latest v1.10 release candidate (v1.10.0-rc.3, opt-in testing) | :white_check_mark: |
 | Latest stable release (v1.9.0, GA 2026-12-27) | :white_check_mark: |
 | Previous stable release (v1.8.2) | :white_check_mark: |
 | Older stable or prerelease versions | :x: |

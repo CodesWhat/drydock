@@ -5,7 +5,16 @@ description: "Release update notes and feature highlights, with direct links to 
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-<Callout type="warn">**Current release status:** [v1.9.0](/docs/v1.9/updates) is the latest stable release. v1.10.0-rc.2 is the current opt-in testing candidate of the v1.10 line. It begins its own soak when published; it is not v1.10 GA.</Callout>
+<Callout type="warn">**Current release status:** [v1.9.0](/docs/v1.9/updates) is the latest stable release. v1.10.0-rc.3 is the current opt-in testing candidate of the v1.10 line. It begins its own soak when published; it is not v1.10 GA.</Callout>
+
+## v1.10.0-rc.3 Highlights - January 2, 2027
+
+Back up the complete store directory before upgrading from v1.9. You'll need that backup to go back.
+
+- Save container searches and [set CPU and memory alerts](/docs/monitoring#container-resource-alerts).
+- [Upgrade one major version at a time](/docs/configuration/watchers) and set separate delays for patch, minor and major updates.
+- [Compose updates](/docs/configuration/triggers/docker-compose) wait for the replacement to pass its health check. Rollback preserves unrelated edits to your Compose file and reports conflicts.
+- Disabled SBOM generators stay off when you open container details. Grype clears old partial database downloads before updating.
 
 ## v1.10.0-rc.2 Highlights - December 30, 2026
 

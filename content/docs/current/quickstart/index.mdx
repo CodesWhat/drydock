@@ -6,11 +6,11 @@ description: "Deploy Drydock with Docker using a socket proxy or direct mount."
 import { Callout } from 'fumadocs-ui/components/callout';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
-**Before using these tags**, verify that [v1.10.0-rc.2](https://github.com/CodesWhat/drydock/releases/tag/v1.10.0-rc.2) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).
+**Before using these tags**, verify that [v1.10.0-rc.3](https://github.com/CodesWhat/drydock/releases/tag/v1.10.0-rc.3) has been published and that your registry serves the matching image. Until then, use the [latest published stable release](https://github.com/CodesWhat/drydock/releases/latest).
 
 For production, check the [GitHub releases](https://github.com/CodesWhat/drydock/releases) and your registry. If the newest stable image is missing, choose the most recent supported stable release available in both places. Replace the image tag in the Compose or Docker CLI example with that exact version, without the leading `v`. For example, if v1.9.0 is the latest available stable release, use `codeswhat/drydock:1.9.0` on Docker Hub, `ghcr.io/codeswhat/drydock:1.9.0` on GitHub Container Registry or `quay.io/codeswhat/drydock:1.9.0` on Quay.
 
-<Callout type="warn">**v1.10.0-rc.2 is an opt-in test build.** These versioned examples pin that RC, `codeswhat/drydock:1.10.0-rc.2`. For production, use the latest stable release (v1.9.0) and its [v1.9 docs](/docs/v1.9/quickstart). Stop Drydock and back up the complete store directory before upgrading. 1.10 applies new store schema migrations (22 to 28) on first start, and v1.9 won't open a database with a newer schema, so going back to v1.9 needs that backup. Changes made after the upgrade don't carry back. Upgrading from v1.7 or earlier also imports JSON into SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json) and the [release notes](/docs/updates).</Callout>
+<Callout type="warn">**v1.10.0-rc.3 is an opt-in test build.** These versioned examples pin that RC, `codeswhat/drydock:1.10.0-rc.3`. For production, use the latest stable release (v1.9.0) and its [v1.9 docs](/docs/v1.9/quickstart). Stop Drydock and back up the complete store directory before upgrading. 1.10 applies new store schema migrations (22 to 28) on first start, and v1.9 won't open a database with a newer schema, so going back to v1.9 needs that backup. Changes made after the upgrade don't carry back. Upgrading from v1.7 or earlier also imports JSON into SQLite. See [storage migration and downgrade guidance](/docs/configuration/storage#upgrade-from-json) and the [release notes](/docs/updates).</Callout>
 
 ## Run the Docker image
 
@@ -27,7 +27,7 @@ Using a socket proxy is the most secure way to expose the Docker API. The proxy 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     container_name: drydock
     depends_on:
       socket-proxy:
@@ -81,7 +81,7 @@ The simplest setup is to mount the Docker socket directly. Works out of the box 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     container_name: drydock
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -110,7 +110,7 @@ docker run -d --name drydock \
   -e DD_AUTH_BASIC_ADMIN_USER=admin \
   -e 'DD_AUTH_BASIC_ADMIN_HASH=argon2id$65536$3$4$H/LzIyo+5tbepUCiuRU2bFai+nbf+y/ZjMYH7h+vf1g=$GeCkn8cI/+DbKXUiPydlqKUvj5Ujb4wL5sUkSm83rQWyIejvWoejrk6zWmQ2x5an7qvSHYL9gZHpibCXAJNdYw==' \
   -p 3000:3000 \
-  codeswhat/drydock:1.10.0-rc.2
+  codeswhat/drydock:1.10.0-rc.3
 ```
 
 </Tab>
@@ -124,7 +124,7 @@ Release tags use the same channel names in every registry:
 | --- | --- |
 | `1.9.0` | Immutable exact GA release, promoted unchanged from `1.9.0-rc.15` |
 | `1.9` | Rolling stable minor channel for 1.9 |
-| `1.10.0-rc.2` | Immutable release candidate; best for reproducible testing |
+| `1.10.0-rc.3` | Immutable release candidate; best for reproducible testing |
 | `1.10-rc` | Rolling release-candidate channel; moves to the newest `1.10.0-rc.N` |
 | `1.9.0-rc.15` | Final 1.9.0 candidate, promoted to the 1.9.0 GA |
 | `1.9-rc` | Separate rolling 1.9 candidate channel |
@@ -153,7 +153,7 @@ Use the exact version tag when reporting a regression. The 1.9.0 GA image retain
 
 ## Hardened image
 
-From 1.10 there's also an opt-in `-hardened` tag for each release (for example `1.10.0-rc.2-hardened`). It runs on a Docker Hardened Images Node 24 base with no shell, as UID 1000. It needs a `group_add` for direct socket mounts and doesn't support hooks or the command action. See the [Hardened Image guide](/docs/guides/hardened-image).
+From 1.10 there's also an opt-in `-hardened` tag for each release (for example `1.10.0-rc.3-hardened`). It runs on a Docker Hardened Images Node 24 base with no shell, as UID 1000. It needs a `group_add` for direct socket mounts and doesn't support hooks or the command action. See the [Hardened Image guide](/docs/guides/hardened-image).
 
 ## Migrating from WUD
 
@@ -165,13 +165,13 @@ To rewrite your local config to drydock naming (`DD_*` and `dd.*`), run these fr
 # preview changes only
 docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
-  codeswhat/drydock:1.10.0-rc.2 /home/node/app/dist/index.js config migrate \
+  codeswhat/drydock:1.10.0-rc.3 /home/node/app/dist/index.js config migrate \
   --dry-run --file .env --file compose.yaml
 
 # apply the same changes
 docker run --rm --entrypoint node --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD,dst=/migration" --workdir /migration \
-  codeswhat/drydock:1.10.0-rc.2 /home/node/app/dist/index.js config migrate \
+  codeswhat/drydock:1.10.0-rc.3 /home/node/app/dist/index.js config migrate \
   --file .env --file compose.yaml
 ```
 

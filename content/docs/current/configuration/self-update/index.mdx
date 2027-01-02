@@ -18,7 +18,7 @@ Drydock detects when its own container image has an update available, just like 
 - A Docker or Docker Compose action must be configured
 - Drydock must be able to create temporary helper containers
 
-The examples below pin the `1.10.0-rc.2` test candidate and discover newer `1.10.0` release candidates. Their `local` Docker action uses `AUTO=onauto` with `dd.action.include=local`, so self-updates are manually available and automatic installs remain opt-in through `dd.action.auto=local`. Other update eligibility still applies. Before anything is replaced, the new image is pulled and pinned to its digest, its signature is verified against that digest when signature verification is configured, and the configured vulnerability scan gate runs against it. The replacement container is created from that pinned image, and a failed check stops the update with the running container untouched. See [action execution policy](/docs/configuration/triggers#common-trigger-configuration).
+The examples below pin the `1.10.0-rc.3` test candidate and discover newer `1.10.0` release candidates. Their `local` Docker action uses `AUTO=onauto` with `dd.action.include=local`, so self-updates are manually available and automatic installs remain opt-in through `dd.action.auto=local`. Other update eligibility still applies. Before anything is replaced, the new image is pulled and pinned to its digest, its signature is verified against that digest when signature verification is configured, and the configured vulnerability scan gate runs against it. The replacement container is created from that pinned image, and a failed check stops the update with the running container untouched. See [action execution policy](/docs/configuration/triggers#common-trigger-configuration).
 
 <Callout type="warn">A `dd.hook.pre` [lifecycle hook](/docs/configuration/hooks) on the Drydock container still runs before a self-update when `DD_HOOKS_ENABLED=true`. `dd.hook.post` is NOT executed.</Callout>
 
@@ -138,7 +138,7 @@ services:
       - VOLUMES=1
 
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     labels:
       - dd.watch=true
       - 'dd.tag.include=^1\.10\.0-rc\.\d+$$'
@@ -213,7 +213,7 @@ For a Compose service, recovery doesn't change the compose file back. If the old
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     container_name: drydock
     labels:
       - dd.watch=true
@@ -240,7 +240,7 @@ Plain TCP deployment. Drydock connects to the Docker daemon over TCP (no bind-mo
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2
+    image: codeswhat/drydock:1.10.0-rc.3
     container_name: drydock
     labels:
       - dd.watch=true

@@ -27,7 +27,7 @@ Hardened tags sit next to the default ones with a `-hardened` suffix, in the sam
 
 | Tag | Behavior |
 | --- | --- |
-| `1.10.0-rc.2-hardened` | Immutable release candidate |
+| `1.10.0-rc.3-hardened` | Immutable release candidate |
 | `1.10-rc-hardened` | Rolling release-candidate channel for the 1.10 line |
 | `1.10.0-hardened` | Immutable exact GA release |
 | `1.10-hardened` | Rolling minor channel, GA only |
@@ -43,7 +43,7 @@ The socket-proxy setup is the one to prefer. It's the default-image config from 
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2-hardened
+    image: codeswhat/drydock:1.10.0-rc.3-hardened
     container_name: drydock
     restart: unless-stopped
     depends_on:
@@ -74,7 +74,7 @@ Then use that number:
 ```yaml
 services:
   drydock:
-    image: codeswhat/drydock:1.10.0-rc.2-hardened
+    image: codeswhat/drydock:1.10.0-rc.3-hardened
     group_add:
       - "999"
     volumes:
