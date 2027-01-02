@@ -1,5 +1,8 @@
 import Docker from 'dockerode';
 import { getSecurityConfiguration } from '../configuration/index.js';
+import log from '../log/index.js';
+import { sanitizeLogParam } from '../log/sanitize.js';
+import { getErrorMessage } from '../util/error.js';
 import {
   createScannerAssetManager,
   type ScannerAssetAuditEvent,
@@ -92,6 +95,7 @@ export interface ScannerWorkerInvocation {
 }
 
 interface CreateScannerRuntimeOptions {
+  pruneGrypeDownloads?: () => Promise<void>;
   configuration: ScannerRuntimeConfiguration;
   backends: Partial<Record<ScannerAssetProviderId, ScannerBackend>>;
   audit?: (event: ScannerAssetAuditEvent) => void | Promise<void>;
@@ -349,6 +353,9 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
         if (!args) {
           return;
         }
+        if (provider === 'grype') {
+          await options.pruneGrypeDownloads?.();
+        }
         await run({
           provider,
           args,
@@ -369,6 +376,43 @@ export function createScannerRuntime(options: CreateScannerRuntimeOptions): {
     assets: createScannerAssetManager({ providers, audit: options.audit }),
     sbomGenerator,
   };
+}
+
+// Grype unpacks alongside the database, outside TMPDIR. Its scratch-based image
+// has no filesystem utilities. Run the pinned Alpine helper with only this cache.
+const GRYPE_CLEANUP_IMAGE =
+  'alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf';
+const GRYPE_CLEANUP_SCRIPT = `
+for dir in /cache/grype-db-download*; do
+  [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+  suffix=\${dir#/cache/grype-db-download}
+  case "$suffix" in ''|*[!0-9]*|???????????*) continue ;; esac
+  recent=$(find "$dir" -xdev ! -mmin "+$1" -print -quit)
+  [ -z "$recent" ] || continue
+  find "$dir" -xdev -depth -delete
+done`;
+
+async function pruneGrypeDownloads(client: Docker, configuration: ScannerRuntimeConfiguration) {
+  const ageMinutes = Math.max(15, Math.ceil(configuration.grype.timeout / 60000) + 5);
+  try {
+    const backend = createDockerScannerBackend({
+      client,
+      cacheDir: `volume:${configuration.docker.cacheVolumePrefix}-grype`,
+      hardening: { networkMode: 'none', memoryBytes: 64 * 1024 * 1024, pidsLimit: 16 },
+    });
+    await backend.run({
+      image: GRYPE_CLEANUP_IMAGE,
+      args: ['sh', '-ec', GRYPE_CLEANUP_SCRIPT, 'cleanup', String(ageMinutes)],
+      timeoutMs: 30000,
+      maxOutputBytes: 4096,
+    });
+  } catch (error: unknown) {
+    log
+      .child({ component: 'security.grype-warmup' })
+      .warn(
+        `Grype cache cleanup failed. Check the scanner cache for interrupted downloads (${sanitizeLogParam(getErrorMessage(error))})`,
+      );
+  }
 }
 
 let defaultRuntime: ReturnType<typeof createScannerRuntime> | undefined;
@@ -419,6 +463,7 @@ export function getDefaultScannerRuntime(): ReturnType<typeof createScannerRunti
   ) as CreateScannerRuntimeOptions['backends'];
 
   defaultRuntime = createScannerRuntime({
+    pruneGrypeDownloads: () => pruneGrypeDownloads(dockerClient, configuration),
     configuration,
     backends,
     audit: async (event) => {
