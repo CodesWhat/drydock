@@ -163,7 +163,7 @@ function selectProviderIds(
   if (configuration.scanner === 'grype' || configuration.scanner === 'both') {
     providers.add('grype');
   }
-  if (configuration.sbom.enabled) {
+  if (configuration.sbom.enabled && providers.size > 0) {
     providers.add(sbomGenerator);
   }
   if (configuration.signature?.verify) {
@@ -173,6 +173,12 @@ function selectProviderIds(
     (provider) =>
       providers.has(provider) && resolveProviderExecution(provider, configuration) === 'worker',
   );
+}
+
+export function configuredWorkerProviders(
+  configuration: ScannerRuntimeConfiguration,
+): ScannerAssetProviderId[] {
+  return selectProviderIds(configuration, resolveSbomGenerator(configuration));
 }
 
 function requireBackend(

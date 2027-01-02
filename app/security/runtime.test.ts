@@ -291,6 +291,29 @@ test('getSecurityRuntimeStatus should report disabled scanner when not configure
   });
 });
 
+test('getSecurityRuntimeStatus disables SBOM when no vulnerability scanner is configured', async () => {
+  const configuration = createEnabledConfiguration();
+  mockGetSecurityConfiguration.mockReturnValue({
+    ...configuration,
+    enabled: false,
+    scanner: '',
+    backend: 'docker',
+    signature: { ...configuration.signature, verify: false },
+    sbom: { enabled: true, formats: ['spdx-json'], generator: 'syft' },
+  });
+
+  const status = await getSecurityRuntimeStatus();
+
+  expect(status.sbom).toEqual({
+    enabled: false,
+    formats: ['spdx-json'],
+    generator: 'syft',
+  });
+  expect(status.providers).toEqual([]);
+  expect(status.requirements).toEqual([]);
+  expect(mockScannerAssetsStatus).not.toHaveBeenCalled();
+});
+
 test('getSecurityRuntimeStatus should report Grype command readiness', async () => {
   mockGetSecurityConfiguration.mockReturnValue({
     ...createEnabledConfiguration(),

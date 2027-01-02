@@ -5954,6 +5954,20 @@ describe('locally built images', () => {
     });
   });
 
+  test('a disabled SBOM generator never exports or stages an image even on a direct call', async () => {
+    useLocalConfiguration({
+      backend: 'docker',
+      sbom: { enabled: false, formats: ['spdx-json'], generator: 'syft' },
+    });
+    const localImage = createLocalImage();
+    const result = await generateImageSbom({ image, localImage });
+
+    expect(result).toMatchObject({ status: 'error', error: 'SBOM generation is disabled' });
+    expect(localImage.exportImage).not.toHaveBeenCalled();
+    expect(mockDockerRuntime.stageInput).not.toHaveBeenCalled();
+    expect(mockDockerRuntime.run).not.toHaveBeenCalled();
+  });
+
   test('a disabled scanner exports nothing', async () => {
     useLocalConfiguration({ enabled: false, scanner: '' });
     const localImage = createLocalImage();
@@ -6380,6 +6394,31 @@ describe('locally built images', () => {
       );
       expect(fs.existsSync(path.dirname(seen[0].archivePath))).toBe(false);
       expect(mockDockerRuntime.removeInput).toHaveBeenCalledWith('grype', staged.scanId);
+    });
+
+    test('a shared command scan skips the worker for a disabled SBOM generator', async () => {
+      useLocalConfiguration({
+        scanner: 'trivy',
+        backend: 'auto',
+        sbom: { enabled: false, formats: ['spdx-json'], generator: 'syft' },
+        syft: {
+          ...createEnabledConfiguration().syft,
+          command: 'no-such-syft',
+          commandExplicit: false,
+        },
+      });
+      const seen = stubScanner(JSON.stringify({ Results: [] }));
+      const shared = new SharedLocalImage(createLocalImage());
+      try {
+        const result = await scanImageForVulnerabilities({ image, localImage: shared });
+        expect(result.status).toBe('passed');
+        expect(seen.map((entry) => entry.command)).toEqual(['trivy']);
+      } finally {
+        await shared.release();
+      }
+      expect(mockDockerRuntime.stageInput).not.toHaveBeenCalled();
+      expect(mockDockerRuntime.removeInput).not.toHaveBeenCalled();
+      expect(fs.existsSync(seen[0].archivePath)).toBe(false);
     });
 
     test('local commands never touch the worker staging', async () => {

@@ -537,7 +537,7 @@ Vulnerability data is also available programmatically:
 
 ## SBOM download
 
-The Security and Containers views request SBOMs only after the server confirms that generation is enabled. With generation off, vulnerability reports remain available and the UI hides SBOM controls.
+The Security and Containers views request SBOMs only when a scanner is configured and SBOM generation is enabled. With generation off, vulnerability reports remain available and the UI hides SBOM controls.
 
 - **UI:** Open the Security detail panel and click **Download** in the SBOM section.
 - **API:** `GET /api/v1/containers/:id/sbom?format={format}` where `format` is `spdx-json` or `cyclonedx-json`

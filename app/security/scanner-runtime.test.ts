@@ -636,6 +636,24 @@ test('honors explicit SBOM generators and requires every selected provider backe
   ).toThrow('Docker scanner backend for trivy is not configured');
 });
 
+test('does not select an SBOM worker without a scanner and keeps the Cosign worker', async () => {
+  const configuration = createConfiguration({
+    scanner: '',
+    sbom: { enabled: true, generator: 'syft' },
+  });
+  const runtime = createScannerRuntime({
+    configuration: {
+      ...configuration,
+      signature: { ...configuration.signature, verify: true },
+    },
+    backends: { cosign: createBackend() },
+  });
+
+  await expect(runtime.assets.status()).resolves.toEqual([
+    expect.objectContaining({ provider: 'cosign', state: 'ready' }),
+  ]);
+});
+
 test('handles missing worker images, inspection failures, and providers without warmup commands', async () => {
   const trivy = createBackend();
   trivy.inspectImage

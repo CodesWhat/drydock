@@ -1837,7 +1837,7 @@ async function withScanTarget<T>(
       options.signal,
       resolveLocalImageStaging(configuration, [
         ...getScanProviders(configuration.scanner),
-        resolveSbomGenerator(configuration),
+        ...(configuration.sbom.enabled ? [resolveSbomGenerator(configuration)] : []),
       ]),
     );
     return scan({ ...options, auth: undefined, localImage: undefined, archive });
@@ -2061,6 +2061,10 @@ export async function generateImageSbom(
       'Security scanner is disabled or misconfigured',
       generator,
     );
+  }
+
+  if (!configuration.sbom.enabled) {
+    return mapToSbomErrorResult(options.image, formats, 'SBOM generation is disabled', generator);
   }
 
   const logSecurity = log.child({

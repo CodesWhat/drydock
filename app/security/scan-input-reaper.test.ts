@@ -22,7 +22,8 @@ vi.mock('./backend-resolution.js', () => ({
   resolveProviderExecution: (...args: unknown[]) => mockResolveProviderExecution(...args),
 }));
 
-vi.mock('./scanner-runtime.js', () => ({
+vi.mock('./scanner-runtime.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./scanner-runtime.js')>()),
   getDefaultScannerRuntime: () => ({
     reapStaleInputs: mockReapStaleInputs,
     staleInputAgeMs: mockStaleInputAgeMs,
@@ -34,9 +35,15 @@ import { cancelStaleScanInputFollowUp, reapStaleScanInputs } from './scan-input-
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
 
+const commandScanner = {
+  enabled: true,
+  scanner: 'trivy',
+  sbom: { enabled: false, generator: 'syft' },
+};
+
 beforeEach(() => {
   vi.resetAllMocks();
-  mockGetSecurityConfiguration.mockReturnValue({ enabled: true });
+  mockGetSecurityConfiguration.mockReturnValue(commandScanner);
   mockResolveProviderExecution.mockReturnValue('worker');
   mockReapStaleInputs.mockResolvedValue({ containers: 0, volumes: 0 });
   mockStaleInputAgeMs.mockReturnValue(2 * HOUR);
@@ -72,7 +79,10 @@ describe('reapStaleScanInputs', () => {
   });
 
   test('cleans up after Cosign when it is the only provider in a worker', async () => {
-    mockGetSecurityConfiguration.mockReturnValue({ enabled: true, signature: { verify: true } });
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...commandScanner,
+      signature: { verify: true },
+    });
     mockResolveProviderExecution.mockImplementation((provider) =>
       provider === 'cosign' ? 'worker' : 'command',
     );
@@ -83,7 +93,10 @@ describe('reapStaleScanInputs', () => {
   });
 
   test('ignores Cosign when signature verification is off', async () => {
-    mockGetSecurityConfiguration.mockReturnValue({ enabled: true, signature: { verify: false } });
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...commandScanner,
+      signature: { verify: false },
+    });
     mockResolveProviderExecution.mockImplementation((provider) =>
       provider === 'cosign' ? 'worker' : 'command',
     );
@@ -109,7 +122,22 @@ describe('reapStaleScanInputs', () => {
     expect(mockReapStaleInputs).not.toHaveBeenCalled();
   });
 
+  test('skips Docker when only unused scanners and the disabled generator need workers', async () => {
+    mockResolveProviderExecution.mockImplementation((provider) =>
+      provider === 'trivy' ? 'command' : 'worker',
+    );
+
+    await reapStaleScanInputs({ onceMoreWhenAged: true });
+
+    expect(mockReapStaleInputs).not.toHaveBeenCalled();
+    expect(mockStaleInputAgeMs).not.toHaveBeenCalled();
+  });
+
   test('runs when only one provider uses a worker', async () => {
+    mockGetSecurityConfiguration.mockReturnValue({
+      ...commandScanner,
+      sbom: { enabled: true, generator: 'syft' },
+    });
     mockResolveProviderExecution.mockImplementation((provider: string) =>
       provider === 'syft' ? 'worker' : 'command',
     );

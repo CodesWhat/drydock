@@ -503,6 +503,7 @@ export async function getTrivyDatabaseStatus({
 
 export async function getSecurityRuntimeStatus(): Promise<SecurityRuntimeStatus> {
   const configuration = getSecurityConfiguration();
+  const sbomEnabled = configuration.enabled && configuration.sbom.enabled;
   const backend = configuration.backend || 'auto';
   const sbomGenerator: 'trivy' | 'syft' =
     configuration.sbom.generator === 'syft' ||
@@ -517,7 +518,7 @@ export async function getSecurityRuntimeStatus(): Promise<SecurityRuntimeStatus>
         : []
   ) as Array<'trivy' | 'grype'>;
   const requiredProviders = Array.from(
-    new Set([...scannerProviders, ...(configuration.sbom.enabled ? [sbomGenerator] : [])]),
+    new Set([...scannerProviders, ...(sbomEnabled ? [sbomGenerator] : [])]),
   ) as Array<'trivy' | 'grype' | 'syft'>;
   const execution = (provider: 'trivy' | 'grype' | 'syft' | 'cosign') =>
     resolveProviderExecution(provider, configuration);
@@ -695,7 +696,7 @@ export async function getSecurityRuntimeStatus(): Promise<SecurityRuntimeStatus>
     scanner: scannerStatus,
     signature: signatureStatus,
     sbom: {
-      enabled: configuration.sbom.enabled,
+      enabled: sbomEnabled,
       formats: configuration.sbom.formats,
       generator: sbomGenerator,
     },
