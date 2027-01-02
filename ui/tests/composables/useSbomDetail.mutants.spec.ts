@@ -67,6 +67,7 @@ describe('useSbomDetail (mutation pins)', () => {
     mockGetContainerSbom.mockReset();
     mockGetContainerSbom.mockResolvedValue({
       generatedAt: '2026-09-10T12:00:00Z',
+      format: 'spdx-json',
       document: { packages: [] },
     });
   });
@@ -86,7 +87,11 @@ describe('useSbomDetail (mutation pins)', () => {
   });
 
   it('reports no component count for a null SBOM document without throwing', async () => {
-    mockGetContainerSbom.mockResolvedValue({ generatedAt: '2026-09-10T12:00:00Z', document: null });
+    mockGetContainerSbom.mockResolvedValue({
+      generatedAt: '2026-09-10T12:00:00Z',
+      format: 'spdx-json',
+      document: null,
+    });
     const state = setup();
     state.openDetail(makeSummary());
     await flushPromises();
@@ -99,6 +104,7 @@ describe('useSbomDetail (mutation pins)', () => {
   it('counts packages first and components second', async () => {
     mockGetContainerSbom.mockResolvedValue({
       generatedAt: 'x',
+      format: 'spdx-json',
       document: { packages: [1, 2, 3], components: [1] },
     });
     const state = setup();
@@ -106,7 +112,11 @@ describe('useSbomDetail (mutation pins)', () => {
     await flushPromises();
     expect(state.detailSbomComponentCount.value).toBe(3);
 
-    mockGetContainerSbom.mockResolvedValue({ generatedAt: 'x', document: { components: [1, 2] } });
+    mockGetContainerSbom.mockResolvedValue({
+      generatedAt: 'x',
+      format: 'spdx-json',
+      document: { components: [1, 2] },
+    });
     await state.loadDetailSbom();
     expect(state.detailSbomComponentCount.value).toBe(2);
   });

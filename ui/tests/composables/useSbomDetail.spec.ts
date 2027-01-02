@@ -80,7 +80,7 @@ describe('useSbomDetail', () => {
     expect(state.detailSbomLoading.value).toBe(true);
 
     sbomEnabled.value = false;
-    pending.resolve({ document: { packages: [{}] } });
+    pending.resolve({ format: 'spdx-json', document: { packages: [{}] } });
     await flushPromises();
     expect(state.detailSbomDocument.value).toBeUndefined();
     expect(state.detailSbomLoading.value).toBe(false);
@@ -106,7 +106,7 @@ describe('useSbomDetail', () => {
     expect(state.detailSbomLoading.value).toBe(true);
 
     state.handleDetailOpenChange(false);
-    second.resolve({ document: { components: [{}] } });
+    second.resolve({ format: 'cyclonedx-json', document: { components: [{}] } });
     await refresh;
     expect(state.detailSbomDocument.value).toBeUndefined();
     expect(state.detailSbomLoading.value).toBe(false);
@@ -166,6 +166,7 @@ describe('useSbomDetail', () => {
   it('opens detail and loads sbom for the selected image', async () => {
     mockGetContainerSbom.mockResolvedValue({
       generatedAt: '2026-03-01T00:00:00.000Z',
+      format: 'spdx-json',
       document: { spdxVersion: 'SPDX-2.3', packages: [{}] },
     });
 
@@ -190,6 +191,7 @@ describe('useSbomDetail', () => {
   it('counts CycloneDX components from the sbom document', async () => {
     mockGetContainerSbom.mockResolvedValue({
       generatedAt: '2026-03-01T00:00:00.000Z',
+      format: 'cyclonedx-json',
       document: { bomFormat: 'CycloneDX', components: [{}, {}, {}] },
     });
 
@@ -198,10 +200,11 @@ describe('useSbomDetail', () => {
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
 
+    state.selectedSbomFormat.value = 'cyclonedx-json';
     state.openDetail(makeSummary());
 
     await vi.waitFor(() => {
-      expect(mockGetContainerSbom).toHaveBeenCalledWith('container-1', 'spdx-json');
+      expect(mockGetContainerSbom).toHaveBeenCalledWith('container-1', 'cyclonedx-json');
     });
 
     expect(state.detailSbomDocument.value).toEqual({
@@ -214,6 +217,7 @@ describe('useSbomDetail', () => {
   it('returns an undefined component count when sbom document is not an object', async () => {
     mockGetContainerSbom.mockResolvedValue({
       generatedAt: '2026-03-01T00:00:00.000Z',
+      format: 'spdx-json',
       document: 'not-an-object',
     });
 
@@ -345,10 +349,12 @@ describe('useSbomDetail', () => {
     mockGetContainerSbom
       .mockResolvedValueOnce({
         generatedAt: '2026-03-01T00:00:00.000Z',
+        format: 'spdx-json',
         document: { spdxVersion: 'SPDX-2.3', packages: [{}] },
       })
       .mockResolvedValueOnce({
         generatedAt: '2026-03-01T00:00:00.000Z',
+        format: 'cyclonedx-json',
         document: { bomFormat: 'CycloneDX', components: [{}, {}] },
       });
 
@@ -392,6 +398,54 @@ describe('useSbomDetail', () => {
     expect(state.detailSbomError.value).toBe('network down');
   });
 
+  it('hides the previous format until the matching SBOM is ready to preview and download', async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const spdxDocument = { spdxVersion: 'SPDX-2.3', packages: [{}] };
+    const cyclonedxDocument = { bomFormat: 'CycloneDX', components: [{ name: 'nginx' }] };
+    mockGetContainerSbom
+      .mockResolvedValueOnce({ format: 'spdx-json', document: spdxDocument })
+      .mockReturnValueOnce(pending.promise);
+    const createObjectUrl = vi.fn(() => 'blob:sbom-document');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal(
+      'URL',
+      Object.assign(class extends URL {}, {
+        createObjectURL: createObjectUrl,
+        revokeObjectURL: vi.fn(),
+      }),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const state = useSbomDetail({
+      sbomEnabled: ref(true),
+      containerIdsByImage: ref({ nginx: ['container-1'] }),
+    });
+    state.openDetail(makeSummary());
+    await flushPromises();
+    state.showSbomDocument.value = true;
+    expect(state.detailSbomDocument.value).toEqual(spdxDocument);
+
+    state.selectedSbomFormat.value = 'cyclonedx-json';
+    const refresh = state.loadDetailSbom();
+    expect(state.detailSbomLoading.value).toBe(true);
+    expect(state.detailSbomDocument.value).toBeUndefined();
+    expect(state.detailSbomDocumentJson.value).toBe('');
+    state.downloadDetailSbom();
+    expect(createObjectUrl).not.toHaveBeenCalled();
+
+    pending.resolve({ format: 'cyclonedx-json', document: cyclonedxDocument });
+    await refresh;
+    expect(JSON.parse(state.detailSbomDocumentJson.value)).toEqual(cyclonedxDocument);
+    state.downloadDetailSbom();
+    const { text } = await readDownloadedBlob(createObjectUrl);
+    expect(JSON.parse(text)).toEqual(cyclonedxDocument);
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe(
+      'nginx.cyclonedx-json.sbom.json',
+    );
+  });
+
   it('downloads sbom json with a sanitized filename', () => {
     const createObjectUrl = vi.fn().mockReturnValue('blob:sbom-document');
     const revokeObjectUrl = vi.fn();
@@ -422,6 +476,7 @@ describe('useSbomDetail', () => {
       state.selectedSbomFormat.value = 'cyclonedx-json';
       state.showSbomDocument.value = true;
       state.detailSbomResult.value = {
+        format: 'cyclonedx-json',
         document: {
           bomFormat: 'CycloneDX',
           components: [{ name: 'openssl' }],
@@ -469,6 +524,7 @@ describe('useSbomDetail', () => {
       state.selectedImage.value = makeSummary();
       state.showSbomDocument.value = true;
       state.detailSbomResult.value = {
+        format: 'spdx-json',
         document: {
           spdxVersion: 'SPDX-2.3',
           packages: [{ name: 'openssl' }],
@@ -499,6 +555,7 @@ describe('useSbomDetail', () => {
         containerIdsByImage: ref({ nginx: ['container-1'] }),
       });
       state.detailSbomResult.value = {
+        format: 'spdx-json',
         document: {
           spdxVersion: 'SPDX-2.3',
           packages: [{ name: 'openssl' }],
@@ -538,6 +595,7 @@ describe('useSbomDetail', () => {
       state.selectedImage.value = makeSummary();
       state.showSbomDocument.value = false;
       state.detailSbomResult.value = {
+        format: 'spdx-json',
         document: {
           spdxVersion: 'SPDX-2.3',
           packages: [{ name: 'openssl' }],
@@ -725,7 +783,7 @@ describe('useSbomDetail', () => {
     });
     state.selectedImage.value = makeSummary();
     state.showSbomDocument.value = true;
-    state.detailSbomResult.value = { document: { a: 1 } };
+    state.detailSbomResult.value = { format: 'spdx-json', document: { a: 1 } };
     state.detailSbomError.value = 'bad';
 
     state.handleDetailOpenChange(false);
@@ -744,7 +802,7 @@ describe('useSbomDetail', () => {
     });
     state.selectedImage.value = makeSummary();
     state.showSbomDocument.value = true;
-    state.detailSbomResult.value = { document: { a: 1 } };
+    state.detailSbomResult.value = { format: 'spdx-json', document: { a: 1 } };
     state.detailSbomError.value = 'bad';
 
     state.handleDetailOpenChange(true);
@@ -752,7 +810,7 @@ describe('useSbomDetail', () => {
     expect(state.detailOpen.value).toBe(true);
     expect(state.selectedImage.value?.image).toBe('nginx');
     expect(state.showSbomDocument.value).toBe(true);
-    expect(state.detailSbomResult.value).toEqual({ document: { a: 1 } });
+    expect(state.detailSbomResult.value).toEqual({ format: 'spdx-json', document: { a: 1 } });
     expect(state.detailSbomError.value).toBe('bad');
   });
 
@@ -761,7 +819,7 @@ describe('useSbomDetail', () => {
       sbomEnabled: ref(true),
       containerIdsByImage: ref({ nginx: ['container-1'] }),
     });
-    state.detailSbomResult.value = { document: { name: 'nginx' } };
+    state.detailSbomResult.value = { format: 'spdx-json', document: { name: 'nginx' } };
 
     expect(state.showSbomDocument.value).toBe(false);
     expect(state.detailSbomDocumentJson.value).toBe('');
@@ -781,7 +839,7 @@ describe('useSbomDetail', () => {
     state.showSbomDocument.value = true;
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    state.detailSbomResult.value = { document: circular };
+    state.detailSbomResult.value = { format: 'spdx-json', document: circular };
 
     expect(state.detailSbomDocumentJson.value).toBe('');
   });
@@ -803,7 +861,7 @@ describe('useSbomDetail', () => {
       state.showSbomDocument.value = true;
       const circular: Record<string, unknown> = {};
       circular.self = circular;
-      state.detailSbomResult.value = { document: circular };
+      state.detailSbomResult.value = { format: 'spdx-json', document: circular };
 
       state.downloadDetailSbom();
 

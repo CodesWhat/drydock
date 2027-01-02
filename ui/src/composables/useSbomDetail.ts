@@ -19,6 +19,12 @@ interface UseSbomDetailOptions {
 
 type SbomResult = Awaited<ReturnType<typeof getContainerSbom>> | null;
 
+function getMatchingSbom(result: SbomResult, selectedFormat: SbomFormat) {
+  if (result?.format === selectedFormat) {
+    return { document: result.document, generatedAt: result.generatedAt, format: selectedFormat };
+  }
+}
+
 function resolveSelectedImageContainerId(
   selectedImage: ImageSummaryWithVulns | null,
   containerIdsByImage: Record<string, string[]>,
@@ -67,28 +73,23 @@ function toSbomDocumentJson(showSbomDocument: boolean, document: unknown): strin
   }
 }
 
-function downloadSbomDocument({
-  detailSbomDocument,
-  selectedImage,
-  selectedSbomFormat,
-}: {
-  detailSbomDocument: unknown;
-  selectedImage: ImageSummaryWithVulns | null;
-  selectedSbomFormat: SbomFormat;
-}): void {
-  if (!detailSbomDocument || !selectedImage) {
+function downloadSbomDocument(
+  sbom: ReturnType<typeof getMatchingSbom>,
+  selectedImage: ImageSummaryWithVulns | null,
+): void {
+  if (!sbom?.document || !selectedImage) {
     return;
   }
   let json: string;
   try {
-    json = JSON.stringify(detailSbomDocument, null, 2);
+    json = JSON.stringify(sbom.document, null, 2);
   } catch {
     return;
   }
   triggerBlobDownload(
     json,
     'application/json',
-    `${toSafeFileName(selectedImage.label)}.${selectedSbomFormat}.sbom.json`,
+    `${toSafeFileName(selectedImage.label)}.${sbom.format}.sbom.json`,
   );
 }
 
@@ -200,8 +201,11 @@ export function useSbomDetail({ containerIdsByImage, sbomEnabled }: UseSbomDetai
     resetDetailSbomState,
     loadDetailSbom,
   } = useSbomRequest(selectedImageContainerId, sbomEnabled);
-  const detailSbomDocument = computed(() => detailSbomResult.value?.document);
-  const detailSbomGeneratedAt = computed(() => detailSbomResult.value?.generatedAt);
+  const matchingSbom = computed(() =>
+    getMatchingSbom(detailSbomResult.value, selectedSbomFormat.value),
+  );
+  const detailSbomDocument = computed(() => matchingSbom.value?.document);
+  const detailSbomGeneratedAt = computed(() => matchingSbom.value?.generatedAt);
   const detailSbomComponentCount = computed(() => getSbomComponentCount(detailSbomDocument.value));
   const detailSbomDocumentJson = computed(() =>
     toSbomDocumentJson(showSbomDocument.value, detailSbomDocument.value),
@@ -211,11 +215,7 @@ export function useSbomDetail({ containerIdsByImage, sbomEnabled }: UseSbomDetai
     if (!sbomEnabled.value) {
       return;
     }
-    downloadSbomDocument({
-      detailSbomDocument: detailSbomDocument.value,
-      selectedImage: selectedImage.value,
-      selectedSbomFormat: selectedSbomFormat.value,
-    });
+    downloadSbomDocument(matchingSbom.value, selectedImage.value);
   }
 
   watch(
