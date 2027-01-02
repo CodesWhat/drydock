@@ -11,7 +11,7 @@ Historical entry dates retain their original changelog headings; exact publicati
 ## [1.10.0-rc.3] - 2027-01-02
 
 > [!WARNING]
-> **Downgrading from 1.10 to 1.9 needs the pre-upgrade backup.** Stop Drydock and back up the complete store directory before upgrading from 1.9, and restore that backup to go back.
+> **Stop Drydock and back up the complete store directory before upgrading, including from RC1 or RC2.** RC3 adds migrations 29 and 30 for update and rollback recovery. Earlier candidates and v1.9 cannot open the upgraded database. Restore the backup to go back.
 
 ### Added
 
