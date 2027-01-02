@@ -136,7 +136,10 @@ interface AggregatorRuntime {
     containerName: string,
     signal: AbortSignal,
   ) => Promise<DockerContainerStats | null>;
-  previousPayloads: Map<string, { payload: DockerContainerStats; startedAt?: string }>;
+  previousPayloads: Map<
+    string,
+    { payload: DockerContainerStats; startedAt?: string; verified: boolean }
+  >;
   current: ContainerStatsSummary;
   listeners: Set<SummaryListener>;
   timer?: ReturnType<typeof globalThis.setInterval>;
@@ -226,10 +229,19 @@ function buildSample(runtime: AggregatorRuntime, result: PollResult): ResourceAl
       ? undefined
       : last?.payload;
   const snapshot = calculateContainerStatsSnapshot(container.id, payload, previous, observedAt);
-  if (verifiedRun !== null) {
-    runtime.previousPayloads.set(container.id, { payload, startedAt });
-  }
-  return { snapshot, raw: payload, previous, verifiedRun: verifiedRun ?? undefined };
+  // Summary deltas only need two valid stats reads. Alert deltas also need
+  // consecutive inspections of the same run.
+  runtime.previousPayloads.set(container.id, {
+    payload,
+    startedAt,
+    verified: Boolean(verifiedRun),
+  });
+  return {
+    snapshot,
+    raw: payload,
+    previous: verifiedRun && !last?.verified ? undefined : previous,
+    verifiedRun: verifiedRun ?? undefined,
+  };
 }
 
 function collectTargets(runtime: AggregatorRuntime) {
@@ -264,7 +276,7 @@ async function pollAndEvaluate(
   const sample = buildSample(runtime, result);
   const alertSample = result.verifiedRun === null ? undefined : (sample ?? undefined);
   runtime.resourceAlerts?.evaluate(container, alertSample, runtime.now(), runtime.intervalMs);
-  if (!alertSample) {
+  if (!sample) {
     runtime.previousPayloads.delete(container.id);
   }
   return sample ? { container, snapshot: sample.snapshot } : undefined;

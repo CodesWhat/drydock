@@ -228,6 +228,53 @@ describe('stats/aggregator', () => {
     }
   });
 
+  test('failed inspections keep summary CPU deltas without seeding alerts', async () => {
+    const startedAt = '2026-03-14T12:00:00.000Z';
+    const target: FakeContainer = {
+      id: 'c1',
+      name: 'web',
+      watcher: 'local',
+      status: 'running',
+      details: { startedAt },
+      labels: { 'dd.alert.cpu': '10', 'dd.alert.for': '0' },
+    };
+    const evaluate = vi.fn();
+    const { aggregator, fetchSnapshot, inspect, tick } = createHarness({
+      containers: [target],
+      resourceAlerts: { evaluate, retainTargets: vi.fn(), clear: vi.fn() },
+    });
+    const samples = [1, 2, 3, 4, 5].map((n) => ({
+      ...makePayload(200 * n, 1000 * n),
+      read: new Date(Date.parse(startedAt) + 10000 * n).toISOString(),
+    }));
+    for (const sample of samples) fetchSnapshot.mockResolvedValueOnce(sample);
+    inspect
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue({ Id: 'c1', State: { Running: true, StartedAt: startedAt } });
+    aggregator.start();
+    try {
+      await tick();
+      await tick();
+      expect(aggregator.getCurrent().avgCpuPercent).toBe(40);
+      expect(evaluate.mock.calls.map(([, sample]) => sample)).toEqual([undefined, undefined]);
+      await tick();
+      expect(aggregator.getCurrent().avgCpuPercent).toBe(40);
+      expect(evaluate.mock.calls[2][1].previous).toBeUndefined();
+      await tick();
+      expect(evaluate.mock.calls[3][1].previous).toEqual(samples[2]);
+      inspect.mockResolvedValueOnce({
+        Id: 'c1',
+        State: { Running: true, StartedAt: '2026-03-14T12:00:45.000Z' },
+      });
+      await tick();
+      expect(aggregator.getCurrent().avgCpuPercent).toBe(0);
+      expect(evaluate.mock.calls[4][1].previous).toBeUndefined();
+    } finally {
+      aggregator.stop();
+    }
+  });
+
   test('alert inspection shares the stats deadline and a stalled peer does not delay dispatch', async () => {
     vi.useFakeTimers();
     const startedAt = '2026-03-14T12:00:00.000Z';
